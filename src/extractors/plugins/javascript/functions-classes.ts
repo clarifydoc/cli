@@ -3444,16 +3444,14 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
   }
 
   /**
-   * `type ClubApi = { sign(p: string): void }` as a structural interface-like ClassInfo, so a call on a value of the
-   * alias reaches its member as it does for an interface. The members come from the object type, through a
-   * `Readonly`/`Partial`/`Required` wrapper, and from each object part of an intersection; a named part
-   * (`A & { … }`) is a base, as an interface `extends`. Anything else (a union, a function type, a bare name) is no
-   * object. The wrapper is the library's unless this FILE declares a type of that name or the alias has a type
-   * parameter of it (a declaration in another file is not seen).
-   *
-   * An alias without a method states nothing. That works around core's unique-name fallback crossing languages: a
-   * data-only TS `Event` row took a match from an Elixir module of the same name. It also keeps the hot path cheap:
-   * the shape and a method are checked before any row is built.
+   * `type ClubApi = { sign(p: string): void }` and a data-only `type Ticket = { id: string }` as a structural
+   * interface-like ClassInfo, so a call or field read on a value of the alias reaches its member as it does for
+   * an interface. The members come from the object type, through a `Readonly`/`Partial`/`Required` wrapper, and
+   * from each object part of an intersection; a named part (`A & { … }`) is a base, as an interface `extends`.
+   * Anything else (a union, a function type, a bare name) is no object. The wrapper is the library's unless this
+   * FILE declares a type of that name or the alias has a type parameter of it (a declaration in another file is
+   * not seen). Unique-name does not cross language families, so a data-only TS `Event` is not a steal of an
+   * Elixir module of the same name. The shape is checked before any row is built.
    */
   private parseTsTypeAlias(node: Node, isExported: boolean): ClassInfo | null {
     const name = node.childForFieldName("name")?.text;
@@ -3500,7 +3498,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       } else return false;
       return true;
     };
-    if (!collect(top) || !parts.some((part) => part.namedChildren.some((m) => m.type === "method_signature" || (m.type === "property_signature" && functionTypeOf(m))))) return null;
+    if (!collect(top) || parts.length === 0) return null;
     const methods: FunctionInfo[] = [];
     const properties: PropertyInfo[] = [];
     for (const part of parts) {
