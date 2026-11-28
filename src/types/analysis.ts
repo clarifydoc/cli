@@ -1725,8 +1725,9 @@ export interface FunctionInfo {
   visibility?: "public" | "private" | "protected" | "package" | null;
   /**
    * C++: on an out-of-line definition, the declaration in the included header (`Club::play` in the `.cpp` points at
-   * the prototype line). Header prototypes are not `ClassInfo` methods (they would steal links from the definition),
-   * so the reverse is not stored. Ids stay `file::symbol`; this is the join. Omitted when unpaired.
+   * the prototype line). Set in memory by the header-pairs pass each run — never written to per-file JSON (the join
+   * depends on the header's text). The durable join is the two-way `header-pair` symbol link; both ends use the
+   * definition's overload id. Omitted when unpaired.
    */
   pairedWith?: { file: string; line: number };
   /**
@@ -4478,6 +4479,11 @@ export type SymbolLinkStrategy =
   | "lsp-definition"
   /** Language server `textDocument/references`. */
   | "lsp-reference"
+  /**
+   * C++ out-of-line definition ↔ header prototype (and the reverse): produced by the
+   * header-pairs project pass, not the call linker. Navigates declaration ↔ definition.
+   */
+  | "header-pair"
   /** A plugin dispatch resolver, identified by its `id` (`dispatch:mediatr`). */
   | `dispatch:${string}`;
 
@@ -4607,6 +4613,7 @@ export function relationForStrategy(strategy: SymbolLinkStrategy): SymbolLinkRel
       return "mq";
     case "reference":
     case "lsp-reference":
+    case "header-pair":
       return "reference";
     default:
       return "calls";

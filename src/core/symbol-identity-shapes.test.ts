@@ -66,6 +66,24 @@ describe("Rust inherent vs trait method ids", () => {
     expect(ix.functionSymbol("Club.fmt", 10)).toBe("Club.fmt(Debug)");
   });
 
+  it("spells trait / cfg suffixes like overload ids (:: → ., whitespace dropped) so search matches", () => {
+    const club = cls("Club", 1, 30, [
+      fn("fmt", 3, 5, { traitImpl: "fmt::Display" }),
+      fn("fmt", 10, 12, { traitImpl: "fmt::Debug" }),
+      fn("from", 14, 16, { traitImpl: "From<std::collections::HashMap<u8, u8>>" }),
+      fn("from", 18, 20, { traitImpl: "From<u8>" }),
+      fn("save", 22, 24, { cfg: 'feature = "x"' }),
+      fn("save", 26, 28, { cfg: "unix" }),
+    ]);
+    const ix = ownerIndex(file("rust", [club]));
+    expect(ix.functionSymbol("Club.fmt", 3)).toBe("Club.fmt(fmt.Display)");
+    expect(ix.functionSymbol("Club.from", 14)).toBe("Club.from(From<std.collections.HashMap<u8,u8>>)");
+    expect(ix.functionSymbol("Club.save", 22)).toBe('Club.save#feature="x"');
+    expect(symbolAnswersTo("Club.fmt(fmt.Display)", "Club.fmt(fmt::Display)")).toBe(true);
+    expect(symbolAnswersTo("Club.from(From<std.collections.HashMap<u8,u8>>)", "Club.from(From<std::collections::HashMap<u8, u8>>)")).toBe(true);
+    expect(symbolAnswersTo('Club.save#feature="x"', 'Club.save#feature = "x"')).toBe(true);
+  });
+
   it("keeps a JS private member's # through bareSymbol and cfg stripping", () => {
     const club = cls("Club", 1, 20, [fn("#secret", 3, 5), fn("#other", 10, 12)]);
     const a = file("typescript", [club]);
@@ -184,14 +202,40 @@ describe("symbol identity shapes, end to end", () => {
     expect(functions("cfg.rs")).toEqual(expect.arrayContaining(["Club.save#unix", "Club.save#windows"]));
   });
 
-  it("C++: raw param types in overload ids and header ↔ definition pairing", () => {
+  it("C++: raw param types in overload ids and header ↔ definition pairing", async () => {
     expect(functions("Club.cpp")).toEqual([
       "Club.record(const std::string&)",
       "Club.record(int)",
     ]);
-    // Header declarations have no body to measure; pairing is on FunctionInfo of the .cpp stub.
     const nodes = ((summary.classGraph?.nodes ?? []) as Array<{ id: string }>).map((n) => n.id);
     expect(nodes).toContain("Club.cpp::Club");
+    // Join is links only — not stored in per-file JSON (would go stale on incremental / header edits).
+    const cppJson = JSON.parse(await (await import("fs/promises")).readFile(join(dir, "out", "Club.cpp.json"), "utf8")) as {
+      classes: Array<{ extension?: boolean; methods: Array<{ pairedWith?: unknown }> }>;
+    };
+    expect(cppJson.classes.find((c) => c.extension)?.methods.every((m) => !m.pairedWith)).toBe(true);
+    const pairLinks = ((summary.symbolLinks ?? []) as Array<{
+      strategy?: string; sourceFile: string; targetFile: string; callName: string; sourceSymbol: string; targetSymbol: string;
+    }>).filter((l) => l.strategy === "header-pair");
+    expect(pairLinks).toHaveLength(4);
+    expect(pairLinks.some((l) => l.sourceFile === "Club.cpp" && l.targetFile === "Club.h" && l.callName === "declaration")).toBe(true);
+    expect(pairLinks.some((l) => l.sourceFile === "Club.h" && l.targetFile === "Club.cpp" && l.callName === "definition")).toBe(true);
+    // Both ends carry the definition's overload id (header prototypes are not functions to qualify).
+    expect(pairLinks.map((l) => l.sourceSymbol).sort()).toEqual([
+      "Club.record(const std::string&)",
+      "Club.record(const std::string&)",
+      "Club.record(int)",
+      "Club.record(int)",
+    ]);
+  });
+
+  it("C++: an incremental no-change run keeps the same header-pair links", async () => {
+    const { analyze: run } = await import("./analyzer.js");
+    const out = join(dir, "out");
+    await run({ projectRoot: join(dir, "repo"), outputDir: out, lsp: false, gitHistory: false, stableOutput: true, incremental: true });
+    const again = (await loadReportSummary(out)) as Record<string, any>;
+    const pairs = ((again.symbolLinks ?? []) as Array<{ strategy?: string }>).filter((l) => l.strategy === "header-pair");
+    expect(pairs).toHaveLength(4);
   });
 
   it("anonymous-class methods appear in complexity", () => {

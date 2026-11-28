@@ -8,7 +8,7 @@
  */
 import type { ClassGraph, ClassInfo, FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
-import { ownerIndex } from "./owner-paths.js";
+import { bareSymbol, ownerIndex } from "./owner-paths.js";
 
 /** How far up or down a hierarchy is followed. */
 const MAX_DEPTH = 12;
@@ -84,10 +84,12 @@ async function declared(classesOf: ClassesOf, id: ClassId, method: string): Prom
  * through — plus the implementations the linker fanned the method out to.
  */
 export async function overridesBelow(index: InheritanceIndex, links: readonly SymbolLink[], file: string, symbol: string, classesOf: ClassesOf): Promise<OverrideRow[]> {
-  const dot = symbol.lastIndexOf(".");
+  // Drop overload / trait / cfg suffixes so `Squad.Pick(int)` and `Club.fmt(fmt.Display)` split as Class.method.
+  const bare = bareSymbol(symbol);
+  const dot = bare.lastIndexOf(".");
   if (dot <= 0) return [];
-  const owner = symbol.slice(0, dot);
-  const method = symbol.slice(dot + 1);
+  const owner = bare.slice(0, dot);
+  const method = bare.slice(dot + 1);
   const found = new Map<string, OverrideRow>();
   const seen = new Set([classId(file, owner)]);
   let frontier = [classId(file, owner)];
@@ -119,10 +121,12 @@ export async function overridesBelow(index: InheritanceIndex, links: readonly Sy
  * plus those the linker fanned out to it from.
  */
 export async function declarationsAbove(index: InheritanceIndex, links: readonly SymbolLink[], file: string, symbol: string, classesOf: ClassesOf): Promise<OverrideRow[]> {
-  const dot = symbol.lastIndexOf(".");
+  // Drop overload / trait / cfg suffixes so `Squad.Pick(int)` and `Club.fmt(fmt.Display)` split as Class.method.
+  const bare = bareSymbol(symbol);
+  const dot = bare.lastIndexOf(".");
   if (dot <= 0) return [];
-  const owner = symbol.slice(0, dot);
-  const method = symbol.slice(dot + 1);
+  const owner = bare.slice(0, dot);
+  const method = bare.slice(dot + 1);
   const found = new Map<string, OverrideRow>();
   const seen = new Set([classId(file, owner)]);
   let frontier = [classId(file, owner)];

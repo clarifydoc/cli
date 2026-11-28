@@ -5,7 +5,7 @@ import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { buildEntityGraph } from "./entity-graph.js";
-import { inheritanceIndex, relatives } from "./overrides.js";
+import { declarationsAbove, inheritanceIndex, overridesBelow, relatives } from "./overrides.js";
 import type { ClassGraph, ClassInfo, FileAnalysis } from "../types/analysis.js";
 
 /**
@@ -162,3 +162,28 @@ describe("overrides read the class graph's nested ids", () => {
     expect(rows).toEqual([{ file: "A.java", symbol: "Left.Base", line: 2, depth: 1 }]);
   });
 });
+
+describe("overrides split ignores overload and trait suffixes", () => {
+  it("declarationsAbove / overridesBelow strip (params) and (Trait) before the last-dot split", async () => {
+    const graph: ClassGraph = {
+      nodes: ["Named", "Club"].map((s) => ({ id: `club.rs::${s}`, name: s, filePath: "club.rs", isInterface: s === "Named", isExternal: false, isFile: false, inboundCount: 0, outboundCount: 0 })),
+      edges: [{ source: "club.rs::Club", target: "club.rs::Named", byKind: { implements: 1 }, total: 1, category: "inheritance" }],
+    };
+    const a = {
+      filePath: "club.rs", language: "rust", functions: [], complexities: [], imports: [], exports: [], routes: [], dataSources: [],
+      classes: [
+        { name: "Named", kind: "interface", methods: [{ name: "fmt", line: 2, endLine: 2, params: [], decorators: [], abstract: true }], properties: [], decorators: [], line: 1, endLine: 3 },
+        { name: "Club", kind: "class", methods: [{ name: "fmt", line: 10, endLine: 12, params: [], decorators: [] }], properties: [], decorators: [], line: 5, endLine: 15, implements: ["Named"] },
+      ],
+    } as unknown as FileAnalysis;
+    const index = inheritanceIndex(graph);
+    const classesOf = async () => a;
+    const above = await declarationsAbove(index, [], "club.rs", "Club.fmt(fmt.Display)", classesOf);
+    expect(above.some((r) => r.symbol === "Named.fmt")).toBe(true);
+    const below = await overridesBelow(index, [], "club.rs", "Named.fmt", classesOf);
+    expect(below.some((r) => r.symbol === "Club.fmt")).toBe(true);
+    const pick = await declarationsAbove(index, [], "club.rs", "Club.fmt(int)", classesOf);
+    expect(pick.some((r) => r.symbol === "Named.fmt")).toBe(true);
+  });
+});
+

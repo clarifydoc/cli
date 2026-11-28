@@ -27,6 +27,7 @@ import type {
   MigrationInfo,
   CallInfo,
   ValueFlowFact,
+  SymbolLink,
 } from "./analysis.js";
 import type { ProjectInfo } from "./plugin.js";
 import type { RouteExtractor } from "../extractors/routes/base.js";
@@ -67,6 +68,13 @@ export interface ProjectPassContext {
   projectRoot: string;
   /** Every sub-project's root, relative to `projectRoot` (`""` for the root itself). */
   subProjectRoots: readonly string[];
+  /**
+   * Symbol links the pass wants appended after `buildSymbolLinks` (C++ header ↔ definition).
+   * Core dedups them with the linker's edges. Omit when the pass adds no links.
+   * Cross-file joins stay here — never rewrite per-file JSON from a pass (a content-hash cache
+   * would go stale when another file moves).
+   */
+  pendingLinks?: SymbolLink[];
 }
 
 /** One project pass (`LanguagePluginMeta.projectPasses`). */

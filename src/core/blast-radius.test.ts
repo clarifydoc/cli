@@ -116,6 +116,19 @@ describe("analyzeBlastRadius — symbol usage", () => {
     const lib = results.find((r) => r.filePath === "lib.ts")!;
     expect(lib.exportedSymbols).toHaveLength(0);
   });
+
+  it("ignores navigational links (header-pair, interface fan-out)", () => {
+    const links: SymbolLink[] = [
+      { ...link("Club.h", "Club.record(int)", "Club.cpp", "Club.record(int)"), strategy: "header-pair", relation: "reference", navigational: true },
+      link("a.ts", "main", "lib.ts", "helper"),
+    ];
+    const results = analyzeBlastRadius({ "a.ts": ["lib.ts"], "Club.cpp": ["Club.h"] }, links, 4);
+    const cpp = results.find((r) => r.filePath === "Club.cpp")!;
+    expect(cpp.exportedSymbols).toHaveLength(0);
+    expect(cpp.level).toBe("low");
+    const lib = results.find((r) => r.filePath === "lib.ts")!;
+    expect(lib.exportedSymbols.map((s) => s.name)).toEqual(["helper"]);
+  });
 });
 
 describe("analyzeBlastRadius — context burden", () => {

@@ -162,6 +162,8 @@ export function analyzeBlastRadius(
   const callerSeen = new Map<string, Set<string>>();
   for (const link of symbolLinks) {
     if (link.sourceFile === link.targetFile) continue;
+    // Navigational edges (interface fan-out, C++ header ↔ definition) are not dependents.
+    if (link.navigational) continue;
 
     if (!fileExportedSymbols.has(link.targetFile)) {
       fileExportedSymbols.set(link.targetFile, new Map());

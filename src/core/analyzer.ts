@@ -1280,7 +1280,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   progress.status("Resolving routes and imports across files...");
   // Plugin project passes (routes generated from a page folder, a component's external template): they add
   // routes and screen facts in memory, so they run BEFORE buildSymbolLinks, which anchors every route.
-  for (const { label, count } of await runProjectPasses(allAnalyses, { projectRoot, subProjectRoots: subProjects.map((sp) => sp.root) })) {
+  // Links the linker cannot see (C++ header ↔ definition) go on `pendingLinks` — never rewrite per-file JSON.
+  const projectPassResult = await runProjectPasses(allAnalyses, { projectRoot, subProjectRoots: subProjects.map((sp) => sp.root) });
+  for (const { label, count } of projectPassResult.results) {
     if (count > 0 && verbose) progress.detail(`  ${label}: ${count}`);
   }
 
@@ -1399,6 +1401,10 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const attributeWriteSites: AttributeWriteSite[] = [];
   let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites));
+  if (projectPassResult.pendingLinks.length > 0) {
+    symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
+    if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);
+  }
 
   // Resolve dispatch indirection (mediator / command-bus) the generic linker
   // can't see: a controller's `Send(new XQuery())` has no call edge to the

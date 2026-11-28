@@ -98,6 +98,8 @@ export function dropNameCollisionReferences(
 
   return links.filter((l) => {
     if (!isReferenceLink(l) || l.sourceFile === l.targetFile) return true;
+    // C++ header ↔ definition joins are intentional two-way references, not import artifacts.
+    if (l.strategy === "header-pair") return true;
     const symbol = l.targetSymbol || l.callName;
     // Only the qualified `Class.method` form is a strong artifact signal.
     if (!symbol.includes(".")) return true;

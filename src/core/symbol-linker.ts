@@ -78,6 +78,13 @@ interface SymbolDef {
    * a call hands back the element type of the collection the caller passes.
    */
   passesElement?: number;
+  /** This method comes from a trait impl (`FunctionInfo.traitImpl`). */
+  traitImpl?: true;
+  /**
+   * Several trait impls share this bare name and a text linker cannot tell them apart by argument type:
+   * a call that lands here is AMBIGUOUS (file order picked the first twin).
+   */
+  traitAmbiguous?: true;
 }
 
 /**
@@ -1229,12 +1236,17 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
   // class-typed receiver reaches is the latter, whichever line comes first.
   if (method.explicitInterface && prev && !prev.explicitOnly) return undefined;
   // A Rust trait-impl method beside an inherent one of the same name: a concrete receiver reaches the inherent.
-  if (method.traitImpl && prev && !prev.explicitOnly) return undefined;
+  // Two trait twins of the same name: keep the first, mark it AMBIGUOUS (argument types are not told apart).
+  if (method.traitImpl && prev && !prev.explicitOnly) {
+    if (prev.traitImpl) prev.traitAmbiguous = true;
+    return undefined;
+  }
   const def: SymbolDef = {
     name,
     line: method.line,
     endLine: method.endLine,
     ...(method.explicitInterface ? { explicitOnly: true as const } : {}),
+    ...(method.traitImpl ? { traitImpl: true as const } : {}),
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
@@ -7080,6 +7092,8 @@ function resolveCallToDefinitionBody(
       link.confidence = "INFERRED";
     }
   }
+  // Several trait impls share the bare name: file order picked one; the call cannot tell them apart.
+  if (def.traitAmbiguous) link.confidence = "AMBIGUOUS";
   return reference ? link : constructionLink(link, call, ctx);
 }
 

@@ -341,6 +341,14 @@ function spellOverloads(nodes: Node[]): { groups: number; unsplit: number } {
 }
 
 /**
+ * Trait or cfg text as an id / search suffix: `::` → `.`, whitespace dropped (same spirit as
+ * overload param types), so typing the id or a `::` path finds it via `symbolAnswersTo`.
+ */
+export function idFactSuffix(text: string): string {
+  return text.replace(/::/g, ".").replace(/\s+/g, "");
+}
+
+/**
  * Where an inherent method and a trait method of one type share a name (`impl Club { fn name }` and
  * `impl Named for Club { fn name }`), the trait one's id carries the trait: `Club.name(Named)`. A lone
  * inherent or lone trait method keeps `Club.name`. Not an overload language — runs after owner paths.
@@ -360,7 +368,7 @@ function spellTraitMethods(nodes: Node[]): void {
     if (traits.length === 0) continue;
     // Inherent + trait(s), or two+ traits of the same name (`Display`/`Debug` both `fmt`): each trait is suffixed.
     if (!inherent && traits.length < 2) continue;
-    for (const n of traits) if (n.traitImpl) n.q = `${q}(${n.traitImpl})`;
+    for (const n of traits) if (n.traitImpl) n.q = `${q}(${idFactSuffix(n.traitImpl)})`;
   }
 }
 
@@ -380,7 +388,7 @@ function spellCfgVariants(nodes: Node[]): void {
     if (g.length < 2) continue;
     const preds = new Set(g.map((n) => n.cfg!));
     if (preds.size < 2) continue;
-    for (const n of g) n.q = `${q}#${n.cfg!.replace(/\s+/g, " ").trim()}`;
+    for (const n of g) n.q = `${q}#${idFactSuffix(n.cfg!)}`;
   }
 }
 
@@ -407,11 +415,13 @@ export function bareSymbol(symbol: string): string {
  * typing one (`squad.pick(int)`) names the one.
  */
 export function symbolAnswersTo(symbol: string, typed: string): boolean {
-  // A `::` path typed (a C++ label `Left::Builder.build`, a Rust inline-module label `pitch::run`) names the id's `.` path.
-  const want = (typed.includes("::") ? typed.replace(/::/g, ".") : typed).toLowerCase();
-  const s = symbol.toLowerCase();
+  // A `::` path typed (a C++ label `Left::Builder.build`, a Rust `fmt::Display` trait suffix) names the id's `.` path;
+  // whitespace is dropped so a typed suffix matches the id's spelling (`From<HashMap<u8, u8>>`).
+  const fold = (t: string): string => t.replace(/::/g, ".").replace(/\s+/g, "").toLowerCase();
+  const want = fold(typed);
+  const s = fold(symbol);
   const hit = (c: string): boolean => c === want || c.endsWith(`.${want}`);
-  return hit(s) || (!want.includes("(") && hit(bareSymbol(s)));
+  return hit(s) || (!want.includes("(") && hit(fold(bareSymbol(symbol))));
 }
 
 /**
@@ -537,6 +547,7 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     const seen = new Map<string, Set<string>>();
     for (const link of project.symbolLinks) {
       if (link.sourceFile === link.targetFile || !indexes.has(link.targetFile)) continue;
+      if (link.navigational) continue;
       let symMap = byFile.get(link.targetFile);
       if (!symMap) byFile.set(link.targetFile, (symMap = new Map()));
       let callers = symMap.get(link.targetSymbol);

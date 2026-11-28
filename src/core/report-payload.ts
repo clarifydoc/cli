@@ -191,6 +191,7 @@ export const SYMBOL_LINK_STRATEGIES: readonly string[] = [
   "di-binding",
   "route-override",
   "value-flow",
+  "header-pair",
 ];
 
 /** Wire alphabet for `SymbolLink.relation`, 1-based like the strategies. Append only. */
