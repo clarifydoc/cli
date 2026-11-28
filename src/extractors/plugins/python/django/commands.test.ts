@@ -74,7 +74,7 @@ describe("Django management commands run by name", () => {
 
   const linksFrom = (symbol: string) =>
     (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceFile === "league/tests/test_commands.py" && l.sourceSymbol === symbol && l.strategy === "dispatch:django-command")
+      .filter((l) => l.sourceFile === "league/tests/test_commands.py" && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.strategy === "dispatch:django-command")
       .map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
   it("links call_command to the command's options and handle, an inherited add_arguments on its base", () => {

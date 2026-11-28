@@ -250,7 +250,7 @@ describe("imports that put a callee in scope by name", () => {
   });
 
   const linkOf = (file: string, symbol: string, callName: string) => {
-    const link = summary.symbolLinks.find((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.callName === callName);
+    const link = summary.symbolLinks.find((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName);
     return link ? `${link.targetFile} ${link.targetSymbol} ${link.confidence}` : null;
   };
 

@@ -199,7 +199,7 @@ describe("Vue refs standing for another cell", () => {
       `web/src/Direct.vue::clear --page--> ${onPage.split("::")[1]}`,
     ]));
     // the store's own action still runs it
-    expect(all).toContain(`web/src/stores/filters.ts::reset --page--> ${onPage.split("::")[1]}`);
+    expect(all).toContain(`web/src/stores/filters.ts::useFilterStore.reset --page--> ${onPage.split("::")[1]}`);
     // another member of the store, and another store's `page`, run nothing
     expect(all.join("\n")).not.toContain("::leagueOnly");
     expect(all.join("\n")).not.toContain("::elsewhere");

@@ -69,7 +69,7 @@ const garage = (calls: CallInfo[]): FileAnalysis =>
 
 const links = (analyses: FileAnalysis[]) => buildSymbolLinks(analyses);
 const edges = (analyses: FileAnalysis[], from: string) =>
-  links(analyses).filter((l) => l.sourceSymbol === from).map((l) => `${l.callName} -> ${l.targetSymbol} [${l.strategy}/${l.relation}]`).sort();
+  links(analyses).filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`))).map((l) => `${l.callName} -> ${l.targetSymbol} [${l.strategy}/${l.relation}]`).sort();
 
 describe("abstract-class dispatch", () => {
   it("a base method's call of its own abstract method runs the one override", () => {

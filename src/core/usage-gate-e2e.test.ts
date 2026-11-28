@@ -110,8 +110,8 @@ describe("an emit returns to the usage it came in by (React callback props)", ()
   it("tags each callback link with the tag that binds it", () => {
     const bound = summary.symbolLinks.filter((l) => l.sourceFile === "web/src/components/ConfirmDialog.tsx" && l.relation === "dispatch");
     expect(bound.map((l) => [l.targetSymbol, l.viaUsage]).sort()).toEqual([
-      ["deletePlayer", [{ file: "web/src/pages/PlayerPage.tsx", line: 8 }]],
-      ["saveClub", [{ file: "web/src/pages/ClubPage.tsx", line: 7 }]],
+      ["ClubPage.saveClub", [{ file: "web/src/pages/ClubPage.tsx", line: 7 }]],
+      ["PlayerPage.deletePlayer", [{ file: "web/src/pages/PlayerPage.tsx", line: 8 }]],
     ]);
   });
 

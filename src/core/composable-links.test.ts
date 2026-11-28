@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
+import { symbolAnswersTo } from "./owner-paths.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 /** Values a composable hands out (Options-API `setup()` returns) and takes in (parameters bound at its call sites). */
@@ -115,12 +116,12 @@ describe("composables: returned names and bound parameters", () => {
   });
 
   const hop = (file: string, symbol: string, call: string): string[] =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.callName === call)
+    summary.symbolLinks.filter((l) => l.sourceFile === file && symbolAnswersTo(l.sourceSymbol, symbol) && l.callName === call)
       .map((l) => `${l.targetFile.split("/").pop()}::${l.targetSymbol}`).sort();
 
   it("links this.x.method() and a renamed returned member to the composable's function, not a namesake", () => {
-    expect(hop("src/views/Options.vue", "go", "this.squad.save")).toEqual(["useSquad.ts::save"]);
-    expect(hop("src/views/Options.vue", "<setup>", "doReset")).toEqual(["useSquad.ts::reset"]);
+    expect(hop("src/views/Options.vue", "go", "this.squad.save")).toEqual(["useSquad.ts::useSquad.save"]);
+    expect(hop("src/views/Options.vue", "<setup>", "doReset")).toEqual(["useSquad.ts::useSquad.reset"]);
   });
 
   it("follows a callback argument into the composable's body", () => {
@@ -131,12 +132,12 @@ describe("composables: returned names and bound parameters", () => {
     // useTableSort is called with reloadClubs in one screen and reloadStandings in another: no single
     // target for `onChange`, but each screen's `sort(…)` runs the callback ITS call handed over.
     expect(hop("src/composables/useTableSort.ts", "sort", "onChange")).toEqual([]);
-    expect(hop("src/views/Table.vue", "<setup>", "sort")).toEqual(["Table.vue::reloadClubs", "useTableSort.ts::sort"]);
-    expect(hop("src/views/Standings.vue", "<setup>", "sort")).toEqual(["Standings.vue::reloadStandings", "useTableSort.ts::sort"]);
+    expect(hop("src/views/Table.vue", "<setup>", "sort")).toEqual(["Table.vue::reloadClubs", "useTableSort.ts::useTableSort.sort"]);
+    expect(hop("src/views/Standings.vue", "<setup>", "sort")).toEqual(["Standings.vue::reloadStandings", "useTableSort.ts::useTableSort.sort"]);
   });
 
   it("follows a member of another composable's result handed in as an untyped parameter", () => {
-    expect(hop("src/composables/useCrud.ts", "rename", "actions.updateItem")).toEqual(["usePlayers.ts::updateItem"]);
+    expect(hop("src/composables/useCrud.ts", "rename", "actions.updateItem")).toEqual(["usePlayers.ts::usePlayers.updateItem"]);
   });
 
   it("follows a callback arrow's one call", () => {
@@ -144,7 +145,7 @@ describe("composables: returned names and bound parameters", () => {
   });
 
   it("follows a parameter's default binding", () => {
-    expect(hop("src/views/Table.vue", "update", "mutation.updateItem")).toEqual(["usePlayers.ts::updateItem"]);
+    expect(hop("src/views/Table.vue", "update", "mutation.updateItem")).toEqual(["usePlayers.ts::usePlayers.updateItem"]);
   });
 
   it("links nothing for a parameter two call sites state differently", () => {

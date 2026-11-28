@@ -73,7 +73,7 @@ async function linksOf(feature: string | null): Promise<(file: string, from: str
   }
   const summary = await loadReportSummary(join(dir, "out"));
   return (file, from) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === from && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
 }
 
 const dirs: string[] = [];

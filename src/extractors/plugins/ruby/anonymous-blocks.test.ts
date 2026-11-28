@@ -17,7 +17,7 @@ async function analyzeRuby(files: Record<string, string>): Promise<{ summary: Pr
 }
 
 const targetsOf = (summary: ProjectAnalysis, symbol: string, line: number) =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.sourceLine === line && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.sourceLine === line && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
 describe("Class.new blocks and let-built classes", () => {
   let summary: ProjectAnalysis;

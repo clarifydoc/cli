@@ -58,7 +58,7 @@ describe.each([["antlr", undefined], ["regex", "no-antlr"]])("Go block-local typ
     await rm(dir, { recursive: true, force: true });
   });
 
-  const rows = (from: string) => summary.symbolLinks.filter((l) => l.sourceSymbol === from).map((l) => `${l.callName}->${l.targetSymbol}`).sort();
+  const rows = (from: string) => summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`))).map((l) => `${l.callName}->${l.targetSymbol}`).sort();
 
   it("links neither the construction nor the method of a type the function declares itself", () => {
     expect(rows("Shadow")).toEqual([]);

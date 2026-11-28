@@ -1171,6 +1171,11 @@ export interface ParamInfo {
    * writer's own namespace never answers for it. Omitted for a bare name.
    */
   typePath?: string;
+  /**
+   * The parameter type as the source writes it when that differs from `type` (C++ `const std::string&` while
+   * `type` is the stripped form the linker types receivers by). Overload ids prefer this spelling.
+   */
+  typeAsWritten?: string;
   defaultValue: string | null;
   /**
    * A default that is a callback calling one function (`fetcher = (p) => ClubsApi.list(p)`), spelled as a call's
@@ -1701,6 +1706,29 @@ export interface FunctionInfo {
    * two are never overloads of `size` (`core/owner-paths.ts` leaves their ids as they are). Omitted for a method.
    */
   accessor?: "get" | "set";
+  /**
+   * Rust: the trait this method comes from when it was declared in `impl Trait for Type` (`Named` for
+   * `impl Named for Club { fn name }`). Core spells the id `Club.name(Named)` only when an inherent method of the
+   * same name also exists; a lone trait method keeps `Club.name`. Omitted for an inherent `impl Type` method.
+   */
+  traitImpl?: string;
+  /**
+   * A platform / cfg predicate the declaration is under (`unix`, `cfg(feature = "x")` collapsed): when the same
+   * owner-qualified name exists under different predicates the id is `Club.save#unix`. A single-cfg method keeps
+   * its plain name. Omitted when the source states no predicate.
+   */
+  cfg?: string;
+  /**
+   * Visibility as the language defaults it when the source does not write one (Java package-private → `"package"`,
+   * Kotlin/TS public → `"public"`). Not part of the id. Omitted when the plugin does not state defaults.
+   */
+  visibility?: "public" | "private" | "protected" | "package" | null;
+  /**
+   * C++: the other half of a header ↔ out-of-line definition pair (`Club::play` in the `.cpp` points at the
+   * declaration in the included header, and the reverse). Ids stay `file::symbol`; this is the join. Omitted when
+   * unpaired.
+   */
+  pairedWith?: { file: string; line: number };
   /**
    * A Vue Options-API member the framework runs to derive or react to state, never a person's action: a `computed` getter
    * or a `watch` callback. A call inside it runs when a value changes or is read, never on a person's action.

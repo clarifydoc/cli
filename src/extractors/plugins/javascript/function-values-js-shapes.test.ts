@@ -236,13 +236,13 @@ describe("function values: six JS shapes", () => {
     expect(from("src/vue/Toolbar.vue")).toEqual(["<template> -run-> src/vue/ToolbarPage.vue:archive", "<template> -run-> src/vue/ToolbarPage.vue:purge"]);
   });
   it("3 react map over a prop array", () => {
-    expect(from("src/r/ActionBar.jsx")).toEqual(["ActionBar -a.run-> src/r/BarPage.jsx:award"]);
+    expect(from("src/r/ActionBar.jsx")).toEqual(["ActionBar -a.run-> src/r/BarPage.jsx:BarPage.award"]);
   });
   it("4a this.props.action.onClick", () => {
-    expect(from("src/r/Panel.jsx").filter((s) => s.includes("onClick"))).toEqual(["Panel.render -this.props.action.onClick-> src/r/PanelPage.jsx:reload"]);
+    expect(from("src/r/Panel.jsx").filter((s) => s.includes("onClick"))).toEqual(["Panel.render -this.props.action.onClick-> src/r/PanelPage.jsx:PanelPage.reload"]);
   });
   it("4b a computed key reads every member", () => {
-    expect(from("src/r/kits.js")).toEqual(["runKit -kit[].run-> src/r/kits.js:<archive@3>".replace("<archive@3>", "archive"), "runKit -kit[].run-> src/r/kits.js:purge"]);
+    expect(from("src/r/kits.js")).toEqual(["runKit -kit[].run-> src/r/kits.js:runKit.archive", "runKit -kit[].run-> src/r/kits.js:runKit.purge"]);
   });
   it("5a reactive<T> literal", () => {
     expect(from("src/ctx/Saver.ts")).toEqual(["press -state.onSave-> src/ctx/store.ts:archive"]);
@@ -251,19 +251,19 @@ describe("function values: six JS shapes", () => {
     expect(from("src/ctx/context.tsx")).toEqual(["PurgeButton -onPurge-> src/ctx/context.tsx:purge"]);
   });
   it("6 destructured parameter copy", () => {
-    expect(from("src/d/Btn.tsx")).toEqual(["fire -onClick-> src/d/BtnPage.tsx:archive"]);
+    expect(from("src/d/Btn.tsx")).toEqual(["Btn.fire -onClick-> src/d/BtnPage.tsx:BtnPage.archive"]);
   });
   it("7 a context read into a local, a member called", () => {
     expect(from("src/ctx/alias.tsx")).toEqual(["SellButton -ctx.onSell-> src/ctx/alias.tsx:sell"]);
   });
   it("8 a JSX array of arrows written in place under a prop", () => {
-    expect(from("src/r/ActionList.jsx")).toEqual(["ActionList -a.run-> src/r/ListPage.jsx:<ActionList:actions[].run@5#2>", "ActionList -a.run-> src/r/ListPage.jsx:<ActionList:actions[].run@5>"]);
+    expect(from("src/r/ActionList.jsx")).toEqual(["ActionList -a.run-> src/r/ListPage.jsx:ListPage.run@5#2>", "ActionList -a.run-> src/r/ListPage.jsx:ListPage.run@5>"]);
     // The arrow that hands on a declared function reaches it through its own call.
     const onward = summary.symbolLinks.filter((l) => l.sourceFile === "src/r/ListPage.jsx" && l.callName === "award").map((l) => `${l.sourceSymbol} -> ${l.targetFile}:${l.targetSymbol}`);
-    expect(onward).toEqual(["<ActionList:actions[].run@5> -> src/r/ListPage.jsx:award"]);
+    expect(onward).toEqual(["ListPage.run@5> -> src/r/ListPage.jsx:award"]);
   });
   it("9 a computed key below the first level", () => {
-    expect(from("src/r/deep.js")).toEqual(["runDeep -kits.club[].run-> src/r/deep.js:archive", "runDeep -kits.club[].run-> src/r/deep.js:purge"]);
+    expect(from("src/r/deep.js")).toEqual(["runDeep -kits.club[].run-> src/r/deep.js:runDeep.archive", "runDeep -kits.club[].run-> src/r/deep.js:runDeep.purge"]);
   });
   it("10 a rest binding of the props pattern", () => {
     expect(from("src/rest/Row.jsx")).toEqual(["Row -others.order-> src/rest/RowPage.jsx:orderKit"]);
@@ -286,8 +286,8 @@ describe("function values: six JS shapes", () => {
     // `other` is no key of the local literal, so it links nowhere.
     expect(calls.filter((c) => c.includes("-actions."))).toEqual([
       "outer -actions.get-> src/n/local-owner.js:actions.get:1",
-      "useClubSelf -actions.get-> src/n/local-owner.js:actions.get:4",
-      "useClubSelf -actions.rename-> src/n/local-owner.js:actions.rename:4",
+      "useClubSelf -actions.get-> src/n/local-owner.js:useClubSelf.get:4",
+      "useClubSelf -actions.rename-> src/n/local-owner.js:useClubSelf.rename:4",
     ]);
   });
   it("a context alias of one function is no alias of another function's parameter", () => {

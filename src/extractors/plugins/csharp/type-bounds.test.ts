@@ -38,7 +38,7 @@ public class Rig<T> where T : Car { public void M<T>(T t) where T : Boat { t.Sai
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
   const targets = (from: string, call: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === call).map((l) => l.targetSymbol).sort();
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === call).map((l) => l.targetSymbol).sort();
 
   it("links the class constraint, the method constraint and the first type constraint", () => {
     expect(targets("Garage.N", "t.Start")).toEqual(["Car.Start"]);

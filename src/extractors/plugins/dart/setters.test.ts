@@ -61,7 +61,7 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
   });
 
   const reaches = (from: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === "lib/team.dart" && l.sourceSymbol === from && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === "lib/team.dart" && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
 
   it("is a function named as Dart spells it, beside a getter of the same name", () => {
     expect(reaches("Team.best=")).toEqual(["v.save->lib/models.dart::Club.save"]);

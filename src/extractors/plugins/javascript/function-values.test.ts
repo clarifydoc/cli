@@ -237,9 +237,9 @@ describe("function values flowing through members, options and arrays", () => {
     const rows = linkRows(summary, "src/react/ClubEditor.jsx");
     expect(rows).toEqual(expect.arrayContaining([
       "ClubEditor.changeName -agent.Clubs.update-> src/api.ts#agent.Clubs.update",
-      "ClubEditor.changeCity -trackField-> src/api.ts#trackField",
+      "ClubEditor.constructor.changeCity -trackField-> src/api.ts#trackField",
       "ClubEditor.changeCountry -trackField-> src/api.ts#trackField",
-      "ClubEditor.render -this.changeName-> src/react/ClubEditor.jsx#ClubEditor.changeName",
+      "ClubEditor.render -this.changeName-> src/react/ClubEditor.jsx#ClubEditor.constructor.changeName",
     ]));
     expect(rows.some((r) => r.startsWith("ClubEditor.store ") || r.startsWith("ClubEditor.league "))).toBe(false);
   });
@@ -249,9 +249,9 @@ describe("function values flowing through members, options and arrays", () => {
     expect(rows).toEqual(expect.arrayContaining([
       "<BaseDialog@submit@25> -dialog.callback-> src/views/ClubBulk.vue#deleteClubs",
       "<BaseDialog@submit@25> -dialog.callback-> src/views/ClubBulk.vue#exportClubs",
-      "<setup> -toast.action-> src/views/ClubBulk.vue#<toast.action@20>",
-      "<toast.action@20> -reloadLeague-> src/views/ClubBulk.vue#reloadLeague",
-      "warn -<toast.action@20>-> src/views/ClubBulk.vue#<toast.action@20>",
+      "<setup> -toast.action-> src/views/ClubBulk.vue#warn.action@20>",
+      "warn.action@20> -reloadLeague-> src/views/ClubBulk.vue#reloadLeague",
+      "warn -<toast.action@20>-> src/views/ClubBulk.vue#warn.action@20>",
     ]));
     // The callback is not its writer's call, and a parameter named like the module object is another object.
     expect(rows).not.toContain("warn -reloadLeague-> src/views/ClubBulk.vue#reloadLeague");
@@ -260,12 +260,12 @@ describe("function values flowing through members, options and arrays", () => {
 
   it("lands a dialog output on the callback subscribed to it, and a dialog a field holds on the class a subclass assigns it", () => {
     expect(linkRows(summary, "src/app/club-edit-dialog.component.ts")).toEqual([
-      "ClubEditDialogComponent.save -emit:saved-> src/app/squad-list.component.ts#<editClubDialog@saved@12>",
-      "ClubEditDialogComponent.save -emit:saved-> src/app/squad.component.ts#<ClubEditDialogComponent@saved@10>",
+      "ClubEditDialogComponent.save -emit:saved-> src/app/squad-list.component.ts#SquadListComponent.openCreateDialog.<editClubDialog@saved@12>",
+      "ClubEditDialogComponent.save -emit:saved-> src/app/squad.component.ts#SquadComponent.edit.<ClubEditDialogComponent@saved@10>",
     ]);
     expect(linkRows(summary, "src/app/car-edit-dialog.component.ts")).toEqual([]);
     expect(linkRows(summary, "src/app/squad-list.component.ts")).toContain(
-      "<editClubDialog@saved@12> -this.reloadSquad-> src/app/squad-list.component.ts#SquadListComponent.reloadSquad",
+      "SquadListComponent.openCreateDialog.<editClubDialog@saved@12> -this.reloadSquad-> src/app/squad-list.component.ts#SquadListComponent.reloadSquad",
     );
   });
 

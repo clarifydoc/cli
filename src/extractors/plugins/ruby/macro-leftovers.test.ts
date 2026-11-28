@@ -150,7 +150,7 @@ end
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (callName: string, from: string) =>
-    summary.symbolLinks.filter((l) => l.callName === callName && l.sourceSymbol === from).map((l) => `${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.callName === callName && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`))).map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
   it("types a call through a singleton's instance as the class it names, never its base", () => {
     expect(target("Registry.instance().register", "Report.run")).toEqual(["app/services/registry.rb::Registry.register"]);

@@ -220,7 +220,7 @@ afterAll(async () => {
 });
 
 const targetsOf = (lang: string, sourceSymbol: string): string[] =>
-  (results[lang]!.symbolLinks ?? []).filter((l) => l.sourceSymbol === sourceSymbol && l.relation === "calls").map((l) => l.targetSymbol).sort();
+  (results[lang]!.symbolLinks ?? []).filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.relation === "calls").map((l) => l.targetSymbol).sort();
 
 describe("symbol-linker — a call through a path is typed from its head", () => {
   it("Ruby: `club.league.relegate(…)` is the League's, never the caller's own `@league`", () => {

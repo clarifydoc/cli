@@ -78,7 +78,7 @@ describe("C# and Java names an import or a label gives", () => {
     await rm(dir, { recursive: true, force: true });
   });
   const linkOf = (file: string, symbol: string, callName: string) => {
-    const link = summary.symbolLinks.find((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.callName === callName);
+    const link = summary.symbolLinks.find((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName);
     return link ? `${link.targetFile} ${link.targetSymbol} ${link.confidence}` : null;
   };
   it("links a C# `using static` member called bare, never a namesake of another namespace", () => {

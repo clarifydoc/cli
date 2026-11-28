@@ -176,7 +176,7 @@ describe("Ruby self.class and implicit-return typing", () => {
   });
 
   const linksOf = (symbol: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.callName === callName).map((l) => l.targetSymbol);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName).map((l) => l.targetSymbol);
 
   it("self.class.x reaches the class method of a base class, never the namesake of another class", () => {
     expect(linksOf("Club.reset_table", "Club.empty_table")).toEqual(["BaseClub.empty_table"]);

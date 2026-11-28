@@ -262,7 +262,7 @@ describe.each([["ANTLR", undefined], ["regex", "no-antlr"]])("Go package values 
 
   const targets = (from: string) =>
     (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceSymbol === from)
+      .filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)))
       .filter((l) => l.callName.includes("."))
       .map((l) => `${l.callName} -> ${l.targetSymbol}`)
       .sort();

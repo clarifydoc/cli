@@ -225,9 +225,9 @@ describe("prop bindings the first passes left", () => {
   it("gives an arrow under a non-`on` prop its own function, which the child's call of the prop reaches", () => {
     expect(linksFrom("src/react/ClubDialog.tsx")).toEqual([
       "CarNote -closeCar-> src/react/cars.ts:closeCar",
-      "ClubDialog -props.handleClose-> src/react/ClubPage.tsx:<ClubDialog:handleClose@7> via src/react/ClubPage.tsx:7",
+      "ClubDialog -props.handleClose-> src/react/ClubPage.tsx:ClubPage.<ClubDialog:handleClose@7> via src/react/ClubPage.tsx:7",
     ]);
-    expect(linksFrom("src/react/ClubPage.tsx")).toContain("<ClubDialog:handleClose@7> -closeClub-> src/api/clubs.ts:closeClub");
+    expect(linksFrom("src/react/ClubPage.tsx")).toContain("ClubPage.<ClubDialog:handleClose@7> -closeClub-> src/api/clubs.ts:closeClub");
   });
 
   it("follows a mixin's own mixins, cycle-safe, for the page's handler and its calls", () => {
@@ -258,6 +258,6 @@ describe("prop bindings the first passes left", () => {
       .filter((l) => l.sourceFile === "src/stores/Picker.vue" && l.sourceSymbol === "create" && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
       .map((l) => `${l.targetFile}#${l.targetSymbol}${l.viaUsage ? " via " + l.viaUsage.map((u) => `${u.file}:${u.line}`).join(",") : ""}`)
       .sort();
-    expect(reached).toEqual(["src/stores/useClubStore.ts#actions.createOne", "src/stores/usePlayerStore.ts#actions.createOne"]);
+    expect(reached).toEqual(["src/stores/useClubStore.ts#useClubStore.createOne", "src/stores/usePlayerStore.ts#usePlayerStore.createOne"]);
   });
 });

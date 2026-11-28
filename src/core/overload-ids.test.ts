@@ -143,7 +143,8 @@ describe("overload ids, end to end", () => {
     expect(targets("Squad.kt")).toEqual(["10->3 Squad.pick(Int)", "11->4 Squad.pick(String)", "9->2 Squad.pick()"]);
   });
   it("C++: free and member overloads by their written types", () => {
-    expect(functions("squad.cpp")).toEqual(["Squad.pick()", "Squad.pick(int)", "Squad.pick(int,string)", "go"]);
+    // Raw parameter text (`std::string`, not stripped `string`) so a header and `.cpp` spell alike.
+    expect(functions("squad.cpp")).toEqual(["Squad.pick()", "Squad.pick(int)", "Squad.pick(int,std::string)", "go"]);
   });
   it("TypeScript: an implementation alone is not an overload, and a getter/setter pair is one property", () => {
     expect(functions("squad.ts")).toEqual(["Squad.pick", "Squad.size", "Squad.size"]);

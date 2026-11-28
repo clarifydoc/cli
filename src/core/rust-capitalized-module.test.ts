@@ -47,7 +47,7 @@ describe.each([
   });
 
   const linkOf = (symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.relation !== "reference").map((l) => `${l.callName} -> ${l.targetFile}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation !== "reference").map((l) => `${l.callName} -> ${l.targetFile}`);
 
   it("binds a type through a capitalized module, never to the namesake beside it", () => {
     expect(linkOf("through_module")).toEqual(["Garage.park -> src/Pitch.rs"]);

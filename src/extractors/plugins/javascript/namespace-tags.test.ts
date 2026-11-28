@@ -63,9 +63,9 @@ describe("a namespaced or member JSX tag", () => {
       .sort();
 
   it("binds the child's callback to the parent that wrote the tag, through a barrel or the file itself", () => {
-    expect(emitsInto("src/ui/ConfirmDialog.tsx")).toEqual(["ClubPage.tsx:dropClub", "PlayerPage.tsx:dropPlayer"]);
-    expect(emitsInto("src/ui/Dialogs.tsx")).toEqual(["MatchPage.tsx:dropMatch"]);
-    expect(emitsInto("src/ui/Whistle/index.tsx")).toEqual(["RefereePage.tsx:blowWhistle"]);
+    expect(emitsInto("src/ui/ConfirmDialog.tsx")).toEqual(["ClubPage.tsx:ClubPage.dropClub", "PlayerPage.tsx:PlayerPage.dropPlayer"]);
+    expect(emitsInto("src/ui/Dialogs.tsx")).toEqual(["MatchPage.tsx:MatchPage.dropMatch"]);
+    expect(emitsInto("src/ui/Whistle/index.tsx")).toEqual(["RefereePage.tsx:RefereePage.blowWhistle"]);
   });
 
   it("states that the namespaced parent renders the child, so the gate tells it from the others", () => {
@@ -85,8 +85,8 @@ describe("a namespaced or member JSX tag", () => {
     const dialog = keyOf("src/ui/ConfirmDialog.tsx", "ConfirmDialog");
     const club = keyOf("src/pages/ClubPage.tsx", "ClubPage");
     const state = gate.forward("", club, dialog)!;
-    const player = gate.forward(state, dialog, keyOf("src/pages/PlayerPage.tsx", "dropPlayer"));
-    const own = gate.forward(state, dialog, keyOf("src/pages/ClubPage.tsx", "dropClub"));
+    const player = gate.forward(state, dialog, keyOf("src/pages/PlayerPage.tsx", "PlayerPage.dropPlayer"));
+    const own = gate.forward(state, dialog, keyOf("src/pages/ClubPage.tsx", "ClubPage.dropClub"));
     expect(player).toBeNull();
     expect(own).not.toBeNull();
   });

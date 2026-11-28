@@ -52,7 +52,7 @@ describe("a local of the enclosing function, end to end", () => {
 
   it("types the call through the enclosing function's local, not the factory that built it", async () => {
     const summary = await loadReportSummary(join(dir, "out"));
-    const link = summary.symbolLinks?.find((l) => l.sourceSymbol === "getOne" && l.callName === "api.clubs.fetchClub");
+    const link = summary.symbolLinks?.find((l) => (l.sourceSymbol === "getOne" || l.sourceSymbol.endsWith(".getOne")) && l.callName === "api.clubs.fetchClub");
     expect(link && [link.targetFile, link.targetSymbol]).toEqual(["src/api/clubs.ts", "ClubsApi.fetchClub"]);
   });
 });

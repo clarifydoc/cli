@@ -72,8 +72,8 @@ describe("a TanStack query's refetch runs its queryFn", () => {
   it("joins a held query's refetch, a destructured refetch and an infinite query's fetchNextPage to the queryFn", () => {
     expect(linksFrom(summary, "src/ClubList.vue")).toContain("reload -clubsQuery.refetch-> src/api.ts#listClubs");
     const rows = linksFrom(summary, "src/use-players.ts");
-    expect(rows).toContain("handleReload -refetch.refetch-> src/use-players.ts#<useQuery:queryFn@4>");
-    expect(rows).toContain("handleMore -fetchNextPage.fetchNextPage-> src/use-players.ts#<useInfiniteQuery:queryFn@5>");
+    expect(rows).toContain("usePlayers.handleReload -refetch.refetch-> src/use-players.ts#usePlayers.<useQuery:queryFn@4>");
+    expect(rows).toContain("usePlayers.handleMore -fetchNextPage.fetchNextPage-> src/use-players.ts#usePlayers.<useInfiniteQuery:queryFn@5>");
   });
 
   it("joins nothing for a method no option runs, or a project hook named like the factory", () => {

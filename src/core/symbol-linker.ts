@@ -1228,6 +1228,8 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
   // An explicit interface implementation shares its name with the class's own member: the member a
   // class-typed receiver reaches is the latter, whichever line comes first.
   if (method.explicitInterface && prev && !prev.explicitOnly) return undefined;
+  // A Rust trait-impl method beside an inherent one of the same name: a concrete receiver reaches the inherent.
+  if (method.traitImpl && prev && !prev.explicitOnly) return undefined;
   const def: SymbolDef = {
     name,
     line: method.line,
@@ -6215,27 +6217,43 @@ function resolveCallToDefinitionBody(
     ? callerClass(ctx, analysis, sourceSymbol, call.line)
     : undefined;
   // A free function of the name does not hide the member in a language whose implicit receiver comes first.
-  const memberFirst = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
-    && findMethodInClass(ctx, ownerClass, sourceFile, leafName, undefined, callerSide()) !== null;
-  if (ownerClass !== undefined && (!def || memberClassOf(ctx, sourceFile, def) !== null || memberFirst)) {
-    const hit = ownerClass ? findMethodInClass(ctx, ownerClass, sourceFile, leafName, undefined, callerSide()) : null;
-    if (hit && hit.file === sourceFile && hit.symbol.startsWith(`${ownerClass}.`)) {
-      // Two classes of one name in the file (`namespace First { class Twin }`, `namespace Second { class Twin }`):
-      // the caller's is the one around the call, and a member of the other is no member of its.
-      // A `partial` class written twice is one class.
-      const twins = ownerClass ? analysis.classes.filter((c) => c.name === ownerClass) : [];
-      const around = twins.length > 1 && !twins.every((c) => c.partial) ? twins.find((c) => c.line <= call.line && call.line <= c.endLine) : undefined;
-      if (around && (hit.line < around.line || hit.line > around.endLine)) return null;
-      if (def?.name !== hit.symbol) def = symbolIn(ctx, sourceFile, hit.symbol);
-    } else if (hit) {
-      return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: ownerClass, viaTypeFile: sourceFile });
-    } else if (def) {
-      // Another class's member is in reach only from a class it encloses (a Java inner class) —
-      // or, where the extractor drops receivers (`p->kick()`), as a guess.
+  // Two classes of one name in the file (`Left.Builder` / `Right.Builder`): look the member up under the twin's
+  // declaration key (`Builder@L9.build`), so a bare call in `Right.Builder.both` reaches that twin's `build` and not
+  // the first or last twin the plain `Builder.build` key holds.
+  const twinOwner = ownerClass
+    ? (() => {
+        const twins = analysis.classes.filter((c) => c.name === ownerClass);
+        if (twins.length <= 1 || twins.every((c) => c.partial)) return undefined;
+        return twins.find((c) => c.line <= call.line && call.line <= c.endLine);
+      })()
+    : undefined;
+  if (twinOwner) {
+    const twinDef = symbolIn(ctx, sourceFile, `${classKey(twinOwner)}.${leafName}`);
+    if (twinDef) def = twinDef;
+    else if (def && memberClassOf(ctx, sourceFile, def) !== null) {
       const other = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, def)!));
       if (!other || call.line < other.line || call.line > other.endLine || pluginFor(analysis.language)?.nestedClassesShareNothing) {
         if (pluginFor(analysis.language)?.bareCallsHideReceivers) return mkLink(sourceFile, def.name, def.line, "INFERRED", "direct");
         def = undefined;
+      }
+    }
+  } else {
+    const memberFirst = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
+      && findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide()) !== null;
+    if (ownerClass !== undefined && (!def || memberClassOf(ctx, sourceFile, def) !== null || memberFirst)) {
+      const hit = findMethodInClass(ctx, ownerClass, sourceFile, leafName, undefined, callerSide());
+      if (hit && hit.file === sourceFile && hit.symbol.startsWith(`${ownerClass}.`)) {
+        if (def?.name !== hit.symbol || def?.line !== hit.line) def = symbolIn(ctx, sourceFile, hit.symbol);
+      } else if (hit) {
+        return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: ownerClass, viaTypeFile: sourceFile });
+      } else if (def) {
+        // Another class's member is in reach only from a class it encloses (a Java inner class) —
+        // or, where the extractor drops receivers (`p->kick()`), as a guess.
+        const other = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, def)!));
+        if (!other || call.line < other.line || call.line > other.endLine || pluginFor(analysis.language)?.nestedClassesShareNothing) {
+          if (pluginFor(analysis.language)?.bareCallsHideReceivers) return mkLink(sourceFile, def.name, def.line, "INFERRED", "direct");
+          def = undefined;
+        }
       }
     }
   }
@@ -11443,7 +11461,9 @@ function explicitImplementation(
   method: string,
 ): { file: string; symbol: string; line: number } | null {
   const cls = ctx.classAt.get(memberKey(classFile, className));
-  const m = cls?.methods.find((f) => f.name === method && f.explicitInterface === bareSupertypeName(iface));
+  const bare = bareSupertypeName(iface);
+  // C# `void IScout.Report()` / Rust `impl Named for Club { fn name }` — the member that answers a call through the trait.
+  const m = cls?.methods.find((f) => f.name === method && (f.explicitInterface === bare || f.traitImpl === bare));
   return m ? { file: classFile, symbol: `${className}.${method}`, line: m.line } : null;
 }
 

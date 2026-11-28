@@ -38,7 +38,7 @@ async function analyzeAll(files: Record<string, string>, language: Language): Pr
 /** The member calls `symbol` in `from` makes, as `callName -> file::symbol [strategy/confidence]`. */
 function memberCalls(analyses: FileAnalysis[], from: string, symbol: string): string[] {
   return buildSymbolLinks(analyses)
-    .filter((l) => l.sourceFile === from && l.sourceSymbol === symbol && l.callName.includes("."))
+    .filter((l) => l.sourceFile === from && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName.includes("."))
     .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol} [${l.strategy}/${l.confidence}]`)
     .sort();
 }

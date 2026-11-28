@@ -79,8 +79,8 @@ describe("Phoenix channels across the socket", () => {
       // The lobby channel handles a `new_goal` too: the event is kept apart by topic.
       'LeagueWeb.MatchChannel.handle_in("new_goal") queue-consume new_goal@match:*',
       'LeagueWeb.MatchChannel.handle_in("new_goal") queue-publish goal_scored',
-      'LeagueWeb.MatchChannel.handle_in("substitute") db Substitution',
-      'LeagueWeb.MatchChannel.handle_in("substitute") queue-consume substitute',
+      'LeagueWeb.MatchChannel.handle_in("new_goal").handle_in("substitute") db Substitution',
+      'LeagueWeb.MatchChannel.handle_in("new_goal").handle_in("substitute") queue-consume substitute',
     ]);
   });
 

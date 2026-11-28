@@ -127,7 +127,7 @@ describe("import aliases, end to end", () => {
 
   const targets = (file: string, symbol: string): string[] =>
     (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.sourceSymbol !== "(reference)")
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.sourceSymbol !== "(reference)")
       .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`)
       .sort();
 

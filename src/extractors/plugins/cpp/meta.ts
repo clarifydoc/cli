@@ -9,6 +9,7 @@ import { cppOverloadTypeKey } from "./arg-kinds.js";
 import { cFamilyReachability } from "../shared/c-family-reachability.js";
 import { cppGrpcService } from "../shared/grpc-stubs.js";
 import { isObjcHeader } from "../shared/objc-header.js";
+import { cppHeaderPairsPass } from "./header-pairs.js";
 
 const CPP_BUILTINS: ReadonlySet<string> = new Set<string>([
   ...C_BUILTINS,
@@ -48,4 +49,5 @@ export const cppMeta: LanguagePluginMeta = {
   // The parse states each call's argument count and kinds (`CallInfo.argCount`/`argKinds`); the linker chooses among
   // same-named definitions by them. No tree-sitter reading, so no call node types.
   calls: { callNodeTypes: new Set<string>(), overloadTypeKey: cppOverloadTypeKey, conversionRanks: true, explicitSpecializations: true },
+  projectPasses: [cppHeaderPairsPass],
 };

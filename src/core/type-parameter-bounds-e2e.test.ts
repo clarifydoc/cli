@@ -53,7 +53,7 @@ describe("type-parameter bounds as receiver types, end to end", () => {
   const targets = async (file: string, symbol: string) => {
     const summary = await loadReportSummary(join(dir, "out"));
     return (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && /promote$/.test(l.callName ?? ""))
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && /promote$/.test(l.callName ?? ""))
       .map((l) => `${l.targetFile}:${l.targetSymbol}`);
   };
 

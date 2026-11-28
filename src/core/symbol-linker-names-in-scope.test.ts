@@ -150,7 +150,7 @@ afterAll(async () => {
 });
 
 const linksOf = (lang: string, sourceSymbol: string, callName: string, file?: string): SymbolLink[] =>
-  (results[lang]!.symbolLinks ?? []).filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName && (!file || l.sourceFile === file));
+  (results[lang]!.symbolLinks ?? []).filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName && (!file || l.sourceFile === file));
 
 describe("symbol-linker — a name binds only where its scope reaches", () => {
   describe("Python", () => {

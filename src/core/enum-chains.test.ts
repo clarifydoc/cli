@@ -7,7 +7,7 @@ import { loadReportSummary } from "./report-payload.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 const targets = (s: ProjectAnalysis, from: string, callName: string): string[] =>
-  s.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetFile.split("/").pop()}:${l.targetSymbol}`).sort();
+  s.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetFile.split("/").pop()}:${l.targetSymbol}`).sort();
 
 describe("an enum's entries and values() reached by an index or first()", () => {
   let summary: ProjectAnalysis;

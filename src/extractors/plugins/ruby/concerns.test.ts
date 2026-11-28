@@ -140,7 +140,7 @@ describe("Rails concerns: class methods reach the classes that include them", ()
   });
 
   const linksOf = (symbol: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.callName === callName).map((l) => `${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName).map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
   it("states a class_methods block as the concern's ClassMethods module, which its includers are extended with", () => {
     const { classes } = extractWithRegex(FILES["app/models/concerns/standings.rb"]!, "app/models/concerns/standings.rb", "ruby");

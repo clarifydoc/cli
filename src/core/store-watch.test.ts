@@ -293,53 +293,53 @@ describe("store state watchers", () => {
   it("runs a watcher of a store member when an action of that store writes it", () => {
     const links = watchLinks();
     // `() => store.filters.league`: a write to the member, and one replacing the object above it.
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.setLeague -> src/components/ClubTable.vue:<watch@8>");
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.reset -> src/components/ClubTable.vue:<watch@8>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.setLeague -> src/components/ClubTable.vue:<watch@8>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.reset -> src/components/ClubTable.vue:<watch@8>");
   });
 
   it("follows a storeToRefs ref watched deep and a computed over store state", () => {
     const links = watchLinks();
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.setLeague -> src/components/ClubFixtures.vue:<watch@10>");
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.reset -> src/components/ClubFixtures.vue:<watch@10>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.setLeague -> src/components/ClubFixtures.vue:<watch@10>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.reset -> src/components/ClubFixtures.vue:<watch@10>");
     // `computed(() => store.filters.season)`: only the action replacing `filters` writes it.
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.reset -> src/components/ClubScorers.vue:<watch@9>");
-    expect(links).not.toContain("src/stores/club-store.ts:ClubStore.setLeague -> src/components/ClubScorers.vue:<watch@9>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.reset -> src/components/ClubScorers.vue:<watch@9>");
+    expect(links).not.toContain("src/stores/club-store.ts:useClubStore.setLeague -> src/components/ClubScorers.vue:<watch@9>");
   });
 
   it("joins a setup store's function writing a returned ref", () => {
-    expect(watchLinks()).toContain("src/stores/squad-store.ts:setPosition -> src/components/SquadView.vue:<watch@8>");
+    expect(watchLinks()).toContain("src/stores/squad-store.ts:useSquadStore.setPosition(string) -> src/components/SquadView.vue:<watch@8>");
   });
 
   it("reads `$patch` as a write of the keys it names, or of whatever its callback touches, and an auto-imported factory", () => {
     const links = watchLinks();
-    expect(links).toContain("src/stores/training-store.ts:TrainingStore.start -> src/components/TrainingBoard.vue:<watchEffect@7>");
-    expect(links).not.toContain("src/stores/training-store.ts:TrainingStore.tick -> src/components/TrainingBoard.vue:<watchEffect@7>");
+    expect(links).toContain("src/stores/training-store.ts:useTrainingStore.start -> src/components/TrainingBoard.vue:<watchEffect@7>");
+    expect(links).not.toContain("src/stores/training-store.ts:useTrainingStore.tick -> src/components/TrainingBoard.vue:<watchEffect@7>");
   });
 
   it("finds the store through a barrel that only re-exports its factory", () => {
-    expect(watchLinks()).toContain("src/stores/club-store.ts:ClubStore.reset -> src/components/ClubBarrel.vue:<watch@8>");
+    expect(watchLinks()).toContain("src/stores/club-store.ts:useClubStore.reset -> src/components/ClubBarrel.vue:<watch@8>");
   });
 
   it("never runs a truthy-only watcher for a switch-off write", () => {
     const links = watchLinks();
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.openDrawer -> src/components/ClubDrawer.vue:<whenever@8>");
-    expect(links).not.toContain("src/stores/club-store.ts:ClubStore.closeDrawer -> src/components/ClubDrawer.vue:<whenever@8>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.openDrawer -> src/components/ClubDrawer.vue:<whenever@8>");
+    expect(links).not.toContain("src/stores/club-store.ts:useClubStore.closeDrawer -> src/components/ClubDrawer.vue:<whenever@8>");
   });
 
   it("watches a whole store through, and runs an immediate watcher from the setup of each file", () => {
     const links = watchLinks();
-    expect(links).toContain("src/stores/club-store.ts:ClubStore.pick -> src/components/ClubAudit.vue:<watch@8>");
+    expect(links).toContain("src/stores/club-store.ts:useClubStore.pick -> src/components/ClubAudit.vue:<watch@8>");
     expect(links).toContain("src/components/ClubAudit.vue:<setup> -> src/components/ClubAudit.vue:<watch@8>");
     expect(links).toContain("src/components/ClubAuditCopy.vue:<setup> -> src/components/ClubAuditCopy.vue:<watch@8>");
   });
 
   it("sees a top-level write to a shallow reactive object a setup store returns", () => {
-    expect(watchLinks()).toContain("src/stores/squad-store.ts:setFormation -> src/components/SquadFormation.vue:<watch@8>");
+    expect(watchLinks()).toContain("src/stores/squad-store.ts:useSquadStore.setFormation(string) -> src/components/SquadFormation.vue:<watch@8>");
   });
 
   it("never joins another store's state of the same name, a component's own ref, or a member nobody watches", () => {
     const links = watchLinks();
-    expect(links.filter((l) => l.includes("CarTable.vue"))).toEqual(["src/stores/car-store.ts:CarStore.setLeague -> src/components/CarTable.vue:<watch@8>"]);
+    expect(links.filter((l) => l.includes("CarTable.vue"))).toEqual(["src/stores/car-store.ts:useCarStore.setLeague -> src/components/CarTable.vue:<watch@8>"]);
     expect(links.filter((l) => l.startsWith("src/stores/car-store.ts"))).toHaveLength(1);
     expect(links.filter((l) => l.includes("LocalFilters.vue"))).toEqual([]);
     expect(links.filter((l) => l.includes("ClubStore.pick") && !l.includes("ClubAudit"))).toEqual([]);

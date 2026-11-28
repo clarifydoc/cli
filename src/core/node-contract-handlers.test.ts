@@ -100,7 +100,7 @@ describe("Node RPC handlers written in the registering call", () => {
 
   it("attributes the bodies' calls to the member functions", async () => {
     const s = await loadReportSummary(out);
-    const from = (file: string, symbol: string) => s.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol).map((l) => `${l.targetFile}:${l.targetSymbol}`).sort();
+    const from = (file: string, symbol: string) => s.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`))).map((l) => `${l.targetFile}:${l.targetSymbol}`).sort();
     expect(from("server.js", "createServer.listClubs")).toEqual(["lib/store.js:load"]);
     expect(from("server.js", "createServer.findClub")).toEqual(["lib/store.js:load"]);
     expect(from("grpc.js", "addService.getMatch")).toEqual(["lib/store.js:load"]);
@@ -115,7 +115,7 @@ describe("Node RPC handlers written in the registering call", () => {
 
   it("hands a named member on to the function it names, never to a namesake", async () => {
     const s = await loadReportSummary(out);
-    const from = (symbol: string) => s.symbolLinks.filter((l) => l.sourceFile === "server.js" && l.sourceSymbol === symbol).map((l) => `${l.targetFile}:${l.targetSymbol} ${l.relation}`);
+    const from = (symbol: string) => s.symbolLinks.filter((l) => l.sourceFile === "server.js" && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`))).map((l) => `${l.targetFile}:${l.targetSymbol} ${l.relation}`);
     expect(from("createServer.ping")).toEqual(["server.js:pingHandler passes"]);
     expect(from("createServer.getClub")).toEqual(["lib/clubs.js:getClub passes"]);
     expect(s.symbolLinks.some((l) => l.targetFile === "lib/decoy.js")).toBe(false);
@@ -225,20 +225,20 @@ describe("Node RPC handler objects: bound methods, assertions, held objects", ()
       "grpc.ts GetMatch:handlers.getMatch",
       "grpc.ts ListMatches:handlers.listMatches",
       "server.ts coach:heldHandlers.coach",
-      "server.ts findClub:createServer.findClub",
-      "server.ts getClub:createServer.getClub",
-      "server.ts listClubs:createServer.listClubs",
-      "server.ts ping:createServer.ping",
-      "server.ts sponsor:createServer.sponsor",
+      "server.ts findClub:ClubController.register.findClub",
+      "server.ts getClub:ClubController.register.getClub",
+      "server.ts listClubs:ClubController.register.listClubs",
+      "server.ts ping:ClubController.register.ping",
+      "server.ts sponsor:ClubController.register.sponsor",
     ]);
   });
 
   it("hands each member on to the function it names, never to a namesake or an unrouted object", async () => {
     const s = await loadReportSummary(out);
-    const from = (file: string, symbol: string) => s.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.relation === "passes").map((l) => `${l.targetFile}:${l.targetSymbol}`);
-    expect(from("server.ts", "createServer.getClub")).toEqual(["server.ts:ClubController.getClub"]);
-    expect(from("server.ts", "createServer.findClub")).toEqual(["server.ts:findClubHandler"]);
-    expect(from("server.ts", "createServer.sponsor")).toEqual(["server.ts:sponsorHandler"]);
+    const from = (file: string, symbol: string) => s.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation === "passes").map((l) => `${l.targetFile}:${l.targetSymbol}`);
+    expect(from("server.ts", "ClubController.register.getClub")).toEqual(["server.ts:ClubController.getClub"]);
+    expect(from("server.ts", "ClubController.register.findClub")).toEqual(["server.ts:findClubHandler"]);
+    expect(from("server.ts", "ClubController.register.sponsor")).toEqual(["server.ts:sponsorHandler"]);
     expect(from("server.ts", "heldHandlers.coach")).toEqual(["server.ts:coachFn"]);
     expect(from("grpc.ts", "handlers.getMatch")).toEqual(["grpc.ts:getMatchFn"]);
     expect(s.symbolLinks.some((l) => l.targetFile === "lib/decoy.js")).toBe(false);

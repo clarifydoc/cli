@@ -24,7 +24,7 @@ const file = (filePath: string, language: string, opts: { functions?: FunctionIn
   } as unknown as FileAnalysis);
 
 const from = (links: SymbolLink[], sourceSymbol: string, callName: string) =>
-  links.filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName);
+  links.filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName);
 
 describe("symbol-linker — unique-global counts definitions, not files", () => {
   // `sink.add_file()` on an untyped `sink`: `ZipSink` and `FolderSink` override `Sink.add_file` in the same file.

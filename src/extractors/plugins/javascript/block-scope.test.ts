@@ -17,7 +17,7 @@ async function scan(files: Record<string, string>): Promise<{ summary: ProjectAn
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.targetLine}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.targetLine}`);
 
 describe("a class a function declares", () => {
   let summary: ProjectAnalysis;

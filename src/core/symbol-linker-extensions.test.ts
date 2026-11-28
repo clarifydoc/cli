@@ -26,7 +26,7 @@ const file = (filePath: string, language: string, classes: ClassInfo[], function
   ({ filePath, projectId: "root", language, functions, classes, imports: [], exports: [], routes: [], dataSources: [] } as unknown as FileAnalysis);
 
 const edges = (analyses: FileAnalysis[], from: string) =>
-  buildSymbolLinks(analyses).filter((l) => l.sourceSymbol === from && l.relation !== "reference")
+  buildSymbolLinks(analyses).filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.relation !== "reference")
     .map((l) => `${l.callName} -> ${l.targetSymbol} [${l.strategy}]`).sort();
 
 describe("extension receivers", () => {

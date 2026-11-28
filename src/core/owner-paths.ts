@@ -12,12 +12,14 @@
  * language syntax here, and never parses an id back into a path.
  *
 
- * Not owned, so unchanged: a function inside a function (a closure, a local function) and a class whose
- * range equals its container's (two one-line classes cannot be told nested from side by side).
+ * A function inside a function (a local function) is owned by its enclosing function (`via_def.kickoff`).
+ * A class whose range equals its container's (two one-line classes) cannot be told nested from side by side
+ * and stays as written.
  */
 
 import { manifestFor } from "../extractors/registry.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, Language, ParamInfo, ProjectAnalysis } from "../types/analysis.js";
+import { byOrdinal } from "./ordinal.js";
 
 interface Node {
   kind: "class" | "fn";
@@ -31,6 +33,10 @@ interface Node {
   accessor?: boolean;
   /** A class member (`Class.method`): owned by its class, never by a module. */
   member?: boolean;
+  /** `FunctionInfo.traitImpl`: the trait this method comes from (`Named`). */
+  traitImpl?: string;
+  /** `FunctionInfo.cfg`: a platform predicate, whitespace collapsed. */
+  cfg?: string;
   /** Memoized id symbol. */
   q?: string;
 }
@@ -87,9 +93,15 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   const classes = (a.classes ?? []).filter((c) => !c.synthetic && c.line > 0 && c.endLine >= c.line);
   const overloading = !!manifestFor(a.language as Language)?.overloadedMembers;
   const modules: ModuleNode[] = (a.inlineModules ?? []).filter((m) => m.name && m.line > 0 && m.endLine >= m.line).map((m) => ({ ...m }));
-  if (classes.length === 0 && !overloading && modules.length === 0) return NONE;
+  const maybeNestedFns = (a.functions?.length ?? 0) + (a.complexities?.length ?? 0) >= 2;
+  // Trait-impl / cfg facts (and duplicate method names they split) need an index even without lexical nesting.
+  const maybeIdFacts = (a.classes ?? []).some((c) => (c.methods ?? []).some((m) => m.traitImpl || m.cfg))
+    || (a.functions ?? []).some((f) => f.traitImpl || f.cfg);
+  // A file with no classes still needs an index when lexical ranges own nested functions, nested fns may exist, or overloads / modules apply.
+  if (classes.length === 0 && !overloading && modules.length === 0 && !lexical && !maybeNestedFns && !maybeIdFacts) return NONE;
   // Lines say nesting only where a class's lines are its block (`lexicalClassRanges`); a plugin's own owner holds anywhere.
-  if (!lexical && !overloading && modules.length === 0 && !classes.some((c) => c.owner || c.idPath)) return NONE;
+  // Function-in-function ownership still applies without lexical class ranges (Rust, Go, …).
+  if (!lexical && !overloading && modules.length === 0 && !maybeNestedFns && !maybeIdFacts && !classes.some((c) => c.owner || c.idPath)) return NONE;
   const nodes: Node[] = classes.map((c) => ({ kind: "class", name: c.name, line: c.line, endLine: c.endLine, cls: c }));
   const seen = new Set<string>();
   const addFn = (name: string, line: number, endLine: number | undefined, member = false): void => {
@@ -103,13 +115,16 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   for (const c of a.complexities ?? []) addFn(c.functionName, c.line, c.endLine);
   for (const f of a.functions ?? []) addFn(f.name, f.line, f.endLine);
   for (const c of classes) for (const m of c.methods ?? []) addFn(`${c.name}.${m.name}`, m.line, m.endLine, true);
-  if (overloading) {
-    const declared = new Map<string, { params: ParamInfo[]; accessor: boolean }>();
-    for (const f of a.functions ?? []) declared.set(`${f.name}|${f.line}`, { params: f.params ?? [], accessor: !!f.accessor || !!f.getter });
-    for (const c of a.classes ?? []) for (const m of c.methods ?? []) declared.set(`${c.name}.${m.name}|${m.line}`, { params: m.params ?? [], accessor: !!m.accessor || !!m.getter });
+  {
+    const declared = new Map<string, { params: ParamInfo[]; accessor: boolean; traitImpl?: string; cfg?: string }>();
+    for (const f of a.functions ?? []) declared.set(`${f.name}|${f.line}`, { params: f.params ?? [], accessor: !!f.accessor || !!f.getter, traitImpl: f.traitImpl, cfg: f.cfg });
+    for (const c of a.classes ?? []) for (const m of c.methods ?? []) declared.set(`${c.name}.${m.name}|${m.line}`, { params: m.params ?? [], accessor: !!m.accessor || !!m.getter, traitImpl: m.traitImpl, cfg: m.cfg });
     for (const n of nodes) {
       const d = n.kind === "fn" ? declared.get(`${n.name}|${n.line}`) : undefined;
-      if (d) { n.params = d.params; n.accessor = d.accessor; }
+      if (!d) continue;
+      if (overloading) { n.params = d.params; n.accessor = d.accessor; }
+      if (d.traitImpl) n.traitImpl = d.traitImpl;
+      if (d.cfg) n.cfg = d.cfg;
     }
   }
 
@@ -119,7 +134,11 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   const stack: Node[] = [];
   for (const n of nodes) {
     while (stack.length && !contains(stack[stack.length - 1]!, n)) stack.pop();
-    if (lexical && stack.length) container.set(n, stack[stack.length - 1]!);
+    if (stack.length) {
+      const outer = stack[stack.length - 1]!;
+      // Lexical class ranges own class nesting; a function inside a function is owned in every language.
+      if (lexical || (outer.kind === "fn" && n.kind === "fn")) container.set(n, outer);
+    }
     stack.push(n);
   }
   // A class whose plugin states its path (`ClassInfo.idPath`, C++) owns the members named through its label, wherever
@@ -181,6 +200,15 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       if (n.name.startsWith(`${owner.name}.`)) {
         if (classQ !== owner.name) q = `${classQ}${n.name.slice(owner.name.length)}`;
       } else if (classQ !== owner.name) q = `${classQ}.${n.name}`;
+    } else if (owner?.kind === "fn") {
+      // A local function inside another: always owned (`via_def.kickoff`), including when a module-level namesake exists.
+      // A test/example whose label already opens with the suite (`league › builds`, `Club › closes`) keeps that spelling.
+      const ownerQ = symbolOf(owner);
+      if (/[›>]/.test(n.name) && (n.name.startsWith(`${owner.name} ›`) || n.name.startsWith(`${owner.name} >`) || n.name.startsWith(`${owner.name}:`))) {
+        q = n.name;
+      } else {
+        q = `${ownerQ}.${n.name.includes(".") ? n.name.slice(n.name.lastIndexOf(".") + 1) : n.name}`;
+      }
     }
     n.q = q;
     return q;
@@ -201,6 +229,8 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   }
   // Ids of members are final only once every class and function has its owner path.
   const overloads = overloading ? spellOverloads(nodes) : { groups: 0, unsplit: 0 };
+  spellTraitMethods(nodes);
+  spellCfgVariants(nodes);
   // A member the file's functions do not list (a record's accessor, a generated constructor) is `Class.member` of the one class
   // of that name; two classes of the name leave it as written.
   const classesNamed = new Map<string, Node[]>();
@@ -217,7 +247,18 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
     overloadGroups: overloads.groups,
     unsplitOverloadGroups: overloads.unsplit,
     classSymbol: (name, line) => classByKey.get(`${name}|${line}`)?.q ?? name,
-    functionSymbol: (name, line) => fnByKey.get(`${name}|${line}`)?.q ?? classByKey.get(`${name}|${line}`)?.q ?? memberOfUniqueClass(name),
+    functionSymbol: (name, line) => {
+      const exact = fnByKey.get(`${name}|${line}`);
+      if (exact) return exact.q!;
+      // A leaf name at a declaration line (LSP merge, a bare handler): the function that starts there.
+      const leaf = bareSymbol(name);
+      for (const n of nodes) {
+        if (n.kind !== "fn" || n.line !== line) continue;
+        const q = n.q!;
+        if (n.name === name || n.name === leaf || n.name.endsWith(`.${leaf}`) || bareSymbol(q) === leaf || bareSymbol(q).endsWith(`.${leaf}`)) return q;
+      }
+      return classByKey.get(`${name}|${line}`)?.q ?? memberOfUniqueClass(name);
+    },
     classContaining: (name, line) => {
       const hit = classes.filter((c) => c.name === name && c.line <= line && line <= c.endLine);
       if (hit.length === 0) return name;
@@ -259,7 +300,8 @@ export function functionIds(
 export function parameterTypes(params: readonly ParamInfo[]): string {
   // Whitespace is dropped, except one space where two words would otherwise run together (`const string`, `Func(Of T,Task)`).
   const spaced = (t: string): string => t.trim().replace(/\s+/g, (run, at: number, s: string) => (/\w/.test(s[at - 1] ?? "") && /\w/.test(s[at + run.length] ?? "") ? " " : ""));
-  return params.map((p) => spaced(p.type ?? "") || "_").join(",");
+  // Prefer `typeAsWritten` (C++ `const std::string&`) so overload ids match across a header and its `.cpp`.
+  return params.map((p) => spaced(p.typeAsWritten ?? p.type ?? "") || "_").join(",");
 }
 
 /**
@@ -292,10 +334,54 @@ function spellOverloads(nodes: Node[]): { groups: number; unsplit: number } {
   return stats;
 }
 
-/** The name a symbol answers to without its parameter types (`Squad.Pick(int)` → `Squad.Pick`). */
+/**
+ * Where an inherent method and a trait method of one type share a name (`impl Club { fn name }` and
+ * `impl Named for Club { fn name }`), the trait one's id carries the trait: `Club.name(Named)`. A lone
+ * inherent or lone trait method keeps `Club.name`. Not an overload language — runs after owner paths.
+ */
+function spellTraitMethods(nodes: Node[]): void {
+  const groups = new Map<string, Node[]>();
+  for (const n of nodes) {
+    if (n.kind !== "fn") continue;
+    const g = groups.get(n.q!);
+    if (g) g.push(n);
+    else groups.set(n.q!, [n]);
+  }
+  for (const [q, g] of groups) {
+    if (g.length < 2) continue;
+    const inherent = g.some((n) => !n.traitImpl);
+    const traits = g.filter((n) => n.traitImpl);
+    if (!inherent || traits.length === 0) continue;
+    for (const n of traits) if (n.traitImpl) n.q = `${q}(${n.traitImpl})`;
+  }
+}
+
+/**
+ * Where the same owner-qualified name exists under different `#[cfg]` predicates, each id carries its
+ * predicate: `Club.save#unix`. A single-cfg method (or none) keeps its plain name.
+ */
+function spellCfgVariants(nodes: Node[]): void {
+  const groups = new Map<string, Node[]>();
+  for (const n of nodes) {
+    if (n.kind !== "fn" || !n.cfg) continue;
+    const g = groups.get(n.q!);
+    if (g) g.push(n);
+    else groups.set(n.q!, [n]);
+  }
+  for (const [q, g] of groups) {
+    if (g.length < 2) continue;
+    const preds = new Set(g.map((n) => n.cfg!));
+    if (preds.size < 2) continue;
+    for (const n of g) n.q = `${q}#${n.cfg!.replace(/\s+/g, " ").trim()}`;
+  }
+}
+
+/** The name a symbol answers to without its parameter types (`Squad.Pick(int)` → `Squad.Pick`) or cfg suffix. */
 export function bareSymbol(symbol: string): string {
-  const open = symbol.indexOf("(");
-  return open > 0 && symbol.endsWith(")") ? symbol.slice(0, open) : symbol;
+  const hash = symbol.indexOf("#");
+  const base = hash > 0 ? symbol.slice(0, hash) : symbol;
+  const open = base.indexOf("(");
+  return open > 0 && base.endsWith(")") ? base.slice(0, open) : base;
 }
 
 /**
@@ -305,7 +391,7 @@ export function bareSymbol(symbol: string): string {
  */
 export function symbolAnswersTo(symbol: string, typed: string): boolean {
   // A `::` path typed (a C++ label `Left::Builder.build`, a Rust inline-module label `pitch::run`) names the id's `.` path.
-  const want = typed.includes("::") ? typed.replace(/::/g, ".") : typed;
+  const want = (typed.includes("::") ? typed.replace(/::/g, ".") : typed).toLowerCase();
   const s = symbol.toLowerCase();
   const hit = (c: string): boolean => c === want || c.endsWith(`.${want}`);
   return hit(s) || (!want.includes("(") && hit(bareSymbol(s)));
@@ -327,21 +413,29 @@ export interface QualifyCounts {
   symbolReach: number;
   /** Hops of `dataFlows` paths. */
   dataFlows?: number;
+  blastRadius?: number;
+  entryPoints?: number;
+  routeMap?: number;
+  deadCode?: number;
   /** Overload groups spelled by parameter types, and groups left unsplit (two members spell alike). */
   overloadGroups?: number;
   unsplitOverloadGroups?: number;
 }
 
 /**
- * Give every symbol of a nested or function-local declaration its owner path, in the sections that name a
- * symbol by (file, symbol): `symbolLinks`, `complexity`, `symbolDataAccess`, `symbolReach`. Runs once, after
- * every pass that matches a symbol to a declaration by its name; a name two declarations of one file share
- * (`Builder.build` in both `Left` and `Right`) is told apart by the line the section states. A `symbolReach`
- * row states no line, so a name that stands for two declarations stays as written.
+ * Give every symbol of a nested or function-local declaration its owner path, in every summary section that names a
+ * symbol by (file, symbol). Runs once, after every pass that matches a symbol to a declaration by its name; a name
+ * two declarations of one file share (`Builder.build` in both `Left` and `Right`) is told apart by the line the
+ * section states. A `symbolReach` row states no line, so a name that stands for two declarations stays as written.
+ *
+ * Sections rewritten here (the registry): `symbolLinks`, `complexity`, `symbolDataAccess`, `symbolReach` (+ effects),
+ * `dataFlows` hops, member effects, `symbolSignatures`, profile `topSymbols`, `blastRadius` exported symbols /
+ * type-usage sites, `entryPoints[].handler`, same-file `routeMap[].handler`, `deadCode.exports`.
  */
 export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonly FileAnalysis[], rowLines?: RowLines): QualifyCounts {
   const counts: QualifyCounts = { symbolLinks: 0, complexity: 0, symbolDataAccess: 0, symbolReach: 0 };
   const indexes = new Map<string, OwnerIndex>();
+  const analysisAt = new Map(analyses.map((a) => [a.filePath, a]));
   for (const a of analyses) {
     const ix = ownerIndex(a);
     if (ix.nested) indexes.set(a.filePath, ix);
@@ -379,13 +473,11 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
   for (const r of project.symbolReach ?? []) {
     const q = indexes.get(r.file)?.symbolNamed(r.symbol);
     if (q !== undefined && q !== r.symbol) { r.symbol = q; counts.symbolReach++; }
-    // An effect names the function that performs it as the row does: a reader joins it to that function's data access.
     for (const e of r.effects ?? []) {
       const qe = indexes.get(e.originFile)?.symbolNamed(e.originSymbol);
       if (qe !== undefined && qe !== e.originSymbol) { e.originSymbol = qe; counts.symbolReach++; }
     }
   }
-  // A flow's hops: a hop's line is the call inside its function that leads on, as a link's source line is.
   for (const f of project.dataFlows ?? []) {
     for (const h of f.via ?? []) {
       const ix = indexes.get(h.file);
@@ -394,8 +486,6 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
       if (q !== undefined && q !== h.symbol) { h.symbol = q; counts.dataFlows = (counts.dataFlows ?? 0) + 1; }
     }
   }
-  // Field writes, reads and thrown types name the function that performs them by the line the row states (inside it) and
-  // the class a field belongs to by the line that class is declared on (`rowLines`; no row states the label's line).
   for (const rows of [project.fieldWrites, project.fieldReads, project.thrownTypes]) {
     for (const r of (rows ?? []) as Array<{ function: string; file: string; line: number; class?: string; classFile?: string }>) {
       const q = indexes.get(r.file)?.functionContaining(r.function, r.line);
@@ -407,8 +497,6 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
       }
     }
   }
-  // A signature is drawn beside the symbol a link ends at, so it carries that link's id; a profile's most concern-heavy functions
-  // state the line they start on.
   for (const g of project.symbolSignatures ?? []) {
     const line = rowLines?.get(g);
     const q = line === undefined ? undefined : indexes.get(g.file)?.functionSymbol(g.symbol, line);
@@ -425,5 +513,78 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     const rows = r.concentration?.topSymbols;
     if (rows && !seenTop.has(rows)) { seenTop.add(rows); top(r.filePath, rows); }
   }
+
+  // blastRadius.exportedSymbols were keyed by the pre-qualify link target; rebuild from the qualified links.
+  if (project.blastRadius?.length && project.symbolLinks?.length) {
+    const byFile = new Map<string, Map<string, { file: string; line: number }[]>>();
+    const seen = new Map<string, Set<string>>();
+    for (const link of project.symbolLinks) {
+      if (link.sourceFile === link.targetFile || !indexes.has(link.targetFile)) continue;
+      let symMap = byFile.get(link.targetFile);
+      if (!symMap) byFile.set(link.targetFile, (symMap = new Map()));
+      let callers = symMap.get(link.targetSymbol);
+      if (!callers) symMap.set(link.targetSymbol, (callers = []));
+      const symKey = `${link.targetFile}::${link.targetSymbol}`;
+      let sites = seen.get(symKey);
+      if (!sites) seen.set(symKey, (sites = new Set()));
+      const siteKey = `${link.sourceFile}::${link.sourceLine}`;
+      if (sites.has(siteKey)) continue;
+      sites.add(siteKey);
+      callers.push({ file: link.sourceFile, line: link.sourceLine });
+    }
+    for (const info of project.blastRadius) {
+      if (!indexes.has(info.filePath)) continue;
+      const symMap = byFile.get(info.filePath);
+      const next = symMap
+        ? [...symMap.entries()].map(([name, callers]) => ({ name, usedByCount: callers.length, callers: callers.slice().sort((a, b) => byOrdinal(a.file, b.file) || a.line - b.line).slice(0, 10) }))
+          .sort((a, b) => b.usedByCount - a.usedByCount || byOrdinal(a.name, b.name))
+        : [];
+      if (JSON.stringify(info.exportedSymbols.map((s) => s.name)) !== JSON.stringify(next.map((s) => s.name))) {
+        counts.blastRadius = (counts.blastRadius ?? 0) + 1;
+      }
+      info.exportedSymbols = next;
+      for (const tu of info.typeUsages ?? []) {
+        const qType = indexes.get(info.filePath)?.classSymbol(tu.typeName, tu.definedAt.line);
+        if (qType !== undefined && qType !== tu.typeName) { tu.typeName = qType; counts.blastRadius = (counts.blastRadius ?? 0) + 1; }
+        for (const by of tu.usagesByFile ?? []) {
+          for (const site of by.sites ?? []) {
+            const q = indexes.get(by.filePath)?.functionContaining(site.symbol, site.line);
+            if (q !== undefined && q !== site.symbol) { site.symbol = q; counts.blastRadius = (counts.blastRadius ?? 0) + 1; }
+          }
+        }
+      }
+    }
+  }
+
+  for (const e of project.entryPoints ?? []) {
+    if (!e.handler) continue;
+    const ix = indexes.get(e.filePath);
+    if (!ix) continue;
+    const a = analysisAt.get(e.filePath);
+    const decl = a ? functionIds(a).find((x) => x.fn.name === e.handler || `${x.owner?.name}.${x.fn.name}` === e.handler || x.symbol === e.handler || bareSymbol(x.symbol) === e.handler) : undefined;
+    const q = decl ? decl.symbol : ix.symbolNamed(e.handler);
+    if (q !== undefined && q !== e.handler) { e.handler = q; counts.entryPoints = (counts.entryPoints ?? 0) + 1; }
+  }
+
+  // routeMap handlers: only a same-file function/method the route can place — leave Controller#action and ViewSet.action.
+  for (const r of project.routeMap ?? []) {
+    if (!r.handler || /[#:]/.test(r.handler) || !r.filePath) continue;
+    const ix = indexes.get(r.filePath);
+    if (!ix) continue;
+    const a = analysisAt.get(r.filePath);
+    if (!a) continue;
+    const leaf = r.handler.includes(".") ? r.handler : r.handler;
+    const decl = functionIds(a).find((x) => x.fn.name === leaf || x.symbol === leaf || bareSymbol(x.symbol) === leaf || `${x.owner?.name}.${x.fn.name}` === leaf);
+    if (!decl) continue;
+    if (decl.symbol !== r.handler) { r.handler = decl.symbol; counts.routeMap = (counts.routeMap ?? 0) + 1; }
+  }
+
+  for (const row of project.deadCode?.exports ?? []) {
+    const ix = indexes.get(row.filePath);
+    if (!ix) continue;
+    const q = ix.functionSymbol(row.name, row.line);
+    if (q !== row.name) { row.name = q; counts.deadCode = (counts.deadCode ?? 0) + 1; }
+  }
+
   return counts;
 }

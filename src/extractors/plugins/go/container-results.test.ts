@@ -113,7 +113,7 @@ describe("Go results that are containers", () => {
   });
 
   const target = (from: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => l.targetSymbol);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => l.targetSymbol);
 
   it("links a call on a slice, map or channel result to nothing, and on a single value to its class", () => {
     expect(target("Chained", "Load().Save")).toEqual([]);

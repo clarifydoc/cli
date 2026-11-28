@@ -17,7 +17,7 @@ async function scan(files: Record<string, string>): Promise<{ summary: ProjectAn
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
 
 describe("Java loop variables, lambda parameters, patterns, catch and element access", () => {
   let summary: ProjectAnalysis;
@@ -221,7 +221,7 @@ class Roster {
   afterAll(async () => { await done(); });
 
   const saves = (from: string): string[] =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && /(^|\.)save$/.test(l.callName ?? "")).map((l) => l.targetSymbol).sort();
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && /(^|\.)save$/.test(l.callName ?? "")).map((l) => l.targetSymbol).sort();
 
   it("Java instanceof arms link each save to its own class", () => {
     expect(saves("Registry.arms")).toEqual(["Club.save", "Player.save"]);

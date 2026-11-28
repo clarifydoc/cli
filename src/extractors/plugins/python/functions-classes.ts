@@ -395,7 +395,15 @@ export class PythonExtractor extends FunctionClassExtractor {
     if (!body) return;
     const nested: ClassInfo[] = [];
     this.extractPythonClasses(body, nested);
-    for (const cls of nested) if (cls.methods.length > 0) classes.push(cls);
+    // A nested class with methods is a type callers reach; one with bases or attributes (a nested
+    // ORM entity) still needs a ClassInfo so entity extraction can own its relations. Django's
+    // `class Meta` / pydantic's `class Config` are configuration, never a type anyone calls.
+    for (const cls of nested) {
+      if (cls.name === "Meta" || cls.name === "Config") continue;
+      if (cls.methods.length > 0 || (cls.properties?.length ?? 0) > 0 || cls.extends || (cls.implements?.length ?? 0) > 0) {
+        classes.push(cls);
+      }
+    }
   }
 
   private parsePythonClass(node: Node): ClassInfo {

@@ -176,7 +176,7 @@ describe("a store or action chosen at run time, end to end", () => {
 
   const from = (file: string, symbol: string) =>
     links
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
       .map((l) => `${l.targetFile}#${l.targetSymbol} ${l.confidence}${l.viaUsage ? ` via ${l.viaUsage.map((u) => `${u.file}:${u.line}`).join(",")}` : ""}`)
       .sort();
 
@@ -198,7 +198,7 @@ describe("a store or action chosen at run time, end to end", () => {
   });
 
   it("reaches only the store of the kind the one user binds (`kind=\"player\"`), kept to that binding, never the others", () => {
-    const player = (member: string) => [`src/composables/use-player-store.ts#actions.${member} INFERRED via src/pages/SquadPage.vue:5`];
+    const player = (member: string) => [`src/composables/use-player-store.ts#usePlayerStore.${member} INFERRED via src/pages/SquadPage.vue:5`];
     expect(from("src/components/PlayerPicker.vue", "createDirect")).toEqual(player("createOne"));
     expect(from("src/components/PlayerPicker.vue", "createItem")).toEqual(player("createOne"));
     expect(from("src/components/PlayerPicker.vue", "refreshAll")).toEqual(player("refresh"));

@@ -84,7 +84,7 @@ describe("Ruby constants as imports", () => {
   });
 
   const linkOf = (symbol: string, callName: string) => {
-    const link = summary.symbolLinks.find((l) => l.sourceSymbol === symbol && l.callName === callName);
+    const link = summary.symbolLinks.find((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName);
     return link ? `${link.targetFile} ${link.targetSymbol} ${link.strategy}` : null;
   };
 

@@ -141,7 +141,7 @@ describe.each([["ANTLR", undefined], ["regex", "no-antlr"]])("Go calls through a
 
   const targets = (from: string) =>
     (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`))
+      .filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)))
       .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`)
       .sort();
 

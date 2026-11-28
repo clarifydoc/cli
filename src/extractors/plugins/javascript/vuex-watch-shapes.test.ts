@@ -242,7 +242,7 @@ describe("Vuex watchers written in code, a store without modules, a shared helpe
 
   it("joins an auto-imported composable to its own app's watcher, never another app's, and ignores built-ins", () => {
     const links = all("dispatch:store-watch");
-    expect(links).toContain("nuxt-a/composables/useClubs.js::load --clubs--> nuxt-a/pages/index.vue::<watch@5>");
+    expect(links).toContain("nuxt-a/composables/useClubs.js::useClubs.load --clubs--> nuxt-a/pages/index.vue::<watch@5>");
     expect(links.filter((l) => l.includes("nuxt-b/pages") && l.includes("nuxt-a"))).toEqual([]);
     expect(links.filter((l) => l.includes("nuxt-a/pages") && l.includes("nuxt-b"))).toEqual([]);
     // `useRoute()` is the framework's: the watcher on `route.query.page` joins nothing

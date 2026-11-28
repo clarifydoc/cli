@@ -77,7 +77,7 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
   });
 
   const reaches = (file: string, from: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === from && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
 
   it("records the getter with the calls and constructions of its block or arrow body", async () => {
     expect(reaches("lib/locator.dart", "garageGateway")).toContain("GarageGateway->lib/gateways.dart::GarageGateway.GarageGateway");
@@ -91,6 +91,7 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
   });
 
   it("leaves a class's getter to its class", () => {
-    expect(reaches("lib/locator.dart", "cars")).toEqual([]);
+    expect(reaches("lib/locator.dart", "Workshop.cars")).toContain("CarGateway->lib/gateways.dart::CarGateway.CarGateway");
+    expect(summary.symbolLinks.filter((l) => l.sourceFile === "lib/locator.dart" && l.sourceSymbol === "cars")).toEqual([]);
   });
 });

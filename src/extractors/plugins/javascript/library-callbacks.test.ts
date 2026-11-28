@@ -176,13 +176,13 @@ describe("option callbacks a library object runs from its methods", () => {
       "<setup> -table.previousPage-> src/components/LeagueTable.vue#<useVueTable:onPaginationChange@21> INFERRED",
       "last -props.table.setPageIndex-> src/components/LeagueTable.vue#<useVueTable:onPaginationChange@21> INFERRED",
     ]));
-    expect(linkRows(summary, "src/react/Pager.tsx")).toContain("Pager -table.setPageIndex-> src/react/ClubTable.jsx#<useReactTable:onPaginationChange@12> INFERRED");
+    expect(linkRows(summary, "src/react/Pager.tsx")).toContain("Pager -table.setPageIndex-> src/react/ClubTable.jsx#ClubTable.<useReactTable:onPaginationChange@12> INFERRED");
   });
 
   it("joins a React table's method to the option callback", () => {
     expect(linkRows(summary, "src/react/ClubTable.jsx")).toEqual(expect.arrayContaining([
-      "ClubTable -table.previousPage-> src/react/ClubTable.jsx#<useReactTable:onPaginationChange@12> INFERRED",
-      "<useReactTable:onPaginationChange@12> -page-> src/api/fixtures.js#page EXTRACTED",
+      "ClubTable -table.previousPage-> src/react/ClubTable.jsx#ClubTable.<useReactTable:onPaginationChange@12> INFERRED",
+      "ClubTable.<useReactTable:onPaginationChange@12> -page-> src/api/fixtures.js#page EXTRACTED",
     ]));
   });
 

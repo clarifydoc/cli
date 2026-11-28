@@ -112,7 +112,7 @@ describe("a function handed to a composable, with a spec calling it with a mock"
   });
 
   const hop = (file: string, symbol: string, call: string): string[] =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.callName === call)
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === call)
       .map((l) => `${l.targetFile.split("/").pop()}::${l.targetSymbol}`).sort();
 
   it("follows the function a screen hands the composable, whatever its spec passes", () => {
@@ -308,7 +308,7 @@ describe("a composable's callback default and a prop-calling arrow, per screen",
   });
 
   const hop = (file: string, symbol: string, call: string): string[] =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.callName === call)
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === call)
       .map((l) => `${l.targetFile.split("/").pop()}::${l.targetSymbol}`).sort();
 
   it("runs the default for a screen leaving the argument out, never every screen's at once", () => {

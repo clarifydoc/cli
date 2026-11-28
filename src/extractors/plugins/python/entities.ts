@@ -104,7 +104,12 @@ export class PythonEntityExtractor extends EntityExtractor {
         const logical = this.logicalLines(body, { lineComment: ["#"] });
         const declLine = logical[0]?.text ?? body[0] ?? "";
         // Skip the class declaration statement itself; members are the rest.
-        const members = logical.slice(1).map((ll) => ll.text);
+        // A statement inside a class nested in this one is the nested class's own (Ruby nested-statement exclusion).
+        const nested = ctx.analysis.classes.filter((c) => c !== cls && c.line > cls.line && c.endLine <= cls.endLine);
+        const members = logical.slice(1).filter((ll) => {
+          const at = cls.line + ll.line;
+          return !nested.some((c) => c.line <= at && at <= c.endLine);
+        }).map((ll) => ll.text);
 
         const orm = this.classifyOrm(cls, declLine, members, {
           hasDjango,

@@ -19,7 +19,7 @@ async function analyzeRuby(files: Record<string, string>): Promise<{ summary: Pr
 }
 
 const targetsOf = (summary: ProjectAnalysis, symbol: string, line: number) =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.sourceLine === line && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.sourceLine === line && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
 describe("Ruby call chains off a class", () => {
   it("names each step a call and drops its arguments", () => {

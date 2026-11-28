@@ -70,8 +70,8 @@ describe("React handlers handed on by name (sample-react-handlers)", () => {
       "<setup> -> saveClub",
       "BarePage -> saveClub",
       "HookPage -> loadLatest",
-      "HookPage -> save",
-      "ListPage -> refresh",
+      "HookPage -> useClubActions.save",
+      "ListPage -> useMatches.refresh",
       "NsPage -> loadLatest",
       "PropPage -> loadLatest",
     ]);

@@ -17,7 +17,7 @@ async function scan(files: Record<string, string>): Promise<{ summary: ProjectAn
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}`);
 
 describe("a parameter of a call's name is what the call reaches", () => {
   let summary: ProjectAnalysis;

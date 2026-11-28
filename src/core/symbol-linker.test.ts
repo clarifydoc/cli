@@ -656,7 +656,7 @@ describe("symbol-linker — overloads picked by argument count", () => {
       }],
     });
     const at = (from: string, name: string) =>
-      buildSymbolLinks([svc]).find((l) => l.sourceSymbol === from && l.callName === name)?.targetLine;
+      buildSymbolLinks([svc]).find((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === name)?.targetLine;
     expect(at("CarService.run", "save")).toBe(4);
     expect(at("CarService.again", "save")).toBe(8); // the third parameter has a default
     expect(at("CarService.run", "log")).toBe(14); // only the variadic one takes five

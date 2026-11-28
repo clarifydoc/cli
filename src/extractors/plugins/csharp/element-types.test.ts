@@ -48,7 +48,7 @@ public class Board {
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (from: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
 
   it("types a `var` foreach variable over a list, an array, a field or a property", () => {
     expect(target("Board.LoopVar", "k.Sign")).toEqual(["Club.Sign:injection"]);
@@ -101,7 +101,7 @@ public class Board {
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (from: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
 
   it("types an indexer access through the indexer's declared return type", () => {
     expect(target("Board.Indexer", "squad.Item().Sign")).toEqual(["Player.Sign:injection"]);

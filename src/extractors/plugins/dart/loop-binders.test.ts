@@ -83,7 +83,7 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
 
   const reaches = (from: string) =>
     summary.symbolLinks
-      .filter((l) => l.sourceFile === "lib/run.dart" && l.sourceSymbol === from && l.callName === "c.save")
+      .filter((l) => l.sourceFile === "lib/run.dart" && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === "c.save")
       .map((l) => `${l.sourceLine}->${l.targetSymbol}`)
       .sort();
 

@@ -18,7 +18,7 @@ async function summaryOf(files: Record<string, string>): Promise<{ summary: Proj
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => l.targetSymbol);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => l.targetSymbol);
 
 describe("TypeScript tuple destructuring", () => {
   let summary: ProjectAnalysis;

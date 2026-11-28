@@ -19,7 +19,7 @@ async function analyzeRuby(files: Record<string, string>): Promise<{ summary: Pr
 }
 
 const linksOf = (summary: ProjectAnalysis, symbol: string, callName: string) =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.callName === callName).map((l) => `${l.targetFile}::${l.targetSymbol}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName).map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
 const clubIn = (ns: string | null, tag: string) =>
   ns

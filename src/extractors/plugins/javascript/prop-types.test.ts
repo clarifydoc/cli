@@ -194,10 +194,10 @@ describe("a value typed through a React prop, an any parameter and a bare prop i
   const lineOf = (file: string, needle: string) => FILES[file]!.split("\n").findIndex((l) => l.includes(needle)) + 1;
   const from = (file: string, symbol: string) =>
     summary.symbolLinks
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && /load/.test(l.callName))
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && /load/.test(l.callName))
       .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}@${l.targetLine}`);
   const clubClass = `src/apis.ts::ClubApi.load@${lineOf("src/apis.ts", "load() { return fetch(\"/api/clubs\")")}`;
-  const clubFactory = `src/apis.ts::load@${lineOf("src/apis.ts", "async function load")}`;
+  const clubFactory = `src/apis.ts::useClubApi.load@${lineOf("src/apis.ts", "async function load")}`;
 
   it("types a destructured React prop from a useState holding a constructed class", () => {
     expect(from("src/ClubPanels.tsx", "ClubPanel")).toEqual([`api.load -> ${clubClass}`]);

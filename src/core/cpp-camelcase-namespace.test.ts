@@ -73,7 +73,7 @@ describe.each([
   });
 
   const linkOf = (symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetFile}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetFile}`);
 
   it("links a field, a parameter and a local to the class of the namespace, past the anonymous namesake", () => {
     expect(linkOf("Holder.run")).toEqual(["v.open -> core.cpp"]);

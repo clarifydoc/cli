@@ -70,6 +70,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         if (split.length > onLine.length) {
           for (const f of onLine) attached.add(f);
           for (const fn of split) {
+            if (impl.trait) fn.traitImpl = impl.trait;
             owner.methods.push(fn);
             resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv);
             inheritBindingAttributes(fn, bindingAttrs);
@@ -83,6 +84,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         coveredTo = fn.endLine;
         lastLine = fn.line;
         attached.add(fn);
+        if (impl.trait) fn.traitImpl = impl.trait;
         owner.methods.push(fn);
         resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv);
         inheritBindingAttributes(fn, bindingAttrs);
@@ -91,8 +93,17 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
   }
   for (const fn of fns) if (!attached.has(fn)) resolveGenerics(fn, lines, new Map(), null, typeEnv);
   const statics = new Set(rustStaticMuts(lines).map((v) => v.name));
-  for (const fn of new Set([...fns, ...[...classes, ...stubs.values()].flatMap((c) => (c.kind === "interface" ? [] : c.methods))])) {
+  const allFns = new Set([...fns, ...[...classes, ...stubs.values()].flatMap((c) => (c.kind === "interface" ? [] : c.methods))]);
+  for (const fn of allFns) {
     applyEffects(fn, rustMemberEffects(lines, fn, statics));
+    // `#[cfg(unix)]` / `#[cfg(feature = "x")]` → `FunctionInfo.cfg` (predicate as written, whitespace collapsed).
+    if (!fn.cfg) {
+      const cfg = fn.decorators?.find((d) => /^cfg\b/.test(d));
+      if (cfg) {
+        const pred = /^cfg\s*\((.*)\)\s*$/s.exec(cfg)?.[1]?.replace(/\s+/g, " ").trim() ?? cfg.replace(/^cfg\s*/, "").replace(/\s+/g, " ").trim();
+        if (pred) fn.cfg = pred;
+      }
+    }
   }
   for (const cls of classes) {
     if (cls.kind !== "interface") continue;

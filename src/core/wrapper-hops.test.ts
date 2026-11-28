@@ -17,7 +17,7 @@ async function scan(files: Record<string, string>): Promise<{ summary: ProjectAn
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => l.targetSymbol).sort();
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => l.targetSymbol).sort();
 
 describe("a hop out of a declared wrapper: Provider.get(), Lazy.value, Lazy.Value, IOptions.Value", () => {
   let summary: ProjectAnalysis;

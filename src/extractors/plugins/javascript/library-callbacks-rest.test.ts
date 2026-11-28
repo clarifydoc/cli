@@ -428,9 +428,9 @@ describe("library option callbacks: column methods, mutations and handed-down di
 
   it("joins a React table's header methods in a .map, and in a child handed the header", () => {
     expect(linkRows(summary, "src/react/StandingsTable.jsx")).toEqual(expect.arrayContaining([
-      "StandingsTable -header.column.getToggleSortingHandler-> src/react/StandingsTable.jsx#<useReactTable:onSortingChange@11> INFERRED",
+      "StandingsTable -header.column.getToggleSortingHandler-> src/react/StandingsTable.jsx#StandingsTable.<useReactTable:onSortingChange@11> INFERRED",
     ]));
-    expect(linkRows(summary, "src/react/SortHeader.jsx")).toContain("SortHeader -header.column.toggleSorting-> src/react/StandingsTable.jsx#<useReactTable:onSortingChange@11> INFERRED");
+    expect(linkRows(summary, "src/react/SortHeader.jsx")).toContain("SortHeader -header.column.toggleSorting-> src/react/StandingsTable.jsx#StandingsTable.<useReactTable:onSortingChange@11> INFERRED");
   });
 
   it("keeps a header to its own table: another table's callback, a project factory and a plain list join nothing", () => {

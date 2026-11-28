@@ -245,7 +245,7 @@ describe("reactive triggers: a write to a cell runs the watchers on it", () => {
   let dir: string;
   let summary: ProjectAnalysis;
   const triggers = () => (summary.symbolLinks ?? []).filter((l) => l.strategy === "dispatch:reactive-trigger").map((l) => `${l.sourceFile}::${l.sourceSymbol} --${l.callName}--> ${l.targetSymbol}`);
-  const callees = (file: string, symbol: string) => (summary.symbolLinks ?? []).filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.relation !== "reference").map((l) => l.targetSymbol);
+  const callees = (file: string, symbol: string) => (summary.symbolLinks ?? []).filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation !== "reference").map((l) => l.targetSymbol);
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-reactive-cells-"));
@@ -283,7 +283,7 @@ describe("reactive triggers: a write to a cell runs the watchers on it", () => {
 
   it("joins a React state setter to the effect listing the state, not to an effect with no deps", () => {
     const f = "react/src/ClubPage.tsx";
-    const effect = `<useEffect@${lineOf(CLUB_PAGE, "useEffect(() => {")}>`;
+    const effect = `ClubPage.<useEffect@${lineOf(CLUB_PAGE, "useEffect(() => {")}>`;
     expect(triggers()).toContain(`${f}::ClubPage --setClubId--> ${effect}`);
     expect(triggers().filter((t) => t.startsWith(f))).toHaveLength(1);
     expect(summary.symbolLinks?.some((l) => l.sourceFile === f && l.targetSymbol.startsWith("<useEffect@12"))).toBe(false);
@@ -291,7 +291,7 @@ describe("reactive triggers: a write to a cell runs the watchers on it", () => {
 
   it("joins an Angular signal's set to the effect of the same class, and a subject's next to its subscription", () => {
     const t = "ng/src/app/table.component.ts";
-    expect(triggers()).toContain(`${t}::TableComponent.pick --clubId--> <effect@${lineOf(TABLE, "effect(() => {")}>`);
+    expect(triggers()).toContain(`${t}::TableComponent.pick --clubId--> TableComponent.constructor.<effect@${lineOf(TABLE, "effect(() => {")}>`);
     expect(callees(t, "TableComponent.reload")).toContain("LeagueService.table");
   });
 

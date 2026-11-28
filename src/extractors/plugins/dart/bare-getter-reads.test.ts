@@ -83,7 +83,7 @@ describe("Dart bare getter reads", () => {
   });
 
   const reaches = (file: string, from: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === from && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
 
   it("links a read of the class's own getter, from a method, another getter and a string interpolation", () => {
     expect(reaches("lib/squad.dart", "SquadService.load")).toContain("squadSize->lib/squad.dart::SquadService.squadSize");

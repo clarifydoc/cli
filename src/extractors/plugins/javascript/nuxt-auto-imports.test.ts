@@ -52,7 +52,7 @@ describe("Nuxt auto-imported composables and utils", () => {
       .map((l) => `${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)
       .sort();
     expect(calls).toEqual([
-      "park -> app/composables/use-garage.ts:park",
+      "park -> app/composables/use-garage.ts:useGarage.park",
       "plate -> app/utils/format.ts:plate",
       "useGarage -> app/composables/use-garage.ts:useGarage",
     ]);

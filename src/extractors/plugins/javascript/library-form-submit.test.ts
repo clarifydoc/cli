@@ -81,9 +81,9 @@ describe("a form library's submit handed to an event", () => {
   });
 
   it("runs onSubmit from handleSubmit handed to the form, a destructured handleSubmit and submitForm()", () => {
-    expect(linksFrom(summary, "src/RenameClubForm.tsx")).toContain("RenameClubForm -formik.handleSubmit-> src/RenameClubForm.tsx#<useFormik:onSubmit@4>");
-    expect(linksFrom(summary, "src/TransferForm.tsx")).toContain("TransferForm -handleSubmit.handleSubmit-> src/TransferForm.tsx#submitTransfer");
-    expect(linksFrom(summary, "src/CoachForm.tsx")).toContain("CoachForm -formik.submitForm-> src/CoachForm.tsx#<useFormik:onSubmit@4>");
+    expect(linksFrom(summary, "src/RenameClubForm.tsx")).toContain("RenameClubForm -formik.handleSubmit-> src/RenameClubForm.tsx#RenameClubForm.<useFormik:onSubmit@4>");
+    expect(linksFrom(summary, "src/TransferForm.tsx")).toContain("TransferForm -handleSubmit.handleSubmit-> src/TransferForm.tsx#TransferForm.submitTransfer");
+    expect(linksFrom(summary, "src/CoachForm.tsx")).toContain("CoachForm -formik.submitForm-> src/CoachForm.tsx#CoachForm.<useFormik:onSubmit@4>");
   });
 
   it("runs nothing for a method no option runs", () => {

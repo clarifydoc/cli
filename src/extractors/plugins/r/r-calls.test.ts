@@ -59,7 +59,7 @@ describe("R calls the text linker needs help with (E-312)", () => {
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const from = (symbol: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.confidence ?? "EXTRACTED"}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.confidence ?? "EXTRACTED"}`);
 
   it("links `pkg::f()` of the package's own name into its R/ directory, never a namesake elsewhere", () => {
     expect(from("run", "promote")).toEqual(["R/promote.R:promote:EXTRACTED"]);

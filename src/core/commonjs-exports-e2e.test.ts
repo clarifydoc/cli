@@ -89,7 +89,7 @@ describe("CommonJS member-assigned functions, end to end", () => {
 
   const target = async (sourceSymbol: string, callName: string) => {
     const summary = await loadReportSummary(join(dir, "out"));
-    const link = summary.symbolLinks?.find((l) => l.sourceSymbol === sourceSymbol && l.callName === callName);
+    const link = summary.symbolLinks?.find((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName);
     return link && `${link.targetFile}::${link.targetSymbol}`;
   };
 

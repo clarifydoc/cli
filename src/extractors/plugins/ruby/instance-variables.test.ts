@@ -228,7 +228,7 @@ describe("Ruby instance variables typed by what assigns them", () => {
   });
 
   const linksOf = (symbol: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.callName === callName).map((l) => l.targetSymbol);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName).map((l) => l.targetSymbol);
   const writes = (route: string) =>
     new Set((summary.dataFlows ?? []).filter((f) => f.entryKind === "route" && f.entryLabel === route && f.effect === "db-write").map((f) => f.resource));
 

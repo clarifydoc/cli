@@ -133,11 +133,11 @@ describe("a prop run inside a computed getter or watch callback", () => {
 
   it("marks a Composition computed or watch written inside a named function (a composable), not the handler beside it", () => {
     expect(into("src/ClubComposable.vue")).toEqual([
-      "<watch@9>:<ClubComposable:on-watch> [watch]",
       "save:<ClubComposable:format-label>",
       "save:<ClubComposable:on-save>",
       "useLabel:<ClubComposable:format-label> [computed]",
       "useMixed:<ClubComposable:on-save>",
+      "useWatch.<watch@9>:<ClubComposable:on-watch>",
     ]);
   });
 });

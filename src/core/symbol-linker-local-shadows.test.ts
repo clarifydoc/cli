@@ -284,7 +284,7 @@ afterAll(async () => {
 });
 
 const linksOf = (lang: string, sourceSymbol: string, callName = "kickoff", file?: string): SymbolLink[] =>
-  (results[lang]!.symbolLinks ?? []).filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName && (!file || l.sourceFile.endsWith(file)));
+  (results[lang]!.symbolLinks ?? []).filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName && (!file || l.sourceFile.endsWith(file)));
 
 describe("symbol-linker — a local binding shadows a same-file function of its name", () => {
   describe("Python", () => {

@@ -138,6 +138,11 @@ function stripCppType(raw: string): string {
   return stripTypeModifiers(noNs, "cpp");
 }
 
+/** Parameter type as written for overload ids (`const std::string&`), whitespace collapsed to one space between words. */
+function rawCppParamType(raw: string): string {
+  return raw.trim().replace(/\s+/g, (run, at: number, s: string) => (/\w/.test(s[at - 1] ?? "") && /\w/.test(s[at + run.length] ?? "") ? " " : ""));
+}
+
 function parseCppParam(paramText: string): ParamInfo | null {
   const trimmed = paramText.trim().replace(/\/\*.*?\*\//g, "");
   if (!trimmed || trimmed === "void") return null;
@@ -156,13 +161,28 @@ function parseCppParam(paramText: string): ParamInfo | null {
   const arrayStripped = core.replace(/\s*\[[^\]]*\]\s*$/, "");
   const m = arrayStripped.match(/^(.+?)([*&\s])\s*([a-zA-Z_]\w*)\s*$/);
   if (!m) {
-    return { name: "_", type: stripCppType(arrayStripped), defaultValue };
+    const stripped = stripCppType(arrayStripped);
+    const written = rawCppParamType(arrayStripped);
+    return {
+      name: "_",
+      type: stripped,
+      defaultValue,
+      ...(written && written !== stripped ? { typeAsWritten: written } : {}),
+    };
   }
   const typePart = (m[1] + m[2]).trim();
   // A pointer to a character is a C string, which a string literal is: the pointer stays, so overloads can tell
   // `log(const char*)` from `log(char)` (every other pointer and reference is dropped, as a receiver's type is).
   const type = stripCppType(typePart);
-  return { name: m[3]!, type: type && /\bchar\s*\*/.test(typePart) ? `${type}*` : type, defaultValue };
+  const stripped = type && /\bchar\s*\*/.test(typePart) ? `${type}*` : type;
+  const written = rawCppParamType(typePart);
+  // `type` stays stripped for linking; `typeAsWritten` keeps `const std::string&` for overload ids.
+  return {
+    name: m[3]!,
+    type: stripped,
+    defaultValue,
+    ...(written && written !== stripped ? { typeAsWritten: written } : {}),
+  };
 }
 
 function parseCppReturnType(line: string): string | null {

@@ -83,7 +83,7 @@ export function notACollection(names: string[]) {
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (from: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
 
   it("types a for…of variable and a callback parameter", () => {
     expect(target("persistLoop", "c.save")).toEqual(["Club.save:injection"]);

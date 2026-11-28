@@ -77,7 +77,10 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     if (!mayHoldAnonymousClass(root.text)) return;
     this.classFlow = null;
     for (const creation of root.descendantsOfType("object_creation_expression")) {
-      if (!isAnonymousClassCreation(creation) || creation.parent?.type !== "variable_declarator") continue;
+      if (!isAnonymousClassCreation(creation)) continue;
+      // A local / field initializer (`Runnable r = new Runnable() { … }`), not an argument `new X() { }` alone.
+      const parent = creation.parent;
+      if (parent?.type !== "variable_declarator" && parent?.type !== "assignment_expression") continue;
       const name = anonymousClassName(creation);
       const base = anonymousBaseOf(creation);
       const body = creation.children.find((c) => c.type === "class_body");
@@ -614,6 +617,11 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     const isExported = language === "kotlin"
       ? vis !== "private"
       : vis === "public" || (node.type === "constructor_declaration");
+    // Store the language default when the source writes none (Java package-private → `"package"`).
+    const visibility: FunctionInfo["visibility"] =
+      vis === "public" || vis === "private" || vis === "protected" ? vis
+      : language === "kotlin" ? "public"
+      : "package";
 
     const localTypes = extractLocalTypes(body, language);
     if (typeBounds.size > 0) for (const l of localTypes) if (l.type) l.type = boundedType(l.type, typeBounds) ?? l.type;
@@ -670,6 +678,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       ...(valueFlow.length > 0 ? { valueFlow } : {}),
       isAsync,
       isExported,
+      visibility,
       decorators,
       ...(requestAccess.length > 0 ? { requestAccess } : {}),
       calls,

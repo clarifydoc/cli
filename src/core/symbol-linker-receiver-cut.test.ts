@@ -199,7 +199,7 @@ afterAll(async () => {
 });
 
 const linksOf = (lang: string, sourceSymbol: string, callName: string): SymbolLink[] =>
-  (results[lang]!.symbolLinks ?? []).filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName && l.relation === "calls");
+  (results[lang]!.symbolLinks ?? []).filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName && l.relation === "calls");
 
 describe("symbol-linker — a cut receiver name is typed by no binding of the caller", () => {
   describe("TypeScript", () => {

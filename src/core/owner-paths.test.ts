@@ -59,10 +59,12 @@ describe("ownerIndex", () => {
     expect(local.functionSymbol("test_a", 2)).toBe("test_a");
   });
 
-  it("leaves a function inside a function, and two one-line classes, as they are", () => {
+  it("owns a function inside a function, and leaves two one-line classes as they are", () => {
     const flat = ownerIndex(file("x.js", [cls("A", 1, 1), cls("B", 1, 1)], [fn("outer", 3, 9), fn("inner", 4, 6)]));
-    expect(flat.nested).toBe(false);
-    expect(flat.functionSymbol("inner", 4)).toBe("inner");
+    expect(flat.functionSymbol("inner", 4)).toBe("outer.inner");
+    expect(flat.functionSymbol("outer", 3)).toBe("outer");
+    expect(flat.classSymbol("A", 1)).toBe("A");
+    expect(flat.classSymbol("B", 1)).toBe("B");
   });
 
   it("names a generated member of a nested one-line record, and a member the file's functions do not list", () => {

@@ -38,7 +38,7 @@ describe("C# project-wide using static", () => {
   });
 
   const targets = (symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.relation !== "reference").map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation !== "reference").map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`);
 
   it("a bare call finds the member of the class a project-level using static names, not a namesake's", () => {
     expect(targets("Shop.Fit")).toEqual(["Wheel -> Parts.cs::Parts.Wheel"]);

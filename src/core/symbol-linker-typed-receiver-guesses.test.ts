@@ -202,7 +202,7 @@ afterAll(async () => {
 });
 
 const linksOf = (lang: string, sourceSymbol: string, callName: string): SymbolLink[] =>
-  (results[lang]!.symbolLinks ?? []).filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName);
+  (results[lang]!.symbolLinks ?? []).filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName);
 
 describe("symbol-linker — name guesses respect the receiver", () => {
   describe("Ruby", () => {

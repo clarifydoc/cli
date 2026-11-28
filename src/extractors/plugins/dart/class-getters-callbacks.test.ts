@@ -124,7 +124,7 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
   });
 
   const reaches = (file: string, from: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === from && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.relation !== "reference").map((l) => `${l.callName}->${l.targetFile}::${l.targetSymbol}`);
 
   it("records a class, mixin and extension getter as a method with its constructions", () => {
     expect(reaches("lib/locator.dart", "Locator.flags")).toContain("FlagService->lib/gateways.dart::FlagService.FlagService");
@@ -148,9 +148,10 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
 
   if (name === "tree-sitter") {
     it("links each closure's callback call to what the parent passes, never to a same-named function elsewhere", () => {
-      const closures = new Set(summary.symbolLinks.filter((l) => l.sourceFile === "lib/screens.dart" && l.sourceSymbol.startsWith("<on")).map((l) => l.sourceSymbol));
+      const isClosure = (s: string) => /(?:^|\.)<on\w+@\d+>$/.test(s);
+      const closures = new Set(summary.symbolLinks.filter((l) => l.sourceFile === "lib/screens.dart" && isClosure(l.sourceSymbol)).map((l) => l.sourceSymbol));
       expect(closures.size).toBe(4);
-      for (const closure of summary.symbolLinks.filter((l) => l.sourceFile === "lib/screens.dart" && l.sourceSymbol.startsWith("<on")).map((l) => l.sourceSymbol)) {
+      for (const closure of [...closures]) {
         const rows = reaches("lib/screens.dart", closure).filter((r) => !r.startsWith("Club->"));
         expect(rows.length, closure).toBeGreaterThan(0);
         for (const row of rows) expect(row, closure).toMatch(/->lib\/screens\.dart::ClubPage\._save$/);

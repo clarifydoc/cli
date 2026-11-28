@@ -73,7 +73,7 @@ describe("C# namespace imports", () => {
   });
 
   const linkOf = (symbol: string, callName: string) => {
-    const link = summary.symbolLinks.find((l) => l.sourceSymbol === symbol && l.callName.endsWith(callName));
+    const link = summary.symbolLinks.find((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName.endsWith(callName));
     return link ? `${link.targetFile} ${link.targetSymbol} ${link.strategy}` : null;
   };
 
@@ -117,7 +117,7 @@ describe("C# extension methods on a typed receiver", () => {
     await rm(dir, { recursive: true, force: true });
   });
   const targets = (symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.callName.endsWith("club.Score")).map((l) => l.targetFile);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName.endsWith("club.Score")).map((l) => l.targetFile);
 
   it("links from a file that imports the namespace", () => {
     expect(targets("WithUsing.Run")).toEqual(["Extensions/ClubExtensions.cs"]);

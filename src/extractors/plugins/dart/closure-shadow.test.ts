@@ -59,7 +59,7 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
     await rm(dir, { recursive: true, force: true });
   });
 
-  const target = (from: string) => summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === "p.save").map((l) => l.targetSymbol);
+  const target = (from: string) => summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === "p.save").map((l) => l.targetSymbol);
 
   it("links nothing for a closure's own untyped parameter", () => {
     expect(target("shadowed")).toEqual([]);

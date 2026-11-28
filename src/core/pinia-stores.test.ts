@@ -176,25 +176,25 @@ describe("Pinia stores — components reach the API through store actions", () =
     // `${this.url}/${id}`: the state's url, never a bare `/${id}`.
     expect(call("src/stores/club-store.ts", 21)?.target).toBe("/api/league/clubs/${id}");
     expect(links("src/stores/club-store.ts")).toEqual(expect.arrayContaining([
-      "ClubStore.delete -> src/stores/club-store.ts:ClubStore._dropFromList",
-      "ClubStore.delete -> server/index.js:route:DELETE /api/league/clubs/:id",
+      "useClubStore.delete -> src/stores/club-store.ts:useClubStore._dropFromList",
+      "useClubStore.delete -> server/index.js:route:DELETE /api/league/clubs/:id",
     ]));
   });
 
   it("resolves a component's call on the store a closure holds, and the click reaches the action's request and the table behind it", () => {
-    expect(links("src/components/ClubList.vue")).toContain("remove -> src/stores/club-store.ts:ClubStore.delete");
-    const reach = summary.symbolReach?.find((r) => r.file === "src/components/ClubList.vue" && r.symbol === "remove");
+    expect(links("src/components/ClubList.vue")).toContain("setup.remove -> src/stores/club-store.ts:useClubStore.delete");
+    const reach = summary.symbolReach?.find((r) => r.file === "src/components/ClubList.vue" && (r.symbol === "remove" || r.symbol.endsWith(".remove")));
     const effects = reach?.effects.map((e) => `${e.kind} ${e.originFile}:${e.originSymbol}${e.kind === "api-call" ? "" : ` ${e.resource}`}`);
     expect(effects).toEqual(expect.arrayContaining([
-      "api-call src/stores/club-store.ts:ClubStore.delete",
+      "api-call src/stores/club-store.ts:useClubStore.delete",
       "db-write server/index.js:route:DELETE /api/league/clubs/:id clubs",
     ]));
     expect(summary.dataFlows?.filter((f) => f.entryFile === "src/components/ClubList.vue").map((f) => `${f.entryKind} ${f.effect} ${f.resource}`)).toContain("screen db-write clubs");
   });
 
   it("resolves a setup store's returned function through the store", () => {
-    expect(links("src/components/SquadView.vue")).toContain("refresh -> src/stores/player-store.ts:PlayerStore.load");
-    expect(links("src/stores/player-store.ts")).toContain("PlayerStore.load -> src/stores/player-store.ts:load");
+    expect(links("src/components/SquadView.vue")).toContain("refresh -> src/stores/player-store.ts:usePlayerStore.load()");
+    expect(links("src/stores/player-store.ts")).toContain("usePlayerStore.load() -> src/stores/player-store.ts:usePlayerStore.load(number)");
   });
 
   it("follows a URL helper whose branches assign a local before returning it", () => {

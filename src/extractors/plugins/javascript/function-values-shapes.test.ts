@@ -139,6 +139,6 @@ describe("function values: mixin of a mixin, kit by name, array props, arrow und
   });
 
   it("gives an arrow under a non-`on` prop its own function when it hands on no declared one, and keeps the handoff when it does", () => {
-    expect(dispatchFrom("src/r/Closer.jsx")).toEqual(["Closer -handleClose-> src/r/Page.jsx:<Closer:handleClose@9>", "Closer -handleClose-> src/r/Page.jsx:reload"]);
+    expect(dispatchFrom("src/r/Closer.jsx")).toEqual(["Closer -handleClose-> src/r/Page.jsx:Page.<Closer:handleClose@9>", "Closer -handleClose-> src/r/Page.jsx:Page.reload"]);
   });
 });

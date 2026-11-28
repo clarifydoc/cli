@@ -352,13 +352,13 @@ describe("functions handed down under any prop name, from a mixin, or bound", ()
       .sort();
 
   it("joins a React child's call of a destructured prop no `on` marks to the function the parent binds or an arrow passes on, at each binding", () => {
-    expect(linksFrom("web/src/KitRow.tsx")).toEqual(["KitRow -order-> web/src/SquadPage.tsx:orderKit via web/src/SquadPage.tsx:17,web/src/SquadPage.tsx:18"]);
+    expect(linksFrom("web/src/KitRow.tsx")).toEqual(["KitRow -order-> web/src/SquadPage.tsx:SquadPage.orderKit via web/src/SquadPage.tsx:17,web/src/SquadPage.tsx:18"]);
     // A function of the same name the child imports is that import, never a prop.
     expect(linksFrom("web/src/ScarfRow.tsx")).toEqual(["ScarfRow -order-> web/src/shop.ts:order"]);
   });
 
   it("follows a prop the middle component destructures and binds on again up to the page's function", () => {
-    expect(linksFrom("web/src/ConfirmBox.tsx")).toEqual(["<template> -onConfirm-> web/src/SquadPage.tsx:releasePlayer via web/src/ReleaseDialog.tsx:5"]);
+    expect(linksFrom("web/src/ConfirmBox.tsx")).toEqual(["<template> -onConfirm-> web/src/SquadPage.tsx:SquadPage.releasePlayer via web/src/ReleaseDialog.tsx:5"]);
   });
 
   it("joins a Vue child's prop call to the parent's mixin method, and the parent's own calls of it — never an import's namesake", () => {
@@ -479,20 +479,20 @@ describe("plain-JS components that destructure their props", () => {
 
   it("joins each prop the child calls — by its own name, its default's, or the name it renames it to — and keeps the import's namesake", () => {
     expect(linksFrom("src/BootRow.jsx")).toEqual([
-      "BootRow:10 -again-> src/BootList.jsx:reloadBoots",
+      "BootRow:10 -again-> src/BootList.jsx:BootList.reloadBoots",
       "BootRow:11 -refresh-> src/shop.js:refresh",
-      "BootRow:7 -order-> src/BootList.jsx:orderBoots",
-      "BootRow:8 -remove-> src/BootList.jsx:dropBoots",
-      "BootRow:9 -onSave-> src/BootList.jsx:saveBoots",
+      "BootRow:7 -order-> src/BootList.jsx:BootList.orderBoots",
+      "BootRow:8 -remove-> src/BootList.jsx:BootList.dropBoots",
+      "BootRow:9 -onSave-> src/BootList.jsx:BootList.saveBoots",
     ]);
   });
 
   it("follows a prop the middle component takes under another name up to the page's function", () => {
-    expect(linksFrom("src/PromptBox.jsx")).toEqual(["<template>:4 -onConfirm-> src/BootList.jsx:releaseKeeper"]);
+    expect(linksFrom("src/PromptBox.jsx")).toEqual(["<template>:4 -onConfirm-> src/BootList.jsx:BootList.releaseKeeper"]);
   });
 
   it("keeps a handler that names the prop through the props object it never destructures", () => {
-    expect(linksFrom("src/ShinPad.jsx")).toEqual(["<template>:4 -order-> src/BootList.jsx:orderBoots"]);
+    expect(linksFrom("src/ShinPad.jsx")).toEqual(["<template>:4 -order-> src/BootList.jsx:BootList.orderBoots"]);
   });
 });
 

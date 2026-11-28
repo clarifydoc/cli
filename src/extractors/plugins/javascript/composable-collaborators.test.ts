@@ -95,10 +95,10 @@ describe("a composable's collaborators", () => {
   });
 
   const from = (file: string, symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol).map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`))).map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`);
 
   it("reads a member destructured from another composable's result as that composable's", () => {
-    expect(from("src/composables/useCrud.ts", "save")).toContain("actions.updateClub -> src/composables/useGarageData.ts::clubActions.updateClub");
+    expect(from("src/composables/useCrud.ts", "save")).toContain("actions.updateClub -> src/composables/useGarageData.ts::useGarageData.updateClub");
   });
 
   it("reaches the parent's handler of the event a callback emits, for each component's own instance", () => {

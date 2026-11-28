@@ -21,7 +21,7 @@ async function scan(files: Record<string, string>): Promise<{ summary: ProjectAn
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.strategy}`);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.strategy}`);
 
 describe("Swift construction-chain calls on the regex front end", () => {
   it("names try await Club().sign() as Club.sign on Club", () => {

@@ -187,7 +187,7 @@ describe("a prop through the parent's binding, a value typed by its key", () => 
   });
 
   const from = (file: string, symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === symbol).map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}@${l.targetLine}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`))).map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}@${l.targetLine}`);
   const line = (needle: string) => FILES["src/composables/useApis.ts"]!.split("\n").findIndex((l) => l.includes(needle)) + 1;
 
   it("runs a child's watcher on a prop when the parent writes the ref it binds", () => {
@@ -204,7 +204,7 @@ describe("a prop through the parent's binding, a value typed by its key", () => 
 
   it("types a prop from the value every parent binds to it", () => {
     const watcher = summary.symbolLinks.find((l) => l.sourceFile === "src/components/ClubList.vue" && l.callName === "props.api.load");
-    expect(watcher && `${watcher.targetFile}::${watcher.targetSymbol}@${watcher.targetLine}`).toBe(`src/composables/useApis.ts::load@${line("useClubApi") + 1}`);
+    expect(watcher && `${watcher.targetFile}::${watcher.targetSymbol}@${watcher.targetLine}`).toBe(`src/composables/useApis.ts::useClubApi.load@${line("useClubApi") + 1}`);
     const other = summary.symbolLinks.find((l) => l.sourceFile === "src/components/PlayerList.vue" && l.callName === "props.api.load");
     expect(other && other.targetLine).toBe(line("usePlayerApi") + 1);
   });
@@ -214,14 +214,14 @@ describe("a prop through the parent's binding, a value typed by its key", () => 
   });
 
   it("types an injected local from what the provider handed the key", () => {
-    expect(from("src/components/LeagueDesk.vue", "relegateClub")).toEqual([`league.relegate -> src/composables/useApis.ts::relegate@${line("useLeague") + 1}`]);
+    expect(from("src/components/LeagueDesk.vue", "relegateClub")).toEqual([`league.relegate -> src/composables/useApis.ts::useLeague.relegate@${line("useLeague") + 1}`]);
     // The same key name from another module is another key.
-    expect(from("src/garage/GarageDesk.vue", "relegateCar")).toEqual([`garage.relegate -> src/composables/useApis.ts::relegate@${line("useGarage") + 1}`]);
+    expect(from("src/garage/GarageDesk.vue", "relegateCar")).toEqual([`garage.relegate -> src/composables/useApis.ts::useGarage.relegate@${line("useGarage") + 1}`]);
   });
 
   it("types a literal key's injected local when only the markup calls it", () => {
     const link = summary.symbolLinks.find((l) => l.sourceFile === "src/components/SquadDesk.vue" && l.callName === "squad.release");
-    expect(link?.targetSymbol).toBe("release");
+    expect(link?.targetSymbol).toBe("useSquad.release");
   });
 
   it("gives no type when two providers hand one key different values", () => {

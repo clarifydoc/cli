@@ -115,8 +115,8 @@ describe("a gateway exported as a factory's result", () => {
 
   it("reaches the factory from a mutation whose option names a member of the imported gateway", () => {
     expect(rows()).toEqual(expect.arrayContaining([
-      "onClose -close.mutateAsync-> web/src/gateways/League.gateway.ts#ClubApi.closeClub INFERRED",
-      "onGarage -garage.mutate-> web/src/other/Garage.gateway.ts#ClubApi.closeClub INFERRED",
+      "Panel.onClose -close.mutateAsync-> web/src/gateways/League.gateway.ts#ClubApi.closeClub INFERRED",
+      "Panel.onGarage -garage.mutate-> web/src/other/Garage.gateway.ts#ClubApi.closeClub INFERRED",
     ]));
   });
 
@@ -144,12 +144,12 @@ describe("a gateway exported as a factory's result", () => {
 
   it("carries a member's click to its own route only, never to a sibling member's", () => {
     const routesOf = (symbol: string): string[] => (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceFile === "web/src/gateways/League.gateway.ts" && l.sourceSymbol === symbol && l.strategy === "api-route")
+      .filter((l) => l.sourceFile === "web/src/gateways/League.gateway.ts" && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.strategy === "api-route")
       .map((l) => l.targetSymbol);
     expect(routesOf("ClubApi.closeClub")).toEqual(["route:DELETE /api/clubs/:id"]);
     expect(routesOf("ClubApi.getClubs")).toEqual(["route:GET /api/clubs"]);
     // The click's handler reaches the member (and so only its route); the factory itself holds no request.
-    expect(rows()).toContain("onClose -close.mutateAsync-> web/src/gateways/League.gateway.ts#ClubApi.closeClub INFERRED");
+    expect(rows()).toContain("Panel.onClose -close.mutateAsync-> web/src/gateways/League.gateway.ts#ClubApi.closeClub INFERRED");
     expect(rows().some((r) => r.startsWith("onClose ") && r.includes("#ClubApi INFERRED"))).toBe(false);
     expect(routesOf("ClubApi")).toEqual([]);
   });

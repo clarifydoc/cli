@@ -97,8 +97,8 @@ describe("a component imported through a barrel", () => {
       .sort();
 
   it("binds the callback to the page that wrote the tag, under the name it imported", () => {
-    expect(into(react, "dispatch:prop-callback", "src/ui/ConfirmDialog.tsx")).toEqual(["ClubPage.tsx:dropClub", "MatchPage.tsx:dropMatch"]);
-    expect(into(react, "dispatch:prop-callback", "src/ui/Whistle.tsx")).toEqual(["RefPage.tsx:blow"]);
+    expect(into(react, "dispatch:prop-callback", "src/ui/ConfirmDialog.tsx")).toEqual(["ClubPage.tsx:ClubPage.dropClub", "MatchPage.tsx:MatchPage.dropMatch"]);
+    expect(into(react, "dispatch:prop-callback", "src/ui/Whistle.tsx")).toEqual(["RefPage.tsx:RefPage.blow"]);
   });
 
   it("never reaches the namesake in another folder, or a member the barrel does not export", () => {
@@ -112,8 +112,8 @@ describe("a component imported through a barrel", () => {
     const gate = usageGate(react.symbolLinks);
     const child = keyOf("src/ui/ConfirmDialog.tsx", "ConfirmDialog");
     const state = gate.forward("", keyOf("src/pages/ClubPage.tsx", "ClubPage"), child)!;
-    expect(gate.forward(state, child, keyOf("src/pages/MatchPage.tsx", "dropMatch"))).toBeNull();
-    expect(gate.forward(state, child, keyOf("src/pages/ClubPage.tsx", "dropClub"))).not.toBeNull();
+    expect(gate.forward(state, child, keyOf("src/pages/MatchPage.tsx", "MatchPage.dropMatch"))).toBeNull();
+    expect(gate.forward(state, child, keyOf("src/pages/ClubPage.tsx", "ClubPage.dropClub"))).not.toBeNull();
   });
 
   it("follows a Vue default re-export to the component file", () => {
@@ -123,7 +123,7 @@ describe("a component imported through a barrel", () => {
   });
 
   it("follows nested namespaces, an `export * as` namespace and a CommonJS namespace to the member", () => {
-    expect(into(react, "dispatch:prop-callback", "src/kit/forms/Dialog.tsx")).toEqual(["CjsPage.jsx:saveCjs", "NamedNsPage.tsx:saveNamed", "NestPage.tsx:saveNest", "OneHopPage.tsx:saveHop"]);
+    expect(into(react, "dispatch:prop-callback", "src/kit/forms/Dialog.tsx")).toEqual(["CjsPage.jsx:CjsPage.saveCjs", "NamedNsPage.tsx:NamedNsPage.saveNamed", "NestPage.tsx:NestPage.saveNest", "OneHopPage.tsx:OneHopPage.saveHop"]);
   });
 
   it("refuses a name two files of an `export *` both define, and a nested member nothing exports", () => {

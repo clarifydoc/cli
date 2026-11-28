@@ -71,9 +71,9 @@ describe("members a composable returns by spreading a sub-composable's result", 
     const summary = await loadReportSummary(join(dir, ".clarifydoc"));
     const links = (summary.symbolLinks ?? []).filter((l) => l.sourceFile === "src/pages/Squad.vue" && ["signPlayer", "cancelOrder", "benchAll"].includes(l.callName ?? ""));
     expect(links.map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`).sort()).toEqual([
-      "benchAll -> src/composables/use-squad-page.ts::benchAll",
-      "cancelOrder -> src/composables/use-squad-crud.ts::cancelOrder",
-      "signPlayer -> src/composables/use-squad-crud.ts::signPlayer",
+      "benchAll -> src/composables/use-squad-page.ts::useSquadPage.benchAll",
+      "cancelOrder -> src/composables/use-squad-crud.ts::useSquadCrud.cancelOrder",
+      "signPlayer -> src/composables/use-squad-crud.ts::useSquadCrud.signPlayer",
     ]);
   });
 });

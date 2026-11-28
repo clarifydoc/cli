@@ -22,7 +22,7 @@ async function summaryOf(files: Record<string, string>): Promise<{ summary: Proj
 }
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
-  summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => l.targetSymbol);
+  summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => l.targetSymbol);
 
 function suite(name: string, files: Record<string, string>, check: (t: (from: string, call: string) => string[]) => void): void {
   describe(name, () => {

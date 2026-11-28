@@ -47,7 +47,7 @@ describe.each([
   });
 
   const linkOf = (symbol: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetFile}`).sort();
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetFile}`).sort();
 
   it("links a call on a typed lowercase class to the definition its own header's .cpp holds", () => {
     expect(linkOf("first_user")).toEqual(["g.park -> low/garage.cpp"]);

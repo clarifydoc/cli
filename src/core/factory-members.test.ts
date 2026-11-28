@@ -95,12 +95,12 @@ describe("calls on a project factory's result", () => {
     const links = await linksOf("src/pages/Clubs.vue");
     const row = (l: (typeof links)[number]) => `${l.callName} -> ${l.targetFile.split("/").pop()}::${l.targetSymbol}`;
     const shown = links.map(row);
-    expect(shown).toContain("clubActions.refresh -> use-clubs.ts::actions.refresh");
-    expect(shown).toContain("clubActions.rename -> use-clubs.ts::actions.rename");
-    expect(shown).toContain("load -> use-clubs.ts::load");
+    expect(shown).toContain("clubActions.refresh -> use-clubs.ts::useClubs.refresh");
+    expect(shown).toContain("clubActions.rename -> use-clubs.ts::useClubs.rename");
+    expect(shown).toContain("load -> use-clubs.ts::useClubs.load");
     // Inside a method of the returned object, `this` is that object: its sibling method.
     const inner = (await linksOf("src/composables/use-clubs.ts")).map(row);
-    expect(inner).toContain("actions.archive -> use-clubs.ts::actions.archive");
+    expect(inner).toContain("actions.archive -> use-clubs.ts::useClubs.archive");
     // A method the returned object lacks, and an Array builtin on a returned value: no link, above all not the factory.
     expect(links.filter((l) => l.callName === "clubActions.vanish")).toEqual([]);
     expect(links.filter((l) => /toReversed/.test(l.callName))).toEqual([]);
@@ -110,7 +110,7 @@ describe("calls on a project factory's result", () => {
   it("links a store action by its name, `get` and `search` included, to the action", async () => {
     const links = await linksOf("src/pages/Players.vue");
     const shown = links.filter((l) => l.callName.startsWith("playersStore.")).map((l) => `${l.callName} -> ${l.targetSymbol}`);
-    expect(shown.sort()).toEqual(["playersStore.get -> actions.get", "playersStore.search -> actions.search"]);
+    expect(shown.sort()).toEqual(["playersStore.get -> usePlayersStore.get", "playersStore.search -> usePlayersStore.search"]);
   });
 });
 

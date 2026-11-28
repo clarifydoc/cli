@@ -192,7 +192,7 @@ describe("same-name precision in the symbol linker", () => {
 
   /** The calls `symbol` in `file` makes, as `callName -> file::target [confidence]`. */
   const from = (file: string, symbol: string) => summary.symbolLinks
-    .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.strategy !== "reference")
+    .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.strategy !== "reference")
     .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}${l.confidence === "AMBIGUOUS" ? " [AMBIGUOUS]" : ""}`)
     .sort();
 
@@ -235,7 +235,7 @@ describe("same-name precision in the symbol linker", () => {
   });
 
   it("Java: calls of one name on one line choose an overload when they all agree on it", () => {
-    const at = (sym: string, call: string) => summary.symbolLinks.filter((l) => l.sourceSymbol === sym && l.callName === call).map((l) => l.targetLine);
+    const at = (sym: string, call: string) => summary.symbolLinks.filter((l) => (l.sourceSymbol === sym || l.sourceSymbol.endsWith(`.${sym}`)) && l.callName === call).map((l) => l.targetLine);
     // `has(left, role) || has(right, role)`: both two-argument calls, so the two-argument overload.
     expect(at("Formation.has(String)", "has")).toEqual([8]);
     // `of("away", "keeper", "striker")` and `of("home", "keeper")`: neither fits a boolean second parameter.

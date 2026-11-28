@@ -242,14 +242,14 @@ describe("Vuex mutations and state watchers, composable computeds", () => {
     const f = "components/ClubTotal.vue";
     const links = all("dispatch:store-watch");
     expect(links).toEqual(expect.arrayContaining([
-      `composables/useClubs.js::load --clubs--> ${f}::<watch@6>`,
-      `composables/useClubs.js::load --clubs--> ${f}::<watch@7>`,
+      `composables/useClubs.js::useClubs.load --clubs--> ${f}::<watch@6>`,
+      `composables/useClubs.js::useClubs.load --clubs--> ${f}::<watch@7>`,
       // `visible` also reads the filter, a ref only the composable holds
-      `composables/useClubs.js::setFilter --filter--> ${f}::<watch@7>`,
-      "composables/usePlayers.js::load --players--> components/PlayerTotal.vue::<watch@6>",
+      `composables/useClubs.js::useClubs.setFilter --filter--> ${f}::<watch@7>`,
+      "composables/usePlayers.js::usePlayers.load --players--> components/PlayerTotal.vue::<watch@6>",
     ]));
     // `total` reads the list, never the filter; each composable's watchers answer to its own writes only
-    expect(links).not.toContain(`composables/useClubs.js::setFilter --filter--> ${f}::<watch@6>`);
+    expect(links).not.toContain(`composables/useClubs.js::useClubs.setFilter --filter--> ${f}::<watch@6>`);
     expect(links.filter((l) => l.includes("usePlayers") && l.includes(f))).toEqual([]);
     expect(links.filter((l) => l.includes("useClubs") && l.includes("PlayerTotal"))).toEqual([]);
   });
@@ -259,6 +259,6 @@ describe("Vuex mutations and state watchers, composable computeds", () => {
     // `ClubBadge` has its own `useClubs()` state and never calls `load`
     expect(links.filter((l) => l.includes("ClubBadge"))).toEqual([]);
     // `user` lives at module level: a login anywhere runs the menu's watcher
-    expect(links).toContain("composables/useSession.js::login --user--> components/SessionMenu.vue::<watch@6>");
+    expect(links).toContain("composables/useSession.js::useSession.login --user--> components/SessionMenu.vue::<watch@6>");
   });
 });

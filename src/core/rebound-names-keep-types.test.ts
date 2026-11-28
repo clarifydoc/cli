@@ -17,7 +17,7 @@ async function build(prefix: string, files: Record<string, string>): Promise<{ d
 }
 
 const targets = (s: ProjectAnalysis, from: string, callName: string): string[] =>
-  s.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}`);
+  s.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}`);
 
 describe("a rebound name does not keep its documented or module type", () => {
   let dir = "";

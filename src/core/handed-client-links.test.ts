@@ -129,8 +129,8 @@ describe("a client handed to the factory that builds a store", () => {
   });
 
   it("links a member of what a factory returns to the factory's own nested function, through a barrel and a renamed binding", () => {
-    const at = (symbol: string) => summary.symbolLinks.filter((l) => l.sourceFile === "web/pages/fixtures.ts" && l.sourceSymbol === symbol && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
-    expect(at("loadMore")).toEqual(["web/composables/use-fixtures.ts::fetchPage"]);
-    expect(at("remove")).toEqual(["web/composables/use-fixtures.ts::removeClub"]);
+    const at = (symbol: string) => summary.symbolLinks.filter((l) => l.sourceFile === "web/pages/fixtures.ts" && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
+    expect(at("loadMore")).toEqual(["web/composables/use-fixtures.ts::useFixtures.fetchPage"]);
+    expect(at("remove")).toEqual(["web/composables/use-fixtures.ts::useFixtures.removeClub"]);
   });
 });

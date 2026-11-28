@@ -351,7 +351,7 @@ describe("value-flow: a call the facts cannot follow keeps the links it had (rea
   /** Every link out of `symbol`, as `call -> file::target`. */
   const linksOf = (analyses: FileAnalysis[], symbol: string): string[] =>
     buildSymbolLinks(analyses)
-      .filter((l) => l.sourceSymbol === symbol)
+      .filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)))
       .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}`)
       .sort();
 

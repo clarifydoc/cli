@@ -17,7 +17,7 @@ async function scan(files: Record<string, string>): Promise<{ summary: ProjectAn
 }
 
 const targets = (s: ProjectAnalysis, from: string, call: string): string[] =>
-  s.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === call).map((l) => l.targetSymbol).sort();
+  s.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === call).map((l) => l.targetSymbol).sort();
 
 describe("a type parameter's bound types the parameter written as it (Java)", () => {
   let summary: ProjectAnalysis;

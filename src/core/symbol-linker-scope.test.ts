@@ -24,7 +24,7 @@ const file = (filePath: string, language: string, opts: { functions?: FunctionIn
   } as unknown as FileAnalysis);
 
 const from = (links: SymbolLink[], sourceSymbol: string, callName: string) =>
-  links.filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName);
+  links.filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName);
 
 describe("symbol-linker — a bare call resolves in the caller's own class first", () => {
   it("links `Club.play(){ load(); }` to Club's load, not the Squad declared above it (Kotlin)", () => {
@@ -189,7 +189,7 @@ describe("symbol-linker — an Objective-C call of a C function declared in a he
 describe("symbol-linker — nested functions of one name resolve to the nearest in scope", () => {
   const imp = (source: string, name: string) => ({ source, specifiers: [name], isDefault: false, isNamespace: false, isType: false, line: 1 });
   const target = (links: SymbolLink[], sourceSymbol: string, callName: string, line?: number) =>
-    links.filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName && (line === undefined || l.sourceLine === line))
+    links.filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName && (line === undefined || l.sourceLine === line))
       .map((l) => `${l.targetFile}:${l.targetLine}`);
 
   it("links each caller to its own inner function, and an outside caller to the top-level one", () => {
@@ -281,7 +281,7 @@ describe("symbol-linker — nested functions of one name resolve to the nearest 
 describe("symbol-linker — Python looks a bare name up lexically", () => {
   const imp = (source: string, name: string) => ({ source, specifiers: [name], isDefault: false, isNamespace: false, isType: false, line: 1 });
   const targets = (links: SymbolLink[], sourceSymbol: string, callName: string) =>
-    links.filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName).map((l) => `${l.targetFile}:${l.targetLine}`);
+    links.filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetLine}`);
   const models = file("league/models.py", "python", {
     classes: [cls("Club", 1, 3, [fn("__init__", 2, 3)]), cls("Inner", 6, 8, [fn("kick", 7, 8)])],
   });
@@ -341,7 +341,7 @@ describe("symbol-linker — Python looks a bare name up lexically", () => {
 
 describe("symbol-linker — a Ruby class name is looked up in the namespaces open where it is written", () => {
   const targets = (links: SymbolLink[], sourceSymbol: string) =>
-    links.filter((l) => l.sourceSymbol === sourceSymbol && l.callName === "Helper.new").map((l) => `${l.targetFile}:${l.targetSymbol}`);
+    links.filter((l) => (l.sourceSymbol === sourceSymbol || l.sourceSymbol.endsWith(`.${sourceSymbol}`)) && l.callName === "Helper.new").map((l) => `${l.targetFile}:${l.targetSymbol}`);
   const topHelper = file("lib/helper.rb", "ruby", { classes: [cls("Helper", 1, 5, [fn("initialize", 2, 4)])] });
   const leagueHelper = file("lib/league/helper.rb", "ruby", {
     classes: [cls("League", 1, 7, [], { kind: "module" }), cls("Helper", 2, 6, [fn("initialize", 3, 5)])],

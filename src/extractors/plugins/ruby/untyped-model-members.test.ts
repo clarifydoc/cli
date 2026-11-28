@@ -32,7 +32,7 @@ describe("ActiveRecord member names on a receiver the project cannot type", () =
   });
 
   const at = (symbol: string, line: number) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === symbol && l.sourceLine === line && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.sourceLine === line && l.relation === "calls").map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
   it("never links a query or persistence name to the one class that happens to define it", () => {
     expect(at("Team.lineup", 5).filter((t) => t.includes("Mascot"))).toEqual([]);

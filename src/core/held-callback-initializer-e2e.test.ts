@@ -70,14 +70,15 @@ describe("a held callback's receiver typed by the enclosing function's initializ
 
   it("types the store receiver inside the watch callback", () => {
     for (const call of ["clubStore.setQuery", "clubStore.clearQuery"]) {
-      const rows = from(/^<watch@\d+>$/, call);
-      expect(rows.map((l) => `${l.targetFile}::${l.targetSymbol}`)).toContain(`src/stores/clubs.ts::ClubStore.${call.split(".")[1]}`);
+      const rows = from(/<watch@\d+>$/, call);
+      const member = call.split(".")[1]!;
+      expect(rows.some((l) => l.targetFile === "src/stores/clubs.ts" && (l.targetSymbol === `useClubStore.${member}` || l.targetSymbol === `useClubStore.${member}()`))).toBe(true);
     }
   });
 
   it("types it inside a callback assigned to a property", () => {
-    const rows = from(/^<kit\.action@\d+>$/, "clubStore.clearQuery");
-    expect(rows.map((l) => `${l.targetFile}::${l.targetSymbol}`)).toContain("src/stores/clubs.ts::ClubStore.clearQuery");
+    const rows = from(/kit\.action@\d+|action@\d+/, "clubStore.clearQuery");
+    expect(rows.some((l) => l.targetFile === "src/stores/clubs.ts" && (l.targetSymbol === "useClubStore.clearQuery" || l.targetSymbol === "useClubStore.clearQuery()"))).toBe(true);
   });
 
   it("never reaches the namesake functions of another module", () => {

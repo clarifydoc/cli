@@ -72,7 +72,7 @@ describe("Kotlin receivers, end to end", () => {
   const reached = async (file: string, symbol: string, callName: string) => {
     const summary = await loadReportSummary(join(dir, "out"));
     return (summary.symbolLinks ?? [])
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.callName === callName)
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName)
       .map((l) => `${l.targetFile}:${l.targetSymbol}`);
   };
 

@@ -99,7 +99,7 @@ def plain(names: list[str]):
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (from: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
 
   it("types the target of a for loop over a list or an iterable", () => {
     expect(target("persist", "c.save")).toEqual(["Club.save:injection"]);

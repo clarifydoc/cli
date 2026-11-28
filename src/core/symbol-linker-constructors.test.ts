@@ -296,7 +296,7 @@ describe("C# accessors and chained constructors link", () => {
       ].join("\n"),
     }, "csharp");
     const links = buildSymbolLinks(analyses).filter((l) => l.sourceSymbol !== "(reference)");
-    const from = (sym: string) => links.filter((l) => l.sourceSymbol === sym).map((l) => `${l.callName} -> ${l.targetSymbol}@${l.targetLine} [${l.strategy}]`);
+    const from = (sym: string) => links.filter((l) => (l.sourceSymbol === sym || l.sourceSymbol.endsWith(`.${sym}`))).map((l) => `${l.callName} -> ${l.targetSymbol}@${l.targetLine} [${l.strategy}]`);
     expect(from("Club.Total")).toEqual(["Tally -> Club.Tally@8 [direct]"]);
     expect(from("Club.Club")).toEqual(expect.arrayContaining(["new Club -> Club.Club@5 [constructor]"]));
     expect(from("Giants.Giants")).toEqual(["new Club -> Club.Club@6 [constructor]"]);

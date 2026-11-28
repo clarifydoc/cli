@@ -47,7 +47,7 @@ end
 `;
 
 const linkOf = (links: SymbolLink[], symbol: string, callName: string) =>
-  links.filter((l) => l.sourceSymbol === symbol && l.callName === callName).map((l) => `${l.targetSymbol} ${l.confidence}`);
+  links.filter((l) => (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.callName === callName).map((l) => `${l.targetSymbol} ${l.confidence}`);
 
 describe("Ruby: a bare call in a class with an ancestor the project does not declare", () => {
   it("is a guess when it lands outside the class — the unseen base or mixin may define it", () => {

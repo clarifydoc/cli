@@ -116,7 +116,7 @@ end
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (callName: string, from: string) =>
-    summary.symbolLinks.filter((l) => l.callName === callName && l.sourceSymbol === from).map((l) => `${l.targetFile}::${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.callName === callName && (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`))).map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
   it("follows a chain off a typed local through the readers to the method", () => {
     expect(target("club.stadium.stadium_name", "Scout.run")).toEqual(["app/models/stadium.rb::Stadium.stadium_name"]);

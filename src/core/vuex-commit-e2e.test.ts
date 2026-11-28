@@ -91,7 +91,7 @@ describe("vuex commit joins its mutation", () => {
 
   const from = (file: string, symbol: string) =>
     links
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
       .map((l) => `${l.callName} -> ${l.targetFile}#${l.targetSymbol} ${l.confidence}`)
       .sort();
 

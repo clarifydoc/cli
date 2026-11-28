@@ -123,7 +123,7 @@ describe("a store action named by an imported constant, and a store picked by a 
 
   const from = (file: string, symbol: string) =>
     links
-      .filter((l) => l.sourceFile === file && l.sourceSymbol === symbol && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
+      .filter((l) => l.sourceFile === file && (l.sourceSymbol === symbol || l.sourceSymbol.endsWith(`.${symbol}`)) && l.relation !== "reference" && /dispatch/.test(l.strategy ?? ""))
       .map((l) => `${l.targetFile}#${l.targetSymbol} ${l.confidence}${l.viaUsage ? ` via ${l.viaUsage.map((u) => `${u.file}:${u.line}`).join(",")}` : ""}`)
       .sort();
 
@@ -142,6 +142,6 @@ describe("a store action named by an imported constant, and a store picked by a 
       links
         .filter((l) => l.sourceFile === "src/components/Picker.vue" && l.sourceSymbol === "add" && l.callName === "stores[].actions.createOne")
         .map((l) => `${l.targetFile}#${l.targetSymbol} via ${(l.viaUsage ?? []).map((u) => `${u.file}:${u.line}`).join(",")}`),
-    ).toEqual(["src/composables/use-club-store.ts#actions.createOne via src/pages/DeskPage.vue:2"]);
+    ).toEqual(["src/composables/use-club-store.ts#useClubStore.createOne via src/pages/DeskPage.vue:2"]);
   });
 });

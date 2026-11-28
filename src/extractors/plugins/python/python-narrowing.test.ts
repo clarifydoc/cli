@@ -141,7 +141,7 @@ def dyn2():
   afterAll(async () => rm(dir, { recursive: true, force: true }));
 
   const target = (from: string, callName: string) =>
-    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
+    summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetSymbol}:${l.strategy}`);
 
   it("types cls inside a classmethod as its class", () => {
     expect(target("Club.build", "cls.drill")).toEqual(["Club.drill:direct"]);
