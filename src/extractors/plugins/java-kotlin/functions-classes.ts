@@ -197,18 +197,6 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       const fieldFlow = constructorFieldFlow(headerFields, primary.line);
       if (fieldFlow.length > 0) primary.valueFlow = fieldFlow;
     }
-    if (body) this.collectMembers(body, lang, methods, properties, primary);
-    // Kotlin `data class Dto(val a: String)` and a Java `record Dto(String a)`
-    // declare their fields in the header, not the body — the request-model
-    // shape in both languages. Without these, DTOs have zero properties.
-    this.collectHeaderProperties(node, lang, properties, primary);
-    if (lang === "java") propagateCtorQualifiers(methods, properties, body, name);
-
-    // Java: default visibility is package-private (not public)
-    // Kotlin: default visibility is public
-    const vis = this.getVisibility(node);
-    const isExported = lang === "kotlin" ? vis !== "private" : vis === "public" || vis === null;
-
     // Kotlin parses `interface X` as a class_declaration carrying an `interface`
     // keyword token; Java uses a dedicated `interface_declaration`. Marking
     // `kind` is what lets `buildInterfaceImplMap` seed the interface (and thus
@@ -220,6 +208,17 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       node.type === "interface_declaration" ||
       isAnnotationType ||
       node.children.some((c) => c.type === "interface");
+    if (body) this.collectMembers(body, lang, methods, properties, primary, isInterface);
+    // Kotlin `data class Dto(val a: String)` and a Java `record Dto(String a)`
+    // declare their fields in the header, not the body — the request-model
+    // shape in both languages. Without these, DTOs have zero properties.
+    this.collectHeaderProperties(node, lang, properties, primary);
+    if (lang === "java") propagateCtorQualifiers(methods, properties, body, name);
+
+    // Java: default visibility is package-private (not public)
+    // Kotlin: default visibility is public
+    const vis = this.getVisibility(node);
+    const isExported = lang === "kotlin" ? vis !== "private" : vis === "public" || vis === null;
     // Java `enum X { A, B }` / Kotlin `enum class X { A, B }`: the constants
     // are the members a request schema lists.
     const isEnum = node.type === "enum_declaration" || node.children.some((c) => c.type === "enum");
@@ -307,19 +306,20 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     methods: FunctionInfo[],
     properties: PropertyInfo[],
     primary: FunctionInfo | null,
+    interfaceMembers = false,
   ): void {
     for (const member of body.children) {
       // A Java enum's fields, constructor and methods follow its constants
       // inside an `enum_body_declarations` node.
       if (member.type === "enum_body_declarations") {
-        this.collectMembers(member, lang, methods, properties, primary);
+        this.collectMembers(member, lang, methods, properties, primary, interfaceMembers);
       } else if (
         member.type === "method_declaration" ||
         member.type === "function_declaration" ||
         member.type === "constructor_declaration" ||
         member.type === "secondary_constructor"
       ) {
-        methods.push(this.parseMethod(member, lang));
+        methods.push(this.parseMethod(member, lang, interfaceMembers));
       } else if (
         member.type === "field_declaration" ||
         member.type === "property_declaration" ||
@@ -387,6 +387,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
             returnType: member.childForFieldName("type")?.text ?? null,
             isAsync: false,
             isExported: true,
+            visibility: "public",
             decorators: [],
             calls: [],
             line: member.startPosition.row + 1,
@@ -398,7 +399,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         // calls and data access still attribute to a trace symbol.
         const inner = this.findChildByType(member, "class_body");
         const before = methods.length;
-        if (inner) this.collectMembers(inner, lang, methods, properties, null);
+        if (inner) this.collectMembers(inner, lang, methods, properties, null, interfaceMembers);
         // A companion's functions are called on the class (`Logger.create()`), never on an instance.
         if (member.type === "companion_object") for (let i = before; i < methods.length; i++) methods[i]!.classLevel = true;
       }
@@ -512,7 +513,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     }
   }
 
-  private parseMethod(node: Node, language: JkLang): FunctionInfo {
+  private parseMethod(node: Node, language: JkLang, interfaceMember = false): FunctionInfo {
     const name =
       this.getJkName(node) !== "anonymous"
         ? this.getJkName(node)
@@ -617,10 +618,11 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     const isExported = language === "kotlin"
       ? vis !== "private"
       : vis === "public" || (node.type === "constructor_declaration");
-    // Store the language default when the source writes none (Java package-private → `"package"`).
+    // Store the language default when the source writes none (Java package-private → `"package"`;
+    // interface and annotation members are implicitly public).
     const visibility: FunctionInfo["visibility"] =
       vis === "public" || vis === "private" || vis === "protected" ? vis
-      : language === "kotlin" ? "public"
+      : language === "kotlin" || interfaceMember ? "public"
       : "package";
 
     const localTypes = extractLocalTypes(body, language);

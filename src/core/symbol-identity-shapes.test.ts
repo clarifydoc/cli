@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
-import { ownerIndex, symbolAnswersTo, functionIds } from "./owner-paths.js";
+import { ownerIndex, symbolAnswersTo, functionIds, bareSymbol } from "./owner-paths.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo } from "../types/analysis.js";
 
 /**
@@ -54,6 +54,27 @@ describe("Rust inherent vs trait method ids", () => {
     expect(symbolAnswersTo("Club.name(Named)", "club.name")).toBe(true);
     expect(symbolAnswersTo("Club.name(Named)", "club.name(Named)")).toBe(true);
     expect(symbolAnswersTo("Club.name", "club.name(Named)")).toBe(false);
+  });
+
+  it("splits two trait methods of the same name (Display/Debug fmt) even without an inherent", () => {
+    const club = cls("Club", 1, 20, [
+      fn("fmt", 3, 5, { traitImpl: "Display" }),
+      fn("fmt", 10, 12, { traitImpl: "Debug" }),
+    ]);
+    const ix = ownerIndex(file("rust", [club]));
+    expect(ix.functionSymbol("Club.fmt", 3)).toBe("Club.fmt(Display)");
+    expect(ix.functionSymbol("Club.fmt", 10)).toBe("Club.fmt(Debug)");
+  });
+
+  it("keeps a JS private member's # through bareSymbol and cfg stripping", () => {
+    const club = cls("Club", 1, 20, [fn("#secret", 3, 5), fn("#other", 10, 12)]);
+    const a = file("typescript", [club]);
+    a.filePath = "club.ts";
+    const ix = ownerIndex(a);
+    expect(ix.functionSymbol("Club.#secret", 3)).toBe("Club.#secret");
+    expect(ix.functionSymbol("Club.#other", 10)).toBe("Club.#other");
+    expect(bareSymbol("Club.#secret")).toBe("Club.#secret");
+    expect(bareSymbol("Club.save#unix")).toBe("Club.save");
   });
 
   it("splits cfg variants only when two predicates collide", () => {

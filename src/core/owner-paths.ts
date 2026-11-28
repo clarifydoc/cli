@@ -217,6 +217,7 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   const classByKey = new Map<string, Node>();
   const fnByKey = new Map<string, Node>();
   const fnsByName = new Map<string, Node[]>();
+  const fnsByLine = new Map<number, Node[]>();
   for (const n of nodes) {
     symbolOf(n);
     if (n.kind === "class") classByKey.set(`${n.name}|${n.line}`, n);
@@ -225,6 +226,9 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       const list = fnsByName.get(n.name);
       if (list) list.push(n);
       else fnsByName.set(n.name, [n]);
+      const at = fnsByLine.get(n.line);
+      if (at) at.push(n);
+      else fnsByLine.set(n.line, [n]);
     }
   }
   // Ids of members are final only once every class and function has its owner path.
@@ -252,10 +256,12 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       if (exact) return exact.q!;
       // A leaf name at a declaration line (LSP merge, a bare handler): the function that starts there.
       const leaf = bareSymbol(name);
-      for (const n of nodes) {
-        if (n.kind !== "fn" || n.line !== line) continue;
-        const q = n.q!;
-        if (n.name === name || n.name === leaf || n.name.endsWith(`.${leaf}`) || bareSymbol(q) === leaf || bareSymbol(q).endsWith(`.${leaf}`)) return q;
+      const atLine = fnsByLine.get(line);
+      if (atLine) {
+        for (const n of atLine) {
+          const q = n.q!;
+          if (n.name === name || n.name === leaf || n.name.endsWith(`.${leaf}`) || bareSymbol(q) === leaf || bareSymbol(q).endsWith(`.${leaf}`)) return q;
+        }
       }
       return classByKey.get(`${name}|${line}`)?.q ?? memberOfUniqueClass(name);
     },
@@ -351,7 +357,9 @@ function spellTraitMethods(nodes: Node[]): void {
     if (g.length < 2) continue;
     const inherent = g.some((n) => !n.traitImpl);
     const traits = g.filter((n) => n.traitImpl);
-    if (!inherent || traits.length === 0) continue;
+    if (traits.length === 0) continue;
+    // Inherent + trait(s), or two+ traits of the same name (`Display`/`Debug` both `fmt`): each trait is suffixed.
+    if (!inherent && traits.length < 2) continue;
     for (const n of traits) if (n.traitImpl) n.q = `${q}(${n.traitImpl})`;
   }
 }
@@ -376,10 +384,19 @@ function spellCfgVariants(nodes: Node[]): void {
   }
 }
 
-/** The name a symbol answers to without its parameter types (`Squad.Pick(int)` → `Squad.Pick`) or cfg suffix. */
+/**
+ * The name a symbol answers to without its parameter types (`Squad.Pick(int)` → `Squad.Pick`) or a cfg
+ * suffix (`Club.save#unix` → `Club.save`). A JS/TS private member keeps its `#` (`Club.#secret`): the cfg
+ * marker is only a `#` that is not the first character of the last dotted segment.
+ */
 export function bareSymbol(symbol: string): string {
-  const hash = symbol.indexOf("#");
-  const base = hash > 0 ? symbol.slice(0, hash) : symbol;
+  const hash = symbol.lastIndexOf("#");
+  let base = symbol;
+  if (hash > 0) {
+    const afterDot = symbol.lastIndexOf(".", hash);
+    // `#` starts the last segment → private field/method; otherwise a cfg predicate.
+    if (afterDot !== hash - 1) base = symbol.slice(0, hash);
+  }
   const open = base.indexOf("(");
   return open > 0 && base.endsWith(")") ? base.slice(0, open) : base;
 }

@@ -1724,9 +1724,9 @@ export interface FunctionInfo {
    */
   visibility?: "public" | "private" | "protected" | "package" | null;
   /**
-   * C++: the other half of a header ↔ out-of-line definition pair (`Club::play` in the `.cpp` points at the
-   * declaration in the included header, and the reverse). Ids stay `file::symbol`; this is the join. Omitted when
-   * unpaired.
+   * C++: on an out-of-line definition, the declaration in the included header (`Club::play` in the `.cpp` points at
+   * the prototype line). Header prototypes are not `ClassInfo` methods (they would steal links from the definition),
+   * so the reverse is not stored. Ids stay `file::symbol`; this is the join. Omitted when unpaired.
    */
   pairedWith?: { file: string; line: number };
   /**

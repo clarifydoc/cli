@@ -38,4 +38,29 @@ describe("C++ header ↔ implementation pairing", () => {
       { file: "Club.h", line: 6 },
     ]);
   });
+
+  it("escapes operator names so operator++ does not crash the pass", async () => {
+    const opDir = await mkdtemp(join(tmpdir(), "clarifydoc-cpp-op-"));
+    try {
+      await writeFile(join(opDir, "Fraction.h"), [
+        "#pragma once",
+        "class Fraction {", "public:",
+        "    Fraction& operator++();",
+        "    Fraction operator+(const Fraction& o) const;",
+        "};", "",
+      ].join("\n"));
+      await writeFile(join(opDir, "Fraction.cpp"), [
+        '#include "Fraction.h"',
+        "Fraction& Fraction::operator++() { return *this; }",
+        "Fraction Fraction::operator+(const Fraction& o) const { (void)o; return *this; }", "",
+      ].join("\n"));
+      const header = extractWithRegex(await (await import("fs/promises")).readFile(join(opDir, "Fraction.h"), "utf8"), "Fraction.h", "cpp");
+      const impl = extractWithRegex(await (await import("fs/promises")).readFile(join(opDir, "Fraction.cpp"), "utf8"), "Fraction.cpp", "cpp");
+      await expect(cppHeaderPairsPass.run([header, impl] as FileAnalysis[], { projectRoot: opDir, subProjectRoots: [""] })).resolves.toBeGreaterThanOrEqual(1);
+      const stub = impl.classes.find((c) => c.name === "Fraction" && c.extension);
+      expect(stub?.methods.some((m) => m.name.includes("operator") && m.pairedWith?.file === "Fraction.h")).toBe(true);
+    } finally {
+      await rm(opDir, { recursive: true, force: true });
+    }
+  });
 });

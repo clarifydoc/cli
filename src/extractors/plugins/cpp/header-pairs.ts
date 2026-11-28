@@ -13,6 +13,7 @@ import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
 import { cppOverloadTypeKey } from "./arg-kinds.js";
 import { extractParamsFromDeclaration } from "../shared/regex-base.js";
+import { escapeRegex } from "../shared/path-utils.js";
 import { cppSpec } from "./index.js";
 
 /** Parameter list folded the same way for a header declaration and a `.cpp` definition. */
@@ -42,7 +43,7 @@ function prototypesInClass(lines: readonly string[], clsLine: number, clsEnd: nu
   const out: Array<{ line: number; key: string }> = [];
   let depth = 0;
   let opened = false;
-  const nameRe = new RegExp(String.raw`(?:^|[\s*&~>])${method}\s*\(`);
+  const nameRe = new RegExp(String.raw`(?:^|[\s*&~>])${escapeRegex(method)}\s*\(`);
   for (let i = clsLine - 1; i < Math.min(clsEnd, lines.length); i++) {
     const line = lines[i]!;
     for (const ch of line) {
