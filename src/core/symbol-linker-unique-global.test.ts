@@ -94,3 +94,56 @@ describe("symbol-linker — a receiver's name is evidence only right before the 
     expect(link).toMatchObject({ targetSymbol: "Club.relegated?", strategy: "unique-global" });
   });
 });
+
+describe("symbol-linker — unique-name fallback stays in the caller's language family", () => {
+  it("does not take an Elixir Event.kickoff from an untyped TypeScript receiver (E-376 shape)", () => {
+    const elixir = file("lib/league/event.ex", "elixir", {
+      classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])],
+    });
+    const ts = file("assets/js/run.ts", "typescript", {
+      functions: [fn("run", 1, 3, [call("e.kickoff", 2)])],
+    });
+    expect(from(buildSymbolLinks([elixir, ts]), "run", "e.kickoff")).toEqual([]);
+  });
+
+  it("counts uniqueness per family so a unique Event.kickoff in TypeScript and one in Elixir each still unique-name", () => {
+    const elixir = file("lib/league/event.ex", "elixir", {
+      classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])],
+    });
+    const elixirCaller = file("lib/league/run.ex", "elixir", {
+      functions: [fn("go", 1, 3, [call("e.kickoff", 2)])],
+    });
+    const tsDecl = file("assets/js/event.ts", "typescript", {
+      classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])],
+    });
+    const tsCaller = file("assets/js/run.ts", "typescript", {
+      functions: [fn("run", 1, 3, [call("e.kickoff", 2)])],
+    });
+    const links = buildSymbolLinks([elixir, elixirCaller, tsDecl, tsCaller]);
+    const tsHits = from(links, "run", "e.kickoff");
+    const exHits = from(links, "go", "e.kickoff");
+    expect(tsHits).toMatchObject([{ targetFile: "assets/js/event.ts", targetSymbol: "Event.kickoff" }]);
+    expect(exHits).toMatchObject([{ targetFile: "lib/league/event.ex", targetSymbol: "Event.kickoff" }]);
+  });
+
+  it("a language with no family does not take another language's unique namesake", () => {
+    const py = file("league/event.py", "python", {
+      classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])],
+    });
+    const sql = file("league/event.sql", "sql", {
+      functions: [fn("run", 1, 3, [call("e.kickoff", 2)])],
+    });
+    expect(from(buildSymbolLinks([py, sql]), "run", "e.kickoff")).toEqual([]);
+  });
+
+  it("still unique-names across Java and Kotlin (jvm family)", () => {
+    const java = file("league/Event.java", "java", {
+      classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])],
+    });
+    const kt = file("league/Run.kt", "kotlin", {
+      functions: [fn("run", 1, 3, [call("e.kickoff", 2)])],
+    });
+    const [link] = from(buildSymbolLinks([java, kt]), "run", "e.kickoff");
+    expect(link).toMatchObject({ targetFile: "league/Event.java", targetSymbol: "Event.kickoff", strategy: "unique-global" });
+  });
+});

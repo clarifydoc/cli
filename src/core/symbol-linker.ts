@@ -205,6 +205,7 @@ export function buildSymbolLinks(
   placeNamespacedParts(analyses);
   const symbolIndex = buildSymbolIndex(analyses);
   const projectOf = new Map(analyses.map((a) => [a.filePath, a.projectId]));
+  const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));
   // Design files (a Delphi `.dfm`) name the class their code unit declares;
   // the type catalogs see only the declarations, or every form is ambiguous.
   // A schema's classes (an OpenAPI fragment, a proto message, a SQL table) are
@@ -233,13 +234,13 @@ export function buildSymbolLinks(
     interfaceImplMap: buildInterfaceImplMap(typeDecls),
     classCatalog: buildClassCatalog(typeDecls),
     classByProject: buildClassCatalogByProject(typeDecls),
-    leafCatalog: buildLeafCatalog(symbolIndex, projectOf, buildClassAt(analyses)),
+    languageOf,
+    leafCatalog: buildLeafCatalog(symbolIndex, projectOf, buildClassAt(analyses), languageOf),
     dirTailIndex: buildDirTailIndex(symbolIndex),
     classNameIndex: buildClassNameIndex(symbolIndex),
     namespaceSuffixIndex: buildNamespaceSuffixIndex(symbolIndex),
     dottedClassSuffixIndex: buildDottedClassSuffixIndex(typeDecls),
     projectOf,
-    languageOf: new Map(analyses.map((a) => [a.filePath, a.language as string])),
     importedFilesCache: new Map(),
     packageProjects: buildPackageProjectIndex(subProjects),
     importDirectory: packageDirectory,
@@ -1667,6 +1668,13 @@ interface ClassCatalogEntry {
 
 const CTOR_NAMES = new Set(["constructor", "__init__", "__construct", "New", "new"]);
 
+/** The language family a file belongs to: the manifest's `family`, else the language itself — a language with no family is never "unknown". */
+function familyOf(language: string | undefined, filePath: string): string {
+  const lang = language || getLanguageForFile(filePath) || "";
+  if (!lang) return extensionFamily(filePath) ?? "";
+  return manifestFor(lang as Language)?.family ?? lang;
+}
+
 /**
  * The constructor `cls` itself declares — by a shared name, the class's own
  * name, or one the language's manifest adds (`constructorNames`: Swift `init`).
@@ -1930,11 +1938,12 @@ function buildClassCatalog(analyses: FileAnalysis[]): Map<string, ClassCatalogEn
   for (const a of analyses) {
     const dir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
     for (const cls of a.classes) {
-      const partKey = typesSpanFiles(a.language) ? `${dir}\0${extensionFamily(a.filePath) ?? a.language}\0${cls.name}` : "";
+      const family = familyOf(a.language, a.filePath);
+      const partKey = typesSpanFiles(a.language) ? `${dir}\0${family}\0${cls.name}` : "";
       if (partKey && partsSeen.has(partKey)) {
         const ctor = ownConstructor(cls, a.language);
         const top = map.get(cls.name);
-        for (const e of ctor ? [top, top?.byFamily?.get(extensionFamily(a.filePath) ?? "")] : []) {
+        for (const e of ctor ? [top, top?.byFamily?.get(family)] : []) {
           // Only an entry standing for THIS directory's definition, and only
           // when the part seen first declared no constructor.
           if (!e || e.ctorSymbol || e.file.slice(0, e.file.lastIndexOf("/") + 1) !== dir) continue;
@@ -1954,7 +1963,6 @@ function buildClassCatalog(analyses: FileAnalysis[]): Map<string, ClassCatalogEn
         ctorLine: ctor?.line,
         count: 1,
       });
-      const family = extensionFamily(a.filePath);
       const existing = map.get(cls.name);
 
       if (!existing) {
@@ -1982,19 +1990,20 @@ function buildClassCatalog(analyses: FileAnalysis[]): Map<string, ClassCatalogEn
 
 /**
  * The catalog entry a call in `sourceFile` should be judged against: the
- * definitions of that name in the caller's own language family. Falls back to
- * the whole entry when the name is defined once, when the caller's family is
- * unknown, or when no definition shares it — in the last case the family guard
- * in `isSafeHeuristicTarget` rejects it anyway, so nothing unsafe gets through.
+ * definitions of that name in the caller's own language family (manifest
+ * `family`, else the language). A missing family is the language itself, never
+ * "eligible for every family". No same-family definition is no entry — not the
+ * global namesake.
  */
 function classEntryFor(
   entry: ClassCatalogEntry | undefined,
   sourceFile: string,
+  language?: string,
 ): ClassCatalogEntry | undefined {
   if (!entry?.byFamily) return entry;
-  const family = extensionFamily(sourceFile);
+  const family = familyOf(language ?? getLanguageForFile(sourceFile), sourceFile);
   if (!family) return entry;
-  return entry.byFamily.get(family) ?? entry;
+  return entry.byFamily.get(family);
 }
 
 /** Per-(project, class name) catalog: lets injection resolution disambiguate a
@@ -2040,8 +2049,10 @@ interface LeafCatalogEntry {
   file: string;
   projectId: string;
   def: SymbolDef;
-  /** How many definitions of this name there are, in every file (1 = unambiguous). */
+  /** How many definitions of this name there are in the entry's family (1 = unambiguous). */
   count: number;
+  /** The same entry restricted to one language family. Uniqueness is judged per family. */
+  byFamily?: Map<string, LeafCatalogEntry>;
 }
 
 /**
@@ -2059,9 +2070,11 @@ function buildLeafCatalog(
   symbolIndex: Map<string, Map<string, SymbolDef>>,
   projectOf: Map<string, string>,
   classAt: Map<string, ClassInfo>,
+  languageOf: Map<string, string>,
 ): Map<string, LeafCatalogEntry> {
   const map = new Map<string, LeafCatalogEntry>();
   for (const [filePath, syms] of symbolIndex) {
+    const family = familyOf(languageOf.get(filePath), filePath);
     // The classes of this file that declare each bare name as a method.
     const methods = new Map<string, string[]>();
     for (const [name, def] of syms) {
@@ -2089,14 +2102,36 @@ function buildLeafCatalog(
       // A free function (or class) of the name is one more.
       const count = Math.max(1, roots.size + (bare.name.includes(".") ? 0 : 1));
       const existing = map.get(name);
+      const projectId = projectOf.get(filePath) ?? "root";
+      const fresh = (): LeafCatalogEntry => ({ file: filePath, projectId, def, count });
       if (existing) {
         existing.count += count;
+        if (family) {
+          existing.byFamily ??= new Map();
+          const bucket = existing.byFamily.get(family);
+          if (bucket) bucket.count += count;
+          else existing.byFamily.set(family, fresh());
+        }
       } else {
-        map.set(name, { file: filePath, projectId: projectOf.get(filePath) ?? "root", def, count });
+        const entry = fresh();
+        if (family) entry.byFamily = new Map([[family, fresh()]]);
+        map.set(name, entry);
       }
     }
   }
   return map;
+}
+
+/** The unique-name candidate in the caller's language family, or none. */
+function leafEntryFor(
+  entry: LeafCatalogEntry | undefined,
+  sourceFile: string,
+  language?: string,
+): LeafCatalogEntry | undefined {
+  if (!entry?.byFamily) return entry;
+  const family = familyOf(language ?? getLanguageForFile(sourceFile), sourceFile);
+  if (!family) return entry;
+  return entry.byFamily.get(family);
 }
 
 /**
@@ -2249,11 +2284,12 @@ function isSafeHeuristicTarget(
   // A name-only heuristic never crosses language families — a JS `new Error()`
   // must not bind a C# `Error` class even when the name is globally unique.
   // Deliberate cross-language joins (QML→C++, webflow→Java) run as dedicated
-  // resolvers, not these strategies. Unknown families stay eligible.
-  const srcFamily = extensionFamily(sourceFile);
-  const tgtFamily = extensionFamily(entry.file);
+  // resolvers, not these strategies. A language with no family is the language
+  // itself, never eligible for every other family's unique namesake.
+  const srcFamily = familyOf(getLanguageForFile(sourceFile), sourceFile);
+  const tgtFamily = familyOf(getLanguageForFile(entry.file), entry.file);
   return (
-    (srcFamily === null || tgtFamily === null || srcFamily === tgtFamily) &&
+    !!srcFamily && !!tgtFamily && srcFamily === tgtFamily &&
     entry.count === 1 &&
     entry.file !== sourceFile &&
     // Clean/layered architectures deliberately reference types across sub-projects
@@ -6909,7 +6945,7 @@ function resolveCallToDefinitionBody(
     // of unknown type, where a unique-name match is usually coincidence.
     const isPlainReceiver = /^[\w$]+\??$/.test(head);
     if (isPlainReceiver && head !== "this" && head !== "self" && head !== "Self" && !ALL_BUILTIN_MEMBERS.has(leafName) && !manifestFor(analysis.language as Language)?.untypedReceiverMembers?.includes(leafName)) {
-      const entry = leafCatalog.get(leafName);
+      const entry = leafEntryFor(leafCatalog.get(leafName), sourceFile, analysis.language);
       if (entry && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId) &&
         // A method of a class inside an anonymous namespace is its file's own: no other file reaches it by name.
         !(entry.def.name.includes(".") && ctx.classAt.get(memberKey(entry.file, entry.def.name.split(".")[0]!))?.fileLocal)) {
