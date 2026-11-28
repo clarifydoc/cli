@@ -122,6 +122,18 @@ admin.include_router(about.router)
     expect(routes).toEqual([expect.objectContaining({ path: "/admin", handler: "admin_bp", mount: true })]);
   });
 
+  it("names the enclosing function on an include_router inside register_old", async () => {
+    const routes = await routesOf(`
+def register_clubs(app):
+    app.include_router(clubs, prefix="/api/v2/clubs")
+def register_old(app):
+    app.include_router(old, prefix="/api/v2/old")
+app.include_router(live, prefix="/live")
+`);
+    const byHandler = Object.fromEntries(routes.filter((r) => r.mount).map((r) => [r.handler, r.declaredIn]));
+    expect(byHandler).toEqual({ clubs: "register_clubs", old: "register_old", live: undefined });
+  });
+
   it("keeps the decorator path as written — composition is a project-level pass", async () => {
     const routes = await routesOf(`
 @router.get("", response_model=ListOfReports)

@@ -81,7 +81,7 @@ describe("Express router handed to a function", () => {
     .sort();
 
   it("a function serves its routes under the prefix its router is mounted at, through a relaying function", () => {
-    expect(routes("api/src/clubs.js")).toEqual(["GET /clubs/list", "GET /retired", "GET /clubs/squad"].sort());
+    expect(routes("api/src/clubs.js")).toEqual(["GET /clubs/list", "GET /clubs/squad"].sort());
   });
 
   it("a function reached by two routers serves one route per mount; the application itself serves it as written", () => {

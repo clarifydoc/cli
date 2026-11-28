@@ -14,6 +14,7 @@ import type {
   EventInfo,
   ImportInfo,
   FileAnalysis,
+  FunctionInfo,
   PackageCategory,
   ExternalPackage,
   PackageEcosystem,
@@ -2669,6 +2670,13 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
    * serve that `.proto` service's rpcs.
    */
   grpcServiceOf?: (cls: ClassInfo) => string | null;
+  /**
+   * True when a function nothing in the scan calls could still have a caller
+   * outside it — a library's exported registrar. Core then keeps API routes
+   * declared in that function (`RouteInfo.declaredIn` / `mountedFrom`). Absent:
+   * those routes are dropped.
+   */
+  keepUncalledRoutes?(fn: FunctionInfo, file: FileAnalysis, analyses: readonly FileAnalysis[]): boolean;
   /**
    * How this language's toolchain finds files — what dead-code analysis
    * (`core/dead-code.ts`) needs to tell a file nothing loads from one that is

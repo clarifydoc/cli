@@ -124,6 +124,8 @@ function walkForRouterMounts(
           line: node.startPosition.row + 1,
           mount: true,
         };
+        const declaredIn = enclosingFunctionName(node);
+        if (declaredIn) mount.declaredIn = declaredIn;
         if (receiverNode?.type === "identifier") pushLine(receiverLines, receiverNode.text, mount.line);
         routes.push(mount);
       }
@@ -146,6 +148,7 @@ function walkForRouterMounts(
           prefix: joinPrefix(receiver?.prefix ?? "", prefix ?? ""),
           unresolved: prefix === null ? `mount:${collapse(keywordArg(args!, "prefix")!.text)}` : undefined,
           guards: includeDeps ? guardsFromDependencies(includeDeps) : [],
+          declaredIn: enclosingFunctionName(node) ?? undefined,
         });
         pushLine(receiverLines, receiverName, node.startPosition.row + 1);
       } else if (handler) {
@@ -159,6 +162,8 @@ function walkForRouterMounts(
           line: node.startPosition.row + 1,
           mount: true,
         };
+        const declaredIn = enclosingFunctionName(node);
+        if (declaredIn) mount.declaredIn = declaredIn;
         if (prefix === null) mount.prefixUnresolved = `mount:${collapse(keywordArg(args!, leaf === "include_router" ? "prefix" : "url_prefix")!.text)}`;
         // `include_router(x, dependencies=[…])` guards what it includes, as the receiver's own do.
         const includeDeps = leaf === "include_router" && args ? keywordArg(args, "dependencies") : null;
@@ -179,6 +184,7 @@ interface LocalInclude {
   prefix: string;
   unresolved?: string;
   guards: GuardAttr[];
+  declaredIn?: string;
 }
 
 /**
@@ -189,7 +195,7 @@ interface LocalInclude {
  */
 function applyLocalIncludes(routes: RouteInfo[], routers: ReadonlyMap<string, RouterDecl>, owners: ReadonlyMap<RouteInfo, string>, includes: LocalInclude[]): void {
   if (includes.length === 0) return;
-  interface Placement { prefix: string; guards: GuardAttr[]; unresolved?: string }
+  interface Placement { prefix: string; guards: GuardAttr[]; unresolved?: string; declaredIn?: string }
   const memo = new Map<string, Placement[]>();
   const stack = new Set<string>();
   const placements = (name: string): Placement[] => {
@@ -202,7 +208,7 @@ function applyLocalIncludes(routes: RouteInfo[], routers: ReadonlyMap<string, Ro
     for (const inc of incoming) {
       const receiverGuards = routers.get(inc.receiver)?.guards ?? [];
       for (const base of placements(inc.receiver)) {
-        out.push({ prefix: joinPrefix(base.prefix, inc.prefix), guards: [...base.guards, ...receiverGuards, ...inc.guards], unresolved: inc.unresolved ?? base.unresolved });
+        out.push({ prefix: joinPrefix(base.prefix, inc.prefix), guards: [...base.guards, ...receiverGuards, ...inc.guards], unresolved: inc.unresolved ?? base.unresolved, declaredIn: inc.declaredIn ?? base.declaredIn });
       }
     }
     stack.delete(name);
@@ -219,6 +225,7 @@ function applyLocalIncludes(routes: RouteInfo[], routers: ReadonlyMap<string, Ro
     }
     for (const p of where) {
       const copy: RouteInfo = { ...r, path: joinPrefix(p.prefix, r.path) };
+      if (p.declaredIn) copy.declaredIn = r.declaredIn ?? p.declaredIn;
       if (r.pathTemplate) copy.pathTemplate = joinPrefix(p.prefix, r.pathTemplate);
       if (p.unresolved) copy.prefixUnresolved = p.unresolved;
       if (p.guards.length > 0) {
@@ -641,6 +648,8 @@ function walkForRegistrationCalls(
           const middlewareCalls = [...new Set([...(router?.dependencyCalls ?? []), ...(deps ? dependencyCallNames(deps) : [])])];
           if (middlewareCalls.length > 0) route.middlewareCalls = middlewareCalls;
           if (router && receiverNode?.type === "identifier") owners.set(route, receiverNode.text);
+          const declaredIn = enclosingFunctionName(node);
+          if (declaredIn) route.declaredIn = declaredIn;
           routes.push(route);
         }
       }
@@ -662,6 +671,16 @@ function joinPrefix(prefix: string, path: string): string {
   if (!prefix) return path;
   if (prefix.endsWith("/") && path.startsWith("/")) return prefix + path.slice(1);
   return prefix + path;
+}
+
+/** The named function `node` sits in; null at module level. */
+function enclosingFunctionName(node: Node): string | null {
+  let p: Node | null = node.parent;
+  while (p) {
+    if (p.type === "function_definition") return p.childForFieldName("name")?.text ?? null;
+    p = p.parent;
+  }
+  return null;
 }
 
 function walkForPythonRoutes(node: Node, routes: RouteInfo[], routers: Map<string, RouterDecl>, receiverLines: Map<string, number[]>, owners: Map<RouteInfo, string>): void {
@@ -726,6 +745,8 @@ function walkForPythonRoutes(node: Node, routes: RouteInfo[], routers: Map<strin
           const middlewareCalls = [...new Set([...(router?.dependencyCalls ?? []), ...rd.dependencyCalls])];
           if (middlewareCalls.length > 0) route.middlewareCalls = middlewareCalls;
           if (rd.receiver && router) owners.set(route, rd.receiver);
+          const declaredIn = enclosingFunctionName(node);
+          if (declaredIn) route.declaredIn = declaredIn;
           routes.push(route);
         }
       }

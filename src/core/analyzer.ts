@@ -45,6 +45,7 @@ import { linkRenderedViews } from "./rendered-views.js";
 import { linkOwnViewPosts } from "./own-view-posts.js";
 import { runProjectPasses } from "../extractors/project-passes.js";
 import { resolveRouterMounts } from "../extractors/shared/router-mounts.js";
+import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
 import { gitPathHistory } from "./doc-history.js";
 import {
   writeProjectSummary,
@@ -1405,6 +1406,11 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
     if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);
   }
+
+  // Routes declared or mounted in a named function nothing in the scan calls
+  // (no link, no call name, not an entry). Plugins may keep a library export.
+  const droppedRegistrarRoutes = dropUncalledRegistrarRoutes(allAnalyses, symbolLinks);
+  if (droppedRegistrarRoutes > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${droppedRegistrarRoutes}`);
 
   // Resolve dispatch indirection (mediator / command-bus) the generic linker
   // can't see: a controller's `Send(new XQuery())` has no call edge to the

@@ -1,4 +1,4 @@
-import type { FileAnalysis } from "../../../types/analysis.js";
+import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import type { RouteResolver } from "../../route-resolvers/base.js";
 import type { ProjectContext } from "../../../types/project.js";
 import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall } from "../shared/router-functions.js";
@@ -117,6 +117,18 @@ function deadRule(handed: ReadonlySet<string>, ctx: ProjectContext): (unit: stri
     if (!/^[A-Z]/.test(leaf)) return true;
     return unit !== "" && isImported(unit, analyses);
   };
+}
+
+/**
+ * An exported function in a package nothing scanned imports is a library's
+ * entry point: another repository could call it, so its routes stay.
+ */
+export function goKeepUncalledRoutes(fn: FunctionInfo, file: FileAnalysis, analyses: readonly FileAnalysis[]): boolean {
+  const leaf = fn.name.slice(fn.name.lastIndexOf(".") + 1);
+  if (!/^[A-Z]/.test(leaf)) return false;
+  const unit = dirOf(file.filePath);
+  const imported = analyses.some((a) => a.imports.some((i) => i.source === unit || i.source.endsWith(`/${unit}`)));
+  return unit === "" || !imported;
 }
 
 const HOLE = /\$\{([^{}]*)\}/g;

@@ -1,4 +1,4 @@
-import { goRouterFnResolver } from "./router-fn-resolver.js";
+import { goKeepUncalledRoutes, goRouterFnResolver } from "./router-fn-resolver.js";
 import type { LanguagePluginMeta, PreprocessOutcome } from "../../../types/language-plugin.js";
 import { goDefaultBuildExclusion } from "./build-constraints.js";
 import { extendRegexControlFlow } from "../../shared/control-flow-defaults.js";
@@ -55,6 +55,7 @@ export const goMeta: LanguagePluginMeta = {
   securityRules: GO_SECURITY_RULES,
   // Huma operations get the base their API is served under (huma-resolver.ts).
   routeResolvers: [humaBaseResolver, goRouterFnResolver, grpcRegister],
+  keepUncalledRoutes: goKeepUncalledRoutes,
   // Dead-code reachability (see reachability.ts).
   reachability: goReachability,
   // Go has no grammar here, so its control flow is read off the source. The

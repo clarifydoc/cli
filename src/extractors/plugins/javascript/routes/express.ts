@@ -515,13 +515,12 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
                 ...(lastArgIsFn ? { handlerEndLine: last!.endPosition.row + 1 } : {}),
                 ...(responses ? { responses } : {}),
               };
+              const encl = enclosingFunction(node);
+              if (encl) route.declaredIn = encl.name;
               if (method === "use") route.mount = true;
               // Registered on the router this function is handed (`function mountClubs(router) { router.get(…) }`):
               // its path is the part the function knows; the calls handing it a router state the rest (express-router-functions.ts).
-              else if (receiverNode?.type === "identifier") {
-                const encl = enclosingFunction(node);
-                if (encl && encl.params.includes(receiverNode.text)) route.owner = `fn:${encl.name}`;
-              }
+              else if (receiverNode?.type === "identifier" && encl?.params.includes(receiverNode.text)) route.owner = `fn:${encl.name}`;
               const names = middlewareCalleeNames(middlewareArgNodes);
               if (names.length > 0) route.middlewareCalls = names;
               if (mountModule !== null) route.mountModule = mountModule;
@@ -892,7 +891,7 @@ function composeLocalMounts(routes: RouteInfo[]): void {
   }
   if (byTarget.size === 0) return;
 
-  interface Base { prefix: string; middleware: string[]; guards: GuardAttr[] }
+  interface Base { prefix: string; middleware: string[]; guards: GuardAttr[]; declaredIn?: string }
   const memo = new Map<string, Base[]>();
   const onStack = new Set<string>();
   const effective = (recv: string): Base[] => {
@@ -909,6 +908,7 @@ function composeLocalMounts(routes: RouteInfo[]): void {
           prefix: joinPrefix(base.prefix, m.path),
           middleware: [...base.middleware, ...m.middleware],
           guards: [...base.guards, ...(meta?.guards ?? [])],
+          declaredIn: m.declaredIn ?? base.declaredIn,
         });
       }
     }
@@ -931,6 +931,7 @@ function composeLocalMounts(routes: RouteInfo[]): void {
     }
     for (const base of effective(meta.receiver)) {
       const copy: RouteInfo = { ...r, path: joinPrefix(base.prefix, r.path), middleware: [...base.middleware, ...r.middleware] };
+      if (base.declaredIn) copy.declaredIn = r.declaredIn ?? base.declaredIn;
       routeMeta.set(copy, { ...meta, mountGuards: [...base.guards, ...(meta.mountGuards ?? [])] });
       next.push(copy);
     }

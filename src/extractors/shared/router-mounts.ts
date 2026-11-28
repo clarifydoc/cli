@@ -39,7 +39,10 @@ import { joinRoutePath } from "./route-paths.js";
  * mounted file, with mount `middlewareCalls` resolved in the mounting file.
  *
  * The resolved mount routes themselves are dropped — they are wiring, not
- * endpoints, so leaving them would inflate the route map with non-routes.
+ * endpoints, so leaving them would inflate the route map with non-routes. A
+ * mount declared inside a named function stamps that function onto each
+ * composed route (`declaredIn` / `mountedFrom`) so a later pass can drop
+ * routes whose registrar nothing calls.
  *
  * Language-agnostic by construction: it reads only `FileAnalysis.routes` and the
  * import index, so any extractor that emits mounts in this shape participates. The pass runs before the symbol
@@ -58,6 +61,12 @@ interface Mount {
   mountingFile: string;
   prefix: string;
   route: RouteInfo;
+}
+
+/** One composed prefix, plus every named function a mount in the chain sat in. */
+interface Placement {
+  prefix: string;
+  mountedFrom: Array<{ file: string; fn: string }>;
 }
 
 /** A mount site along the chain that contributes guards or middleware reach. */
@@ -120,22 +129,30 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
   //    (`server.js` → `apiRouter` → `authRouter`), so the effective prefix of a
   //    target is its mounting file's effective prefix joined with the mount path.
   //    A file mounted nowhere has the empty prefix (it's at the app root).
-  const memo = new Map<string, string[]>();
+  const memo = new Map<string, Placement[]>();
   const onStack = new Set<string>();
-  const effective = (file: string): string[] => {
+  const effective = (file: string): Placement[] => {
     const cached = memo.get(file);
     if (cached) return cached;
     const incoming = mountsByTarget.get(file);
-    if (!incoming || onStack.has(file)) return [""]; // unmounted, or a mount cycle
+    if (!incoming || onStack.has(file)) return [{ prefix: "", mountedFrom: [] }]; // unmounted, or a mount cycle
     onStack.add(file);
-    const out: string[] = [];
+    const out: Placement[] = [];
     for (const m of incoming) {
-      for (const base of effective(m.mountingFile)) out.push(joinRoutePath(base, m.prefix));
+      const from = m.route.declaredIn ? [{ file: m.mountingFile, fn: m.route.declaredIn }] : [];
+      for (const base of effective(m.mountingFile)) {
+        out.push({ prefix: joinRoutePath(base.prefix, m.prefix), mountedFrom: [...base.mountedFrom, ...from] });
+      }
     }
     onStack.delete(file);
-    const result = out.length ? [...new Set(out)] : [""];
-    memo.set(file, result);
-    return result;
+    const seen = new Set<string>();
+    const result = out.filter((p) => {
+      const key = `${p.prefix}\0${p.mountedFrom.map((m) => `${m.file}#${m.fn}`).join(",")}`;
+      return seen.has(key) ? false : (seen.add(key), true);
+    });
+    const uniq = result.length ? result : [{ prefix: "", mountedFrom: [] }];
+    memo.set(file, uniq);
+    return uniq;
   };
 
   // 2b. Guards and middleware reach declared on the mount
@@ -201,7 +218,7 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
     const routes = a.routes ?? [];
     if (routes.length === 0) continue;
     const prefixes = effective(a.filePath);
-    const isMounted = !(prefixes.length === 1 && prefixes[0] === "");
+    const isMounted = !(prefixes.length === 1 && prefixes[0]!.prefix === "" && prefixes[0]!.mountedFrom.length === 0);
     if (!isMounted && !routes.some((r) => dropped.has(r))) continue;
     const guards = isMounted ? mountGuards(a.filePath) : [];
 
@@ -211,8 +228,16 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
       if (isMounted && r.kind === "api") {
         const guarded = inheritGuards(r, guards);
         for (const p of prefixes) {
-          next.push(p === "" ? guarded : { ...guarded, path: joinRoutePath(p, r.path) });
-          if (p !== "") prefixed++;
+          let row: RouteInfo = p.prefix === "" ? guarded : { ...guarded, path: joinRoutePath(p.prefix, r.path) };
+          if (p.mountedFrom.length > 0) {
+            row = {
+              ...row,
+              declaredIn: row.declaredIn ?? p.mountedFrom[0]!.fn,
+              mountedFrom: [...(row.mountedFrom ?? []), ...p.mountedFrom],
+            };
+          }
+          next.push(row);
+          if (p.prefix !== "") prefixed++;
         }
       } else {
         next.push(r);

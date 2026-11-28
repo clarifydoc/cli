@@ -2566,6 +2566,21 @@ export interface RouteInfo {
    */
   owner?: string;
   /**
+   * The function whose body declares this route or mount, when it sits in a named
+   * function rather than at module level (`registerOld`, `register_clubs`). The
+   * symbol linker reads `owner` as a class, and router-function compose strips a
+   * `fn:` marker, so this is not that field. A mount composed onto another file's
+   * routes copies the mount's name here so a later pass can drop routes whose
+   * registrar nothing calls. Absent for a module-level or `<setup>` declaration.
+   */
+  declaredIn?: string;
+  /**
+   * Mounts that composed this route, when a mount sat in a named function
+   * (`{ file, fn }`). The liveness pass drops the row when any such function,
+   * or `declaredIn`, is a project function nothing in the scan calls.
+   */
+  mountedFrom?: Array<{ file: string; fn: string }>;
+  /**
    * The function whose body declares the route, when a registrar function declares it on an API it is handed
    * (Huma operations). Two registrars in one project declaring the same method and path keep two rows
    * (`routeIdentityKey`), each with its own calls: one's call never joins the other's row.

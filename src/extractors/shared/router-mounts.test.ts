@@ -118,6 +118,18 @@ describe("resolveRouterMounts", () => {
     expect(resolveRouterMounts([a], importIndex({}))).toBe(0);
     expect(a.routes[0]!.path).toBe("/health");
   });
+
+  it("stamps a mount's declaredIn onto the composed routes", () => {
+    const mountRow: RouteInfo = { ...use("/api/v2/old", "oldRoutes"), declaredIn: "registerOld" };
+    const server = file("server.js", [mountRow]);
+    const old = file("routes/old.js", [route("GET", "/legacy", "list")]);
+    resolveRouterMounts([server, old], importIndex({ "server.js": { oldRoutes: "routes/old.js" } }));
+    expect(old.routes[0]).toMatchObject({
+      path: "/api/v2/old/legacy",
+      declaredIn: "registerOld",
+      mountedFrom: [{ file: "server.js", fn: "registerOld" }],
+    });
+  });
 });
 
 describe("resolveRouterMounts — mount-level guards", () => {

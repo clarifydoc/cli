@@ -222,6 +222,24 @@ describe("Express routes — routers mounted in their own file", () => {
     const routes = await fullRoutesOf(`import players from './players'; app.use('/players', players); app.get('/x', h);`);
     expect(routes.filter((r) => r.mount).map((r) => r.path)).toEqual(["/players"]);
   });
+
+  it("names the enclosing function on app.get and app.use inside registerOld", async () => {
+    const routes = await fullRoutesOf(`
+      function registerClubs(app) { app.get("/clubs", (req, res) => res.json([])); }
+      function registerOld(app) {
+        app.get("/legacy", (req, res) => res.json([]));
+        app.use("/api/v2/old", old);
+      }
+      app.get("/health", (req, res) => res.send("ok"));
+    `);
+    const named = Object.fromEntries(routes.map((r) => [`${r.httpMethod ?? "USE"} ${r.path}`, r.declaredIn]));
+    expect(named).toMatchObject({
+      "GET /clubs": "registerClubs",
+      "GET /legacy": "registerOld",
+      "USE /api/v2/old": "registerOld",
+      "GET /health": undefined,
+    });
+  });
 });
 
 describe("Express routes — a router that only mounts routers", () => {
