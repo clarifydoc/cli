@@ -22,6 +22,7 @@ import { goTestSuites } from "./test-suites.js";
 import { extractGoDiBindings } from "./di-bindings.js";
 import { extractGoTypeAliases } from "./type-aliases.js";
 import { thriftHandlerFacts } from "../shared/thrift-handlers.js";
+import { grpcRegisterFacts } from "../shared/grpc-register.js";
 import { blankCodeInStrings, goContainerResult, goResultTextAt, goResultTypes } from "./syntax.js";
 import { extractGoImports } from "./imports.js";
 import { extractGoResponses } from "./responses.js";
@@ -223,7 +224,7 @@ export const goSpec: RegexLangSpec = {
     const callLines = GO_CODE.callSourceLines(lines) as string[];
     const closureCalls: ClosureCalls = (start, end, inline) => extractCallsFromBody(callLines, start, end, ["//"], goSpec.callPatterns, inline);
     const routes = [...extractGoRoutes(code, facts, closureCalls), ...extractHumaRoutes(code, facts, closureCalls)];
-    if (facts) facts.push(...thriftHandlerFacts(code.join("\n"), "go"));
+    if (facts) facts.push(...thriftHandlerFacts(code.join("\n"), "go"), ...grpcRegisterFacts(code.join("\n"), "go"));
     if (facts) {
       const valueNames = goFunctionValueNames(code);
       if (valueNames.length > 0) facts.push({ kind: FUNC_REF, line: 0, data: { names: valueNames } });

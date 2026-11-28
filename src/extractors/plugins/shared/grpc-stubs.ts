@@ -81,23 +81,23 @@ export function csharpGrpcService(cls: ClassInfo): string | null {
   return null;
 }
 
-/** Python: `class Greeter(helloworld_pb2_grpc.GreeterServicer)`. */
+/** Python: `class Greeter(helloworld_pb2_grpc.GreeterServicer)`, or a class only registered with the service. */
 export function pythonGrpcService(cls: ClassInfo): string | null {
   for (const b of basesOf(cls)) {
     const m = /^(?:\w+_pb2_grpc\.)?([A-Z]\w*)Servicer$/.exec(b);
     if (m) return m[1]!;
   }
-  return null;
+  return cls.grpcService ?? null;
 }
 
-/** Go: a struct embedding `pb.UnimplementedOrderServiceServer`. */
+/** Go: a struct embedding `pb.UnimplementedOrderServiceServer`, or a type only registered with the service. */
 export function goGrpcService(cls: ClassInfo): string | null {
   for (const p of cls.properties) {
     if (!p.decorators?.includes("embedded")) continue;
     const m = /(?:^|\.)Unimplemented(\w+)Server$/.exec((p.type ?? p.name).replace(/^\*/, ""));
     if (m) return m[1]!;
   }
-  return null;
+  return cls.grpcService ?? null;
 }
 
 /** C++: `: public demo::CurrencyService::Service` (kept in `implements` by the plugin). */

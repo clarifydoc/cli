@@ -2180,6 +2180,12 @@ export interface ClassInfo {
    * would otherwise lend to it.
    */
   registered?: true;
+  /**
+   * The gRPC service a generated register call ties this class to (`add_MatchServiceServicer_to_server(Referee(), s)`,
+   * Go `RegisterMatchServiceServer(s, &referee{})`), when it does not extend protoc's generated base. Stamped by the
+   * `grpc-register` resolver; `grpcServiceOf` reads it. Omitted otherwise.
+   */
+  grpcService?: string;
   /** One declaration of a class written in several (C# `partial class`): its namesakes in the file are the same class. */
   partial?: true;
   /** The first sentence of its doc comment or docstring, capped (core/doc-comments.ts). Absent when it has none. */

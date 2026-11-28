@@ -2664,8 +2664,9 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
   /**
    * The gRPC service a class implements, read off protoc's generated base for
    * it (`CartService.CartServiceBase`, `…Grpc.…ImplBase`, `…Servicer`, an
-   * embedded `Unimplemented…Server`, `…::Service`), or null: the class whose
-   * methods serve that `.proto` service's rpcs.
+   * embedded `Unimplemented…Server`, `…::Service`), a `ClassInfo.grpcService`
+   * stamp from a generated register call, or null: the class whose methods
+   * serve that `.proto` service's rpcs.
    */
   grpcServiceOf?: (cls: ClassInfo) => string | null;
   /**

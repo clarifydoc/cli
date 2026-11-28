@@ -37,6 +37,7 @@ import { moduleFlowOf } from "./value-flow.js";
 import { CREDENTIAL_CONTEXT } from "../shared/security-context.js";
 import { pythonTaint } from "./taint.js";
 import { pythonGrpcStub, pythonGrpcService } from "../shared/grpc-stubs.js";
+import { grpcRegister } from "../shared/grpc-register.js";
 import { firstService, firstStub, pythonThriftStub, thriftServiceOf } from "../shared/thrift-stubs.js";
 
 const PYTHON_BUILTINS: ReadonlySet<string> = new Set<string>([
@@ -174,7 +175,7 @@ export const pythonMeta: LanguagePluginMeta = {
   ...pythonManifest,
   knownPackages: pypiPackages,
   routes: pythonRouteExtractor,
-  routeResolvers: [djangoUrlconfResolver, drfLibraryWrites, allauthLibraryAccess, fastapiSettingsPrefix, fastapiInheritedGuards],
+  routeResolvers: [djangoUrlconfResolver, drfLibraryWrites, allauthLibraryAccess, fastapiSettingsPrefix, fastapiInheritedGuards, grpcRegister],
   // A test's parameter is the fixture of that name (module, then conftest.py).
   dispatchResolvers: [new PytestFixtureResolver(), new AiosqlQueryResolver(), new DjangoTemplateUrlResolver(), new DjangoCommandResolver(), new DrfViewSetActionResolver(), new DrfSerializerResolver()],
   functionsClasses: new PythonExtractor(),

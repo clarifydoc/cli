@@ -13,6 +13,7 @@ import { humaBaseResolver } from "./huma-resolver.js";
 import { GO_SECURITY_RULES } from "./security-rules.js";
 import { goTaint } from "./taint.js";
 import { goGrpcStub, goGrpcService } from "../shared/grpc-stubs.js";
+import { grpcRegister } from "../shared/grpc-register.js";
 import { firstStub, goThriftStub } from "../shared/thrift-stubs.js";
 
 const GO_BUILTINS: ReadonlySet<string> = new Set<string>([
@@ -53,7 +54,7 @@ export const goMeta: LanguagePluginMeta = {
   preprocess: preprocessGo,
   securityRules: GO_SECURITY_RULES,
   // Huma operations get the base their API is served under (huma-resolver.ts).
-  routeResolvers: [humaBaseResolver, goRouterFnResolver],
+  routeResolvers: [humaBaseResolver, goRouterFnResolver, grpcRegister],
   // Dead-code reachability (see reachability.ts).
   reachability: goReachability,
   // Go has no grammar here, so its control flow is read off the source. The
