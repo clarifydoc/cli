@@ -108,6 +108,25 @@ function roundTrips(p: unknown): void {
 }
 
 describe("element-registry codec — synthetic edge cases", () => {
+  it("a navigational symbol link stays navigational, so summary readers skip it as a caller", () => {
+    const p = baseProject();
+    p.symbolLinks = [
+      {
+        sourceFile: "src/Club.cpp", sourceSymbol: "Club.play", sourceLine: 4, callName: "declaration",
+        targetFile: "src/Club.h", targetSymbol: "Club.play", targetLine: 7,
+        confidence: "EXTRACTED", strategy: "header-pair", relation: "reference", navigational: true,
+      },
+      {
+        sourceFile: "src/Garage.cpp", sourceSymbol: "Garage.park", sourceLine: 9, callName: "play",
+        targetFile: "src/Club.cpp", targetSymbol: "Club.play", targetLine: 4,
+        confidence: "EXTRACTED", strategy: "direct", relation: "calls",
+      },
+    ];
+    const back = denormalizeProject(normalizeProject(p as any)).symbolLinks;
+    expect(back.map((l) => l.navigational ?? false)).toEqual([true, false]);
+    roundTrips(p);
+  });
+
   it("dataAccess entity/datastore targets containing '::'", () => {
     const p = baseProject();
     p.dataAccessGraph = {

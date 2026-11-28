@@ -4551,10 +4551,11 @@ export interface SymbolLink {
   relation?: SymbolLinkRelation;
   /**
    * True for *navigational* edges that aid the trace view but are NOT real
-   * dependencies — specifically interface→implementation fan-out (an interface
-   * does not depend on its implementors). Excluded from the component dependency
-   * graph so they don't fabricate cycles across every sibling that shares an
-   * interface. In-memory only (not persisted in the normalized summary).
+   * dependencies — interface→implementation fan-out (an interface does not
+   * depend on its implementors) and the C++ header ↔ definition pair. Excluded
+   * from the component dependency graph, blast radius and impact callers so they
+   * don't fabricate cycles or dependents. Kept in the normalized summary, so
+   * readers of `project-summary.json` skip them too.
    */
   navigational?: boolean;
   /**
