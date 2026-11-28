@@ -8,17 +8,20 @@ import { extendsChain, innermostClassAt } from "./class-guards.js";
 
 /**
  * Handlers a controller inherits from a base class — NestJS (`@Get` on a
- * `BaseClubController`, `@Controller("clubs")` on the subclass) and Spring
+ * `BaseClubController`, `@Controller("clubs")` on the subclass), Spring
  * (`@GetMapping` on an abstract base, `@RequestMapping("/clubs")` on the
+ * subclass) and ASP.NET (`[HttpGet]` on `RestController<T>`, `[Route]` on the
  * subclass). Read per file, the base's handlers are prefix-less rows (`/list`)
  * no call can match, and the subclass serves them at its own prefix
- * (`/clubs/list`). Per file a plugin records each class that holds routes or is
+ * (`/clubs/list`). NestJS and Spring record each class that holds routes or is
  * a controller deriving from something (`inherited-routes`): whether it is a
- * controller, its prefix, and each route's tail under that prefix. This pass
- * follows the `extends` chain through the class index and copies each base row
- * under every controller subclass, in the base's file (that is where the
- * handler code is); a base that is no controller itself keeps no row of its
- * own. A base the index cannot resolve adds nothing.
+ * controller, whether it mounts its own rows, its prefix, and each route's tail
+ * under that prefix. ASP.NET keeps `cs:controller` facts and its own row
+ * builder; both call `copyInheritedControllerRoutes`. This walk follows the
+ * `extends` chain through the class index and copies each base row under every
+ * controller subclass, in the base's file (that is where the handler code is);
+ * a base that mounts nothing of its own keeps no row. A base the index cannot
+ * resolve adds nothing.
  */
 const INHERITED_ROUTES = "inherited-routes";
 
@@ -34,8 +37,12 @@ interface InheritedRoutesFact {
   /** The class mounts its routes itself (`@Controller`, `@RestController`, a class-level `@RequestMapping`). */
   controller: boolean;
   abstract: boolean;
-  /** The class carries any annotation: a custom composite one may be a controller this reader cannot name. */
-  decorated: boolean;
+  /**
+   * The class's own rows are served — a controller, or rows that are not a
+   * prefix-less reading (Spring's `RouterFunctions`, a Nest class decorator
+   * that may be a controller this reader cannot name).
+   */
+  mountsOwnRows: boolean;
   /** The class's own path prefix as written (`clubs`, `/clubs`); empty when none. */
   prefix: string;
   /** The prefix is a constant another module states: its value is read back from the class's own rows. */
@@ -51,7 +58,7 @@ export interface InheritedRouteClass {
   name: string;
   controller: boolean;
   abstract: boolean;
-  decorated: boolean;
+  mountsOwnRows: boolean;
   prefix: string;
   prefixIsRef?: boolean;
   guards: GuardAttr[];
@@ -103,7 +110,7 @@ export function collectInheritedRouteFacts(classes: readonly InheritedRouteClass
     const data: InheritedRoutesFact = {
       controller: c.controller,
       abstract: c.abstract,
-      decorated: c.decorated,
+      mountsOwnRows: c.mountsOwnRows,
       prefix: c.prefix,
       ...(c.prefixIsRef ? { prefixIsRef: true } : {}),
       guards: c.guards,
@@ -118,6 +125,109 @@ interface Entry {
   analysis: FileAnalysis;
   ref: ClassRef;
   fact: InheritedRoutesFact;
+}
+
+/**
+ * Hooks for `copyInheritedControllerRoutes`: the chain/copy/drop loop is shared;
+ * each plugin supplies how a copied row is built and which handlers a subclass
+ * redeclares.
+ */
+export interface InheritCopyHooks<TEntry extends { ref: ClassRef; analysis: FileAnalysis }, TAction> {
+  /** Actions declared on this base to copy. Empty: skip the base. */
+  actions: (e: TEntry) => readonly TAction[];
+  /** True: this subclass receives copies (a concrete controller). */
+  mounts: (e: TEntry) => boolean;
+  /**
+   * Handler names this subclass (and the chain up to the base) redeclares.
+   * Those actions are not copied. `chain` is `[sub, …ancestors)` excluding the base.
+   */
+  redeclared: (sub: TEntry, chain: ClassRef[]) => Iterable<string | null>;
+  /** Handler of this action, matched against `redeclared`. */
+  handler: (action: TAction) => string | null;
+  /**
+   * The source row for this action. `nth` counts prior actions with the same
+   * `actionKey` on this base (two `@Get` on one line).
+   */
+  sourceOf: (base: TEntry, action: TAction, nth: number) => RouteInfo | undefined;
+  /** Identity of an action for `nth` (default: the handler name). */
+  actionKey?: (action: TAction) => string;
+  /** The copied row, or null to skip (unresolved prefix, no literal tail). */
+  rowFor: (source: RouteInfo, action: TAction, sub: TEntry) => RouteInfo | null;
+  /** Drop this base's own rows (`copied`: at least one subclass received a row). */
+  dropOwn: (base: TEntry, copied: boolean) => boolean;
+  /** Rows to drop when `dropOwn` is true. Default: each action's `sourceOf` row. */
+  dropRows?: (base: TEntry) => Iterable<RouteInfo>;
+}
+
+/**
+ * Copy a base class's route rows under every concrete subclass that mounts them.
+ *
+ * Walk: descendants → extends chain (sub first, base excluded) → skip
+ * redeclared handlers → `rowFor` → drop the base's own rows when `dropOwn`
+ * says so. Copies live in the base's file (where the handler code is).
+ */
+export function copyInheritedControllerRoutes<TEntry extends { ref: ClassRef; analysis: FileAnalysis }, TAction>(
+  ctx: ProjectContext,
+  entries: Map<ClassRef, TEntry>,
+  hooks: InheritCopyHooks<TEntry, TAction>,
+): void {
+  if (entries.size === 0) return;
+
+  /** The `extends` chain from `sub` up to `base` (sub first, base excluded), or null when it does not reach it. */
+  const chainTo = (sub: ClassRef, base: ClassRef): ClassRef[] | null => {
+    const up = extendsChain(ctx, sub);
+    const at = up.indexOf(base);
+    return at < 0 ? null : [sub, ...up.slice(0, at)];
+  };
+  const keyOf = (action: TAction): string => hooks.actionKey?.(action) ?? hooks.handler(action) ?? "";
+  const eachSource = (base: TEntry, actions: readonly TAction[], fn: (source: RouteInfo) => void): void => {
+    const seen = new Map<string, number>();
+    for (const action of actions) {
+      const key = keyOf(action);
+      const nth = seen.get(key) ?? 0;
+      seen.set(key, nth + 1);
+      const source = hooks.sourceOf(base, action, nth);
+      if (source) fn(source);
+    }
+  };
+
+  const added: Array<[FileAnalysis, RouteInfo]> = [];
+  const dropped = new Set<RouteInfo>();
+  for (const base of entries.values()) {
+    const actions = hooks.actions(base);
+    if (actions.length === 0) continue;
+    const subs = ctx.classes.descendants(base.ref).map((r) => entries.get(r)).filter((e): e is TEntry => !!e && hooks.mounts(e));
+    let copied = false;
+    for (const sub of subs) {
+      const chain = chainTo(sub.ref, base.ref);
+      if (!chain) continue;
+      const redeclared = new Set<string>();
+      for (const h of hooks.redeclared(sub, chain)) if (h) redeclared.add(h);
+      const seen = new Map<string, number>();
+      for (const action of actions) {
+        const handler = hooks.handler(action);
+        if (handler && redeclared.has(handler)) continue;
+        const key = keyOf(action);
+        const nth = seen.get(key) ?? 0;
+        seen.set(key, nth + 1);
+        const source = hooks.sourceOf(base, action, nth);
+        if (!source) continue;
+        const row = hooks.rowFor(source, action, sub);
+        if (!row) continue;
+        added.push([base.analysis, row]);
+        copied = true;
+      }
+    }
+    if (!hooks.dropOwn(base, copied)) continue;
+    if (hooks.dropRows) {
+      for (const r of hooks.dropRows(base)) dropped.add(r);
+    } else {
+      eachSource(base, actions, (r) => dropped.add(r));
+    }
+  }
+  const touched = new Set<FileAnalysis>(added.map(([a]) => a));
+  for (const e of entries.values()) if (e.analysis.routes.some((r) => dropped.has(r))) touched.add(e.analysis);
+  for (const a of touched) a.routes = [...a.routes.filter((r) => !dropped.has(r)), ...added.filter(([b]) => b === a).map(([, r]) => r)];
 }
 
 /**
@@ -141,18 +251,9 @@ export function inheritedControllerRoutes(id: string, languages: readonly Langua
       }
       if (entries.size === 0) return;
 
-      /** The `extends` chain from `sub` up to `base` (sub first, base excluded), or null when it does not reach it. */
-      const chainTo = (sub: ClassRef, base: ClassRef): ClassRef[] | null => {
-        const up = extendsChain(ctx, sub);
-        const at = up.indexOf(base);
-        return at < 0 ? null : [sub, ...up.slice(0, at)];
-      };
       /** The rows of `analysis` a tail was read from. */
       const rowsOf = (analysis: FileAnalysis, t: InheritedRouteTail): RouteInfo[] =>
         analysis.routes.filter((r) => r.kind === "api" && !r.mount && r.line === t.line && (r.httpMethod ?? null) === t.httpMethod && (r.handler ?? null) === t.handler);
-      /** The handlers a link of the chain declares again (Spring: only those with a mapping of their own; NestJS: any method). */
-      const declared = (link: ClassRef): Array<string | null> =>
-        opts.overrideKeepsRoute ? (entries.get(link)?.fact.routes.map((t) => t.handler) ?? []) : link.cls.methods.map((m) => m.name);
 
       /** The prefix a controller mounts at: as written, or read back from its own resolved rows when it names a constant. */
       const prefixOf = (e: Entry): string | null => {
@@ -168,51 +269,45 @@ export function inheritedControllerRoutes(id: string, languages: readonly Langua
         return null;
       };
 
-      const added: Array<[FileAnalysis, RouteInfo]> = [];
-      const dropped = new Set<RouteInfo>();
-      for (const base of entries.values()) {
-        if (base.fact.routes.length === 0) continue;
-        const subs = ctx.classes.descendants(base.ref).map((r) => entries.get(r)).filter((e): e is Entry => !!e && e.fact.controller && !e.fact.abstract);
-        let copied = false;
-        for (const sub of subs) {
-          const chain = chainTo(sub.ref, base.ref);
-          if (!chain) continue;
-          const prefix = prefixOf(sub);
-          if (prefix === null) continue;
-          const redeclared = new Set<string>();
-          for (const link of chain) for (const h of declared(link)) if (h) redeclared.add(h);
-          const seen = new Map<string, number>();
-          for (const t of base.fact.routes) {
-            if (t.tail === null || (t.handler && redeclared.has(t.handler))) continue;
-            const key = `${t.line}\0${t.httpMethod}\0${t.handler}`;
-            const nth = seen.get(key) ?? 0;
-            seen.set(key, nth + 1);
-            const source = rowsOf(base.analysis, t)[nth];
-            if (!source) continue;
-            let row: RouteInfo = { ...source, path: joinRootedPath([prefix, t.tail], { collapse: false }) };
-            delete row.pathTemplate;
-            delete row.prefixUnresolved;
-            if (sub.fact.versions.length > 0) row.versions = [...sub.fact.versions];
-            if (sub.fact.guards.length > 0) {
-              row = withInheritedGuards(row, sub.fact.guards);
-              const calls = guardMiddlewareCalls(sub.fact.guards);
-              if (calls.length > 0) {
-                const entry = { file: sub.analysis.filePath, calls };
-                row = { ...row, inheritedMiddleware: [...(row.inheritedMiddleware ?? []), entry] };
-              }
+      copyInheritedControllerRoutes(ctx, entries, {
+        actions: (e) => e.fact.routes,
+        mounts: (e) => e.fact.controller && !e.fact.abstract,
+        redeclared: (_sub, chain) => {
+          const names: string[] = [];
+          for (const link of chain) {
+            if (opts.overrideKeepsRoute) {
+              for (const t of entries.get(link)?.fact.routes ?? []) if (t.handler) names.push(t.handler);
+            } else {
+              for (const m of link.cls.methods) names.push(m.name);
             }
-            added.push([base.analysis, row]);
-            copied = true;
           }
-        }
+          return names;
+        },
+        handler: (t) => t.handler,
+        actionKey: (t) => `${t.line}\0${t.httpMethod}\0${t.handler}`,
+        sourceOf: (base, t, nth) => rowsOf(base.analysis, t)[nth],
+        rowFor: (source, t, sub) => {
+          if (t.tail === null) return null;
+          const prefix = prefixOf(sub);
+          if (prefix === null) return null;
+          let row: RouteInfo = { ...source, path: joinRootedPath([prefix, t.tail], { collapse: false }) };
+          delete row.pathTemplate;
+          delete row.prefixUnresolved;
+          if (sub.fact.versions.length > 0) row.versions = [...sub.fact.versions];
+          if (sub.fact.guards.length > 0) {
+            row = withInheritedGuards(row, sub.fact.guards);
+            const calls = guardMiddlewareCalls(sub.fact.guards);
+            if (calls.length > 0) {
+              const entry = { file: sub.analysis.filePath, calls };
+              row = { ...row, inheritedMiddleware: [...(row.inheritedMiddleware ?? []), entry] };
+            }
+          }
+          return row;
+        },
         // A base that is no controller mounts nothing of its own: its rows were the prefix-less reading.
-        if (!base.fact.controller && (copied || base.fact.abstract || !base.fact.decorated)) {
-          for (const t of base.fact.routes) for (const r of rowsOf(base.analysis, t)) dropped.add(r);
-        }
-      }
-      const touched = new Set<FileAnalysis>(added.map(([a]) => a));
-      for (const e of entries.values()) if (e.analysis.routes.some((r) => dropped.has(r))) touched.add(e.analysis);
-      for (const a of touched) a.routes = [...a.routes.filter((r) => !dropped.has(r)), ...added.filter(([b]) => b === a).map(([, r]) => r)];
+        dropOwn: (base, copied) => !base.fact.controller && (copied || base.fact.abstract || !base.fact.mountsOwnRows),
+        dropRows: (base) => base.fact.routes.flatMap((t) => rowsOf(base.analysis, t)),
+      });
     },
   };
 }

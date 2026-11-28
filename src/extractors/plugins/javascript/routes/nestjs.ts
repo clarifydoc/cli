@@ -366,7 +366,7 @@ export function collectNestInheritedRoutes(root: Node, routes: readonly RouteInf
       name,
       controller,
       abstract: node.type === "abstract_class_declaration",
-      decorated: decorators.length > 0,
+      mountsOwnRows: decorators.length > 0,
       prefix: scope.prefix,
       ...(scope.prefixRef ? { prefixIsRef: true } : {}),
       guards: scope.guards,

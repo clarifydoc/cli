@@ -110,8 +110,8 @@ export const javaKotlinRouteExtractor: RouteExtractor = {
           name,
           controller: ["RestController", "Controller", "RequestMapping"].some((a) => declarationHasAnnotation(node, a)),
           abstract: node.children.some((c) => c.type === "modifiers" && /\babstract\b/.test(c.text.replace(/@\w+(?:\([^)]*\))?/g, ""))),
-          // A class of functional routes (`RouterFunctions.route()`) holds rows no annotation explains: only an abstract base or a copied one drops its own.
-          decorated: true,
+          // A class of functional routes (`RouterFunctions.route()`) holds rows no annotation explains: `mountsOwnRows` keeps them (an abstract or copied-from non-controller still drops).
+          mountsOwnRows: true,
           prefix: prefix ?? "",
           ...(template !== null ? { prefixIsRef: true } : {}),
           guards: guardsOn(node),

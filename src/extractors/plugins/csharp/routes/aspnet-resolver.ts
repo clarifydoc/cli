@@ -2,6 +2,7 @@ import type { FileAnalysis, RouteInfo } from "../../../../types/analysis.js";
 import type { ClassRef, ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
 import { buildAuth, type GuardAttr } from "../../../shared/route-metadata.js";
+import { copyInheritedControllerRoutes } from "../../shared/inherited-routes.js";
 import { actionNameOf, buildPath, optionalTailPath, rebindParams, substituteTokens, CS_CONTROLLER_FACT, type CsControllerFact, type CsActionFact } from "./aspnet.js";
 import { CustomAttributes } from "./aspnet-attributes.js";
 import { areaOfPath, conventionalPath, webApiVerb, CS_CONVENTIONAL_ROUTE_FACT, type CsConventionalPattern } from "./aspnet-conventional.js";
@@ -206,26 +207,22 @@ export const aspnetControllerInheritance: RouteResolver = {
 
     // 1. Actions a concrete subclass inherits from a base that declares them.
     //    The copy lives in the BASE's file (that is where the handler code is)
-    //    and is owned by the subclass it is served under.
-    const inheritedRows = new Map<FileAnalysis, RouteInfo[]>();
-    const abstractRouted = new Set<Controller>();
-    for (const base of controllers.values()) {
-      if (base.fact.actions.length === 0) continue;
-      const subclasses = ctx.classes.descendants(base.ref).map((r) => controllers.get(r)).filter((c): c is Controller => !!c);
-      if (base.fact.abstract) abstractRouted.add(base);
-      for (const sub of subclasses) {
-        if (sub.fact.abstract) continue;
-        const overrides = new Set(sub.ref.cls.methods.map((m) => m.name));
-        for (const action of base.fact.actions) {
-          if (action.handler && overrides.has(action.handler)) continue;
-          const source = rowOf(base, action);
-          if (!source) continue;
-          const list = inheritedRows.get(base.analysis) ?? [];
-          list.push(rowFor(source, action, sub));
-          inheritedRows.set(base.analysis, list);
-        }
-      }
-    }
+    //    and is owned by the subclass it is served under. An abstract controller
+    //    is never routed itself. The chain/copy/drop loop is shared
+    //    (`copyInheritedControllerRoutes`); this plugin's `rowFor` rewrites
+    //    `[controller]`/`[action]` and `Name =` for the derived class, and
+    //    `redeclared` is override-by-method-name on the subclass only.
+    copyInheritedControllerRoutes(ctx, controllers, {
+      actions: (c) => c.fact.actions,
+      mounts: (c) => !c.fact.abstract,
+      redeclared: (sub) => sub.ref.cls.methods.map((m) => m.name),
+      handler: (action) => action.handler,
+      actionKey: (action) => `${action.line}\0${action.verb}\0${action.handler}`,
+      sourceOf: (base, action) => rowOf(base, action),
+      rowFor,
+      dropOwn: (base) => base.fact.abstract,
+      dropRows: (base) => base.analysis.routes.filter((r) => r.owner === base.ref.cls.name),
+    });
 
     // 2. Each controller's own rows, under what it inherits.
     for (const c of controllers.values()) {
@@ -245,13 +242,7 @@ export const aspnetControllerInheritance: RouteResolver = {
       });
     }
 
-    // 3. An abstract controller is never routed itself; its subclasses serve its actions.
-    for (const base of abstractRouted) {
-      base.analysis.routes = base.analysis.routes.filter((r) => r.owner !== base.ref.cls.name);
-    }
-    for (const [analysis, rows] of inheritedRows) analysis.routes = [...analysis.routes, ...rows];
-
-    // 4. Controllers no attribute routes: the startup's conventional route table.
+    // 3. Controllers no attribute routes: the startup's conventional route table.
     /** The controller's project base controllers, nearest first. */
     const ancestorsOf = (c: Controller): Controller[] => {
       const out: Controller[] = [];
