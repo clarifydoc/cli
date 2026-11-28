@@ -1,8 +1,10 @@
-import type { Node } from "web-tree-sitter";
+import type { Node, Tree } from "web-tree-sitter";
 import { FunctionClassExtractor } from "../../functions-classes/base.js";
 import type { FunctionInfo, ClassInfo, PropertyInfo, Language } from "../../functions-classes/base.js";
 import { publicProperty } from "../shared/member-names.js";
 import { extractCalls } from "../../shared/call-graph.js";
+import { applyEffects } from "../shared/member-effects-kit.js";
+import { fsharpMemberEffects } from "./member-effects.js";
 import { attributesOf, bindingName, bodyOf, isFunctionDefn, MODULE_NODES, patternParams } from "./syntax.js";
 
 /**
@@ -22,6 +24,12 @@ import { attributesOf, bindingName, bodyOf, isFunctionDefn, MODULE_NODES, patter
  */
 export class FSharpExtractor extends FunctionClassExtractor {
   readonly languages: Language[] = ["fsharp"];
+  private lines: string[] = [];
+
+  override extractClasses(tree: Tree, sourceText: string): ClassInfo[] {
+    this.lines = sourceText.split(/\r?\n/);
+    return super.extractClasses(tree, sourceText);
+  }
 
   protected collectFunctions(node: Node, functions: FunctionInfo[]): void {
     for (const child of node.namedChildren) {
@@ -72,7 +80,10 @@ export class FSharpExtractor extends FunctionClassExtractor {
       if (child.type !== "type_definition") continue;
       for (const defn of child.namedChildren) {
         const cls = this.typeDefn(defn, attributesOf(child.namedChildren.find((c) => c.type === "attributes") ?? null));
-        if (cls) classes.push(cls);
+        if (cls) {
+          for (const m of cls.methods) applyEffects(m, fsharpMemberEffects(this.lines, m, m.name === cls.name));
+          classes.push(cls);
+        }
       }
     }
   }

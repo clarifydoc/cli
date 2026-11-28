@@ -5,21 +5,45 @@ import { dottedTarget, EffectsCollector, typedNames, visitOwnScope, type AccessS
 /** Names the method declares itself (parameters, locals, `out var`, pattern variables, catch and loop variables, lambda parameters). */
 function declaredNames(body: Node): Set<string> {
   const out = new Set<string>();
-  for (const n of body.descendantsOfType(["variable_declarator", "parameter", "single_variable_designation", "catch_declaration", "foreach_statement"])) {
+  for (const n of body.descendantsOfType(["variable_declarator", "parameter", "single_variable_designation", "catch_declaration", "foreach_statement", "declaration_pattern"])) {
+    // A catch or pattern variable follows its type (`catch (Exception e)`, `is Club c`): the last identifier, never the type.
     const id = n.type === "foreach_statement"
       ? n.childForFieldName("left")
-      : n.childForFieldName("name") ?? n.namedChildren.find((c) => c.type === "identifier");
+      : n.childForFieldName("name") ?? (n.type === "catch_declaration" || n.type === "declaration_pattern"
+        ? n.namedChildren.filter((c) => c.type === "identifier").pop()
+        : n.namedChildren.find((c) => c.type === "identifier"));
     if (id?.type === "identifier") out.add(id.text);
   }
   for (const n of body.descendantsOfType("lambda_expression")) {
-    const p = n.childForFieldName("parameters") ?? n.namedChildren.find((c) => c.type === "identifier");
-    if (p?.type === "identifier") out.add(p.text);
+    // `x => x.Id`: the one parameter is an `implicit_parameter` (an `identifier` in older grammars).
+    const p = n.childForFieldName("parameters") ?? n.namedChildren.find((c) => c.type === "identifier" || c.type === "implicit_parameter");
+    if (p?.type === "identifier" || p?.type === "implicit_parameter") out.add(p.text);
   }
   return out;
 }
 
 const ACCESS: AccessShape = { access: "member_access_expression", member: "name", object: "expression", thisTypes: new Set(["this_expression", "this"]) };
 const NESTED_TYPES: ReadonlySet<string> = new Set(["class_declaration", "record_declaration", "struct_declaration"]);
+
+/** Nodes whose identifiers name types, never values (`List<Club>`, `Club?`, `Club[]`, `League.Club`, an attribute). */
+const TYPE_PARENTS: ReadonlySet<string> = new Set([
+  "type_argument_list", "generic_name", "qualified_name", "alias_qualified_name", "nullable_type", "array_type", "pointer_type",
+  "ref_type", "scoped_type", "tuple_element", "base_list", "type_parameter_constraint", "type_constraint", "attribute",
+  "name_colon", "declaration_pattern", "type_pattern", "catch_declaration",
+]);
+
+/**
+ * An identifier that is a value a bare-field read can name: not a type (`new Club()`, `Club x`, `typeof(Club)`,
+ * `(Club)o`, `List<Club>`, `is Club c`), not a declaration's name and not a named argument's name (`Foo(name: 1)`).
+ * A property named like its type (`public Club Club`) is then read only where the code reads it.
+ */
+function valueIdentifier(n: Node): boolean {
+  const parent = n.parent;
+  if (!parent || TYPE_PARENTS.has(parent.type)) return false;
+  if (parent.type === "variable_declarator" || parent.type === "parameter" || parent.type === "declaration_expression") return false;
+  if (parent.type === "argument" && parent.children[parent.children.findIndex((c) => c.id === n.id) + 1]?.type === ":") return false;
+  return parent.childForFieldName("type")?.id !== n.id && parent.childForFieldName("name")?.id !== n.id;
+}
 
 /** The type a `new T(…)` names, as written without type arguments; `null` for anything else. */
 function thrownType(n: Node | null | undefined): string | null {
@@ -67,18 +91,23 @@ export function csharpMemberEffects(
     const t = dottedTarget(left, ACCESS, typed, locals);
     if (t) out.addWrite(t.receiver, t.member, at.startPosition.row + 1);
   };
-  /** A read: `this.x`, `this.field.x` or a typed name's `p.x` that is no callee and no plain `=` target (bare names state nothing: a local and a member look alike). */
+  /** A read: `this.x`, bare field `x` the method does not declare, `this.field.x` or a typed name's `p.x` — no callee and no plain `=` target. */
   const addRead = (n: Node): void => {
     const parent = n.parent;
     if (parent?.type === "assignment_expression" && parent.childForFieldName("left")?.id === n.id && parent.childForFieldName("operator")?.text === "=") return;
     if (parent?.type === "invocation_expression" && parent.childForFieldName("function")?.id === n.id) return;
+    if (parent?.type === "member_access_expression" && parent.childForFieldName("name")?.id === n.id) return;
     const t = dottedTarget(n, ACCESS, typed, locals);
-    if (t && t.receiver !== "") out.addRead(t.receiver, t.member, n.startPosition.row + 1);
+    if (t) out.addRead(t.receiver, t.member, n.startPosition.row + 1);
   };
   visitOwnScope(body, (n) => NESTED_TYPES.has(n.type), (n) => {
     switch (n.type) {
       case "member_access_expression":
         addRead(n);
+        break;
+      case "identifier":
+        // Bare field: a value position only (`valueIdentifier`); a member access's name is read with its access above.
+        if (valueIdentifier(n)) addRead(n);
         break;
       case "assignment_expression":
         addWrite(n.childForFieldName("left"), n);

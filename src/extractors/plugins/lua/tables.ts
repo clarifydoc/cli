@@ -1,4 +1,5 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
+import { applyLuaMemberEffects } from "./member-effects.js";
 
 /** `function Club.new` / `function Club:train` — a function stored in a table. */
 const TABLE_FUNCTION = /^([A-Za-z_]\w*)[.:]([A-Za-z_]\w*)$/;
@@ -95,4 +96,5 @@ export function luaTables(analysis: FileAnalysis, rawSource: string): void {
   for (const [table, members] of byTable) for (const x of members) stale.add(`${table}.${x.leaf}`).add(`${table}:${x.leaf}`);
   analysis.exports = analysis.exports.filter((e) => !stale.has(e.name));
   for (const c of classes) if (c.isExported) analysis.exports.push({ name: c.name, kind: "class", line: c.line });
+  applyLuaMemberEffects(analysis, rawSource);
 }

@@ -1,5 +1,5 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
-import { BodyText, EffectsCollector, addBindingNames, membersAtOwnDepth, ownNames, statedTypeNames } from "../shared/member-effects-kit.js";
+import { BodyText, EffectsCollector, addBindingNames, addRegexReads, membersAtOwnDepth, ownNames, statedTypeNames, type Effects } from "../shared/member-effects-kit.js";
 
 const OP = String.raw`(?:<<|>>>?|[-+*/%&|^])?`;
 /** A statement that starts with an lvalue: the start of the line, after `;`, `{` or `=>`, or after Scala 3's `then`/`else`/`do`. */
@@ -65,7 +65,7 @@ export function scalaMemberEffects(
   fn: FunctionInfo,
   members: ReadonlyMap<string, number> | null,
   owner: string | null,
-): Pick<FunctionInfo, "fieldWrites" | "throws"> | null {
+): Effects | null {
   const out = new EffectsCollector();
   const isCtor = owner !== null && (fn.name === "this" || fn.name === owner);
   const typed = statedTypeNames(fn);
@@ -82,8 +82,10 @@ export function scalaMemberEffects(
     const raw = body.raw(ln);
     const throws = raw.includes("throw");
     const writes = !isCtor && raw.includes("=");
-    if (!throws && !writes) continue;
+    const dots = raw.includes(".");
+    if (!throws && !writes && !dots) continue;
     const code = body.code(ln);
+    if (dots) addRegexReads(out, code, ln, typed);
     if (throws) for (const m of code.matchAll(THROW_RE)) out.addThrow(m[1]!, ln);
     if (!writes) continue;
     for (const m of code.matchAll(THIS_RE)) {

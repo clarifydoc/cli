@@ -7,8 +7,8 @@ Intelephense. Linking mechanisms shared with other languages stay in [../AGENTS.
 ## Map
 
 - [manifest.ts](manifest.ts) — static facts: `classNamesByEvidence` (namespace evidence, the rule is in its comment), `importsShareScope`, markers. [meta.ts](meta.ts) wires the hooks; [index.ts](index.ts) extracts routes through `RegexLangSpec.extractRoutes`.
-- [functions-classes.ts](functions-classes.ts) — functions, classes, properties, mixins (trait conflict clauses), `localTypes` (aliases, loops, rebinding, `inferred`/`choice`); constructor params are found by the method named `__construct`.
-- [imports-exports.ts](imports-exports.ts) — `use`, `require`/`include`; [di.ts](di.ts) — container registrations and lookups; [facades.ts](facades.ts) — Laravel facade `staticProxyOf`.
+- [functions-classes.ts](functions-classes.ts) — functions, classes, properties, mixins (trait conflict clauses), `localTypes` (aliases, loops, rebinding, `inferred`/`choice`; a `new \A\B\Club()` states `typePath` beside the bare `type`); constructor params are found by the method named `__construct`.
+- [imports-exports.ts](imports-exports.ts) — `use`, `require`/`include`; [di.ts](di.ts) — container registrations and lookups (`phpLocatorType` keeps a construction's namespace path as `typePath`); [facades.ts](facades.ts) — Laravel facade `staticProxyOf`.
 - [member-effects.ts](member-effects.ts) — `fieldWrites`/`throws`/`fieldReads` (`$this->x`, `$this->a->x`, a typed variable); [value-flow.ts](value-flow.ts), [call-hooks.ts](call-hooks.ts) — callable values and call typing.
 - [views.ts](views.ts), [blade.ts](blade.ts), [plain-pages.ts](plain-pages.ts), [livewire.ts](livewire.ts) — pages, screens and their requests; a Livewire `wire:click` links to the component method through a dispatch resolver.
 - [path-arg-calls.ts](path-arg-calls.ts) — request wrappers joined by core's `expandRequestFactories`; [service-config.ts](service-config.ts) — `config/*.php`, `env()`, Guzzle `base_uri`.

@@ -3,7 +3,7 @@
  * `count++` as a statement of its own.
  */
 import type { FunctionInfo } from "../../../types/analysis.js";
-import { BodyText, EffectsCollector, ownNames, statedTypeNames } from "../shared/member-effects-kit.js";
+import { BodyText, EffectsCollector, addRegexReads, ownNames, statedTypeNames, type Effects } from "../shared/member-effects-kit.js";
 import { blocksOf } from "./receivers.js";
 
 const OP = String.raw`(?:<<|>>|[-+*/%&|^])?`;
@@ -83,7 +83,7 @@ export function objcMemberEffects(
   lines: readonly string[],
   fn: FunctionInfo,
   method: { members: ReadonlyMap<string, number> | null } | null,
-): Pick<FunctionInfo, "fieldWrites" | "throws"> | null {
+): Effects | null {
   const out = new EffectsCollector();
   const isInit = method !== null && INIT_RE.test(fn.name);
   const typed = statedTypeNames(fn);
@@ -100,8 +100,10 @@ export function objcMemberEffects(
     const throws = raw.includes("@throw") || raw.includes("raise");
     const steps = !isInit && (raw.includes("++") || raw.includes("--"));
     const writes = !isInit && raw.includes("=");
-    if (!throws && !steps && !writes) continue;
+    const dots = /\.|->/.test(raw);
+    if (!throws && !steps && !writes && !dots) continue;
     const code = body.code(ln);
+    if (dots) addRegexReads(out, code, ln, typed, { thisSpell: "self", access: String.raw`\s*(?:\.|->)\s*` });
     if (throws) {
       for (const m of code.matchAll(THROW_RE)) out.addThrow(m[1]!, ln);
       for (const m of code.matchAll(RAISE_RE)) out.addThrow(m[1]!, ln);

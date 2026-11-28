@@ -1,7 +1,9 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
-import { BodyText, EffectsCollector, ownNames, statedTypeNames } from "../shared/member-effects-kit.js";
+import { BodyText, EffectsCollector, addRegexReads, ownNames, statedTypeNames, type Effects } from "../shared/member-effects-kit.js";
 
 const OP = String.raw`(?:\?\?|<<|>>>?|~\/|[-+*/%&|^])?`;
+/** `this.x` as a constructor parameter: followed by the list's `,`, `)` or `}`, or by a default value's `=`. */
+const INITIALIZING_FORMAL_RE = /(?<![\w.])this\.[A-Za-z_]\w*(?=[ \t]*(?:[,)}]|=(?!=)))/g;
 /** A statement that starts with an lvalue: the start of the line, after `;`, `{`, `}` or `=>`. */
 const START = String.raw`(?:^|[;{}]|=>)\s*`;
 const END = String.raw`(?:\[[^\]\n]*\])?\s*${OP}=(?![=>])`;
@@ -27,9 +29,10 @@ const readLocals = (code: string, add: (name: string) => void): void => {
  * `this` (`this.score = s`, `this.score += 1`, `this.score++`), of a field's object (`this.stats.goals = 0` →
  * `this.stats`), of a typed parameter or local (`club.name = n`), and — in a method, where `fields` are its class's — a
  * bare field (`_count = 0`) the body does not declare as a local. A constructor states no writes (it initializes).
- * Throws are the constructions after `throw`; `rethrow` and a thrown variable state nothing.
+ * Throws are the constructions after `throw`; `rethrow` and a thrown variable state nothing. A read (`fieldReads`) is
+ * `this.x`, `this.a.x` or a typed name's `x` that is no callee and no plain `=` target; `+=` and `++` are.
  */
-export function dartMemberEffects(lines: readonly string[], fn: FunctionInfo, fields: ReadonlySet<string> | null, isConstructor: boolean): Pick<FunctionInfo, "fieldWrites" | "throws"> | null {
+export function dartMemberEffects(lines: readonly string[], fn: FunctionInfo, fields: ReadonlySet<string> | null, isConstructor: boolean): Effects | null {
   const out = new EffectsCollector();
   const typed = statedTypeNames(fn);
   const body = new BodyText(lines, fn, ["//"]);
@@ -40,8 +43,11 @@ export function dartMemberEffects(lines: readonly string[], fn: FunctionInfo, fi
     const throws = raw.includes("throw");
     const steps = !isConstructor && (raw.includes("++") || raw.includes("--"));
     const writes = !isConstructor && raw.includes("=");
-    if (!throws && !steps && !writes) continue;
+    const dots = raw.includes(".");
+    if (!throws && !steps && !writes && !dots) continue;
     const code = body.code(ln);
+    // A constructor's initializing formal (`required this.id,`, `this.city = ''`) declares the field; it reads nothing.
+    if (dots) addRegexReads(out, isConstructor ? code.replace(INITIALIZING_FORMAL_RE, "") : code, ln, typed);
     if (throws) for (const m of code.matchAll(THROW_RE)) out.addThrow(m[1]!, ln);
     if (writes) {
       for (const m of code.matchAll(THIS_RE)) out.addWrite("this", m[1]!, ln);

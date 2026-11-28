@@ -61,7 +61,7 @@ function kotlinReadTarget(n: Node, typed: ReadonlySet<string>): WriteTarget | nu
   const member = rest[0]!.namedChildren.find((c) => c.type === "simple_identifier")?.text;
   if (!member) return null;
   if (head.type === "this_expression") return { receiver: "this", member };
-  if (head.type === "simple_identifier") return typed.has(head.text) ? { receiver: head.text, member } : null;
+  if (head.type === "simple_identifier") return typed.has(head.text) ? { receiver: head.text, member } : (/^[A-Z]/.test(head.text) ? { receiver: head.text, member } : null);
   if (head.type !== "navigation_expression") return null;
   const [inner, ...suffix] = head.namedChildren;
   const field = suffix.length === 1 && suffix[0]!.type === "navigation_suffix" ? suffix[0]!.namedChildren.find((c) => c.type === "simple_identifier")?.text : undefined;
@@ -121,12 +121,24 @@ export function jvmMemberEffects(
     const addWrite = (target: WriteTarget | null, at: Node): void => {
       if (!initializer && target) out.addWrite(target.receiver, target.member, at.startPosition.row + 1);
     };
-    /** A read: a field access that is no callee and no plain `=` target (`fieldReads`: `this`, `this.field` or a typed name; once per function). */
+    /** A read: a field access that is no callee and no plain `=` target (`fieldReads`: `this`, bare field, `this.field` or a typed name; once per function). */
     const addRead = (target: WriteTarget | null, n: Node): void => {
       if (!target) return;
       const parent = n.parent;
       if (parent?.type === "assignment_expression" && parent.childForFieldName("left")?.id === n.id && parent.childForFieldName("operator")?.text === "=") return;
       if (parent?.type === "call_expression" && parent.namedChildren[0]?.id === n.id) return;
+      // Kotlin: a plain `=` target sits in the assignment's `directly_assignable_expression` and is no read; `+=` and the
+      // other compound operators read it too.
+      if (parent?.type === "directly_assignable_expression" && parent.parent?.type === "assignment") {
+        const op = parent.parent.children.find((c) => /^[-+*/%]?=$/.test(c.type))?.type;
+        if (op === "=") return;
+      }
+      // Kotlin: a named argument's name (`Club(name = "x")`, `@Table(name = "x")`) names a parameter, never a value.
+      if (parent?.type === "value_argument") {
+        const kids = parent.children;
+        const at = kids.findIndex((c) => c.id === n.id);
+        if (at >= 0 && kids[at + 1]?.type === "=") return;
+      }
       out.addRead(target.receiver, target.member, n.startPosition.row + 1);
     };
     visitOwnScope(body, (n) => OWN_SCOPE_BREAKS.has(n.type), (n) => {
@@ -134,8 +146,20 @@ export function jvmMemberEffects(
         case "field_access":
           addRead(dottedTarget(n, JAVA_ACCESS, typed, locals), n);
           break;
+        case "identifier":
+          // Bare field read (Java): not a declaration name, not a method callee's name, not a field_access's field.
+          if (!kotlin && n.parent?.type !== "variable_declarator" && n.parent?.type !== "formal_parameter" && n.parent?.type !== "method_invocation" && n.parent?.type !== "field_access") {
+            addRead(dottedTarget(n, JAVA_ACCESS, typed, locals), n);
+          }
+          break;
         case "navigation_expression":
           addRead(kotlinReadTarget(n, typed), n);
+          break;
+        case "simple_identifier":
+          // Bare field read (Kotlin): not a declaration, not a call name, not a navigation suffix's member.
+          if (kotlin && n.parent?.type !== "variable_declaration" && n.parent?.type !== "parameter" && n.parent?.type !== "call_expression" && n.parent?.type !== "navigation_suffix" && n.parent?.type !== "function_declaration") {
+            addRead(kotlinTarget(n, typed, locals()), n);
+          }
           break;
         case "assignment_expression":
           addWrite(dottedTarget(n.childForFieldName("left"), JAVA_ACCESS, typed, locals), n);

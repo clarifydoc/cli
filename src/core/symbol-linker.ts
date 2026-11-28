@@ -7135,9 +7135,9 @@ function receiverDeclaredType(
   if (callable) {
     const local = callable.localTypes?.find((l) => l.name === head);
     // A soft local types the calls on it, but never vetoes the name guess a chain off it falls back to.
-    if (local) return local.soft && chained ? null : asDeclared(local.type);
+    if (local) return local.soft && chained ? null : asDeclared(local.typePath ?? local.type);
     const param = callable.params?.find((p) => p.name === head);
-    if (param?.type) return asDeclared(param.type);
+    if (param?.type) return asDeclared(param.typePath ?? param.type);
   }
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
@@ -9452,13 +9452,14 @@ function scopedNameUncached(
       member: name,
       consumer,
     };
-    // A parameter written through a namespace path is the class declared in exactly that namespace, never a namesake's.
-    const pathSep = param?.typePath && typeName ? manifestFor(analysis.language as Language)?.classNamesByEvidence?.separator : undefined;
-    if (pathSep && param?.typePath && typeName && point.typeName === typeName) {
+    // A parameter or local written through a namespace path is the class declared in exactly that namespace, never a namesake's.
+    const writtenPath = (local ?? param)?.typePath;
+    const pathSep = writtenPath && typeName ? manifestFor(analysis.language as Language)?.classNamesByEvidence?.separator : undefined;
+    if (pathSep && writtenPath && typeName && point.typeName === typeName) {
       const candidates = nameableClassFiles(ctx, typeName, sourceFile);
       if (candidates.length > 0) {
         ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-        const named = filesByTypePath(analysis, pathSep, param.typePath, candidates, (f) => ctx.analysisByFile!.get(f));
+        const named = filesByTypePath(analysis, pathSep, writtenPath, candidates, (f) => ctx.analysisByFile!.get(f));
         point.typeFile = named.length === 1 ? named[0]! : named.length === 0 ? null : point.typeFile;
       }
     }

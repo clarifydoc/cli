@@ -365,13 +365,18 @@ function soleInterface(cls: Node, aliases: ReadonlyMap<string, string>): string 
 export function phpLocatorType(
   n: Node | null | undefined,
   aliases?: ReadonlyMap<string, string>,
-): { type: string; qualifier?: string } | null {
+): { type: string; qualifier?: string; typePath?: string } | null {
   if (!n) return null;
   const al = aliases ?? EMPTY;
   if (n.type === "parenthesized_expression") return phpLocatorType(n.namedChildren[0], aliases);
   if (n.type === "object_creation_expression") {
     const name = n.children.find((c) => c.type === "name" || c.type === "qualified_name")?.text;
-    return name && !/^(?:static|self|parent|class)$/.test(name) ? { type: al.get(simpleClassName(name)) ?? simpleClassName(name) } : null;
+    if (!name || /^(?:static|self|parent|class)$/.test(name)) return null;
+    const type = al.get(simpleClassName(name)) ?? simpleClassName(name);
+    // A namespace path as written (`\League\Cup\Fixture`) is kept beside the bare `type` so a namesake of the
+    // writer's own namespace never answers for the local (same fact as `ParamInfo.typePath`).
+    const typePath = name.includes("\\") && /^\\?[A-Za-z_][\w\\]*$/.test(name) ? name : undefined;
+    return typePath ? { type, typePath } : { type };
   }
   let arg: Node | undefined;
   // Whether the receiver is known to be a container — required before a

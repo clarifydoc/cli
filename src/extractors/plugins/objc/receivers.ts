@@ -217,9 +217,11 @@ export function objcClasses(lines: string[], fns: FunctionInfo[]): ClassInfo[] {
       for (const p of b.protocols) if (!known.implements.includes(p)) known.implements.push(p);
       continue;
     }
+    // A category / class extension is a part of the type (`ClassInfo.extension`), never a competing declaration.
     const cls: ClassInfo = {
       name: b.name, extends: b.category ? null : b.superclass, implements: b.protocols, decorators: [],
       methods: [], properties: props, isExported: true, line: b.line, endLine: b.endLine,
+      ...(b.category ? { extension: true as const } : {}),
     };
     byName.set(b.name, cls);
     classes.push(cls);

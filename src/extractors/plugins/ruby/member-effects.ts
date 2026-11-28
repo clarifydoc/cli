@@ -1,6 +1,6 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
-import { EffectsCollector, MAX_FACTS } from "../shared/member-effects-kit.js";
+import { EffectsCollector, MAX_FACTS, addRegexReads, type Effects } from "../shared/member-effects-kit.js";
 
 const OP = String.raw`(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?`;
 const ASSIGN = String.raw`\s*${OP}=(?![=~>])`;
@@ -26,16 +26,24 @@ type Body = ReadonlyArray<readonly [number, string]>;
  * method's first write of `@x` an `init` row declares the member too (a Ruby class declares an instance variable by
  * assigning it), and so does every writer method (`attr_writer`, `def name=`): core never lists `init` rows. Raises:
  * `raise T, "msg"` / `raise T.new(…)` / `fail T` name the constant as written (`A::B` keeps its qualifier); `raise "text"`,
- * a variable and a bare `raise` state no type.
+ * a variable and a bare `raise` state no type. A read (`fieldReads`) is `self.x`, `@a.x` (as `this.a`) or a typed name's
+ * `x` that is no callee and no plain `=` target; `+=` is.
  */
-export function rubyMemberEffects(body: Body, fn: FunctionInfo, typedNames: ReadonlySet<string>, ivars: Set<string> = new Set()): Pick<FunctionInfo, "fieldWrites" | "throws"> | null {
+export function rubyMemberEffects(body: Body, fn: FunctionInfo, typedNames: ReadonlySet<string>, ivars: Set<string> = new Set()): Effects | null {
   const out = new EffectsCollector();
   const initializer = fn.name === "initialize" && !fn.classLevel;
   const instance = !fn.classLevel;
   for (const [index, raw] of body) {
-    if (!/[=]|\b(?:raise|fail)\b/.test(raw)) continue;
+    if (!/[=.]|\b(?:raise|fail)\b|@/.test(raw)) continue;
     const code = blankStringLiterals(raw);
     const line = index + 1;
+    if (instance && !initializer && code.includes(".")) addRegexReads(out, code, line, typedNames, { thisSpell: "self" });
+    // `@club.name` as a read of `name` through `this.club` (not an assignment target).
+    if (instance && !initializer) {
+      for (const m of code.matchAll(/(?<![\w@$])@([a-z_]\w*)\.([a-z_]\w*)(?!\s*\()(?!\s*=(?![=~]))/g)) out.addRead(`this.${m[1]}`, m[2]!, line);
+      // `\b` after the name: `@pitch.grass` must not yield a bare read of `pitc` by backtracking off the trailing letters.
+      for (const m of code.matchAll(/(?<![\w@$])@([a-z_]\w*)\b(?!\s*\.)(?!\s*\()(?!\s*=(?![=~]))/g)) out.addRead("this", m[1]!, line);
+    }
     if (!out.throwsFull && /\b(?:raise|fail)\b/.test(code)) {
       for (const m of code.matchAll(RAISE_RE)) {
         const type = m[1]!;
@@ -90,6 +98,7 @@ export function addRubyMemberEffects(cls: ClassInfo, bodyOf: (fn: FunctionInfo) 
     assigned.set(fn, ivars);
     if (effects?.fieldWrites) fn.fieldWrites = effects.fieldWrites;
     if (effects?.throws) fn.throws = effects.throws;
+    if (effects?.fieldReads) fn.fieldReads = effects.fieldReads;
   }
   const methods = cls.methods.filter((m) => !m.classLevel && !m.testCase);
   for (const fn of methods) {

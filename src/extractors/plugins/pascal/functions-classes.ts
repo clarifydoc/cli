@@ -1,8 +1,10 @@
-import type { Node } from "web-tree-sitter";
+import type { Node, Tree } from "web-tree-sitter";
 import { FunctionClassExtractor } from "../../functions-classes/base.js";
 import type { FunctionInfo, ClassInfo, ParamInfo, PropertyInfo, Language } from "../../functions-classes/base.js";
 import type { CallInfo } from "../../../types/analysis.js";
 import { extractCalls, holdNoiseCall, restoreHeldCalls } from "../../shared/call-graph.js";
+import { applyEffects } from "../shared/member-effects-kit.js";
+import { pascalMemberEffects } from "./member-effects.js";
 import { pascalLocalTypes } from "./di.js";
 
 /** A property's `read` name until its class's methods are known. */
@@ -65,9 +67,16 @@ export class PascalExtractor extends FunctionClassExtractor {
   /** Set per file: whether routine bodies' assignments can state a local's type. */
   private readAssignments = false;
 
-  override extractFunctions(tree: import("web-tree-sitter").Tree, sourceText: string): FunctionInfo[] {
+  private lines: string[] = [];
+
+  override extractFunctions(tree: Tree, sourceText: string): FunctionInfo[] {
     this.readAssignments = ASSIGNED_LOCAL_RE.test(sourceText);
     return super.extractFunctions(tree, sourceText);
+  }
+
+  override extractClasses(tree: Tree, sourceText: string): ClassInfo[] {
+    this.lines = sourceText.split("\n");
+    return super.extractClasses(tree, sourceText);
   }
 
   protected collectFunctions(node: Node, functions: FunctionInfo[]): void {
@@ -456,6 +465,12 @@ export class PascalExtractor extends FunctionClassExtractor {
     }
 
     linkReadAccessors(properties, methods);
+    const fields = new Set(properties.map((p) => p.name));
+    for (const m of methods) {
+      // A `constructor`/`destructor` is named so here (`isConstructor` above); a `Create`/`Destroy` read elsewhere keeps its name.
+      const isCtor = /^(?:constructor|destructor|Create|Destroy)$/i.test(m.name);
+      applyEffects(m, pascalMemberEffects(this.lines, m, fields, isCtor));
+    }
     return {
       name,
       extends: extendsName,

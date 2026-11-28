@@ -5,6 +5,7 @@ import { goFuncVarParams, goInlineBodyColumn } from "./func-vars.js";
 import { extractGoLocalTypes, goPackageVars, initializerType, type GoBodyReading, type GoConstructors } from "./locals.js";
 import { addExpressionReceiverCalls, type GoTypeEnv } from "./element-types.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
+import { applyEffects } from "../shared/member-effects-kit.js";
 import { goMemberEffects } from "./member-effects.js";
 import { goLiteralParams } from "./literal-params.js";
 import { boundFromTags } from "./bound-tags.js";
@@ -50,6 +51,8 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     packageVars: new Map(goPackageVars(lines, constructors).filter((v) => v.type).map((v) => [v.name, v.type] as const)),
     results: constructors,
   };
+  /** The file's typed package variables, read once (`env.packageVars`), for `pkg.Name = …` writes and reads. */
+  const packageTyped: ReadonlySet<string> = new Set(env.packageVars.keys());
 
   for (const fn of fns) {
     const decl = lines[fn.line - 1] ?? "";
@@ -109,8 +112,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     }
     if (locals.length > 0) fn.localTypes = locals;
     else delete fn.localTypes;
-    const writes = goMemberEffects(lines, fn, body, inline >= 0 ? fn.line : fn.line + 1, receiver?.name ?? null, bound);
-    if (writes.length > 0) fn.fieldWrites = writes;
+    applyEffects(fn, goMemberEffects(lines, fn, body, inline >= 0 ? fn.line : fn.line + 1, receiver?.name ?? null, bound, packageTyped));
     typeBlockLocalCalls(lines, fn, declared, locals, receiver?.name, constructors);
     typeSwitchCalls(lines, fn);
     if (reading.typeOfName) addExpressionReceiverCalls(fn, lines, env, reading.typeOfName);

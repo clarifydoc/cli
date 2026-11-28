@@ -1,4 +1,4 @@
-import type { ProjectAnalysis } from "../../types/analysis.js";
+import type { ProjectAnalysis, ThrownTypeRow } from "../../types/analysis.js";
 import { bulletList, loc, plural } from "../format.js";
 import { noResults } from "../empty.js";
 import { symbolAnswersTo } from "../../core/owner-paths.js";
@@ -52,9 +52,15 @@ export function functionEffectsText(summary: ProjectAnalysis, symbol: string, fi
     const shown = read.slice(0, 12).map(({ row: r, lines: ls }) => `${r.class}.${r.member} (:${ls.join(", ")})`);
     lines.push(`Reads: ${shown.join(", ")}${read.length > shown.length ? `, +${read.length - shown.length} more` : ""}`);
   }
-  if (throws.length > 0) {
-    lines.push(`Throws ${plural(new Set(throws.map((t) => t.type)).size, "exception type")}:`);
-    lines.push(...bulletList(grouped(throws, (t) => `${t.type}\0${t.declared ? 1 : 0}`), 12, ({ row: t, lines: ls }) => `${t.type}${t.declared ? " (declared in the signature)" : ""} at ${at(t.file, ls)}${t.classFile ? ` — project class in ${t.classFile}` : ""}`));
+  const direct = throws.filter((t) => !t.transitive);
+  const via = throws.filter((t) => t.transitive);
+  if (direct.length > 0) {
+    lines.push(`Throws ${plural(new Set(direct.map((t) => t.type)).size, "exception type")}:`);
+    lines.push(...bulletList(grouped(direct, (t) => `${t.type}\0${t.declared ? 1 : 0}`), 12, ({ row: t, lines: ls }) => `${t.type}${t.declared ? " (declared in the signature)" : ""} at ${at(t.file, ls)}${t.classFile ? ` — project class in ${t.classFile}` : ""}`));
+  }
+  if (via.length > 0) {
+    lines.push(`Also throws (via calls) ${plural(new Set(via.map((t) => t.type)).size, "exception type")}:`);
+    lines.push(...bulletList(grouped(via, (t) => t.type), 8, ({ row: t }) => `${t.type}${t.classFile ? ` — project class in ${t.classFile}` : ""}`));
   }
   return lines.join("\n");
 }
@@ -68,7 +74,10 @@ export function writersText(summary: ProjectAnalysis, symbol: string, limit: num
   const cls = dot > 0 ? symbol.slice(0, dot) : "";
   const member = dot > 0 ? symbol.slice(dot + 1) : "";
   const writes = dot > 0 ? inClass((summary.fieldWrites ?? []).filter((w) => w.member === member && (!file || w.classFile === file)), cls) : [];
-  const thrown = (summary.thrownTypes ?? []).filter((t) => (t.type === symbol || t.type.endsWith(`.${symbol}`)) && (!file || t.classFile === file));
+  // A case of the class (`ClubError.Closed`, `caseOf: "ClubError"`) is a throw of that class too.
+  const names = (t: ThrownTypeRow): boolean =>
+    t.type === symbol || t.type.endsWith(`.${symbol}`) || (t.caseOf !== undefined && (t.caseOf === symbol || t.caseOf.endsWith(`.${symbol}`)));
+  const thrown = (summary.thrownTypes ?? []).filter((t) => !t.transitive && names(t) && (!file || t.classFile === file));
   if (writes.length === 0 && thrown.length === 0) {
     const members = [...new Set((summary.fieldWrites ?? []).map((w) => `${w.class}.${w.member}`))].sort();
     return noResults({

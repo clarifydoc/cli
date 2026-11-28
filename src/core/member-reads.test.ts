@@ -18,6 +18,14 @@ describe("member reads, end to end", () => {
     await mkdir(join(dir, "cs"), { recursive: true });
     await mkdir(join(dir, "py"), { recursive: true });
     await mkdir(join(dir, "php"), { recursive: true });
+    await mkdir(join(dir, "go"), { recursive: true });
+    await mkdir(join(dir, "rb"), { recursive: true });
+    await mkdir(join(dir, "rs"), { recursive: true });
+    await mkdir(join(dir, "dart"), { recursive: true });
+    await mkdir(join(dir, "swift"), { recursive: true });
+    await mkdir(join(dir, "scala"), { recursive: true });
+    await mkdir(join(dir, "cpp"), { recursive: true });
+    await mkdir(join(dir, "objc"), { recursive: true });
     await writeFile(join(dir, "ts", "club.ts"), [
       "export class Car {",
       "  speed = 0;",
@@ -135,10 +143,182 @@ describe("member reads, end to end", () => {
       "  public function local() { $c = new Club(new Pitch()); return $c->name; }",
       "}",
     ].join("\n"));
+    await writeFile(join(dir, "go", "go.mod"), "module example.com/league\n\ngo 1.21\n");
+    await writeFile(join(dir, "go", "club.go"), [
+      "package league",
+      "",
+      "type Pitch struct{ Grass int }",
+      "type Hall struct{ Name string }",
+      "type Club struct {",
+      "\tName  string",
+      "\tPitch *Pitch",
+      "}",
+      "",
+      "func (c *Club) Title() string { return c.Name }",
+      "func (c *Club) Grass() int { return c.Pitch.Grass }",
+      "func (c *Club) Rename(n string) { c.Name = n; c.Name += \"y\" }",
+      "func (c *Club) Call() { c.Title(); c.Pitch.Mow() }",
+      "func Scan(c *Club, h *Hall, u *Club) string { return c.Name + h.Name }",
+      "func Local() string { c := &Club{}; return c.Name }",
+    ].join("\n"));
+    await writeFile(join(dir, "rb", "club.rb"), [
+      "class Pitch",
+      "  def initialize",
+      "    @grass = 0",
+      "  end",
+      "end",
+      "class Hall",
+      "  def initialize",
+      "    @name = 'h'",
+      "  end",
+      "end",
+      "class Club",
+      "  def initialize(pitch)",
+      "    @pitch = pitch",
+      "    @name = 'c'",
+      "  end",
+      "  def title",
+      "    @name",
+      "  end",
+      "  def rename",
+      "    @name += 'y'",
+      "  end",
+      "  def call",
+      "    title",
+      "  end",
+      "end",
+      "class Referee",
+      "  # @param c [Club]",
+      "  # @param h [Hall]",
+      "  # @param p [Pitch]",
+      "  def scan(c, h, p)",
+      "    c.name + h.name + p.grass",
+      "  end",
+      "end",
+    ].join("\n"));
+    await writeFile(join(dir, "rs", "club.rs"), [
+      "struct Pitch { grass: i32 }",
+      "struct Hall { name: String }",
+      "struct Club { name: String, pitch: Pitch }",
+      "impl Club {",
+      "  fn title(&self) -> &str { &self.name }",
+      "  fn grass(&self) -> i32 { self.pitch.grass }",
+      "  fn rename(&mut self, n: String) { self.name = n; self.name += \"y\"; }",
+      "  fn call(&self) { self.title(); self.pitch.mow(); }",
+      "}",
+      "fn scan(c: &Club, h: &Hall) -> String { format!(\"{}{}\", c.name, h.name) }",
+      "fn local() -> String { let c = Club { name: String::new(), pitch: Pitch { grass: 0 } }; c.name }",
+    ].join("\n"));
+    await writeFile(join(dir, "dart", "club.dart"), [
+      "class Pitch {",
+      "  int grass = 0;",
+      "}",
+      "class Hall {",
+      "  String name = 'h';",
+      "}",
+      "class Club {",
+      "  String name = 'c';",
+      "  Pitch pitch = Pitch();",
+      "  String title() { return this.name; }",
+      "  int grass() { return this.pitch.grass; }",
+      "  void rename() { this.name = 'x'; this.name += 'y'; }",
+      "  void call() { this.title(); this.pitch.mow(); }",
+      "}",
+      "class Referee {",
+      "  String scan(Club c, Hall h) { return c.name + h.name; }",
+      "  String local() { final Club c = Club(); return c.name; }",
+      "}",
+    ].join("\n"));
+    await writeFile(join(dir, "swift", "Club.swift"), [
+      "class Pitch {",
+      "  var grass: Int = 0",
+      "}",
+      "class Hall {",
+      "  var name: String = \"h\"",
+      "}",
+      "class Club {",
+      "  var name: String = \"c\"",
+      "  var pitch: Pitch = Pitch()",
+      "  func title() -> String { return self.name }",
+      "  func grass() -> Int { return self.pitch.grass }",
+      "  func rename() { self.name = \"x\"; self.name += \"y\" }",
+      "  func call() { self.title(); self.pitch.mow() }",
+      "}",
+      "class Referee {",
+      "  func scan(c: Club, h: Hall) -> String { return c.name + h.name }",
+      "  func local() -> String { let c: Club = Club(); return c.name }",
+      "}",
+    ].join("\n"));
+    await writeFile(join(dir, "scala", "Club.scala"), [
+      "class Pitch {",
+      "  var grass: Int = 0",
+      "}",
+      "class Hall {",
+      "  var name: String = \"h\"",
+      "}",
+      "class Club {",
+      "  var name: String = \"c\"",
+      "  var pitch: Pitch = new Pitch()",
+      "  def title(): String = this.name",
+      "  def grass(): Int = this.pitch.grass",
+      "  def rename(): Unit = { this.name = \"x\"; this.name += \"y\" }",
+      "  def call(): Unit = { this.title(); this.pitch.mow() }",
+      "}",
+      "class Referee {",
+      "  def scan(c: Club, h: Hall): String = c.name + h.name",
+      "  def local(): String = { val c: Club = new Club(); c.name }",
+      "}",
+    ].join("\n"));
+    await writeFile(join(dir, "cpp", "club.hpp"), [
+      "struct Pitch { int grass = 0; };",
+      "struct Hall { const char* name = \"h\"; };",
+      "struct Club {",
+      "  const char* name = \"c\";",
+      "  Pitch* pitch = nullptr;",
+      "  const char* title() { return this->name; }",
+      "  int grass() { return this->pitch->grass; }",
+      "  void rename() { this->name = \"x\"; }",
+      "  void call() { this->title(); this->pitch->mow(); }",
+      "};",
+      "struct Referee {",
+      "  const char* scan(Club* c, Hall* h) { return c->name; }",
+      "  const char* local() { Club c; return c.name; }",
+      "};",
+    ].join("\n"));
+    await writeFile(join(dir, "objc", "Club.m"), [
+      "@interface Pitch : NSObject",
+      "@property int grass;",
+      "@end",
+      "@interface Hall : NSObject",
+      "@property (copy) NSString *name;",
+      "@end",
+      "@interface Club : NSObject",
+      "@property (copy) NSString *name;",
+      "@property (strong) Pitch *pitch;",
+      "- (NSString *)title;",
+      "- (int)grass;",
+      "- (void)rename;",
+      "- (void)call;",
+      "@end",
+      "@implementation Club",
+      "- (NSString *)title { return self.name; }",
+      "- (int)grass { return self.pitch.grass; }",
+      "- (void)rename { self.name = @\"x\"; }",
+      "- (void)call { [self title]; [self.pitch mow]; }",
+      "@end",
+      "@interface Referee : NSObject",
+      "- (NSString *)scan:(Club *)c hall:(Hall *)h;",
+      "- (NSString *)local;",
+      "@end",
+      "@implementation Referee",
+      "- (NSString *)scan:(Club *)c hall:(Hall *)h { return c.name; }",
+      "- (NSString *)local { Club *c = [Club new]; return c.name; }",
+      "@end",
+    ].join("\n"));
     const out = join(dir, "out");
     await analyze({ projectRoot: dir, outputDir: out, lsp: false, gitHistory: false, stableOutput: true });
     summary = (await loadReportSummary(out)) as ProjectAnalysis;
-  });
+  }, 120_000);
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
   });
@@ -169,19 +349,18 @@ describe("member reads, end to end", () => {
   });
 
   it("lists Kotlin readers and keeps the namesake class apart", () => {
-    expect(readers("Cup", "name", "jvm/Cup.kt")).toEqual(["Referee.scan:10", "Cup.title:5"].sort());
+    expect(readers("Cup", "name", "jvm/Cup.kt")).toEqual(["Cup.call:7", "Cup.title:5", "Referee.scan:10"].sort());
     expect(readers("Hall", "name", "jvm/Cup.kt")).toEqual(["Referee.scan:10"]);
     expect(readers("Pitch", "grass", "jvm/Cup.kt")).toEqual(["Cup.grass:6"]);
   });
 
   it("lists C# readers through this, a field's object and typed parameters, never a namesake's", () => {
-    expect(readers("Club", "Name", "cs/Club.cs")).toEqual(["Club.Rename:9", "Club.Title:7", "Referee.Local:15", "Referee.Scan:14"]);
+    expect(readers("Club", "Name", "cs/Club.cs")).toEqual(["Club.Bare:11", "Club.Rename:9", "Club.Title:7", "Referee.Local:15", "Referee.Scan:14"]);
     expect(readers("Hall", "Name", "cs/Club.cs")).toEqual(["Referee.Scan:14"]);
     expect(readers("Pitch", "Grass", "cs/Club.cs")).toEqual(["Club.Grass:8"]);
     expect(readers("Club", "Pitch", "cs/Club.cs")).toEqual(["Club.Call:10", "Club.Grass:8"]);
     const all = (summary.fieldReads ?? []).filter((r) => r.file === "cs/Club.cs");
     expect(all.some((r) => r.member === "Title")).toBe(false);
-    expect(all.some((r) => r.function === "Club.Bare")).toBe(false);
   });
 
   it("lists Python readers through self, a typed parameter and a dataclass field, never a namesake's", () => {
@@ -211,5 +390,92 @@ describe("member reads, end to end", () => {
     const text = readersText(summary, "Garage.name", 1, "ts/club.ts");
     expect(text).toContain("Who reads Garage.name");
     expect(text).toContain("2 more");
+  });
+
+  it("lists Go readers through the receiver, a field's object and typed parameters", () => {
+    expect(readers("Club", "Name", "go/club.go")).toEqual(["Club.Rename:12", "Club.Title:10", "Local:15", "Scan:14"]);
+    expect(readers("Hall", "Name", "go/club.go")).toEqual(["Scan:14"]);
+    expect(readers("Pitch", "Grass", "go/club.go")).toEqual(["Club.Grass:11"]);
+    expect(readers("Club", "Pitch", "go/club.go")).toEqual(["Club.Call:13", "Club.Grass:11"]);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "go/club.go");
+    expect(all.some((r) => r.member === "Title" || r.member === "Mow")).toBe(false);
+    expect(all.filter((r) => r.function === "Club.Rename" && r.member === "Name")).toHaveLength(1);
+  });
+
+  it("lists Ruby readers through @ivar and YARD-typed parameters, never a method name", () => {
+    expect(readers("Club", "name", "rb/club.rb")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/^Referee\.scan:/),
+    ]));
+    expect(readers("Hall", "name", "rb/club.rb").some((r) => r.startsWith("Referee.scan"))).toBe(true);
+    expect(readers("Pitch", "grass", "rb/club.rb").some((r) => r.startsWith("Referee.scan"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "rb/club.rb");
+    expect(all.some((r) => r.member === "title" || r.member === "pitc")).toBe(false);
+  });
+
+  it("lists Rust readers through self, a field's object and typed parameters", () => {
+    expect(readers("Club", "name", "rs/club.rs")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/^scan:/),
+      expect.stringMatching(/^local:/),
+    ]));
+    expect(readers("Pitch", "grass", "rs/club.rs").some((r) => r.startsWith("Club.grass"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "rs/club.rs");
+    expect(all.some((r) => r.member === "title" || r.member === "mow")).toBe(false);
+  });
+
+  it("lists Dart readers through this, a field's object and typed parameters", () => {
+    expect(readers("Club", "name", "dart/club.dart")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/^Referee\.scan:/),
+      expect.stringMatching(/^Referee\.local:/),
+    ]));
+    expect(readers("Pitch", "grass", "dart/club.dart").some((r) => r.startsWith("Club.grass"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "dart/club.dart");
+    expect(all.some((r) => r.member === "title" || r.member === "mow")).toBe(false);
+  });
+
+  it("lists Swift readers through self, a field's object and typed parameters", () => {
+    expect(readers("Club", "name", "swift/Club.swift")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/^Referee\.scan:/),
+      expect.stringMatching(/^Referee\.local:/),
+    ]));
+    expect(readers("Pitch", "grass", "swift/Club.swift").some((r) => r.startsWith("Club.grass"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "swift/Club.swift");
+    expect(all.some((r) => r.member === "title" || r.member === "mow")).toBe(false);
+  });
+
+  it("lists Scala readers through this, a field's object and typed parameters", () => {
+    expect(readers("Club", "name", "scala/Club.scala")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/^Referee\.scan:/),
+      expect.stringMatching(/^Referee\.local:/),
+    ]));
+    expect(readers("Pitch", "grass", "scala/Club.scala").some((r) => r.startsWith("Club.grass"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "scala/Club.scala");
+    expect(all.some((r) => r.member === "title" || r.member === "mow")).toBe(false);
+  });
+
+  it("lists C++ readers through this, a field's object and typed parameters", () => {
+    expect(readers("Club", "name", "cpp/club.hpp")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/scan:/),
+      expect.stringMatching(/local:/),
+    ]));
+    expect(readers("Pitch", "grass", "cpp/club.hpp").some((r) => r.includes("grass"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "cpp/club.hpp");
+    expect(all.some((r) => r.member === "title" || r.member === "mow")).toBe(false);
+  });
+
+  it("lists Objective-C readers through self, a field's object and typed parameters", () => {
+    expect(readers("Club", "name", "objc/Club.m")).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Club\.title:/),
+      expect.stringMatching(/scan:/),
+      expect.stringMatching(/local:/),
+    ]));
+    expect(readers("Pitch", "grass", "objc/Club.m").some((r) => r.includes("grass"))).toBe(true);
+    const all = (summary.fieldReads ?? []).filter((r) => r.file === "objc/Club.m");
+    expect(all.some((r) => r.member === "title" || r.member === "mow")).toBe(false);
   });
 });

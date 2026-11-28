@@ -9,11 +9,15 @@ const OWN_SCOPE_BREAKS: ReadonlySet<string> = new Set([
   "method_definition", "class_body", "class", "class_declaration",
 ]);
 
-/** `this`, `this.field`, or a plain name; anything else (`a.b.c`, a call, a subscript) states no receiver. */
+/** `this`, `this.field`, a typed plain name, or a capitalised class name for a static member (`Club.count`). */
 function receiverText(n: Node | null | undefined, typed: ReadonlySet<string>): string | null {
   if (!n) return null;
   if (n.type === "this") return "this";
-  if (n.type === "identifier") return typed.has(n.text) ? n.text : null;
+  if (n.type === "identifier") {
+    if (typed.has(n.text)) return n.text;
+    // A static member read/write: `Club.score` — receiver "" and `class` the type as written (core binds through evidence).
+    return /^[A-Z]/.test(n.text) ? n.text : null;
+  }
   if (n.type === "member_expression") {
     const obj = n.childForFieldName("object");
     const prop = n.childForFieldName("property");
@@ -50,21 +54,38 @@ export function memberEffectsOf(
     const prop = target.childForFieldName("property");
     if (prop?.type !== "property_identifier") return;
     const receiver = receiverText(target.childForFieldName("object"), typed);
-    if (receiver !== null) out.addWrite(receiver, prop.text, at.startPosition.row + 1);
+    if (receiver === null) return;
+    const line = at.startPosition.row + 1;
+    // A static member: `Club.score = 1` → receiver "" and `class` the type as written.
+    if (/^[A-Z]/.test(receiver) && !typed.has(receiver) && !receiver.startsWith("this")) out.addWrite("", prop.text, line, undefined, undefined, receiver);
+    else out.addWrite(receiver, prop.text, line);
   };
-  /** `this.x` / `a.x` / `this.a.x` read as a value: not a callee, not the target of a plain `=` (a `+=` and `++` read it too). */
+  /** `this.x` / `a.x` / `this.a.x` / `Club.x` read as a value: not a callee, not the target of a plain `=` (a `+=` and `++` read it too). */
   const addRead = (n: Node): void => {
     const prop = n.childForFieldName("property");
     if (prop?.type !== "property_identifier") return;
     const parent = n.parent;
     if (parent?.type === "call_expression" && parent.childForFieldName("function")?.id === n.id) return;
     if (parent?.type === "assignment_expression" && parent.childForFieldName("left")?.id === n.id) return;
+    // Destructuring writes: `{ x: this.name } = …` / `[this.name] = …` — the member is a pattern target, not a read.
+    if (parent && ["object_assignment_pattern", "assignment_pattern", "array_pattern", "object_pattern", "pair_pattern", "shorthand_property_identifier_pattern", "rest_pattern"].includes(parent.type)) return;
     const receiver = receiverText(n.childForFieldName("object"), typed);
     if (receiver !== null) out.addRead(receiver, prop.text, n.startPosition.row + 1);
   };
+  const addDestructuredWrite = (pattern: Node | null | undefined, at: Node): void => {
+    if (!pattern || options.initializer) return;
+    if (pattern.type === "member_expression") { addWrite(pattern, at); return; }
+    if (pattern.type === "object_pattern" || pattern.type === "array_pattern" || pattern.type === "object_assignment_pattern") {
+      for (const c of pattern.namedChildren) addDestructuredWrite(c.type === "pair_pattern" || c.type === "object_assignment_pattern" ? (c.childForFieldName("value") ?? c.childForFieldName("pattern") ?? c.namedChildren[c.namedChildren.length - 1]) : c, at);
+    }
+  };
   visitOwnScope(body, (n) => OWN_SCOPE_BREAKS.has(n.type) || !!options.skip?.(n), (n) => {
     if (n.type === "member_expression") addRead(n);
-    else if (n.type === "assignment_expression" || n.type === "augmented_assignment_expression") addWrite(n.childForFieldName("left"), n);
+    else if (n.type === "assignment_expression" || n.type === "augmented_assignment_expression") {
+      const left = n.childForFieldName("left");
+      if (left?.type === "object_pattern" || left?.type === "array_pattern") addDestructuredWrite(left, n);
+      else addWrite(left, n);
+    }
     else if (n.type === "update_expression") addWrite(n.childForFieldName("argument"), n);
     else if (n.type === "throw_statement" && !out.throwsFull) {
       const thrown = n.namedChildren.find((c) => c.type !== "comment");

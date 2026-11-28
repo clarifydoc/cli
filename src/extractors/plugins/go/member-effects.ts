@@ -1,8 +1,7 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { EffectsCollector, addRegexReads, type Effects } from "../shared/member-effects-kit.js";
 import { bracketDelta, splitGoTopLevel, stripGoComment } from "./syntax.js";
-
-type Write = NonNullable<FunctionInfo["fieldWrites"]>[number];
 
 const MAX_WRITES = 40;
 const LVALUE = String.raw`\*?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\[[^\]]*\])?`;
@@ -25,7 +24,6 @@ function varNames(lines: readonly string[], indented: boolean): Array<{ name: st
     const code = blankStringLiterals(stripGoComment(lines[i] ?? ""));
     if (block) {
       if (depth === 0 && /^\s*\)/.test(code)) { block = false; continue; }
-      // A name opens a spec only at the block's own depth: a struct body or a literal's lines are not specs.
       const m = depth === 0 ? /^\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)(?=\s|$|=)/.exec(code) : null;
       if (m) add(m[1]!, i + 1);
       depth += bracketDelta(code);
@@ -69,16 +67,13 @@ export function goPackageVariableNames(lines: readonly string[]): Array<{ name: 
 }
 
 /**
- * What a Go function assigns (`FunctionInfo.fieldWrites`): a field of the receiver (`c.Name = n` → `this`; `c.Stats.Goals = 0`
- * → `this.Stats`), of a typed parameter or local (`p.Score += 1`), and a bare name the function does not bind itself —
- * a candidate package variable (`clubCount = 0`, `cache[id] = c`, `total++`: `package`), which core accepts only where a
- * file of the package declares one. A name the function declares, takes as a parameter, receives or names in its
- * signature, and a deref (`*p = …`), state nothing. Go has no exceptions: a `panic` and a returned `error` are no throw.
- *
- * Go states field writes (`fieldWrites`) and no thrown types. A bare assignment is a candidate package variable
- * (`fieldWrites[].package`), listed as `via: "package"` with `class` the package name only when exactly one file of
- * the package declares it (`FileAnalysis.packageVariables`, `extractPackageVariables`). Resolution stays inside the
- * writer's language family, so a thrown type never meets another language's namesake.
+ * What a Go function assigns (`FunctionInfo.fieldWrites`) and reads (`fieldReads`): a field of the receiver (`c.Name = n`
+ * → `this`; `c.Stats.Goals = 0` → `this.Stats`), of a typed parameter or local (`p.Score += 1`), and a bare name the
+ * function does not bind itself — a candidate package variable (`clubCount = 0`, `cache[id] = c`, `total++`: `package`),
+ * which core accepts only where a file of the package declares one. A name the function declares, takes as a parameter,
+ * receives or names in its signature, and a deref (`*p = …`), state nothing. A read is `c.Name` / `c.Stats.Goals` / a
+ * typed name's field that is no callee and no plain `=` target; `+=` and `++` are. Go has no exceptions: a `panic` and a
+ * returned `error` are no throw.
  */
 export function goMemberEffects(
   lines: readonly string[],
@@ -87,8 +82,10 @@ export function goMemberEffects(
   bodyFirstLine: number,
   receiverName: string | null,
   bound: ReadonlySet<string>,
-): Write[] {
-  const out: Write[] = [];
+  /** Typed package variables of this file (`moduleBindings` / `goPackageVars`) the body does not shadow — `pkg.Name =`. */
+  packageTyped: ReadonlySet<string> = new Set(),
+): Effects | null {
+  const out = new EffectsCollector();
   // The whole signature, through the line that opens the body: parameters and named results may span lines.
   let signature = "";
   for (let ln = fn.line; ln <= Math.min(fn.endLine, fn.line + 20); ln++) {
@@ -101,15 +98,25 @@ export function goMemberEffects(
   const typed = new Set<string>();
   for (const p of fn.params) if (p.type && p.name !== "_" && !p.isReceiver) typed.add(p.name);
   for (const l of fn.localTypes ?? []) if (l.type && !l.soft && l.choice === undefined && l.name !== receiverName) typed.add(l.name);
+  // A typed package variable types its fields (`cache.Size = 0`); its own bare assignment (`db = conn`) stays a package write.
+  const receivers = new Set(typed);
+  for (const n of packageTyped) if (!bound.has(n) && !declaredVars.has(n) && n !== receiverName) receivers.add(n);
   const own = receiverName && receiverName !== "_" && !bound.has(receiverName) ? receiverName : null;
+  const ownRe = own ? new RegExp(String.raw`(?<![\w.])${own}(?=\.)`, "g") : null;
+  let writes = 0;
   const add = (member: string, receiver: string, line: number, pkg?: true): void => {
-    if (out.length >= MAX_WRITES || out.some((w) => w.member === member && w.receiver === receiver && w.line === line)) return;
-    out.push({ member, receiver, line, ...(pkg ? { package: pkg } : {}) });
+    if (writes >= MAX_WRITES) return;
+    if (out.addWrite(receiver, member, line, undefined, pkg)) writes++;
   };
   for (let i = 0; i < body.length; i++) {
     const code = blankStringLiterals(stripGoComment(body[i] ?? ""));
-    if (!/[=+\-]/.test(code)) continue;
     const line = bodyFirstLine + i;
+    if (code.includes(".")) {
+      // The method's own receiver spells `this` for the shared reader (`c.Name` → `this.Name`).
+      const forReads = ownRe ? code.replace(ownRe, "this") : code;
+      addRegexReads(out, forReads, line, receivers);
+    }
+    if (!/[=+\-]/.test(code)) continue;
     for (const piece of code.split(/[;{}]/)) {
       const m = ASSIGN_RE.exec(piece);
       if (!m) continue;
@@ -121,10 +128,10 @@ export function goMemberEffects(
           if (!bound.has(head) && !declaredVars.has(head) && !typed.has(head) && head !== receiverName && !named(head)) add(head, "", line, true);
         } else if (parts.length === 2) {
           if (head === own) add(parts[1]!, "this", line);
-          else if (typed.has(head) && head !== receiverName && !(bound.has(head) && fn.params.some((p) => p.name === head))) add(parts[1]!, head, line);
+          else if (receivers.has(head) && head !== receiverName && !(bound.has(head) && fn.params.some((p) => p.name === head))) add(parts[1]!, head, line);
         } else if (parts.length === 3 && head === own) add(parts[2]!, `this.${parts[1]}`, line);
       }
     }
   }
-  return out;
+  return out.result();
 }

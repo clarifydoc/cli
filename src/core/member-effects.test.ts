@@ -4,7 +4,12 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
-import type { ProjectAnalysis } from "../types/analysis.js";
+import type { ProjectAnalysis, ThrownTypeRow } from "../types/analysis.js";
+
+/** Direct throws only — transitive rows are asserted separately. */
+function directThrown(summary: ProjectAnalysis): ThrownTypeRow[] {
+  return (summary.thrownTypes ?? []).filter((t) => !t.transitive);
+}
 
 /** Field writes and thrown types: the class whose field is written, a namesake field of another class never listed. */
 describe("member effects, end to end", () => {
@@ -208,12 +213,12 @@ describe("member effects, end to end", () => {
   });
 
   it("reads a JSDoc @throws as a declared thrown type, beside the body's own throws", () => {
-    const rows = (summary.thrownTypes ?? []).filter((t) => t.file === "ts/doc.js").map((t) => `${t.function} ${t.type}${t.declared ? " declared" : ""}:${t.line}`).sort();
+    const rows = directThrown(summary).filter((t) => t.file === "ts/doc.js").map((t) => `${t.function} ${t.type}${t.declared ? " declared" : ""}:${t.line}`).sort();
     expect(rows).toEqual(["Referee.call Foul declared:10", "Referee.call Offside declared:10", "Referee.call Offside:10", "flag Offside declared:7"]);
   });
 
   it("lists thrown types with the project class they name and what the signature declares", () => {
-    const rows = (summary.thrownTypes ?? []).map((t) => `${t.function} ${t.type}${t.declared ? " declared" : ""}${t.classFile ? ` -> ${t.classFile}` : ""}`).sort();
+    const rows = directThrown(summary).map((t) => `${t.function} ${t.type}${t.declared ? " declared" : ""}${t.classFile ? ` -> ${t.classFile}` : ""}`).sort();
     expect(rows).toEqual([
       "Club.close IOException declared",
       "Club.close Overdrawn -> jvm/Club.java",
@@ -309,7 +314,7 @@ describe("member effects, PHP", () => {
   });
 
   it("binds a thrown class through the file's use and namespace, and the docblock as declared", () => {
-    const rows = (summary.thrownTypes ?? []).map((t) => `${t.function} ${t.type}${t.declared ? " declared" : ""} -> ${t.classFile}`).sort();
+    const rows = directThrown(summary).map((t) => `${t.function} ${t.type}${t.declared ? " declared" : ""} -> ${t.classFile}`).sort();
     expect(rows).toEqual([
       "Club.fail \\App\\Other\\ClubNotFound -> app/Other/ClubNotFound.php",
       "Club.rename ClubNotFound -> app/Exceptions/ClubNotFound.php",
@@ -533,7 +538,7 @@ describe("member effects, two language families in one project", () => {
   afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 
   it("never resolves a TypeScript throw to a Go type of that name, and still resolves a TypeScript project class", () => {
-    const rows = (summary.thrownTypes ?? []).filter((t) => t.file === "web/club.ts");
+    const rows = directThrown(summary).filter((t) => t.file === "web/club.ts");
     expect(rows.find((t) => t.type === "Error")?.classFile).toBeUndefined();
     expect(rows.find((t) => t.type === "ClubError")?.classFile).toBe("web/errors.ts");
   });
@@ -656,7 +661,7 @@ describe("member effects, Ruby", () => {
   });
 
   it("lists raised constants as written, with the class they name, and no type for text or a bare raise", () => {
-    expect((summary.thrownTypes ?? []).map((t) => `${t.type}:${t.line} ${t.classFile ?? "-"}`).sort()).toEqual([
+    expect(directThrown(summary).map((t) => `${t.type}:${t.line} ${t.classFile ?? "-"}`).sort()).toEqual([
       "ClubNotFound:17 app/errors/errors.rb",
       "League::ClubNotFound:18 app/errors/errors.rb",
       "Unknown::Boom:20 -",
@@ -789,7 +794,7 @@ describe("member effects, Rust", () => {
 
   it("joins a static mut written bare to the file that declares it, and never lists a thrown type", () => {
     expect(rows().filter((r) => r.includes("<- rename:") && r.includes("TOTAL"))).toEqual(["garage.TOTAL <- rename:8 package src/services/garage.rs"]);
-    expect((summary.thrownTypes ?? []).length).toBe(0);
+    expect(directThrown(summary).length).toBe(0);
   });
 
   it("lists a field written through a shared cell or a deref, never a local cell or a namesake type", () => {
@@ -884,7 +889,7 @@ describe("member effects, Dart", () => {
   });
 
   it("lists the project exception a method throws, never a rethrow", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.type} <- ${t.function}:${t.line}`).sort();
+    const thrown = directThrown(summary).map((t) => `${t.type} <- ${t.function}:${t.line}`).sort();
     expect(thrown).toContain("ClubClosed <- Club.win:23");
     expect(thrown.some((t) => t.includes(":26"))).toBe(false);
   });
@@ -980,8 +985,8 @@ describe("member effects, Swift", () => {
   });
 
   it("lists the type after throw and a signature's typed throws, never a rethrown error", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.type} <- ${t.function}:${t.line}${t.declared ? " declared" : ""}`).sort();
-    expect(thrown).toEqual(["ClubClosed <- Club.win:27", "ClubError <- Club.close:29 declared", "ClubError <- Club.fail:6", "ClubError <- Club.win:26"]);
+    const thrown = directThrown(summary).map((t) => `${t.type} <- ${t.function}:${t.line}${t.declared ? " declared" : ""}`).sort();
+    expect(thrown).toEqual(["ClubClosed <- Club.win:27", "ClubError <- Club.close:29 declared", "ClubError <- Club.win:26", "ClubError.Closed <- Club.fail:6"]);
   });
 });
 
@@ -1074,7 +1079,7 @@ describe("member effects, Scala", () => {
   });
 
   it("lists the type after throw and a @throws annotation, never a rethrown exception", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.type} <- ${t.function}:${t.line}${t.declared ? " declared" : ""}`).sort();
+    const thrown = directThrown(summary).map((t) => `${t.type} <- ${t.function}:${t.line}${t.declared ? " declared" : ""}`).sort();
     expect(thrown).toEqual(["ClubClosed <- Club.win:16 declared", "ClubClosed <- Club.win:26", "Missing <- Club.win:27"]);
   });
 });
@@ -1180,7 +1185,7 @@ describe("member effects, C++", () => {
   });
 
   it("lists the type after throw, never a rethrow", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.type} <- ${t.function}:${t.line}`).sort();
+    const thrown = directThrown(summary).map((t) => `${t.type} <- ${t.function}:${t.line}`).sort();
     expect(thrown).toEqual(["ClubClosed <- Club.win:16"]);
   });
 });
@@ -1237,7 +1242,7 @@ describe("member effects, Elixir", () => {
   });
 
   it("lists the module after raise through the file's aliases, a dotted name whole, never a reraised variable or a message", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.type} <- ${t.function}:${t.line}${t.classFile ? " known" : ""}`).sort();
+    const thrown = directThrown(summary).map((t) => `${t.type} <- ${t.function}:${t.line}${t.classFile ? " known" : ""}`).sort();
     expect(thrown).toEqual([
       "File.Error <- League.Club.open!:26",
       "League.ClubClosed <- League.Club.win:11 known",
@@ -1305,7 +1310,7 @@ describe("member effects, qualified type names", () => {
   });
 
   it("never joins a library's qualified exception to a project class of the same last segment", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.file}:${t.function} ${t.type}${t.classFile ? ` -> ${t.classFile}` : ""}`).sort();
+    const thrown = directThrown(summary).map((t) => `${t.file}:${t.function} ${t.type}${t.classFile ? ` -> ${t.classFile}` : ""}`).sort();
     expect(thrown).toEqual([
       "cpp/club.cpp:lib std::runtime_error",
       "cpp/club.cpp:own league::runtime_error -> cpp/errors.h",
@@ -1453,12 +1458,120 @@ describe("member effects, Objective-C", () => {
   });
 
   it("lists the class after @throw and raise, never a rethrow", () => {
-    const thrown = (summary.thrownTypes ?? []).map((t) => `${t.type} <- ${t.function}:${t.line}${t.classFile ? " known" : ""}`).sort();
+    const thrown = directThrown(summary).map((t) => `${t.type} <- ${t.function}:${t.line}${t.classFile ? " known" : ""}`).sort();
     expect(thrown).toEqual([
       "ClubClosed <- Club.fail:44 known",
       "ClubClosed <- Club.win:33 known",
       "NSException <- Club.close:38",
       "NSException <- Club.fail:43",
     ]);
+  });
+});
+
+/** Transitive throws: a caller inherits callees' throws via symbolLinks (hop-capped). */
+describe("member effects, transitive throws", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-transitive-throws-"));
+    await writeFile(join(dir, "club.ts"), [
+      "export class ClubClosed extends Error {}",
+      "export class Club {",
+      "  win(): void { throw new ClubClosed(); }",
+      "  close(): void { this.win(); }",
+      "  decoy(): void { /* namesake unlinked */ }",
+      "}",
+      "export class Other {",
+      "  boom(): void { throw new ClubClosed(); }",
+      "}",
+    ].join("\n"));
+    await analyze({ projectRoot: dir, outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
+    summary = await loadReportSummary(join(dir, "out"));
+  });
+  afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  it("lists a callee's throw on the caller as transitive, never an unlinked namesake", () => {
+    const via = (summary.thrownTypes ?? []).filter((t) => t.transitive).map((t) => `${t.function} ${t.type}`).sort();
+    expect(via).toContain("Club.close ClubClosed");
+    expect(via.some((r) => r.startsWith("Club.decoy"))).toBe(false);
+    expect(via.some((r) => r.startsWith("Other."))).toBe(false);
+  });
+});
+
+/** C: field writes through a tagged typedef join the struct ClassInfo (often in a .h owned by C++). */
+describe("member effects, C typedef", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-c-typedef-"));
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src", "club.h"), [
+      "typedef struct club {",
+      "  char *name;",
+      "  int wins;",
+      "} club_t;",
+      "struct garage { char *name; };",
+    ].join("\n"));
+    await writeFile(join(dir, "src", "ops.c"), [
+      '#include "club.h"',
+      "void rename(club_t *c, char *n) { c->name = n; }",
+      "void score(club_t *c) { c->wins += 1; }",
+      "void decoy(struct garage *g, char *n) { g->name = n; }",
+    ].join("\n"));
+    await analyze({ projectRoot: dir, outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
+    summary = await loadReportSummary(join(dir, "out"));
+  });
+  afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  it("joins club_t field writes to struct club, never garage's namesake", () => {
+    const rows = (summary.fieldWrites ?? []).map((w) => `${w.class}.${w.member} <- ${w.function}`).sort();
+    expect(rows).toContain("club.name <- rename");
+    expect(rows).toContain("club.wins <- score");
+    expect(rows.some((r) => r.includes("garage.name") && r.includes("rename"))).toBe(false);
+  });
+});
+
+/** Bare-field reads: a member name without this./self. when the class declares it and it is not a local. */
+describe("member effects, bare-field reads", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-bare-reads-"));
+    await mkdir(join(dir, "jvm"), { recursive: true });
+    await mkdir(join(dir, "cs"), { recursive: true });
+    await writeFile(join(dir, "jvm", "Club.java"), [
+      "package com.example.league;",
+      "public class Club {",
+      "  String status;",
+      "  int points;",
+      "  public int read() {",
+      "    String status = \"local\";",
+      "    return points + status.length();",
+      "  }",
+      "}",
+    ].join("\n"));
+    await writeFile(join(dir, "cs", "Club.cs"), [
+      "namespace League;",
+      "public class Club {",
+      "  public string Status;",
+      "  public int Points;",
+      "  public int Read() {",
+      "    var Status = \"local\";",
+      "    return Points + Status.Length;",
+      "  }",
+      "}",
+    ].join("\n"));
+    await analyze({ projectRoot: dir, outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
+    summary = await loadReportSummary(join(dir, "out"));
+  });
+  afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  it("reads bare fields the class declares, never a local that shadows them", () => {
+    const java = (summary.fieldReads ?? []).filter((r) => r.file.endsWith("Club.java")).map((r) => `${r.member} <- ${r.function}`).sort();
+    const cs = (summary.fieldReads ?? []).filter((r) => r.file.endsWith("Club.cs")).map((r) => `${r.member} <- ${r.function}`).sort();
+    expect(java).toContain("points <- Club.read");
+    expect(java.some((r) => r.startsWith("status <-"))).toBe(false);
+    expect(cs).toContain("Points <- Club.Read");
+    expect(cs.some((r) => r.startsWith("Status <-"))).toBe(false);
   });
 });

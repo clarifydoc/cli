@@ -89,7 +89,7 @@ import { buildSymbolLinks, type AttributeWriteSite } from "./symbol-linker.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
-import { joinMemberEffects } from "./member-effects.js";
+import { addTransitiveThrows, joinMemberEffects } from "./member-effects.js";
 import { joinAttributeWrites } from "./attribute-writes.js";
 import { applyHttpClientBases } from "./http-client-bases.js";
 import { aggregateComplexity } from "./complexity-analyzer.js";
@@ -1924,7 +1924,18 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const effectLanguages = new Map(allAnalyses.map((a) => [a.filePath, a.language as Language]));
   // The declaration line of rows that name a class or function by label alone, for `qualifyNestedSymbols` (one run's table).
   const rowLines: RowLines = new WeakMap();
-  const memberEffects = joinMemberEffects(allAnalyses, (f) => !isUnauthored(f) && !isTestFile(f, effectLanguages.get(f)), rowLines);
+  const effectFiles = (f: string): boolean => !isUnauthored(f) && !isTestFile(f, effectLanguages.get(f));
+  const memberEffects = joinMemberEffects(allAnalyses, effectFiles, rowLines);
+  if (memberEffects.thrownTypes.length > 0) {
+    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them.
+    const effectFunctions = new Set<string>();
+    for (const a of allAnalyses) {
+      if (!effectFiles(a.filePath)) continue;
+      for (const fn of a.functions) effectFunctions.add(`${a.filePath}\0${fn.name}`);
+      for (const cls of a.classes) for (const m of cls.methods) effectFunctions.add(`${a.filePath}\0${cls.name}.${m.name}`);
+    }
+    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.has(`${file}\0${symbol}`));
+  }
 
   // Non-code files the code opens by a literal path.
   const configFiles = await joinConfigFiles(allAnalyses, subProjects, (f) => !isUnauthored(f), (f, l) => isTestFile(f, l), diskFileExists(projectRoot));

@@ -1,6 +1,6 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
-import { EffectsCollector } from "../shared/member-effects-kit.js";
+import { EffectsCollector, addRegexReads, type Effects } from "../shared/member-effects-kit.js";
 import { extractRustImports } from "./imports.js";
 
 const STATIC_MUT_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+mut\s+([A-Z_][A-Z0-9_]*)\s*:/;
@@ -78,7 +78,7 @@ function importedFrom(lines: readonly string[], name: string): string | null {
  * with the language's `resolveImport` to the one file that must declare the variable (`moduleVariableHome`), never a
  * namesake module's.
  */
-export function rustMemberEffects(lines: readonly string[], fn: FunctionInfo, statics: ReadonlySet<string>): Pick<FunctionInfo, "fieldWrites"> | null {
+export function rustMemberEffects(lines: readonly string[], fn: FunctionInfo, statics: ReadonlySet<string>): Effects | null {
   const out = new EffectsCollector();
   const typed = new Set<string>();
   for (const p of fn.params) if (p.type && p.name !== "self") typed.add(p.name);
@@ -86,8 +86,9 @@ export function rustMemberEffects(lines: readonly string[], fn: FunctionInfo, st
   const last = Math.min(fn.endLine, lines.length);
   for (let ln = fn.line; ln <= last; ln++) {
     const raw = lines[ln - 1] ?? "";
-    if (!raw.includes("=")) continue;
+    if (!raw.includes("=") && !raw.includes(".")) continue;
     const code = blankStringLiterals(raw, ["//"]);
+    if (code.includes(".")) addRegexReads(out, code, ln, typed, { thisSpell: "self" });
     if (!code.includes("=")) continue;
     for (const m of code.matchAll(SELF_RE)) out.addWrite("this", m[1]!, ln);
     for (const m of code.matchAll(SELF_FIELD_RE)) out.addWrite(`this.${m[1]}`, m[2]!, ln);
@@ -100,6 +101,5 @@ export function rustMemberEffects(lines: readonly string[], fn: FunctionInfo, st
       if (from) out.addWrite(from, m[1]!, ln, undefined, true);
     }
   }
-  const result = out.result();
-  return result?.fieldWrites ? { fieldWrites: result.fieldWrites } : null;
+  return out.result();
 }

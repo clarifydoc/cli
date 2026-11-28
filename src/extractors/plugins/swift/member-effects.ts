@@ -1,5 +1,5 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
-import { BodyText, EffectsCollector, addBindingNames, membersAtOwnDepth, ownNames, statedTypeNames } from "../shared/member-effects-kit.js";
+import { BodyText, EffectsCollector, addBindingNames, addRegexReads, membersAtOwnDepth, ownNames, statedTypeNames, type Effects } from "../shared/member-effects-kit.js";
 
 const OP = String.raw`(?:<<|>>|&[-+*]|[-+*/%&|^])?`;
 /** A statement that starts with an lvalue: the start of the line, after `;` or `{`, or after a closure's `in`. */
@@ -12,8 +12,11 @@ const NAMED_RE = new RegExp(String.raw`${START}([a-z_]\w*)[?!]?\.([A-Za-z_]\w*)$
 const BARE_RE = new RegExp(String.raw`${START}([A-Za-z_]\w*)${END}`, "g");
 /** `throw ClubError.closed`, `throw ClubError.missing(id)`, `throw ClubClosed()`, `throw League.Failure(…)`; `throw error` and `throw .closed` name no type. */
 const THROW_RE = /\bthrow\s+([A-Z]\w*(?:\.[A-Z]\w*)*)(\s*\()?(?=\.[a-z_]\w*|\s*$|\s*[;}]|(?<=\())/g;
-/** The type a `throw` names: `ClubError.Closed` with no call is a case (or a static) of `ClubError`, only a construction names a nested type. */
-const thrownType = (name: string, called: boolean): string => (called || !name.includes(".") ? name : name.slice(0, name.lastIndexOf(".")));
+/**
+ * The type a `throw` names is written as is. A dotted path (`ClubError.Closed`, `ClubError.Closed(id)`, `League.Failure()`)
+ * may be a case or static of its qualifier as well as a nested type, so the throw says so (`throws[].member`): core takes
+ * the qualifier's class only when no project type answers for the whole path. A bare construction (`ClubClosed()`) is the type.
+ */
 /** Swift 6 typed throws on a signature: `func load() throws(ClubError) -> Club`. */
 const TYPED_THROWS_RE = /\bthrows\s*\(\s*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*\)/;
 /** A local the body binds (`let n = …`, `var n: Int`, `if let n`, `for n in`, a closure's `{ n in`), which a bare write then names, not a field. */
@@ -57,7 +60,7 @@ export function swiftMemberEffects(
   lines: readonly string[],
   fn: FunctionInfo,
   method: { members: ReadonlyMap<string, number> | null } | null,
-): Pick<FunctionInfo, "fieldWrites" | "throws"> | null {
+): Effects | null {
   const out = new EffectsCollector();
   const isInit = method !== null && /^init[?!]?$/.test(fn.name);
   const typed = statedTypeNames(fn);
@@ -70,9 +73,11 @@ export function swiftMemberEffects(
     const raw = body.raw(ln);
     const throws = raw.includes("throw");
     const writes = !isInit && raw.includes("=");
-    if (!throws && !writes) continue;
+    const dots = raw.includes(".");
+    if (!throws && !writes && !dots) continue;
     const code = body.code(ln);
-    if (throws) for (const m of code.matchAll(THROW_RE)) out.addThrow(thrownType(m[1]!, m[2] !== undefined), ln);
+    if (dots) addRegexReads(out, code, ln, typed, { thisSpell: "self" });
+    if (throws) for (const m of code.matchAll(THROW_RE)) out.addThrow(m[1]!, ln, undefined, m[1]!.includes(".") ? true : undefined);
     if (!writes) continue;
     for (const m of code.matchAll(SELF_RE)) {
       declare(m[1]!);

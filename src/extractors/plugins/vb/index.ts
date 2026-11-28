@@ -1,5 +1,7 @@
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import { extractClassesWithSpec, splitBracketedArgs, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
+import { applyEffects } from "../shared/member-effects-kit.js";
+import { vbMemberEffects } from "./member-effects.js";
 import { extractWinFormsScreens } from "./winforms-screens.js";
 import { extractVbDataSources } from "./data-sources.js";
 import { extractVbRoutes } from "./routes.js";
@@ -257,10 +259,13 @@ const vbBase: RegexLangSpec = {
     for (const cls of classes) {
       readHeaderClauses(lines, cls);
       let abstractMembers = 0;
+      const fields = new Set(cls.properties.map((p) => p.name));
       for (const m of cls.methods) {
         const isAbstract = /\bMustOverride\b/i.test(vbCodeText(lines[m.line - 1] ?? ""));
         if (isAbstract) abstractMembers++;
         if (cls.kind === "interface" || isAbstract) bodyless(m);
+        const isCtor = /^New$/i.test(m.name);
+        if (cls.kind !== "interface" && !isAbstract) applyEffects(m, vbMemberEffects(lines, m, fields, isCtor));
       }
       if (
         cls.kind === undefined && abstractMembers > 0 && abstractMembers === cls.methods.length &&

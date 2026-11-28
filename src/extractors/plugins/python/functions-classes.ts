@@ -702,33 +702,40 @@ function signatureDependencyCalls(paramsNode: Node): CallInfo[] {
 /**
  * Annotated class attributes — `name: str = Field(..., alias="user_name")` —
  * are the fields of a Pydantic model, a dataclass, a TypedDict or an attrs
- * class; unannotated assignments (`x = 1`, `model_config = …`) are class
- * variables and stay out. A `Field(...)` value is kept verbatim in
- * `decorators` so the request-schema hooks can read `alias=` from it.
+ * class. Unannotated assignments (`name = "c"`, `rank = 1`) are also declared
+ * properties, `isStatic` (class variables), for member-effect joins (a namesake
+ * method still wins via `held`); a call assigned at class level (`model_config = ConfigDict(…)`, an
+ * ORM column) stays out. A `Field(...)` value is kept verbatim in `decorators`
+ * so the request-schema hooks can read `alias=` from it.
  */
 function collectAnnotatedAttributes(body: Node, properties: PropertyInfo[]): void {
+  const seen = new Set(properties.map((p) => p.name));
   for (const stmt of body.namedChildren) {
     if (stmt.type !== "expression_statement") continue;
     const assignment = stmt.namedChild(0);
     if (assignment?.type !== "assignment") continue;
     const left = assignment.childForFieldName("left");
+    if (left?.type !== "identifier" || seen.has(left.text)) continue;
     const type = assignment.childForFieldName("type");
-    if (left?.type !== "identifier" || !type) continue;
     const right = assignment.childForFieldName("right");
-    if (right && isOrmFieldCall(right)) continue;
+    if (right && (isOrmFieldCall(right) || (right.type === "call" && !type))) continue;
+    // Dunder class attributes (`__tablename__`, `__abstract__`) are ORM/meta, not fields.
+    if (!type && left.text.startsWith("__") && left.text.endsWith("__")) continue;
 
     const name = left.text;
-    const typeText = type.text.replace(/\s+/g, " ");
+    seen.add(name);
+    const typeText = type ? type.text.replace(/\s+/g, " ") : null;
     const prop: PropertyInfo = {
       name,
       type: typeText,
       visibility: name.startsWith("_") ? "private" : "public",
-      isStatic: /^(?:typing\.)?ClassVar\b/.test(typeText),
-      isReadonly: /^(?:typing\.)?Final\b/.test(typeText),
+      // An unannotated class attribute is a class variable (static), so a request schema never reads it as a field.
+      isStatic: !typeText || /^(?:typing\.)?ClassVar\b/.test(typeText),
+      isReadonly: !!typeText && /^(?:typing\.)?Final\b/.test(typeText),
     };
     const field = right && isFieldCall(right) ? right : null;
     if (field) prop.decorators = [field.text.replace(/\s+/g, " ")];
-    prop.isRequired = isRequiredAttribute(typeText, right, field);
+    if (typeText) prop.isRequired = isRequiredAttribute(typeText, right, field);
     properties.push(prop);
   }
 }

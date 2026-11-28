@@ -1,10 +1,12 @@
-import type { ClassInfo, FieldReadRow, FieldWriteRow, FileAnalysis, FunctionInfo, ThrownTypeRow } from "../types/analysis.js";
+import type { ClassInfo, FieldReadRow, FieldWriteRow, FileAnalysis, FunctionInfo, SymbolLink, ThrownTypeRow } from "../types/analysis.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { manifestFor } from "../extractors/registry.js";
 import { importResolveContext } from "./import-index.js";
 import { declaresEvidenceName, evidenceFullName } from "./class-evidence.js";
 import type { RowLines } from "./owner-paths.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
+import { MAX_FACTS } from "../extractors/plugins/shared/member-effects-kit.js";
+import { buildTypeAliasIndex, followTypeAlias } from "./type-aliases.js";
 
 /**
  * Field writes and thrown exception types, resolved to project classes (`ProjectAnalysis.fieldWrites` /
@@ -59,6 +61,11 @@ export function joinMemberEffects(
     }
   }
   const analysisByFile = new Map(analyses.map((a) => [a.filePath, a]));
+  const filePathMap = new Map(analyses.map((a) => [a.filePath, a.filePath]));
+  const typeAliases = buildTypeAliasIndex(analyses, filePathMap);
+  /** A typedef / `using` alias (`club_t` → `club`) so a typed receiver joins the struct the alias names. */
+  const resolveAlias = (name: string, nearFile: string): string =>
+    followTypeAlias(typeAliases, name, nearFile, (n, near) => (byName.get(n) ?? []).some((c) => c.file === near || c.project === (analysisByFile.get(near)?.projectId ?? "")));
   const leaf = (name: string, sep?: string): string => name.slice(Math.max(name.lastIndexOf("."), name.lastIndexOf(":"), sep ? name.lastIndexOf(sep) : -1) + 1);
 
   /**
@@ -79,6 +86,7 @@ export function joinMemberEffects(
         if (name.includes(".") || !nearby) {
           const elsewhere = declaredAcross(from, name);
           if (!elsewhere) return null;
+          if (elsewhere.parts) return elsewhere;
           dir = dirOf(elsewhere.file);
           name = elsewhere.cls.name;
         }
@@ -157,7 +165,14 @@ export function joinMemberEffects(
       return !!ns && (ns === own || from.imports.some((i) => i.source === ns));
     };
     const found = (byName.get(leaf(name)) ?? []).filter((c) => !c.cls.extension && analysisByFile.get(c.file)?.language === from.language && (qualified ? qualifierBacksClass(from, name, c) : shares(c)));
-    return found.length > 0 && new Set(found.map((c) => dirOf(c.file))).size === 1 ? found[0]! : null;
+    if (found.length === 0) return null;
+    if (new Set(found.map((c) => dirOf(c.file))).size === 1) return found[0]!;
+    // Several directories: one type only when every declaration is a `partial` part of one namespace (a C# partial class
+    // split across folders) — the part declaring properties is its home. A namesake of another namespace stays refused.
+    const spaces = found.map((c) => c.cls.namespace ?? analysisByFile.get(c.file)?.packageName ?? analysisByFile.get(c.file)?.declaredNamespace ?? "");
+    if (!found.every((c) => c.cls.partial) || !spaces[0] || spaces.some((n) => n !== spaces[0])) return null;
+    const home = found.find((c) => c.cls.properties.length > 0) ?? found[0]!;
+    return { ...home, parts: found };
   };
 
   const locateIn = (name: string, nearFile: string, project: string, line: number, from: FileAnalysis | undefined): ClassRef | null => {
@@ -270,11 +285,24 @@ export function joinMemberEffects(
       const param = fn.params.find((p) => p.name === name);
       if (param) return pathOr(param.type, param.typePath, a.language);
       const locals = (fn.localTypes ?? []).filter((l) => l.name === name);
-      if (locals.length === 0 || locals.some((l) => !l.type || l.choice !== undefined || l.soft)) return null;
-      const types = new Set(locals.map((l) => writtenTypeName(l.type, a.language)));
+      if (locals.length === 0) {
+        // Not the function's own: a variable its module declares with a type (`var db *Store` → `db.Size = 2`).
+        if ((fn.untypedLocals ?? []).includes(name)) return null;
+        const bound = (a.moduleBindings ?? []).filter((m) => m.name === name);
+        return bound.length === 1 && bound[0]!.type ? pathOr(bound[0]!.type, undefined, a.language) : null;
+      }
+      if (locals.some((l) => !l.type || l.choice !== undefined || l.soft)) return null;
+      const types = new Set(locals.map((l) => pathOr(l.type, l.typePath, a.language)));
       const only = [...types];
       return only.length === 1 ? only[0] ?? null : null;
     };
+    /**
+     * `name` is a value, not a class written by name: a parameter, a typed or untyped local of the function, or a name
+     * its module binds to a value (`moduleNames`: `const Settings = load()` at the top of the file).
+     */
+    const bindsName = (name: string): boolean =>
+      fn.params.some((p) => p.name === name) || (fn.localTypes ?? []).some((l) => l.name === name) ||
+      (fn.untypedLocals ?? []).includes(name) || (a.moduleNames ?? []).some((m) => m.name === name);
     const spans = spansFiles(a.language);
     for (const w of fn.fieldWrites ?? []) {
       if (w.init) continue;
@@ -290,8 +318,9 @@ export function joinMemberEffects(
         // The writing class itself first: a namesake declared in the same directory (a second `Club` of another module) never answers for it.
         target = (self ? declaring(self)(w.member)?.ref : null) ?? declaring(owner)(w.member)?.ref ?? (spans ? null : owner);
       } else if (w.class) {
-        // A static member written from outside: the class as written, bound through the writer's own evidence.
-        const typed = locate(w.class, a.filePath, project, w.line);
+        // A static member written from outside: the class as written, bound through the writer's own evidence — never
+        // a value the function or its module binds under that name.
+        const typed = bindsName(w.class) ? null : locate(w.class, a.filePath, project, w.line);
         target = typed ? declaring(typed)(w.member)?.ref ?? null : null;
       } else if (w.receiver === "" && owner) {
         via = "this";
@@ -299,11 +328,11 @@ export function joinMemberEffects(
       } else if (w.receiver.startsWith("this.") && owner) {
         const field = declaring(owner)(w.receiver.slice(5));
         const type = field?.type ? pathOr(field.type, field.typePath, a.language) : null;
-        const typed = type ? locate(type, field!.ref.file, field!.ref.project, field!.ref.cls.line) : null;
+        const typed = type ? locate(resolveAlias(type, field!.ref.file), field!.ref.file, field!.ref.project, field!.ref.cls.line) : null;
         target = typed ? declaring(typed)(w.member)?.ref ?? null : null;
       } else if (w.receiver && !w.receiver.includes(".") && w.receiver !== "this") {
         const type = typeOfName(w.receiver);
-        const typed = type ? locate(type, a.filePath, project, w.line) : null;
+        const typed = type ? locate(resolveAlias(type, a.filePath), a.filePath, project, w.line) : null;
         target = typed ? declaring(typed)(w.member)?.ref ?? null : null;
       }
       if (!target) continue;
@@ -318,14 +347,20 @@ export function joinMemberEffects(
       if (r.receiver === "this" && owner) {
         via = "this";
         target = (self ? declaring(self)(r.member)?.ref : null) ?? declaring(owner)(r.member)?.ref ?? null;
+      } else if (r.receiver === "" && owner) {
+        // Bare field read: only when the enclosing class (or a base) declares the member — a local shadow never joins.
+        via = "this";
+        target = declaring(owner)(r.member)?.ref ?? null;
       } else if (r.receiver.startsWith("this.") && owner) {
         const field = declaring(owner)(r.receiver.slice(5));
         const type = field?.type ? pathOr(field.type, field.typePath, a.language) : null;
-        const typed = type ? locate(type, field!.ref.file, field!.ref.project, field!.ref.cls.line) : null;
+        const typed = type ? locate(resolveAlias(type, field!.ref.file), field!.ref.file, field!.ref.project, field!.ref.cls.line) : null;
         target = typed ? declaring(typed)(r.member)?.ref ?? null : null;
       } else if (r.receiver && !r.receiver.includes(".") && r.receiver !== "this") {
-        const type = typeOfName(r.receiver);
-        const typed = type ? locate(type, a.filePath, project, r.line) : null;
+        // A typed parameter/local, or a static member's class as written (`Club.score` → receiver `Club`) — only where
+        // the function binds no value of that name (`const Settings = load()` is a value, never class `Settings`).
+        const type = typeOfName(r.receiver) ?? (/^[A-Z]/.test(r.receiver) && !bindsName(r.receiver) ? r.receiver : null);
+        const typed = type ? locate(resolveAlias(type, a.filePath), a.filePath, project, r.line) : null;
         target = typed ? declaring(typed)(r.member)?.ref ?? null : null;
       }
       if (target) {
@@ -335,8 +370,17 @@ export function joinMemberEffects(
       }
     }
     for (const t of fn.throws ?? []) {
-      const known = locate(t.type, a.filePath, project, t.line);
-      thrownTypes.push({ type: t.type, function: symbol, file: a.filePath, line: t.line, ...(t.declared ? { declared: true as const } : {}), ...(known ? { classFile: known.file } : {}) });
+      // A type as written. Where the plugin says the path may name a member of its qualifier (`throws[].member`: a
+      // Swift `ClubError.Closed` case) and no project type answers for the whole path, the qualifier's class is the
+      // type thrown (`caseOf`) — never a nested class invented from the case alone.
+      let known = locate(t.type, a.filePath, project, t.line);
+      let caseOf: string | undefined;
+      if (!known && t.member) {
+        const qual = t.type.replace(/(?:\.|::)[^.:]*$/, "");
+        const owner = qual && qual !== t.type ? locate(qual, a.filePath, project, t.line) : null;
+        if (owner) { known = owner; caseOf = qual; }
+      }
+      thrownTypes.push({ type: t.type, function: symbol, file: a.filePath, line: t.line, ...(t.declared ? { declared: true as const } : {}), ...(known ? { classFile: known.file } : {}), ...(caseOf ? { caseOf } : {}) });
     }
   };
 
@@ -355,4 +399,73 @@ export function joinMemberEffects(
   thrownTypes.sort(order);
   fieldReads.sort(order);
   return { fieldWrites, thrownTypes, fieldReads };
+}
+
+const TRANSITIVE_HOPS = 2;
+
+/** The link relations along which a callee's exception reaches the caller: a call, a construction, a framework dispatch. */
+const THROWING_RELATIONS: ReadonlySet<string | undefined> = new Set([undefined, "calls", "instantiates", "dispatch"]);
+
+/**
+ * After `joinMemberEffects`, walk `symbolLinks` from each function to its callees' thrown types and append rows with
+ * `transitive: true`: callees one hop away first, then two (`TRANSITIVE_HOPS`), at most `MAX_FACTS` rows per function.
+ * Only call-shaped links that are not AMBIGUOUS count (an import reference, an HTTP or queue hop, a handler passed by
+ * name, an interface fan-out state no call), and only from what `isFunction` accepts: a function or method of the
+ * files the direct rows come from, spelled as they spell it — so a test or vendored caller and a link's pseudo-source
+ * (a route anchor, an import reference) get none. A row's `line` is the call site in the caller's own file
+ * that leads to the throw (the first hop's `sourceLine`), so the row is placed inside the function it names. A type
+ * the function throws itself is not restated, and an unlinked namesake never appears.
+ */
+export function addTransitiveThrows(
+  thrown: ThrownTypeRow[],
+  links: readonly SymbolLink[],
+  isFunction: (file: string, symbol: string) => boolean = () => true,
+): ThrownTypeRow[] {
+  const key = (file: string, symbol: string): string => `${file}\0${symbol}`;
+  const byFn = new Map<string, ThrownTypeRow[]>();
+  for (const t of thrown) {
+    if (t.transitive) continue;
+    const k = key(t.file, t.function);
+    (byFn.get(k) ?? (byFn.set(k, []), byFn.get(k)!)).push(t);
+  }
+  if (byFn.size === 0) return thrown;
+  /** Each caller's callees, one entry per callee: the first call site's line (links come in a stable order). */
+  const edges = new Map<string, Map<string, { file: string; symbol: string; line: number }>>();
+  for (const l of links) {
+    if (l.confidence === "AMBIGUOUS" || l.navigational || !THROWING_RELATIONS.has(l.relation)) continue;
+    if (l.sourceFile === l.targetFile && l.sourceSymbol === l.targetSymbol) continue;
+    const from = key(l.sourceFile, l.sourceSymbol);
+    const to = key(l.targetFile, l.targetSymbol);
+    const callees = edges.get(from) ?? (edges.set(from, new Map()), edges.get(from)!);
+    if (!callees.has(to)) callees.set(to, { file: l.targetFile, symbol: l.targetSymbol, line: l.sourceLine });
+  }
+  const out = [...thrown];
+  for (const [from, callees] of edges) {
+    const [file, symbol] = from.split("\0") as [string, string];
+    if (!isFunction(file, symbol)) continue;
+    const types = new Set((byFn.get(from) ?? []).map((t) => t.type));
+    let count = types.size;
+    /** One level at a time, so a callee one hop away answers before a deeper one; each entry keeps its first hop's call line. */
+    let level: Array<{ k: string; line: number }> = [...callees].map(([k, c]) => ({ k, line: c.line }));
+    const visited = new Set<string>([from]);
+    for (let hop = 1; hop <= TRANSITIVE_HOPS && level.length > 0 && count < MAX_FACTS; hop++) {
+      const next: Array<{ k: string; line: number }> = [];
+      for (const { k, line } of level) {
+        if (visited.has(k)) continue;
+        visited.add(k);
+        for (const t of byFn.get(k) ?? []) {
+          if (types.has(t.type) || count >= MAX_FACTS) continue;
+          types.add(t.type);
+          count++;
+          out.push({ type: t.type, function: symbol, file, line, ...(t.classFile ? { classFile: t.classFile } : {}), ...(t.caseOf ? { caseOf: t.caseOf } : {}), transitive: true });
+        }
+        if (hop < TRANSITIVE_HOPS) for (const [nk] of edges.get(k) ?? []) next.push({ k: nk, line });
+      }
+      level = next;
+    }
+  }
+  const order = (x: ThrownTypeRow, y: ThrownTypeRow): number =>
+    x.file < y.file ? -1 : x.file > y.file ? 1 : x.line - y.line || (x.function < y.function ? -1 : x.function > y.function ? 1 : 0);
+  out.sort(order);
+  return out;
 }

@@ -112,10 +112,13 @@ export class EffectsCollector {
     this.reads.push({ member, receiver, line });
   }
 
-  addWrite(receiver: string, member: string, line: number, init?: true, pkg?: true, cls?: string): void {
-    if (this.writes.length >= MAX_FACTS) return;
-    if (this.writes.some((w) => w.receiver === receiver && w.member === member && w.line === line && w.class === cls)) return;
+  /** States a write; false when it was a duplicate or the cap is reached. */
+  addWrite(receiver: string, member: string, line: number, init?: true, pkg?: true, cls?: string): boolean {
+    if (this.writes.length >= MAX_FACTS) return false;
+    // An `init` declaration and a later write of the same member on the same line are both facts.
+    if (this.writes.some((w) => w.receiver === receiver && w.member === member && w.line === line && w.class === cls && !!w.init === !!init)) return false;
     this.writes.push({ member, receiver, line, ...(init ? { init } : {}), ...(pkg ? { package: pkg } : {}), ...(cls ? { class: cls } : {}) });
+    return true;
   }
 
   /** States a member's declaration — an `init` write on `this` at `line` — once per function; line 0 (a member core knows already) states nothing. */
@@ -127,15 +130,60 @@ export class EffectsCollector {
 
   get throwsFull(): boolean { return this.thrown.length >= MAX_FACTS; }
 
-  addThrow(type: string, line: number, declared?: true): void {
+  /** `member`: the written path may name a member of its qualifier (an enum case), not a nested type (`throws[].member`). */
+  addThrow(type: string, line: number, declared?: true, member?: true): void {
     if (this.thrown.length >= MAX_FACTS) return;
-    this.thrown.push({ type, line, ...(declared ? { declared } : {}) });
+    this.thrown.push({ type, line, ...(declared ? { declared } : {}), ...(member ? { member } : {}) });
   }
 
   result(): Effects | null {
     if (this.writes.length === 0 && this.thrown.length === 0 && this.reads.length === 0) return null;
     return { ...(this.writes.length > 0 ? { fieldWrites: this.writes } : {}), ...(this.thrown.length > 0 ? { throws: this.thrown } : {}), ...(this.reads.length > 0 ? { fieldReads: this.reads } : {}) };
   }
+}
+
+/** The regexes of one `addRegexReads` spelling, compiled once (immutable: `matchAll` copies them, `test` sets `lastIndex` first). */
+const READ_PATTERNS = new Map<string, { thisRe: RegExp; thisFieldRe: RegExp; namedRe: RegExp; assignRe: RegExp }>();
+
+/**
+ * Property reads in a regex body line: `this.member` / `self.member`, `this.field.member`, and `name.member` for a
+ * typed name. A method-call callee (`x.m(`) and an assignment's target are no read; a compound assignment (`+=`) and
+ * `++` are. `access` is `.` or `(?:\.|->)`; `thisSpell` is `this` or `self` as the language writes it. `assign` is the
+ * language's plain assignment operator (default `=` that is no `==`/`=~`; Pascal `:=`, F# `<-`), and `targetAt` — for a
+ * language whose `=` also compares (VB) — says whether the receiver starting at `start` begins a statement, so only
+ * there is the member a target. A name is matched whole: `this.counts = 1` never reads `this.count`.
+ */
+export function addRegexReads(
+  out: EffectsCollector,
+  code: string,
+  line: number,
+  typed: ReadonlySet<string>,
+  opts: { thisSpell?: string; access?: string; assign?: string; targetAt?: (code: string, start: number) => boolean } = {},
+): void {
+  const access = opts.access ?? "\\.";
+  const self = opts.thisSpell ?? "this";
+  const assign = opts.assign ?? "=(?![=~])";
+  const cacheKey = `${self}\0${access}\0${assign}`;
+  let p = READ_PATTERNS.get(cacheKey);
+  if (!p) {
+    // A whole name, not a call (`x.m(`); whether it is an assignment target is asked after the match.
+    const end = String.raw`(?![\w$])(?!\s*\()`;
+    p = {
+      thisRe: new RegExp(String.raw`(?<![\w.@$])${self}${access}([A-Za-z_$][\w$]*)${end}`, "g"),
+      thisFieldRe: new RegExp(String.raw`(?<![\w.@$])${self}${access}([A-Za-z_$][\w$]*)${access}([A-Za-z_$][\w$]*)${end}`, "g"),
+      namedRe: new RegExp(String.raw`(?<![\w.@$])([a-z_$][\w$]*)${access}([A-Za-z_$][\w$]*)${end}`, "g"),
+      assignRe: new RegExp(String.raw`\s*(?:${assign})`, "y"),
+    };
+    READ_PATTERNS.set(cacheKey, p);
+  }
+  const { assignRe } = p;
+  const target = (m: RegExpMatchArray): boolean => {
+    assignRe.lastIndex = m.index! + m[0].length;
+    return assignRe.test(code) && (!opts.targetAt || opts.targetAt(code, m.index!));
+  };
+  for (const m of code.matchAll(p.thisRe)) if (!target(m)) out.addRead("this", m[1]!, line);
+  for (const m of code.matchAll(p.thisFieldRe)) if (!target(m)) out.addRead(`this.${m[1]}`, m[2]!, line);
+  for (const m of code.matchAll(p.namedRe)) if (typed.has(m[1]!) && m[1] !== "this" && m[1] !== "self" && !target(m)) out.addRead(m[1]!, m[2]!, line);
 }
 
 /** Visits `root` and its named descendants in document order; a node `stop` accepts (other than the root) is neither visited nor entered. */

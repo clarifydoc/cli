@@ -175,6 +175,7 @@ class AdminPlayerCreate(PlayerCreate, metaclass=Meta):
       { name: "note", type: "str", visibility: "public", isStatic: false, isReadonly: false, decorators: ['Field(None, max_length=10)'], isRequired: false },
       { name: "_hidden", type: "int", visibility: "private", isStatic: false, isReadonly: false, isRequired: false },
       { name: "kind", type: "ClassVar[str]", visibility: "public", isStatic: true, isReadonly: false, isRequired: false },
+      { name: "counter", type: null, visibility: "public", isStatic: true, isReadonly: false },
     ]);
   });
 

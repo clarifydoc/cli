@@ -77,6 +77,8 @@ export function pythonMemberEffects(
     if (!member || receiver === null) return;
     const line = at.startPosition.row + 1;
     // An initializer's write declares the attribute (core never lists it as a writer); only `self` ones declare.
+    // Non-init `self.x =` stays a writer only — class-body / late attributes become properties via
+    // `collectAnnotatedAttributes` / `collectInstanceAttributes`, so a subclass write still joins on the base.
     if (initializer && receiver.startsWith("this")) {
       if (receiver === "this") out.addWrite(receiver, member.text, line, true);
       return;

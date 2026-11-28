@@ -1786,8 +1786,10 @@ export interface FunctionInfo {
    * The exception types the function throws: `throw new Overdrawn(…)` (the type as written, qualifier kept) and what its
    * signature declares (Java `throws`, Kotlin `@Throws`; `declared`). A rethrow of a variable and a thrown call result
    * state nothing. Core resolves the types to project classes (`ProjectAnalysis.thrownTypes`). Absent when it throws none.
+   * `member`: the written path may name a member of its qualifier rather than a nested type (a Swift `ClubError.Closed`
+   * case); core then takes the qualifier's class when no project type answers for the whole path.
    */
-  throws?: Array<{ type: string; line: number; declared?: true }>;
+  throws?: Array<{ type: string; line: number; declared?: true; member?: true }>;
   /**
    * Reads of a member of an object, as written (`this.status`, `club.status`, `this.club.status`): `receiver` is `this`,
    * `this.<field>` or a parameter or local name with a declared type, as in `fieldWrites`; once per receiver and member
@@ -1857,7 +1859,7 @@ export interface FunctionInfo {
    * `soft`: the type comes from a parameter list of a function nested in this one (Go function literal): it types
    * the calls on the name, but where a chain off it cannot be followed it does not rule out a unique-name match.
    */
-  localTypes?: Array<{ name: string; type: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string }>;
+  localTypes?: Array<{ name: string; type: string; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string }>;
   /**
    * Locals the plugin saw bound to a value whose type the source never states (a Ruby block parameter,
    * `clubs.each { |club| … }`). A call on one is on an unknown type: the linker's last-resort
@@ -6317,6 +6319,13 @@ export interface ThrownTypeRow {
   /** The signature declares it (Java `throws`, Kotlin `@Throws`) rather than a `throw` statement. */
   declared?: true;
   classFile?: string;
+  /**
+   * Reached through a call (a call-shaped `symbolLinks` edge, not AMBIGUOUS), not a `throw` in this function — hop-capped.
+   * `line` is then the call site in this function that leads to the throw.
+   */
+  transitive?: true;
+  /** `type` names a member of this class (a Swift enum case `ClubError.Closed`): the class `classFile` declares. */
+  caseOf?: string;
 }
 
 /** A configuration key a file sets and the code that reads it (`ProjectAnalysis.configKeys`). */

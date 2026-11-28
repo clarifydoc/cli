@@ -24,7 +24,7 @@ Reads `.swift` files through a regex `RegexLangSpec` with a tree-sitter front en
 
 ## Member effects
 
-`fieldWrites` and thrown types are stated. An `init` states no writes — it initializes. A member the type's body declares without a type (`var visits = 0`) is stated once as an `init` declaration so core knows it. `throw ClubError.closed` names the enum; a signature's `throws(ClubError)` is `declared`.
+`fieldWrites` and thrown types are stated. An `init` states no writes — it initializes. A member the type's body declares without a type (`var visits = 0`) is stated once as an `init` declaration so core knows it. `throw ClubError.closed` names the enum; a capitalised case or nested type (`throw ClubError.Closed`) is kept as written and marked `throws[].member`, so core binds it to `ClubError` (`ThrownTypeRow.caseOf`) only when no project type answers for the whole path; a signature's `throws(ClubError)` is `declared`.
 
 ## Value flow ([value-flow.ts](value-flow.ts), tree-sitter reader)
 

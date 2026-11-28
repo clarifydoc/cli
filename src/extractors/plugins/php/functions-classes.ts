@@ -897,7 +897,7 @@ function extractLocalTypes(
     const t = p.variadic ? undefined : /^\??\\?([A-Za-z_][\w\\]*)$/.exec(p.type ?? "")?.[1];
     writes.set(p.name, [{ type: t && !PHP_SCALAR_TYPES.has(t.toLowerCase()) ? t : null, block: body.id, pos: -1 }]);
   }
-  const add = (name: string | undefined, type: string, qualifier?: string, from?: string): void => {
+  const add = (name: string | undefined, type: string, qualifier?: string, from?: string, typePath?: string): void => {
     if (!name) return;
     if (!type && !qualifier) {
       if (from) noteFrom(name, from);
@@ -907,6 +907,7 @@ function extractLocalTypes(
     seen.add(name);
     const local: LocalType = { name, type };
     if (qualifier) local.qualifier = qualifier;
+    if (typePath) local.typePath = typePath;
     out.push(local);
   };
   const varName = (n: Node | null | undefined): string | undefined =>
@@ -977,7 +978,7 @@ function extractLocalTypes(
         }
         if (looked) {
           const before = out.length;
-          add(name, looked.type, looked.qualifier);
+          add(name, looked.type, looked.qualifier, undefined, looked.typePath);
           if (out.length > before) {
             inferredNames.add(name);
             if (n.parent?.type === "expression_statement" && n.parent.parent?.id === body.id) straightBuilt.add(name);

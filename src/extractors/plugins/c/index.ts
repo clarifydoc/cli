@@ -18,6 +18,8 @@ import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
 import { extractCFamilyLocalTypes } from "../shared/c-family-locals.js";
 import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
+import { applyEffects } from "../shared/member-effects-kit.js";
+import { cMemberEffects } from "./member-effects.js";
 
 function stripCType(raw: string): string {
   return stripTypeModifiers(raw, "c");
@@ -129,4 +131,9 @@ export const cSpec: RegexLangSpec = {
   extractTypeAliases: extractCFamilyTypeAliases,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition.
   extractMacros: (lines, analysis) => extractCFamilyMacros(lines, analysis, false),
+  // Field writes/reads through typed receivers (and typedef aliases); structs in headers are C++-owned ClassInfo.
+  postProcessFunctions: (lines, fns) => {
+    for (const fn of fns) applyEffects(fn, cMemberEffects(lines, fn));
+    return fns;
+  },
 };

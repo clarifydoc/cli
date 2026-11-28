@@ -1,5 +1,5 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
-import { BodyText, EffectsCollector, ownNames, statedTypeNames } from "../shared/member-effects-kit.js";
+import { BodyText, EffectsCollector, addRegexReads, ownNames, statedTypeNames, type Effects } from "../shared/member-effects-kit.js";
 
 const OP = String.raw`(?:<<|>>|[-+*/%&|^])?`;
 /** A statement that starts with an lvalue: the start of the line, after `;`, `{`, `}` or `)` (`if (c) x = 1;`), or after `else`/`do`. */
@@ -33,7 +33,7 @@ const readLocals = (code: string, add: (name: string) => void): void => {
  * declares it. A constructor states no writes (it initializes). Throws are the types after `throw` (qualifier kept);
  * `throw;` and a thrown variable state nothing.
  */
-export function cppMemberEffects(lines: readonly string[], fn: FunctionInfo, method: boolean, isConstructor: boolean): Pick<FunctionInfo, "fieldWrites" | "throws"> | null {
+export function cppMemberEffects(lines: readonly string[], fn: FunctionInfo, method: boolean, isConstructor: boolean): Effects | null {
   const out = new EffectsCollector();
   const typed = statedTypeNames(fn);
   const body = new BodyText(lines, fn, ["//"]);
@@ -44,8 +44,10 @@ export function cppMemberEffects(lines: readonly string[], fn: FunctionInfo, met
     const throws = raw.includes("throw");
     const steps = !isConstructor && (raw.includes("++") || raw.includes("--"));
     const writes = !isConstructor && raw.includes("=");
-    if (!throws && !steps && !writes) continue;
+    const dots = /\.|->/.test(raw);
+    if (!throws && !steps && !writes && !dots) continue;
     const code = body.code(ln);
+    if (dots) addRegexReads(out, code, ln, typed, { access: String.raw`\s*(?:\.|->)\s*` });
     if (throws) for (const m of code.matchAll(THROW_RE)) out.addThrow(m[1]!, ln);
     if (writes) {
       for (const m of code.matchAll(THIS_RE)) out.addWrite("this", m[1]!, ln);
