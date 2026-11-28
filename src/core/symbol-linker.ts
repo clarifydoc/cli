@@ -126,6 +126,9 @@ interface SymbolDef {
  *   `resolveImport`/`importedFile` rule, else the generic path rules; a barrel hands on what it imports, three
  *   deep; a loader finding files by the constants they define adds them (`autoloadedFiles`); where imports name
  *   packages (`importsNamePackages`) an import is the files whose `FileAnalysis.packageName` it names.
+ *   Import-blind unique-name is allowed when the file imports nothing local, or when a non-path import names
+ *   the candidate's crate/project (a glob or re-export that did not list the candidate still counts); a path
+ *   import of another file is not that, and a namesake in a crate the file did not import is never taken.
  *   `typeNamedByReceiver` (`match_report` to `MatchReport`) is evidence too. Vetoed when the receiver's type
  *   (typed local, parameter, field or `CallInfo.receiverType`, builtin included) names another class; on a chain
  *   that type is what the chain resolves to, and a class head vetoes only a call on the class itself. A
@@ -251,6 +254,7 @@ export function buildSymbolLinks(
     packagesByLanguage: new Map(),
     packageImportsCache: new Map(),
     importedProjectsCache: new Map(),
+    crateProjectsCache: new Map(),
     projectStemsCache: new Map(),
     importedStemsCache: new Map(),
   };
@@ -2622,6 +2626,8 @@ interface LinkContext {
   packageProjects: Map<PackageEcosystem, Array<{ key: string; projectId: string }>>;
   /** Sub-projects an analysis imports by package (see `importedProjectsOf`). */
   importedProjectsCache: Map<string, Set<string>>;
+  /** Sub-projects a file's non-path imports name or resolve into (`importedCrateProjectsOf`). */
+  crateProjectsCache: Map<string, Set<string>>;
   /** File stems of a sub-project's files, computed once per project. */
   projectStemsCache: Map<string, Set<string>>;
   /** Lazy per-file cache: stems of the files this file's imports resolve to
@@ -2890,6 +2896,36 @@ function importedProjectsOf(analysis: FileAnalysis, ctx: LinkContext): Set<strin
     }
     ctx.importedProjectsCache.set(analysis.filePath, set);
   }
+  return set;
+}
+
+/** An import written as a filesystem path (`./Helper`, `../api`, `/abs`), not a package or crate. */
+function pathShapedImport(source: string): boolean {
+  return source.startsWith(".") || source.startsWith("/") || /^[A-Za-z]:[\\/]/.test(source);
+}
+
+/**
+ * Sub-projects a file's non-path imports name or resolve into: a Cargo `use league::…`,
+ * an npm package, a glob/`pub use` chain that lands in that crate. Path imports
+ * (`./Helper`) are not this — they already populate `importedFilesOf`. Used only by
+ * Strategy 7's import-blind unique-name, so a file that imports crate A can still
+ * unique-name-blind to a candidate in A that the glob did not list, and never to a
+ * namesake in a crate it did not import.
+ */
+function importedCrateProjectsOf(analysis: FileAnalysis, ctx: LinkContext): Set<string> {
+  let set = ctx.crateProjectsCache.get(analysis.filePath);
+  if (set) return set;
+  set = new Set();
+  for (const imp of analysis.imports) {
+    if (pathShapedImport(imp.source)) continue;
+    const named = packageProjectOf(imp.source, analysis.language as Language, ctx);
+    if (named) set.add(named);
+    for (const f of importFiles(ctx, imp, analysis.filePath)) {
+      const project = ctx.projectOf.get(f);
+      if (project !== undefined) set.add(project);
+    }
+  }
+  ctx.crateProjectsCache.set(analysis.filePath, set);
   return set;
 }
 
@@ -6958,7 +6994,8 @@ function resolveCallToDefinitionBody(
     const isPlainReceiver = /^[\w$]+\??$/.test(head);
     if (isPlainReceiver && head !== "this" && head !== "self" && head !== "Self" && !ALL_BUILTIN_MEMBERS.has(leafName) && !manifestFor(analysis.language as Language)?.untypedReceiverMembers?.includes(leafName)) {
       const entry = leafEntryFor(leafCatalog.get(leafName), sourceFile, analysis.language);
-      if (entry && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId) &&
+      const crateOk = !!entry && importedCrateProjectsOf(analysis, ctx).has(entry.projectId);
+      if (entry && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: crateOk }) &&
         // A method of a class inside an anonymous namespace is its file's own: no other file reaches it by name.
         !(entry.def.name.includes(".") && ctx.classAt.get(memberKey(entry.file, entry.def.name.split(".")[0]!))?.fileLocal)) {
         // Receiver-type contradiction veto: when the receiver's DECLARED type
@@ -7013,6 +7050,9 @@ function resolveCallToDefinitionBody(
         // whose imports resolve to nothing local keep the old behavior:
         // import-blind ecosystems (CodeIgniter PHP autoloading) carry no
         // evidence either way, so the gate would only destroy recall there.
+        // A non-path import of the candidate's crate/project is the same for this
+        // guess: a glob or re-export that did not name the candidate still reaches
+        // that crate, and a namesake in a crate the file did not import is not taken.
         // Same-stem imports count as evidence too: C/C++ includes name
         // `User.h` while the method body lives in `User.cpp`.
         const sameDir =
@@ -7068,7 +7108,7 @@ function resolveCallToDefinitionBody(
           !!findEnclosingCallable(analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
         const outOfScope = !!tgtClass && isPathCall(analysis, call) && !pathCallInScope(ctx, analysis, sourceFile, call, tgtClass, entry.file);
-        if (!untypedReceiver && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && importsNothing(analysis, ctx))) &&
+        if (!untypedReceiver && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
           !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name }))) {

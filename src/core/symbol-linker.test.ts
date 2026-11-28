@@ -606,6 +606,44 @@ describe("symbol-linker — imports that name a sibling sub-project by package",
   });
 });
 
+describe("symbol-linker — import-blind unique-name gated by the candidate's project", () => {
+  const rust = (filePath: string, projectId: string, opts: { functions?: any[]; classes?: any[]; imports?: any[] }): FileAnalysis =>
+    ({ ...file(filePath, projectId, opts), language: "rust", imports: opts.imports ?? [] } as unknown as FileAnalysis);
+  const subProjects = [
+    { id: "crates-league", name: "league", root: "crates/league", kind: "rust", markers: [], packageName: "league", packageEcosystem: "cargo" },
+    { id: "crates-mesh", name: "mesh", root: "crates/mesh", kind: "rust", markers: [], packageName: "mesh", packageEcosystem: "cargo" },
+    { id: "crates-garage", name: "garage", root: "crates/garage", kind: "rust", markers: [], packageName: "garage", packageEcosystem: "cargo" },
+  ] as any[];
+  const useLeague = [{ source: "league::clocks::Helper", specifiers: ["Helper"], isDefault: false, isNamespace: false, isType: false, line: 1 }];
+
+  it("unique-name-blinds to a candidate in an imported crate a glob did not list", () => {
+    const caller = rust("crates/mesh/src/kick.rs", "crates-mesh", {
+      functions: [fn("go", [call("x.blow")])],
+      imports: useLeague,
+    });
+    const listed = rust("crates/league/src/clocks.rs", "crates-league", { classes: [cls("Helper")] });
+    const candidate = rust("crates/league/src/whistle.rs", "crates-league", {
+      classes: [{ ...cls("Whistle"), methods: [fn("blow", [])] }],
+    });
+    const links = buildSymbolLinks([caller, listed, candidate], subProjects);
+    const hit = links.find((l) => l.callName === "x.blow");
+    expect(hit).toMatchObject({ targetFile: "crates/league/src/whistle.rs", targetSymbol: "Whistle.blow" });
+    expect(["unique-global", "unique-global-blind"]).toContain(hit?.strategy);
+  });
+
+  it("does not take a namesake in a crate the file did not import", () => {
+    const caller = rust("crates/mesh/src/kick.rs", "crates-mesh", {
+      functions: [fn("go", [call("x.blow")])],
+      imports: useLeague,
+    });
+    const listed = rust("crates/league/src/clocks.rs", "crates-league", { classes: [cls("Helper")] });
+    const decoy = rust("crates/garage/src/decoy.rs", "crates-garage", {
+      classes: [{ ...cls("Whistle"), methods: [fn("blow", [])] }],
+    });
+    expect(buildSymbolLinks([caller, listed, decoy], subProjects).filter((l) => l.callName === "x.blow")).toEqual([]);
+  });
+});
+
 describe("symbol-linker — an imported instance's inherited member", () => {
   it("links `MonitorsAPI.update` to the base class when the subclass does not define it", () => {
     const js = (f: FileAnalysis) => ({ ...f, language: "javascript" }) as FileAnalysis;
