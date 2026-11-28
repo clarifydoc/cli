@@ -115,7 +115,8 @@ interface SymbolDef {
  *   `valuePathsNameNoType` a `receiverCut` name is refused by the guess too.
  * - Constructor: a call naming a class lands on the constructor the class declares (`constructorNames`, never a
  *   base's); a class without one stays the target, a JSX element stays on the class, a function named `new` is
- *   reached only by `new X`.
+ *   reached only by `new X`. A package path whose last name is a type (`com.example.league.Scout()`) constructs
+ *   that package's class the way a qualified `new` does; a library namespace is not a project namesake.
  * - Package-qualified import head; a function by its namespace-qualified name (`FileAnalysis.declaredNamespace`).
  * - Bare call into shared scope: a used unit (`importsShareScope`: a header's declarations are defined by the
  *   files sharing its stem, `declarationExtensions`; a `static` body never), a wildcard import's exports, the
@@ -4451,8 +4452,8 @@ function buildMemberTypes(
         }
         // A type written through its package or namespace (`league.Scout`) is the class declared there, never a namesake's.
         if (type && typeName && point.typeName === typeName) {
-          const named = packageQualifiedFile(type, typeName, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), (f) => analysisOf.get(f));
-          if (named) point.typeFile = named;
+          const named = packageQualifiedFile(type, typeName, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), (f) => analysisOf.get(f), importer);
+          if (named !== undefined) point.typeFile = named;
         }
         if (qualifier) point.qualifier = qualifier;
         if (type && type.includes("<")) point.written = type;
@@ -6695,7 +6696,10 @@ function resolveCallToDefinitionBody(
     // A struct literal (`Club{...}`, `Club { ... }`) names its type the same way, a path written with `::` as one with `.`.
     const literal = call.construction === "literal";
       const ctorMatch = call.name.match(/^[Nn]ew\s+\\?([\w.\\]+)(?:<.*>)?$/s)
-      ?? (literal && /^[\w.:]+$/.test(call.name) ? [call.name, call.name.replace(/::/g, ".")] : null);
+      ?? (literal && /^[\w.:]+$/.test(call.name) ? [call.name, call.name.replace(/::/g, ".")] : null)
+      // A package path whose last name is a type (`com.example.league.Scout()`) is a construction the way `new` is.
+      // Two segments (`p.Drill`) are a receiver and a member, not a package path.
+      ?? (isQualified && /^[\w.]+$/.test(call.name) && call.name.split(".").length >= 3 && /(?:^|\.)[a-z][\w]*\./.test(call.name) && /^[A-Z]/.test(call.name.split(".").pop() ?? "") ? [call.name, call.name] : null);
     const className = ctorMatch
       ? ctorMatch[1]!.split(/[.\\]/).pop()!
       : !isQualified
@@ -6717,13 +6721,21 @@ function resolveCallToDefinitionBody(
       const memo = (ctx.packageClassFiles ??= new Map<string, FileAnalysis[]>());
       let inPackage = memo.get(memoKey);
       if (!inPackage) {
-        inPackage = ctx.analyses.filter((f) => f.packageName && (f.packageName === qualifier || f.packageName.endsWith(`.${qualifier}`)) && f.classes.some((c) => c.name === className));
+        inPackage = ctx.analyses.filter((f) => {
+          const ns = f.packageName ?? f.declaredNamespace;
+          return !!ns && (ns === qualifier || ns.endsWith(`.${qualifier}`)) && f.classes.some((c) => c.name === className);
+        });
         memo.set(memoKey, inPackage);
       }
       if (inPackage.length === 1) {
         const cls = inPackage[0]!.classes.find((c) => c.name === className)!;
         const ctor = ownConstructor(cls, inPackage[0]!.language, !literal);
         return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, "INFERRED", "constructor");
+      }
+      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+      if (inPackage.length === 0 && !qualifierMayBeNestedOrAlias(qualifier, className, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis)) {
+        // A library namespace (`System.Threading.Timer`, `com.example.lib.Scout()`) is not a project class of that name.
+        return null;
       }
     }
     // `new Garage(4)` beside `class Garage` (or inside it): the calling file's own class, by name alone.
@@ -7197,7 +7209,12 @@ function receiverDeclaredType(
     if (!type) return null;
     const bare = receiverTypeName(type, lang);
     const path = bare ? writtenTypePath(type, bare) : null;
-    return path ?? bare;
+    if (path) return path;
+    if (bare && type.includes(".")) {
+      const dotted = new RegExp(`(?:^|[^\\w.])((?:[A-Za-z_]\\w*\\.)+${escapeRegex(bare)})(?![\\w.])`).exec(type)?.[1];
+      if (dotted) return dotted;
+    }
+    return bare;
   };
   const callable = findEnclosingCallable(analysis, sourceSymbol);
   if (callable) {
@@ -8092,6 +8109,12 @@ function resolveThroughDeclaredType(
     if (typeName && !typeFile && written && written !== typeName && /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written)) {
       const qualified = typeFileFor(ctx, written, sourceFile, analysis.projectId);
       if (qualified) { typeName = written; typeFile = qualified; }
+    }
+    // A dotted package/namespace that is no project type is not a project namesake of the leaf.
+    if (written && typeName) {
+      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+      const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
+      if (named !== undefined) typeFile = named;
     }
     // `Garage::park()`: a path call names its type by what is in scope, never by a namesake or a lone declaration
     // elsewhere in the project (`pathCallTypesNeedScope`). Its link is the class-name one, not an injected receiver's.
@@ -9534,8 +9557,8 @@ function scopedNameUncached(
     // A local, parameter or field written through its package or namespace is the class declared there, never a namesake's.
     if (typeName && declared.type && point.typeName === typeName) {
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-      const named = packageQualifiedFile(declared.type, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f));
-      if (named) point.typeFile = named;
+      const named = packageQualifiedFile(declared.type, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
+      if (named !== undefined) point.typeFile = named;
     }
     if (declared.qualifier) point.qualifier = declared.qualifier;
     if (param && !param.qualifier && !param.injected) {
@@ -9847,6 +9870,10 @@ function typeRefForInner(
   if (reexported) return reexported;
   const namespaced = namespacedTypeRef(ctx, writtenTypePath(written, typeName) ?? typeName, sourceFile, scope);
   if (namespaced !== undefined) return namespaced;
+  const named = written
+    ? packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), consumer)
+    : undefined;
+  if (named !== undefined) return named ? { typeName, typeFile: named } : null;
   const typeFile = typeFileFor(ctx, typeName, sourceFile, projectId);
   if (typeFile) return { typeName, typeFile };
   // A path no nested class is named by (`Engine::Car` where `Engine` is a namespace): its last name.
@@ -9892,28 +9919,54 @@ function moduleQualifiedType(ctx: LinkContext, written: string, typeName: string
 /**
  * The one file declaring the class a type written through its package or namespace names (`League.Scouting.Scout`,
  * `com.example.league.Scout`): among the files declaring `typeName`, the one whose package or namespace is the written
- * qualifier (a C# namespace may be written relative to an enclosing one, so a trailing match counts). Undefined when
- * the type is written bare, no file of the same language is in that package (a nested type `Outer.Inner`, a `using`
- * alias, a library's namespace — the bare name's rules stand), or several are.
+ * qualifier (a C# namespace may be written relative to an enclosing one, so a trailing match counts). `null` when the
+ * qualifier is no project namespace, no nested type (`Outer.Inner`) and no import/using alias — a library namespace
+ * must not take a project namesake through the bare name. Undefined when the type is written bare, the qualifier may
+ * still be a nested type or alias, or several project files sit in that package.
  */
 function packageQualifiedFile(
   written: string,
   typeName: string,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
-): string | undefined {
+  from?: FileAnalysis,
+): string | null | undefined {
   if (!written.includes(".")) return undefined;
   const qualifier = new RegExp(`(?:^|[^\\w.])([A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)\\.${escapeRegex(typeName)}(?![\\w.])`).exec(written)?.[1];
   if (!qualifier) return undefined;
   const files = filesOf(typeName);
-  if (files.length < 2) return undefined;
-  const home = analysisOf(files[0]!)?.language;
+  const home = files.length > 0 ? analysisOf(files[0]!)?.language : undefined;
   const named = files.filter((f) => {
     const a = analysisOf(f);
     const ns = a?.packageName ?? a?.declaredNamespace;
-    return !!ns && a?.language === home && (ns === qualifier || ns.endsWith(`.${qualifier}`));
+    return !!ns && (!home || a?.language === home) && (ns === qualifier || ns.endsWith(`.${qualifier}`));
   });
-  return named.length === 1 ? named[0] : undefined;
+  if (named.length === 1) return named[0];
+  if (named.length > 1) return undefined;
+  return qualifierMayBeNestedOrAlias(qualifier, typeName, filesOf, analysisOf, from) ? undefined : null;
+}
+
+/** True when `qualifier.Type` may still be a nested class or a using/import alias, so the bare name's rules stand. */
+function qualifierMayBeNestedOrAlias(
+  qualifier: string,
+  typeName: string,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+  from?: FileAnalysis,
+): boolean {
+  const written = `${qualifier}.${typeName}`;
+  const outerLeaf = qualifier.split(".").pop()!;
+  for (const name of [qualifier, outerLeaf, typeName]) {
+    for (const f of filesOf(name)) {
+      const classes = analysisOf(f)?.classes ?? [];
+      if (nestedClassByPath(classes, written)) return true;
+      const outers = classes.filter((c) => c.name === outerLeaf);
+      if (outers.some((o) => classes.some((c) => c.name === typeName && o !== c && o.line <= c.line && c.endLine <= o.endLine))) return true;
+    }
+  }
+  if (from?.typeAliases?.some((a) => a.name === qualifier || a.name === written)) return true;
+  if (from?.imports.some((i) => !!i.aliases && Object.prototype.hasOwnProperty.call(i.aliases, qualifier))) return true;
+  return false;
 }
 
 /**

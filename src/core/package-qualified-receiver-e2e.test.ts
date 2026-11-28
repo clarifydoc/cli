@@ -118,4 +118,82 @@ describe("Kotlin receiver typed with its package", () => {
       "c/Main.kt:7 f.watch -> a/Scout.kt",
     ]);
   });
+
+  it("Kotlin: a qualified construction reaches that package's class", () => {
+    const ctors = (summary.symbolLinks ?? [])
+      .filter((l) => l.sourceFile.endsWith("c/Main.kt") && l.strategy === "constructor" && /Scout/.test(l.callName))
+      .map((l) => l.targetFile)
+      .sort();
+    expect(ctors.length).toBeGreaterThan(0);
+    expect(ctors.every((f) => f === "a/Scout.kt")).toBe(true);
+  });
+});
+
+describe("a library namespace does not take a project namesake", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Timer.cs": "namespace League.Clocks { public class Timer { public void Start() {} public Timer() {} } }\n",
+      "Outer.cs": "namespace App { public class Outer { public class Inner { public void Tick() {} } } }\n",
+      "Main.cs": [
+        "using Clocks = League.Clocks;",
+        "namespace App { public class Main {",
+        "  public void Lib() { System.Threading.Timer t = null; t.Start(); }",
+        "  public void Project() { League.Clocks.Timer u = null; u.Start(); }",
+        "  public void Nested() { Outer.Inner n = null; n.Tick(); }",
+        "  public void Aliased() { Clocks.Timer a = null; a.Start(); }",
+        "} }",
+      ].join("\n"),
+    }));
+  }, 60_000);
+  afterAll(() => done());
+
+  it("System.Threading.Timer is not the project's Timer", () => {
+    expect(rows(summary, /\bt\.Start$/).filter((r) => r.includes("Timer.cs"))).toEqual([]);
+  });
+
+  it("League.Clocks.Timer still reaches the project class", () => {
+    expect(rows(summary, /\bu\.Start$/)).toEqual(["Main.cs:4 u.Start -> Timer.cs"]);
+  });
+
+  it("nested Outer.Inner still reaches the nested class", () => {
+    expect(rows(summary, /\bn\.Tick$/)).toEqual(["Main.cs:5 n.Tick -> Outer.cs"]);
+  });
+
+  it("a using alias of a project namespace still reaches that class", () => {
+    expect(rows(summary, /\ba\.Start$/)).toEqual(["Main.cs:6 a.Start -> Timer.cs"]);
+  });
+});
+
+describe("a library package constructor does not take a project namesake", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "a/Scout.kt": "package com.example.league\nclass Scout { fun watch() {} }\n",
+      "c/Main.kt": [
+        "package com.example.app",
+        "class Main {",
+        "  fun a() { val s = com.example.league.Scout(); s.watch() }",
+        "  fun b() { val t = com.example.lib.Scout(); t.watch() }",
+        "}",
+      ].join("\n"),
+    }));
+  }, 60_000);
+  afterAll(() => done());
+
+  it("com.example.league.Scout() constructs that package's Scout", () => {
+    const ctors = (summary.symbolLinks ?? [])
+      .filter((l) => l.sourceFile.endsWith("c/Main.kt") && l.strategy === "constructor" && /Scout/.test(l.callName))
+      .map((l) => `${l.callName} -> ${l.targetFile}`);
+    expect(ctors.some((r) => r.includes("a/Scout.kt"))).toBe(true);
+    expect(ctors.some((r) => /com\.example\.lib\.Scout/.test(r))).toBe(false);
+  });
+
+  it("com.example.lib.Scout is not the project's Scout", () => {
+    const hits = (summary.symbolLinks ?? [])
+      .filter((l) => l.sourceFile.endsWith("c/Main.kt") && l.sourceLine >= 4 && l.targetFile.includes("Scout.kt"));
+    expect(hits).toEqual([]);
+  });
 });
