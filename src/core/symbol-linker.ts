@@ -1674,7 +1674,7 @@ interface ClassCatalogEntry {
 const CTOR_NAMES = new Set(["constructor", "__init__", "__construct", "New", "new"]);
 
 /** The language family a file belongs to: the manifest's `family`, else the language itself — a language with no family is never "unknown". */
-function familyOf(language: string | undefined, filePath: string): string {
+function familyOf(language: string | null | undefined, filePath: string): string {
   const lang = language || getLanguageForFile(filePath) || "";
   if (!lang) return extensionFamily(filePath) ?? "";
   return manifestFor(lang as Language)?.family ?? lang;
