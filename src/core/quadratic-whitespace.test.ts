@@ -31,7 +31,15 @@ describe("whitespace runs are read once", () => {
     root = mkdtempSync(join(tmpdir(), "clarifydoc-ws-"));
     out = join(root, "out");
     mkdirSync(out);
-  });
+    // Read one small file per language first: loading a grammar and a plugin's first-use tables is not the
+    // whitespace cost this suite times, and in a busy full run it alone can spend the one-second budget.
+    for (const ext of LANGUAGES) {
+      const rel = `warm${ext}`;
+      const abs = join(root, rel);
+      writeFileSync(abs, "x = 1\n");
+      await analyzeFile({ file: { absolutePath: abs, relativePath: rel, language: EXTENSION_TO_LANGUAGE[ext]! }, frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map() } as never);
+    }
+  }, 60_000);
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   for (const ext of LANGUAGES) {
