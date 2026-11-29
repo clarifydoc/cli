@@ -238,8 +238,8 @@ export const NOISE_CALLS = new Set([
  *     elements bind by position and fall back to the factory). A reference carries `CallInfo.passed` (`argument`,
  *     or `attribute`/`return`/`property` from `collectExtraCalls`), which the linker turns into
  *     `relation: "passes"`; a name the body also invokes stays one call (a map's value excepted); `property` names
- *     are also read at a module's top level (`extractTopLevelCalls`), and a value held under several keys is one
- *     claim per key.
+ *     are also read at a module's top level (`extractTopLevelCalls`), as are identifier arguments and
+ *     `passedArguments` (`app.register(plugin)`); a value held under several keys is one claim per key.
  *  6. `boundAt` answers `boundLocally` for one call node where the function-wide set is too coarse (a dotted name:
  *     its head); the answer is part of the dedup key, so two sites of one name stay two calls.
  *  7. `statedMember`/`importedMapMember`: a member call whose leaf is a noise name (`map`, `send`, `filter`) is kept
@@ -565,6 +565,12 @@ export function restoreHeldCalls(calls: CallInfo[], keep: (call: CallInfo) => bo
 /**
  * Extract top-level (module-scope) calls — calls not inside any function or class body.
  * Used for Vue <script setup> where hooks like useUserStore() are at module scope.
+ * Identifier arguments and `passedArguments` are the module handing a name on
+ * (`app.register(leagueRoutes)`), the same fact `extractCalls` records in a
+ * function body — only a name the module itself declares as a function
+ * (`function leagueRoutes`, `const mount = () => …`). A parameter of a
+ * template callback (`label(c)`), a bound value (`const n = 1; foo(n)`), or
+ * an import handed to a call (`router.get(path, playFriendly)`) is not.
  */
 export function extractTopLevelCalls(tree: { rootNode: Node }, language: Language): CallInfo[] {
   const hooks = callHooksByLanguage.get(language);
@@ -576,9 +582,12 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
   const anonymous = ANONYMOUS_SCOPE_BY_LANGUAGE.get(language) ?? NO_TYPES;
   const named = NAMED_BINDING_BY_LANGUAGE.get(language) ?? DEFAULT_NAMED_BINDING;
   const locals = LOCAL_DECLARATION_BY_LANGUAGE.get(language) ?? NO_TYPES;
+  const callbackArgTypes = CALLBACK_ARG_BY_LANGUAGE.get(language) ?? NO_TYPES;
 
   const results: CallInfo[] = [];
   const seen = new Set<string>();
+  const callables = new Set<string>();
+  const pendingPassed: Array<{ name: string; node: Node; ownMember?: boolean }> = [];
 
   function walk(node: Node, inCallback = false) {
     // Stop at function/class boundaries — those are handled by extractCalls —
@@ -598,14 +607,35 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
     if (nested.has(node.type)) {
       if (inCallback && isAnonymousFnExpression(node, anonymous, named, locals)) { /* read on */ }
       else if (hooks!.runsAtTopLevel?.(node)) inCallback = true;
-      else return;
+      else {
+        // A function the module declares: `app.register(leagueRoutes)` hands that name on.
+        if (node.type === "function_declaration" || node.type === "generator_function_declaration") {
+          const n = node.childForFieldName("name")?.text;
+          if (n) callables.add(n);
+        }
+        return;
+      }
     }
-    // Also stop at named function declarations and class declarations
+    if (node.type === "variable_declarator") {
+      const name = node.childForFieldName("name");
+      const value = node.childForFieldName("value");
+      if (name?.type === "identifier" && value && nested.has(value.type)) callables.add(name.text);
+    }
+    // A function the language does not list as nested (Kotlin `fun`, empty
+    // `nestedScopeTypes` so lambdas stay on the enclosing body) is still not
+    // module code: its calls belong to `extractCalls`, not `<setup>`.
     if (
       node.type === "function_declaration" ||
+      node.type === "generator_function_declaration" ||
       node.type === "class_declaration" ||
       node.type === "method_definition"
-    ) return;
+    ) {
+      if (node.type === "function_declaration" || node.type === "generator_function_declaration") {
+        const n = node.childForFieldName("name")?.text;
+        if (n) callables.add(n);
+      }
+      return;
+    }
 
     if (callTypes.has(node.type)) {
       const name = resolveCallName(node, language);
@@ -649,6 +679,15 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
           holdNoiseCall(results, call);
         }
       }
+      if (callbackArgTypes.has(node.type)) {
+        const args = node.childForFieldName("arguments");
+        if (args) {
+          for (const arg of args.children) {
+            if (arg.type === "identifier" && /^[a-zA-Z_]/.test(arg.text)) pendingPassed.push({ name: arg.text, node: arg });
+          }
+        }
+      }
+      for (const p of hooks!.passedArguments?.(node) ?? []) pendingPassed.push(p);
     }
 
     // A dispatch map the module declares (`const ACTIONS = { save: saveClub }`): its values are
@@ -665,6 +704,14 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
   }
 
   walk(tree.rootNode);
+  for (const p of pendingPassed) {
+    const head = p.name.split(".")[0]!;
+    if (!p.ownMember && !callables.has(head)) continue;
+    const k = `${p.name}\0passed`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    results.push({ name: p.name, kind: "internal", target: null, line: p.node.startPosition.row + 1, column: p.node.startPosition.column, passed: "argument" });
+  }
   return results;
 }
 

@@ -66,6 +66,19 @@ describe("dropUncalledRegistrarRoutes", () => {
     expect(pathsOf(clubs)).toEqual(["GET /list"]);
     expect(pathsOf(old)).toEqual([]);
   });
+
+  it("keeps a registrar handed on as a passed argument", () => {
+    const app = {
+      ...createEmptyAnalysis("app.js", "javascript"),
+      functions: [
+        fn("leagueRoutes"),
+        { ...fn("<setup>"), calls: [{ name: "app.register" }, { name: "leagueRoutes", passed: "argument" }] as never },
+      ],
+      routes: [api("/stadiums/:id", { declaredIn: "leagueRoutes" })],
+    };
+    dropUncalledRegistrarRoutes([app], []);
+    expect(pathsOf(app)).toEqual(["GET /stadiums/:id"]);
+  });
 });
 
 describe("goKeepUncalledRoutes", () => {
@@ -159,6 +172,24 @@ app.listen(3000);
   it("keeps registerClubs and drops registerOld", () => {
     expect(apiPaths(summary)).toEqual(["GET /clubs"]);
   });
+});
+
+describe("Fastify register(plugin) keeps the plugin's routes", () => {
+  it("a plugin handed to register is live, not an uncalled registrar", async () => {
+    const { dir, summary } = await project({
+      "package.json": JSON.stringify({ name: "league-api", dependencies: { fastify: "4.0.0" } }),
+      "server.js": `const fastify = require("fastify");
+const app = fastify();
+async function leagueRoutes(server) {
+  server.get("/stadiums/:id", async () => ({}));
+}
+app.register(leagueRoutes, { prefix: "/api" });
+module.exports = app;
+`,
+    });
+    expect(apiPaths(summary)).toEqual(["GET /api/stadiums/:id"]);
+    await rm(dir, { recursive: true, force: true });
+  }, 180_000);
 });
 
 describe("Express app.use in an uncalled registerOld", () => {

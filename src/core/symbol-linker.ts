@@ -116,7 +116,8 @@ interface SymbolDef {
  * - Constructor: a call naming a class lands on the constructor the class declares (`constructorNames`, never a
  *   base's); a class without one stays the target, a JSX element stays on the class, a function named `new` is
  *   reached only by `new X`. A package path whose last name is a type (`com.example.league.Scout()`) constructs
- *   that package's class the way a qualified `new` does; a library namespace is not a project namesake.
+ *   that package's class the way a qualified `new` does — every qualifier segment is a lowercase package name, so a
+ *   value chain (`c.Venue.Rating.IsCaptain()`) is never a construction; a library namespace is not a project namesake.
  * - Package-qualified import head; a function by its namespace-qualified name (`FileAnalysis.declaredNamespace`).
  * - Bare call into shared scope: a used unit (`importsShareScope`: a header's declarations are defined by the
  *   files sharing its stem, `declarationExtensions`; a `static` body never), a wildcard import's exports, the
@@ -127,11 +128,13 @@ interface SymbolDef {
  *   deep; a loader finding files by the constants they define adds them (`autoloadedFiles`); where imports name
  *   packages (`importsNamePackages`) an import is the files whose `FileAnalysis.packageName` it names.
  *   Import-blind unique-name is allowed when the file imports nothing local, or when a non-path import names
- *   the candidate's crate/project (a glob or re-export that did not list the candidate still counts); a path
- *   import of another file is not that, and a namesake in a crate the file did not import is never taken.
+ *   the candidate's crate/project (a glob or re-export that did not list the candidate still counts — same-project
+ *   only where types bind by crate path, `pathCallTypesNeedScope`); a path import of another file is not that,
+ *   and a namesake in a crate the file did not import is never taken.
  *   `typeNamedByReceiver` (`match_report` to `MatchReport`) is evidence too. Vetoed when the receiver's type
  *   (typed local, parameter, field or `CallInfo.receiverType`, builtin included) names another class; on a chain
- *   that type is what the chain resolves to, and a class head vetoes only a call on the class itself. A
+ *   that type is what the chain resolves to, a class head vetoes only a call on the class itself, and a capitalized
+ *   two-part head that is no project class (`MaterialApp.router`) is a library type. A
  *   receiver's name is evidence only as the segment right before the method (`club.league.markTable` is called
  *   on `league`; `PlayerService.instance.x` on what `instance` holds). Refused (`receiverTypeRefuses`)
  *   when a head the callable binds types the receiver through its chain to a project class that, with ancestors
@@ -4487,9 +4490,11 @@ function buildMemberTypes(
           }
         }
         // A type written through its package or namespace (`league.Scout`) is the class declared there, never a namesake's.
+        // A library namespace clears a namesake guess; a file the import directory already named (`clubs.Controller`) stays.
         if (type && typeName && point.typeName === typeName) {
           const named = packageQualifiedFile(type, typeName, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), (f) => analysisOf.get(f), importer);
-          if (named !== undefined) point.typeFile = named;
+          if (named) point.typeFile = named;
+          else if (named === null && !inPackage?.length) point.typeFile = null;
         }
         if (qualifier) point.qualifier = qualifier;
         if (type && type.includes("<")) point.written = type;
@@ -6731,11 +6736,15 @@ function resolveCallToDefinitionBody(
     // Type arguments name no class (`new Models.Box<int>`).
     // A struct literal (`Club{...}`, `Club { ... }`) names its type the same way, a path written with `::` as one with `.`.
     const literal = call.construction === "literal";
+      const dottedSegs = isQualified && /^[\w.]+$/.test(call.name) ? call.name.split(".") : null;
       const ctorMatch = call.name.match(/^[Nn]ew\s+\\?([\w.\\]+)(?:<.*>)?$/s)
       ?? (literal && /^[\w.:]+$/.test(call.name) ? [call.name, call.name.replace(/::/g, ".")] : null)
       // A package path whose last name is a type (`com.example.league.Scout()`) is a construction the way `new` is.
+      // Every qualifier segment is a package name (lowercase): a value chain (`c.Venue.Rating.IsCaptain()`)
+      // has a lowercase head too, but its later names are types or fields, not a package path.
       // Two segments (`p.Drill`) are a receiver and a member, not a package path.
-      ?? (isQualified && /^[\w.]+$/.test(call.name) && call.name.split(".").length >= 3 && /(?:^|\.)[a-z][\w]*\./.test(call.name) && /^[A-Z]/.test(call.name.split(".").pop() ?? "") ? [call.name, call.name] : null);
+      ?? (dottedSegs && dottedSegs.length >= 3 && dottedSegs.slice(0, -1).every((s) => /^[a-z][\w]*$/.test(s)) && /^[A-Z]/.test(dottedSegs[dottedSegs.length - 1]!)
+        ? [call.name, call.name] : null);
     const className = ctorMatch
       ? ctorMatch[1]!.split(/[.\\]/).pop()!
       : !isQualified
@@ -6769,7 +6778,20 @@ function resolveCallToDefinitionBody(
         return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, "INFERRED", "constructor");
       }
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-      if (inPackage.length === 0 && !qualifierMayBeNestedOrAlias(qualifier, className, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis)) {
+      const pkgImp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(qualifier) || i.includeStem === qualifier));
+      if (pkgImp && packageScoped(analysis.language)) {
+        const exactDir = ctx.importDirectory.exact(pkgImp.source, sourceFile);
+        const dir = exactDir === undefined ? ctx.importDirectory(pkgImp.source, sourceFile) : exactDir;
+        if (dir) {
+          const hits = packageFilesOf(ctx, dir, sourceFile).filter((f) => ctx.classAt.has(memberKey(f, className)));
+          if (hits.length === 1) {
+            const cls = ctx.classAt.get(memberKey(hits[0]!, className))!;
+            const ctor = ownConstructor(cls, ctx.languageOf.get(hits[0]!), !literal);
+            return mkLink(hits[0]!, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, "INFERRED", "constructor");
+          }
+        }
+        if (exactDir === null) return null;
+      } else if (inPackage.length === 0 && !qualifierMayBeNestedOrAlias(qualifier, className, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis)) {
         // A library namespace (`System.Threading.Timer`, `com.example.lib.Scout()`) is not a project class of that name.
         return null;
       }
@@ -6994,7 +7016,14 @@ function resolveCallToDefinitionBody(
     const isPlainReceiver = /^[\w$]+\??$/.test(head);
     if (isPlainReceiver && head !== "this" && head !== "self" && head !== "Self" && !ALL_BUILTIN_MEMBERS.has(leafName) && !manifestFor(analysis.language as Language)?.untypedReceiverMembers?.includes(leafName)) {
       const entry = leafEntryFor(leafCatalog.get(leafName), sourceFile, analysis.language);
-      const crateOk = !!entry && importedCrateProjectsOf(analysis, ctx).has(entry.projectId);
+      // An imported crate/project can unique-name-blind to a candidate it holds
+      // (`use league::*` still reaches a method the glob did not list). Same-project
+      // crateOk is only for languages that bind through crate paths (`pathCallTypesNeedScope`:
+      // Rust): a Dart/C#/JS file that imports one sibling must not open every unique
+      // namesake in the sub-project. A directory-scoped language's module is one project
+      // the same way (`packageScoped`).
+      const crateOk = !!entry && importedCrateProjectsOf(analysis, ctx).has(entry.projectId)
+        && (entry.projectId !== analysis.projectId || !!manifestFor(analysis.language as Language)?.pathCallTypesNeedScope);
       if (entry && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: crateOk }) &&
         // A method of a class inside an anonymous namespace is its file's own: no other file reaches it by name.
         !(entry.def.name.includes(".") && ctx.classAt.get(memberKey(entry.file, entry.def.name.split(".")[0]!))?.fileLocal)) {
@@ -7027,6 +7056,9 @@ function resolveCallToDefinitionBody(
         // an extension of another name may serve.
         const headEntry = /^[A-Z]/.test(head) ? classEntryFor(classCatalog.get(head), sourceFile) : undefined;
         const classHead = !!headEntry && parts.length === 2 && extensionFamily(headEntry.file) === extensionFamily(sourceFile) && !shadowedLocally(analysis, sourceSymbol, head);
+        // A capitalized two-part call whose head is no project class (`MaterialApp.router`, `HttpClient.get`)
+        // is a library type: a unique project method of the leaf is coincidence.
+        const libraryClassHead = !headEntry && /^[A-Z]/.test(head) && parts.length === 2 && !shadowedLocally(analysis, sourceSymbol, head);
         // Where a capitalized name is a constant looked up lexically (`lexicalConstants`: Ruby `I18n.t`),
         // one no class or module of the project spells is a library's: its methods are never a project
         // method of the same name.
@@ -7035,7 +7067,7 @@ function resolveCallToDefinitionBody(
         // Where classes bind only through the file's evidence (`classNamesByEvidence`), a class head that
         // Strategy 4 refused is not found again by its method's name being unique.
         const evidenceRefused = classHead && !!manifestFor(analysis.language as Language)?.classNamesByEvidence;
-        const contradicted = evidenceRefused || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        const contradicted = evidenceRefused || libraryClassHead || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);
@@ -8151,10 +8183,12 @@ function resolveThroughDeclaredType(
       if (qualified) { typeName = written; typeFile = qualified; }
     }
     // A dotted package/namespace that is no project type is not a project namesake of the leaf.
+    // Keep a file typeFileFor already named through the import directory.
     if (written && typeName) {
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
-      if (named !== undefined) typeFile = named;
+      if (named) typeFile = named;
+      else if (named === null && !typeFile) return null;
     }
     // `Garage::park()`: a path call names its type by what is in scope, never by a namesake or a lone declaration
     // elsewhere in the project (`pathCallTypesNeedScope`). Its link is the class-name one, not an injected receiver's.
@@ -9598,7 +9632,8 @@ function scopedNameUncached(
     if (typeName && declared.type && point.typeName === typeName) {
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const named = packageQualifiedFile(declared.type, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
-      if (named !== undefined) point.typeFile = named;
+      if (named) point.typeFile = named;
+      else if (named === null && !ref?.typeFile) point.typeFile = null;
     }
     if (declared.qualifier) point.qualifier = declared.qualifier;
     if (param && !param.qualifier && !param.injected) {

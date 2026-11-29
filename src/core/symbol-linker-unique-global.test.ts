@@ -147,3 +147,28 @@ describe("symbol-linker — unique-name fallback stays in the caller's language 
     expect(link).toMatchObject({ targetFile: "league/Event.java", targetSymbol: "Event.kickoff", strategy: "unique-global" });
   });
 });
+
+describe("symbol-linker — a library class head is not a unique project method", () => {
+  // `StadiumApp.router()` is a framework named constructor; the project's one `router` method is coincidence
+  // (real-repo FP: Flutter `MaterialApp.router`).
+  it("does not unique-name a capitalized library head to the one project method of that leaf (Dart)", () => {
+    const decl = file("lib/desk.dart", "dart", {
+      classes: [cls("Desk", 1, 3, [fn("router", 2, 2)])],
+    });
+    const caller = file("lib/main.dart", "dart", {
+      functions: [fn("build", 1, 3, [call("StadiumApp.router", 2)])],
+    });
+    expect(from(buildSymbolLinks([decl, caller]), "build", "StadiumApp.router")).toEqual([]);
+  });
+
+  it("still unique-names a lowercase receiver to the one project method (control)", () => {
+    const decl = file("lib/desk.dart", "dart", {
+      classes: [cls("Desk", 1, 3, [fn("router", 2, 2)])],
+    });
+    const caller = file("lib/main.dart", "dart", {
+      functions: [fn("build", 1, 3, [call("desk.router", 2)])],
+    });
+    const [link] = from(buildSymbolLinks([decl, caller]), "build", "desk.router");
+    expect(link).toMatchObject({ targetSymbol: "Desk.router", strategy: "unique-global" });
+  });
+});

@@ -10,7 +10,8 @@ import { allPluginMetas } from "../extractors/registry.js";
  *
  * Router-function compose still drops uncalled `fn:` owners where a plugin
  * opts in (`uncalledIsDead`); this pass covers mounts and registrations that
- * pass never sees.
+ * pass never sees. A name handed on (`CallInfo.passed`, including a module-level
+ * `app.register(plugin)`) is a call of that name, so the registrar is live.
  */
 
 const leafOf = (name: string): string => name.slice(name.lastIndexOf(".") + 1);

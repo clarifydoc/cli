@@ -235,12 +235,14 @@ export const javascriptCallHooks: CallExtractionHooks = {
 
   // `addEventListener("resize", this.onResize)`: the instance's own method, handed on — also bound first
   // (`saved.subscribe(this.reload.bind(this))`, `setTimeout(refresh.bind(null, id))`).
+  // `app.register(leagueRoutes, { prefix })`: a bare identifier plugin is reached as a value, not called by name.
   passedArguments(call) {
     if (call.type !== "call_expression") return [];
     const args = call.childForFieldName("arguments");
     const out: Array<{ name: string; node: Node; ownMember?: boolean }> = [];
     for (const a of args?.namedChildren ?? []) {
       if (a.type === "member_expression" && /^this\.[A-Za-z_$][\w$]*$/.test(a.text)) out.push({ name: a.text, node: a, ownMember: true });
+      if (a.type === "identifier" && JSX_PASSED_NAME.test(a.text)) out.push({ name: a.text, node: a });
       const fn = a.type === "call_expression" ? a.childForFieldName("function") : null;
       const bound = fn?.type === "member_expression" && fn.childForFieldName("property")?.text === "bind" ? fn.childForFieldName("object") : null;
       if (bound?.type === "member_expression" && /^this\.[A-Za-z_$][\w$]*$/.test(bound.text)) out.push({ name: bound.text, node: bound, ownMember: true });

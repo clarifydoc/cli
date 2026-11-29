@@ -36,4 +36,22 @@ describe("clubs", () => { it("lists", async () => { await listClubsForTest(); })
     expect(calls).not.toContain("fetchFixtures");
     expect(calls).not.toContain("listClubsForTest");
   });
+
+  it("hands a plugin function to register as a passed argument, and not a bound value", async () => {
+    const calls = await topLevel(`
+const n = 1;
+foo(n);
+async function leagueRoutes(server) {
+  server.get("/stadiums/:id", async () => ({}));
+}
+app.register(leagueRoutes, { prefix: "/api" });
+`);
+    expect(calls).toContain("leagueRoutes");
+    expect(calls.filter((c) => c === "n")).toEqual([]);
+    const imported = await topLevel(`
+import { playFriendly } from "./handlers";
+router.get("/friendly", playFriendly);
+`);
+    expect(imported).not.toContain("playFriendly");
+  });
 });

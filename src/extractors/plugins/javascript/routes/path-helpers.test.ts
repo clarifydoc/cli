@@ -87,11 +87,9 @@ describe("Express route shapes", () => {
     ]);
   });
 
-  it("a helper handed the path serves its route at each path a call hands it; one no call binds keeps the unknown path", () => {
+  it("a helper handed the path serves its route at each path a call hands it; an uncalled helper's routes are dropped", () => {
     expect(routes("api/src/progress.js")).toEqual([
-      "GET /${standingsPath} unresolved",
       "GET /api/clubs/:id/progress",
-      "GET /api/fixtures",
       "GET /api/players/:id/progress",
       "GET /api/seasons/:id/progress",
     ]);
