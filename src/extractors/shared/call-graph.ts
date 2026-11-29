@@ -571,6 +571,9 @@ export function restoreHeldCalls(calls: CallInfo[], keep: (call: CallInfo) => bo
  * (`function leagueRoutes`, `const mount = () => …`). A parameter of a
  * template callback (`label(c)`), a bound value (`const n = 1; foo(n)`), or
  * an import handed to a call (`router.get(path, playFriendly)`) is not.
+ * `hooks.loadedCallName` names a member called on a module loaded in place
+ * (`require("./x").registerKits()`); `resolveCallName` leaves those null so a
+ * function body's extra-call pass can attach the module path.
  */
 export function extractTopLevelCalls(tree: { rootNode: Node }, language: Language): CallInfo[] {
   const hooks = callHooksByLanguage.get(language);
@@ -638,7 +641,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
     }
 
     if (callTypes.has(node.type)) {
-      const name = resolveCallName(node, language);
+      const name = resolveCallName(node, language) ?? hooks!.loadedCallName?.(node) ?? null;
       const key = name ? keyOf?.(node, name) : null;
       // A call handing on values is its own claim beside the same call handing on others (`useFilter(a, onA)`, `useFilter(a, onB)`).
       const handedKey = (n: Node, nm: string): string => {

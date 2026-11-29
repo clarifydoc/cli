@@ -1148,6 +1148,14 @@ export interface CallExtractionHooks {
    */
   resolveCallName?(node: Node): string | null;
   /**
+   * A call whose callee is a member of a module loaded in place
+   * (`require("./x").registerKits()`, `(await import("./x")).promote()`): the
+   * member name. `resolveCallName` leaves these null so a function body's
+   * extra-call pass can attach the module path; the module-level walk still
+   * records the name (`extractTopLevelCalls`).
+   */
+  loadedCallName?(node: Node): string | null;
+  /**
    * Extra call collection beyond plain call expressions (JSX component
    * references, Python decorators). `resolve` is this language's resolver.
    * `passed` marks a name handed on rather than invoked (a JSX attribute value, a returned function,

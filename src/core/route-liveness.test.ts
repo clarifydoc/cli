@@ -102,6 +102,28 @@ describe("dropUncalledRegistrarRoutes", () => {
     expect(symbolLinks.map((l) => l.sourceSymbol)).toEqual(["route:GET /health"]);
   });
 
+  it("keeps the live twin's handler link when a dead registrar shares the path", () => {
+    const app = {
+      ...createEmptyAnalysis("app.py", "python"),
+      functions: [fn("register_old"), fn("register_new"), fn("<setup>", ["register_new"])],
+      routes: [
+        api("/legacy", { declaredIn: "register_old", handler: "legacy_old" }),
+        api("/legacy", { declaredIn: "register_new", handler: "legacy_new" }),
+      ],
+    };
+    const live: SymbolLink = {
+      sourceFile: "app.py", sourceSymbol: "route:GET /legacy", sourceLine: 8, callName: "legacy_new",
+      targetFile: "app.py", targetSymbol: "register_new.legacy_new", targetLine: 8,
+    };
+    const dead: SymbolLink = {
+      sourceFile: "app.py", sourceSymbol: "route:GET /legacy", sourceLine: 4, callName: "legacy_old",
+      targetFile: "app.py", targetSymbol: "register_old.legacy_old", targetLine: 4,
+    };
+    const { symbolLinks } = dropUncalledRegistrarRoutes([app], [live, dead]);
+    expect(pathsOf(app)).toEqual(["GET /legacy"]);
+    expect(symbolLinks.map((l) => l.targetSymbol)).toEqual(["register_new.legacy_new"]);
+  });
+
   it("keeps a registrar handed on as a passed argument", () => {
     const app = {
       ...createEmptyAnalysis("app.js", "javascript"),
@@ -303,6 +325,28 @@ app.listen(3000);
   }, 180_000);
 });
 
+describe("Express require().registerKits keeps the named export that is called", () => {
+  it("require(\"./routes/kits\").registerKits(app) keeps GET /kits; uncalled registerOld drops", async () => {
+    const { dir, summary } = await project({
+      "package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0" } }),
+      "routes/kits.js": `module.exports.registerKits = function registerKits(app) {
+  app.get("/kits", (req, res) => res.json([]));
+};
+module.exports.registerOld = function registerOld(app) {
+  app.get("/legacy", (req, res) => res.json([]));
+};
+`,
+      "app.js": `const express = require("express");
+const app = express();
+require("./routes/kits").registerKits(app);
+app.listen(3000);
+`,
+    });
+    expect(apiPaths(summary)).toEqual(["GET /kits"]);
+    await rm(dir, { recursive: true, force: true });
+  }, 180_000);
+});
+
 describe("Flask create_app factory keeps its routes (real-repo FP)", () => {
   it("an uncalled create_app still serves GET /clubs; uncalled register_old drops; leftover route: links go", async () => {
     const { dir, summary } = await project({
@@ -325,6 +369,24 @@ def register_old(app):
     const leftover = (summary.symbolLinks ?? []).filter((l) =>
       l.sourceSymbol === "route:GET /legacy" || l.targetSymbol === "route:GET /legacy");
     expect(leftover).toEqual([]);
+    await rm(dir, { recursive: true, force: true });
+  }, 180_000);
+});
+
+describe("Quart make_app factory keeps its routes", () => {
+  it("an uncalled make_app that constructs Quart still serves GET /clubs", async () => {
+    const { dir, summary } = await project({
+      "app.py": `from quart import Quart
+
+def make_app():
+    app = Quart(__name__)
+    @app.route("/clubs")
+    def clubs():
+        return []
+    return app
+`,
+    });
+    expect(apiPaths(summary)).toEqual(["GET /clubs"]);
     await rm(dir, { recursive: true, force: true });
   }, 180_000);
 });

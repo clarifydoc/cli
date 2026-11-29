@@ -16,7 +16,10 @@ import { routeSymbolName } from "./route-symbol.js";
  * pass never sees. A name handed on (`CallInfo.passed`, including a module-level
  * `app.register(plugin)`) is a call of that name, so the registrar is live.
  * `declaredIn` is the route file's own function; a composed mount is
- * `mountedFrom` (file + fn), never copied into `declaredIn`.
+ * `mountedFrom` (file + fn), never copied into `declaredIn`. A dropped row's
+ * `route:` links go with it unless a surviving row in the same file shares
+ * that symbol (two registrars, one path); then only a link whose target is
+ * the dropped row's own handler is stripped.
  */
 
 const leafOf = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
@@ -105,24 +108,52 @@ export function dropUncalledRegistrarRoutes(analyses: FileAnalysis[], symbolLink
     return false;
   };
 
+  const handlerAliases = (r: RouteInfo): string[] => {
+    const h = r.handler;
+    if (!h) return [];
+    const leaf = leafOf(h);
+    return r.declaredIn ? [h, leaf, `${r.declaredIn}.${leaf}`] : [h, leaf];
+  };
+
   let dropped = 0;
   const droppedKeys = new Set<string>();
+  const survivingKeys = new Set<string>();
+  const deadHandlers = new Map<string, Set<string>>();
+  const liveHandlers = new Map<string, Set<string>>();
+  const addHandlers = (map: Map<string, Set<string>>, key: string, r: RouteInfo) => {
+    let set = map.get(key);
+    if (!set) map.set(key, (set = new Set()));
+    for (const n of handlerAliases(r)) set.add(n);
+  };
   for (const a of analyses) {
     if (a.routes.length === 0) continue;
     const next = a.routes.filter((r) => {
       if (r.kind !== "api" || r.consumed) return true;
       if (!r.declaredIn && (r.mountedFrom?.length ?? 0) === 0) return true;
       if (!registrarDead(r, a.filePath)) return true;
-      droppedKeys.add(`${a.filePath}\0${routeSymbolName(r)}`);
+      const key = `${a.filePath}\0${routeSymbolName(r)}`;
+      droppedKeys.add(key);
+      addHandlers(deadHandlers, key, r);
       dropped++;
       return false;
     });
     if (next.length !== a.routes.length) a.routes = next;
+    for (const r of a.routes) {
+      if (r.kind !== "api") continue;
+      const key = `${a.filePath}\0${routeSymbolName(r)}`;
+      survivingKeys.add(key);
+      addHandlers(liveHandlers, key, r);
+    }
   }
   if (droppedKeys.size === 0) return { dropped: 0, symbolLinks: symbolLinks as SymbolLink[] };
+  const gone = (file: string, symbol: string, target: string): boolean => {
+    const key = `${file}\0${symbol}`;
+    if (!droppedKeys.has(key)) return false;
+    if (!survivingKeys.has(key)) return true;
+    return (deadHandlers.get(key)?.has(target) === true) && liveHandlers.get(key)?.has(target) !== true;
+  };
   return {
     dropped,
-    symbolLinks: symbolLinks.filter((l) =>
-      !droppedKeys.has(`${l.sourceFile}\0${l.sourceSymbol}`) && !droppedKeys.has(`${l.targetFile}\0${l.targetSymbol}`)),
+    symbolLinks: symbolLinks.filter((l) => !gone(l.sourceFile, l.sourceSymbol, l.targetSymbol) && !gone(l.targetFile, l.targetSymbol, l.sourceSymbol)),
   };
 }

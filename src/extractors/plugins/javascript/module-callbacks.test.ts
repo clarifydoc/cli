@@ -54,4 +54,10 @@ router.get("/friendly", playFriendly);
 `);
     expect(imported).not.toContain("playFriendly");
   });
+
+  it("records require(\"./x\").registerKits() as a call of registerKits", async () => {
+    expect(await topLevel(`require("./routes/kits").registerKits(app);`)).toContain("registerKits");
+    expect(await topLevel(`(await import("./routes/kits")).registerKits(app);`)).toContain("registerKits");
+    expect(await topLevel(`require("./routes/clubs")(app);`)).not.toContain("require");
+  });
 });

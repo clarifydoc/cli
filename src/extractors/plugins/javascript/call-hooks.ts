@@ -202,8 +202,10 @@ export const javascriptCallHooks: CallExtractionHooks = {
   // `ACTIONS[kind]()`, `ACTIONS["save"]()` on a dispatch map the file declares.
   // A call on a module loaded in place is the module's own member, read where the body is scanned; a
   // `require("./x")` naming its module is an import fact (the member call's receiver, a binding's initializer), never a call.
+  // `require("./x").registerKits()` at module scope is still a call of `registerKits` (`loadedCallName`).
   // `stores[props.kind].actions.createOne()` on a record of call results: `stores[].actions.createOne`, fanned out by the linker.
   // `this['clubs/update']()` where `mapActions(['clubs/update'])` bound that name: `this.clubs/update`, keyed by the action.
+  loadedCallName: (node) => loadedMemberCall(node)?.name ?? null,
   resolveCallName: (node) => {
     if (loadedMemberCall(node) || requiredSource(node)) return null;
     let callee = node.childForFieldName("function");
