@@ -119,15 +119,27 @@ describe("resolveRouterMounts", () => {
     expect(a.routes[0]!.path).toBe("/health");
   });
 
-  it("stamps a mount's declaredIn onto the composed routes", () => {
+  it("stamps a mount onto mountedFrom, not declaredIn", () => {
     const mountRow: RouteInfo = { ...use("/api/v2/old", "oldRoutes"), declaredIn: "registerOld" };
     const server = file("server.js", [mountRow]);
     const old = file("routes/old.js", [route("GET", "/legacy", "list")]);
     resolveRouterMounts([server, old], importIndex({ "server.js": { oldRoutes: "routes/old.js" } }));
     expect(old.routes[0]).toMatchObject({
       path: "/api/v2/old/legacy",
-      declaredIn: "registerOld",
       mountedFrom: [{ file: "server.js", fn: "registerOld" }],
+    });
+    expect(old.routes[0]!.declaredIn).toBeUndefined();
+  });
+
+  it("keeps a composed route's own declaredIn from the route file", () => {
+    const mountRow: RouteInfo = { ...use("/api/v2/clubs", "clubRoutes"), declaredIn: "registerClubs" };
+    const server = file("server.js", [mountRow]);
+    const clubs = file("routes/clubs.js", [{ ...route("GET", "/list", "list"), declaredIn: "listRoutes" }]);
+    resolveRouterMounts([server, clubs], importIndex({ "server.js": { clubRoutes: "routes/clubs.js" } }));
+    expect(clubs.routes[0]).toMatchObject({
+      path: "/api/v2/clubs/list",
+      declaredIn: "listRoutes",
+      mountedFrom: [{ file: "server.js", fn: "registerClubs" }],
     });
   });
 });

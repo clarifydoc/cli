@@ -1408,9 +1408,11 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   }
 
   // Routes declared or mounted in a named function nothing in the scan calls
-  // (no link, no call name, not an entry). Plugins may keep a library export.
-  const droppedRegistrarRoutes = dropUncalledRegistrarRoutes(allAnalyses, symbolLinks);
-  if (droppedRegistrarRoutes > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${droppedRegistrarRoutes}`);
+  // (no link, no call name, not an entry). Plugins may keep a library export
+  // or an app factory another process invokes. Dropped `route:` links go too.
+  const liveness = dropUncalledRegistrarRoutes(allAnalyses, symbolLinks);
+  symbolLinks = liveness.symbolLinks;
+  if (liveness.dropped > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${liveness.dropped}`);
 
   // Resolve dispatch indirection (mediator / command-bus) the generic linker
   // can't see: a controller's `Send(new XQuery())` has no call edge to the

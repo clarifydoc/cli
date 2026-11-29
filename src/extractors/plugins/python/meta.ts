@@ -38,6 +38,7 @@ import { CREDENTIAL_CONTEXT } from "../shared/security-context.js";
 import { pythonTaint } from "./taint.js";
 import { pythonGrpcStub, pythonGrpcService } from "../shared/grpc-stubs.js";
 import { grpcRegister } from "../shared/grpc-register.js";
+import { pythonKeepUncalledRoutes } from "./keep-uncalled-routes.js";
 import { firstService, firstStub, pythonThriftStub, thriftServiceOf } from "../shared/thrift-stubs.js";
 
 const PYTHON_BUILTINS: ReadonlySet<string> = new Set<string>([
@@ -251,5 +252,6 @@ export const pythonMeta: LanguagePluginMeta = {
   requestSchema: pythonRequestSchema,
   grpcStubService: firstStub(pythonGrpcStub, pythonThriftStub),
   grpcServiceOf: firstService(pythonGrpcService, thriftServiceOf),
+  keepUncalledRoutes: pythonKeepUncalledRoutes,
   reachability: pythonReachability,
 };

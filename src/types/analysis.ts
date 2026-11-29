@@ -2570,8 +2570,9 @@ export interface RouteInfo {
    * function rather than at module level (`registerOld`, `register_clubs`). The
    * symbol linker reads `owner` as a class, and router-function compose strips a
    * `fn:` marker, so this is not that field. A mount composed onto another file's
-   * routes copies the mount's name here so a later pass can drop routes whose
-   * registrar nothing calls. Absent for a module-level or `<setup>` declaration.
+   * routes records the mount in `mountedFrom` (file + fn), not here — this name
+   * is looked up in the route's own file first. Absent for a module-level or
+   * `<setup>` declaration.
    */
   declaredIn?: string;
   /**

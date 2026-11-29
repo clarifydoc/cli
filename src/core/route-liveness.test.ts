@@ -6,6 +6,8 @@ import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
 import { goKeepUncalledRoutes } from "../extractors/plugins/go/router-fn-resolver.js";
+import { jsKeepUncalledRoutes } from "../extractors/plugins/javascript/keep-uncalled-routes.js";
+import { pythonKeepUncalledRoutes } from "../extractors/plugins/python/keep-uncalled-routes.js";
 import { createEmptyAnalysis, type FileAnalysis, type FunctionInfo, type ProjectAnalysis, type RouteInfo, type SymbolLink } from "../types/analysis.js";
 
 const fn = (name: string, calls: string[] = []): FunctionInfo =>
@@ -67,6 +69,39 @@ describe("dropUncalledRegistrarRoutes", () => {
     expect(pathsOf(old)).toEqual([]);
   });
 
+  it("looks a mount up in mountedFrom's file, not a namesake in the route file", () => {
+    const clubs = {
+      ...createEmptyAnalysis("clubs.js", "javascript"),
+      routes: [api("/list", { mountedFrom: [{ file: "app.js", fn: "registerClubs" }] })],
+      functions: [fn("registerClubs")],
+    };
+    const app = {
+      ...createEmptyAnalysis("app.js", "javascript"),
+      functions: [fn("registerClubs"), fn("boot", ["registerClubs"])],
+    };
+    dropUncalledRegistrarRoutes([app, clubs], []);
+    expect(pathsOf(clubs)).toEqual(["GET /list"]);
+  });
+
+  it("strips symbol links whose source is a dropped route", () => {
+    const app = {
+      ...createEmptyAnalysis("app.js", "javascript"),
+      functions: [fn("registerOld"), fn("clubs")],
+      routes: [api("/legacy", { declaredIn: "registerOld", handler: "clubs" }), api("/health")],
+    };
+    const stale: SymbolLink = {
+      sourceFile: "app.js", sourceSymbol: "route:GET /legacy", sourceLine: 1, callName: "clubs",
+      targetFile: "app.js", targetSymbol: "clubs", targetLine: 2,
+    };
+    const health: SymbolLink = {
+      sourceFile: "app.js", sourceSymbol: "route:GET /health", sourceLine: 3, callName: "h",
+      targetFile: "app.js", targetSymbol: "h", targetLine: 3,
+    };
+    const { symbolLinks } = dropUncalledRegistrarRoutes([app], [stale, health]);
+    expect(pathsOf(app)).toEqual(["GET /health"]);
+    expect(symbolLinks.map((l) => l.sourceSymbol)).toEqual(["route:GET /health"]);
+  });
+
   it("keeps a registrar handed on as a passed argument", () => {
     const app = {
       ...createEmptyAnalysis("app.js", "javascript"),
@@ -78,6 +113,22 @@ describe("dropUncalledRegistrarRoutes", () => {
     };
     dropUncalledRegistrarRoutes([app], []);
     expect(pathsOf(app)).toEqual(["GET /stadiums/:id"]);
+  });
+});
+
+describe("jsKeepUncalledRoutes / pythonKeepUncalledRoutes", () => {
+  it("JS keeps a module.exports default and Python keeps a Flask factory", () => {
+    const clubs = {
+      ...createEmptyAnalysis("routes/clubs.js", "javascript"),
+      functions: [fn("clubRoutes")],
+      exports: [{ name: "default", kind: "default" as const, line: 1, sourceName: "clubRoutes" }],
+    };
+    expect(jsKeepUncalledRoutes(clubs.functions[0]!, clubs)).toBe(true);
+    const factory = {
+      ...createEmptyAnalysis("app.py", "python"),
+      functions: [{ ...fn("create_app"), calls: [{ name: "Flask" } as never] }],
+    };
+    expect(pythonKeepUncalledRoutes(factory.functions[0]!, factory)).toBe(true);
   });
 });
 
@@ -228,6 +279,54 @@ app.listen(3000);
   it("keeps the called mount's prefix and drops the uncalled one", () => {
     expect(apiPaths(summary)).toEqual(["GET /api/v2/clubs/list"]);
   });
+});
+
+describe("Express require()(app) keeps the module.exports registrar", () => {
+  it("require(\"./routes/clubs\")(app) keeps GET /clubs; an uncalled named registerOld drops", async () => {
+    const { dir, summary } = await project({
+      "package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0" } }),
+      "routes/clubs.js": `module.exports = function clubRoutes(app) {
+  app.get("/clubs", (req, res) => res.json([]));
+};
+`,
+      "app.js": `const express = require("express");
+const app = express();
+require("./routes/clubs")(app);
+function registerOld(app) {
+  app.get("/legacy", (req, res) => res.json([]));
+}
+app.listen(3000);
+`,
+    });
+    expect(apiPaths(summary)).toEqual(["GET /clubs"]);
+    await rm(dir, { recursive: true, force: true });
+  }, 180_000);
+});
+
+describe("Flask create_app factory keeps its routes (real-repo FP)", () => {
+  it("an uncalled create_app still serves GET /clubs; uncalled register_old drops; leftover route: links go", async () => {
+    const { dir, summary } = await project({
+      "app.py": `from flask import Flask
+
+def create_app():
+    app = Flask(__name__)
+    @app.route("/clubs")
+    def clubs():
+        return []
+    return app
+
+def register_old(app):
+    @app.route("/legacy")
+    def legacy():
+        return []
+`,
+    });
+    expect(apiPaths(summary)).toEqual(["GET /clubs"]);
+    const leftover = (summary.symbolLinks ?? []).filter((l) =>
+      l.sourceSymbol === "route:GET /legacy" || l.targetSymbol === "route:GET /legacy");
+    expect(leftover).toEqual([]);
+    await rm(dir, { recursive: true, force: true });
+  }, 180_000);
 });
 
 describe("Go registerOld is still dropped; func-ref still keeps a value-held registrar", () => {

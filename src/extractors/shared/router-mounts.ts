@@ -40,9 +40,10 @@ import { joinRoutePath } from "./route-paths.js";
  *
  * The resolved mount routes themselves are dropped — they are wiring, not
  * endpoints, so leaving them would inflate the route map with non-routes. A
- * mount declared inside a named function stamps that function onto each
- * composed route (`declaredIn` / `mountedFrom`) so a later pass can drop
- * routes whose registrar nothing calls.
+ * mount declared inside a named function stamps `mountedFrom` onto each
+ * composed route so a later pass can drop routes whose registrar nothing
+ * calls. `declaredIn` stays the route file's own function (a namesake in
+ * that file is not the mount).
  *
  * Language-agnostic by construction: it reads only `FileAnalysis.routes` and the
  * import index, so any extractor that emits mounts in this shape participates. The pass runs before the symbol
@@ -232,7 +233,6 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
           if (p.mountedFrom.length > 0) {
             row = {
               ...row,
-              declaredIn: row.declaredIn ?? p.mountedFrom[0]!.fn,
               mountedFrom: [...(row.mountedFrom ?? []), ...p.mountedFrom],
             };
           }

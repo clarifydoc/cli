@@ -2672,9 +2672,10 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
   grpcServiceOf?: (cls: ClassInfo) => string | null;
   /**
    * True when a function nothing in the scan calls could still have a caller
-   * outside it — a library's exported registrar. Core then keeps API routes
-   * declared in that function (`RouteInfo.declaredIn` / `mountedFrom`). Absent:
-   * those routes are dropped.
+   * outside it — a library's exported registrar, a module's default export
+   * invoked as the module, or an app factory another process starts. Core then
+   * keeps API routes declared in that function (`RouteInfo.declaredIn` /
+   * `mountedFrom`). Absent: those routes are dropped.
    */
   keepUncalledRoutes?(fn: FunctionInfo, file: FileAnalysis, analyses: readonly FileAnalysis[]): boolean;
   /**

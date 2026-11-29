@@ -34,6 +34,7 @@ import { expressRouterFunctionResolver } from "./routes/express-router-functions
 import { trpcRouterResolver } from "./routes/trpc.js";
 import { convexBuilderResolver } from "./routes/convex.js";
 import { extractEntryPoints } from "./entry-points.js";
+import { jsKeepUncalledRoutes } from "./keep-uncalled-routes.js";
 import type { Language, SecurityIssue } from "../../../types/analysis.js";
 import type { Tree } from "web-tree-sitter";
 import type { LanguagePluginManifest, LanguagePluginMeta, ProjectPass, SecurityRule, AstExtractorHooks } from "../../../types/language-plugin.js";
@@ -378,6 +379,7 @@ export const typescriptMeta: LanguagePluginMeta = {
   calls: typescriptCallHooks,
   requestSchema: javascriptRequestSchema,
   grpcStubService: firstStub(jsGrpcStub, jsThriftStub),
+  keepUncalledRoutes: jsKeepUncalledRoutes,
   reachability: javascriptReachability,
   componentTags: angularSelectorsOf,
 };
@@ -412,6 +414,7 @@ export const javascriptMeta: LanguagePluginMeta = {
   calls: javascriptCallHooks,
   requestSchema: javascriptRequestSchema,
   grpcStubService: firstStub(jsGrpcStub, jsThriftStub),
+  keepUncalledRoutes: jsKeepUncalledRoutes,
   reachability: javascriptReachability,
   componentTags: angularSelectorsOf,
 };
