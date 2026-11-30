@@ -127,6 +127,7 @@ import { autoitManifest } from "./plugins/autoit/manifest.js";
 import { applescriptManifest } from "./plugins/applescript/manifest.js";
 import { nimManifest } from "./plugins/nim/manifest.js";
 import { tclManifest } from "./plugins/tcl/manifest.js";
+import { nixManifest } from "./plugins/nix/manifest.js";
 import { dManifest } from "./plugins/dlang/manifest.js";
 import { vManifest } from "./plugins/vlang/manifest.js";
 import { fortranManifest } from "./plugins/fortran/manifest.js";
@@ -170,6 +171,7 @@ const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
   applescriptManifest,
   nimManifest,
   tclManifest,
+  nixManifest,
   dManifest,
   vManifest,
   fortranManifest,
@@ -263,6 +265,7 @@ const LOADERS: readonly PluginLoader[] = [
   { languages: ["autoit"], load: () => import("./plugins/autoit/meta.js").then((m) => [m.autoitMeta]) },
   { languages: ["applescript"], load: () => import("./plugins/applescript/meta.js").then((m) => [m.applescriptMeta]) },
   { languages: ["tcl"], load: () => import("./plugins/tcl/meta.js").then((m) => [m.tclMeta]) },
+  { languages: ["nix"], load: () => import("./plugins/nix/meta.js").then((m) => [m.nixMeta]) },
   { languages: ["nim"], load: () => import("./plugins/nim/meta.js").then((m) => [m.nimMeta]) },
   { languages: ["dlang"], load: () => import("./plugins/dlang/meta.js").then((m) => [m.dMeta]) },
   { languages: ["vlang"], load: () => import("./plugins/vlang/meta.js").then((m) => [m.vMeta]) },
