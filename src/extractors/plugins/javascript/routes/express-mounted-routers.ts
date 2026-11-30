@@ -26,11 +26,11 @@ import { NOT_HELPERS } from "./path-helpers.js";
  * (`app.use("/v1", api)`) goes once its router resolved.
  */
 
-export const MOUNT_HELPER = "express-mount-helper";
-export const ROUTER_RETURNER = "express-router-returner";
-export const MOUNT_SITE = "express-mount-site";
+const MOUNT_HELPER = "express-mount-helper";
+const ROUTER_RETURNER = "express-router-returner";
+const MOUNT_SITE = "express-mount-site";
 
-export interface MountHelper {
+interface MountHelper {
   fn: string;
   /** The parameter the router comes in at, the parent router's (-1: not a parameter) and the path's (an index, or the literal). */
   router: number;
@@ -39,16 +39,16 @@ export interface MountHelper {
 }
 
 /** A function returning a router its file makes (`local`: made inside the function, so only that function's routes are on it). */
-export interface RouterReturner {
+interface RouterReturner {
   fn: string;
   router: string;
   local: boolean;
 }
 
 /** The router an argument names: a binding, a `require`d module, or a call whose callee returns it. */
-export type RouterExpr = { binding: string } | { module: string } | { call: string };
+type RouterExpr = { binding: string } | { module: string } | { call: string };
 
-export interface MountSite {
+interface MountSite {
   /** The helper as written; null for a `use` mount. */
   callee: string | null;
   /** The receiver of a `use` mount. */
@@ -58,7 +58,8 @@ export interface MountSite {
 }
 
 const SITE_CAP = 120;
-const GATE = /express|[Rr]outer|\.use\(/;
+// A fact needs a `.use` call, a quoted `express` (a helper call's file) or a `Router` (a factory call).
+const GATE = /['"]express['"]|Router|\.\s*use\b/;
 const ROUTER_FACTORY_CALL = /(?:^|\.)Router$/;
 
 /**
@@ -97,13 +98,13 @@ function relativeBindings(root: Node): { names: Set<string>; modules: Set<string
 }
 
 /** Functions the file declares: `function f`, `const f = () => …`, `const f = function …`. */
-function declaredFunctions(root: Node): Set<string> {
+function declaredFunctions(root: Node, declarators: Array<Node | null>): Set<string> {
   const out = new Set<string>();
   for (const n of root.descendantsOfType(["function_declaration", "generator_function_declaration"])) {
     const name = n?.childForFieldName("name")?.text;
     if (name) out.add(name);
   }
-  for (const d of root.descendantsOfType("variable_declarator")) {
+  for (const d of declarators) {
     const v = d?.childForFieldName("value");
     if (d && (v?.type === "arrow_function" || v?.type === "function_expression" || v?.type === "function")) out.add(d.childForFieldName("name")?.text ?? "");
   }
@@ -116,9 +117,9 @@ const EXPRESS_FILE = /['"]express['"]|\bRouter\s*\(/;
 const NOT_MOUNT_CALLEE = /^use[A-Z]/;
 
 /** `const x = <call>` anywhere in the file, when exactly one such declaration names x. */
-function callInits(root: Node): Map<string, Node | null> {
+function callInits(declarators: Array<Node | null>): Map<string, Node | null> {
   const out = new Map<string, Node | null>();
-  for (const d of root.descendantsOfType("variable_declarator")) {
+  for (const d of declarators) {
     const name = d?.childForFieldName("name");
     if (!d || name?.type !== "identifier") continue;
     const value = d.childForFieldName("value");
@@ -155,20 +156,30 @@ const dynamicPath = (n: Node | undefined): boolean =>
 
 const nameOf = (n: Node | null | undefined): string | undefined => (n?.type === "identifier" ? n.text : undefined);
 
+/** A callee text split at its first dot: `ns.init` → head `ns`, member `init`; `init` → head `init`, no member. */
+function splitCallee(text: string): { head: string; member?: string } {
+  const dot = text.indexOf(".");
+  return dot < 0 ? { head: text } : { head: text.slice(0, dot), member: text.slice(dot + 1) };
+}
+
+const argsOf = (call: Node): Node[] => call.childForFieldName("arguments")?.namedChildren ?? [];
+
 /** Facts for the mount helpers, the router returners and the sites handing a router to a helper or a `use` mount. */
 export function collectMountedRouters(root: Node, sourceText: string, facts: RouteFact[]): void {
   if (!GATE.test(sourceText) || !sourceText.includes("(")) return;
   const { names: imported, modules } = relativeBindings(root);
-  const declared = declaredFunctions(root);
+  const declarators = root.descendantsOfType("variable_declarator");
+  const calls = root.descendantsOfType("call_expression");
+  const declared = declaredFunctions(root, declarators);
   const express = EXPRESS_FILE.test(sourceText);
-  const inits = callInits(root);
+  const inits = callInits(declarators);
   // The prefixes a router variable is mounted at in this file: `app.use("/api", router)`.
   const mountedAt = new Map<string, string[]>();
   const opaque = new Set<string>();
-  for (const call of root.descendantsOfType("call_expression")) {
+  for (const call of calls) {
     const fn = call?.childForFieldName("function");
     if (!call || fn?.type !== "member_expression" || fn.childForFieldName("property")?.text !== "use") continue;
-    const args = call.childForFieldName("arguments")?.namedChildren ?? [];
+    const args = argsOf(call);
     const lit = args.length === 2 ? literalString(args[0]) : null;
     const target = nameOf(args[1]);
     if (!target || args.length !== 2) continue;
@@ -176,7 +187,7 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
     else if (dynamicPath(args[0])) opaque.add(target);
   }
   // A call yields a project router only through a binding imported from the project (`express.static()` yields none).
-  const fromImport = (c: string) => imported.has(c.split(".")[0]!);
+  const fromImport = (c: string) => imported.has(splitCallee(c).head);
   const routerExpr = (a: Node): RouterExpr | null => {
     const mod = requiredSource(a);
     if (mod) return { module: mod };
@@ -194,27 +205,30 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
     return null;
   };
   let sites = 0;
-  for (const call of root.descendantsOfType("call_expression")) {
+  for (const call of calls) {
     if (!call) continue;
     // `(parent.use as UseFn)(path, child)`: a cast spelling of the same call.
     const fn = unwrapExpression(call.childForFieldName("function"));
-    const args = call.childForFieldName("arguments")?.namedChildren ?? [];
-    const enclosing = enclosingFunctionNode(call);
-    const fnName = enclosing ? fnNameOf(enclosing) : undefined;
-    const params = enclosing ? paramNames(enclosing) : [];
+    if (!fn) continue;
+    const isUse = fn.type === "member_expression" && fn.childForFieldName("property")?.text === "use";
+    const args = argsOf(call);
     // A function that mounts a router it is handed: `parent.use(path, child)`.
-    if (fn?.type === "member_expression" && fn.childForFieldName("property")?.text === "use" && args.length === 2 && fnName && enclosing) {
-      const router = params.indexOf(nameOf(args[1]) ?? "\0");
-      const lit = literalString(args[0]);
-      const pathParam = params.indexOf(nameOf(args[0]) ?? "\0");
-      if (router >= 0 && (lit !== null || pathParam >= 0)) {
-        const parent = params.indexOf(nameOf(fn.childForFieldName("object")) ?? "\0");
-        facts.push({ kind: MOUNT_HELPER, line: call.startPosition.row + 1, data: { fn: fnName, router, parent, path: lit ?? pathParam } satisfies MountHelper });
-        continue;
+    if (isUse && args.length === 2) {
+      const enclosing = enclosingFunctionNode(call);
+      const fnName = enclosing ? fnNameOf(enclosing) : undefined;
+      if (fnName && enclosing) {
+        const params = paramNames(enclosing);
+        const router = params.indexOf(nameOf(args[1]) ?? "\0");
+        const lit = literalString(args[0]);
+        const pathParam = params.indexOf(nameOf(args[0]) ?? "\0");
+        if (router >= 0 && (lit !== null || pathParam >= 0)) {
+          const parent = params.indexOf(nameOf(fn.childForFieldName("object")) ?? "\0");
+          facts.push({ kind: MOUNT_HELPER, line: call.startPosition.row + 1, data: { fn: fnName, router, parent, path: lit ?? pathParam } satisfies MountHelper });
+          continue;
+        }
       }
     }
-    if (sites >= SITE_CAP || !fn) continue;
-    const isUse = fn.type === "member_expression" && fn.childForFieldName("property")?.text === "use";
+    if (sites >= SITE_CAP) continue;
     const leaf = fn.type === "identifier" ? fn.text : fn.type === "member_expression" ? fn.childForFieldName("property")?.text : undefined;
     if (!leaf || (!isUse && NOT_HELPERS.has(leaf))) continue;
     if (fn.type === "member_expression" && fn.childForFieldName("object")?.type !== "identifier") continue;
@@ -256,26 +270,28 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
   }
   // A function that returns a router its file makes: `const router = express.Router(); … return router;`.
   const routers = new Map<string, { local: boolean }>();
-  for (const d of root.descendantsOfType("variable_declarator")) {
+  for (const d of declarators) {
     const name = d?.childForFieldName("name");
     const value = d?.childForFieldName("value");
     const c = value?.type === "call_expression" ? value.childForFieldName("function")?.text : undefined;
     if (name?.type === "identifier" && c && ROUTER_FACTORY_CALL.test(c)) routers.set(name.text, { local: enclosingFunctionNode(d) !== null });
   }
   if (routers.size === 0) return;
+  const emit = (fnNode: Node, at: Node, router: string) => {
+    const name = fnNameOf(fnNode);
+    if (name) facts.push({ kind: ROUTER_RETURNER, line: at.startPosition.row + 1, data: { fn: name, router, local: routers.get(router)!.local } satisfies RouterReturner });
+  };
   for (const ret of root.descendantsOfType("return_statement")) {
     const value = ret?.namedChildren[0];
     const fnNode = ret ? enclosingFunctionNode(ret) : null;
-    if (!fnNode || value?.type !== "identifier" || !routers.has(value.text)) continue;
-    const name = fnNameOf(fnNode);
-    if (name) facts.push({ kind: ROUTER_RETURNER, line: ret!.startPosition.row + 1, data: { fn: name, router: value.text, local: routers.get(value.text)!.local } satisfies RouterReturner });
+    if (!ret || !fnNode || value?.type !== "identifier" || !routers.has(value.text)) continue;
+    emit(fnNode, ret, value.text);
   }
   // `exports.init = () => router`, `{ init: () => router }` and `const init = () => router` read as an arrow's expression body.
   for (const fnNode of root.descendantsOfType("arrow_function")) {
     const body = fnNode?.childForFieldName("body");
     if (!fnNode || body?.type !== "identifier" || !routers.has(body.text)) continue;
-    const name = fnNameOf(fnNode);
-    if (name) facts.push({ kind: ROUTER_RETURNER, line: fnNode.startPosition.row + 1, data: { fn: name, router: body.text, local: routers.get(body.text)!.local } satisfies RouterReturner });
+    emit(fnNode, fnNode, body.text);
   }
 }
 
@@ -288,32 +304,44 @@ function declaredName(a: FileAnalysis, local: string): string {
   return local;
 }
 
+/** What the resolver's joins read: the project, the facts every file states and the files that carry API routes. */
+interface MountState {
+  ctx: ProjectContext;
+  helpers: Map<string, MountHelper[]>;
+  returners: Map<string, RouterReturner>;
+  routersOf: Map<string, Set<string>>;
+  byFile: Map<string, FileAnalysis>;
+  /**
+   * The files with API routes. A file that only mounts (`app.use` of a router) is a router for the mount pass: its
+   * mounts count as routes, so a chain of mounts resolves from its leaves up.
+   */
+  withRoutes: Set<string>;
+}
+
 /** The file the head of a router expression is bound to, whether or not it turns out to be a router. */
 function headFile(expr: RouterExpr, caller: FileAnalysis, ctx: ProjectContext): string | null {
   if ("module" in expr) return ctx.importIndex.fileForSource?.(caller.filePath, expr.module) ?? null;
   if ("binding" in expr) return ctx.importIndex.localFor(caller.filePath, expr.binding);
-  const dot = expr.call.indexOf(".");
-  return ctx.importIndex.localFor(caller.filePath, dot < 0 ? expr.call : expr.call.slice(0, dot));
+  return ctx.importIndex.localFor(caller.filePath, splitCallee(expr.call).head);
 }
 
 /** The file a router expression names, when it names exactly one that declares API routes. */
-function routerFile(expr: RouterExpr, caller: FileAnalysis, ctx: ProjectContext, returners: Map<string, RouterReturner>, routersOf: Map<string, Set<string>>, analyses: Map<string, FileAnalysis>, withRoutes: Set<string>): { file: string; row: Pick<RouteInfo, "handler" | "mountModule"> } | null {
-  const file = headFile(expr, caller, ctx);
-  if (!file || !withRoutes.has(file)) return null;
+function routerFile(expr: RouterExpr, caller: FileAnalysis, st: MountState): { file: string; row: Pick<RouteInfo, "handler" | "mountModule"> } | null {
+  const file = headFile(expr, caller, st.ctx);
+  if (!file || !st.withRoutes.has(file)) return null;
   if ("module" in expr) return { file, row: { handler: expr.module, mountModule: expr.module } };
   if ("binding" in expr) return { file, row: { handler: expr.binding } };
-  const dot = expr.call.indexOf(".");
-  const head = dot < 0 ? expr.call : expr.call.slice(0, dot);
+  const { head, member } = splitCallee(expr.call);
   // The function as its module declares it: a namespace's member, or the name an import was aliased from.
-  const fn = dot < 0 ? declaredName(caller, expr.call) : expr.call.slice(dot + 1);
+  const fn = member ?? declaredName(caller, expr.call);
   if (file === caller.filePath) return null;
   // Only a function the module declares as returning its router hands it on (a module may export several routers).
-  const returner = returners.get(`${file}#${fn}`);
+  const returner = st.returners.get(`${file}#${fn}`);
   if (!returner) return null;
   // Two routers returned from one file, or a router made inside the function beside routes outside it: the mount
   // pass prefixes a whole file, so it cannot say which routes the call means.
-  if ((routersOf.get(file)?.size ?? 0) > 1) return null;
-  if (returner.local && analyses.get(file)!.routes.some((r) => r.kind === "api" && !r.mount && r.declaredIn !== fn)) return null;
+  if ((st.routersOf.get(file)?.size ?? 0) > 1) return null;
+  if (returner.local && st.byFile.get(file)!.routes.some((r) => r.kind === "api" && !r.mount && r.declaredIn !== fn)) return null;
   return { file, row: { handler: head } };
 }
 
@@ -331,8 +359,10 @@ export const expressMountedRoutersResolver: RouteResolver = {
     const helpers = new Map<string, MountHelper[]>();
     const returners = new Map<string, RouterReturner>();
     const routersOf = new Map<string, Set<string>>();
-    let sites = 0;
+    // Each file's mount sites, in file order: the joins below revisit them every round.
+    const siteFiles: Array<{ a: FileAnalysis; sites: Array<{ line: number; site: MountSite }> }> = [];
     for (const a of analyses) {
+      const sites: Array<{ line: number; site: MountSite }> = [];
       for (const f of a.routeFacts ?? []) {
         if (f.kind === MOUNT_HELPER) {
           const h = f.data as MountHelper;
@@ -341,51 +371,64 @@ export const expressMountedRoutersResolver: RouteResolver = {
           const r = f.data as RouterReturner;
           returners.set(`${a.filePath}#${r.fn}`, r);
           (routersOf.get(a.filePath) ?? routersOf.set(a.filePath, new Set()).get(a.filePath)!).add(r.router);
-        } else if (f.kind === MOUNT_SITE) sites++;
+        } else if (f.kind === MOUNT_SITE) sites.push({ line: f.line, site: f.data as MountSite });
       }
+      if (sites.length > 0) siteFiles.push({ a, sites });
     }
-    if (sites === 0) return;
-    const withRoutes = new Set(analyses.filter((a) => a.routes.some((r) => r.kind === "api")).map((a) => a.filePath));
-    // A file that only mounts (`app.use` of a router) is a router for the mount pass: its mounts count as routes, so
-    // a chain of mounts resolves from its leaves up.
-    const byFile = new Map(analyses.map((a) => [a.filePath, a]));
+    if (siteFiles.length === 0) return;
+    const st: MountState = {
+      ctx, helpers, returners, routersOf,
+      byFile: new Map(analyses.map((a) => [a.filePath, a])),
+      withRoutes: new Set(analyses.filter((a) => a.routes.some((r) => r.kind === "api")).map((a) => a.filePath)),
+    };
     const done = new Set<MountSite>();
     const addedBy = new Map<string, Added[]>();
-    for (let progress = true, round = 0; progress && round < 4; round++) {
-      progress = false;
-      for (const a of analyses) {
-        const added: RouteInfo[] = [];
-        const resolvedUseLines = new Set<number>();
-        for (const f of a.routeFacts ?? []) {
-          if (f.kind !== MOUNT_SITE || done.has(f.data as MountSite)) continue;
-          const site = f.data as MountSite;
-          const out = rowsOf(site, f.line, a, ctx, helpers, returners, routersOf, byFile, withRoutes);
-          if (!out || "blocked" in out) continue;
-          done.add(site);
-          added.push(...out.rows);
-          (addedBy.get(a.filePath) ?? addedBy.set(a.filePath, []).get(a.filePath)!).push(...out.rows.map((row) => ({ row, target: out.target })));
-          if (site.callee === null) resolvedUseLines.add(f.line);
-        }
-        if (added.length === 0) continue;
-        progress = true;
-        withRoutes.add(a.filePath);
-        // The `use` mount the reader kept for a variable holding the call named no router file.
-        a.routes = [...a.routes.filter((r) => !(r.mount && !r.mountModule && resolvedUseLines.has(r.line))), ...added];
-      }
-    }
     // A router whose own mount could not be resolved (a prefix that is no literal, a callee that returns no router the
     // file shows) has an unknown prefix: what its file mounted would carry only the inner part of the path, so those
     // rows go, and so do the rows of the files they reached.
-    const blocked = new Set<string>();
-    for (const a of analyses) {
-      for (const f of a.routeFacts ?? []) {
-        if (f.kind !== MOUNT_SITE || done.has(f.data as MountSite)) continue;
-        const out = rowsOf(f.data as MountSite, f.line, a, ctx, helpers, returners, routersOf, byFile, withRoutes);
-        if (out && "blocked" in out && out.blocked) blocked.add(out.blocked);
+    let blocked = new Set<string>();
+    let settled = false;
+    for (let round = 0; !settled && round < 4; round++) {
+      // The files the unresolved sites name, as this round saw them: right when no site resolved in it (nothing moved).
+      blocked = new Set<string>();
+      let progress = false;
+      for (const { a, sites } of siteFiles) {
+        const added: RouteInfo[] = [];
+        const resolvedUseLines = new Set<number>();
+        for (const { line, site } of sites) {
+          if (done.has(site)) continue;
+          const out = rowsOf(site, line, a, st);
+          if (out && "blocked" in out) {
+            if (out.blocked) blocked.add(out.blocked);
+            continue;
+          }
+          if (!out) continue;
+          done.add(site);
+          added.push(...out.rows);
+          (addedBy.get(a.filePath) ?? addedBy.set(a.filePath, []).get(a.filePath)!).push(...out.rows.map((row) => ({ row, target: out.target })));
+          if (site.callee === null) resolvedUseLines.add(line);
+        }
+        if (added.length === 0) continue;
+        progress = true;
+        st.withRoutes.add(a.filePath);
+        // The `use` mount the reader kept for a variable holding the call named no router file.
+        a.routes = [...a.routes.filter((r) => !(r.mount && !r.mountModule && resolvedUseLines.has(r.line))), ...added];
+      }
+      settled = !progress;
+    }
+    if (!settled) {
+      // The rounds ran out while rows were still being added: read the unresolved sites against the final state.
+      blocked = new Set<string>();
+      for (const { a, sites } of siteFiles) {
+        for (const { line, site } of sites) {
+          if (done.has(site)) continue;
+          const out = rowsOf(site, line, a, st);
+          if (out && "blocked" in out && out.blocked) blocked.add(out.blocked);
+        }
       }
     }
     // The facts served their pass: no later reader needs them, so the summary does not carry them.
-    for (const a of analyses) if (a.routeFacts?.some((f) => f.kind === MOUNT_SITE)) a.routeFacts = a.routeFacts.filter((f) => f.kind !== MOUNT_SITE);
+    for (const { a } of siteFiles) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== MOUNT_SITE);
     const queue = [...blocked];
     const seen = new Set(queue);
     while (queue.length > 0) {
@@ -393,7 +436,7 @@ export const expressMountedRoutersResolver: RouteResolver = {
       const mine = addedBy.get(file);
       if (!mine) continue;
       const gone = new Set(mine.map((m) => m.row));
-      byFile.get(file)!.routes = byFile.get(file)!.routes.filter((r) => !gone.has(r));
+      st.byFile.get(file)!.routes = st.byFile.get(file)!.routes.filter((r) => !gone.has(r));
       for (const m of mine) if (!seen.has(m.target)) (seen.add(m.target), queue.push(m.target));
     }
   },
@@ -402,7 +445,7 @@ export const expressMountedRoutersResolver: RouteResolver = {
 type SiteResult = { rows: RouteInfo[]; target: string } | { blocked: string | null } | null;
 
 /** The mount rows one site states; `blocked` (with the file its router names) when it is a mount that cannot be resolved; null when it is none of ours. */
-function rowsOf(site: MountSite, line: number, a: FileAnalysis, ctx: ProjectContext, helpers: Map<string, MountHelper[]>, returners: Map<string, RouterReturner>, routersOf: Map<string, Set<string>>, analyses: Map<string, FileAnalysis>, withRoutes: Set<string>): SiteResult {
+function rowsOf(site: MountSite, line: number, a: FileAnalysis, st: MountState): SiteResult {
   let routerAt: number;
   let path: string | undefined;
   let parent: MountSite["args"][number] | undefined;
@@ -410,10 +453,10 @@ function rowsOf(site: MountSite, line: number, a: FileAnalysis, ctx: ProjectCont
     routerAt = 1;
     path = site.args[0]?.lit;
   } else {
-    const dot = site.callee.indexOf(".");
-    const name = dot < 0 ? declaredName(a, site.callee) : site.callee.slice(dot + 1);
-    const file = dot < 0 ? (helpers.has(`${a.filePath}#${name}`) ? a.filePath : ctx.importIndex.localFor(a.filePath, site.callee)) : ctx.importIndex.localFor(a.filePath, site.callee.slice(0, dot));
-    const found = file ? helpers.get(`${file}#${name}`) : undefined;
+    const { head, member } = splitCallee(site.callee);
+    const name = member ?? declaredName(a, site.callee);
+    const file = member === undefined ? (st.helpers.has(`${a.filePath}#${name}`) ? a.filePath : st.ctx.importIndex.localFor(a.filePath, site.callee)) : st.ctx.importIndex.localFor(a.filePath, head);
+    const found = file ? st.helpers.get(`${file}#${name}`) : undefined;
     // A name two declarations share joins nothing.
     if (!found || found.length !== 1) return null;
     const h = found[0]!;
@@ -423,10 +466,10 @@ function rowsOf(site: MountSite, line: number, a: FileAnalysis, ctx: ProjectCont
   }
   const router = site.args[routerAt]?.router;
   if (!router) return null;
-  const blocked = (): SiteResult => ({ blocked: headFile(router, a, ctx) });
+  const blocked = (): SiteResult => ({ blocked: headFile(router, a, st.ctx) });
   // The parent router is mounted at a prefix that is no literal: its own prefix is unknown, so nothing is stated.
   if (path === undefined || parent?.opaque) return blocked();
-  const target = routerFile(router, a, ctx, returners, routersOf, analyses, withRoutes);
+  const target = routerFile(router, a, st);
   if (!target || target.file === a.filePath) return blocked();
   const prefixes = [...new Set(parent?.at ?? [""])];
   return { rows: prefixes.map((p) => ({ path: p === "" ? path : joinRoutePrefix(p, path), httpMethod: null, kind: "api" as const, calls: [], middleware: [], line, mount: true, ...target.row })), target: target.file };
