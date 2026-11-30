@@ -15,7 +15,7 @@ const stemOf = (name: string): string => name.replace(ROLE_SUFFIX, "").replace(/
  * git-ignored folder the analyzed tree does not hold — so the import resolves to no file and the call
  * stays a plain cross-file call. What the code does state is the class, imported from nowhere in the
  * project, and the method: the spec row declares `PlayerApi#listPlayers` (its tag and its operationId).
- * A call joins it when the receiver is a name this file imports from outside the project, ends in a
+ * A call joins it when the receiver is a name this file imports from a folder the tree lacks (not a package), ends in a
  * role word (`Service`, `Api`, `Client`), names the same stem as the row's tag, and the method is the
  * operation. Another tag's class carrying a namesake operation, a class the project declares and a
  * receiver that is not an import join nothing.
@@ -23,6 +23,41 @@ const stemOf = (name: string): string => name.replace(ROLE_SUFFIX, "").replace(/
  * The row is the contract call a client proxy makes (`contract: { type, method }`); the route linker
  * joins it to the spec row, and on to the code route implementing it.
  */
+/**
+ * Whether an import source names a folder the tree lacks: a relative path, a project path the import index already
+ * read an alias into, or a project alias (`$lib/…`, `@/…`,
+ * `~/…`, `#…`), that matches no analysed file and no folder holding one. A bare specifier is a package
+ * (`@sdk/club`, declared or not) and never a generated folder; an alias is read from the importer's package up, by the
+ * root convention (`$lib` is `src/lib`, `@` and `~` are `src`). A generator's output folder that exists but is unanalysed (git-ignored, built) is not told apart from a
+ * present one: only an absent folder counts.
+ */
+function absentFolder(file: string, source: string, present: ReadonlySet<string>): boolean {
+  if (source.startsWith("./") || source.startsWith("../")) {
+    const parts = file.split("/").slice(0, -1);
+    for (const seg of source.split("/")) {
+      if (seg === "..") parts.pop();
+      else if (seg !== "." && seg !== "") parts.push(seg);
+    }
+    const target = parts.join("/").replace(/\.(?:[cm]?[jt]sx?|svelte|vue)$/, "");
+    return !present.has(target);
+  }
+  // An alias the import index already read: a project path (`web/src/lib/gen`), told from a package by its first folder.
+  if (present.has(source.split("/")[0]!)) return !present.has(source.replace(/\.(?:[cm]?[jt]sx?|svelte|vue)$/, ""));
+  const alias = /^(\$[A-Za-z]\w*|@|~|#[\w-]*)\/(.+)$/.exec(source);
+  if (!alias) return false;
+  const rest = alias[2]!.replace(/\/$/, "").replace(/\.(?:[cm]?[jt]sx?|svelte|vue)$/, "");
+  // The alias roots a package declares: `$lib` is `src/lib`, `@` and `~` are `src` (or the package folder), by convention.
+  const roots = alias[1]!.startsWith("$") ? [`src/${alias[1]!.slice(1)}`] : ["src", ""];
+  const dirs = file.split("/").slice(0, -1);
+  for (let n = dirs.length; n >= 0; n--) {
+    const base = dirs.slice(0, n).join("/");
+    for (const root of roots) {
+      if (present.has([base, root, rest].filter(Boolean).join("/"))) return false;
+    }
+  }
+  return true;
+}
+
 export function specClientCalls(
   analyses: readonly FileAnalysis[],
   /** The project file an imported name comes from (`importIndex.localFor`). */
@@ -44,6 +79,13 @@ export function specClientCalls(
   }
   if (declared.size === 0) return [];
 
+  // Every analysed path without its extension, and each folder holding one.
+  const present = new Set<string>();
+  for (const a of analyses) {
+    const segments = a.filePath.replace(/\.[^./]+$/, "").split("/");
+    for (let i = 1; i <= segments.length; i++) present.add(segments.slice(0, i).join("/"));
+  }
+
   const out: ApiCall[] = [];
   for (const a of analyses) {
     if (isApiContractLanguage(a.language)) continue;
@@ -54,7 +96,8 @@ export function specClientCalls(
       if (known) return known;
       if (receivers.has(name)) return null;
       let ops: Map<string, Set<string>> | null = null;
-      if (ROLE_SUFFIX.test(name) && !localFor(a.filePath, name) && sourceFor(a.filePath, name) !== null) ops = declared.get(stemOf(name)) ?? null;
+      const source = ROLE_SUFFIX.test(name) && !localFor(a.filePath, name) ? sourceFor(a.filePath, name) : null;
+      if (source !== null && absentFolder(a.filePath, source, present)) ops = declared.get(stemOf(name)) ?? null;
       receivers.set(name, ops);
       return ops;
     };

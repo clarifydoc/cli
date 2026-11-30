@@ -1875,7 +1875,9 @@ function specRouteHandlerLink(
   // operation after its handler): the one code route of the same verb whose
   // handler has the operation's name serves it.
   if (opId && verb) {
-    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file)) ?? [];
+    // A respelled handler (`get_club` for `getClub`) counts only inside the spec's own top-level folder: another service's is no handler of it.
+    const top = (f: string) => (f.includes("/") ? f.slice(0, f.indexOf("/")) : "");
+    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file) && (!r.loose || top(r.file) === top(sourceFile))) ?? [];
     if (served.length === 1) {
       const r = served[0]!;
       const def = ctx.symbolIndex.get(r.file)?.get(r.handler) ?? { name: r.handler, line: r.line, endLine: r.line };
@@ -1906,7 +1908,7 @@ function looseName(name: string): string {
 }
 
 /** Code API routes (not a spec's) by `<verb> <handler's own name, case and separators dropped>`. */
-function codeHandlerRoutes(ctx: LinkContext): Map<string, Array<{ file: string; handler: string; line: number }>> {
+function codeHandlerRoutes(ctx: LinkContext): Map<string, Array<{ file: string; handler: string; line: number; loose: boolean }>> {
   let idx = ctx.memos.codeHandlers;
   if (idx) return idx;
   idx = new Map();
@@ -1918,7 +1920,7 @@ function codeHandlerRoutes(ctx: LinkContext): Map<string, Array<{ file: string; 
       const verb = r.httpMethod.toLowerCase();
       for (const name of new Set([leaf.toLowerCase(), looseName(leaf)])) {
         const key = `${verb} ${name}`;
-        (idx.get(key) ?? idx.set(key, []).get(key)!).push({ file: a.filePath, handler: r.handler, line: r.line });
+        (idx.get(key) ?? idx.set(key, []).get(key)!).push({ file: a.filePath, handler: r.handler, line: r.line, loose: name !== leaf.toLowerCase() });
       }
     }
   }
@@ -2480,7 +2482,7 @@ interface LinkMemos {
   prependedBy?: Map<string, Array<{ file: string; cls: ClassInfo }>>;
   /** `moduleMembers` per (caller file, scope's file, module, name); the arrays are shared, so callers only read them. */
   moduleMembers?: Map<string, Array<{ file: string; def: SymbolDef }>>;
-  codeHandlers?: Map<string, Array<{ file: string; handler: string; line: number }>>;
+  codeHandlers?: Map<string, Array<{ file: string; handler: string; line: number; loose: boolean }>>;
   codeContracts?: Map<string, Array<{ file: string; symbol: string; line: number }>>;
   methodLeaves?: Map<string, Array<{ file: string; symbol: string; className: string }>>;
   bindingFilesByDir?: Map<string, FileAnalysis[]>;

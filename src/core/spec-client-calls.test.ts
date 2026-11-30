@@ -40,8 +40,8 @@ paths:
     info: { title: "League", version: "0.9" },
     paths: { "/api/clubs/{club}/players": { get: { operationId: "listPlayers", tags: ["player"], responses: { "200": { description: "ok" } } } } },
   }),
-  "services/clubs/Cargo.toml": '[package]\nname = "clubs"\nversion = "0.1.0"\n\n[dependencies]\naxum = "0.7"\n',
-  "services/clubs/src/lib.rs": `use axum::{routing::{get, post}, Router};
+  "backend/clubs/Cargo.toml": '[package]\nname = "clubs"\nversion = "0.1.0"\n\n[dependencies]\naxum = "0.7"\n',
+  "backend/clubs/src/lib.rs": `use axum::{routing::{get, post}, Router};
 
 pub fn service() -> Router {
     Router::new()
@@ -108,7 +108,98 @@ describe("a static call on a generated service class the tree does not hold", ()
 
   it("has its spec row implemented by the handler the generator respelled, of the same verb only", () => {
     const row = (op: string) => summary.routeMap.find((r) => r.contract?.method === op);
-    expect(row("listClubs")?.implementedBy?.filePath).toBe("services/clubs/src/lib.rs");
+    expect(row("listClubs")?.implementedBy?.filePath).toBe("backend/clubs/src/lib.rs");
     expect(row("listPlayers")?.implementedBy).toBeUndefined();
   });
+});
+
+const SPEC = (title: string, route = "/api/players") => `openapi: 3.0.3
+info: { title: ${title}, version: "1" }
+paths:
+  ${route}:
+    get:
+      operationId: listPlayers
+      tags: [player]
+      responses: { "200": { description: ok } }
+`;
+
+async function analyzeFiles(files: Record<string, string>): Promise<{ summary: ProjectAnalysis; done: () => Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), "cd-spec-client-calls-"));
+  for (const [rel, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+    await writeFile(join(dir, "app", rel), text);
+  }
+  await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+  return { summary: await loadReportSummary(join(dir, "out")), done: () => rm(dir, { recursive: true, force: true }) };
+}
+const linkLines = (s: ProjectAnalysis) => (s.apiRouteLinks ?? []).map((l) => `${l.source}:${l.sourceLine} ${l.confidence}`).sort();
+
+describe("which imports name a generated class", () => {
+  it("is a folder that is not there, never a package or a class the project declares", async () => {
+    const { summary, done } = await analyzeFiles({
+      "billing/openapi.yaml": SPEC("Billing"),
+      "web/package.json": JSON.stringify({ name: "web", dependencies: { react: "18.0.0", "@sdk/club": "1.0.0" } }),
+      "web/src/client/index.ts": "export class PlayerApi { static listPlayers() { return 1; } }\n",
+      "web/src/A.tsx": `import { PlayerService } from '@sdk/club'
+import { PlayerApi } from '@/client'
+import { PlayerClient } from '../gen'
+export function A() {
+  const a = () => PlayerService.listPlayers()
+  const b = () => PlayerApi.listPlayers()
+  const c = () => PlayerClient.listPlayers()
+  return <button onClick={a}>x</button>
+}
+`,
+    });
+    try {
+      expect(linkLines(summary)).toEqual(["web/src/A.tsx:7 EXTRACTED"]);
+    } finally {
+      await done();
+    }
+  }, 180_000);
+});
+
+describe("one spec kept twice, and two specs of one operation name", () => {
+  it("leaves the choice between two services' documents ambiguous", async () => {
+    const { summary, done } = await analyzeFiles({
+      "billing/package.json": JSON.stringify({ name: "billing", dependencies: { express: "4.0.0" } }),
+      "billing/openapi.yaml": SPEC("Billing"),
+      "ticketing/package.json": JSON.stringify({ name: "ticketing", dependencies: { express: "4.0.0" } }),
+      "ticketing/openapi.yaml": SPEC("Ticketing"),
+      "web/package.json": JSON.stringify({ name: "web", dependencies: { react: "18.0.0" } }),
+      "web/src/A.tsx": `import { PlayerService } from '../gen'
+export function A() {
+  const a = () => PlayerService.listPlayers()
+  return <button onClick={a}>x</button>
+}
+`,
+    });
+    try {
+      expect(linkLines(summary)).toEqual(["web/src/A.tsx:3 AMBIGUOUS"]);
+    } finally {
+      await done();
+    }
+  }, 180_000);
+});
+
+describe("a spec row and a handler of another service", () => {
+  it("are not joined by a respelled name", async () => {
+    const { summary, done } = await analyzeFiles({
+      "billing/openapi.yaml": SPEC("Billing"),
+      "ticketing/Cargo.toml": '[package]\nname = "ticketing"\nversion = "0.1.0"\n\n[dependencies]\naxum = "0.7"\n',
+      "ticketing/src/lib.rs": `use axum::{routing::get, Router};
+
+pub fn service() -> Router {
+    Router::new().route("/list", get(list_players))
+}
+
+async fn list_players() -> String { String::new() }
+`,
+    });
+    try {
+      expect(summary.routeMap.find((r) => r.contract?.method === "listPlayers")?.implementedBy).toBeUndefined();
+    } finally {
+      await done();
+    }
+  }, 180_000);
 });
