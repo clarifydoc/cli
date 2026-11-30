@@ -61,6 +61,79 @@ export function bench() { return 4; }
 <Renamed onClose={closeIt} />
 <OldStyle release={releasePlayer} />
 `,
+  "src/lib/Lex.svelte": `<script lang="ts">
+  let { onClose: close, label = '}' } = $props();
+</script>
+<button onclick={close}>{label}</button>
+`,
+  "src/lib/Cmt.svelte": `<script lang="ts">
+  let {
+    onClose: close, // the { brace
+    label = 'x'
+  } = $props();
+</script>
+<button onclick={close}>{label}</button>
+`,
+  "src/lib/Tpl.svelte": `<script lang="ts">
+  let { onClose: close, label = \`}\${1}\` } = $props();
+</script>
+<button onclick={close}>{label}</button>
+`,
+  "src/lib/Big.svelte": `<script lang="ts">
+  let { onClose: close }: { onClose: () => void; field0?: string; field1?: string; field2?: string; field3?: string; field4?: string; field5?: string; field6?: string; field7?: string; field8?: string; field9?: string; field10?: string; field11?: string; field12?: string; field13?: string; field14?: string; field15?: string; field16?: string; field17?: string; field18?: string; field19?: string; field20?: string; field21?: string; field22?: string; field23?: string; field24?: string; field25?: string; field26?: string; field27?: string; field28?: string; field29?: string; field30?: string; field31?: string; field32?: string; field33?: string; field34?: string; field35?: string; field36?: string; field37?: string; field38?: string; field39?: string; field40?: string; field41?: string; field42?: string; field43?: string; field44?: string; field45?: string; field46?: string; field47?: string; field48?: string; field49?: string; field50?: string; field51?: string; field52?: string; field53?: string; field54?: string; field55?: string; field56?: string; field57?: string; field58?: string; field59?: string; field60?: string; field61?: string; field62?: string; field63?: string; field64?: string; field65?: string; field66?: string; field67?: string; field68?: string; field69?: string; field70?: string; field71?: string; field72?: string; field73?: string; field74?: string; field75?: string; field76?: string; field77?: string; field78?: string; field79?: string; field80?: string; field81?: string; field82?: string; field83?: string; field84?: string; field85?: string; field86?: string; field87?: string; field88?: string; field89?: string; } = $props();
+</script>
+<button onclick={close}>x</button>
+`,
+  "src/lib/Mod.svelte": `<script context="module" lang="ts">
+  export let release = 1;
+</script>
+<script lang="ts">
+  let { label } = $props();
+  function go() { release(); }
+</script>
+<button onclick={go}>{label}</button>
+`,
+  "src/lib/Two.svelte": `<script lang="ts">
+  let { release } = $props();
+</script>
+<button onclick={release}>x</button>
+`,
+  "src/lib/More.svelte": `<script lang="ts">
+  import Lex from './Lex.svelte';
+  import Cmt from './Cmt.svelte';
+  import Tpl from './Tpl.svelte';
+  import Big from './Big.svelte';
+  import Mod from './Mod.svelte';
+  import Two from './Two.svelte';
+  function closeIt() {}
+</script>
+<Lex onClose={closeIt} />
+<Cmt onClose={closeIt} />
+<Tpl onClose={closeIt} />
+<Big onClose={closeIt} />
+<Mod release={closeIt} label="m" />
+<Two release={() => closeIt() && track()} />
+`,
+  "web/package.json": JSON.stringify({ name: "league-react", dependencies: { react: "^18.0.0" } }),
+  "web/src/league.ts": `export function closeBench() { return 1; }
+`,
+  "web/src/Dialog.tsx": `export function Dialog({ onClose }: { onClose: () => void }) {
+  return <button onClick={onClose}>x</button>;
+}
+`,
+  "web/src/Wrapper.tsx": `import { closeBench } from './league';
+import { Dialog } from './Dialog';
+export function Wrapper({ closeBench }: { closeBench: () => void }) {
+  return <Dialog onClose={closeBench} />;
+}
+export function unused() { return closeBench; }
+`,
+  "web/src/Host.tsx": `import { Wrapper } from './Wrapper';
+export function Host() {
+  function mine() {}
+  return <Wrapper closeBench={mine} />;
+}
+`,
   "src/lib/Lonely.svelte": `<script lang="ts">
   import Dialog from './Dialog.svelte';
 </script>
@@ -107,5 +180,21 @@ describe("Svelte callback props", () => {
     const into = summary.symbolLinks.filter((l) => l.targetFile === "src/lib/decoys.ts" && l.strategy === "dispatch:prop-callback");
     expect(into).toEqual([]);
     expect(linksFrom("src/lib/Lonely.svelte")).toEqual([]);
+  });
+
+  it("reads a pattern with a brace in a string, comment or template literal, and a long inline type", () => {
+    for (const f of ["Lex", "Cmt", "Tpl", "Big"]) expect(linksFrom(`src/lib/${f}.svelte`), f).toEqual(["<setup> -close-> src/lib/More.svelte:closeIt"]);
+  });
+
+  it("takes no prop from a module script's export", () => {
+    expect(linksFrom("src/lib/Mod.svelte")).toEqual([]);
+  });
+
+  it("keeps a prop that shadows an import of the same name the parent's own, never the import's", () => {
+    expect(linksFrom("web/src/Dialog.tsx")).toEqual(["<template> -onClose-> web/src/Host.tsx:Host.mine"]);
+  });
+
+  it("hands on no function for a closure that calls two", () => {
+    expect(linksFrom("src/lib/Two.svelte")).toEqual([]);
   });
 });

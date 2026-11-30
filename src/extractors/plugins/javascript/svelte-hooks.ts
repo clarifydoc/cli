@@ -4,6 +4,7 @@ import {
   extractSvelteFunctionProps,
   extractSvelteInteractiveElements,
 } from "../../../parsers/svelte-sfc.js";
+import { extractScriptBlocks } from "../../../parsers/template-tree.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 import { importedBindings } from "./dispatch-map-props.js";
 import { routeFromSegments } from "./routes/file-routes.js";
@@ -50,7 +51,7 @@ export function sveltePreprocess(
 
       // The props the script takes (`let { onClose: close } = $props()`, `export let release`), and the functions the
       // template hands a child under any name: the resolver joins the child's call of the prop to the function.
-      const taken = svelteScriptProps(sfc.script ?? "");
+      const taken = svelteScriptProps(rawSource);
       if (taken.names.length > 0) analysis.declaredProps = taken.names;
       if (Object.keys(taken.locals).length > 0) analysis.propLocals = taken.locals;
       if (sfc.template && /<[A-Z]|<[a-z]\w*\./.test(sfc.template)) {
@@ -122,26 +123,107 @@ function svelteKitPagePath(relativePath: string): string | undefined {
   return m ? routeFromSegments(m[1]!) : undefined;
 }
 
+/** The end of the string, template literal or comment starting at `i`, or `i` when none does. */
+function skipLiteral(s: string, i: number): number {
+  const ch = s[i];
+  if (ch === "'" || ch === '"') {
+    let j = i + 1;
+    while (j < s.length && s[j] !== ch && s[j] !== "\n") j += s[j] === "\\" ? 2 : 1;
+    return j + 1;
+  }
+  if (ch === "`") {
+    let j = i + 1;
+    while (j < s.length && s[j] !== "`") {
+      if (s[j] === "\\") j += 2;
+      else if (s[j] === "$" && s[j + 1] === "{") {
+        const end = matchBrace(s, j + 1);
+        if (end < 0) return s.length;
+        j = end + 1;
+      } else j++;
+    }
+    return j + 1;
+  }
+  if (ch === "/" && s[i + 1] === "/") {
+    const nl = s.indexOf("\n", i);
+    return nl < 0 ? s.length : nl;
+  }
+  if (ch === "/" && s[i + 1] === "*") {
+    const end = s.indexOf("*/", i + 2);
+    return end < 0 ? s.length : end + 2;
+  }
+  return i;
+}
+
+/** `text` with each comment blanked, strings and template literals kept. */
+function withoutComments(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    const end = skipLiteral(text, i);
+    const piece = text.slice(i, end > i ? end : i + 1);
+    out += end > i && text[i] === "/" ? " " : piece;
+    i = end > i ? end : i + 1;
+  }
+  return out;
+}
+
+/** The index of the `}` closing the `{` at `open`, literals and comments skipped; -1 when none. */
+function matchBrace(s: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < s.length; ) {
+    const skipped = skipLiteral(s, i);
+    if (skipped !== i) { i = skipped; continue; }
+    if (s[i] === "{") depth++;
+    else if (s[i] === "}" && --depth === 0) return i;
+    i++;
+  }
+  return -1;
+}
+
 /**
- * The props a Svelte script takes: the keys of `let { a, b: local = fallback, ...rest } = $props()` (the local a
- * renamed one is called by) and each `export let name`. A component taking `$props()` whole names none.
+ * The index of the `=` ending the type annotation that starts at the `:` at `colon` (brackets, angles, literals and
+ * `=>` skipped), or -1 at a `;` or the end of the text.
  */
-export function svelteScriptProps(script: string): { names: string[]; locals: Record<string, string> } {
+function annotationEnd(s: string, colon: number): number {
+  let depth = 0;
+  for (let i = colon + 1; i < s.length; ) {
+    const skipped = skipLiteral(s, i);
+    if (skipped !== i) { i = skipped; continue; }
+    const ch = s[i]!;
+    if (ch === "=" && s[i + 1] === ">") { i += 2; continue; }
+    if (ch === "(" || ch === "[" || ch === "{" || ch === "<") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}" || ch === ">") depth--;
+    else if (depth <= 0 && ch === "=") return i;
+    else if (depth <= 0 && ch === ";") return -1;
+    i++;
+  }
+  return -1;
+}
+
+/**
+ * The props a Svelte component takes, from the file's instance `<script>` (a `context="module"` block holds the
+ * module's own exports): the keys of `let { a, b: local = fallback, ...rest } = $props()` (the local a renamed one
+ * is called by) and each `export let name`. A component taking `$props()` whole names none.
+ */
+export function svelteScriptProps(raw: string): { names: string[]; locals: Record<string, string> } {
   const names: string[] = [];
   const locals: Record<string, string> = {};
+  const script = extractScriptBlocks(raw)
+    .filter((b) => !/\bcontext\s*=\s*["']module["']|(?:^|\s)module(?:\s|=|$)/.test(b.attrs))
+    .map((b) => b.content)
+    .join("\n");
   for (const m of script.matchAll(/\b(?:let|const)\s*\{/g)) {
     const open = m.index! + m[0].length - 1;
-    let depth = 0;
-    let close = -1;
-    for (let i = open; i < script.length; i++) {
-      const ch = script[i]!;
-      if (ch === "{") depth++;
-      else if (ch === "}" && --depth === 0) { close = i; break; }
-    }
+    const close = matchBrace(script, open);
     if (close < 0) continue;
     // After the pattern: an optional type annotation, then the rune.
-    if (!/^\s*(?::[\s\S]{0,800}?)?=\s*\$props\s*\(\s*\)/.test(script.slice(close + 1, close + 900))) continue;
-    for (const [prop, local] of destructuredProps(script.slice(open, close + 1))) {
+    let at = close + 1;
+    while (/\s/.test(script[at] ?? "")) at++;
+    if (script[at] === ":") {
+      at = annotationEnd(script, at);
+      if (at < 0) continue;
+    }
+    if (script[at] !== "=" || !/^=\s*\$props\s*\(\s*\)/.test(script.slice(at, at + 40))) continue;
+    for (const [prop, local] of destructuredProps(withoutComments(script.slice(open, close + 1)))) {
       names.push(prop);
       if (local && local !== prop) locals[prop] = local;
     }

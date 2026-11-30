@@ -253,6 +253,19 @@ const NOT_A_FUNCTION_PROP = /^(?:class|style|this|slot|id|key|href|src|alt|name|
 /** `(club) => signPlayer(club)`, `async () => { await signPlayer() }`: the first function an arrow's body calls. */
 const INLINE_CALL = /^(?:async\s+)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{?\s*(?:(?:void|await|return)\s+)?([A-Za-z_$][\w$]*)\s*\(/;
 
+/** The one function an arrow closure calls (`() => signPlayer(id)`), or "" for a closure that calls two (`() => track() && signPlayer()`). */
+function soleCall(raw: string): string {
+  const m = INLINE_CALL.exec(raw);
+  if (!m) return "";
+  let depth = 1;
+  let i = m[0].length;
+  for (; i < raw.length && depth > 0; i++) {
+    if (raw[i] === "(") depth++;
+    else if (raw[i] === ")") depth--;
+  }
+  return /[A-Za-z_$][\w$]*\s*\(/.test(raw.slice(i)) ? "" : m[1]!;
+}
+
 /**
  * The functions a template hands a component by name as a prop under any name (`release={releasePlayer}`,
  * `{closeDialog}`): a bare identifier `handsOn` accepts. An `on…` callback is an interactive element already, a
@@ -272,7 +285,7 @@ export function extractSvelteFunctionProps(
       if (name.includes(":") || /^on[A-Z]/.test(name) || NOT_A_FUNCTION_PROP.test(name) || name.startsWith("...") || a.value === null) continue;
       const raw = a.value.trim();
       // An inline closure hands on the function it calls first (`() => signPlayer('9')`), as an `on…` prop's does.
-      const value = /^[A-Za-z_$][\w$]*$/.test(raw) ? raw : INLINE_CALL.exec(raw)?.[1] ?? "";
+      const value = /^[A-Za-z_$][\w$]*$/.test(raw) ? raw : soleCall(raw);
       if (!value || !handsOn(value)) continue;
       for (; at < index; at++) if (markup[at] === "\n") line++;
       out.push({ component: tag, prop: name, handler: value, line });

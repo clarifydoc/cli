@@ -607,7 +607,9 @@ export class JsPropCallbackResolver implements DispatchResolver {
       const bind = (line: number, component: string, prop: string, handler: string, bound?: string, importSource?: string, creator?: string, handlerImport?: { source: string; name: string }, owner?: FileAnalysis) => {
         if (!handlerImport && !owner && !bound && !creator) {
           const named = cleanHandler(handler);
-          handlerImport = named && !handler.startsWith("<") ? parentImports.get(named) : undefined;
+          // A parameter or destructured prop of that name shadows the import: it is the parent's prop handed on.
+          const shadowed = !!named && (propKeyOf(parent, named, line) !== null || takesProp(parent, named));
+          handlerImport = named && !shadowed && !handler.startsWith("<") ? parentImports.get(named) : undefined;
         }
         const src = importSource ?? subByKey.get(tagKey(component));
         let childFile = src ? resolveTarget(src, parent.filePath, filePathMap) : null;
