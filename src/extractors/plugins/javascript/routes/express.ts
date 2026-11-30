@@ -228,6 +228,11 @@ export function inlineHandlerParams(path: string, fn: Node, formFields: readonly
   return params;
 }
 
+/** A call that is a guard, or whose callee is named for a filter (`passport.authenticate('jwt')`, `rateLimit()`): middleware, never a handler. */
+function isFilterCall(call: Node): boolean {
+  return !!guardFromMiddleware(call) || !!filterKind(collapse(call.childForFieldName("function")?.text ?? ""));
+}
+
 /**
  * A wrapper call's argument that is a handler, not another filter: a name, a function, or a call that is no guard or
  * filter itself (`scoped('read', getAgeGroups)`, `compose(rateLimit(), getClubs)`). `withMiddleware(validateBody(schema))`
@@ -237,8 +242,7 @@ function handsOnAHandler(call: Node): boolean {
   return (call.childForFieldName("arguments")?.namedChildren ?? []).some((a) => {
     if (a.type === "identifier" || a.type === "member_expression" || FUNCTION_NODE_TYPES.has(a.type)) return true;
     if (a.type !== "call_expression") return false;
-    const c = a.childForFieldName("function");
-    return !guardFromMiddleware(a) && !filterKind(collapse(c?.text ?? ""));
+    return !isFilterCall(a);
   });
 }
 
@@ -471,7 +475,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               const callee = last.childForFieldName("function");
               // A guard or filter a factory makes (`passport.authenticate('jwt')`, `rateLimit()`) is middleware, no handler: by the factory's own name,
               // not its arguments (`scoped('read', getAgeGroups)` holds "etag" and `scoped('read', validateKit)` "valid").
-              if (callee && (callee.type === "identifier" || callee.type === "member_expression") && !guardFromMiddleware(last) && !filterKind(collapse(callee.text)) && (!filterKind(collapse(last.text)) || handsOnAHandler(last))) {
+              if (callee && (callee.type === "identifier" || callee.type === "member_expression") && !isFilterCall(last) && (!filterKind(collapse(last.text)) || handsOnAHandler(last))) {
                 handler = callee.text;
                 middlewareNodes = rest.slice(0, -1);
                 factoryHandler = true;
