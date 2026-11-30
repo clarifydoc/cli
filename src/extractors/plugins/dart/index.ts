@@ -1,5 +1,5 @@
 import { addDartElementTypes, fieldCollections } from "./element-types.js";
-import { closureValueFlow } from "./closure-flow.js";
+import { BARE_CALLBACK, closureValueFlow } from "./closure-flow.js";
 import { addGetterReads } from "./getter-reads.js";
 import type {
   RouteInfo,
@@ -701,6 +701,12 @@ interface FlutterClosure {
   column: number;
   /** Pseudo-function name the element's handler names: `<onPressed@218>`. */
   name: string;
+  /**
+   * The callback the widget is handed, written as the whole value (`onTap: onTap`, `onTap: widget.onTap`): no closure
+   * holds a call, so the function stands for running that callback (`flutterClosureFunctions` gives it the call,
+   * `closureValueFlow` the `invoke`). Unset for a closure written out.
+   */
+  bare?: string;
   /** 0-based [start, end] line span of the closure, and the columns it starts and ends at. */
   start: number;
   startCol: number;
@@ -722,7 +728,7 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
   let callbacks: Set<string> | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (!line.includes("on") || !/[=)]\s*(?:=>|\{|async)/.test(line)) continue;
+    if (!line.includes("on")) continue;
     FLUTTER_EVENT_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = FLUTTER_EVENT_RE.exec(line)) !== null) {
@@ -730,7 +736,15 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
       const valueAt = m.index + m[0].length - m[2]!.length;
       const head = line.slice(valueAt).trimStart();
       const closure = /^\([^()]*\)\s*(?:async\s*)?(=>|\{)/.exec(head);
-      if (!closure) continue;
+      if (!closure) {
+        // `onTap: onTap`, `onTap: widget.onTap`: the click runs the callback the widget is handed.
+        const bare = BARE_CALLBACK.exec(head);
+        if (bare && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
+          const at = valueAt + (line.slice(valueAt).length - head.length);
+          out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: at, end: i, endCol: at + bare[1]!.length, bare: bare[1]! });
+        }
+        continue;
+      }
       const headAt = valueAt + (line.slice(valueAt).length - head.length);
       const span = closureEnd(lines, i, headAt);
       if (!span) continue;
@@ -798,7 +812,9 @@ function flutterClosureFunctions(lines: string[]): FunctionInfo[] {
       const to = i === c.end ? c.endCol : text.length;
       return " ".repeat(from) + text.slice(from, to);
     });
-    const calls = extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns);
+    const calls = c.bare
+      ? [{ name: c.bare, kind: "internal" as const, target: null, line: c.line, column: c.startCol, confidence: "EXTRACTED" as const }]
+      : extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns);
     if (calls.length === 0) continue;
     out.push({ name: c.name, params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls, line: c.line, endLine: c.end + 1 });
   }
@@ -1340,7 +1356,7 @@ export const dartSpec: RegexLangSpec = {
     return classes;
   },
   extractValueFlow: (lines, analysis) => {
-    closureValueFlow(analysis);
+    closureValueFlow(lines, analysis);
     addGetterReads(lines, analysis);
   },
   extractScreens: (lines, filePath, classes) => extractFlutterScreens(lines, filePath, classes),

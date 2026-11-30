@@ -1,4 +1,7 @@
-import type { ClassInfo, FileAnalysis, FunctionInfo, ValueFlowFact } from "../../../types/analysis.js";
+import type { ClassInfo, FileAnalysis, FunctionInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+
+/** A value that is only a callback name — `onTap`, `widget.onTap`, `onTap!` — closed by `,` `)` or the line's end. */
+export const BARE_CALLBACK = /^((?:widget\.)?([A-Za-z_$][\w$]*))!?\s*(?:,|\)|$)/;
 
 /** A closure handler's pseudo-name: `<onPressed@218>`. */
 const CLOSURE_NAME = /^<on\w+@\d+>$/;
@@ -11,8 +14,14 @@ const CLOSURE_NAME = /^<on\w+@\d+>$/;
  * that name elsewhere. Each fact is copied from the innermost function that contains the closure, for the calls the
  * closure itself makes (at the closure's own line), and the closure is marked as written in that method's class so a
  * field cell (`this.onSave`, `widget.onSelect`) is the class's.
+ *
+ * A click handed the callback itself (`onTap: onTap`, `onTap: widget.onTap`) is such a closure that calls it: the
+ * parser states no call for a bare name, so the function holds the call the plugin wrote for it and its `invoke` is
+ * read from the widget argument at that line (`InkWell(onTap: onTap)` is an `arg` fact named `onTap` whose cell is the
+ * field). Where no such argument is stated (the regex reader, a name that is no field) the call is dropped, so
+ * the name tiers never take it for a function of that name elsewhere.
  */
-export function closureValueFlow(analysis: FileAnalysis): void {
+export function closureValueFlow(lines: readonly string[], analysis: FileAnalysis): void {
   const closures = analysis.functions.filter((f) => CLOSURE_NAME.test(f.name) && f.calls.length > 0);
   if (closures.length === 0) return;
   const candidates: Array<{ fn: FunctionInfo; cls: ClassInfo | null }> = [];
@@ -26,7 +35,24 @@ export function closureValueFlow(analysis: FileAnalysis): void {
     }
     if (!owner) continue;
     const facts: ValueFlowFact[] = [];
-    for (const f of owner.fn.valueFlow!) {
+    const bare = bareHandler(lines, closure);
+    if (bare) {
+      const event = /^<(\w+)@/.exec(closure.name)![1]!;
+      // The reader hands a `widget.x` read to the argument through a temporary (`copy` into `$v`, then the `arg`): the cell is the read's.
+      const cellOf = (c: ValueCell): ValueCell => {
+        for (const f of owner!.fn.valueFlow!) if (f.kind === "copy" && !f.to.member && f.to.name === c.name && f.line === closure.line) return f.from;
+        return c;
+      };
+      let arg: { cell: ValueCell; line: number } | undefined;
+      for (const f of owner.fn.valueFlow!) {
+        if (f.kind !== "arg" || f.name !== event || f.line > closure.line) continue;
+        const cell = cellOf(f.from);
+        if (cell.member === bare.member && (!arg || f.line >= arg.line)) arg = { cell, line: f.line };
+      }
+      if (arg) facts.push({ kind: "invoke", cell: arg.cell, call: bare.call, line: closure.line });
+      else closure.calls = [];
+    }
+    for (const f of bare ? [] : owner.fn.valueFlow!) {
       if (f.kind !== "invoke") continue;
       const own = closure.calls.find((c) => c.name === f.call);
       if (own) facts.push({ ...f, line: own.line });
@@ -35,4 +61,17 @@ export function closureValueFlow(analysis: FileAnalysis): void {
     closure.valueFlow = [...(closure.valueFlow ?? []), ...facts];
     if (owner.cls) closure.enclosingClass = owner.cls.name;
   }
+}
+
+/** The callback a closure stands for when its event's value is only that name (`onTap: widget.onTap`), else null. */
+function bareHandler(lines: readonly string[], closure: FunctionInfo): { call: string; member: string } | null {
+  const call = closure.calls.length === 1 ? closure.calls[0]! : null;
+  const event = /^<(\w+)@\d+>$/.exec(closure.name)?.[1];
+  if (!call || !event || closure.endLine !== closure.line) return null;
+  const text = lines[closure.line - 1] ?? "";
+  const at = text.search(new RegExp(`\\b${event}\\s*:\\s*`));
+  if (at < 0) return null;
+  const head = text.slice(at).replace(new RegExp(`^${event}\\s*:\\s*`), "");
+  const bare = BARE_CALLBACK.exec(head);
+  return bare && bare[1] === call.name ? { call: call.name, member: bare[2]! } : null;
 }
