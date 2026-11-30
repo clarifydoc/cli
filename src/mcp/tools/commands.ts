@@ -1,4 +1,5 @@
 import { join } from "path";
+import { setProjectTestDirectories } from "../../core/test-file-detector.js";
 import type { McpTool } from "../protocol.js";
 import { describeRun, withStdoutProtected } from "../store.js";
 import { bulletList, contains, enumArg, fenced, joinLines, loc, numberArg, offsetArg, OFFSET_SCHEMA, plural, stringArg } from "../format.js";
@@ -213,6 +214,8 @@ export function diffTool(ctx: ToolContext): McpTool {
       const { loadReportSummary } = await import("../../core/report-payload.js");
       const { diffSurface, renderSurfaceText } = await import("../../core/surface-diff.js");
       const base = await loadReportSummary(outcome.done.dir);
+      // Loading the base replaced the folders; the diff reads both sides with the head's.
+      setProjectTestDirectories(head.summary.testDirectories ?? []);
       const d = diffSurface(base, head.summary);
       return {
         text: joinLines([

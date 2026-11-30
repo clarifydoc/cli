@@ -85,6 +85,11 @@ export function setProjectTestDirectories(dirs: readonly string[]): void {
   projectTestDirectories = dirs;
 }
 
+/** The folders now declared (`setProjectTestDirectories`), for a caller that replaces them and restores them after. */
+export function getProjectTestDirectories(): readonly string[] {
+  return projectTestDirectories;
+}
+
 /** Whether the run's manifests declared the folder holding `filePath` test code (`setProjectTestDirectories`). */
 export function inProjectTestDirectory(filePath: string): boolean {
   const path = filePath.includes("\\") ? filePath.replace(/\\/g, "/") : filePath;

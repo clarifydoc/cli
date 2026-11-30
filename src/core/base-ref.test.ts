@@ -8,6 +8,7 @@ import { analyze } from "./analyzer.js";
 import { analysisAtRef } from "./base-ref.js";
 import { loadReportSummary } from "./report-payload.js";
 import { diffSurface } from "./surface-diff.js";
+import { inProjectTestDirectory, setProjectTestDirectories } from "./test-file-detector.js";
 
 /** `diff --base <ref>`: the project at another commit, analyzed in a worktree that leaves nothing behind. */
 describe("analysisAtRef", () => {
@@ -32,7 +33,11 @@ describe("analysisAtRef", () => {
 
   it("analyzes the ref in a temporary worktree, seeded from the head, and reuses it next time", async () => {
     const head = join(root(), ".clarifydoc", "api");
+    // The head's folders are the reader's: analyzing the base must not replace them.
+    setProjectTestDirectories(["crates/league-harness"]);
     const first = await analysisAtRef(root(), "HEAD", { headAnalysisDir: head, cacheBase: join(head, ".base") });
+    expect(inProjectTestDirectory("crates/league-harness/src/lib.rs")).toBe(true);
+    setProjectTestDirectories([]);
     expect(first.reused).toBe(false);
     expect(first.dir).toBe(join(head, ".base", first.commit, "api"));
     const d = diffSurface(await loadReportSummary(first.dir), await loadReportSummary(head));

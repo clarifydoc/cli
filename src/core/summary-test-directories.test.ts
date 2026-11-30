@@ -5,6 +5,7 @@ import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
+import { AnalysisStore } from "../mcp/store.js";
 
 /**
  * The folders a manifest makes test code are decided during the run; a reader of the finished summary classifies by
@@ -52,6 +53,25 @@ describe("a finished summary keeps the folders a manifest made test code", () =>
     expect(isTestFile(HARNESS, "rust")).toBe(true);
     // Another root loaded in the same process (the MCP server switches roots) does not keep the first one's folders.
     await loadReportSummary(join(dir, "old"));
+    expect(isTestFile(HARNESS, "rust")).toBe(false);
+  });
+
+  it("keeps the served summary's folders across a later analysis or load (the MCP store seeds on every call)", async () => {
+    const store = new AnalysisStore({ projectRoot: join(dir, "app"), analysisDir: join(dir, "out"), allowAnalyze: false, allowColdStart: false });
+    await store.load();
+    expect(isTestFile(HARNESS, "rust")).toBe(true);
+    // A second summary (a base ref's analysis) is loaded in the same process, then the head is served again from its cache.
+    await loadReportSummary(join(dir, "old"));
+    expect(isTestFile(HARNESS, "rust")).toBe(false);
+    await store.load();
+    expect(isTestFile(HARNESS, "rust")).toBe(true);
+  });
+
+  it("clears the folders when a run finds no files", async () => {
+    setProjectTestDirectories(["crates/league-harness"]);
+    const empty = join(dir, "empty");
+    await mkdir(empty, { recursive: true });
+    await analyze({ projectRoot: empty, outputDir: join(dir, "empty-out"), lsp: false, gitHistory: false } as Parameters<typeof analyze>[0]);
     expect(isTestFile(HARNESS, "rust")).toBe(false);
   });
 });

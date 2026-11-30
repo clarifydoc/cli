@@ -5,6 +5,7 @@ import { tmpdir } from "os";
 import { basename, join, relative, resolve } from "path";
 import { assertGitRef, gitArgs, gitEndOfOptions } from "./git-safe.js";
 import { analyze } from "./analyzer.js";
+import { getProjectTestDirectories, setProjectTestDirectories } from "./test-file-detector.js";
 
 /**
  * The analysis of a project at another commit — the base of a change — for
@@ -24,7 +25,24 @@ function git(cwd: string, args: string[]): Promise<string> {
   );
 }
 
+/**
+ * The project at `ref` analyzed in a temporary worktree. The analysis sets the module's test folders to the base's
+ * (and loading its summary does too); the reader's own summary is the one being served, so they are put back.
+ */
 export async function analysisAtRef(
+  projectRoot: string,
+  ref: string,
+  opts: { headAnalysisDir?: string; cacheBase: string; log?: (line: string) => void },
+): Promise<{ dir: string; commit: string; reused: boolean }> {
+  const before = getProjectTestDirectories();
+  try {
+    return await analysisAtRefUnrestored(projectRoot, ref, opts);
+  } finally {
+    setProjectTestDirectories(before);
+  }
+}
+
+async function analysisAtRefUnrestored(
   projectRoot: string,
   ref: string,
   opts: { headAnalysisDir?: string; cacheBase: string; log?: (line: string) => void },

@@ -1052,6 +1052,8 @@ program
         });
         const at = await analysisAtRef(root, options.base, { headAnalysisDir: headDir, cacheBase: join(headDir, ".base"), log: (l) => console.error(l) });
         pair = [await loadAnalysisAt(at.dir), headSummary];
+        // Loading the base replaced the folders; the diff reads both sides with the head's.
+        (await import("./core/test-file-detector.js")).setProjectTestDirectories(headSummary.testDirectories ?? []);
         baseLabel = `${options.base} (${at.commit.slice(0, 12)})`;
         headLabel = "the working tree's analysis";
       } else {

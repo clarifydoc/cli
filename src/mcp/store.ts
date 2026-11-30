@@ -45,6 +45,7 @@ import type {
 import { analyze, type AnalyzeResult } from "../core/analyzer.js";
 import { discoverFiles } from "../core/file-discovery.js";
 import { loadReportSummary } from "../core/report-payload.js";
+import { setProjectTestDirectories } from "../core/test-file-detector.js";
 import { classifyFile, extractorStamp, loadManifestRaw, newerAnalysisEngine, type Manifest } from "../core/manifest.js";
 
 /** Routes/api-calls carry the owning file once aggregated project-wide. */
@@ -396,6 +397,14 @@ export class AnalysisStore {
    * `allowAnalyze` is false) so a fresh client is useful without a manual step.
    */
   async load(): Promise<LoadedAnalysis> {
+    const loaded = await this.loadSummary();
+    // The folders are process-wide state: another analysis or root loaded since (a base ref's, another store's) replaced
+    // them, so each call hands its tools this summary's own.
+    setProjectTestDirectories(loaded.summary.testDirectories ?? []);
+    return loaded;
+  }
+
+  private async loadSummary(): Promise<LoadedAnalysis> {
     let info = await statOrNull(this.summaryPath);
     if (!info) {
       const blocked = await unreadableReason(this.summaryPath);

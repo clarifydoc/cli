@@ -769,6 +769,8 @@ async function analyzeProject(options: AnalyzeOptions): Promise<AnalyzeResult> {
 async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const { projectRoot, outputDir, verbose, dryRun } = options;
   const progress = new ProgressReporter(!!verbose, options.onProgress, options.signal);
+  // A run that ends before the manifests are read (a dry run) leaves none of an earlier run's folders behind.
+  setProjectTestDirectories([]);
 
   // Step 1: Discover files
   progress.step("Discovering files...");
