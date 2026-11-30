@@ -14,6 +14,9 @@ import { loadManifestRaw } from "./manifest.js";
  * without churning every consumer; the field NAMES are the contract.
  */
 export interface ReportPayload {
+  /** The import edges the viewer judges cycles without (`ProjectAnalysis.loadSafeEdges`, `.lateReadEdges`): optional, absent when none. */
+  loadSafeEdges?: Record<string, string[]>;
+  lateReadEdges?: Record<string, string[]>;
   projectName: string;
   projectRoot: string;
   analyzedAt: string;
@@ -412,6 +415,8 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
     // The viewer counts cycles as the health score does: without these.
     ...(summary.typeOnlyEdges ? { typeOnlyEdges: summary.typeOnlyEdges } : {}),
     ...(summary.dynamicImportEdges ? { dynamicImportEdges: summary.dynamicImportEdges } : {}),
+    ...(summary.loadSafeEdges ? { loadSafeEdges: summary.loadSafeEdges } : {}),
+    ...(summary.lateReadEdges ? { lateReadEdges: summary.lateReadEdges } : {}),
     healthScore: summary.healthScore ?? null,
     patterns: summary.patterns ?? [],
     securityIssues: summary.securityIssues ?? [],

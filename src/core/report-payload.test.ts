@@ -103,6 +103,21 @@ describe("buildReportPayload wire encoding", () => {
     expect(withMeta.symbolLinks[0][7]).toBe(2 * 100 + 2 * 10 + 1);
   });
 
+  it("carries the import edges the viewer drops from its cycles, and omits them when absent", () => {
+    const withEdges = buildReportPayload({
+      ...(summary as object),
+      typeOnlyEdges: { "src/a.ts": ["src/b.ts"] },
+      dynamicImportEdges: { "src/b.ts": ["src/a.ts"] },
+      loadSafeEdges: { "src/a.ts": ["src/b.ts"] },
+      lateReadEdges: { "src/b.ts": ["src/a.ts"] },
+    } as unknown as ProjectAnalysis);
+    expect(withEdges.loadSafeEdges).toEqual({ "src/a.ts": ["src/b.ts"] });
+    expect(withEdges.lateReadEdges).toEqual({ "src/b.ts": ["src/a.ts"] });
+    const bare = buildReportPayload(summary) as unknown as Record<string, unknown>;
+    expect("loadSafeEdges" in bare).toBe(false);
+    expect("lateReadEdges" in bare).toBe(false);
+  });
+
   it("carries the entry points that type a container, without their registration detail", () => {
     const withEntries = buildReportPayload({
       ...(summary as object),
