@@ -2518,6 +2518,8 @@ interface LinkContext {
   constantNames?: Set<string>;
   /** Analyses by path, built on first use (re-export following). */
   analysisByFile?: Map<string, FileAnalysis>;
+  /** Lazy: each file's classes that `use` a module handing over only flagged members (`mixins[].injectedOnly`); most files have none. */
+  injectingClasses?: Map<string, ClassInfo[]>;
   /** Whether any file carries a module binding named by a qualified path (`League::SERVICE`); computed on first use. */
   hasQualifiedBindings?: boolean;
   /** File → the files whose scope it is part of (`ImportInfo.inScope.shared`), built on first use. */
@@ -8099,8 +8101,14 @@ function injectedMember(
   written: readonly string[],
   method: string,
 ): { file: string; symbol: string; line: number } | null {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const owner = ctx.analysisByFile.get(file)?.classes.find((c) => c.mixins?.some((m) => m.injectedOnly) && written.includes(c.name));
+  if (!ctx.injectingClasses) {
+    ctx.injectingClasses = new Map();
+    for (const a of ctx.analyses) {
+      const injecting = a.classes.filter((c) => c.mixins?.some((m) => m.injectedOnly));
+      if (injecting.length > 0) ctx.injectingClasses.set(a.filePath, injecting);
+    }
+  }
+  const owner = ctx.injectingClasses.get(file)?.find((c) => written.includes(c.name));
   if (!owner) return null;
   const found = new Map<string, { file: string; symbol: string; line: number }>();
   for (const m of owner.mixins ?? []) {
