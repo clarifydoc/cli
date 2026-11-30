@@ -8263,8 +8263,7 @@ function resolveThroughDeclaredType(
   if (call.receiverType || call.receiverQualifier) {
     let typeName = receiverTypeName(call.receiverType, analysis.language, true);
     if (!typeName && !call.receiverQualifier) return null;
-    // A namespace-qualified type no class owner bears out (`Example.League.Club`) is read by its leaf.
-    if (typeName?.includes(".") && namespacedOwnerPath(analysis.language) && !ownerPathType(ctx, typeName, sourceFile, analysis.projectId)) typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
+    if (typeName) typeName = unownedPathLeaf(ctx, typeName, sourceFile, analysis.projectId);
     const imported = typeName ? importedTypeRef(ctx, typeName, sourceFile, analysis.projectId) : undefined;
     if (typeName) typeName = imported?.typeName ?? dealias(ctx, typeName, sourceFile);
     // `MatchEvent::HashScore(…)` inside `MatchLog`, which nests `MatchLog::MatchEvent`.
@@ -9799,8 +9798,7 @@ function scopedNameUncached(
   const declared = local ?? param;
   if (declared) {
     let typeName = receiverTypeName(declared.type, analysis.language, true);
-    // A namespace-qualified type no class owner bears out (`Vendor.Lib.Widget`) is read by its leaf, as a call's receiver type is.
-    if (typeName?.includes(".") && namespacedOwnerPath(analysis.language) && !ownerPathType(ctx, typeName, sourceFile, analysis.projectId)) typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
+    if (typeName) typeName = unownedPathLeaf(ctx, typeName, sourceFile, analysis.projectId);
     // `x: Either` for `type Either = Club | Player`: the union the alias states, its names read where it is declared.
     const unionAlias = typeName && !declared.qualifier && branches && ctx.typeAliases && pluginFor(analysis.language)?.candidateTypeUnions
       ? followUnionAlias(ctx.typeAliases, typeName, sourceFile, (n, near) => (ctx.classFiles.get(n) ?? []).some((f) => sameTypeSpace(near, ctx.languageOf.get(near) ?? "", f, ctx.languageOf.get(f) ?? "")))
@@ -10098,10 +10096,10 @@ function typeRefFor(
   scope?: () => NamespaceScope,
   written?: string | null,
 ): { typeName: string; typeFile: string } | null {
-  // A namespace-qualified type no class owner bears out (`Example.League.Club`) is read by its leaf, as before.
-  if (typeName.includes(".") && namespacedOwnerPath(ctx.languageOf.get(sourceFile)) && !ownerPathType(ctx, typeName, sourceFile, projectId)) {
+  const leaf = unownedPathLeaf(ctx, typeName, sourceFile, projectId);
+  if (leaf !== typeName) {
     written ??= typeName;
-    typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
+    typeName = leaf;
   }
   // The same type is named again and again by the calls of one file; the answer reads the namespace scope (which
   // depends on the naming symbol) only where `scope` is called, so an answer that never called it holds for any caller.
@@ -10544,6 +10542,16 @@ function analysisByFileOf(ctx: LinkContext): Map<string, FileAnalysis> {
 }
 
 /** Whether `language`'s owner paths may lead with namespaces (`ownerPathNamespaces`): a path no owner bears out is read by its leaf. */
+/**
+ * `typeName` as `sourceFile` means it: a namespace-qualified type no class owner bears out (`Vendor.Lib.Widget` in a
+ * language whose namespaces read like owners, `ownerPathNamespaces`) by its leaf, any other name as written. The one
+ * rule every site that keeps an owner path (`receiverTypeName(…, true)`) applies before it looks the type up.
+ */
+function unownedPathLeaf(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string | undefined): string {
+  if (!typeName.includes(".") || !namespacedOwnerPath(ctx.languageOf.get(sourceFile)) || ownerPathType(ctx, typeName, sourceFile, projectId)) return typeName;
+  return typeName.slice(typeName.lastIndexOf(".") + 1);
+}
+
 function namespacedOwnerPath(language: string | undefined): boolean {
   return !!manifestFor((language ?? "") as Language)?.ownerPathNamespaces;
 }
