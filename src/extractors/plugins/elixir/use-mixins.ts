@@ -12,9 +12,6 @@ const USE_RE = /^\s*use\s+([A-Z][\w.]*)/;
  * - each function defined inside the module's `__using__` macro is `injected`: it is what `use` defines in the user.
  */
 export function attachUseMixins(lines: readonly string[], classes: ClassInfo[], importsOf: () => ImportInfo[]): void {
-  // A `use` inside any function body sits in a `quote`, which belongs to the modules that call the function.
-  const bodies: Array<{ line: number; endLine: number }> = [];
-  for (const cls of classes) for (const m of cls.methods) bodies.push({ line: m.line, endLine: m.endLine });
   for (const cls of classes) {
     const macro = cls.methods.find((m) => m.name === "__using__");
     if (!macro) continue;
@@ -22,21 +19,20 @@ export function attachUseMixins(lines: readonly string[], classes: ClassInfo[], 
   }
   if (!lines.some((l) => /^\s*use\s/.test(l))) return;
   const aliases = elixirAliases(lines, importsOf());
-  // A line inside a triple-quoted heredoc (a `@moduledoc` showing an example) is text, not code.
-  let heredoc = null as string | null;
+  // A line inside a triple-quoted heredoc (a `@moduledoc` showing an example) is text, not code. `open` is the
+  // delimiter of the heredoc in progress; a line holding an odd number of delimiters opens or closes one.
+  let open: string | null = null;
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i] ?? "";
-    const marks: string | null = heredoc ?? (text.includes('"""') ? '"""' : text.includes("'''") ? "'''" : null);
-    if (marks) {
-      const odd = text.split(marks).length % 2 === 0;
-      const inside: boolean = heredoc !== null;
-      if (odd) heredoc = inside ? null : marks;
-      if (inside) continue;
-    }
+    const wasOpen: boolean = open !== null;
+    const marker: string | null = open ?? (text.includes('"""') ? '"""' : text.includes("'''") ? "'''" : null);
+    if (marker && text.split(marker).length % 2 === 0) open = wasOpen ? null : marker;
+    if (wasOpen) continue;
     const m = USE_RE.exec(text);
     if (!m) continue;
     const line = i + 1;
-    if (bodies.some((q) => line > q.line && line <= q.endLine)) continue;
+    // A `use` inside any function body sits in a `quote`, which belongs to the modules that call the function.
+    if (classes.some((c) => c.methods.some((f) => line > f.line && line <= f.endLine))) continue;
     // The innermost module around the line owns it.
     let owner: ClassInfo | undefined;
     for (const cls of classes) if (cls.line <= line && line <= cls.endLine && (!owner || cls.line > owner.line)) owner = cls;
