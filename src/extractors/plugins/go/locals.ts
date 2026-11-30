@@ -141,12 +141,12 @@ export function extractGoLocalTypes(
     if (call === null || name === "_") { record(name, type); return; }
     declared?.add(name);
     const generic = genericCall(rhs, typed, typeOfName);
-    if (generic || genericCalls.has(`${name}\0${call}`)) {
-      const at = `${name}\0${call}`;
-      const prev = genericCalls.get(at);
-      // Two calls of the name agreeing on what they bind say it; any other pair says nothing.
-      genericCalls.set(at, genericCalls.has(at) && JSON.stringify(prev) !== JSON.stringify(generic) ? null : generic);
-    }
+    // Every call-initialised name writes its entry, an unreadable call too: a null poisons the name, so a
+    // second, typed binding of it cannot type the first.
+    const at = `${name}\0${call}`;
+    const prev = genericCalls.get(at);
+    // Two calls of the name agreeing on what they bind say it; any other pair says nothing.
+    genericCalls.set(at, genericCalls.has(at) && JSON.stringify(prev) !== JSON.stringify(generic) ? null : generic);
     let set = fromCalls.get(name);
     if (!set) fromCalls.set(name, (set = new Set()));
     set.add(call);

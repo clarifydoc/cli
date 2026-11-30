@@ -40,6 +40,12 @@ describe("Go collection types", () => {
     expect(goCollectionElement("map[Key[int]]Club")).toBe("Club");
     expect(goCollectionElement("<-chan *Club")).toBe("Club");
     expect(goCollectionElement("chan Club")).toBe("Club");
+    expect(goCollectionElement("<-chan Club")).toBe("Club");
+    expect(goCollectionElement("chan *Club")).toBe("Club");
+    expect(goCollectionElement("chan<- Club")).toBe("Club");
+    // A type merely starting with the letters `chan` is no channel.
+    expect(goCollectionElement("changeSet")).toBeNull();
+    expect(goCollectionElement("chanState")).toBeNull();
     expect(goCollectionElement("Club")).toBeNull();
     expect(goCollectionElement("map[string][]Club")).toBeNull();
   });
@@ -122,6 +128,17 @@ func decoys(cars Cars, raw []*Car, unknown []string, other Garage) {
 	v.Sign()
 }
 `,
+  "twice.go": `package main
+
+func twice(raw []*Club) {
+	x := Pick(missing)
+	x.Sign()
+	if true {
+		x := Pick(raw)
+		x.Sign()
+	}
+}
+`,
   "garage.go": `package main
 
 type Garage struct{}
@@ -175,5 +192,7 @@ describe.each([["ANTLR", undefined], ["regex", "no-antlr"]])("Go named collectio
     expect(target("decoys", "w.Sign")).toEqual([]);
     expect(target("decoys", "v.Sign")).toEqual([]);
     expect(target("run", "c.Sign")).not.toContain("Car.Sign");
+    // One name bound by an untyped generic call and a typed one: neither types it.
+    expect(target("twice", "x.Sign")).toEqual([]);
   });
 });

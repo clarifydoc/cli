@@ -17,7 +17,7 @@ export function goCollectionElement(type: string): string | null {
       else if (t[i] === "]" && --depth === 0) { rest = t.slice(i + 1); break; }
     }
   } else {
-    const chan = /^(?:<-\s*)?chan\s*(?:<-\s*)?(.+)$/.exec(t);
+    const chan = /^(?:<-\s*)?chan(?:\s+|(?=<-))(?:<-\s*)?(.+)$/.exec(t);
     if (chan) rest = chan[1]!;
   }
   const element = rest?.trim().replace(/^\*+/, "") ?? "";
