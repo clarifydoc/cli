@@ -138,6 +138,8 @@ export interface NormSymbolLink {
   overloadsFit?: number;
   /** `SymbolLink.viaMacro`. */
   viaMacro?: string;
+  /** `SymbolLink.jump`. */
+  jump?: true;
   /** `SymbolLink.inGetter`. */
   inGetter?: "computed" | "watch";
   /** `SymbolLink.navigational`: a trace-only edge (interface fan-out, C++ header ↔ definition), no dependency. */
@@ -816,6 +818,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
     if (l.relation !== undefined) out.relation = l.relation;
     if (l.overloadsFit !== undefined) out.overloadsFit = l.overloadsFit;
     if (l.viaMacro !== undefined) out.viaMacro = l.viaMacro;
+    if (l.jump) out.jump = true;
     if (l.navigational) out.navigational = true;
     if (usage) out.viaUsage = usage.map(([file, line]) => [remap[file]!, line]);
     return out;
@@ -1017,6 +1020,7 @@ export function denormalizeProject(obj: unknown): ProjectAnalysis {
     if (nl.relation !== undefined) out.relation = nl.relation;
     if (nl.overloadsFit !== undefined) out.overloadsFit = nl.overloadsFit;
     if (nl.viaMacro !== undefined) out.viaMacro = nl.viaMacro;
+    if (nl.jump) out.jump = true;
     if (nl.navigational) out.navigational = true;
     if (nl.viaUsage) out.viaUsage = nl.viaUsage.map(([file, line]) => ({ file: fileOf(elements, file), line }));
     return out;

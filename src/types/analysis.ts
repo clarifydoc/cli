@@ -1419,6 +1419,20 @@ export interface CallInfo {
    */
   syntax?: true;
   /**
+   * The call starts another program by the name a program is known under (COBOL `CALL "MATCH"`, a CICS `LINK`/`XCTL
+   * PROGRAM(…)`), not by a name in scope: the linker looks the name up among the EXPORTED program symbols of the
+   * caller's language family only — a paragraph or function of the same name is never the target, and two programs of
+   * the name leave the call unlinked. `"literal"`: `name` is the program's name as written. `"data-name"`: `name` is
+   * a data item whose `VALUE` (`FileAnalysis.moduleValues`, in the file or one it includes) names the program; an item
+   * with no single value stays unresolved.
+   */
+  entry?: "literal" | "data-name";
+  /**
+   * The call transfers control and does not return to the next statement (COBOL `GO TO`). The linker copies it onto the
+   * link (`SymbolLink.jump`); the relation stays `calls`, and reach follows the edge as it follows any call.
+   */
+  jump?: true;
+  /**
    * The lines of the later sites of the same attribute assignment in the function (`club.status = 1 … club.status = 2`):
    * a syntax call is one row per name, so each further site is kept as a line, read only where the assignment turns out
    * to write a field (`joinAttributeWrites`); a setter method the receiver declares is one call whatever the sites.
@@ -4631,6 +4645,8 @@ export interface SymbolLink {
   strategy?: SymbolLinkStrategy;
   /** What kind of edge this is (call, instantiation, HTTP hop, …). */
   relation?: SymbolLinkRelation;
+  /** The call is a jump (`CallInfo.jump`: COBOL `GO TO`): control does not come back. The relation stays `calls`. */
+  jump?: true;
   /**
    * True for *navigational* edges that aid the trace view but are NOT real
    * dependencies — interface→implementation fan-out (an interface does not

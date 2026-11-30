@@ -321,7 +321,11 @@ export function buildSymbolLinks(
     // A call's link, then the links of the calls a macro it lands on makes.
     const linkCall = (sourceSymbol: string, call: CallInfo): void => {
       const link = resolveCallToDefinition(sourceFile, sourceSymbol, call, analysis, ctx);
-      if (!link) return;
+      if (!link) {
+        // A copybook's bare call is a paragraph of each program that copies it and defines it.
+        if (!call.entry && textualInclude(analysis.language)) links.push(...includedByLinks(ctx, analysis, sourceSymbol, call));
+        return;
+      }
       links.push(link);
       macroBodyLinks(ctx, analysis, sourceFile, sourceSymbol, call, link, links);
     };
@@ -2518,6 +2522,10 @@ interface LinkContext {
   packageScopeCache?: Map<string, Set<string>>;
   /** Symbol name → the files whose symbols include it, in `symbolIndex` order (built on first use). */
   filesBySymbol?: Map<string, string[]>;
+  /** Per file, the files that include it transitively (`textualInclude` languages only), built on first use. */
+  includers?: Map<string, string[]>;
+  /** The exported programs of a language family by (folded) name, built on the first `entry` call. */
+  entryPrograms?: Map<string, Map<string, Array<{ file: string; name: string; line: number }>>>;
   /** Analyzed files by file name, built on first use (`autoloadedFiles`). */
   filesByName?: Map<string, string[]>;
   /**
@@ -6064,6 +6072,7 @@ function resolveCallUnscoped(
     link = asNew && asNew.strategy === "constructor" ? { ...asNew, callName: call.name } : null;
   }
   // One of several values a descriptor holds under a key (`CallInfo.alternative`): whichever strategy found it, never surer than a guess.
+  if (link && call.jump) link = { ...link, jump: true };
   return link && call.alternative && link.confidence !== "AMBIGUOUS" ? { ...link, confidence: "AMBIGUOUS" } : link;
 }
 
@@ -6106,6 +6115,7 @@ function resolveCallToDefinitionBody(
   ctx: LinkContext,
   reference = false,
 ): SymbolLink | null {
+  if (call.entry) return resolveEntryCall(sourceFile, sourceSymbol, call, analysis, ctx);
   if (call.passed) return resolvePassedName(sourceFile, sourceSymbol, call, analysis, ctx);
   if (call.read) return resolveReadName(sourceFile, sourceSymbol, call, analysis, ctx);
   if (call.withSubjects && !reference) {
@@ -7031,6 +7041,12 @@ function resolveCallToDefinitionBody(
   // scope only when imported by name — or by a wildcard (`from .jobs import *`),
   // which brings in what the module exports. Exactly one imported file may define it.
   const sharesScope = importsShareScope(analysis.language);
+  // A textual include (`textualInclude`, COBOL `COPY`) puts the whole include closure's text in the file: its names are
+  // the file's own. Exactly one file of the closure may define the name; two copied books defining it leave it unlinked.
+  if (!def && !isQualified && !reference && call.kind === "internal" && textualInclude(analysis.language)) {
+    const hit = includedDefinition(ctx, sourceFile, call.name);
+    return hit ? mkLink(hit.file, hit.def.name, hit.def.line, "INFERRED", "import-file") : null;
+  }
   if (!def && !isQualified && call.kind === "internal" && (sharesScope || analysis.imports.some(isWildcardImport))) {
     const hits = new Map<string, SymbolDef>();
     const declarations = sharesScope ? pluginFor(analysis.language)?.declarationExtensions : undefined;
@@ -11327,6 +11343,134 @@ function includeClosure(ctx: LinkContext, file: string): Set<string> {
   }
   memo.set(file, seen);
   return seen;
+}
+
+/** Are `language`'s imports textual includes (`textualInclude`: COBOL `COPY`)? */
+function textualInclude(language: string | undefined): boolean {
+  return !!language && manifestFor(language as Language)?.textualInclude === true;
+}
+
+/**
+ * The one definition of a bare name in the files `file` includes, transitively (never `file` itself, which the caller
+ * tried first): null when no file or more than one defines it. A dotted symbol is a member, not a paragraph.
+ */
+function includedDefinition(ctx: LinkContext, file: string, name: string): { file: string; def: SymbolDef } | null {
+  let found: { file: string; def: SymbolDef } | null = null;
+  for (const f of includeClosure(ctx, file)) {
+    if (f === file) continue;
+    const def = symbolIn(ctx, f, name);
+    if (!def || def.name.includes(".")) continue;
+    if (found) return null;
+    found = { file: f, def };
+  }
+  return found;
+}
+
+/**
+ * The files that include `file`, transitively, grouped on the first use (one pass over the run's files of a
+ * `textualInclude` language): the reverse of `includeClosure`.
+ */
+function includersOf(ctx: LinkContext, file: string): readonly string[] {
+  if (!ctx.includers) {
+    const map = new Map<string, string[]>();
+    for (const a of ctx.analyses) {
+      if (!textualInclude(a.language)) continue;
+      for (const f of includeClosure(ctx, a.filePath)) {
+        if (f === a.filePath) continue;
+        const list = map.get(f);
+        if (list) list.push(a.filePath);
+        else map.set(f, [a.filePath]);
+      }
+    }
+    ctx.includers = map;
+  }
+  return ctx.includers.get(file) ?? [];
+}
+
+/**
+ * A bare call in an included file that the file does not define (a copybook's `PERFORM CLEAR-PITCH`): the paragraph
+ * is the includer's, so each file that includes it and defines the name is reached — one link per such file, never
+ * one for a file that merely includes it without defining the name. Only a call nothing else resolved.
+ */
+function includedByLinks(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): SymbolLink[] {
+  if (call.kind !== "internal" || call.entry || call.passed || call.read || call.name.includes(".") || !textualInclude(analysis.language)) return [];
+  const out: SymbolLink[] = [];
+  for (const includer of includersOf(ctx, analysis.filePath)) {
+    const def = symbolIn(ctx, includer, call.name);
+    if (!def || def.name.includes(".")) continue;
+    out.push({
+      sourceFile: analysis.filePath,
+      sourceSymbol,
+      sourceLine: call.line,
+      callName: call.name,
+      targetFile: includer,
+      targetSymbol: def.name,
+      targetLine: def.line,
+      confidence: "INFERRED",
+      strategy: "import-file",
+      relation: relationForStrategy("import-file"),
+      ...(call.jump ? { jump: true as const } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * The exported programs of a language family by name (folded where names are case-insensitive): what an `entry` call
+ * (`CallInfo.entry`) may reach. Built on the first entry call.
+ */
+function entryPrograms(ctx: LinkContext, family: string): Map<string, Array<{ file: string; name: string; line: number }>> {
+  ctx.entryPrograms ??= new Map();
+  let index = ctx.entryPrograms.get(family);
+  if (!index) {
+    index = new Map();
+    for (const a of ctx.analyses) {
+      if (manifestFor(a.language as Language)?.family !== family) continue;
+      const fold = callablesFoldCase(a.language);
+      for (const fn of a.functions) {
+        if (!fn.isExported || fn.name.includes(".") || fn.name.startsWith("<")) continue;
+        const key = fold ? fn.name.toLowerCase() : fn.name;
+        const list = index.get(key);
+        const row = { file: a.filePath, name: fn.name, line: fn.line };
+        if (list) list.push(row);
+        else index.set(key, [row]);
+      }
+    }
+    ctx.entryPrograms.set(family, index);
+  }
+  return index;
+}
+
+/**
+ * The program an `entry` call starts (`CallInfo.entry`): the one EXPORTED program of the caller's family named so — a
+ * paragraph or function of the name is no candidate, and two programs of the name leave it unlinked. A data-name call
+ * follows the item's single `VALUE` through the file and what it includes (INFERRED); no value, or two, stays unresolved.
+ */
+function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): SymbolLink | null {
+  const family = manifestFor(analysis.language as Language)?.family;
+  if (!family) return null;
+  let name = call.name;
+  let confidence: Confidence = "EXTRACTED";
+  if (call.entry === "data-name") {
+    const values = new Set<string>();
+    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+    const files = textualInclude(analysis.language) ? includeClosure(ctx, sourceFile) : new Set([sourceFile]);
+    for (const f of files) {
+      const value = ctx.analysisByFile.get(f)?.moduleValues?.[call.name];
+      if (value !== undefined) values.add(value);
+    }
+    if (values.size !== 1) return null;
+    name = [...values][0]!;
+    confidence = "INFERRED";
+  }
+  const hits = entryPrograms(ctx, family).get(callablesFoldCase(analysis.language) ? name.toLowerCase() : name);
+  if (!hits || hits.length !== 1) return null;
+  const hit = hits[0]!;
+  return {
+    sourceFile, sourceSymbol, sourceLine: call.line, callName: call.name,
+    targetFile: hit.file, targetSymbol: hit.name, targetLine: hit.line,
+    confidence, strategy: "direct", relation: relationForStrategy("direct"),
+  };
 }
 
 /**

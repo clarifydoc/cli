@@ -1913,6 +1913,15 @@ export interface LanguagePluginManifest {
    */
   importsShareScope?: boolean;
   /**
+   * The language's imports are textual includes (COBOL `COPY`): the included file's text IS part of the includer, so
+   * its names are the includer's, and the includer's names are the included file's (a copybook's `PERFORM` reaches a
+   * paragraph of the program that copies it). With `importsShareScope`, a bare call is looked up in the whole include
+   * closure of its file (the file itself, what it includes, transitively) and linked only where one file defines the
+   * name; a call the included file does not define is linked to each file that includes it and does define the name.
+   * Unset on every other language, whose output stays as it was.
+   */
+  textualInclude?: boolean;
+  /**
    * Extensions of the files that DECLARE what a same-named file defines (C/C++
    * headers: `helpers.h` declares `int helper(int)`, `helpers.c` holds its
    * body). With `importsShareScope`, an include of such a file also brings in
