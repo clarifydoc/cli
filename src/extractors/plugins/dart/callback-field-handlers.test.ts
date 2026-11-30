@@ -68,6 +68,26 @@ class Badge extends StatelessWidget {
   bool get enabled => true;
 }
 `,
+  "lib/injury_badge.dart": `import 'package:flutter/material.dart';
+
+class InjuryBadge extends StatelessWidget {
+  const InjuryBadge({super.key, required this.onTap, this.onLongPress});
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap
+          ? () {
+              onLongPress?.call();
+            }
+          : null,
+      onLongPress: onLongPress,
+      child: const Text('b'),
+    );
+  }
+}
+`,
   "lib/squad_page.dart": `import 'package:flutter/material.dart';
 import 'club_api.dart';
 import 'transfer_card.dart';
@@ -126,6 +146,12 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
     expect(handlers.some((h) => /^onTap=<onTap@11>$/.test(h)), JSON.stringify(handlers)).toBe(true);
     expect(handlers.some((h) => /^onTap=<onTap@28>$/.test(h)), JSON.stringify(handlers)).toBe(true);
     expect(handlers).toContain("onTap=onTap");
+  });
+
+  it("leaves a conditional written over lines to its own expansion, and still names the single-line bare callback", () => {
+    const handlers = handlersOf("lib/injury_badge.dart");
+    expect(handlers.some((h) => /^onTap=<onTap@/.test(h)), JSON.stringify(handlers)).toBe(false);
+    expect(handlers.some((h) => /^onLongPress=<onLongPress@15>$/.test(h)), JSON.stringify(handlers)).toBe(true);
   });
 
   if (name === "tree-sitter") {

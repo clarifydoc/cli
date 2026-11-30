@@ -723,6 +723,12 @@ interface FlutterClosure {
  * A closure that only forwards to one named function (`() => _save(ctx)`)
  * keeps that function as its handler.
  */
+/** The first non-blank line at or after `from`, or `""` when none is left. */
+function nextCodeLine(lines: readonly string[], from: number): string {
+  for (let j = from; j < lines.length; j++) if (lines[j]!.trim()) return lines[j]!;
+  return "";
+}
+
 function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
   const out: FlutterClosure[] = [];
   let callbacks: Set<string> | undefined;
@@ -739,7 +745,9 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
       if (!closure) {
         // `onTap: onTap`, `onTap: widget.onTap`: the click runs the callback the widget is handed.
         const bare = BARE_CALLBACK.exec(head);
-        if (bare && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
+        // `onTap: onTap⏎ ? () { … }⏎ : null`: the value goes on over lines as a conditional, which the element expands.
+        const continued = bare && head.length === bare[0].length && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
+        if (bare && !continued && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
           const at = valueAt + (line.slice(valueAt).length - head.length);
           out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: at, end: i, endCol: at + bare[1]!.length, bare: bare[1]! });
         }
