@@ -31,9 +31,19 @@ describe("names read while a JS/TS module loads", () => {
     expect(["a", "b", "c", "d"].filter((n) => reads.has(n))).toEqual(["a", "b", "c"]);
   });
 
-  it("treats a function run on the spot as load-time and a callback as deferred", async () => {
-    const reads = await js("(() => { a(); })();\nnew Promise((r) => b(r));\napp.get('/x', () => c());");
-    expect(["a", "b", "c"].filter((n) => reads.has(n))).toEqual(["a", "b"]);
+  it("treats a function run on the spot, or handed to a call that runs at load, as load-time", async () => {
+    const reads = await js("(() => { a(); })();\nnew Promise((r) => b(r));\napp.get('/x', () => c());\nexport const SQUAD = NAMES.map((n) => d(n));");
+    expect(["a", "b", "c", "d"].filter((n) => reads.has(n))).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("does not read a callback inside a function nothing runs at load", async () => {
+    const reads = await js("function later() { return NAMES.map((n) => a(n)); }\nconst api = { load() { return b(); }, run: () => c() };\nfunction unused() { return api.load(); }");
+    expect(["a", "b", "c"].filter((n) => reads.has(n))).toEqual([]);
+  });
+
+  it("follows the methods and arrow values of an object the top level uses", async () => {
+    const reads = await js("const api = { load() { return a(); }, run: () => b(), skip() { return d(); } };\nfunction idle() { return e(); }\napi.load();");
+    expect(["a", "b", "d", "e"].filter((n) => reads.has(n))).toEqual(["a", "b", "d"]);
   });
 });
 

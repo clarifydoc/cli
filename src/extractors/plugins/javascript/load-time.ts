@@ -12,14 +12,19 @@ const TYPE_ONLY: ReadonlySet<string> = new Set([
 ]);
 const FIELDS: ReadonlySet<string> = new Set(["public_field_definition", "field_definition"]);
 
-/** A function written where it runs at once: `(() => …)()`, `(function () { … })()`, `new Promise((resolve) => …)`. */
+/**
+ * A function written where it may run at once: `(() => …)()`, `(function () { … })()`, `new Promise((resolve) => …)`, and
+ * any argument of a call (`names.map((n) => makePlayer(n))`, `register(() => …)`). The callee is not told apart — an iterator
+ * runs its callback right away, a registrar may not — because a wrong "late" verdict hides a cycle that fails at load,
+ * while a wrong "load-time" one only keeps it listed. The walk reaches such a function only when the call around it is read at load.
+ */
 function runsAtOnce(fn: Node): boolean {
   let outer: Node = fn;
   while (outer.parent?.type === "parenthesized_expression") outer = outer.parent;
   const parent = outer.parent;
   if (!parent) return false;
   if (parent.type === "call_expression" && parent.childForFieldName("function")?.id === outer.id) return true;
-  return parent.type === "arguments" && parent.parent?.type === "new_expression";
+  return parent.type === "arguments" && (parent.parent?.type === "new_expression" || parent.parent?.type === "call_expression");
 }
 
 function declaredValue(top: Node): Array<{ name: string; node: Node }> {
@@ -34,7 +39,8 @@ function declaredValue(top: Node): Array<{ name: string; node: Node }> {
       if (d.type !== "variable_declarator") continue;
       const value = d.childForFieldName("value");
       const name = d.childForFieldName("name");
-      if (value && name?.type === "identifier" && (FUNCTIONS.has(value.type) || CLASSES.has(value.type))) add(name.text, value);
+      // An object literal is a namespace of functions: `api.load()` at the top level runs `load`'s body, so reading `api` reads them all.
+      if (value && name?.type === "identifier" && (FUNCTIONS.has(value.type) || CLASSES.has(value.type) || value.type === "object")) add(name.text, value);
     }
   }
   return out;

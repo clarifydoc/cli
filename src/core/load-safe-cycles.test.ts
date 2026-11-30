@@ -78,3 +78,41 @@ describe("import cycles that cannot fail at load", () => {
   });
   it("keeps a Python module-import cycle whose module is read at load", () => expect(critical("coach.py", "tactic.py")).toBe(true));
 });
+
+/** A second project: the suggestions list at most five critical cycles, so these cases cannot share the first one. */
+const CALLBACK_FILES: Record<string, string> = {
+  // Can fail: the callback of a top-level `.map` runs at load; and an object method the top level calls.
+  "js-map/roster.js": `import { makePlayer } from "./player.js";\nexport const SQUAD = ["a", "b"].map((n) => makePlayer(n));\nexport function roster() { return 1; }\n`,
+  "js-map/player.js": `import { roster } from "./roster.js";\nexport function makePlayer(n) { return roster() + n; }\n`,
+  "js-object/bench.js": `import { sub } from "./sub.js";\nconst api = { load() { return sub(); } };\napi.load();\nexport function bench() { return 1; }\n`,
+  "js-object/sub.js": `import { bench } from "./bench.js";\nexport function sub() { return bench(); }\n`,
+  // Safe: the callback sits in a function nothing runs at load.
+  "js-unused/kit.js": `import { boot } from "./shirt.js";\nfunction later() { return [1].map((n) => boot(n)); }\nexport function kit() { return later; }\n`,
+  "js-unused/shirt.js": `import { kit } from "./kit.js";\nexport function boot() { return kit(); }\n`,
+};
+
+describe("import cycles through callbacks and object methods (JS)", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-load-callback-"));
+    for (const [rel, text] of Object.entries(CALLBACK_FILES)) {
+      await mkdir(dirname(join(dir, "repo", rel)), { recursive: true });
+      await writeFile(join(dir, "repo", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "repo"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 180_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const critical = (a: string, b: string) =>
+    (summary.suggestions ?? []).some((s) => s.priority === "critical" && s.message.startsWith("Circular dependency") && s.message.includes(a) && s.message.includes(b));
+
+  it("keeps a cycle whose name is read in a top-level `.map` callback or an object method called at load", () => {
+    expect(critical("roster.js", "player.js")).toBe(true);
+    expect(critical("bench.js", "sub.js")).toBe(true);
+  });
+  it("does not raise a cycle whose callback sits in a function nothing runs at load", () => expect(critical("kit.js", "shirt.js")).toBe(false));
+});
