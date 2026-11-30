@@ -150,3 +150,112 @@ describe("Dart callback fields handed inline closures and forwarded through widg
     expect(got, JSON.stringify(got)).toEqual(["lib/squad_page.dart::_SquadPageState._signPlayer"]);
   });
 });
+
+/**
+ * A widget used from many pages that each write a closure keeps the named function another page passes (the closures
+ * give up their share of the cell first), and two closures of one label on one line stay unlinked (they would share one
+ * pseudo-function name).
+ */
+describe("Dart callback fields: shared widgets and same-line twins", () => {
+  let dir = "";
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-dart-callback-shared-"));
+    const files: Record<string, string> = {
+      "pubspec.yaml": FILES["pubspec.yaml"]!,
+      "lib/club_api.dart": `import 'package:dio/dio.dart';
+
+class ClubApi {
+  Future<void> signPlayer(String id) async { await Dio().post('/api/v2/clubs/players'); }
+  Future<void> sellPlayer(String id) async { await Dio().delete('/api/v2/clubs/players'); }
+}
+`,
+      "lib/toggle.dart": `import 'package:flutter/material.dart';
+
+class Toggle extends StatelessWidget {
+  const Toggle({super.key, required this.onTap});
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: const Text('t'),
+    );
+  }
+}
+
+class Pair extends StatelessWidget {
+  const Pair({super.key, required this.onTap});
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: const Text('p'),
+    );
+  }
+}
+`,
+      "lib/loan_page.dart": `import 'package:flutter/material.dart';
+import 'club_api.dart';
+import 'toggle.dart';
+
+class LoanPage extends StatelessWidget {
+  const LoanPage({super.key});
+  Future<void> _loan() async { await ClubApi().sellPlayer('1'); }
+  @override
+  Widget build(BuildContext context) => Toggle(onTap: _loan);
+}
+`,
+      "lib/twin_page.dart": `import 'package:flutter/material.dart';
+import 'club_api.dart';
+import 'toggle.dart';
+
+class TwinPage extends StatelessWidget {
+  const TwinPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final ClubApi api = ClubApi();
+    return Row(children: [Pair(onTap: () => api.signPlayer('4')), Pair(onTap: () => api.sellPlayer('5'))]);
+  }
+}
+`,
+    };
+    for (let i = 0; i < 40; i++) {
+      files[`lib/page_${i}.dart`] = `import 'package:flutter/material.dart';
+import 'club_api.dart';
+import 'toggle.dart';
+
+class Page${i} extends StatelessWidget {
+  const Page${i}({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final ClubApi api = ClubApi();
+    return Toggle(onTap: () => api.signPlayer('${i}'));
+  }
+}
+`;
+    }
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 120_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const reaches = (file: string, from: RegExp) =>
+    summary.symbolLinks.filter((l) => l.sourceFile === file && from.test(l.sourceSymbol) && l.relation !== "reference").map((l) => `${l.targetFile}::${l.targetSymbol}`);
+
+  it("keeps the named function when forty pages pass closures to the same widget", () => {
+    const got = reaches("lib/toggle.dart", /<onTap@9>$/);
+    expect(got, JSON.stringify(got)).toEqual(["lib/loan_page.dart::LoanPage._loan"]);
+  });
+
+  it("links no closure when one line writes two of the same event", () => {
+    expect(reaches("lib/toggle.dart", /Pair\.build\.<onTap@21>$/), "Pair's click").toEqual([]);
+  });
+});

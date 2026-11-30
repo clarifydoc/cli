@@ -3,6 +3,9 @@ import type { ClassInfo, FileAnalysis, FunctionInfo, ValueCell, ValueFlowFact } 
 /** A value that is only a callback name — `onTap`, `widget.onTap`, `onTap!` — closed by `,` `)` or the line's end. */
 export const BARE_CALLBACK = /^((?:widget\.)?([A-Za-z_$][\w$]*))!?\s*(?:,|\)|$)/;
 
+/** The widget events whose closures and callbacks get a pseudo-function (`<onTap@14>`). */
+export const FLUTTER_EVENTS = "onPressed|onTap|onLongPress|onDoubleTap|onChanged|onSubmitted|onEditingComplete|onSaved|onSelected|onFieldSubmitted|onToggle|onRefresh|onDismissed";
+
 /** A closure handler's pseudo-name: `<onPressed@218>`. */
 const CLOSURE_NAME = /^<on\w+@\d+>$/;
 

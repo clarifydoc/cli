@@ -1,5 +1,5 @@
 import { addDartElementTypes, fieldCollections } from "./element-types.js";
-import { BARE_CALLBACK, closureValueFlow } from "./closure-flow.js";
+import { BARE_CALLBACK, FLUTTER_EVENTS, closureValueFlow } from "./closure-flow.js";
 import { addGetterReads } from "./getter-reads.js";
 import type {
   RouteInfo,
@@ -624,8 +624,7 @@ function extractDartClasses(lines: string[], fns: FunctionInfo[]): ClassInfo[] {
 // ─── Flutter UI (the screen half) ───────────────────────────────────────────
 
 /** Event-handler named arguments on Flutter widgets, with the element each usually sits on. */
-const FLUTTER_EVENT_RE =
-  /\b(onPressed|onTap|onLongPress|onDoubleTap|onChanged|onSubmitted|onEditingComplete|onSaved|onSelected|onFieldSubmitted|onToggle|onRefresh|onDismissed)\s*:\s*([^,\n]*)/g;
+const FLUTTER_EVENT_RE = new RegExp(`\\b(${FLUTTER_EVENTS})\\s*:\\s*([^,\\n]*)`, "g");
 
 /** Widget constructors by the interactive element they render. */
 const FLUTTER_ELEMENT_OF: ReadonlyArray<[RegExp, InteractiveElementInfo["element"]]> = [

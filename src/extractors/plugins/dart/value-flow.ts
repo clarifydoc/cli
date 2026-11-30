@@ -11,6 +11,7 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { namedChildren, descendants } from "../shared/ts-nodes.js";
+import { FLUTTER_EVENTS } from "./closure-flow.js";
 import { namedType } from "../shared/value-flow-live.js";
 
 /** The call a node's argument list belongs to, as the call list names it. */
@@ -568,7 +569,7 @@ class FactReader {
         // A closure written out for an event (`onTap: () => _api.sign('9')`, a block body) is a held function itself:
         // the pseudo-function the plugin wrote for it (`<onTap@14>`, E-436) — unless the closure only forwards to a
         // named function, which `closureInto` already seeded.
-        if (/^on[A-Z]\w*$/.test(label) && kids.length === 2 && kids[1]!.type === "function_expression" && !this.facts.slice(before).some((f) => f.kind === "seed")) {
+        if (kids.length === 2 && kids[1]!.type === "function_expression" && !this.facts.slice(before).some((f) => f.kind === "seed") && this.hasPseudoFunction(kids[0]!, label)) {
           cell ??= this.temp(arg);
           const row = kids[0]!.startPosition.row + 1;
           this.facts.push({ kind: "seed", to: cell, fn: `<${label}@${row}>`, line: row });
@@ -576,6 +577,20 @@ class FactReader {
         if (cell) this.facts.push({ kind: "arg", call: ref.name, line: ref.line, index: -1, name: label, from: cell });
       }
     }
+  }
+
+  /**
+   * Whether the plugin wrote the pseudo-function `<label@row>` for this closure: an event it knows, the closure opening on
+   * the label's line, and no second closure of that label on the line (two would share one name and merge).
+   */
+  private hasPseudoFunction(label: TSNode, name: string): boolean {
+    if (!new RegExp(`^(?:${FLUTTER_EVENTS})$`).test(name)) return false;
+    const start = this.file.src.lastIndexOf("\n", label.startIndex - 1) + 1;
+    const nl = this.file.src.indexOf("\n", label.startIndex);
+    const text = this.file.src.slice(start, nl < 0 ? undefined : nl);
+    const own = text.slice(label.endIndex - start);
+    if (!/^\s*\([^()]*\)\s*(?:async\s*)?(?:=>|\{)/.test(own)) return false;
+    return text.split(new RegExp(`\\b${name}\\s*:\\s*\\(`)).length === 2;
   }
 
   private argumentCell(kids: TSNode[], at: TSNode): ValueCell | null {

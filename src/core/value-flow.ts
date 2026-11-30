@@ -12,7 +12,8 @@
  * links at that call site plus what the solver itself finds the call's cell holding, so both grow together.
  *
  * A cell that would hold more than `MAX_TARGETS` functions is poisoned: it stands for nothing and passes that
- * on to every cell, argument and invoke it feeds, so a catch-all holder never fabricates edges. A work budget
+ * on to every cell, argument and invoke it feeds, so a catch-all holder never fabricates edges. A cell that overflows drops its
+ * written-in-place pseudo-targets (`<onTap@10>`) first and is poisoned only when the named functions alone overflow. A work budget
  * bounds the whole run; past it nothing is emitted.
  *
  * Cells: a formal when `params` list it, a local when its facts or `localTypes` bind it, the file's module cell
@@ -51,6 +52,8 @@ import { resolveImportSource } from "./import-index.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
+/** The symbol of a function written in place: `<onTap@10>`, `Club.build.<onTap@10>`. */
+const PSEUDO_SYMBOL = /<[^<>]*@\d+>$/;
 /** Up to this many targets an invoke is INFERRED; above it, AMBIGUOUS. */
 const INFERRED_TARGETS = 4;
 /** A lambda held in a value stands for at most this many project functions (and held values it runs); more, and it stands for none. */
@@ -601,11 +604,32 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     pts[c] = undefined;
     enqueue(c);
   };
+  // A function written in place (`<onTap@10>`) is a pseudo-target. A cell that would overflow gives up its pseudo-targets
+  // first and keeps the named ones when they fit: a closure written at each of many call sites never costs the cell the
+  // named function another site passes. The cell then holds no pseudo-target at all (a part of them would be an arbitrary
+  // pick), and every cell it flows into drops theirs too.
+  const pseudoDropped = new Set<number>();
+  const isPseudo = (t: number): boolean => PSEUDO_SYMBOL.test(targets[t]!.symbol);
+  const dropPseudos = (c: number): void => {
+    if (pseudoDropped.has(c)) return;
+    pseudoDropped.add(c);
+    const set = pts[c];
+    if (!set) return;
+    let removed = false;
+    for (const t of [...set]) if (isPseudo(t)) { set.delete(t); removed = true; }
+    if (removed) enqueue(c);
+  };
   const addTarget = (c: number, t: number): void => {
     if (poisoned.has(c)) return;
+    const pseudo = isPseudo(t);
+    if (pseudo && pseudoDropped.has(c)) return;
     const set = (pts[c] ??= new Set());
     if (set.has(t)) return;
-    if (set.size >= MAX_TARGETS) { poison(c); return; }
+    if (set.size >= MAX_TARGETS) {
+      dropPseudos(c);
+      if (pseudo) return;
+      if (set.size >= MAX_TARGETS) { poison(c); return; }
+    }
     set.add(t);
     enqueue(c);
   };
@@ -615,6 +639,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     if (poisoned.has(to)) return;
     if (poisoned.has(from)) { poison(to); return; }
     const src = pts[from];
+    if (pseudoDropped.has(from)) dropPseudos(to);
     if (!src) return;
     for (const t of src) { addTarget(to, t); if (poisoned.has(to)) return; }
   };
