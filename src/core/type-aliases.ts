@@ -28,24 +28,43 @@ export interface TypeAliasIndex {
   filePathMap: Map<string, string>;
 }
 
-/**
- * Every alias the analyses declare, by name; null when none does. With `collections`, the collection types files
- * declare (`FileAnalysis.collectionTypes`) instead, each standing for its type as written.
- */
-export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>, collections = false): TypeAliasIndex | null {
+/** Every alias the analyses declare, by name (a union of named types in `unions`); null when none does. */
+export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>): TypeAliasIndex | null {
   const byName = new Map<string, AliasDef[]>();
   const unions = new Map<string, AliasDef[]>();
   for (const a of analyses) {
-    for (const alias of (collections ? a.collectionTypes : a.typeAliases) ?? []) {
-      const target = collections ? alias.type.trim() : receiverTypeName(alias.type, a.language as Language);
-      if (!collections && !target && receiverTypeCandidates(alias.type, a.language as Language)) {
-        (unions.get(alias.name) ?? unions.set(alias.name, []).get(alias.name)!).push({ file: a.filePath, target: alias.type, ...(alias.fileScoped ? { fileScoped: true } : {}) });
-        continue;
-      }
-      if (!target || target === alias.name) continue;
-      (byName.get(alias.name) ?? byName.set(alias.name, []).get(alias.name)!).push({ file: a.filePath, target, ...(alias.fileScoped ? { fileScoped: true } : {}) });
+    for (const alias of a.typeAliases ?? []) {
+      const def = (target: string): AliasDef => ({ file: a.filePath, target, ...(alias.fileScoped ? { fileScoped: true } : {}) });
+      const target = receiverTypeName(alias.type, a.language as Language);
+      if (!target && receiverTypeCandidates(alias.type, a.language as Language)) appendTo(unions, alias.name, def(alias.type));
+      else if (target && target !== alias.name) appendTo(byName, alias.name, def(target));
     }
   }
+  return finishIndex(analyses, filePathMap, byName, unions);
+}
+
+/**
+ * The collection types the analyses declare (`FileAnalysis.collectionTypes`: Go `type Clubs []*Club`), each standing
+ * for its type as written, indexed like aliases so `followTypeAlias` reads one from a file as it reads an alias.
+ */
+export function buildCollectionTypeIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>): TypeAliasIndex | null {
+  const byName = new Map<string, AliasDef[]>();
+  for (const a of analyses) {
+    for (const c of a.collectionTypes ?? []) {
+      const target = c.type.trim();
+      if (target && target !== c.name) appendTo(byName, c.name, { file: a.filePath, target, ...(c.fileScoped ? { fileScoped: true } : {}) });
+    }
+  }
+  return finishIndex(analyses, filePathMap, byName, new Map());
+}
+
+function appendTo(map: Map<string, AliasDef[]>, name: string, def: AliasDef): void {
+  const list = map.get(name);
+  if (list) list.push(def);
+  else map.set(name, [def]);
+}
+
+function finishIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>, byName: Map<string, AliasDef[]>, unions: Map<string, AliasDef[]>): TypeAliasIndex | null {
   if (byName.size === 0 && unions.size === 0) return null;
   const files = new Map(analyses.map((a) => [a.filePath, a]));
   return {

@@ -42,7 +42,7 @@ import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { bestOverload, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink } from "./symbol-dedup.js";
-import { buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
+import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
@@ -228,7 +228,7 @@ export function buildSymbolLinks(
     filePathMap,
     memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableMembers: new Map(), importPath: new Map() },
     typeAliases,
-    collectionTypes: buildTypeAliasIndex(analyses, filePathMap, true),
+    collectionTypes: buildCollectionTypeIndex(analyses, filePathMap),
     symbolIndex,
     memberTypes,
     injectionMap: buildInjectionMap(analyses, memberTypes),
