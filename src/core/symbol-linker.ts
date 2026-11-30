@@ -9790,7 +9790,9 @@ function scopedNameUncached(
   const param = local ? undefined : callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
   const declared = local ?? param;
   if (declared) {
-    const typeName = receiverTypeName(declared.type, analysis.language, true);
+    let typeName = receiverTypeName(declared.type, analysis.language, true);
+    // A namespace-qualified type no class owner bears out (`Vendor.Lib.Widget`) is read by its leaf, as a call's receiver type is.
+    if (typeName?.includes(".") && namespacedOwnerPath(analysis.language) && !ownerPathType(ctx, typeName, sourceFile, analysis.projectId)) typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
     // `x: Either` for `type Either = Club | Player`: the union the alias states, its names read where it is declared.
     const unionAlias = typeName && !declared.qualifier && branches && ctx.typeAliases && pluginFor(analysis.language)?.candidateTypeUnions
       ? followUnionAlias(ctx.typeAliases, typeName, sourceFile, (n, near) => (ctx.classFiles.get(n) ?? []).some((f) => sameTypeSpace(near, ctx.languageOf.get(near) ?? "", f, ctx.languageOf.get(f) ?? "")))

@@ -44,10 +44,15 @@ const FILES: Record<string, string> = {
     "      Example.League.Club c = new Example.League.Club();",
     "      return c.Score();",
     "    }",
+    "    public int Paint(Vendor.Lib.Widget w)",
+    "    {",
+    "      return w.Draw();",
+    "    }",
     "  }",
     "}",
     "",
   ].join("\n"),
+  "Widget.cs": "namespace Vendor.Lib\n{\n  public class Widget\n  {\n    public int Draw() { return 5; }\n  }\n}\n",
   "Club.cs": "namespace Example.League\n{\n  public class Club\n  {\n    public int Score() { return 3; }\n  }\n}\n",
   "Builder.cs": "namespace Example.Cars\n{\n  public class Builder\n  {\n    public int Build() { return 4; }\n  }\n}\n",
 };
@@ -86,5 +91,9 @@ describe("C#: a file declaring one class name twice", () => {
   it("keeps a namespace-qualified type linking to the class", () => {
     expect(at(31, "c.Score")).toMatchObject({ targetFile: "Club.cs" });
     expect(at(30, "new Example.League.Club")).toMatchObject({ targetFile: "Club.cs" });
+  });
+
+  it("reads a namespace path no class bears out by its leaf for a typed parameter", () => {
+    expect(at(35, "w.Draw")).toMatchObject({ targetFile: "Widget.cs", targetSymbol: "Widget.Draw" });
   });
 });
