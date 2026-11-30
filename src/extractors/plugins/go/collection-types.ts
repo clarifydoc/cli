@@ -20,6 +20,8 @@ export function extractGoCollectionTypes(lines: string[]): TypeAliasInfo[] {
   const out: TypeAliasInfo[] = [];
   let inBlock = false;
   lines.forEach((raw, i) => {
+    // Outside a `type ( … )` block only a line that starts with `type` can declare one: skip the blanking for the rest.
+    if (!inBlock && !raw.startsWith("type")) return;
     const line = blankStringLiterals(stripGoComment(raw)).trimEnd();
     if (inBlock) {
       if (/^\)/.test(line)) { inBlock = false; return; }

@@ -1,7 +1,9 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
-import { escapeRegex } from "../shared/path-utils.js";
 import { matchingClose } from "./syntax.js";
+
+/** `func Pick[`: a function (no receiver) whose name a type parameter list follows. */
+const GENERIC_HEAD = /^\s*func\s+([A-Za-z_]\w*)\s*\[/;
 
 /**
  * A generic function's type parameters and each parameter's type as written: `func Pick[T any](xs []T) T` →
@@ -14,8 +16,9 @@ export function goGenericSignature(
   fn: Pick<FunctionInfo, "params">,
   paramTypes: ReadonlyMap<string, string>,
 ): FunctionInfo["generic"] | null {
-  const head = new RegExp(`^\\s*func\\s+${escapeRegex(name)}\\s*\\[`).exec(decl);
-  if (!head) return null;
+  if (!decl.includes("[")) return null;
+  const head = GENERIC_HEAD.exec(decl);
+  if (!head || head[1] !== name) return null;
   const open = head[0].length - 1;
   const close = matchingClose(decl, open);
   if (close < 0) return null;
