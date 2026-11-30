@@ -115,7 +115,7 @@ import { collectProjectCommands, collectTestDirectories, collectTestSetupRuns } 
 import { nameCommunities } from "./community-names.js";
 import { buildTestCoverage, COVERAGE_CANDIDATES, isSqliteFile, parallelCoverageFiles, parseCoverage, readCoverageDb, routeTestCoverage, type CoverageReportInput } from "./test-coverage.js";
 import { diskFileExists, joinConfigFiles } from "./config-files.js";
-import { getProjectTestDirectories, inProjectTestDirectory, isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
+import { inProjectTestDirectory, isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
 import { addEmbeddedFileEdges } from "./embedded-file-edges.js";
 import { composeScreenNavigation } from "./screen-navigation.js";
 import { checkContracts } from "./contract-check.js";
@@ -692,17 +692,16 @@ class ProgressReporter {
 
 // ─── Main pipeline ───────────────────────────────────────────────────────
 
+/** A file's reading for its stamp, with `t` added when a manifest declared its folder test code (it reads no routes or taint). */
+function withTestReading(reading: string | undefined, inTestDirectory: boolean): string | undefined {
+  return inTestDirectory ? (reading ? `${reading}+t` : "t") : reading;
+}
+
 /**
  * The stamp a cached analysis was made with: the import-rewrite configuration, plus the project-dependent reading the
  * file got (`readingVariant`) — a project whose file mix flips changes how its headers are read without a byte of
  * theirs changing, and the cache must notice.
  */
-/** A file inside a folder a manifest declared test code reads differently (no routes, no taint): its stamp says so, so editing the manifest re-reads only those files. */
-function withTestDirectory(stamp: string | undefined, inTestDirectory: boolean): string | undefined {
-  if (!inTestDirectory) return stamp;
-  return stamp ? `${stamp}:t` : "t:dir";
-}
-
 function withReading(stamp: string | undefined, reading: string | undefined): string | undefined {
   if (!reading) return stamp;
   return stamp ? `${stamp}:${reading}` : `r:${reading}`;
@@ -814,8 +813,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   progress.step("Detecting sub-projects...");
   const subProjects = await detectSubProjects(projectRoot);
   // Folders a manifest says are test code (a harness crate), before any path is classified.
-  setProjectTestDirectories(collectTestDirectories(projectRoot, subProjects));
-  const testDirectories = getProjectTestDirectories();
+  const testDirectories = collectTestDirectories(projectRoot, subProjects);
+  setProjectTestDirectories(testDirectories);
   // The build's own statement of each translation unit's include directories and macros, when it wrote one.
   const compilationDb = await loadCompilationDatabase(projectRoot, subProjects, files.map((f) => f.relativePath));
   // Coverage reports: named, or found where test runners write them. Part of the run fingerprint.
@@ -1136,7 +1135,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
         const reading = readingOf(file, projectId);
         const rewriteStamp = keepsManifest ? importRewriteStamp(file, projectRoot, tsconfigAliases) : undefined;
         const resolver = keepsManifest
-          ? withTestDirectory(withReading(buildStamp ? `${rewriteStamp ?? ""}|${createHash("sha256").update(buildStamp).digest("hex").slice(0, 12)}` : rewriteStamp, reading), testDirectories.length > 0 && inProjectTestDirectory(file.relativePath))
+          ? withReading(buildStamp ? `${rewriteStamp ?? ""}|${createHash("sha256").update(buildStamp).digest("hex").slice(0, 12)}` : rewriteStamp, withTestReading(reading, inProjectTestDirectory(file.relativePath)))
           : undefined;
         const stamped = (entry: { mtime: number; sha256: string }): ManifestEntry => (resolver ? { ...entry, resolver } : entry);
 

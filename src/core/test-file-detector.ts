@@ -80,11 +80,6 @@ function patternsFor(language?: Language): readonly RegExp[] {
  */
 let projectTestDirectories: readonly string[] = [];
 
-/** The folders declared for the run in progress; what the analyzer hands each worker thread, whose module state is its own. */
-export function getProjectTestDirectories(): readonly string[] {
-  return projectTestDirectories;
-}
-
 /** Declares the folders of the run in progress whose files are test code; an empty list clears them. */
 export function setProjectTestDirectories(dirs: readonly string[]): void {
   projectTestDirectories = dirs;
