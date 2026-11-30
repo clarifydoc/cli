@@ -36,6 +36,12 @@ module Garage
       Table.make
     end
   end
+  class Keeper
+    def go
+      t = Table.new
+      t.build
+    end
+  end
 end
 `,
 };
@@ -60,6 +66,10 @@ describe("a bare constant in a file declaring two classes of one name", () => {
 
   it("lands a call on `Table.new`'s result on the nesting's declaration", () => {
     expect(at("Shop.open", ".build"), JSON.stringify(at("Shop.open", ".build"))).toMatchObject({ targetSymbol: "Garage.Table.build", targetLine: 3 });
+  });
+
+  it("lands a typed local's member on the nesting's declaration", () => {
+    expect(at("Keeper.go", ".build"), JSON.stringify(at("Keeper.go", ".build"))).toMatchObject({ targetSymbol: "Garage.Table.build", targetLine: 3 });
   });
 
   it("links no member the nesting's declaration lacks", () => {

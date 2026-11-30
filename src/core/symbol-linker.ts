@@ -9844,12 +9844,17 @@ function scopedNameUncached(
     const ownClass = typeName && callable && pluginFor(analysis.language)?.lexicalCallScope
       ? analysis.classes.find((c) => c.name === typeName && callable.line < c.line && c.endLine <= callable.endLine)
       : undefined;
-    const ref = ownClass
+    const found = ownClass
       ? { typeName: classKeyIn(analysis.classes, ownClass), typeFile: sourceFile }
       : typeName
       ? nestedTypeRef(ctx, consumer, typeName, sourceFile) ??
         typeRefFor(ctx, typeName, sourceFile, analysis.projectId, () => namespaceScope(ctx, analysis, sourceSymbol), declared.type)
       : null;
+    // A bare constant (`t = Table.new` inside `module Garage`) naming one of two classes of its file: the declaration
+    // the namespaces open around the method reach; a method sits in the same namespaces as every call it holds.
+    const twin = found && callable && typeName && !ownClass && found.typeName === typeName && !declared.type?.includes("::")
+      ? lexicalTwinKey(ctx, analysis, callable.line, typeName, found.typeFile, typeName) : null;
+    const ref = twin && found ? { ...found, typeName: twin } : found;
     const point: InjectionPoint = {
       typeName: ref?.typeName ?? typeName ?? "",
       typeFile: ref?.typeFile ?? null,
