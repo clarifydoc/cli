@@ -573,7 +573,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
     // child file → prop → bindings in parents.
     // `bound`: the function a Vue template's inline prop function is extracted as.
     // `site`: the file whose markup binds it, when `parent` is the module that declares the handed dispatch map.
-    const bindings = new Map<string, Map<string, Array<{ parent: FileAnalysis; handler: string; bound?: string; creator?: string; handlerImport?: { source: string; name: string }; site?: string; line: number }>>>();
+    const bindings = new Map<string, Map<string, Array<{ parent: FileAnalysis; handler: string; bound?: string; creator?: string; handlerImport?: { source: string; name: string }; inferredImport?: true; site?: string; line: number }>>>();
     /** The functions an imported dispatch map holds, from the module that declares it (re-exports followed). */
     const importedMap = (from: FileAnalysis, imp: { source: string; name: string }): { owner: FileAnalysis; held: MapHeld[] } | null => {
       // The walk is depth-bounded, which also ends a cycle of barrels.
@@ -605,11 +605,13 @@ export class JsPropCallbackResolver implements DispatchResolver {
       // A bare name the parent imports from a project module (`onClose={closeBench}`): the function is that module's export.
       const parentImports = importedBindings(parent.imports);
       const bind = (line: number, component: string, prop: string, handler: string, bound?: string, importSource?: string, creator?: string, handlerImport?: { source: string; name: string }, owner?: FileAnalysis) => {
+        let inferredImport = false;
         if (!handlerImport && !owner && !bound && !creator) {
           const named = cleanHandler(handler);
           // A parameter or destructured prop of that name shadows the import: it is the parent's prop handed on.
           const shadowed = !!named && (propKeyOf(parent, named, line) !== null || takesProp(parent, named));
           handlerImport = named && !shadowed && !handler.startsWith("<") ? parentImports.get(named) : undefined;
+          inferredImport = !!handlerImport;
         }
         const src = importSource ?? subByKey.get(tagKey(component));
         let childFile = src ? resolveTarget(src, parent.filePath, filePathMap) : null;
@@ -618,7 +620,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
         if (!childFile || !byPath.has(childFile.split("\u0000")[0]!)) return;
         const byProp = bindings.get(childFile) ?? bindings.set(childFile, new Map()).get(childFile)!;
         const list = byProp.get(prop) ?? byProp.set(prop, []).get(prop)!;
-        list.push({ parent: owner ?? parent, handler, ...(bound ? { bound } : {}), ...(creator ? { creator } : {}), ...(handlerImport ? { handlerImport } : {}), ...(owner ? { site: parent.filePath } : {}), line });
+        list.push({ parent: owner ?? parent, handler, ...(bound ? { bound } : {}), ...(creator ? { creator } : {}), ...(handlerImport ? { handlerImport } : {}), ...(inferredImport ? { inferredImport: true as const } : {}), ...(owner ? { site: parent.filePath } : {}), line });
       };
       for (const el of els) {
         const bound = propFunctionName(el.component!, el.event, el.line);
@@ -777,7 +779,9 @@ export class JsPropCallbackResolver implements DispatchResolver {
         const own = spans(b.parent).find((sp) => !parentSignatures.has(sp.symbol) && (sp.symbol === name || sp.symbol.endsWith(`.${name}`)));
         const fromMixin = own ? null : scopeMember(b.parent, name);
         // A function the file imports, held in a dispatch map it hands down (`{ save: saveClub }`).
-        const imported = own || fromMixin || !b.handlerImport ? null : importedExport(b.parent, b.handlerImport);
+        // An import the parent names itself joins only the child it binds on its own tag: a link drilled through a middle
+        // component would carry the middle's usage alone, and the gate could not tell the pages apart.
+        const imported = own || fromMixin || !b.handlerImport || (b.inferredImport && depth > 0) ? null : importedExport(b.parent, b.handlerImport);
         const returned = own || fromMixin || imported ? null : factoryMember(b.parent, name, b.line);
         if (own) out.push({ file: b.parent.filePath, span: own, usage });
         else if (imported) out.push({ file: imported.file, span: imported.span, usage });
