@@ -1876,8 +1876,7 @@ function specRouteHandlerLink(
   // handler has the operation's name serves it.
   if (opId && verb) {
     // A respelled handler (`get_club` for `getClub`) counts only inside the spec's own top-level folder: another service's is no handler of it.
-    const top = (f: string) => (f.includes("/") ? f.slice(0, f.indexOf("/")) : "");
-    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file) && (!r.loose || top(r.file) === top(sourceFile))) ?? [];
+    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file) && (!r.loose || topFolder(r.file) === topFolder(sourceFile))) ?? [];
     if (served.length === 1) {
       const r = served[0]!;
       const def = ctx.symbolIndex.get(r.file)?.get(r.handler) ?? { name: r.handler, line: r.line, endLine: r.line };
@@ -1896,6 +1895,11 @@ function specRouteHandlerLink(
     return link(cand, files[0]!, def);
   }
   return null;
+}
+
+/** A path's top-level folder (`""` for a file at the root). */
+function topFolder(f: string): string {
+  return f.includes("/") ? f.slice(0, f.indexOf("/")) : "";
 }
 
 /**
@@ -2505,6 +2509,12 @@ interface LinkMemos {
   packageDirFiles?: Map<string, string[]>;
   /** The language families in which some file holds a dispatch map (`familyHoldsMaps`; `""` = no family). */
   mapFamilies?: Set<string>;
+  /** `FileAnalysis.functions` by name per file path (`functionsNamed`); callers only read the lists. */
+  functionsByName?: Map<string, Map<string, FunctionRow[]>>;
+  /** `includedDefinition` per (file, name). */
+  includedDefinition?: Map<string, { file: string; def: SymbolDef } | null>;
+  /** The files that include a file and define a name (`includedByLinks`), per (file, name). */
+  includedBy?: Map<string, Array<{ file: string; symbol: string; line: number }>>;
 }
 
 /** Lookup tables built once per buildSymbolLinks run, shared by every call resolution. */
@@ -3917,7 +3927,7 @@ function callerClass(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: str
     for (const dot of [sourceSymbol.lastIndexOf("."), sourceSymbol.indexOf(".")]) {
       if (dot > 0 && ctx.classAt.has(memberKey(file, sourceSymbol.slice(0, dot)))) return sourceSymbol.slice(0, dot);
     }
-    const receiver = functionsNamed(analysis).get(sourceSymbol)?.find((f) => line >= f.line && line <= f.endLine)?.params.find((p) => p.isReceiver);
+    const receiver = functionsNamed(ctx, analysis).get(sourceSymbol)?.find((f) => line >= f.line && line <= f.endLine)?.params.find((p) => p.isReceiver);
     if (receiver) {
       const type = receiverTypeName(receiver.type, analysis.language as Language);
       return type && ctx.classAt.has(memberKey(file, type)) ? type : undefined;
@@ -3951,9 +3961,9 @@ function ownMemberOfOtherType(ctx: LinkContext, analysis: FileAnalysis, sourceSy
  * (`var Audio = factory.Make(); Audio.Click()` is a call on the local, never on a project class `Audio`). A binding
  * typed as the head itself leaves the call to the class, as for a member.
  */
-function localHidesClassHead(analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
+function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
   if (!pluginFor(analysis.language)?.bareMemberReceivers) return false;
-  const fn = findEnclosingCallable(analysis, sourceSymbol);
+  const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (!fn) return false;
   const lang = analysis.language as Language;
   const typed = (type: string | null | undefined): boolean => !type || (receiverTypeName(type, lang) || type) !== name;
@@ -5225,8 +5235,8 @@ function buildClassAt(analyses: FileAnalysis[]): Map<string, ClassInfo> {
 }
 
 /** Whether the enclosing callable has a parameter or a typed local of that name, hiding an import. */
-function shadowedLocally(analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
-  const fn = findEnclosingCallable(analysis, sourceSymbol);
+function shadowedLocally(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
+  const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
   return !!fn && (fn.params.some((p) => p.name === name) || !!fn.localTypes?.some((l) => l.name === name));
 }
 
@@ -5266,7 +5276,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       if (own && name.startsWith("<")) return { file, symbol: own.name, line: own.line };
       // A function nested in the seeding one (`def make(): def _handler(): …; return _handler`) is that one, never a
       // namesake nested in another function of the file.
-      const host = NAME.test(name) ? findEnclosingCallable(analysis, symbol) : null;
+      const host = NAME.test(name) ? findEnclosingCallable(ctx, analysis, symbol) : null;
       if (host) {
         const nested = analysis.functions.filter((f) => f.name === name && f.line > host.line && f.endLine <= host.endLine);
         if (nested.length === 1) return { file, symbol: nested[0]!.name, line: nested[0]!.line };
@@ -5348,8 +5358,8 @@ function callableMember(ctx: LinkContext, q: Parameters<CallableMemberQuestion>[
   if (!analysis) return false;
   const dot = q.symbol.indexOf(".");
   const written = q.receiver === "this"
-    ? dot > 0 ? q.symbol.slice(0, dot) : findEnclosingCallable(analysis, q.symbol)?.enclosingClass
-    : /^\w+$/.test(q.receiver) ? receiverDeclaredType(analysis, q.symbol, q.receiver) : null;
+    ? dot > 0 ? q.symbol.slice(0, dot) : findEnclosingCallable(ctx, analysis, q.symbol)?.enclosingClass
+    : /^\w+$/.test(q.receiver) ? receiverDeclaredType(ctx, analysis, q.symbol, q.receiver) : null;
   const name = written ? receiverTypeName(written, analysis.language) : null;
   let file = name ? locateClass(ctx, name, q.file, ctx.projectOf.get(q.file) ?? "root") : null;
   let cls = name;
@@ -5500,7 +5510,7 @@ function resolvePassedName(
     if (call.name.includes(".") || depth >= 3) return null;
     const factory = analysisAt.get(link.targetFile);
     const key = call.member;
-    const returned = factory && findEnclosingCallable(factory, link.targetSymbol)?.calls.find((c) => c.passed === "return" && c.returnedAs === key);
+    const returned = factory && findEnclosingCallable(ctx, factory, link.targetSymbol)?.calls.find((c) => c.passed === "return" && c.returnedAs === key);
     if (!factory) return null;
     if (!returned) {
       // Handed back through a sub-factory's result the factory spreads (`return { ...crud }`).
@@ -5601,7 +5611,7 @@ function spreadMember(
   member: string,
   depth: number,
 ): { file: string; symbol: string; line: number } | null {
-  const fn = findEnclosingCallable(factory, factorySymbol);
+  const fn = findEnclosingCallable(ctx, factory, factorySymbol);
   if (!fn?.returnedSpreads?.length || depth > 3) return null;
   const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
   const found = new Map<string, { file: string; symbol: string; line: number }>();
@@ -5612,7 +5622,7 @@ function spreadMember(
     const sub = call ? resolveCallToDefinition(factory.filePath, factorySymbol, call, factory, ctx) : null;
     if (!sub || (sub.strategy && GUESSING_STRATEGIES.has(sub.strategy))) continue;
     const subAt = analysisAt.get(sub.targetFile);
-    const subFn = subAt ? findEnclosingCallable(subAt, sub.targetSymbol) : null;
+    const subFn = subAt ? findEnclosingCallable(ctx, subAt, sub.targetSymbol) : null;
     if (!subAt || !subFn) continue;
     const returned = subFn.calls.find((c) => c.passed === "return" && c.returnedAs === member);
     const link = returned ? resolvePassedName(sub.targetFile, sub.targetSymbol, returned, subAt, ctx, depth + 1) : null;
@@ -5721,7 +5731,7 @@ function dispatchMapCallOnce(
   const deep = !MAP_CALL.test(call.name);
   const held = (calls: readonly CallInfo[] | undefined) =>
     (calls ?? []).filter((c) => c.passed === "property" && (!deep || c.libraryOption) && (named !== undefined ? c.returnedAs === named : c.returnedAs?.startsWith(`${holder}.`)));
-  const caller = findEnclosingCallable(analysis, sourceSymbol);
+  const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const bindsHolder = sourceSymbol !== "<setup>" && (caller?.params.some((p) => p.name === holder || (/^[{[]/.test(p.name) && bindsName(p.name, holder!))) || caller?.localTypes?.some((l) => l.name === holder));
   let scoped: Array<{ scope: string; entry: CallInfo }> = held(caller?.calls).map((entry) => ({ scope: sourceSymbol, entry }));
   if (scoped.length === 0) {
@@ -5783,7 +5793,7 @@ function recordCall(
   ctx: LinkContext,
 ): SymbolLink | null | undefined {
   if (RECORD_ENTRY_CALLS.has(call)) return undefined;
-  const caller = findEnclosingCallable(analysis, sourceSymbol);
+  const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
   // The scopes the caller sees, innermost first: its own, those of the functions around it, the module's.
   let scopesMemo: Array<NonNullable<typeof caller>> | undefined;
   const scopesOf = () => scopesMemo ??= [caller, ...analysis.functions.filter((f) => caller && f !== caller && f.name !== "<setup>" && f.line <= caller.line && f.endLine >= caller.endLine).sort((a, b) => b.line - a.line), analysis.functions.find((f) => f.name === "<setup>")]
@@ -5865,7 +5875,7 @@ function importedDispatchMapCall(
   analysis: FileAnalysis,
   ctx: LinkContext,
 ): SymbolLink | null | undefined {
-  const caller = findEnclosingCallable(analysis, sourceSymbol);
+  const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (caller?.params.some((p) => p.name === local || (/^[{[]/.test(p.name) && bindsName(p.name, local))) || caller?.localTypes?.some((l) => l.name === local)) return undefined;
   const found = importedDefinition(ctx, sourceFile, local, 0, new Set());
   if (!found || found.namespace) return undefined;
@@ -6121,8 +6131,8 @@ function resolveCallUnscoped(
     const asNew = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, name: `new ${call.name.replace(/::/g, ".")}` }, analysis, ctx, reference);
     link = asNew && asNew.strategy === "constructor" ? { ...asNew, callName: call.name } : null;
   }
-  // One of several values a descriptor holds under a key (`CallInfo.alternative`): whichever strategy found it, never surer than a guess.
   if (link && call.jump) link = { ...link, jump: true };
+  // One of several values a descriptor holds under a key (`CallInfo.alternative`): whichever strategy found it, never surer than a guess.
   return link && call.alternative && link.confidence !== "AMBIGUOUS" ? { ...link, confidence: "AMBIGUOUS" } : link;
 }
 
@@ -6264,7 +6274,7 @@ function resolveCallToDefinitionBody(
   // parameter is what the body calls, never the import it shadows.
   // So is a destructured one (`function k({ boost })`).
   if (!isQualified && !reference && call.kind === "cross-file"
-    && findEnclosingCallable(analysis, sourceSymbol)?.params.some((p) => p.name === call.name || (/^[{[]/.test(p.name) && bindsName(p.name, call.name)))) return null;
+    && findEnclosingCallable(ctx, analysis, sourceSymbol)?.params.some((p) => p.name === call.name || (/^[{[]/.test(p.name) && bindsName(p.name, call.name)))) return null;
   // A function declared inside the caller, or inside one enclosing it, is what a bare
   // name calls — before the file's top-level namesake or an import of that name.
   const bareName = !isQualified && !reference && (call.kind === "internal" || call.kind === "cross-file");
@@ -6272,7 +6282,7 @@ function resolveCallToDefinitionBody(
   if (bareName && pluginFor(analysis.language)?.lexicalCallScope) {
     // Where names are lexical, the caller's own declarations come first — a class or function
     // its body declares —, then its parameters, then what the scopes around it declare.
-    const caller = findEnclosingCallable(analysis, sourceSymbol);
+    const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
     const inCaller = (line: number, endLine: number) => !!caller && caller.line < line && endLine <= caller.endLine;
     const local = localClassDefinition(ctx, analysis, call);
     if (local && inCaller(local.line, local.endLine)) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
@@ -6319,7 +6329,7 @@ function resolveCallToDefinitionBody(
     const moduleImport = parts.length === 2 && !call.target.includes("/") && !(targetFile && symbolIndex.get(targetFile)?.has(call.name))
       ? analysis.imports.find((i) => i.source === call.target && !i.isType && i.specifiers.includes(parts[0]!))
       : undefined;
-    if (moduleImport && !shadowedLocally(analysis, sourceSymbol, parts[0]!)) {
+    if (moduleImport && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const moduleName = moduleImport.aliases?.[parts[0]!] ?? parts[0]!;
       const subSource = `${call.target}${call.target.endsWith(".") ? "" : "."}${moduleName}`;
       const sub = ownResolver ? ownResolver(sourceFile, subSource, leafName, importResolveContext(ctx)) : resolveTarget(subSource, sourceFile, filePathMap);
@@ -6448,7 +6458,7 @@ function resolveCallToDefinitionBody(
   // member, then its bases' — never whichever class of the file declares it
   // first — and never another class's from a free function.
   // A bare or `self.` call in a method of the class object runs on the class (Ruby `def self.x`).
-  const callerSide = (): "instance" | "class" => (findEnclosingCallable(analysis, sourceSymbol)?.classLevel ? "class" : "instance");
+  const callerSide = (): "instance" | "class" => (findEnclosingCallable(ctx, analysis, sourceSymbol)?.classLevel ? "class" : "instance");
   const ownerClass = !isQualified && !reference && !bareIsFunction && call.kind === "internal" && targetFile === sourceFile
     ? callerClass(ctx, analysis, sourceSymbol, call.line)
     : undefined;
@@ -6588,7 +6598,7 @@ function resolveCallToDefinitionBody(
   // A `super(…)` that is only the receiver of a member call on the same line
   // (Python `super().save()`) is resolved through that member call instead.
   if (!def && call.kind === "internal" && call.name === "super") {
-    const asReceiver = findEnclosingCallable(analysis, sourceSymbol)?.calls
+    const asReceiver = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls
       .some((c) => c.line === call.line && /^super\s*(?:\([^]*\))?\s*\./.test(c.name));
     return asReceiver ? null : superTarget(ctx, analysis, sourceFile, sourceSymbol, mkLink);
   }
@@ -6844,14 +6854,14 @@ function resolveCallToDefinitionBody(
   // Without an explicit import this is at best INFERRED.
   // A name that keeps only the last names of a longer path (`CallInfo.receiverCut`: `s.Controller.Delete` read as
   // `Controller.Delete`) names no class — its first name is a field or a value, and a namesake class is a guess.
-  if (!def && isQualified && !cutNameNamesNoType(analysis, call) && !(parts.length === 2 && localHidesClassHead(analysis, sourceSymbol, parts[0]!))) {
+  if (!def && isQualified && !cutNameNamesNoType(analysis, call) && !(parts.length === 2 && localHidesClassHead(ctx, analysis, sourceSymbol, parts[0]!))) {
     const nestedMiss = { value: false };
     const link = classNameMember(ctx, analysis, sourceFile, parts, mkLink, call.line, isPathCall(analysis, call) ? call : undefined, nestedMiss);
     if (link) return link;
     // The owner path names a nested type that has no such member: a namesake's member is no guess for it.
     if (nestedMiss.value) return null;
     // `Lineup.Scout.IsHomeKit()` written through the tail of the class's namespace, which the caller's own namespace completes.
-    if (parts.length >= 3 && manifestFor(analysis.language as Language)?.nestedPackageLookup && !shadowedLocally(analysis, sourceSymbol, parts[0]!)) {
+    if (parts.length >= 3 && manifestFor(analysis.language as Language)?.nestedPackageLookup && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const viaNamespace = namespaceHeadMember(ctx, analysis, parts, mkLink, call.line);
       if (viaNamespace) return viaNamespace;
     }
@@ -7062,7 +7072,7 @@ function resolveCallToDefinitionBody(
   // `\App\money()` is absolute and `Sub\money()` relative to the namespace.
   if (!def && !isQualified && call.kind === "internal" && (analysis.declaredNamespace || call.name.includes("\\"))) {
     // A free function of a later namespace in a file opening several states its own (`FunctionInfo.namespace`).
-    const ns = findEnclosingCallable(analysis, sourceSymbol)?.namespace ?? analysis.declaredNamespace;
+    const ns = findEnclosingCallable(ctx, analysis, sourceSymbol)?.namespace ?? analysis.declaredNamespace;
     const name = call.name;
     const candidates = name.startsWith("\\")
       ? [name.slice(1)]
@@ -7205,7 +7215,7 @@ function resolveCallToDefinitionBody(
         // as a class of its own, may serve it. A chain the linker cannot type keeps the head's type as before.
         const chainType = parts.length > 2 && !call.receiverType ? chainReceiverType(ctx, analysis, sourceFile, sourceSymbol, call) : null;
         const declared = (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
-          ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2));
+          ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2));
         const tgtClass = entry.def.name.includes(".") ? entry.def.name.split(".")[0]! : null;
         const declEntry = declared ? classEntryFor(classCatalog.get(declared), sourceFile) : undefined;
         // An extension method is called on a type that does not declare it
@@ -7216,15 +7226,15 @@ function resolveCallToDefinitionBody(
         // Only the class the method is called on: `PlayerService.instance.sync()` is called on what `instance` holds, which
         // an extension of another name may serve.
         const headEntry = /^[A-Z]/.test(head) ? classEntryFor(classCatalog.get(head), sourceFile) : undefined;
-        const classHead = !!headEntry && parts.length === 2 && extensionFamily(headEntry.file) === extensionFamily(sourceFile) && !shadowedLocally(analysis, sourceSymbol, head);
+        const classHead = !!headEntry && parts.length === 2 && extensionFamily(headEntry.file) === extensionFamily(sourceFile) && !shadowedLocally(ctx, analysis, sourceSymbol, head);
         // A capitalized two-part call whose head is no project class (`MaterialApp.router`, `HttpClient.get`)
         // is a library type: a unique project method of the leaf is coincidence.
-        const libraryClassHead = !headEntry && /^[A-Z]/.test(head) && parts.length === 2 && !shadowedLocally(analysis, sourceSymbol, head);
+        const libraryClassHead = !headEntry && /^[A-Z]/.test(head) && parts.length === 2 && !shadowedLocally(ctx, analysis, sourceSymbol, head);
         // Where a capitalized name is a constant looked up lexically (`lexicalConstants`: Ruby `I18n.t`),
         // one no class or module of the project spells is a library's: its methods are never a project
         // method of the same name.
         const foreignConstant = !headEntry && /^[A-Z]/.test(head) && !!manifestFor(analysis.language as Language)?.lexicalConstants &&
-          !projectConstantNames(ctx).has(head) && !shadowedLocally(analysis, sourceSymbol, head);
+          !projectConstantNames(ctx).has(head) && !shadowedLocally(ctx, analysis, sourceSymbol, head);
         // Where classes bind only through the file's evidence (`classNamesByEvidence`), a class head that
         // Strategy 4 refused is not found again by its method's name being unique.
         // A module written as a lowercase receiver that no class of the project is (`modulesAsReceivers`) is a
@@ -7293,7 +7303,7 @@ function resolveCallToDefinitionBody(
         // such a call (`rec := httptest.NewRecorder()`, `resp := (*c).Response()`).
         const foreignValue = packageScoped(analysis.language) && (
           callsOutside(parts.slice(0, -1), analysis, ctx) ||
-          (findEnclosingCallable(analysis, sourceSymbol)?.localTypes ?? []).some((l) => {
+          (findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes ?? []).some((l) => {
             const from = l.name === head ? l.from?.split(".") : undefined;
             return !!from && from.length > 1 &&
               ((from.length === 2 && headNamesForeignPackage(analysis, from[0]!, ctx)) || callsOutside(from, analysis, ctx));
@@ -7302,7 +7312,7 @@ function resolveCallToDefinitionBody(
         // type for the name to match: the only definition of the leaf is coincidence — unless the
         // parameter is named exactly for the target's class (`|match_report|` → `MatchReport`).
         const untypedReceiver = !(namedType && tgtClass!.split(/::|\./).pop() === namedType) &&
-          !!findEnclosingCallable(analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
+          !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
         const outOfScope = !!tgtClass && isPathCall(analysis, call) && !pathCallInScope(ctx, analysis, sourceFile, call, tgtClass, entry.file);
         if (!untypedReceiver && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
@@ -7434,6 +7444,7 @@ function receiverCutName(analysis: FileAnalysis, call: CallInfo): boolean {
  * class. Null when nothing declares it — dynamic receivers stay heuristic.
  */
 function receiverDeclaredType(
+  ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
   head: string,
@@ -7453,7 +7464,7 @@ function receiverDeclaredType(
     }
     return bare;
   };
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (callable) {
     const local = callable.localTypes?.find((l) => l.name === head);
     // A soft local types the calls on it, but never vetoes the name guess a chain off it falls back to.
@@ -7471,27 +7482,32 @@ function receiverDeclaredType(
 }
 
 type FunctionRow = FileAnalysis["functions"][number];
-const functionsByNameCache = new WeakMap<FileAnalysis["functions"], { length: number; by: Map<string, FunctionRow[]> }>();
-/** The file's functions by name, in list order: one lookup per call, not a scan. Rebuilt when the list grew or shrank. */
-function functionsNamed(analysis: FileAnalysis): Map<string, FunctionRow[]> {
-  const cached = functionsByNameCache.get(analysis.functions);
-  if (cached && cached.length === analysis.functions.length) return cached.by;
-  const by = new Map<string, FunctionRow[]>();
-  for (const f of analysis.functions) {
-    const list = by.get(f.name);
-    if (list) list.push(f);
-    else by.set(f.name, [f]);
+/**
+ * The file's functions by name, in list order: one lookup per call, not a scan. Built on first use per file
+ * and kept for the run: the linker never edits `functions` (the edits that touch it all run before linking).
+ */
+function functionsNamed(ctx: LinkContext, analysis: FileAnalysis): Map<string, FunctionRow[]> {
+  const memo = (ctx.memos.functionsByName ??= new Map());
+  let by = memo.get(analysis.filePath);
+  if (!by) {
+    by = new Map<string, FunctionRow[]>();
+    for (const f of analysis.functions) {
+      const list = by.get(f.name);
+      if (list) list.push(f);
+      else by.set(f.name, [f]);
+    }
+    memo.set(analysis.filePath, by);
   }
-  functionsByNameCache.set(analysis.functions, { length: analysis.functions.length, by });
   return by;
 }
 
 /** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`. */
 function findEnclosingCallable(
+  ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
 ): FileAnalysis["functions"][number] | null {
-  const fn = functionsNamed(analysis).get(sourceSymbol)?.[0];
+  const fn = functionsNamed(ctx, analysis).get(sourceSymbol)?.[0];
   if (fn) return fn;
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
@@ -7521,7 +7537,7 @@ function dottedModuleMember(
   const bound = analysis.imports
     .flatMap((i) => i.source === call.target && i.isNamespace && !i.isType ? i.specifiers.filter((s) => call.name.startsWith(`${s}.`)) : [])
     .sort((a, b) => b.length - a.length)[0];
-  if (!bound || shadowedLocally(analysis, sourceSymbol, bound.split(".")[0]!)) return null;
+  if (!bound || shadowedLocally(ctx, analysis, sourceSymbol, bound.split(".")[0]!)) return null;
   const rest = parts.slice(bound.split(".").length);
   const leaf = rest[rest.length - 1];
   if (!leaf) return null;
@@ -7789,7 +7805,7 @@ function functionThroughNamespace(
   leafName: string,
   isQualified: boolean,
 ): { file: string; def: SymbolDef } | null {
-  const callerNs = findEnclosingCallable(analysis, sourceSymbol)?.namespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
+  const callerNs = findEnclosingCallable(ctx, analysis, sourceSymbol)?.namespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
   const outward = (path: string): string[] => {
     const out: string[] = [];
     const segs = callerNs ? callerNs.split("::") : [];
@@ -8488,7 +8504,7 @@ function resolveThroughDeclaredType(
   // A parameter a nested block's own untyped declaration hides at this site (`CallInfo.boundLocally` on a dotted
   // call): its declared type is not the receiver's. A typed block element (`localTypes` with type/from) still is.
   if (call.boundLocally && !receiver[0]!.ctor && !receiver[0]!.call) {
-    const callable = findEnclosingCallable(analysis, sourceSymbol);
+    const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
     const head = receiver[0]!.name;
     if (callable?.params.some((p) => p.name === head)
       && !callable.localTypes?.some((l) => l.name === head && (l.type || l.from || l.qualifier))) return null;
@@ -8611,7 +8627,7 @@ function receiverTypeRefuses(
   // `league.relegate`), a field of that name is not the receiver at all.
   const head = receiver[0]!;
   if (head.ctor || head.call) return false;
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const key = nameKey(analysis.language, head.name);
   const dot = sourceSymbol.indexOf(".");
   const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
@@ -8667,7 +8683,7 @@ function chainPoint(
   } else if (receiver.length >= 2 && !head.call && SELF_HEADS.has(head.name)) {
     const own = receiver[1]!;
     // Inside an extension function, `this` is its receiver (`this.bay.count()` in `fun Garage.total()`).
-    const self = consumer ? null : receiverPoint(ctx, analysis, sourceFile, findEnclosingCallable(analysis, sourceSymbol));
+    const self = consumer ? null : receiverPoint(ctx, analysis, sourceFile, findEnclosingCallable(ctx, analysis, sourceSymbol));
     // An instance member the callable itself states the type of (`localTypes` named `this.club`: a plugin read it off
     // the object `this` is, a Vue component's `data()`), where no class is the receiver.
     const stated = !self && !consumer && !own.call ? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, `${head.name}.${own.name}`, depth) : null;
@@ -8743,7 +8759,7 @@ function chainPoint(
     const guard = `${sourceFile}\0${sourceSymbol}\0${head.name}.${rest[0]?.name ?? ""}`;
     if (!point && rest[0]?.call && !resolvingPackageCalls.has(guard) && analysis.imports.some((i) => i.specifiers.includes(head.name) || i.source.split(/[./\\:]/).pop() === head.name)) {
       const name = `${head.name}.${rest[0].name}`;
-      const written = findEnclosingCallable(analysis, sourceSymbol)?.calls.find((c) => c.name === name);
+      const written = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.find((c) => c.name === name);
       resolvingPackageCalls.add(guard);
       let link: SymbolLink | null;
       try {
@@ -8854,7 +8870,7 @@ function wrappedHead(
   const key = nameKey(analysis.language, name);
   let type: string | undefined;
   if (!viaSelf) {
-    const callable = findEnclosingCallable(analysis, sourceSymbol);
+    const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
     const locals = callable?.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [];
     if (locals.length > 0) {
       // One declaration with a written type: a name several blocks declare, or one a call initializes, decides nothing.
@@ -9084,7 +9100,7 @@ function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, source
   if (!def || def.name !== name) return null;
   // The enclosing class's own member of that name is the call's target, however little its return type says; a parameter or local of the name is no function of the file.
   if (consumer && symbolIn(ctx, sourceFile, `${consumer}.${name}`)) return null;
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (callable?.params.some((p) => p.name === name) || callable?.localTypes?.some((l) => l.name === name)) return null;
   return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: "", typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
@@ -9100,7 +9116,7 @@ const MAX_RESULT_DEPTH = 4;
 function functionOfDef(ctx: LinkContext, file: string, def: SymbolDef): { analysis: FileAnalysis; fn: FunctionInfo; owner: string } | null {
   const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
   if (!analysis) return null;
-  const fn = analysis.functions.find((f) => f.name === def.name && f.line === def.line) ?? findEnclosingCallable(analysis, def.name);
+  const fn = analysis.functions.find((f) => f.name === def.name && f.line === def.line) ?? findEnclosingCallable(ctx, analysis, def.name);
   if (!fn) return null;
   const dot = def.name.lastIndexOf(".");
   const owner = dot > 0 && ctx.classAt.has(memberKey(file, def.name.slice(0, dot))) ? def.name.slice(0, dot) : "";
@@ -9194,7 +9210,7 @@ function importedFunctionLink(
   const scoped = !shared && !ownMember && !analysis.functions.some((f) => f.name === name) && !symbolIn(ctx, sourceFile, name) && !!inScopeMember(ctx, analysis, name);
   const writes = (fn: FunctionInfo | null | undefined): CallInfo | undefined =>
     fn?.calls.find((c) => c.name === name && (c.kind === "cross-file" || ((shared || scoped) && c.kind === "internal")));
-  const own = findEnclosingCallable(analysis, sourceSymbol);
+  const own = findEnclosingCallable(ctx, analysis, sourceSymbol);
   let written = writes(own);
   // A function written in place (a held callback, `<watch@12>`) types a local it closes over by an initializer the
   // function around it writes: the call is looked up there, innermost first, and resolved in that function's scope.
@@ -9267,7 +9283,7 @@ function argumentDeclaredType(
   consumer: string,
   arg: string,
 ): { type: string; file: string } | null {
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const own = /^(?:this|self)\.(.+)$/.exec(arg);
   if (!own) {
     const key = nameKey(analysis.language, arg);
@@ -9462,7 +9478,7 @@ function genericResult(
  * function writes it, resolved like any other — guarded, since typing a local resolves the very call that reads it.
  */
 function qualifiedFunctionLink(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): SymbolLink | null {
-  const call = findEnclosingCallable(analysis, sourceSymbol)?.calls.find((c) => c.name === name);
+  const call = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.find((c) => c.name === name);
   if (!call) return null;
   const guard = `${analysis.filePath}\0${sourceSymbol}\0${name}()`;
   if (resolvingPackageCalls.has(guard)) return null;
@@ -9559,7 +9575,7 @@ function chainDeclaredType(
  * method or a namesake of another module. Any other binding of the name, or two modules, decides nothing.
  */
 function moduleLocalCall(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, head: string, leaf: string, mkLink: MkLink): SymbolLink | null {
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (!callable || sourceSymbol === "<setup>") return null;
   const key = nameKey(analysis.language, head);
   const locals = callable.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [];
@@ -10036,7 +10052,7 @@ function scopedNameUncached(
   /** Receives one point per branch when the local's initializers type it differently, each typed. */
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const key = nameKey(analysis.language, name);
   let local = callable?.localTypes?.find((l) => nameKey(analysis.language, l.name) === key);
   if (local?.aliasOf !== undefined && !local.type && !local.qualifier && !local.from) {
@@ -11421,15 +11437,45 @@ function textualInclude(language: string | undefined): boolean {
  * tried first): null when no file or more than one defines it. A dotted symbol is a member, not a paragraph.
  */
 function includedDefinition(ctx: LinkContext, file: string, name: string): { file: string; def: SymbolDef } | null {
+  const memo = (ctx.memos.includedDefinition ??= new Map());
+  const key = `${file}\0${name}`;
+  if (memo.has(key)) return memo.get(key)!;
   let found: { file: string; def: SymbolDef } | null = null;
   for (const f of includeClosure(ctx, file)) {
     if (f === file) continue;
     const def = symbolIn(ctx, f, name);
     if (!def || def.name.includes(".")) continue;
-    if (found) return null;
+    if (found) {
+      found = null;
+      break;
+    }
     found = { file: f, def };
   }
+  memo.set(key, found);
   return found;
+}
+
+/** A link for a call to the definition of `targetSymbol`, in the field order every strategy writes. */
+function callLink(
+  sourceFile: string,
+  sourceSymbol: string,
+  call: CallInfo,
+  target: { file: string; symbol: string; line: number },
+  confidence: Confidence,
+  strategy: SymbolLinkStrategy,
+): SymbolLink {
+  return {
+    sourceFile,
+    sourceSymbol,
+    sourceLine: call.line,
+    callName: call.name,
+    targetFile: target.file,
+    targetSymbol: target.symbol,
+    targetLine: target.line,
+    confidence,
+    strategy,
+    relation: relationForStrategy(strategy),
+  };
 }
 
 /**
@@ -11460,25 +11506,23 @@ function includersOf(ctx: LinkContext, file: string): readonly string[] {
  */
 function includedByLinks(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): SymbolLink[] {
   if (call.kind !== "internal" || call.entry || call.passed || call.read || call.name.includes(".") || !textualInclude(analysis.language)) return [];
-  const out: SymbolLink[] = [];
-  for (const includer of includersOf(ctx, analysis.filePath)) {
-    const def = symbolIn(ctx, includer, call.name);
-    if (!def || def.name.includes(".")) continue;
-    out.push({
-      sourceFile: analysis.filePath,
-      sourceSymbol,
-      sourceLine: call.line,
-      callName: call.name,
-      targetFile: includer,
-      targetSymbol: def.name,
-      targetLine: def.line,
-      confidence: "INFERRED",
-      strategy: "import-file",
-      relation: relationForStrategy("import-file"),
-      ...(call.jump ? { jump: true as const } : {}),
-    });
+  // The includers that define the name depend on the file and the name only; a copybook called from many paragraphs asks once.
+  const memo = (ctx.memos.includedBy ??= new Map());
+  const key = `${analysis.filePath}\0${call.name}`;
+  let targets = memo.get(key);
+  if (!targets) {
+    targets = [];
+    for (const includer of includersOf(ctx, analysis.filePath)) {
+      const def = symbolIn(ctx, includer, call.name);
+      if (!def || def.name.includes(".")) continue;
+      targets.push({ file: includer, symbol: def.name, line: def.line });
+    }
+    memo.set(key, targets);
   }
-  return out;
+  return targets.map((t: { file: string; symbol: string; line: number }) => {
+    const link = callLink(analysis.filePath, sourceSymbol, call, t, "INFERRED", "import-file");
+    return call.jump ? { ...link, jump: true as const } : link;
+  });
 }
 
 /**
@@ -11534,11 +11578,7 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
   const hits = entryPrograms(ctx, family).get(callablesFoldCase(analysis.language) ? name.toLowerCase() : name);
   if (!hits || hits.length !== 1) return null;
   const hit = hits[0]!;
-  return {
-    sourceFile, sourceSymbol, sourceLine: call.line, callName: call.name,
-    targetFile: hit.file, targetSymbol: hit.name, targetLine: hit.line,
-    confidence, strategy: "direct", relation: relationForStrategy("direct"),
-  };
+  return callLink(sourceFile, sourceSymbol, call, { file: hit.file, symbol: hit.name, line: hit.line }, confidence, "direct");
 }
 
 /**
@@ -11552,7 +11592,7 @@ interface NamespaceScope {
 }
 
 function namespaceScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string): NamespaceScope {
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const dot = sourceSymbol.indexOf(".");
   const owner = dot > 0 && !sourceSymbol.startsWith("route:") ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot))) : undefined;
   const ns = callable?.namespace ?? owner?.namespace;
@@ -11984,7 +12024,7 @@ function collectionExtensionLink(
   ctx.collectionExtensions ??= buildCollectionExtensionIndex(ctx.analyses);
   const candidates = ctx.collectionExtensions.get(method)?.filter((d) => sameTypeSpace(sourceFile, analysis.language, d.file, d.language));
   if (!candidates?.length) return null;
-  const callable = findEnclosingCallable(analysis, sourceSymbol);
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const field = (name: string): string | null | undefined =>
     consumer ? ctx.classAt.get(memberKey(sourceFile, consumer))?.properties.find((p) => nameKey(analysis.language, p.name) === nameKey(analysis.language, name))?.type : null;
   let written: string | null | undefined;

@@ -5,7 +5,44 @@ type ApiCall = DataSourceInfo & { filePath: string };
 
 /** The service a generated class is named for, without its role word: `PlayerService` → `player`. */
 const ROLE_SUFFIX = /(?:Service|Api|Client)$/;
+/** A source file's script extension, which an import leaves out. */
+const SCRIPT_EXT = /\.(?:[cm]?[jt]sx?|svelte|vue)$/;
 const stemOf = (name: string): string => name.replace(ROLE_SUFFIX, "").replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+
+/**
+ * Whether an import source names a folder the tree lacks: a relative path, a project path the import index already
+ * read an alias into, or a project alias (`$lib/…`, `@/…`,
+ * `~/…`, `#…`), that matches no analysed file and no folder holding one. A bare specifier is a package
+ * (`@sdk/club`, declared or not) and never a generated folder; an alias is read from the importer's package up, by the
+ * root convention (`$lib` is `src/lib`, `@` and `~` are `src`). A generator's output folder that exists but is unanalysed (git-ignored, built) is not told apart from a
+ * present one: only an absent folder counts.
+ */
+function absentFolder(file: string, source: string, present: ReadonlySet<string>): boolean {
+  if (source.startsWith("./") || source.startsWith("../")) {
+    const parts = file.split("/").slice(0, -1);
+    for (const seg of source.split("/")) {
+      if (seg === "..") parts.pop();
+      else if (seg !== "." && seg !== "") parts.push(seg);
+    }
+    const target = parts.join("/").replace(SCRIPT_EXT, "");
+    return !present.has(target);
+  }
+  // An alias the import index already read: a project path (`web/src/lib/gen`), told from a package by its first folder.
+  if (present.has(source.split("/")[0]!)) return !present.has(source.replace(SCRIPT_EXT, ""));
+  const alias = /^(\$[A-Za-z]\w*|@|~|#[\w-]*)\/(.+)$/.exec(source);
+  if (!alias) return false;
+  const rest = alias[2]!.replace(/\/$/, "").replace(SCRIPT_EXT, "");
+  // The alias roots a package declares: `$lib` is `src/lib`, `@` and `~` are `src` (or the package folder), by convention.
+  const roots = alias[1]!.startsWith("$") ? [`src/${alias[1]!.slice(1)}`] : ["src", ""];
+  const dirs = file.split("/").slice(0, -1);
+  for (let n = dirs.length; n >= 0; n--) {
+    const base = dirs.slice(0, n).join("/");
+    for (const root of roots) {
+      if (present.has([base, root, rest].filter(Boolean).join("/"))) return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Static calls on a generated service class, as requests to the operations of the repository's own spec.
@@ -23,41 +60,6 @@ const stemOf = (name: string): string => name.replace(ROLE_SUFFIX, "").replace(/
  * The row is the contract call a client proxy makes (`contract: { type, method }`); the route linker
  * joins it to the spec row, and on to the code route implementing it.
  */
-/**
- * Whether an import source names a folder the tree lacks: a relative path, a project path the import index already
- * read an alias into, or a project alias (`$lib/…`, `@/…`,
- * `~/…`, `#…`), that matches no analysed file and no folder holding one. A bare specifier is a package
- * (`@sdk/club`, declared or not) and never a generated folder; an alias is read from the importer's package up, by the
- * root convention (`$lib` is `src/lib`, `@` and `~` are `src`). A generator's output folder that exists but is unanalysed (git-ignored, built) is not told apart from a
- * present one: only an absent folder counts.
- */
-function absentFolder(file: string, source: string, present: ReadonlySet<string>): boolean {
-  if (source.startsWith("./") || source.startsWith("../")) {
-    const parts = file.split("/").slice(0, -1);
-    for (const seg of source.split("/")) {
-      if (seg === "..") parts.pop();
-      else if (seg !== "." && seg !== "") parts.push(seg);
-    }
-    const target = parts.join("/").replace(/\.(?:[cm]?[jt]sx?|svelte|vue)$/, "");
-    return !present.has(target);
-  }
-  // An alias the import index already read: a project path (`web/src/lib/gen`), told from a package by its first folder.
-  if (present.has(source.split("/")[0]!)) return !present.has(source.replace(/\.(?:[cm]?[jt]sx?|svelte|vue)$/, ""));
-  const alias = /^(\$[A-Za-z]\w*|@|~|#[\w-]*)\/(.+)$/.exec(source);
-  if (!alias) return false;
-  const rest = alias[2]!.replace(/\/$/, "").replace(/\.(?:[cm]?[jt]sx?|svelte|vue)$/, "");
-  // The alias roots a package declares: `$lib` is `src/lib`, `@` and `~` are `src` (or the package folder), by convention.
-  const roots = alias[1]!.startsWith("$") ? [`src/${alias[1]!.slice(1)}`] : ["src", ""];
-  const dirs = file.split("/").slice(0, -1);
-  for (let n = dirs.length; n >= 0; n--) {
-    const base = dirs.slice(0, n).join("/");
-    for (const root of roots) {
-      if (present.has([base, root, rest].filter(Boolean).join("/"))) return false;
-    }
-  }
-  return true;
-}
-
 export function specClientCalls(
   analyses: readonly FileAnalysis[],
   /** The project file an imported name comes from (`importIndex.localFor`). */
