@@ -5,6 +5,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { RouteFact, RouteInfo } from "../../../../types/analysis.js";
 import type { RouteExtractor } from "../../../routes/base.js";
 import { visitExpressRoute, applyRouterLevelGuards } from "./express.js";
+import { collectMountedRouters } from "./express-mounted-routers.js";
 import { collectPathHelperCalls } from "./path-helpers.js";
 import { collectRouteArrays, resolveRouteWrappers, visitReactRouterRoute } from "./react-router.js";
 import {
@@ -98,6 +99,8 @@ export const javascriptRouteExtractor: RouteExtractor = {
     applyRouterLevelGuards(tree.rootNode, express, sourceText, facts);
     // Calls handing a router and a path to a helper that registers the route (path-helpers.ts).
     if (facts) collectPathHelperCalls(tree.rootNode, sourceText, facts);
+    // Routers another module owns, mounted by a function or a call that yields them (express-mounted-routers.ts).
+    if (facts) collectMountedRouters(tree.rootNode, sourceText, facts);
     // Fastify / hapi plugins registered under a prefix: inline ones prefix their routes here,
     // imported ones become mounts for the project mount pass.
     if (mayRegisterPlugins(sourceText)) {
