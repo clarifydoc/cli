@@ -24,6 +24,12 @@ export const GO_INITIAL_FACT = "dart:go-initial";
 /** A nested GoRoute's full path (`/league` + `table` = `/league/table`), keyed by the line it opens on. */
 export const GO_COMPOSED_FACT = "dart:go-composed";
 
+/** An auto_route top-level `AutoRoute(page: XRoute.page, initial: true)`: the page it is generated for opens the app. */
+export const AUTO_INITIAL_FACT = "dart:auto-initial";
+
+/** An auto_route route class names its page: `AlbumRoute` is generated for `AlbumPage` (the `replaceInRouteName: 'Page,Route'` convention). Any other target is the screen itself. */
+export const screenOfTarget = (target: string): string => (/^[A-Z]\w+Route$/.test(target) ? target.replace(/Route$/, "Page") : target);
+
 interface GoRouteFact {
   cls: string;
   field: string;
@@ -134,6 +140,32 @@ function initialLocation(call: string): string | null {
   }
   const m = /\binitialLocation\s*:\s*(?:'([^']*)'|"([^"]*)")/.exec(top);
   return m ? (m[1] ?? m[2]!) : null;
+}
+
+/**
+ * auto_route's `initial: true`: of the routes a file lists, only a top-level one (not inside another
+ * route's `children:`, whose `initial` is that parent's default child) names the app's start page.
+ * Recorded as a fact; {@link goRouterResolver} marks the screen of that name.
+ */
+export function autoRouteInitials(lines: string[], facts: RouteFact[] | undefined): void {
+  if (!facts) return;
+  const calls: { start: number; end: number; own: string; line: number }[] = [];
+  let at = 0;
+  const lineStart: number[] = [];
+  for (const l of lines) { lineStart.push(at); at += l.length + 1; }
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\/\//.test(lines[i]!)) continue;
+    for (const m of lines[i]!.matchAll(/\b(?:AutoRoute|CustomRoute|AdaptiveRoute|MaterialRoute|CupertinoRoute)\s*\(/g)) {
+      const text = callText(lines, i, m.index!);
+      const start = lineStart[i]! + m.index!;
+      calls.push({ start, end: start + text.length, own: text.split(/\bchildren\s*:/)[0]!, line: i + 1 });
+    }
+  }
+  for (const c of calls) {
+    if (!/\binitial\s*:\s*true\b/.test(c.own) || calls.some((p) => p.start < c.start && p.end > c.end)) continue;
+    const page = /\bpage\s*:\s*([A-Z]\w*Route)\.page\b/.exec(c.own)?.[1];
+    if (page) facts.push({ kind: AUTO_INITIAL_FACT, line: c.line, data: { page: screenOfTarget(page) } });
+  }
 }
 
 /** `'/details': (context) => DetailsPage(),` / `TablePage.routeName: (c) { return const TablePage(); }` — one entry of a routes table. */
@@ -251,6 +283,21 @@ function markInitialRoutes(analyses: FileAnalysis[]): void {
   }
 }
 
+/** The screens named by an auto_route `initial: true` fact: same project, never a test or example folder unless the router is there. */
+function markAutoInitialScreens(analyses: FileAnalysis[]): void {
+  for (const a of analyses) {
+    for (const fact of a.routeFacts ?? []) {
+      if (fact.kind !== AUTO_INITIAL_FACT) continue;
+      const page = (fact.data as { page: string }).page;
+      const sideOk = SIDE_PACKAGE_RE.test(a.filePath);
+      for (const b of analyses) {
+        if (b.projectId !== a.projectId || (!sideOk && SIDE_PACKAGE_RE.test(b.filePath))) continue;
+        for (const s of b.screens) if (s.name === page) s.startup = "main";
+      }
+    }
+  }
+}
+
 export const goRouterResolver: RouteResolver = {
   id: "go-router-constants",
   languages: ["dart"],
@@ -266,5 +313,6 @@ export const goRouterResolver: RouteResolver = {
       }
     }
     markInitialRoutes(analyses);
+    markAutoInitialScreens(analyses);
   },
 };

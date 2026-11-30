@@ -194,3 +194,64 @@ class FakeStartPage extends StatelessWidget { const FakeStartPage({super.key}); 
     expect(nested("/league")).toEqual(["LeaguePage"]);
   });
 });
+
+describe("auto_route start screen", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  const page = (name: string) => `import 'package:flutter/material.dart';
+import 'package:auto_route/auto_route.dart';
+@RoutePage()
+class ${name} extends StatelessWidget { const ${name}({super.key}); Widget build(BuildContext c) => const Text('x'); }
+`;
+  const files: Record<string, string> = {
+    "pubspec.yaml": "name: league\ndependencies:\n  flutter:\n    sdk: flutter\n  auto_route: ^9.0.0\n",
+    "lib/routing/router.dart": `import 'package:auto_route/auto_route.dart';
+@AutoRouterConfig(replaceInRouteName: 'Page,Route')
+class AppRouter extends RootStackRouter {
+  @override
+  late final List<AutoRoute> routes = [
+    AutoRoute(page: KickoffRoute.page, initial: true),
+    AutoRoute(page: LoginRoute.page),
+    AutoRoute(
+      page: TabShellRoute.page,
+      children: [
+        AutoRoute(page: SquadRoute.page, initial: true),
+        AutoRoute(page: FixturesRoute.page),
+      ],
+    ),
+  ];
+}
+`,
+    "lib/pages/kickoff.page.dart": page("KickoffPage"),
+    "lib/pages/login.page.dart": page("LoginPage"),
+    "lib/pages/tab_shell.page.dart": page("TabShellPage"),
+    "lib/pages/squad.page.dart": page("SquadPage"),
+    "lib/pages/fixtures.page.dart": page("FixturesPage"),
+    "example/pubspec.yaml": "name: league_example\ndependencies:\n  flutter:\n    sdk: flutter\n  auto_route: ^9.0.0\n",
+    "example/lib/router.dart": `import 'package:auto_route/auto_route.dart';
+class DemoRouter extends RootStackRouter {
+  late final List<AutoRoute> routes = [AutoRoute(page: DemoRoute.page, initial: true)];
+}
+`,
+    "example/lib/demo.page.dart": page("DemoPage"),
+    "test/router_test.dart": `import 'package:auto_route/auto_route.dart';
+final fake = [AutoRoute(page: LoginRoute.page, initial: true)];
+`,
+  };
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-autoroute-"));
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 60_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("marks the page of a top-level `initial: true` route, not a nested default child or a test's route (an example project keeps its own)", () => {
+    expect(summary.screens.filter((s) => s.startup).map((s) => `${s.filePath} ${s.name}`).sort()).toEqual(["example/lib/demo.page.dart DemoPage", "lib/pages/kickoff.page.dart KickoffPage"]);
+  });
+});

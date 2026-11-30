@@ -27,7 +27,7 @@ import {
 import { addBodyLevelMembers, isDartInterface } from "./members.js";
 import { singularize } from "../shared/inflection.js";
 import { dartRequestBody } from "./request-body.js";
-import { goRoutes, materialRoutes } from "./go-router.js";
+import { autoRouteInitials, goRoutes, materialRoutes, screenOfTarget } from "./go-router.js";
 import { extractDartImports, extractDartReExports } from "./imports.js";
 import { applyDartExtensionReceivers } from "./extensions.js";
 import { dartModuleBindings } from "./module-bindings.js";
@@ -530,6 +530,7 @@ function extractDartRoutes(lines: string[], facts?: RouteFact[]): RouteInfo[] {
   }
   // GoRouter declarative routes → frontend screens.
   routes.push(...goRoutes(lines, facts), ...materialRoutes(lines, facts));
+  autoRouteInitials(lines, facts);
 
   // Pipeline middleware is inherited by the routes it wraps. `params` stay
   // absent on purpose: the handler is named, and the project-level join reads
@@ -883,7 +884,6 @@ const FLUTTER_FRAMEWORK_TARGET_RE =
  * An auto_route route class names its page: `AlbumRoute` is generated for `AlbumPage`
  * (`replaceInRouteName: 'Page|Screen,Route'`, the convention). Any other target is the screen itself.
  */
-const screenOfTarget = (target: string): string => (/^[A-Z]\w+Route$/.test(target) ? target.replace(/Route$/, "Page") : target);
 
 /**
  * Flutter screens: a widget class that renders a `Scaffold` (or a Cupertino
