@@ -122,3 +122,75 @@ describe("MaterialApp with both home and initialRoute", () => {
     expect(started(`MaterialApp(home: KickoffPage(), initialRoute: '/', ${table})`)).toEqual(["KickoffPage"]);
   });
 });
+
+describe("GoRouter whose routes are built outside the call", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  const files: Record<string, string> = {
+    "pubspec.yaml": "name: league\ndependencies:\n  flutter:\n    sdk: flutter\n  go_router: ^14.0.0\n",
+    "lib/router.dart": `import 'package:go_router/go_router.dart';
+import 'routes.dart';
+
+final router = GoRouter(
+  observers: [LeagueObserver()],
+  initialLocation: '/',
+  routes: leagueRoutes(),
+);
+`,
+    "lib/routes.dart": `import 'package:go_router/go_router.dart';
+import 'pages.dart';
+
+List<RouteBase> leagueRoutes() => [
+  GoRoute(path: '/', builder: (_, __) => const KickoffPage()),
+  GoRoute(path: '/squad', builder: (_, __) => const SquadPage()),
+];
+`,
+    "lib/pages.dart": `import 'package:flutter/material.dart';
+class KickoffPage extends StatelessWidget { const KickoffPage({super.key}); Widget build(BuildContext c) => const Text('Kickoff'); }
+class SquadPage extends StatelessWidget { const SquadPage({super.key}); Widget build(BuildContext c) => const Text('Squad'); }
+`,
+    "example/pubspec.yaml": "name: league_example\ndependencies:\n  flutter:\n    sdk: flutter\n  go_router: ^14.0.0\n",
+    "example/lib/main.dart": `import 'package:go_router/go_router.dart';
+import 'package:flutter/material.dart';
+final demo = GoRouter(initialLocation: '/', routes: [GoRoute(path: '/', builder: (_, __) => const DemoPage())]);
+class DemoPage extends StatelessWidget { const DemoPage({super.key}); Widget build(BuildContext c) => const Text('Demo'); }
+`,
+    "test/router_test.dart": `import 'package:go_router/go_router.dart';
+import 'package:flutter/material.dart';
+final fake = [GoRoute(path: '/', builder: (_, __) => const FakeStartPage())];
+class FakeStartPage extends StatelessWidget { const FakeStartPage({super.key}); Widget build(BuildContext c) => const Text('Fake'); }
+`,
+  };
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-gorouter-out-"));
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 60_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("opens on the route of the initial location declared in another file, not a test's or an example's", () => {
+    const started = summary.routeMap.filter((r) => r.startup).map((r) => `${r.filePath} ${r.path} ${r.handler}`).sort();
+    expect(started).toEqual(["example/lib/main.dart / DemoPage", "lib/routes.dart / KickoffPage"]);
+    expect(summary.screens.filter((s) => s.startup).map((s) => s.name).sort()).toEqual(["KickoffPage"]);
+  });
+
+  it("composes a nested route's path to match an initial location", () => {
+    const nested = (loc: string) => {
+      const facts: import("../../../types/analysis.js").RouteFact[] = [];
+      const routes = goRoutes(`final r = GoRouter(initialLocation: '${loc}', routes: [
+  GoRoute(path: '/league', builder: (c, s) => const LeaguePage(), routes: [
+    GoRoute(path: 'table', builder: (c, s) => const TablePage()),
+  ]),
+]);`.split("\n"), facts);
+      return routes.filter((r) => r.startup).map((r) => r.componentPath);
+    };
+    expect(nested("/league/table")).toEqual(["TablePage"]);
+    expect(nested("/league")).toEqual(["LeaguePage"]);
+  });
+});

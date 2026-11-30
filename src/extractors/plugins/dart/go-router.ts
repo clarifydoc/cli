@@ -19,6 +19,11 @@ import { ownValue } from "../../shared/own-value.js";
  */
 export const GO_ROUTE_FACT = "dart:go-route";
 
+/** A `GoRouter(initialLocation: '/x', …)` whose route of that path is not in its own file: {@link goRouterResolver} looks for it across the project. */
+export const GO_INITIAL_FACT = "dart:go-initial";
+/** A nested GoRoute's full path (`/league` + `table` = `/league/table`), keyed by the line it opens on. */
+export const GO_COMPOSED_FACT = "dart:go-composed";
+
 interface GoRouteFact {
   cls: string;
   field: string;
@@ -62,6 +67,11 @@ function widgetOf(text: string): string | null {
 export function goRoutes(lines: string[], facts: RouteFact[] | undefined): RouteInfo[] {
   const routes: RouteInfo[] = [];
   const shells = shellsByLine(lines);
+  const all = lines.join("\n");
+  const lineStart: number[] = [];
+  for (let i = 0, at = 0; i < lines.length; at += lines[i]!.length + 1, i++) lineStart.push(at);
+  /** Every GoRoute's span in `all` and its literal path, to compose a child's path with its parents'. */
+  const spans: { start: number; end: number; line: number; path: string | null }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (/^\s*\/\//.test(line)) continue;
@@ -70,6 +80,8 @@ export function goRoutes(lines: string[], facts: RouteFact[] | undefined): Route
       // Only this route's own arguments: a child route's `path:` sits inside its `routes: [`.
       const own = text.split(/\broutes\s*:\s*\[/)[0]!;
       const path = PATH_RE.exec(own);
+      const start = lineStart[i]! + m.index!;
+      spans.push({ start, end: start + text.length, line: i + 1, path: path && !path[3] ? (path[1] ?? path[2]!) : null });
       if (!path) continue;
       const widget = widgetOf(own);
       const shell = shells.get(i);
@@ -80,14 +92,48 @@ export function goRoutes(lines: string[], facts: RouteFact[] | undefined): Route
       routes.push({ path: path[1] ?? path[2]!, httpMethod: null, kind: "frontend", handler: widget, ...(widget ? { componentPath: widget } : {}), ...(shell ? { shell } : {}), calls: [], middleware: [], line: i + 1 });
     }
   }
-  // `GoRouter(initialLocation: '/kickoff', …)`: the route of that path, declared in the same file, is where the app opens.
-  const initial = /\bGoRouter\s*\(\s*(?:[^()]*?,\s*)?initialLocation\s*:\s*(?:'([^']*)'|"([^"]*)")/.exec(lines.join("\n"));
-  const start = initial ? (initial[1] ?? initial[2]!) : null;
-  if (start !== null) {
-    const at = routes.findIndex((r) => r.path === start && !!r.componentPath);
+  // The full path of each route: a child's relative path joins its innermost enclosing GoRoute's.
+  const full = new Map<number, string>();
+  for (const s of spans) {
+    if (s.path === null) continue;
+    let path = s.path;
+    if (!path.startsWith("/")) {
+      const parent = spans.filter((p) => p.start < s.start && p.end > s.end).sort((a, b) => b.start - a.start)[0];
+      const base = parent ? full.get(parent.line) : undefined;
+      if (base === undefined) continue;
+      path = base.replace(/\/+$/, "") + "/" + path;
+    }
+    full.set(s.line, path);
+    if (path !== s.path) facts?.push({ kind: GO_COMPOSED_FACT, line: s.line, data: { path } });
+  }
+  // `GoRouter(initialLocation: '/kickoff', …)`: the route of that path is where the app opens — in this file, else another (the resolver).
+  for (const g of all.matchAll(/\bGoRouter\s*\(/g)) {
+    const lineOf = all.slice(0, g.index!).split("\n").length - 1;
+    if (/^\s*\/\//.test(lines[lineOf]!)) continue;
+    const start = initialLocation(callText(lines, lineOf, g.index! - lineStart[lineOf]!, 400));
+    if (start === null) continue;
+    const at = routes.findIndex((r) => (full.get(r.line!) ?? r.path) === start && !!r.componentPath);
     if (at >= 0) routes[at] = { ...routes[at]!, startup: "main" };
+    else facts?.push({ kind: GO_INITIAL_FACT, line: lineOf + 1, data: { path: start } });
   }
   return routes;
+}
+
+/** The literal `initialLocation:` among a `GoRouter(...)` call's own arguments — what sits inside nested parentheses, brackets and braces is blanked first. */
+function initialLocation(call: string): string | null {
+  let depth = 0;
+  let quote = "";
+  let top = "";
+  for (const ch of call) {
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    top += depth <= 1 ? ch : " ";
+  }
+  const m = /\binitialLocation\s*:\s*(?:'([^']*)'|"([^"]*)")/.exec(top);
+  return m ? (m[1] ?? m[2]!) : null;
 }
 
 /** `'/details': (context) => DetailsPage(),` / `TablePage.routeName: (c) { return const TablePage(); }` — one entry of a routes table. */
@@ -164,6 +210,47 @@ function shellsByLine(lines: string[]): Map<number, NonNullable<RouteInfo["shell
   return out;
 }
 
+/** A path no screen of the app lives in: a test, an example or a sample package. */
+const SIDE_PACKAGE_RE = /(?:^|\/)(?:test|tests|integration_test|example|examples|sample|samples)\//;
+
+function sharedFolders(a: string, b: string): number {
+  const x = a.split("/");
+  const y = b.split("/");
+  let n = 0;
+  while (n < x.length - 1 && n < y.length - 1 && x[n] === y[n]) n++;
+  return n;
+}
+
+/**
+ * `GoRouter(initialLocation: '/', routes: buildRoutes())`: the router names where the app opens, its
+ * routes come from elsewhere. The GoRoute of that full path in the same project (never a test's or an
+ * example's, unless the router itself is there) is the start; two candidates are told apart by the
+ * folders they share with the router's file, and a tie marks none.
+ */
+function markInitialRoutes(analyses: FileAnalysis[]): void {
+  const composed = new Map<string, string>();
+  for (const a of analyses) for (const f of a.routeFacts ?? []) if (f.kind === GO_COMPOSED_FACT) composed.set(`${a.filePath}:${f.line}`, (f.data as { path: string }).path);
+  for (const a of analyses) {
+    for (const fact of a.routeFacts ?? []) {
+      if (fact.kind !== GO_INITIAL_FACT) continue;
+      const start = (fact.data as { path: string }).path;
+      const sideOk = SIDE_PACKAGE_RE.test(a.filePath);
+      let best: RouteInfo[] = [];
+      let bestScore = -1;
+      for (const b of analyses) {
+        if (b.projectId !== a.projectId || (!sideOk && SIDE_PACKAGE_RE.test(b.filePath))) continue;
+        for (const r of b.routes) {
+          if (r.kind !== "frontend" || !r.componentPath || (composed.get(`${b.filePath}:${r.line}`) ?? r.path) !== start) continue;
+          const score = sharedFolders(a.filePath, b.filePath);
+          if (score > bestScore) { best = [r]; bestScore = score; }
+          else if (score === bestScore) best.push(r);
+        }
+      }
+      if (best.length === 1) best[0]!.startup = "main";
+    }
+  }
+}
+
 export const goRouterResolver: RouteResolver = {
   id: "go-router-constants",
   languages: ["dart"],
@@ -178,5 +265,6 @@ export const goRouterResolver: RouteResolver = {
         a.routes.push({ path, httpMethod: null, kind: "frontend", handler: widget ?? cls, componentPath: widget ?? cls, ...(shell ? { shell } : {}), calls: [], middleware: [], line: fact.line });
       }
     }
+    markInitialRoutes(analyses);
   },
 };
