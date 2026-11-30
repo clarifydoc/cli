@@ -6337,6 +6337,11 @@ export interface FilePathRead {
   line: number;
   /** The path starts at the reading file's own directory (`__dirname`): it resolves there and nowhere else. */
   anchor?: "file";
+  /**
+   * The file is compiled into the program (Rust `include_str!`, `include_bytes!`, `include!`), not opened at run time:
+   * the reading file depends on it, so it is an edge of the component graph (`core/embedded-file-edges.ts`).
+   */
+  embedded?: true;
 }
 
 /** A data or configuration file the code opens by path, and the code that does (`ProjectAnalysis.configFiles`). */

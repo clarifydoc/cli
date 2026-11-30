@@ -2204,6 +2204,13 @@ export interface LanguagePluginManifest {
    */
   testSetupRuns?(root: ProjectRootView, files: readonly FileAnalysis[]): Array<{ file: string; reason: string }>;
   /**
+   * Folders of a project that its manifest says hold test code the path alone does not (a harness crate: an unpublished
+   * `tests-league` package): `root` reads the project's root, `rootPath` is that root from the analysis root (`""` for
+   * the analysis root). Returns folders relative to `root`, `""` for the whole project. Core treats every file below
+   * one as a test file (`isTestFile`); it names no convention. Leaf code: reads only its arguments.
+   */
+  testDirectories?(root: ProjectRootView, rootPath: string): string[];
+  /**
    * The bridges a code generator configured at a project root writes from another language's modules to this
    * language's functions (a `flutter_rust_bridge.yaml`, a `wasm-pack build` script): `root` and every path are
    * posix from the analysis root, `read` reads a file by such a path, `files` are the analyzed files. Core

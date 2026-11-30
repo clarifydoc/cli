@@ -111,11 +111,12 @@ import { findBlockingInAsync, findQueriesInLoops } from "./query-in-loop.js";
 import { openLoopShapeCache } from "./loop-shape-cache.js";
 import { loopShapesOfFiles } from "./loop-shape-batch.js";
 import { consumerEntryPoints } from "./consumer-entries.js";
-import { collectProjectCommands, collectTestSetupRuns } from "./project-commands.js";
+import { collectProjectCommands, collectTestDirectories, collectTestSetupRuns } from "./project-commands.js";
 import { nameCommunities } from "./community-names.js";
 import { buildTestCoverage, COVERAGE_CANDIDATES, isSqliteFile, parallelCoverageFiles, parseCoverage, readCoverageDb, routeTestCoverage, type CoverageReportInput } from "./test-coverage.js";
 import { diskFileExists, joinConfigFiles } from "./config-files.js";
-import { isTestFile } from "./test-file-detector.js";
+import { isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
+import { addEmbeddedFileEdges } from "./embedded-file-edges.js";
 import { composeScreenNavigation } from "./screen-navigation.js";
 import { checkContracts } from "./contract-check.js";
 import { joinEnvVars } from "./env-vars.js";
@@ -806,6 +807,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // so framework detection can scan each sub-project's own (often nested) manifests.
   progress.step("Detecting sub-projects...");
   const subProjects = await detectSubProjects(projectRoot);
+  // Folders a manifest says are test code (a harness crate), before any path is classified.
+  setProjectTestDirectories(collectTestDirectories(projectRoot, subProjects));
   // The build's own statement of each translation unit's include directories and macros, when it wrote one.
   const compilationDb = await loadCompilationDatabase(projectRoot, subProjects, files.map((f) => f.relativePath));
   // Coverage reports: named, or found where test runners write them. Part of the run fingerprint.
@@ -1481,6 +1484,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // …and from extends/implements that no import names (same namespace/package),
   // so an interface's dependents include its implementations.
   enrichGraphFromInheritance(componentGraph, allAnalyses, classIndex);
+  // …and from the files a source embeds at compile time (`include_str!`).
+  await addEmbeddedFileEdges(componentGraph, allAnalyses, diskFileExists(projectRoot));
 
   // Enrich link graph from component graph edges that buildLinkGraph missed
   // (e.g. Go package imports resolved via directory matching)

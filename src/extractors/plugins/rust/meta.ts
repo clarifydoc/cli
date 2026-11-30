@@ -11,6 +11,7 @@ import { rustRequestSchema } from "./request-schema.js";
 import { rustReachability } from "./reachability.js";
 import { AfDispatchResolver } from "./event-dispatch.js";
 import { splitLines } from "../../shared/source-lines.js";
+import { extractRustEmbeddedFiles } from "./embedded-files.js";
 import { blankRustCodeStrings, rustPathHeads } from "./source.js";
 import { extractRustDataSources } from "./data-sources.js";
 import { promoteModuleCalls } from "./module-calls.js";
@@ -58,6 +59,8 @@ export const rustMeta: LanguagePluginMeta = {
         if (blanked) analysis.dataSources = extractRustDataSources(splitLines(raw));
         const refs = rustPathHeads(sourceText, analysis.imports);
         if (refs.length > 0) analysis.packageReferences = refs;
+        const embedded = extractRustEmbeddedFiles(raw);
+        if (embedded.length > 0) analysis.filePathReads = embedded;
       },
     };
   },

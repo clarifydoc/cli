@@ -75,10 +75,27 @@ function patternsFor(language?: Language): readonly RegExp[] {
 }
 
 /**
+ * Folders (posix, from the analysis root) a language's manifest says hold test code (`collectTestDirectories`: a
+ * harness crate). Set once per analysis run, before any file is read; empty otherwise.
+ */
+let projectTestDirectories: readonly string[] = [];
+
+/** Declares the folders of the run in progress whose files are test code; an empty list clears them. */
+export function setProjectTestDirectories(dirs: readonly string[]): void {
+  projectTestDirectories = dirs;
+}
+
+function inProjectTestDirectory(filePath: string): boolean {
+  const path = filePath.includes("\\") ? filePath.replace(/\\/g, "/") : filePath;
+  return projectTestDirectories.some((d) => path.startsWith(`${d}/`));
+}
+
+/**
  * True if `filePath` is a test file. Pass `language` to also apply that
  * language's plugin-declared patterns; omit it for a path-only (generic) check.
  */
 export function isTestFile(filePath: string, language?: Language): boolean {
+  if (projectTestDirectories.length > 0 && inProjectTestDirectory(filePath)) return true;
   for (const re of patternsFor(language)) {
     if (re.test(filePath)) return true;
   }

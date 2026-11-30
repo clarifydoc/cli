@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "fs";
 import { join } from "path";
-import { PROJECT_COMMAND_READERS, TEST_SETUP_READERS } from "../extractors/registry.js";
+import { PROJECT_COMMAND_READERS, TEST_DIRECTORY_READERS, TEST_SETUP_READERS } from "../extractors/registry.js";
 import type { FileAnalysis, ProjectAnalysis, SubProject } from "../types/analysis.js";
 import type { ProjectRootView } from "../types/language-plugin.js";
 import { readTextFileSync } from "./read-text-file.js";
@@ -90,4 +90,30 @@ export function collectTestSetupRuns(
     }
   }
   return [...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([file, reason]) => ({ file, reason }));
+}
+
+/**
+ * The folders (posix, from the analysis root) whose files are test code because a language's manifest says so
+ * (`LanguagePluginManifest.testDirectories`), asked of every sub-project root. Nothing is run.
+ */
+export function collectTestDirectories(projectRoot: string, subProjects: readonly Pick<SubProject, "root">[]): string[] {
+  if (TEST_DIRECTORY_READERS.length === 0) return [];
+  const out = new Set<string>();
+  for (const sp of subProjects) {
+    const rootPath = sp.root === "." ? "" : sp.root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const view = projectRootView(join(projectRoot, sp.root));
+    if (!view) continue;
+    for (const read of TEST_DIRECTORY_READERS) {
+      let found: string[];
+      try {
+        found = read(view, rootPath);
+      } catch {
+        continue; // a malformed manifest says nothing
+      }
+      for (const d of found) out.add(rootPath && d ? `${rootPath}/${d}` : rootPath || d);
+    }
+  }
+  // The analysis root itself as a test folder would make every file a test: never.
+  out.delete("");
+  return [...out].sort();
 }

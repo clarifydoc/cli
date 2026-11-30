@@ -8,6 +8,7 @@ import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 import { rustFrameworkRules } from "./frameworks.js";
 import { cargoPackageManager } from "./package-manifests.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
+import { rustHarnessDirectories } from "./harness-crates.js";
 import { rustForeignBindings } from "./foreign-bindings.js";
 
 /**
@@ -18,6 +19,7 @@ import { rustForeignBindings } from "./foreign-bindings.js";
  */
 export const rustManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
+  testDirectories: rustHarnessDirectories,
   migrationFiles: rustMigrationFiles,
   serviceConfig: rustServiceConfig,
   resolveImport: resolveRustImport,
