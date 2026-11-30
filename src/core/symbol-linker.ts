@@ -969,23 +969,51 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
 
   const out: SymbolLink[] = [];
   const seen = new Set<string>();
+  // Call edges of one file, and every call into a file, in link order. Built once: the walk below
+  // runs per composable call, and reading the whole link list each time is quadratic once a
+  // repository holds a six-figure link set. Reference and navigational rows are never read.
+  const sameFileLinks = new Map<string, SymbolLink[]>();
+  const linksInto = new Map<string, SymbolLink[]>();
+  for (const l of links) {
+    if (l.relation === "reference" || l.navigational) continue;
+    if (l.sourceFile === l.targetFile) {
+      const list = sameFileLinks.get(l.sourceFile);
+      if (list) list.push(l);
+      else sameFileLinks.set(l.sourceFile, [l]);
+    }
+    const into = linksInto.get(l.targetFile);
+    if (into) into.push(l);
+    else linksInto.set(l.targetFile, [l]);
+  }
+  // First function of a name, matching `functions.find`.
+  const fnByNameOf = new Map<string, Map<string, FunctionInfo>>();
+  const fnByName = (analysis: FileAnalysis): Map<string, FunctionInfo> => {
+    let names = fnByNameOf.get(analysis.filePath);
+    if (!names) {
+      names = new Map();
+      for (const g of analysis.functions) if (!names.has(g.name)) names.set(g.name, g);
+      fnByNameOf.set(analysis.filePath, names);
+    }
+    return names;
+  };
   const instanceLinks = (w: Candidate, rest: string, dflt: string | undefined): void => {
     const ownerKey = `${w.analysis.filePath}\0${w.owner.name}`;
     // The function that makes the call, and the functions of the composable that reach it (`open` → `fetchPage`
     // → `fetcher(…)`): a screen calling any of them runs its own instance's argument.
     const inside = (g: FunctionInfo): boolean => g !== w.owner && g.name !== "<setup>" && g.line >= w.owner.line && g.endLine <= w.owner.endLine;
     const runs = new Set([w.fn.name]);
+    const fileLinks = sameFileLinks.get(w.analysis.filePath) ?? [];
+    const names = fnByName(w.analysis);
     for (let grown = true, round = 0; grown && round < 6; round++) {
       grown = false;
-      for (const l of links) {
-        if (l.relation === "reference" || l.navigational || l.sourceFile !== w.analysis.filePath || l.targetFile !== w.analysis.filePath) continue;
+      for (const l of fileLinks) {
         if (!runs.has(l.targetSymbol) || runs.has(l.sourceSymbol)) continue;
-        const caller = w.analysis.functions.find((g) => g.name === l.sourceSymbol);
+        const caller = names.get(l.sourceSymbol);
         if (caller && inside(caller)) (runs.add(l.sourceSymbol), (grown = true));
       }
     }
-    for (const into of links) {
-      if (into.relation === "reference" || into.navigational || into.targetFile !== w.analysis.filePath || !runs.has(into.targetSymbol)) continue;
+    for (const into of linksInto.get(w.analysis.filePath) ?? []) {
+      if (!runs.has(into.targetSymbol)) continue;
       // A call made inside the composable itself is no screen's.
       if (into.sourceFile === w.analysis.filePath && runs.has(into.sourceSymbol)) continue;
       // The calls of the composable made in the file the nested function was reached from.
