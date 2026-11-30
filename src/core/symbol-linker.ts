@@ -6327,6 +6327,17 @@ function resolveCallToDefinitionBody(
   // Two same-named members in one file where one is declared inside another function (a local object's `actions.get`
   // beside a module object's): the index holds one of them. The caller sees the declarations whose enclosing
   // functions all enclose the call; of those the innermost is its member, two alike are no answer.
+  // A bare constant that names one of two classes of the file (`Table.make` inside `module Garage`, which also holds
+  // `League::Table`): the member of the declaration the caller's nesting reaches; none it lacks (never the other twin's).
+  if (def && isQualified && targetFile === sourceFile && parts.length === 2 && !call.receiverRebound && !parts[0]!.includes("::")) {
+    const key = lexicalTwinKey(ctx, analysis, call.line, parts[0]!, sourceFile, parts[0]!);
+    if (key) {
+      def = fileSymbols.get(`${key}.self.${parts[1]}`) ?? fileSymbols.get(`${key}.${parts[1]}`);
+      // A twin with no base has no other member to reach: the plain name's (the other twin's) is never its.
+      const twin = def ? undefined : ctx.classAt.get(memberKey(sourceFile, key));
+      if (twin && !twin.extends && twin.implements.length === 0 && !twin.mixins?.length) return null;
+    }
+  }
   if (def && isQualified && targetFile === sourceFile && !call.receiverRebound) {
     const twins = analysis.functions.filter((f) => f.name === call.name);
     const enclosing = (f: { line: number; endLine: number }) => analysis.functions.filter((o) => o.line < f.line && f.endLine <= o.endLine);
@@ -8303,6 +8314,11 @@ function resolveThroughDeclaredType(
     const pathCall = !!typeName && !imported && isPathCall(analysis, call);
     if (pathCall && typeName && typeFile && !pathCallInScope(ctx, analysis, sourceFile, call, typeName, typeFile)) return null;
     if (typeName && typeFile) typeName = declaredTypeName(ctx, typeFile, typeName);
+    // A bare constant (`Table.new.build` inside `module Garage`) in a file declaring the name twice: the declaration
+    // the caller's nesting reaches, as `classNameMember` reads it.
+    if (typeName && typeFile && !direct && !throughNamespace && call.receiverType && !call.receiverType.includes("::")) {
+      typeName = lexicalTwinKey(ctx, analysis, call.line, call.receiverType.trim(), typeFile, typeName) ?? typeName;
+    }
     const point: InjectionPoint = {
       typeName: typeName ?? "",
       typeFile,
