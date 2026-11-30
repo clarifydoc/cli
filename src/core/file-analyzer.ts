@@ -33,7 +33,7 @@ import { enrichFileDataSources } from "./import-index.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
 import { featureEnabled } from "./feature-flags.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, RouteFact } from "../types/analysis.js";
-import { isTestFile } from "./test-file-detector.js";
+import { isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
 import { restoreTypedReceiverCalls } from "./typed-receivers.js";
 import {
   createEmptyAnalysis,
@@ -87,6 +87,11 @@ export interface FileTask {
    * the project's file mix before any worker starts; handed to the language's front end.
    */
   reading?: string;
+  /**
+   * The folders the run's manifests declare test code (`setProjectTestDirectories`). A worker thread has its own module
+   * state, so the main thread's list reaches it here; absent: none.
+   */
+  testDirectories?: readonly string[];
 }
 
 /** A file its plugin refused by content: what `analyzeFile` returns for it when the task sets `reportSkips`. */
@@ -345,6 +350,8 @@ export async function analyzeFile(task: FileTask): Promise<FileResult | null> {
 export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | SkippedFile | null> {
   const { file, frameworkIds, projectId, outputOpts, verbose, projectRoot, tsconfigAliases } = task;
   const routeScope = task.routeScope ?? { relativePath: file.relativePath, frameworkIds };
+  // A worker thread starts with none: the run's declared test folders arrive with the task.
+  if (task.testDirectories) setProjectTestDirectories(task.testDirectories);
 
   /** Write the file's JSON, or hand it back as bytes for the caller to write (`deferWrite`). */
   const store = async (a: FileAnalysis): Promise<{ json?: Uint8Array }> => {
