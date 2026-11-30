@@ -1,6 +1,6 @@
 import type { FunctionInfo, ImportInfo, ParamInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
-import { splitTopLevelCommas } from "../shared/text-scan.js";
+import { matchingBracket, splitTopLevelCommas } from "../shared/text-scan.js";
 
 /**
  * Nix regex spec. A binding `name = { a, b }: body;` or `name = x: body;` is a function (a curried `a: b: …` has
@@ -19,9 +19,15 @@ const IDENT = String.raw`[A-Za-z_][\w'-]*`;
  * An interpolation `${…}` belongs to its string and is blanked with it.
  */
 function blank(text: string): string {
-  const out = text.split("");
+  // Kept stretches are copied by `slice`; a wiped range becomes spaces, its line breaks kept.
+  let out = "";
+  let kept = 0;
   const wipe = (from: number, to: number) => {
-    for (let k = from; k < to && k < out.length; k++) if (out[k] !== "\n") out[k] = " ";
+    const end = Math.min(to, text.length);
+    if (end <= from) return;
+    const wiped = text.slice(from, end);
+    out += text.slice(kept, from) + (wiped.includes("\n") ? wiped.replace(/[^\n]/g, " ") : " ".repeat(wiped.length));
+    kept = end;
   };
   /** The index just after the `}` closing an interpolation whose `${` ends at `i`. */
   const skipInterpolation = (i: number): number => {
@@ -82,41 +88,76 @@ function blank(text: string): string {
       i = end;
     } else i++;
   }
-  return out.join("");
+  return out + text.slice(kept);
 }
 
-const codeCache = new WeakMap<readonly string[], readonly string[]>();
-/** The file's lines as code only. Memoized per lines array: the spec asks once per declaration. */
+interface Head { params: ParamInfo[]; }
+
+/** What is read once per lines array: the spec asks once per declaration, and `knownNames` twice per file. */
+interface Memo {
+  /** The lines as code only, and the same text joined (`codeText`) with the raw text (`rawText`, strings kept). */
+  code: readonly string[];
+  codeText: string;
+  rawText: string;
+  callLines?: readonly string[];
+  ends?: ReadonlyMap<number, number>;
+  /** `functionHead` per line. */
+  heads: Map<number, Head | null>;
+  names?: { roots: ReadonlySet<string>; bare: readonly string[] };
+}
+const memos = new WeakMap<readonly string[], Memo>();
+function memoOf(lines: readonly string[]): Memo {
+  let memo = memos.get(lines);
+  if (!memo) {
+    const rawText = lines.join("\n");
+    const codeText = blank(rawText);
+    memos.set(lines, (memo = { code: codeText.split("\n"), codeText, rawText, heads: new Map() }));
+  }
+  return memo;
+}
+
+/** The file's lines as code only. */
 function codeLines(lines: readonly string[]): readonly string[] {
-  let out = codeCache.get(lines);
-  if (!out) codeCache.set(lines, (out = blank(lines.join("\n")).split("\n")));
-  return out;
+  return memoOf(lines).code;
 }
 
-const callCache = new WeakMap<readonly string[], readonly string[]>();
 /** The call scan's lines: code only, and an `inherit a b;` statement blanked (its names are bound, not applied). */
 function callLines(lines: readonly string[]): readonly string[] {
-  let out = callCache.get(lines);
-  if (!out) callCache.set(lines, (out = codeLines(lines).join("\n").replace(/\binherit\b[^;]*;/g, (t) => t.replace(/[^\n]/g, " ")).split("\n")));
-  return out;
+  const memo = memoOf(lines);
+  return (memo.callLines ??= memo.codeText.replace(/\binherit\b[^;]*;/g, (t) => t.replace(/[^\n]/g, " ")).split("\n"));
 }
 
 /** `name = `, `a.b.name = ` — group 1 the last name segment, group 2 the text after the `=`. */
 const BINDING = new RegExp(String.raw`^\s*(?:${IDENT}\.)*(${IDENT})\s*=(?!=)(.*)$`);
-
-interface Head { params: ParamInfo[]; }
 
 /**
  * The function head after a binding's `=`: `{ a, b ? 1, ... }:`, `args@{ a }:`, `x:` or `x: y:`, read across
  * lines. Null when the value is not a function (`{ a = 1; }`, `lib.mkIf c x`, a URL `http://…`).
  */
 function functionHead(raw: readonly string[], i: number): Head | null {
-  const code = codeLines(raw);
+  const memo = memoOf(raw);
+  if (memo.heads.has(i)) return memo.heads.get(i)!;
+  const head = readHead(raw, memo.code, i);
+  memo.heads.set(i, head);
+  return head;
+}
+
+function readHead(raw: readonly string[], code: readonly string[], i: number): Head | null {
   const m = BINDING.exec(code[i] ?? "");
   if (!m) return null;
+  // A head starts with `{` or a name: a value whose first character on the line is another is none, whatever follows.
+  const first = /\S/.exec(m[2]!);
+  if (first && !/[A-Za-z_{]/.test(first[0])) return null;
   const startCol = (code[i] ?? "").length - m[2]!.length;
   return headAt([(code[i] ?? "").slice(startCol), ...code.slice(i + 1, i + 80)].join("\n"), [(raw[i] ?? "").slice(startCol), ...raw.slice(i + 1, i + 80)].join("\n"));
 }
+
+// Sticky patterns: `lastIndex` is set before each use.
+const HEAD_BRACE = new RegExp(String.raw`(?:(${IDENT})\s*@\s*)?\{`, "y");
+const HEAD_BIND = new RegExp(String.raw`@\s*(${IDENT})`, "y");
+const HEAD_PARAM = new RegExp(String.raw`^\s*(${IDENT})\s*(?:\?\s*([\s\S]*?))?\s*$`);
+const HEAD_ARG = new RegExp(String.raw`(${IDENT})\s*:(?![:/])`, "y");
+const HEAD_NEXT = new RegExp(String.raw`\s*(?:(?:${IDENT})\s*@\s*\{|\{[^{}]*\}\s*:|${IDENT}\s*:(?![:/]))`, "y");
 
 /** The function head at the start of `codeText` (`rawText` has the same columns, strings kept for defaults). */
 function headAt(codeText: string, rawText: string): Head | null {
@@ -124,40 +165,33 @@ function headAt(codeText: string, rawText: string): Head | null {
   let p = 0;
   for (let arg = 0; arg < 8; arg++) {
     while (/\s/.test(codeText[p] ?? "")) p++;
-    const at = new RegExp(String.raw`(?:(${IDENT})\s*@\s*)?\{`, "y");
-    at.lastIndex = p;
-    const brace = at.exec(codeText);
+    HEAD_BRACE.lastIndex = p;
+    const brace = HEAD_BRACE.exec(codeText);
     if (brace) {
-      let depth = 0;
-      let q = p + brace[0].length - 1;
-      const open = q;
-      for (; q < codeText.length; q++) {
-        if (codeText[q] === "{") depth++;
-        else if (codeText[q] === "}" && --depth === 0) break;
-      }
-      if (q >= codeText.length) return null;
+      const open = p + brace[0].length - 1;
+      const q = matchingBracket(codeText, open, { pair: "{}" });
+      if (q < 0) return null;
       let after = q + 1;
       while (/\s/.test(codeText[after] ?? "")) after++;
-      const bind = /^@\s*([A-Za-z_][\w'-]*)/.exec(codeText.slice(after));
+      HEAD_BIND.lastIndex = after;
+      const bind = HEAD_BIND.exec(codeText);
       if (bind) { after += bind[0].length; while (/\s/.test(codeText[after] ?? "")) after++; }
       if (codeText[after] !== ":" || codeText[after + 1] === ":" || codeText[after + 1] === "/") return null;
       for (const part of splitTopLevelCommas(rawText.slice(open + 1, q))) {
-        const pm = new RegExp(String.raw`^\s*(${IDENT})\s*(?:\?\s*([\s\S]*?))?\s*$`).exec(part.replace(/#.*$/gm, ""));
+        const pm = HEAD_PARAM.exec(part.replace(/#.*$/gm, ""));
         if (pm) params.push({ name: pm[1]!, type: null, defaultValue: pm[2]?.trim() || null });
       }
       p = after + 1;
     } else {
-      const id = new RegExp(String.raw`(${IDENT})\s*:(?![:/])`, "y");
-      id.lastIndex = p;
-      const im = id.exec(codeText);
+      HEAD_ARG.lastIndex = p;
+      const im = HEAD_ARG.exec(codeText);
       if (!im) break;
       params.push({ name: im[1]!, type: null, defaultValue: null });
       p += im[0].length;
     }
     // A curried function continues with another head; stop at the first that is not one.
-    const next = new RegExp(String.raw`\s*(?:(?:${IDENT})\s*@\s*\{|\{[^{}]*\}\s*:|${IDENT}\s*:(?![:/]))`, "y");
-    next.lastIndex = p;
-    if (!next.test(codeText)) break;
+    HEAD_NEXT.lastIndex = p;
+    if (!HEAD_NEXT.test(codeText)) break;
   }
   return params.length || /^\s*\{/.test(codeText) ? { params } : null;
 }
@@ -180,18 +214,17 @@ function bindingEnd(code: readonly string[], i: number): number {
   return code.length;
 }
 
-const endsCache = new WeakMap<readonly string[], ReadonlyMap<number, number>>();
 /** Every function binding's block: 0-based start line → 1-based end line. */
 function blockEnds(lines: readonly string[]): ReadonlyMap<number, number> {
-  const cached = endsCache.get(lines);
-  if (cached) return cached;
-  const code = codeLines(lines);
+  const memo = memoOf(lines);
+  if (memo.ends) return memo.ends;
+  const code = memo.code;
   const ends = new Map<number, number>();
   for (let i = 0; i < code.length; i++) {
     if (!BINDING.test(code[i]!)) continue;
     if (functionHead(lines, i)) ends.set(i, bindingEnd(code, i));
   }
-  endsCache.set(lines, ends);
+  memo.ends = ends;
   return ends;
 }
 
@@ -200,11 +233,11 @@ const FUNCTION = new RegExp(String.raw`^\s*(?:${IDENT}\.)*(${IDENT})\s*=(?!=)\s*
 /** Names that are keywords, never callees. */
 const KEYWORDS = new Set(["let", "in", "if", "then", "else", "with", "assert", "rec", "inherit", "or", "import", "builtins", "true", "false", "null"]);
 
-const APPLIED = new RegExp(String.raw`(?<![\w'./~-])(${IDENT}(?:\.${IDENT})*)(?=[ \t]+(?:[{(\["./\w<-]|\$\{))`, "g");
+const APPLIED = new RegExp(String.raw`(?<![\w'./~-])(${IDENT}(?:\.${IDENT})*)(?=[ \t]+(?:[{(\["./\w<-]|\$\{))`);
 
 /** One call pattern: an applied name (`mkImage { … }`, `common.mkImage x`). The filter against what the file knows is `postProcess`. */
 const APPLICATION: CallPattern = {
-  pattern: new RegExp(APPLIED.source),
+  pattern: APPLIED,
   buildName: (m) => ({ name: m[1]!, leafName: m[1]!.slice(m[1]!.lastIndexOf(".") + 1) }),
   replacesBaseline: true,
 };
@@ -227,7 +260,7 @@ function importOf(code: string, i: number, imports: ImportInfo[]): void {
 }
 
 /** The imports the file declares, with the names they bind. */
-export function nixImports(lines: readonly string[]): ImportInfo[] {
+function nixImports(lines: readonly string[]): ImportInfo[] {
   const out: ImportInfo[] = [];
   codeLines(lines).forEach((l, i) => importOf(l, i, out));
   return out;
@@ -236,20 +269,26 @@ export function nixImports(lines: readonly string[]): ImportInfo[] {
 /** File inputs that are the package set or the module system, not the importer's own functions. */
 const NOT_PROJECT_INPUT = new Set(["pkgs", "lib", "stdenv", "config", "options", "inputs", "self", "super", "prev", "final", "nixpkgs", "system", "modulesPath", "builtins"]);
 
-/** Names the file binds from imports: `x = import ./x.nix`, `inherit (import ./x.nix) a b;`, `inherit (x) a b;`. */
-function knownNames(lines: readonly string[], fns: readonly FunctionInfo[]): { bare: Set<string>; roots: Set<string> } {
-  const bare = new Set(fns.map((f) => f.name));
+/** What the file's own text binds, read once per lines array: its inputs, and the names its imports and `inherit`s bind. */
+function fileNames(lines: readonly string[]): { roots: ReadonlySet<string>; bare: readonly string[] } {
+  const memo = memoOf(lines);
+  if (memo.names) return memo.names;
   const roots = new Set<string>();
-  const imports = nixImports(lines);
+  const bare: string[] = [];
   // The file's own inputs (`{ common, packages }:`) are what its importer hands in: `common.mkImage` is a call of a project function.
-  const head = headAt(codeLines(lines).join("\n"), lines.join("\n"));
+  const head = headAt(memo.codeText, memo.rawText);
   for (const prm of head?.params ?? []) if (!NOT_PROJECT_INPUT.has(prm.name)) roots.add(prm.name);
-  for (const imp of imports) for (const s of imp.specifiers) (imp.isNamespace ? roots : bare).add(s);
-  const code = codeLines(lines).join("\n");
-  for (const m of code.matchAll(/\binherit\s*\(\s*([\w'-]+)\s*\)\s*([^;]*);/g)) {
-    if (roots.has(m[1]!)) for (const n of m[2]!.trim().split(/\s+/)) if (n) bare.add(n);
+  for (const imp of nixImports(lines)) for (const s of imp.specifiers) if (imp.isNamespace) roots.add(s); else bare.push(s);
+  for (const m of memo.codeText.matchAll(/\binherit\s*\(\s*([\w'-]+)\s*\)\s*([^;]*);/g)) {
+    if (roots.has(m[1]!)) for (const n of m[2]!.trim().split(/\s+/)) if (n) bare.push(n);
   }
-  return { bare, roots };
+  return (memo.names = { roots, bare });
+}
+
+/** Names the file binds from imports: `x = import ./x.nix`, `inherit (import ./x.nix) a b;`, `inherit (x) a b;`. */
+function knownNames(lines: readonly string[], fns: readonly FunctionInfo[]): { bare: Set<string>; roots: ReadonlySet<string> } {
+  const { roots, bare } = fileNames(lines);
+  return { bare: new Set([...fns.map((f) => f.name), ...bare]), roots };
 }
 
 /** Drops the calls whose callee the file does not know: a builtin, `pkgs.*`, `lib.*`, a parameter, a list item. */
@@ -276,7 +315,7 @@ export const nixSpec: RegexLangSpec = {
   functionPatterns: [{ pattern: FUNCTION, accept: (lines, i) => functionHead(lines, i) !== null }],
   classPatterns: [],
   importPatterns: [],
-  extractImports: (lines) => nixImports(lines),
+  extractImports: nixImports,
   callPatterns: [APPLICATION],
   extractParams: (lines, i) => functionHead(lines, i)?.params,
   postProcessFunctions: (lines, fns) => {
