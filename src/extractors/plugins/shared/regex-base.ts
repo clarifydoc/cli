@@ -299,6 +299,8 @@ export interface RegexLangSpec {
   /** String values the file defines at its top level, by name → `FileAnalysis.moduleValues`
    *  (another file's `config.ApiUri` resolves here through the import graph). */
   extractModuleValues?: (lines: string[]) => Record<string, string>;
+  /** Names the file lists in `extractModuleValues`' place because it cannot give them one value (`FileAnalysis.ambiguousModuleValues`). */
+  extractAmbiguousModuleValues?: (lines: string[]) => string[];
   /** Typed variables the file declares at its top level (`FileAnalysis.moduleBindings`). */
   extractModuleBindings?: (lines: string[]) => import("../../../types/analysis.js").ModuleBindingInfo[];
   /** Variables the file declares at its package's top level, typed or not (`FileAnalysis.packageVariables`). */

@@ -35,6 +35,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   scopeRegistrations: "optional",
   instantiations: "optional",
   moduleValues: "optional",
+  ambiguousModuleValues: "optional",
   attributeReads: "optional",
   browserNavigations: "optional",
   appMount: "optional",

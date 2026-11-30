@@ -11522,7 +11522,9 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
     ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const files = textualInclude(analysis.language) ? includeClosure(ctx, sourceFile) : new Set([sourceFile]);
     for (const f of files) {
-      const value = ctx.analysisByFile.get(f)?.moduleValues?.[call.name];
+      const a = ctx.analysisByFile.get(f);
+      if (a?.ambiguousModuleValues?.includes(call.name)) return null;
+      const value = a?.moduleValues?.[call.name];
       if (value !== undefined) values.add(value);
     }
     if (values.size !== 1) return null;

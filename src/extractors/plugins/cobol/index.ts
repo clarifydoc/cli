@@ -22,6 +22,7 @@ export const cobolSpec: RegexLangSpec = {
   importPatterns: [],
   extractImports: (lines) => readCobol(lines).imports,
   extractModuleValues: (lines) => readCobol(lines).values,
+  extractAmbiguousModuleValues: (lines) => readCobol(lines).ambiguous,
   postProcessFunctions: (lines, _fns): FunctionInfo[] => readCobol(lines).functions,
   complexity: {
     branches: /\b(?:IF|ELSE|WHEN|UNTIL|VARYING|AT\s+END|INVALID\s+KEY|ON\s+(?:SIZE\s+)?(?:ERROR|EXCEPTION|OVERFLOW))\b/,

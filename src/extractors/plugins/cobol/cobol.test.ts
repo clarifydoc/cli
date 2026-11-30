@@ -296,8 +296,9 @@ describe("COBOL entry calls", () => {
       "    SET WS-OTHER TO TRUE.",
       "    CALL WS-PROG.",
     ));
-    // A called item the file assigns is stated as an empty value: another file's VALUE of the name then disagrees with it.
-    expect(a.moduleValues).toEqual({ "WS-PROG": "", "WS-NAME": "LINEUP" });
+    // A called item the file assigns is stated as ambiguous: another file's VALUE of the name must not link it.
+    expect(a.moduleValues).toEqual({ "WS-NAME": "LINEUP" });
+    expect(a.ambiguousModuleValues).toEqual(["WS-PROG"]);
   });
 });
 
@@ -521,8 +522,9 @@ describe("COBOL review fixes", () => {
       "    CALL PGM-E.",
       "    CALL PGM-F.",
     ));
-    expect(a.moduleValues?.["PGM-E"]).toBe("");
-    expect(a.moduleValues?.["PGM-F"]).toBe("");
+    expect(a.ambiguousModuleValues).toEqual(["PGM-E", "PGM-F"]);
+    expect(a.moduleValues?.["PGM-E"]).toBeUndefined();
+    expect(a.moduleValues?.["PGM-F"]).toBeUndefined();
     expect(a.moduleValues?.["PGM-G"]).toBe("KICKOFF");
   });
 
@@ -565,6 +567,6 @@ describe("COBOL review fixes", () => {
       "    CALL PGM-A.",
     ));
     expect(calls(a, "MAIN-PARA")).toEqual(["KICKOFF", "PGM-A"]);
-    expect(a.moduleValues?.["PGM-A"]).toBe("");
+    expect(a.ambiguousModuleValues).toEqual(["PGM-A"]);
   });
 });

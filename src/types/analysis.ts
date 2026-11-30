@@ -424,6 +424,12 @@ export interface FileAnalysis {
    */
   moduleValues?: Record<string, string>;
   /**
+   * Names this file states no single value for, sorted (COBOL: a data item with two different `VALUE`s, or one the
+   * file assigns and starts a program by). A name any file of the include closure lists here is unresolved, whatever
+   * value another file gives it; `moduleValues` never holds them.
+   */
+  ambiguousModuleValues?: string[];
+  /**
    * URL-holding markup attributes a script reads (`el.getAttribute('data-url')`,
    * `el.dataset.updateUrl`), with the verb its function requests it with when
    * the function names one. Markup elements carrying such an attribute make

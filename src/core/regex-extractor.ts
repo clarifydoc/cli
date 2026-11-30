@@ -116,6 +116,8 @@ export function extractWithRegex(
   if (configKeyReads && configKeyReads.length > 0) analysis.configKeyReads = configKeyReads;
   const moduleValues = spec.extractModuleValues?.(lines);
   if (moduleValues && Object.keys(moduleValues).length > 0) analysis.moduleValues = moduleValues;
+  const ambiguousModuleValues = spec.extractAmbiguousModuleValues?.(lines);
+  if (ambiguousModuleValues && ambiguousModuleValues.length > 0) analysis.ambiguousModuleValues = ambiguousModuleValues;
   const moduleBindings = spec.extractModuleBindings?.(lines);
   if (moduleBindings && moduleBindings.length > 0) analysis.moduleBindings = moduleBindings;
   const packageVariables = spec.extractPackageVariables?.(lines);
