@@ -61,9 +61,14 @@ const SITE_CAP = 120;
 const GATE = /express|[Rr]outer|\.use\(/;
 const ROUTER_FACTORY_CALL = /(?:^|\.)Router$/;
 
-/** The relative modules' local names: `import x`, `import * as x`, `import { a as x }`, `const x = require("./m")`, `const { x } = require("./m")`. */
-function relativeBindings(root: Node): Set<string> {
+/**
+ * The relative modules' local names (`names`): `import x`, `import * as x`, `import { a as x }`, `const x = require("./m")`,
+ * `const { x } = require("./m")`. `modules` is the part that names a whole module (a default or namespace import, a
+ * required one), the receiver of `modules.mountClubs(r)`; a named import is a function or value, never a receiver.
+ */
+function relativeBindings(root: Node): { names: Set<string>; modules: Set<string> } {
   const names = new Set<string>();
+  const modules = new Set<string>();
   const patternNames = (p: Node | null) => {
     for (const c of p?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) names.add(c.text);
   };
@@ -71,17 +76,44 @@ function relativeBindings(root: Node): Set<string> {
     if (stmt.type === "import_statement") {
       const src = stmt.childForFieldName("source")?.text.slice(1, -1);
       if (!src?.startsWith(".")) continue;
-      patternNames(stmt.namedChildren.find((c) => c.type === "import_clause") ?? null);
+      const clause = stmt.namedChildren.find((c) => c.type === "import_clause") ?? null;
+      patternNames(clause);
+      for (const c of clause?.namedChildren ?? []) {
+        if (c.type === "identifier") modules.add(c.text);
+        else if (c.type === "namespace_import") for (const i of c.descendantsOfType("identifier")) if (i) modules.add(i.text);
+      }
     } else if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") {
       for (const d of stmt.namedChildren) {
         const value = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
         const src = value ? requiredSource(value) : null;
-        if (src?.startsWith(".")) patternNames(d.childForFieldName("name"));
+        if (!src?.startsWith(".")) continue;
+        const name = d.childForFieldName("name");
+        patternNames(name);
+        if (name?.type === "identifier") modules.add(name.text);
       }
     }
   }
-  return names;
+  return { names, modules };
 }
+
+/** Functions the file declares: `function f`, `const f = () => …`, `const f = function …`. */
+function declaredFunctions(root: Node): Set<string> {
+  const out = new Set<string>();
+  for (const n of root.descendantsOfType(["function_declaration", "generator_function_declaration"])) {
+    const name = n?.childForFieldName("name")?.text;
+    if (name) out.add(name);
+  }
+  for (const d of root.descendantsOfType("variable_declarator")) {
+    const v = d?.childForFieldName("value");
+    if (d && (v?.type === "arrow_function" || v?.type === "function_expression" || v?.type === "function")) out.add(d.childForFieldName("name")?.text ?? "");
+  }
+  return out;
+}
+
+/** The file reads as Express: it loads `express` or makes a `Router()`. */
+const EXPRESS_FILE = /['"]express['"]|\bRouter\s*\(/;
+/** A call that is a hook or a decorator-like API, never a function handed a router. */
+const NOT_MOUNT_CALLEE = /^use[A-Z]/;
 
 /** `const x = <call>` anywhere in the file, when exactly one such declaration names x. */
 function callInits(root: Node): Map<string, Node | null> {
@@ -126,7 +158,9 @@ const nameOf = (n: Node | null | undefined): string | undefined => (n?.type === 
 /** Facts for the mount helpers, the router returners and the sites handing a router to a helper or a `use` mount. */
 export function collectMountedRouters(root: Node, sourceText: string, facts: RouteFact[]): void {
   if (!GATE.test(sourceText) || !sourceText.includes("(")) return;
-  const imported = relativeBindings(root);
+  const { names: imported, modules } = relativeBindings(root);
+  const declared = declaredFunctions(root);
+  const express = EXPRESS_FILE.test(sourceText);
   const inits = callInits(root);
   // The prefixes a router variable is mounted at in this file: `app.use("/api", router)`.
   const mountedAt = new Map<string, string[]>();
@@ -141,18 +175,21 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
     if (lit !== null) (mountedAt.get(target) ?? mountedAt.set(target, []).get(target)!).push(lit);
     else if (dynamicPath(args[0])) opaque.add(target);
   }
+  // A call yields a project router only through a binding imported from the project (`express.static()` yields none).
+  const fromImport = (c: string) => imported.has(c.split(".")[0]!);
   const routerExpr = (a: Node): RouterExpr | null => {
     const mod = requiredSource(a);
     if (mod) return { module: mod };
     if (a.type === "identifier") {
       const init = inits.get(a.text);
       const c = init && !ROUTER_FACTORY_CALL.test(init.childForFieldName("function")?.text ?? "") ? callee(init) : null;
-      if (c) return { call: c };
-      return imported.has(a.text) ? { binding: a.text } : null;
+      if (c) return fromImport(c) ? { call: c } : null;
+      // A router is a value named like one: a constant (`SESSION_ONLY`) or a class (`Trigger`) is none.
+      return imported.has(a.text) && /^[a-z_$]/.test(a.text) ? { binding: a.text } : null;
     }
     if (a.type === "call_expression") {
       const c = callee(a);
-      return c ? { call: c } : null;
+      return c && fromImport(c) ? { call: c } : null;
     }
     return null;
   };
@@ -181,6 +218,13 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
     const leaf = fn.type === "identifier" ? fn.text : fn.type === "member_expression" ? fn.childForFieldName("property")?.text : undefined;
     if (!leaf || (!isUse && NOT_HELPERS.has(leaf))) continue;
     if (fn.type === "member_expression" && fn.childForFieldName("object")?.type !== "identifier") continue;
+    // A call handed a router can only be a mount helper when it is one: a function this file declares or imports by name,
+    // or a member of a module it imports whole, in a file that reads as Express (never a hook, `db.insert(players)`).
+    if (!isUse) {
+      const head = fn.type === "member_expression" ? nameOf(fn.childForFieldName("object")) : undefined;
+      const named = fn.type === "identifier" ? (declared.has(fn.text) || imported.has(fn.text)) : !!head && modules.has(head);
+      if (!express || !named || NOT_MOUNT_CALLEE.test(leaf)) continue;
+    }
     const described = args.map((a) => {
       const lit = literalString(a);
       const router = lit === null ? routerExpr(a) : null;
@@ -201,6 +245,8 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
       if (args.length !== 2 || (described[0]!.lit === undefined && !described[0]!.dyn) || !call2 || /\.(?:routes|middleware)$/.test(call2)) continue;
       facts.push({ kind: MOUNT_SITE, line: call.startPosition.row + 1, data: { callee: null, receiver: nameOf(fn.childForFieldName("object")), args: described } satisfies MountSite });
     } else {
+      // A literal that is no path (`scoped("read", handler)`, `fail(res, "no such club")`) says the call is not a mount.
+      if (described.some((d) => d.lit !== undefined) && !described.some((d) => d.lit?.startsWith("/"))) continue;
       // A router handed by call result needs a literal path beside it; a binding or `require` is the helper's business.
       const onlyCalls = described.every((d) => !d.router || "call" in d.router);
       if (onlyCalls && !described.some((d) => d.lit !== undefined)) continue;
@@ -338,6 +384,8 @@ export const expressMountedRoutersResolver: RouteResolver = {
         if (out && "blocked" in out && out.blocked) blocked.add(out.blocked);
       }
     }
+    // The facts served their pass: no later reader needs them, so the summary does not carry them.
+    for (const a of analyses) if (a.routeFacts?.some((f) => f.kind === MOUNT_SITE)) a.routeFacts = a.routeFacts.filter((f) => f.kind !== MOUNT_SITE);
     const queue = [...blocked];
     const seen = new Set(queue);
     while (queue.length > 0) {
