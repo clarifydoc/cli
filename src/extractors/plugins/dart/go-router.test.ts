@@ -310,3 +310,13 @@ describe("two GoRoutes on one line", () => {
     expect(routes.filter((r) => r.startup).map((r) => r.componentPath)).toEqual(["TablePage"]);
   });
 });
+
+describe("routes with parentheses that never close", () => {
+  it("reads 12,000 unbalanced GoRoute( lines in linear time", () => {
+    const lines = Array.from({ length: 12000 }, (_, i) => `    GoRoute(path: '/club${i}',`);
+    const began = performance.now();
+    const routes = goRoutes(lines, []);
+    expect(performance.now() - began).toBeLessThan(1000);
+    expect(routes).toHaveLength(12000);
+  });
+});
