@@ -328,6 +328,8 @@ export interface RegexLangSpec {
   extractTestSuites?: (lines: string[]) => Array<{ type: string; runner: string }>;
   /** Type aliases the file declares (Go `type A = B`, Rust `type A = B;`) → `FileAnalysis.typeAliases`. */
   extractTypeAliases?: (lines: string[]) => TypeAliasInfo[];
+  /** The types the file declares as a collection of another type (`FileAnalysis.collectionTypes`). */
+  extractCollectionTypes?: (lines: string[]) => TypeAliasInfo[];
   /** Function-like macros the file defines outside function bodies (C family `#define`) → `FileAnalysis.macros`. */
   extractMacros?: (lines: string[], analysis: FileAnalysis) => MacroInfo[];
   /**

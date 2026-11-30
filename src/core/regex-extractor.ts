@@ -94,6 +94,8 @@ export function extractWithRegex(
   if (testSuites && testSuites.length > 0) analysis.testSuites = testSuites;
   const typeAliases = spec.extractTypeAliases?.(lines);
   if (typeAliases && typeAliases.length > 0) analysis.typeAliases = typeAliases;
+  const collectionTypes = spec.extractCollectionTypes?.(lines);
+  if (collectionTypes && collectionTypes.length > 0) analysis.collectionTypes = collectionTypes;
   const macros = spec.extractMacros?.(lines, analysis);
   if (macros && macros.length > 0) analysis.macros = macros;
   const packageName = spec.extractPackageName?.(lines, filePath);

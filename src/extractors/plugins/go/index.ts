@@ -20,6 +20,7 @@ import { extractGoClasses, hideShadowedTypes } from "./classes.js";
 import { goAddressedTypes } from "./addressed-types.js";
 import { goTestSuites } from "./test-suites.js";
 import { extractGoDiBindings } from "./di-bindings.js";
+import { extractGoCollectionTypes } from "./collection-types.js";
 import { extractGoTypeAliases } from "./type-aliases.js";
 import { thriftHandlerFacts } from "../shared/thrift-handlers.js";
 import { grpcRegisterFacts } from "../shared/grpc-register.js";
@@ -207,6 +208,7 @@ export const goSpec: RegexLangSpec = {
   // wire / fx / dig interface bindings (see di-bindings.ts).
   extractDiBindings: (lines) => extractGoDiBindings(lines),
   extractTypeAliases: extractGoTypeAliases,
+  extractCollectionTypes: extractGoCollectionTypes,
   extractAddressedTypes: goAddressedTypes,
   extractTestSuites: goTestSuites,
   // Scheduled jobs: entry points a clock runs.

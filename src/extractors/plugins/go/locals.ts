@@ -2,7 +2,7 @@ import type { FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { GO_TYPE_KEYWORDS, matchingClose, stripGoComment } from "./syntax.js";
-import { collectionBuilt, goCollection, goElementInit, goExprType, type GoTypeEnv } from "./element-types.js";
+import { collectionBuilt, elementHolderType, goCollection, goElementInit, goExprType, namedGoType, structLiteralType, type GoTypeEnv } from "./element-types.js";
 
 type LocalTypes = NonNullable<FunctionInfo["localTypes"]>;
 
@@ -92,6 +92,17 @@ export function extractGoLocalTypes(
   // `q := p` (or `&p`): the name another name was assigned from, kept for the linker to type.
   const aliasFroms = new Map<string, Set<string>>();
   const aliasBinds = new Map<string, number>();
+  // A range, an index or a receive over a value of a named type (`type Clubs []*Club`): the name is the element of what
+  // that type is declared as, in this file or another of its package, which the linker reads.
+  const holderTypes = new Map<string, Set<string>>();
+  const holderBinds = new Map<string, number>();
+  const bindElementOf = (name: string, holder: string): void => {
+    (holderTypes.get(name) ?? holderTypes.set(name, new Set()).get(name)!).add(holder);
+    holderBinds.set(name, (holderBinds.get(name) ?? 0) + 1);
+    record(name, null);
+  };
+  // `first := Pick[*Club](xs)`: what a generic call's result is bound from, per name and call.
+  const genericCalls = new Map<string, GenericCall | null>();
   const record = (name: string, type: string | null): void => {
     if (name === "_") return;
     declared?.add(name);
@@ -116,6 +127,8 @@ export function extractGoLocalTypes(
       }
       // The element of a collection, a channel's payload, a type assertion: the type the right side states.
       type = goElementInit(rhs, typed, typeOfName);
+      const holder = type === null ? elementHolderType(rhs, typed, typeOfName) : null;
+      if (holder) { bindElementOf(name, holder); return; }
     }
     const alias = type === null && index === 0 && count === 1 && name !== "_" ? /^\s*&?\s*([A-Za-z_]\w*)\s*;?\s*$/.exec(rhs)?.[1] : undefined;
     if (alias && alias !== name && !GO_TYPE_KEYWORDS.has(alias) && alias !== "nil" && alias !== "true" && alias !== "false" && alias !== "iota") {
@@ -127,6 +140,13 @@ export function extractGoLocalTypes(
     const call = type === null && index === 0 ? singleCall(rhs) ?? fieldAlias(rhs) : null;
     if (call === null || name === "_") { record(name, type); return; }
     declared?.add(name);
+    const generic = genericCall(rhs, typed, typeOfName);
+    if (generic || genericCalls.has(`${name}\0${call}`)) {
+      const at = `${name}\0${call}`;
+      const prev = genericCalls.get(at);
+      // Two calls of the name agreeing on what they bind say it; any other pair says nothing.
+      genericCalls.set(at, genericCalls.has(at) && JSON.stringify(prev) !== JSON.stringify(generic) ? null : generic);
+    }
     let set = fromCalls.get(name);
     if (!set) fromCalls.set(name, (set = new Set()));
     set.add(call);
@@ -140,12 +160,15 @@ export function extractGoLocalTypes(
       // `for _, c := range clubs {` — the variable is the collection's element.
       const range = RANGE_RE.exec(statement);
       if (range) {
-        const coll = goCollection(goExprType(range[3]!, typed, typeOfName));
+        const ranged = goExprType(range[3]!, typed, typeOfName);
+        const coll = goCollection(ranged);
+        const holder = coll ? null : namedGoType(ranged);
         const [first, second] = [range[1]!, range[2]];
         if (second) {
           record(first, null);
-          record(second, coll && coll.kind !== "chan" ? coll.value : null);
-          const from = !coll && second !== "_" ? rangeSource(range[3]!) : null;
+          if (holder && second !== "_") bindElementOf(second, holder);
+          else record(second, coll && coll.kind !== "chan" ? coll.value : null);
+          const from = !coll && !holder && second !== "_" ? rangeSource(range[3]!) : null;
           if (from) {
             const set = elementFroms.get(second) ?? elementFroms.set(second, new Set()).get(second)!;
             set.add(from);
@@ -203,13 +226,22 @@ export function extractGoLocalTypes(
   }
   for (const [name, calls] of fromCalls) {
     if (unknown.has(name) || seen.has(name) || params.some((p) => p.name === name)) continue;
-    for (const from of calls) out.push({ name, type: "", from });
+    for (const from of calls) {
+      const generic = genericCalls.get(`${name}\0${from}`);
+      out.push({ name, type: "", from, ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
+    }
   }
   for (const [name, froms] of elementFroms) {
     if (seen.has(name) || fromCalls.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
     // Every other binding of the name was an element read too (a name rebound to anything else says nothing).
     if ((unknownCount.get(name) ?? 0) !== (elementBinds.get(name) ?? 0)) continue;
     for (const from of froms) out.push({ name, type: "", from, element: true });
+  }
+  for (const [name, holders] of holderTypes) {
+    if (holders.size !== 1 || seen.has(name) || fromCalls.has(name) || elementFroms.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
+    // Every other binding of the name was an element read of that type too.
+    if ((unknownCount.get(name) ?? 0) !== (holderBinds.get(name) ?? 0)) continue;
+    out.push({ name, type: "", elementOfType: [...holders][0]! });
   }
   for (const [name, aliases] of aliasFroms) {
     if (aliases.size !== 1 || seen.has(name) || fromCalls.has(name) || elementFroms.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
@@ -219,6 +251,43 @@ export function extractGoLocalTypes(
     out.push({ name, type: "", aliasOf: [...aliases][0]! });
   }
   return out;
+}
+
+/** What a generic call states of the type parameters its result is declared with: explicit type arguments, or the argument types. */
+interface GenericCall {
+  typeArgs?: string[];
+  argTypes?: Array<string | null>;
+}
+
+/**
+ * `Pick[*Club](raw)` / `Pick(raw)`: a call of one bare name, the explicit type arguments it writes and the type of each
+ * argument as far as the body states it. Null for any other call, or when it states neither (the linker then types the
+ * result by the callee's declared one alone).
+ */
+function genericCall(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => string | null): GenericCall | null {
+  const text = rhs.trim().replace(/;\s*$/, "");
+  const head = /^([A-Za-z_]\w*)\s*(\[)?/.exec(text);
+  if (!head || GO_TYPE_KEYWORDS.has(head[1]!)) return null;
+  let rest = text.slice(head[1]!.length).trimStart();
+  let typeArgs: string[] | undefined;
+  if (rest.startsWith("[")) {
+    const close = matchingClose(rest, 0);
+    if (close < 0) return null;
+    const parts = splitTopLevel(rest.slice(1, close), { trim: true, dropBlank: true });
+    if (parts.length === 0 || !parts.every(writtenAsType)) return null;
+    typeArgs = parts.map((t) => t.replace(/\s+/g, ""));
+    rest = rest.slice(close + 1).trimStart();
+  }
+  if (!rest.startsWith("(") || matchingClose(rest, 0) !== rest.length - 1) return null;
+  const args = splitTopLevel(rest.slice(1, -1), { trim: true, dropBlank: true });
+  const argTypes = args.map((a) => {
+    const lit = /^&/.test(a) ? structLiteralType(a) : null;
+    const type = lit ? `*${lit}` : (structLiteralType(a) ?? goExprType(a, env, typeOfName));
+    return type ? type.replace(/\s+/g, "") : null;
+  });
+  const known = argTypes.some((t) => t !== null);
+  if (!typeArgs && !known) return null;
+  return { ...(typeArgs ? { typeArgs } : {}), ...(known ? { argTypes } : {}) };
 }
 
 /**

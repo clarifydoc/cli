@@ -28,14 +28,17 @@ export interface TypeAliasIndex {
   filePathMap: Map<string, string>;
 }
 
-/** Every alias the analyses declare, by name; null when none does. */
-export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>): TypeAliasIndex | null {
+/**
+ * Every alias the analyses declare, by name; null when none does. With `collections`, the collection types files
+ * declare (`FileAnalysis.collectionTypes`) instead, each standing for its type as written.
+ */
+export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>, collections = false): TypeAliasIndex | null {
   const byName = new Map<string, AliasDef[]>();
   const unions = new Map<string, AliasDef[]>();
   for (const a of analyses) {
-    for (const alias of a.typeAliases ?? []) {
-      const target = receiverTypeName(alias.type, a.language as Language);
-      if (!target && receiverTypeCandidates(alias.type, a.language as Language)) {
+    for (const alias of (collections ? a.collectionTypes : a.typeAliases) ?? []) {
+      const target = collections ? alias.type.trim() : receiverTypeName(alias.type, a.language as Language);
+      if (!collections && !target && receiverTypeCandidates(alias.type, a.language as Language)) {
         (unions.get(alias.name) ?? unions.set(alias.name, []).get(alias.name)!).push({ file: a.filePath, target: alias.type, ...(alias.fileScoped ? { fileScoped: true } : {}) });
         continue;
       }

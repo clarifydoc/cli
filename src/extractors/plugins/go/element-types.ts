@@ -133,7 +133,7 @@ export function goExprType(expr: string, env: GoTypeEnv, typeOfName: (name: stri
 }
 
 /** Index of the `[` matching the last `]` of `text`, or -1. */
-function openingBracket(text: string): number {
+export function openingBracket(text: string): number {
   let depth = 0;
   for (let i = text.length - 1; i >= 0; i--) {
     const c = text[i]!;
@@ -141,6 +141,30 @@ function openingBracket(text: string): number {
     else if (c === "[" && --depth === 0) return i;
   }
   return -1;
+}
+
+/**
+ * The type a value is declared with when it is a plain name no collection syntax spells (`Clubs`, `*Clubs`): the types
+ * the linker may find declared as a collection in another file (`FileAnalysis.collectionTypes`).
+ */
+export function namedGoType(type: string | null | undefined): string | null {
+  const t = (type ?? "").trim().replace(/^\*/, "");
+  return /^[A-Za-z_]\w*$/.test(t) && namesGoType(t) ? t : null;
+}
+
+/**
+ * What a short declaration's right side takes an element out of, when it is a value of a named type: `clubs[0]`,
+ * `squad[id]` (the indexed value), `<-feed` (the channel). Null for a slice expression (`clubs[1:]`), a literal or a type
+ * the file spells as a collection (the element is then read in place by `goElementInit`).
+ */
+export function elementHolderType(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => string | null): string | null {
+  const text = rhs.trim().replace(/;\s*$/, "");
+  if (text.startsWith("<-")) return namedGoType(goExprType(text.slice(2), env, typeOfName));
+  if (!text.endsWith("]") || /^\[|^map\s*\[/.test(text)) return null;
+  const open = openingBracket(text);
+  const inner = open > 0 ? text.slice(open + 1, -1).trim() : "";
+  if (!inner || inner.includes(":")) return null;
+  return namedGoType(goExprType(text.slice(0, open), env, typeOfName));
 }
 
 /**

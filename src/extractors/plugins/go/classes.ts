@@ -9,6 +9,7 @@ import { applyEffects } from "../shared/member-effects-kit.js";
 import { goMemberEffects } from "./member-effects.js";
 import { goLiteralParams } from "./literal-params.js";
 import { boundFromTags } from "./bound-tags.js";
+import { goGenericSignature } from "./generic-signature.js";
 import { withHeadPathNames } from "./head-paths.js";
 import { bracketDelta, goContainerResult, goResultTextAt, goResultTypes, splitGoStatements, splitGoTopLevel, stripGoComment } from "./syntax.js";
 import { matchingParen } from "../shared/text-scan.js";
@@ -69,6 +70,9 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     const declared = new Set<string>();
     const reading: GoBodyReading = { env, receiver: receiver?.name ? { name: receiver.name, type: receiver.type } : null, paramTypes: rawParamTypes(lines, fn) };
     const locals = extractGoLocalTypes(body, fn.params, constructors, declared, reading);
+    const generic = goGenericSignature(decl, fn.name, fn, reading.paramTypes ?? new Map());
+    if (generic) fn.generic = generic;
+    else delete fn.generic;
     if (receiver?.name && receiver.name !== "_") {
       // A local of the receiver's name shadows it somewhere in the body: the
       // receiver is no local of the whole method, and each call on the name

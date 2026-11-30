@@ -1,0 +1,28 @@
+import type { FunctionInfo } from "../../../types/analysis.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
+import { escapeRegex } from "../shared/path-utils.js";
+import { matchingClose } from "./syntax.js";
+
+/**
+ * A generic function's type parameters and each parameter's type as written: `func Pick[T any](xs []T) T` →
+ * `{ typeParams: ["T"], params: ["[]T"] }`. `paramTypes` maps a parameter name to its written type. Null for a function
+ * with no type parameter list.
+ */
+export function goGenericSignature(
+  decl: string,
+  name: string,
+  fn: Pick<FunctionInfo, "params">,
+  paramTypes: ReadonlyMap<string, string>,
+): FunctionInfo["generic"] | null {
+  const head = new RegExp(`^\\s*func\\s+${escapeRegex(name)}\\s*\\[`).exec(decl);
+  if (!head) return null;
+  const open = head[0].length - 1;
+  const close = matchingClose(decl, open);
+  if (close < 0) return null;
+  // `[K comparable, V any]`, `[K, V any]`: each element starts with the parameter's name.
+  const typeParams = splitTopLevel(decl.slice(open + 1, close), { trim: true, dropBlank: true })
+    .map((part) => /^[A-Za-z_]\w*/.exec(part)?.[0])
+    .filter((n): n is string => !!n);
+  if (typeParams.length === 0) return null;
+  return { typeParams, params: fn.params.map((p) => paramTypes.get(p.name) ?? null) };
+}

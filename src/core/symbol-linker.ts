@@ -58,6 +58,8 @@ interface SymbolDef {
   returnType?: string | null;
   /** `FunctionInfo.declaredReturnType`: the return type as written where `returnType` keeps less of it. */
   declaredReturn?: string;
+  /** `FunctionInfo.generic`: the type parameters a call's type arguments, or its arguments' types, bind into the declared result. */
+  generic?: { typeParams: string[]; params: Array<string | null> };
   /** `FunctionInfo.returnsModule`: the module (as its import states it) every return of the function hands back. */
   returnsModule?: string;
   /** Only a re-export names it here (`from .impl import Service` in `__init__`): the definition is elsewhere. */
@@ -226,6 +228,7 @@ export function buildSymbolLinks(
     filePathMap,
     memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableMembers: new Map(), importPath: new Map() },
     typeAliases,
+    collectionTypes: buildTypeAliasIndex(analyses, filePathMap, true),
     symbolIndex,
     memberTypes,
     injectionMap: buildInjectionMap(analyses, memberTypes),
@@ -1327,6 +1330,7 @@ function buildSymbolIndex(
         returnType: overloadReturn(prev, fn.returnType),
         ...(fn.declaredReturnType && !prev ? { declaredReturn: fn.declaredReturnType } : {}),
         ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
+        ...(fn.generic && !prev ? { generic: fn.generic } : {}),
         ...(passThroughIndex(fn) >= 0 && !prev ? { passesThrough: passThroughIndex(fn) } : {}),
         ...(!prev && passThroughIndex(fn) < 0 && passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) >= 0
           ? { passesElement: passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) } : {}),
@@ -2533,6 +2537,8 @@ interface LinkContext {
   symbolIndex: Map<string, Map<string, SymbolDef>>;
   /** Type aliases the files declare, followed for declared receiver types (null: none). */
   typeAliases: TypeAliasIndex | null;
+  /** The collection types files declare (`FileAnalysis.collectionTypes`), read for the element a loop, index or receive hands out (null: none). */
+  collectionTypes: TypeAliasIndex | null;
   /** Lazy: `${file}\0${class}` → its base class as located from that file (null: none in the project). */
   parentAt?: Map<string, { parentClass: string; parentFile: string } | null>;
   /** `${file}\0${class}` → member → declared type (own + inherited). */
@@ -8738,6 +8744,21 @@ function isPlainCallInitializer(local: NonNullable<FunctionInfo["localTypes"]>[n
 }
 
 /**
+ * The element a declared type holds, as the language writes a collection (`collectionElementOf`), else — for a bare name
+ * a file of the type's space declares as a collection (`type Clubs []*Club`) — the element of that declaration.
+ */
+function declaredElement(ctx: LinkContext, language: Language, declared: string, file: string, as?: "iterated" | "dereferenced"): string | null {
+  const plugin = pluginFor(language);
+  const written = declared.trim();
+  const element = plugin?.collectionElementOf?.(written, as);
+  if (element || !ctx.collectionTypes || as) return element ?? null;
+  const name = written.replace(/^\*/, "");
+  if (!/^[A-Za-z_]\w*$/.test(name)) return null;
+  const collection = followTypeAlias(ctx.collectionTypes, name, file, () => false);
+  return collection !== name ? plugin?.collectionElementOf?.(collection) ?? null : null;
+}
+
+/**
  * The point an `@element()` segment of a `from` chain stands for: the element of the type the segment before it
  * DECLARES (a method's return type or a field's), through the plugin's `collectionElementOf`; with an argument, only
  * when that element is the class it names.
@@ -8748,7 +8769,7 @@ function elementHop(ctx: LinkContext, before: InjectionPoint, previous: ChainSeg
     : fieldDeclaredType(ctx, before, previous.name);
   if (!declared) return null;
   const language = (ctx.languageOf.get(declared.file) ?? "") as Language;
-  const element = pluginFor(language)?.collectionElementOf?.(declared.type.trim());
+  const element = declaredElement(ctx, language, declared.type, declared.file);
   if (!element) return null;
   const hopped = returnedPoint(ctx, element, declared.file, before);
   if (!hopped) return null;
@@ -8999,7 +9020,7 @@ function passThroughResult(
     // `first(clubs)` with `first<T>(items: T[]): T`: the element of the collection the argument is declared as.
     if (!arg || !/^(?:(?:this|self)\.)?[A-Za-z_$][\w$]*$/.test(arg)) return null;
     const declared = argumentDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, arg);
-    const element = declared ? pluginFor(analysis.language)?.collectionElementOf?.(declared.type.trim()) : null;
+    const element = declared ? declaredElement(ctx, analysis.language as Language, declared.type, declared.file) : null;
     return element ? returnedPoint(ctx, element, declared!.file, { typeName: "", typeFile: null, consumer }) : null;
   }
   if (!arg || !/^[A-Za-z_$][\w$]*$/.test(arg) || depth >= MAX_INITIALIZER_DEPTH) return null;
@@ -9039,10 +9060,14 @@ function initializerPoint(
   sourceFile: string,
   sourceSymbol: string,
   consumer: string,
-  local: { from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true },
+  local: { from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; typeArgs?: string[]; argTypes?: Array<string | null> },
   depth: number,
 ): InjectionPoint | null {
   if (!local.from || local.destructured || depth >= MAX_INITIALIZER_DEPTH) return null;
+  if ((local.typeArgs || local.argTypes) && !local.member && !local.element && local.fromIndex === undefined) {
+    const generic = genericResultPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, local.from, local.typeArgs, local.argTypes, local.awaited === true);
+    if (generic) return generic;
+  }
   if (local.member) {
     // A member the pattern reads off a value (`const { coach } = club`, `from` = `club.coach`; off a call's result,
     // `club.staff().coach`): the declared type of that field or method, read off the declaration.
@@ -9074,7 +9099,7 @@ function initializerPoint(
     if (!declared) return null;
     const plugin = pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language);
     const written = local.awaited ? awaitedType(declared.type.trim(), plugin?.asyncResultTypes) : declared.type.trim();
-    const element = local.fromIndex !== undefined ? plugin?.tupleElementsOf?.(written)?.[local.fromIndex] : plugin?.collectionElementOf?.(written);
+    const element = local.fromIndex !== undefined ? plugin?.tupleElementsOf?.(written)?.[local.fromIndex] : declaredElement(ctx, (ctx.languageOf.get(declared.file) ?? "") as Language, written, declared.file);
     if (!element && local.fromIndex !== undefined && plugin?.bindsStructFields) {
       // `auto [club, rank] = standing()` over a class the project declares: its data members, in declaration order.
       const holder = returnedPoint(ctx, written, declared.file, { typeName: "", typeFile: null, consumer });
@@ -9091,6 +9116,89 @@ function initializerPoint(
   const chain = receiverChainOf(`${local.from}.x`, analysis.language);
   if (!chain || chain.length === 0 || chain.length > MAX_RECEIVER_CHAIN + 1 || !chain.some((seg) => seg.call)) return null;
   return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, local.awaited === true);
+}
+
+/**
+ * The point a generic call's result stands for: the callee's declared result with its type parameters replaced by the
+ * type arguments the call writes, else by what the argument types bind (a parameter written `T`, `*T`, `[]T`, `map[K]T`
+ * or `chan T` against an argument of a known type). Null unless every type parameter the result names is bound
+ * the same way by every argument, and for any callee but a bare call of a generic function.
+ */
+function genericResultPoint(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  consumer: string,
+  from: string,
+  typeArgs: string[] | undefined,
+  argTypes: Array<string | null> | undefined,
+  awaited: boolean,
+): InjectionPoint | null {
+  const chain = receiverChainOf(`${from}.x`, analysis.language);
+  if (!chain || chain.length !== 1 || !chain[0]!.call) return null;
+  const name = chain[0]!.name;
+  let def = symbolIn(ctx, sourceFile, name);
+  let file = sourceFile;
+  if (def?.name !== name) {
+    const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name) ?? packageFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
+    def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+    file = link?.targetFile ?? "";
+  }
+  const written = def?.declaredReturn ?? def?.returnType;
+  if (!def?.generic || !written) return null;
+  const bound = new Map<string, string>();
+  const { typeParams, params } = def.generic;
+  (typeArgs ?? []).forEach((t, i) => { if (typeParams[i]) bound.set(typeParams[i]!, t); });
+  if (bound.size < typeParams.length) {
+    const conflicts = new Set<string>();
+    params.forEach((param, i) => {
+      const arg = argTypes?.[i];
+      if (param && arg) bindTypeParameters(param, arg, typeParams, bound, conflicts);
+    });
+    for (const c of conflicts) bound.delete(c);
+  }
+  let complete = true;
+  const result = written.replace(/[A-Za-z_]\w*/g, (word) => {
+    if (!typeParams.includes(word)) return word;
+    const type = bound.get(word);
+    if (!type) complete = false;
+    return type ?? word;
+  });
+  if (!complete || result === written) return null;
+  return returnedPoint(ctx, result, file, { typeName: "", typeFile: null, consumer }, awaited);
+}
+
+/** Binds the type parameters `param` names (`T`, `*T`, `[]T`, `map[K]T`, `chan T`) by the argument type written `arg`; a parameter bound two ways is a conflict. */
+function bindTypeParameters(param: string, arg: string, typeParams: readonly string[], bound: Map<string, string>, conflicts: Set<string>): void {
+  const p = param.replace(/\s+/g, "");
+  const a = arg.replace(/\s+/g, "");
+  if (typeParams.includes(p)) {
+    if (bound.has(p) && bound.get(p) !== a) conflicts.add(p);
+    else bound.set(p, a);
+    return;
+  }
+  const strip = (t: string, re: RegExp): string | null => { const m = re.exec(t); return m ? t.slice(m[0].length) : null; };
+  const slice = /^\[(?:\d+|\.\.\.)?\]/;
+  const pointer = /^\*/;
+  const chan = /^(?:<-)?chan(?:<-)?/;
+  for (const re of [slice, pointer, chan]) {
+    const inner = strip(p, re);
+    const rest = strip(a, re);
+    if (inner !== null && rest !== null) { bindTypeParameters(inner, rest, typeParams, bound, conflicts); return; }
+  }
+  if (p.startsWith("map[") && a.startsWith("map[")) {
+    const split = (t: string): [string, string] | null => {
+      let depth = 0;
+      for (let i = 3; i < t.length; i++) {
+        if (t[i] === "[") depth++;
+        else if (t[i] === "]" && --depth === 0) return [t.slice(4, i), t.slice(i + 1)];
+      }
+      return null;
+    };
+    const [pk, pv, ak, av] = [split(p)?.[0], split(p)?.[1], split(a)?.[0], split(a)?.[1]];
+    if (pk && pv && ak && av) { bindTypeParameters(pk, ak, typeParams, bound, conflicts); bindTypeParameters(pv, av, typeParams, bound, conflicts); }
+  }
 }
 
 /**
@@ -9631,6 +9739,13 @@ function scopedNameUncached(
     if (!same || depth >= MAX_INITIALIZER_DEPTH || nameKey(analysis.language, local.aliasOf) === key) return null;
     const aliased = scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, local.aliasOf, depth + 1, branches);
     return aliased ? { ...aliased, member: name } : null;
+  }
+  if (local?.elementOfType !== undefined && !local.type && !local.qualifier && !local.from) {
+    // `for _, c := range clubs` over a value of a declared collection type: the element that declaration holds, when
+    // every binding of the name reads the same one.
+    const same = callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).every((l) => !l.type && !l.qualifier && !l.from && l.elementOfType === local!.elementOfType);
+    const element = same ? declaredElement(ctx, analysis.language as Language, local.elementOfType, sourceFile) : null;
+    return element ? returnedPoint(ctx, element, sourceFile, { typeName: "", typeFile: null, consumer }) : null;
   }
   // A type read off one assignment (`inferred`) holds only while every other assignment of the name from a call
   // gives the same type; one the linker cannot type, or another class, leaves the local untyped (no fan-out).

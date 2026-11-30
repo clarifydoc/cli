@@ -746,6 +746,13 @@ export interface FileAnalysis {
    */
   typeAliases?: TypeAliasInfo[];
   /**
+   * The types a file declares as a collection of another type (Go `type Clubs []*Club`, `type Squads map[string]*Club`,
+   * `type Feed chan *Club`), the collection type as written. A defined type is no alias — it has none of the
+   * collection's methods and is no class — so the linker reads these only for the element a loop, an index or a
+   * receive over a value of that name hands out. Omitted when the file declares none.
+   */
+  collectionTypes?: TypeAliasInfo[];
+  /**
    * The function-like macros a C-family file `#define`s outside any function body (`#define for_each_club(c, l) \`),
    * which a call of that name in a file that includes this one, or in this one, resolves to when no function of the
    * name is in scope. Not functions: a macro has no body to judge, so dead code, complexity and health never see
@@ -1703,6 +1710,13 @@ export interface FunctionInfo {
   variadic?: boolean;
   returnType: string | null;
   /**
+   * A generic function's type parameters and each parameter's type as written (`func Pick[T any](xs []T) T` →
+   * `{ typeParams: ["T"], params: ["[]T"] }`, one entry per `params` item, null when unread): what a call's type
+   * arguments, or the types of its arguments, bind into the declared result. Omitted for a function with no type
+   * parameter.
+   */
+  generic?: { typeParams: string[]; params: Array<string | null> };
+  /**
    * The return type as written, when `returnType` keeps less of it (Go strips `[]*Club` to `Club`): the declared
    * collection or pointer the linker reads an element of. Absent when `returnType` already says it all.
    */
@@ -1906,7 +1920,7 @@ export interface FunctionInfo {
    * `soft`: the type comes from a parameter list of a function nested in this one (Go function literal): it types
    * the calls on the name, but where a chain off it cannot be followed it does not rule out a unique-name match.
    */
-  localTypes?: Array<{ name: string; type: string; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string }>;
+  localTypes?: Array<{ name: string; type: string; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
   /**
    * Locals the plugin saw bound to a value whose type the source never states (a Ruby block parameter,
    * `clubs.each { |club| … }`). A call on one is on an unknown type: the linker's last-resort
