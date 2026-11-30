@@ -19,7 +19,7 @@ export function erlangFunReferences(analysis: FileAnalysis, rawSource: string): 
     for (let n = fn.line; n <= Math.min(fn.endLine, lines.length); n++) {
       const text = (lines[n - 1] ?? "").replace(/%.*$/, "");
       for (const m of text.matchAll(FUN_REFERENCE)) {
-        const name = m[1] ? `${m[1]}:${m[2]}` : m[2]!;
+        const name = m[1] ? `${m[1]}.${m[2]}` : m[2]!;
         if (have.has(`${name}@${n}`)) continue;
         have.add(`${name}@${n}`);
         const call: CallInfo = { name, kind: "internal", target: null, line: n, column: m.index, passed: "argument" };

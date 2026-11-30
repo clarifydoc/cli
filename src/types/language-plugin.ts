@@ -1551,6 +1551,12 @@ export interface LanguagePluginManifest {
     nesting(classes: readonly ClassInfo[], line: number): string[];
   };
   /**
+   * The call `module.function()` names a module by a lowercase atom the plugin read as a class (Erlang's
+   * `-module(club)`): a receiver that no class of the project is called is a library's module, so a unique
+   * project function of the same leaf is never what the call reaches (`lists.map`, `ssl.peercert`). Leaf code.
+   */
+  modulesAsReceivers?: boolean;
+  /**
    * A class called through its name (`Garage::park()`) is bound only through
    * what the calling file states, for a language that looks class names up by
    * namespace (PHP): a class declared in the same file, one an import names

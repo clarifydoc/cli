@@ -234,6 +234,8 @@ To let core follow a function value (`const h = save; run(h)`, `this.onSave = sa
 
 ## Linking rules
 
+**Erlang** (regex plugin): `-module(m)` is one class per file, so a call `m:f(...)` is recorded as `m.f` and the linker reads it as a call on class `m` (`class-name`). A one-line clause (`f() -> m:g().`) records its calls through `inlineBodyColumn` (the text after the `->`). `?MODULE:f(...)` is recorded as the bare `f`; a macro or variable module (`?SERVER:f`, `Mod:f`) stays `?SERVER:f` / `Mod:f`, which no linker rule splits, so no namesake `f` captures it. `modulesAsReceivers` (manifest) makes the unique-global fallback refuse a receiver that no class of the project is (`lists:map`, `ssl:peercert`).
+
 Plugins state facts; core links them. The rules core applies (extension ownership and `family`, `importsShareScope`, bare calls and fan-out, receiver chains, import binding/renames/relative resolution, `executes` imports, overloads by `argKinds`, owner paths, inline SQL through `statementAccesses`, `VERB /path` api-calls, client bases, hidden-call syntax) are stated where core implements them — `cli/src/core/AGENTS.md`, the root [../../../../AGENTS.md](../../../../AGENTS.md) and the doc comments of `symbol-linker.ts`/`import-index.ts`. What a plugin must do: emit the facts as written, never resolve, and never import another plugin. A table call (`x.put({ TableName })`) on a receiver imported from a project module is read for its table although the file never names the SDK (the request must state `TableName`: [JavaScript](javascript/AGENTS.md), [Serverless](serverless/AGENTS.md)); a call through a computed table (`table[k](…)`) needs its own fact, per language.
 
 ## Tests, blocking calls and commands

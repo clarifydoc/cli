@@ -7126,8 +7126,12 @@ function resolveCallToDefinitionBody(
           !projectConstantNames(ctx).has(head) && !shadowedLocally(analysis, sourceSymbol, head);
         // Where classes bind only through the file's evidence (`classNamesByEvidence`), a class head that
         // Strategy 4 refused is not found again by its method's name being unique.
+        // A module written as a lowercase receiver that no class of the project is (`modulesAsReceivers`) is a
+        // library's: its functions are never a project function of the same leaf.
+        const foreignModule = !!manifestFor(analysis.language as Language)?.modulesAsReceivers && parts.length === 2 &&
+          !classEntryFor(classCatalog.get(head), sourceFile);
         const evidenceRefused = classHead && !!manifestFor(analysis.language as Language)?.classNamesByEvidence;
-        const contradicted = evidenceRefused || libraryClassHead || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        const contradicted = foreignModule || evidenceRefused || libraryClassHead || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);

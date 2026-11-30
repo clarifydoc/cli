@@ -19,7 +19,7 @@ kick(X) -> X.
     const a = extractWithRegex(src, "club.erl", "erlang");
     erlangFunReferences(a, src);
     const run = [...a.functions, ...a.classes.flatMap((c) => c.methods)].find((f) => f.name === "run")!;
-    expect(run.calls.filter((c) => c.passed).map((c) => [c.name, c.passed])).toEqual([["kick", "argument"], ["squad:other", "argument"]]);
+    expect(run.calls.filter((c) => c.passed).map((c) => [c.name, c.passed])).toEqual([["kick", "argument"], ["squad.other", "argument"]]);
     expect(run.calls.some((c) => c.name === "ghost")).toBe(false);
   });
 });

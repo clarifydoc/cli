@@ -15,6 +15,7 @@ export const erlangManifest: LanguagePluginManifest = {
   packageManagers: [rebarPackageManager],
   packageEcosystems: ["hex"],
   parsing: "regex",
+  modulesAsReceivers: true,
   extensions: [".erl", ".hrl"],
   testFilePatterns: [/_SUITE\.erl$/, /_tests\.erl$/],
   externalModulePrefixes: ["lists", "maps", "dict", "sets", "string", "io", "io_lib", "erlang", "gen_server", "gen_statem", "gen_event", "supervisor", "application", "ets", "mnesia", "proplists", "binary", "re", "os", "file", "filename"],
