@@ -30,6 +30,7 @@ Reads JS/TS (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`), the script and templ
 ## Imports, exports and scope
 
 - Default-import reference rows, re-export forms (`export { default as x } from`, `export * as ns`, a CommonJS barrel's `module.exports = { a, b }`) and lazy default exports (`lazyBinding`/`lazyDefaultOf`) are read in [imports-exports.ts](imports-exports.ts); they lead the linker to the definition.
+- A webpack inline-loader specifier (`'babel-loader!./helper'`, `'!!style-loader!css-loader?modules!./helper'`, `require('url-loader!./logo')`) is read as the module after the last `!`, without its `?query` (`stripInlineLoaders` in [imports-exports.ts](imports-exports.ts)); a loaders-only specifier (`'raw-loader!'`) names no file and yields no import. Never done in core.
 - Import renames are `ImportInfo.aliases` (local → exported, `default` for a default import); the import index resolves through `resolveSpecifier`, never the local alias.
 - A mixin that lists `mixins: [base]` puts the base's imports in scope too (`withMixinScope`, [vue-hooks.ts](vue-hooks.ts)); `ImportInfo.inScope.transitive` makes `inScopeMember` follow the chain.
 - A JSX tag through a namespace import states `SubComponentInfo.namespaceMember`; the dispatch resolvers are wrapped by `seeingNamespaceTags` ([namespace-tags.ts](namespace-tags.ts)) so bindings, emits and `dispatch:renders` attach as for a named import; a member no export reaches stays unresolved, never a leaf-name guess.
