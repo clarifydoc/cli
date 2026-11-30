@@ -80,7 +80,7 @@ export interface CallPattern {
    * contents blanked; `rawLine` is the original (same columns), for a key
    * written as a string (`resolve(Repo.self, name: "mem")`).
    */
-  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; receiverType?: string; receiverQualifier?: string; key?: string };
+  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true };
   /**
    * Skip a line that continues the statement above it: the previous line
    * (strings blanked, comment dropped) matches this. For a pattern anchored

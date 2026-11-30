@@ -3713,7 +3713,12 @@ function classNameMember(
       }
       const within = nestedRange?.get(filePath);
       if (classDef && (!within || (classDef.line >= within.line && classDef.line <= within.endLine))) {
-        return mkLink(filePath, classDef.name, classDef.line, "INFERRED", "class-name");
+        // A module declared by several files (two applications each with a `club`): the one nearest the caller, and
+        // where two are as near, a guess that says so.
+        const reach = commonPrefixLength(filePath, sourceFile);
+        const tied = !!manifestFor(analysis.language as Language)?.modulesAsReceivers &&
+          eligible.some((f) => f !== filePath && commonPrefixLength(f, sourceFile) === reach && symbolIndex.get(f)?.has(memberSymbolKey));
+        return mkLink(filePath, classDef.name, classDef.line, tied ? "AMBIGUOUS" : "INFERRED", "class-name");
       }
     }
     // A class-level member the class takes from its base (`Match.find()` on `class Match extends Model`),

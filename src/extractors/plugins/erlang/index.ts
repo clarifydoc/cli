@@ -12,6 +12,12 @@ export function erlangInlineBodyColumn(line: string, from: number): number {
   for (let k = from; k < line.length; k++) {
     const c = line[k]!;
     if (c === "%") return -1;
+    // A character literal (`$(`, `$%`), a string and a quoted atom hold no bracket, arrow or comment.
+    if (c === "$") { k++; continue; }
+    if (c === '"' || c === "'") {
+      for (k++; k < line.length && line[k] !== c; k++) if (line[k] === "\\") k++;
+      continue;
+    }
     if (c === "(" || c === "[" || c === "{") depth++;
     else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
     else if (depth === 0 && c === "-" && line[k + 1] === ">") {
@@ -76,8 +82,9 @@ export const erlangSpec: RegexLangSpec = {
       // Cross-module call: `gen_server:call(...)`, `lists:map(...)`, `epgsql:equery(...)`. Written
       // `module.function`, the module is the class the file's `-module(module)` declares, so the linker
       // reads the call as one on that class (a module no file declares stays unlinked).
-      pattern: /\b([a-z][\w@]*)\s*:\s*([a-z][\w@]*)\s*\(/,
-      buildName: (m) => ({ name: `${m[1]}.${m[2]}`, leafName: m[2]! }),
+      pattern: /(?<![\w@])([a-z][\w@]*)\s*:\s*([a-z][\w@]*)\s*\(/,
+      // A function of a project module is no stdlib noise (`club:open()`, `club:close()`).
+      buildName: (m) => ({ name: `${m[1]}.${m[2]}`, leafName: m[2]!, keepNoise: true }),
     },
     {
       // `?MODULE:f(...)` is the file's own function; any other module written as a macro or a variable
