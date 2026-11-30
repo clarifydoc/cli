@@ -1,3 +1,4 @@
+import { setProjectTestDirectories } from "./test-file-detector.js";
 import { readFile } from "fs/promises";
 import { join, resolve, basename } from "path";
 import type { ApiRouteLink, ProjectAnalysis, BlastRadiusInfo, LspStats, DeadCodeReport } from "../types/analysis.js";
@@ -507,6 +508,9 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
   const raw = await readFile(join(abs, "project-summary.json"), "utf-8");
   // denormalizeProject no-ops on old-format (pre-registry) artifacts.
   const summary = denormalizeProject(JSON.parse(raw));
+  // The folders a manifest made test code, for every `isTestFile` over this summary; a summary without the field
+  // clears what an earlier load in this process set.
+  setProjectTestDirectories(summary.testDirectories ?? []);
 
   // If an LSP enhancement delta was written separately (by `lsp-update`),
   // merge its fields onto the base summary before rendering.

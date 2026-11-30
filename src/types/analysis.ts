@@ -5764,6 +5764,12 @@ export interface ProjectAnalysis {
   /** Which screen leads to which, and how (core/screen-flow.ts). Omitted when there are no screens. */
   screenFlow?: ScreenFlow;
   lspStats?: LspStats;
+  /**
+   * Folders (posix, from the analysis root) a manifest declared test code though no path convention says so
+   * (`collectTestDirectories`: Rust's unpublished harness crate). The source of truth for `isTestFile` over a finished
+   * summary: loaders seed the detector from it (`setProjectTestDirectories`). Omitted when there are none.
+   */
+  testDirectories?: string[];
   analyzedAt: string;
   /** The commit the source was at (git work trees, when git history is read). */
   sourceRevision?: { commit: string; branch: string | null; dirty: number };

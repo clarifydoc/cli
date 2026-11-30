@@ -1,3 +1,4 @@
+import { setProjectTestDirectories } from "./test-file-detector.js";
 import { readFileSync } from "fs";
 import { readFile, writeFile } from "fs/promises";
 import { resolve, join } from "path";
@@ -84,6 +85,7 @@ export async function updateLsp(options: UpdateLspOptions): Promise<UpdateLspRes
   const summaryPath = join(dir, "project-summary.json");
   // denormalizeProject no-ops on old-format artifacts; reconstructs symbolLinks/etc. on new ones.
   const summary = denormalizeProject(JSON.parse(await readFile(summaryPath, "utf-8")));
+  setProjectTestDirectories(summary.testDirectories ?? []);
 
   const projectRoot = options.projectRoot ?? summary.projectRoot;
   if (!projectRoot) {

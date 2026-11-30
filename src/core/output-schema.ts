@@ -166,6 +166,7 @@ export const PROJECT_ANALYSIS_FIELDS: Presence<ProjectAnalysis> = {
   componentLaunches: "optional",
   screenFlow: "optional",
   lspStats: "optional",
+  testDirectories: "optional",
   analyzedAt: "required",
   sourceRevision: "optional",
   importedFindings: "optional",

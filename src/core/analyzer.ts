@@ -2753,6 +2753,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     componentLaunches: componentLaunches.length ? componentLaunches : undefined,
     ...(screenFlow ? { screenFlow } : {}),
     lspStats,
+    ...(testDirectories.length > 0 ? { testDirectories } : {}),
     analyzedAt: options.stableOutput ? STABLE_TIMESTAMP : new Date().toISOString(),
     ...(sourceRevision ? { sourceRevision } : {}),
     ...(importedFindings.length ? { importedFindings } : {}),
