@@ -1,6 +1,7 @@
 import { join, posix } from "node:path";
 import type { FileReference } from "../types/analysis.js";
-import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
+import { fnmatch } from "./clarifydoc-ignore.js";
+import { commandWords } from "./dockerfiles.js";
 import { insideRoot } from "./inside-root.js";
 import { findInfraFiles, parseSimpleYaml, type YamlMap, type YamlValue } from "./deployment.js";
 import { diskFileExists } from "./config-files.js";
@@ -23,7 +24,7 @@ import { readTextFileSync } from "./read-text-file.js";
  */
 
 /** One reference as an infra file states it, before resolution: the path from the context or the compose file's folder, as written. */
-export interface RawReference {
+interface RawReference {
   construct: FileReference["construct"];
   /** Path as written, to be joined onto `base`. */
   path: string;
@@ -31,20 +32,6 @@ export interface RawReference {
 }
 
 const FLAG_RE = /^--[\w-]+(?:=\S*)?$/;
-
-/** The words of a `COPY` / `ADD` argument: exec form `["a", "b"]`, or whitespace separated with quotes dropped. */
-function copyWords(arg: string): string[] {
-  const t = arg.trim();
-  if (t.startsWith("[")) {
-    try {
-      const v = JSON.parse(t) as unknown;
-      if (Array.isArray(v)) return v.map(String);
-    } catch {
-      /* the shell form below */
-    }
-  }
-  return (t.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ""));
-}
 
 /** A path no filesystem lookup should follow from here: URL, variable, absolute, home-relative. */
 function unreadable(p: string): boolean {
@@ -79,7 +66,7 @@ export function dockerfileSources(text: string): RawReference[] {
     }
     const m = /^\s*(COPY|ADD)\s+([\s\S]*)$/i.exec(line);
     if (!m) continue;
-    const words = copyWords(m[2]!);
+    const words = commandWords(m[2]!);
     let fromStage = false;
     const operands: string[] = [];
     for (const w of words) {
@@ -95,24 +82,6 @@ export function dockerfileSources(text: string): RawReference[] {
   return out;
 }
 
-/** A glob (`*`, `?`, `[…]`; `*` and `?` stop at `/`) as a regular expression over the whole path. */
-export function globRegex(glob: string): RegExp {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]!;
-    if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else if (c === "[") {
-      const close = glob.indexOf("]", i + 2);
-      if (close > 0) {
-        re += "[" + glob.slice(i + 1, close).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]";
-        i = close;
-      } else re += "\\[";
-    } else re += escapeRegex(c);
-  }
-  return new RegExp("^" + re + "$");
-}
-
 const asList = (v: YamlValue | undefined): YamlValue[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 const str = (v: YamlValue | undefined): string | undefined => (typeof v === "string" ? v.replace(/^(["'])([\s\S]*)\1$/, "$2") : undefined);
 const isMap = (v: YamlValue | undefined): v is YamlMap => !!v && typeof v === "object" && !Array.isArray(v);
@@ -126,7 +95,7 @@ function bindSource(item: string): string | undefined {
 }
 
 /** What one compose service names, relative to the compose file's folder (the `build.dockerfile` one relative to its context). */
-export interface ComposeNames {
+interface ComposeNames {
   /** Paths relative to the compose file's folder. */
   refs: RawReference[];
   /** Each built service's context and Dockerfile, both relative to the compose file's folder. */
@@ -209,26 +178,33 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   const resolve = async (from: string, base: string, raw: RawReference, inContext = false): Promise<void> => {
     if (unreadable(raw.path) || raw.path.includes("\\")) return;
     const { path, inside } = joined(base, raw.path);
-    const line = raw.line !== undefined ? { line: raw.line } : {};
+    const row = (to: string, resolved: boolean, extra: Partial<FileReference> = {}): void =>
+      add(from, { to, construct: raw.construct, resolved, ...extra, ...(raw.line !== undefined ? { line: raw.line } : {}) });
+    const isRoot = path === "." || path === "";
     // A `COPY` source reads from the build context: one that climbs out of it names nothing the build can see.
     const climbs = inContext && /^\.\.(?:\/|$)/.test(posix.normalize(raw.path));
-    if (climbs || !inside || path === "." || path === "") {
-      if (path !== "." && path !== "") add(from, { to: path, construct: raw.construct, resolved: false, ...line });
+    if (climbs || !inside || isRoot) {
+      if (!isRoot) row(path, false);
       return;
     }
     if (GLOB_CHARS.test(path)) {
-      const re = globRegex(path);
       let any = false;
-      for (const f of known) if (re.test(f) && f !== from) { any = true; add(from, { to: f, construct: raw.construct, resolved: true, ...line }); }
-      if (!any) add(from, { to: path, construct: raw.construct, resolved: false, ...line });
+      for (const f of known) if (f !== from && fnmatch(f, path)) { any = true; row(f, true); }
+      if (!any) row(path, false);
       return;
     }
     if (path === from) return;
-    if (known.has(path) || (await input.exists(path))) add(from, { to: path, construct: raw.construct, resolved: true, ...line });
-    else {
-      const dir = [...known].some((f) => f.startsWith(path + "/"));
-      add(from, { to: path, construct: raw.construct, resolved: false, ...(dir ? { kind: "directory" as const } : {}), ...line });
+    if (known.has(path) || (await input.exists(path))) row(path, true);
+    else row(path, false, directories().has(path) ? { kind: "directory" as const } : {});
+  };
+  /** Every folder prefix of the known files, built on the first unresolved reference that needs it. */
+  let dirs: Set<string> | undefined;
+  const directories = (): Set<string> => {
+    if (!dirs) {
+      dirs = new Set();
+      for (const f of known) for (let i = f.indexOf("/"); i >= 0; i = f.indexOf("/", i + 1)) dirs.add(f.slice(0, i));
     }
+    return dirs;
   };
 
   // Which contexts build each Dockerfile: the compose services that name it, else its own folder.
@@ -247,14 +223,15 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
       // `build.dockerfile` is read from the context.
       const df = joined(ctxPath, b.dockerfile);
       await resolve(file, "", { construct: "build.dockerfile", path: df.path });
-      if (df.inside && (dockerfileSet.has(df.path) || known.has(df.path))) (contexts.get(df.path) ?? contexts.set(df.path, new Set()).get(df.path)!).add(ctxPath);
+      if (df.inside && dockerfileSet.has(df.path)) (contexts.get(df.path) ?? contexts.set(df.path, new Set()).get(df.path)!).add(ctxPath);
     }
   }
   for (const df of input.dockerfiles) {
     const text = input.read(df);
     if (text === undefined || text.length > 1_000_000) continue;
     const own = posix.dirname(df) === "." ? "" : posix.dirname(df);
-    for (const ctx of contexts.get(df) ?? [own]) for (const raw of dockerfileSources(text)) await resolve(df, ctx, raw, true);
+    const sources = dockerfileSources(text);
+    for (const ctx of contexts.get(df) ?? [own]) for (const raw of sources) await resolve(df, ctx, raw, true);
   }
   return out;
 }

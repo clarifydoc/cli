@@ -44,7 +44,7 @@ interface Stage {
 }
 
 /** `["node", "a.js"]` (exec form) or `node a.js` (shell form) → words. */
-function commandWords(arg: string): string[] {
+export function commandWords(arg: string): string[] {
   const t = arg.trim();
   if (t.startsWith("[")) {
     try {

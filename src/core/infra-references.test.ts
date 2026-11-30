@@ -5,7 +5,8 @@ import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { computeImpactDiff } from "./impact-diff.js";
-import { composeNames, dockerfileSources, globRegex, infraReferences, referenceEdges } from "./infra-references.js";
+import { boundReaders } from "./changed-symbols.js";
+import { composeNames, dockerfileSources, infraReferences, referenceEdges } from "./infra-references.js";
 import { parseSimpleYaml } from "./deployment.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
@@ -87,11 +88,11 @@ secrets:
 });
 
 describe("globs", () => {
-  it("match one path segment per star", () => {
-    expect(globRegex("scripts/*.sh").test("scripts/kickoff.sh")).toBe(true);
-    expect(globRegex("scripts/*.sh").test("scripts/deep/kickoff.sh")).toBe(false);
-    expect(globRegex("pitch?.yml").test("pitch1.yml")).toBe(true);
-    expect(globRegex("a.b").test("axb")).toBe(false);
+  it("expand one path segment per star against the files held", async () => {
+    const files = ["scripts/kickoff.sh", "scripts/deep/kickoff.sh", "pitch1.yml", "axb"];
+    const r = await infraReferences({ composeFiles: [], dockerfiles: ["Dockerfile"], files, read: () => "FROM x\nCOPY scripts/*.sh pitch?.yml a.b /app/\n", exists: async () => false });
+    expect(r["Dockerfile"]!.filter((x) => x.resolved).map((x) => x.to)).toEqual(["scripts/kickoff.sh", "pitch1.yml"]);
+    expect(r["Dockerfile"]!.filter((x) => !x.resolved).map((x) => x.to)).toEqual(["a.b"]);
   });
 });
 
@@ -208,6 +209,13 @@ describe("fileReferences in an analysis", () => {
     const named = JSON.stringify(r);
     expect(named).toContain("league/Dockerfile");
     expect(named).toContain("league/docker-compose.yml");
+  });
+
+  it("charges that Dockerfile alike in the diff walk and in the readers of a bound name", async () => {
+    const file = "league/scripts/kickoff.sh";
+    const readers = await boundReaders("/nonexistent", summary, new Map([[file, ["KICKOFF"]]]), async () => null);
+    expect(readers[file]).toContain("league/Dockerfile");
+    expect(JSON.stringify(computeImpactDiff(summary, [file]))).toContain("league/Dockerfile");
   });
 });
 

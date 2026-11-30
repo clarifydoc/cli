@@ -4,7 +4,7 @@ import { byOrdinal } from "./ordinal.js";
 import { compareExtractorVersions } from "./manifest.js";
 import type { Confidence, FileAnalysis, ImportInfo, ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 import { GIT_SAFE_CONFIG, GIT_SAFE_DIFF } from "./git-safe.js";
-import { importersOf } from "./importers.js";
+import { dependentsOf, importersOf } from "./importers.js";
 import { manifestFor } from "../extractors/registry.js";
 import { functionIds } from "./owner-paths.js";
 
@@ -703,7 +703,7 @@ export function editedLines(hunks: ChangedHunks): (file: string, line: number) =
 export async function symbolsOfChange(
   root: string,
   analysisDir: string,
-  summary: Pick<ProjectAnalysis, "symbolLinks" | "classGraph" | "componentGraph" | "starReexports" | "provenance">,
+  summary: Pick<ProjectAnalysis, "symbolLinks" | "classGraph" | "componentGraph" | "fileReferences" | "starReexports" | "provenance">,
   files: readonly string[],
   hunks: ChangedHunks,
   contents?: ReadonlyMap<string, string | null>,
@@ -776,12 +776,12 @@ export function analysisReader(analysisDir: string): (file: string) => Promise<F
 
 export async function boundReaders(
   analysisDir: string,
-  summary: Pick<ProjectAnalysis, "componentGraph">,
+  summary: Pick<ProjectAnalysis, "componentGraph" | "fileReferences">,
   bound: ReadonlyMap<string, readonly string[]>,
   analysisOf = analysisReader(analysisDir),
 ): Promise<Record<string, string[]>> {
   if (!bound.size) return {};
-  const importers = importersOf(summary.componentGraph);
+  const importers = dependentsOf(summary);
   const out: Record<string, string[]> = {};
   for (const [file, names] of bound) {
     const readers = new Set<string>();
