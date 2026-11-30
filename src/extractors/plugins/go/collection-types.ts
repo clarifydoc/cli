@@ -20,7 +20,7 @@ export function extractGoCollectionTypes(lines: string[]): TypeAliasInfo[] {
   const out: TypeAliasInfo[] = [];
   let inBlock = false;
   lines.forEach((raw, i) => {
-    const line = blankStringLiterals(stripGoComment(raw)).replace(/\s+$/, "");
+    const line = blankStringLiterals(stripGoComment(raw)).trimEnd();
     if (inBlock) {
       if (/^\)/.test(line)) { inBlock = false; return; }
       const m = IN_BLOCK.exec(line);
