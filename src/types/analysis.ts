@@ -6515,4 +6515,6 @@ export interface FileReference {
   line?: number;
   /** False when `insideRoot` refused the path or no such file exists: no edge, never read. */
   resolved: boolean;
+  /** An unresolved path the analysis holds files under: a directory, which names no single file. */
+  kind?: "directory";
 }

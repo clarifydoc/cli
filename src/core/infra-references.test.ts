@@ -31,6 +31,7 @@ describe("the files a Dockerfile names", () => {
       "COPY --chown=1000:1000 --chmod=755 scripts/kickoff.sh /app/",
       "ADD https://example.com/pitch.tar.gz /tmp/",
       "COPY <<EOF /app/note.txt",
+      "EOF",
       "COPY ${CONFIG_DIR}/pitch.yml /app/",
       "COPY $ARCHIVE /app/",
       "COPY scripts/only-one-operand",
@@ -195,8 +196,8 @@ describe("fileReferences in an analysis", () => {
     expect(refs["league/Dockerfile"]!.map((r) => `${r.construct}:${r.to}`)).toEqual(["copy:league/scripts/kickoff.sh", "copy:league/server.js"]);
   });
 
-  it("joins the component graph, so the copied script's blast radius names the Dockerfile and the compose file", () => {
-    expect(summary.componentGraph["league/Dockerfile"]).toContain("league/scripts/kickoff.sh");
+  it("keeps the references out of the persisted componentGraph (no cycle in any reader), yet in the blast radius", () => {
+    expect(summary.componentGraph["league/Dockerfile"] ?? []).not.toContain("league/scripts/kickoff.sh");
     const blast = summary.blastRadius?.find((b) => b.filePath === "league/scripts/kickoff.sh");
     expect(blast?.affectedFiles).toContain("league/Dockerfile");
     expect(blast?.transitiveFiles).toContain("league/docker-compose.yml");
@@ -207,5 +208,41 @@ describe("fileReferences in an analysis", () => {
     const named = JSON.stringify(r);
     expect(named).toContain("league/Dockerfile");
     expect(named).toContain("league/docker-compose.yml");
+  });
+});
+
+describe("review defects", () => {
+  const run = (text: string, extra: Partial<Parameters<typeof infraReferences>[0]> = {}) => infraReferences({
+    composeFiles: [], dockerfiles: ["api/Dockerfile"], files: ["api/a.sh", "shared/league.conf", "api/b.sh"],
+    read: () => text, exists: async (f) => ["api/a.sh", "shared/league.conf", "api/b.sh"].includes(f), ...extra,
+  });
+
+  it("does not read an instruction inside a heredoc body", async () => {
+    const r = await run("FROM x\nRUN <<EOT\nCOPY a.sh /fake\nEOT\nRUN <<-'END'\nADD b.sh /fake\nEND\n");
+    expect(r).toEqual({});
+  });
+
+  it("makes no edge for a source outside the build context, whatever the spelling", async () => {
+    const r = await infraReferences({
+      composeFiles: ["docker-compose.yml"], dockerfiles: ["api/Dockerfile"], files: ["shared/league.conf"],
+      read: (f) => (f === "api/Dockerfile" ? "FROM x\nCOPY ../shared/league.conf /c\n" : "services:\n  a:\n    build: ./api\n"),
+      exists: async () => true,
+    });
+    expect(r["api/Dockerfile"]!.every((x) => !x.resolved)).toBe(true);
+    const back = await run("FROM x\nCOPY a\\b.sh /c\n");
+    expect(back["api/Dockerfile"]?.some((x) => x.resolved || x.to.includes("\\"))).toBeFalsy();
+  });
+
+  it("joins continuation lines in linear time", async () => {
+    const text = "FROM x\nCOPY \\\n" + "  \\\n".repeat(80000) + "  a.sh /a\n";
+    const t = Date.now();
+    const r = await run(text, { dockerfiles: ["Dockerfile"], exists: async (f) => f === "a.sh" });
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(r["Dockerfile"]?.[0]?.to).toBe("a.sh");
+  });
+
+  it("marks a directory source as such", async () => {
+    const r = await run("FROM x\nCOPY src /s\n", { dockerfiles: ["Dockerfile"], files: ["src/a.sh"], exists: async () => false });
+    expect(r["Dockerfile"]).toEqual([{ to: "src", construct: "copy", line: 2, resolved: false, kind: "directory" }]);
   });
 });

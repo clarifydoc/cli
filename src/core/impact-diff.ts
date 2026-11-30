@@ -310,7 +310,7 @@ export function computeImpactDiff(
   const VERDICT_RANK: Record<string, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 
   // Importee → importers: the narrowed files' test reach and the sample chains below both walk it.
-  const reverseGraph = importersOf(summary.componentGraph);
+  const reverseGraph = importersOf(summary.componentGraph, summary.fileReferences);
   // Which changed files the diff's lines let us judge by member, and who names what changed in them.
   const narrowing = narrowDependents(summary, changedFiles, options?.symbols);
   for (const file of changedFiles) {

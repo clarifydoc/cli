@@ -57,19 +57,29 @@ export function dockerfileSources(text: string): RawReference[] {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const start = i;
-    let line = lines[i]!;
-    // A continuation joins the next lines (comment lines inside it are skipped, as Docker does).
-    while (/\\\s*$/.test(line) && i + 1 < lines.length) {
+    // A continuation joins the next lines (comment lines inside it are skipped, as Docker does): parts joined once.
+    const parts: string[] = [];
+    let cur = lines[i]!;
+    for (;;) {
+      const t = cur.trimEnd();
+      if (!t.endsWith("\\") || i + 1 >= lines.length) { parts.push(cur); break; }
+      parts.push(t.slice(0, -1) + " ");
       i++;
-      const next = lines[i]!;
-      if (/^\s*#/.test(next)) continue;
-      line = line.replace(/\\\s*$/, " ") + next;
+      cur = lines[i]!;
+      while (/^\s*#/.test(cur) && i + 1 < lines.length) cur = lines[++i]!;
+    }
+    const line = parts.join("");
+    // A heredoc (`RUN <<EOT`, `COPY <<-'EOT'`): its body is not instructions, up to the delimiter line.
+    const h = /<<-?\s*(["']?)([A-Za-z_][\w.-]*)\1/.exec(line);
+    if (h) {
+      const end = h[2]!;
+      while (i + 1 < lines.length && lines[i + 1]!.trim() !== end) i++;
+      i++;
+      continue;
     }
     const m = /^\s*(COPY|ADD)\s+([\s\S]*)$/i.exec(line);
     if (!m) continue;
-    const arg = m[2]!;
-    if (arg.includes("<<")) continue;
-    const words = copyWords(arg);
+    const words = copyWords(m[2]!);
     let fromStage = false;
     const operands: string[] = [];
     for (const w of words) {
@@ -196,11 +206,13 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     const path = posix.normalize(base === "" ? rel : posix.join(base, rel)).replace(/\/$/, "");
     return { path, inside: insideRoot("/root", path) !== null };
   };
-  const resolve = async (from: string, base: string, raw: RawReference): Promise<void> => {
-    if (unreadable(raw.path)) return;
+  const resolve = async (from: string, base: string, raw: RawReference, inContext = false): Promise<void> => {
+    if (unreadable(raw.path) || raw.path.includes("\\")) return;
     const { path, inside } = joined(base, raw.path);
     const line = raw.line !== undefined ? { line: raw.line } : {};
-    if (!inside || path === "." || path === "") {
+    // A `COPY` source reads from the build context: one that climbs out of it names nothing the build can see.
+    const climbs = inContext && /^\.\.(?:\/|$)/.test(posix.normalize(raw.path));
+    if (climbs || !inside || path === "." || path === "") {
       if (path !== "." && path !== "") add(from, { to: path, construct: raw.construct, resolved: false, ...line });
       return;
     }
@@ -213,7 +225,10 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     }
     if (path === from) return;
     if (known.has(path) || (await input.exists(path))) add(from, { to: path, construct: raw.construct, resolved: true, ...line });
-    else add(from, { to: path, construct: raw.construct, resolved: false, ...line });
+    else {
+      const dir = [...known].some((f) => f.startsWith(path + "/"));
+      add(from, { to: path, construct: raw.construct, resolved: false, ...(dir ? { kind: "directory" as const } : {}), ...line });
+    }
   };
 
   // Which contexts build each Dockerfile: the compose services that name it, else its own folder.
@@ -239,18 +254,27 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     const text = input.read(df);
     if (text === undefined || text.length > 1_000_000) continue;
     const own = posix.dirname(df) === "." ? "" : posix.dirname(df);
-    for (const ctx of contexts.get(df) ?? [own]) for (const raw of dockerfileSources(text)) await resolve(df, ctx, raw);
+    for (const ctx of contexts.get(df) ?? [own]) for (const raw of dockerfileSources(text)) await resolve(df, ctx, raw, true);
   }
   return out;
 }
 
-/** The resolved references as component-graph edges: source → targets in the order stated. */
-export function referenceEdges(refs: Record<string, readonly FileReference[]>): Record<string, string[]> {
+/** The resolved references as edges: source → targets in the order stated. */
+export function referenceEdges(refs: Record<string, readonly FileReference[]> | undefined): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  for (const [from, list] of Object.entries(refs)) {
+  for (const [from, list] of Object.entries(refs ?? {})) {
     const targets = [...new Set(list.filter((r) => r.resolved).map((r) => r.to))];
     if (targets.length) out[from] = targets;
   }
+  return out;
+}
+
+/** A copy of the import graph with the references added as edges — for the readers that ask what a change reaches (blast radius, `impact`), never a cycle or topology one. */
+export function withReferenceEdges(componentGraph: Record<string, string[]>, refs: Record<string, readonly FileReference[]> | undefined): Record<string, string[]> {
+  const edges = referenceEdges(refs);
+  if (Object.keys(edges).length === 0) return componentGraph;
+  const out: Record<string, string[]> = { ...componentGraph };
+  for (const [from, targets] of Object.entries(edges)) out[from] = [...new Set([...(out[from] ?? []), ...targets])];
   return out;
 }
 

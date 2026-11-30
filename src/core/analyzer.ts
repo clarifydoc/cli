@@ -35,7 +35,7 @@ import {
 import { detectSubProjects, assignProjectId } from "./project-detector.js";
 import { DeployRejects } from "./deploy-rejects.js";
 import { detectDeployment } from "./deployment.js";
-import { readInfraReferences, referenceEdges } from "./infra-references.js";
+import { readInfraReferences, withReferenceEdges } from "./infra-references.js";
 import { procfileEntries, repoFiles } from "./dockerfiles.js";
 import { detectGitopsReleases } from "./gitops-releases.js";
 import { resolveViewBySuffix, pickByPathAffinity, extensionFamily, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
@@ -1532,8 +1532,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     );
   }
 
-  // The files a Dockerfile or compose file names; their edges join `componentGraph` after the unused-code and layer
-  // readers, before the topology readers (below), and stay out of every import cycle.
+  // The files a Dockerfile or compose file names: never in `componentGraph` (every cycle, community and god-node
+  // reader would take them for imports); blast radius and `impact` read them beside it (`withReferenceEdges`).
   const fileReferences = await readInfraReferences(projectRoot, allAnalyses);
 
   // Collapse the same endpoint declared twice (Rails: `routes.rb` expansion +
@@ -2203,11 +2203,6 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const { communities, cohesion } = detectCommunities(linkGraph, fileList);
 
   progress.status("Computing topology insights...");
-  const infraEdges = referenceEdges(fileReferences);
-  for (const [from, targets] of Object.entries(infraEdges)) {
-    const deps = componentGraph[from] ?? (componentGraph[from] = []);
-    for (const t of targets) if (!deps.includes(t)) deps.push(t);
-  }
   const godNodes = findGodNodes(componentGraph, fileList, 10);
   const surprisingConnections = findSurprisingConnections(linkGraph, communities, componentGraph, 5);
   const suggestedQuestions = suggestQuestions(linkGraph, communities, cohesion, componentGraph, fileList, 7);
@@ -2215,7 +2210,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   progress.status("Computing blast radius and health score...");
   const lineCounts = new Map<string, number>();
   for (const a of allAnalyses) if (a.lineCount !== undefined) lineCounts.set(a.filePath, a.lineCount);
-  const blastRadius = analyzeBlastRadius(componentGraph, symbolLinks, allAnalyses.length, { lineCounts });
+  const blastRadius = analyzeBlastRadius(withReferenceEdges(componentGraph, fileReferences), symbolLinks, allAnalyses.length, { lineCounts });
 
   progress.status("Building entity and data-access graphs...");
   // Per-class type-usage blast — attach to the BlastRadiusInfo for the file
@@ -2524,8 +2519,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const isCycleCandidate = (f: string): boolean => !isUnauthored(f) && fileLayerMap[f] !== "test";
   const cycleGraph: Record<string, string[]> = {};
   for (const [src, targets] of Object.entries(componentGraph)) {
-    // A Dockerfile or compose reference is a dependency of the image, never an import.
-    if (isCycleCandidate(src)) cycleGraph[src] = targets.filter((t) => isCycleCandidate(t) && !infraEdges[src]?.includes(t));
+    if (isCycleCandidate(src)) cycleGraph[src] = targets.filter(isCycleCandidate);
   }
   const importCycles = failingImportCycles(cycleGraph, { typeOnlyEdges: typeOnly, dynamicImportEdges, loadSafeEdges, lateReadEdges });
   const refactorPressure = computeRefactorPressure({
