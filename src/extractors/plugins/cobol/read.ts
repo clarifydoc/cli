@@ -294,7 +294,17 @@ function readNormalized(lines: readonly string[]): CobolRead {
     functions.unshift(setup);
   }
   for (const fn of functions) fn.calls.sort((a, b) => a.line - b.line || (a.column ?? 0) - (b.column ?? 0));
-  return { functions, imports, values: valueStrings(toks) };
+  // An item some statement assigns is no constant. The file states it as an empty value, which another file's
+  // `VALUE` of the name then disagrees with (core takes a data name's value only where the closure holds one) —
+  // for the names this file starts a program by, the only ones that can matter.
+  const { values, assigned } = valueStrings(toks);
+  const entryNames = new Set<string>();
+  for (const fn of functions) for (const c of fn.calls) if (c.entry === "data-name") entryNames.add(c.name);
+  for (const name of assigned) {
+    if (entryNames.has(name)) values[name] = "";
+    else delete values[name];
+  }
+  return { functions, imports, values };
 }
 
 /** Whether some sentence of the file opens with a statement verb (`EXEC SQL INCLUDE` and `DECLARE` are no statements). */
@@ -355,7 +365,7 @@ function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionI
     if (!isWord(toks[i], "PROGRAM") || toks[i + 1]?.t !== "(") continue;
     const operand = toks[i + 2];
     if (!operand || toks[i + 3]?.t !== ")") return;
-    if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+$/.test(operand.t)) fn.calls.push(call(operand.t.toUpperCase(), operand, { entry: "literal" }));
+    if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t)) fn.calls.push(call(operand.t.trim().toUpperCase(), operand, { entry: "literal" }));
     else if (operand.kind === "word") fn.calls.push(call(operand.t, operand, { entry: "data-name" }));
     return;
   }
@@ -365,8 +375,8 @@ function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionI
 function readCall(toks: readonly Tok[], at: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): number {
   const operand = toks[at + 1];
   if (!operand) return at;
-  if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+$/.test(operand.t)) {
-    fn.calls.push(call(operand.t.toUpperCase(), operand, { entry: "literal" }));
+  if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t)) {
+    fn.calls.push(call(operand.t.trim().toUpperCase(), operand, { entry: "literal" }));
   } else if (operand.kind === "word" && !/^(?:FUNCTION|ADDRESS|PROCEDURE-POINTER|NESTED|OMITTED)$/.test(operand.t) && !endsOperands(operand.t)) {
     fn.calls.push(call(operand.t, operand, { entry: "data-name" }));
   }
@@ -466,9 +476,10 @@ function addRange(range: PendingRange, units: readonly Unit[], byName: ReadonlyM
  * data name reads. An item some `MOVE … TO` / `SET … TO` / `INTO` / `ACCEPT` of the file assigns is no constant,
  * and an `88` condition name is no item.
  */
-function valueStrings(toks: readonly Tok[]): Record<string, string> {
+function valueStrings(toks: readonly Tok[]): { values: Record<string, string>; assigned: Set<string> } {
   const out: Record<string, string> = {};
   const assigned = new Set<string>();
+  const ambiguous = new Set<string>();
   let start = true;
   for (let i = 0; i < toks.length; i++) {
     const tok = toks[i]!;
@@ -476,7 +487,12 @@ function valueStrings(toks: readonly Tok[]): Record<string, string> {
     const first = start;
     start = false;
     if (tok.kind !== "word") continue;
-    if (tok.t === "EXEC") { i = execEnd(toks, i); continue; }
+    if (tok.t === "EXEC") {
+      const end = execEnd(toks, i);
+      assignedInExec(toks, i, end, assigned);
+      i = end;
+      continue;
+    }
     if (tok.t === "TO" || tok.t === "INTO") {
       // `MOVE x TO a b(1) c`: every receiver, subscripts and reference modifications left out.
       let depth = 0;
@@ -495,7 +511,13 @@ function valueStrings(toks: readonly Tok[]): Record<string, string> {
       }
       continue;
     }
-    if (tok.t === "ACCEPT" || tok.t === "INITIALIZE") {
+    if (tok.t === "USING") {
+      for (let j = i + 1; j < toks.length && !isPeriod(toks[j]) && !(isWord(toks[j]) && endsOperands(toks[j]!.t)); j++) {
+        if (isWord(toks[j]) && !/^(?:BY|REFERENCE|VALUE|CONTENT|OMITTED)$/.test(toks[j]!.t)) assigned.add(toks[j]!.t);
+      }
+      continue;
+    }
+    if (tok.t === "ACCEPT" || tok.t === "INITIALIZE" || tok.t === "INSPECT") {
       const operand = toks[i + 1];
       if (isWord(operand)) assigned.add(operand.t);
       continue;
@@ -508,10 +530,29 @@ function valueStrings(toks: readonly Tok[]): Record<string, string> {
       let k = j + 1;
       if (isWord(toks[k], "IS") || isWord(toks[k], "ARE")) k++;
       const lit = toks[k];
-      if (lit?.kind === "lit" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(lit.t)) out[name.t] = lit.t.toUpperCase();
+      if (lit?.kind === "lit" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(lit.t)) {
+        const value = lit.t.toUpperCase();
+        if (out[name.t] !== undefined && out[name.t] !== value) ambiguous.add(name.t);
+        else out[name.t] = value;
+      }
       break;
     }
   }
-  for (const name of assigned) delete out[name];
-  return out;
+  for (const name of ambiguous) out[name] = "";
+  return { values: out, assigned };
+}
+
+/** The receivers inside an EXEC block: `INTO :a, :b` of SQL, and `INTO(x)` / `SET(x)` / `RETURNING(x)` of CICS. */
+function assignedInExec(toks: readonly Tok[], from: number, end: number, assigned: Set<string>): void {
+  let into = false;
+  for (let k = from + 1; k <= end; k++) {
+    const t = toks[k]!;
+    if (t.kind !== "word") {
+      if (into && t.t === ":" && isWord(toks[k + 1])) assigned.add(toks[k + 1]!.t);
+      continue;
+    }
+    if (/^(?:FROM|WHERE|VALUES|END-EXEC)$/.test(t.t)) { into = false; continue; }
+    if (t.t === "INTO") into = true;
+    if (/^(?:INTO|SET|RETURNING)$/.test(t.t) && toks[k + 1]?.t === "(" && isWord(toks[k + 2])) assigned.add(toks[k + 2]!.t);
+  }
 }

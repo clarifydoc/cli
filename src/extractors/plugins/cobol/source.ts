@@ -31,7 +31,8 @@ export function isFreeForm(lines: readonly string[]): boolean {
     if (line.length < 7) continue;
     const indicator = line[6]!;
     if (indicator === "*" || indicator === "/" || indicator === "-" || indicator === "D" || indicator === "d") continue;
-    if (/[A-Za-z]/.test(line.slice(0, 6)) && !/^\s*\*>/.test(line) && !DIRECTIVE.test(line)) return true;
+    // Fixed form keeps a space, `*`, `/`, `-`, `D` or `$` in column 7, whatever the sequence area holds (`AB0040 MAIN-PARA.`).
+    if (/[A-Za-z]/.test(line.slice(0, 6)) && !" */-Dd$".includes(indicator) && !/^\s*\*>/.test(line) && !DIRECTIVE.test(line)) return true;
   }
   return false;
 }
@@ -51,28 +52,36 @@ function stripInlineComment(text: string): string {
   return text;
 }
 
-/** Whether a (trimmed-right) code line ends inside a quoted literal, which a continuation line then finishes. */
-function endsInsideLiteral(text: string): boolean {
-  let quote = "";
+/** The open-quote state after `text`, given the state before it (a doubled quote reads as close and open again). */
+function quoteState(text: string, quote: string): string {
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quote) {
-      if (c === quote) {
-        if (text[i + 1] === quote) i++;
-        else quote = "";
-      }
+      if (c === quote) quote = "";
     } else if (c === "'" || c === '"') quote = c;
   }
-  return quote !== "";
+  return quote;
+}
+
+/** Tabs to 8-column stops, as compilers read a fixed-form line. */
+function expandTabs(line: string): string {
+  if (!line.includes("\t")) return line;
+  let out = "";
+  for (const c of line) out += c === "\t" ? " ".repeat(8 - (out.length % 8)) : c;
+  return out;
 }
 
 export function normalizeCobol(lines: readonly string[], free: boolean = isFreeForm(lines)): string[] {
   const out = lines.map(() => "");
-  /** Index of the last statement line, which a continuation joins onto, or -1. */
+  /** Index of the last statement line, which a continuation joins onto, or -1; its text so far, and whether a literal is open. */
   let last = -1;
+  let parts: string[] = [];
+  let quote = "";
+  const flush = (): void => { if (last >= 0 && parts.length > 1) out[last] = parts.join(""); parts = []; };
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]!;
+    let raw = lines[i]!;
     if (raw.trim() === "") continue;
+    if (!free) raw = expandTabs(raw);
     let text: string;
     let continuation = false;
     if (free) {
@@ -82,8 +91,11 @@ export function normalizeCobol(lines: readonly string[], free: boolean = isFreeF
         // Shorter than the indicator column: only a free-written stub of a few characters reaches here.
         text = raw.length > 0 && raw.slice(0, 6).trim() === "" ? "" : raw.slice(6);
         if (text.trim() === "") continue;
+        flush();
         out[i] = " ".repeat(7) + text.trimEnd();
         last = i;
+        parts = [out[i]!];
+        quote = quoteState(out[i]!, "");
         continue;
       }
       const indicator = raw[6]!;
@@ -96,14 +108,19 @@ export function normalizeCobol(lines: readonly string[], free: boolean = isFreeF
     if (text.trim() === "") continue;
     if (continuation && last >= 0) {
       const body = text.trim();
-      const joined = out[last]!;
       // A literal that ran to column 72 goes on after the continuation line's opening quote.
-      out[last] = endsInsideLiteral(joined) && /^['"]/.test(body) ? joined + body.slice(1) : `${joined} ${body}`;
+      const chunk = quote && /^['"]/.test(body) ? body.slice(1) : ` ${body}`;
+      parts.push(chunk);
+      quote = quoteState(chunk, quote);
       continue;
     }
+    flush();
     out[i] = free ? text.trimEnd() : " ".repeat(7) + text.trimEnd();
     last = i;
+    parts = [out[i]!];
+    quote = quoteState(out[i]!, "");
   }
+  flush();
   // `PROGRAM-ID.` alone on its line: the name is on the next line with text.
   for (let i = 0; i < out.length; i++) {
     if (!/^\s*PROGRAM-ID\s*\.\s*$/i.test(out[i]!)) continue;

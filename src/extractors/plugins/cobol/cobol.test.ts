@@ -296,7 +296,8 @@ describe("COBOL entry calls", () => {
       "    SET WS-OTHER TO TRUE.",
       "    CALL WS-PROG.",
     ));
-    expect(a.moduleValues).toEqual({ "WS-NAME": "LINEUP" });
+    // A called item the file assigns is stated as an empty value: another file's VALUE of the name then disagrees with it.
+    expect(a.moduleValues).toEqual({ "WS-PROG": "", "WS-NAME": "LINEUP" });
   });
 });
 
@@ -493,5 +494,77 @@ describe("COBOL across files", () => {
     });
     expect(rows).toContain("cbl/MATCH.CBL#MAIN-PARA -WS-NEXT-> cbl/kickoff.cbl#KICKOFF INFERRED");
     expect(rows.filter((r) => r.includes("-WS-ANY->"))).toEqual([]);
+  });
+});
+
+describe("COBOL review fixes", () => {
+  it("keeps a file with an alphanumeric sequence area fixed form", async () => {
+    const a = await analyze(["AB0010 IDENTIFICATION DIVISION.", "AB0020 PROGRAM-ID. MATCH.", "AB0030 PROCEDURE DIVISION.", "AB0040 MAIN-PARA.", "AB0050     PERFORM LINEUP.", "AB0060 LINEUP.", "AB0070     EXIT."].join("\n"));
+    expect(a.functions.map((f) => f.name)).toEqual(["MATCH", "MAIN-PARA", "LINEUP"]);
+    expect(isFreeForm(["AB0040 MAIN-PARA."])).toBe(false);
+    expect(isFreeForm(["identification division.", "program-id. match."])).toBe(true);
+  });
+
+  it("marks an item an EXEC SQL INTO host variable or a CICS INTO/SET operand assigns", async () => {
+    const a = await analyze(fixed(
+      "PROGRAM-ID. MATCH.",
+      "DATA DIVISION.",
+      "WORKING-STORAGE SECTION.",
+      "01  PGM-E PIC X(8) VALUE 'KICKOFF'.",
+      "01  PGM-F PIC X(8) VALUE 'KICKOFF'.",
+      "01  PGM-G PIC X(8) VALUE 'KICKOFF'.",
+      "PROCEDURE DIVISION.",
+      "MAIN-PARA.",
+      "    EXEC SQL SELECT N INTO :PGM-E FROM T END-EXEC.",
+      "    EXEC CICS READQ TS QUEUE('Q') INTO(PGM-F) END-EXEC.",
+      "    EXEC CICS ASSIGN PROGRAM(PGM-G) END-EXEC.",
+      "    CALL PGM-E.",
+      "    CALL PGM-F.",
+    ));
+    expect(a.moduleValues?.["PGM-E"]).toBe("");
+    expect(a.moduleValues?.["PGM-F"]).toBe("");
+    expect(a.moduleValues?.["PGM-G"]).toBe("KICKOFF");
+  });
+
+  it("states a name the program assigns and the book gives a VALUE as ambiguous across the closure", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-cobol-"));
+    try {
+      const w = async (path: string, text: string) => { await mkdir(dirname(join(dir, "app", path)), { recursive: true }); await writeFile(join(dir, "app", path), text); };
+      await w("RUNNER.cbl", fixed("PROGRAM-ID. RUNNER.", "DATA DIVISION.", "WORKING-STORAGE SECTION.", "    COPY CONSTS.", "PROCEDURE DIVISION.", "MAIN-PARA.", "    MOVE 'PENALTY' TO PGM-NAME.", "    CALL PGM-NAME.", "    CALL PGM-TWO.", "    CALL PGM-ONE."));
+      await w("CONSTS.cpy", fixed("01 PGM-NAME PIC X(8) VALUE 'KICKOFF'.", "01 G1.", "   05 PGM-TWO PIC X(8) VALUE 'KICKOFF'.", "01 G2.", "   05 PGM-TWO PIC X(8) VALUE 'PENALTY'.", "01 PGM-ONE PIC X(8) VALUE 'KICKOFF'."));
+      await w("KICKOFF.cbl", fixed("PROGRAM-ID. KICKOFF.", "PROCEDURE DIVISION.", "MAIN-PARA.", "    EXIT."));
+      await w("PENALTY.cbl", fixed("PROGRAM-ID. PENALTY.", "PROCEDURE DIVISION.", "MAIN-PARA.", "    EXIT."));
+      await analyzeProject({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+      const summary = await loadReportSummary(join(dir, "out"));
+      const rows = summary.symbolLinks.filter((l) => l.sourceFile === "RUNNER.cbl" && l.strategy !== "reference").map((l) => `${l.callName}->${l.targetFile}`).sort();
+      expect(rows).toEqual(["PGM-ONE->KICKOFF.cbl"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("joins a literal continued over thousands of lines in linear time", () => {
+    const lines = [fx("DISPLAY 'START" + " ".repeat(55))];
+    for (let i = 0; i < 20000; i++) lines.push(fx("-    '" + "X".repeat(40) + " ".repeat(20), "-").replace(/^(.{7}).*?'/, "$1    '"));
+    const t = Date.now();
+    const out = normalizeCobol(lines);
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(out[0]!.length).toBeGreaterThan(20000);
+  });
+
+  it("expands tabs, trims a literal's trailing spaces and marks CALL USING operands assigned", async () => {
+    expect(normalizeCobol(["000100\tMOVE 1 TO X."])[0]).toBe("        MOVE 1 TO X.");
+    const a = await analyze(fixed(
+      "PROGRAM-ID. MATCH.",
+      "DATA DIVISION.",
+      "WORKING-STORAGE SECTION.",
+      "01  PGM-A PIC X(8) VALUE 'KICKOFF'.",
+      "PROCEDURE DIVISION.",
+      "MAIN-PARA.",
+      "    CALL 'KICKOFF   ' USING PGM-A.",
+      "    CALL PGM-A.",
+    ));
+    expect(calls(a, "MAIN-PARA")).toEqual(["KICKOFF", "PGM-A"]);
+    expect(a.moduleValues?.["PGM-A"]).toBe("");
   });
 });
