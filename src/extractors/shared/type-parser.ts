@@ -214,10 +214,14 @@ export function registerNestedTypePaths(language: Language, on: boolean | undefi
 
 /** Languages whose type `Right.Builder` keeps its owner path (`ownerPathTypes`); classes keep their bare names. */
 const OWNER_PATH_TYPES = new Set<Language>();
+/** The `ownerPathTypes` languages whose namespaces are capitalized (`ownerPathNamespaces`). */
+const OWNER_PATH_NAMESPACES = new Set<Language>();
 
 /** Called by the registry while aggregating plugin metas. */
-export function registerOwnerPathTypes(language: Language, on: boolean | undefined): void {
-  if (on) OWNER_PATH_TYPES.add(language);
+export function registerOwnerPathTypes(language: Language, on: boolean | undefined, namespaces?: boolean): void {
+  if (!on) return;
+  OWNER_PATH_TYPES.add(language);
+  if (namespaces) OWNER_PATH_NAMESPACES.add(language);
 }
 
 /** `com.example.Right.Builder` → `Right.Builder`: the capitalized names at the end of a dotted path (two or more), else null. */
@@ -262,8 +266,11 @@ const ABSENT_TYPES: ReadonlySet<string> = new Set(["null", "undefined", "None", 
  *   `Arc<dyn Repo + Send>`, `Optional[Repo]` (registered wrappers)  → Repo
  *   `IRepository<User>`                                           → IRepository
  *   `Repo[]`, `[]Repo`, `[Repo]`, `map[string]Repo`, `A | B`       → null
+ *
+ * Where namespaces are capitalized (`ownerPathNamespaces`), a dotted path is ambiguous (`Left.Builder` or a namespace
+ * path), so the owner path is kept only for a caller that asks (`keepOwnerPath`) and resolves it; others get the leaf.
  */
-export function receiverTypeName(raw: string | null | undefined, language: Language): string | null {
+export function receiverTypeName(raw: string | null | undefined, language: Language, keepOwnerPath = false): string | null {
   if (!raw) return null;
   const wrappers = TRANSPARENT_WRAPPERS.get(language);
   let s = raw.trim();
@@ -342,10 +349,14 @@ export function receiverTypeName(raw: string | null | undefined, language: Langu
     const path = nestedTypePath(s, separator);
     if (path) return path;
   }
-  if (OWNER_PATH_TYPES.has(language)) {
+  if (OWNER_PATH_TYPES.has(language) && (keepOwnerPath || !OWNER_PATH_NAMESPACES.has(language))) {
     const path = ownerTypePath(s);
     // A platform owner (`Map.Entry`) holds a platform type: no project class of that leaf is it.
-    if (path) return isBuiltinType(path.split(".")[0]!, language) ? null : path;
+    // With capitalized namespaces the path may start in one: the leaf alone says whether a platform type is meant.
+    if (path) {
+      const parts = path.split(".");
+      return isBuiltinType(parts[0]!, language) || (OWNER_PATH_NAMESPACES.has(language) && isBuiltinType(parts[parts.length - 1]!, language)) ? null : path;
+    }
   }
   const simple = s.split(/\\|::|\./).filter(Boolean).pop() ?? "";
   if (!/^[A-Za-z_$][\w$]*$/.test(simple)) return null;

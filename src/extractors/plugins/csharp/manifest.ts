@@ -27,6 +27,12 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * type name is found in the file's namespace, each enclosing one, then its usings), `typesSpanFiles: true`
  * (`partial` classes split one type across files, so a type's parts are one type), `bareMemberReceivers: true`.
  *
+ * `ownerPathTypes: true` with `ownerPathNamespaces: true`: a type written through its owner (`Left.Builder`) means the
+ * class nested in `Left`'s body (line ranges), so two nested `Builder`s of one file and a top-level `Builder` of
+ * another are told apart. Namespaces are capitalized too, so `Example.League.Left.Builder` is tried by each tail
+ * (`League.Left.Builder`, `Left.Builder`), and a path no class bears out (`Example.League.Club`, a namespace-qualified
+ * type) is read by its leaf as before, never refused.
+ *
  * Receivers: `bareMemberReceivers` makes a member win over a type of the same name — in `Color.Darken()` inside a
  * class with a `Shade Color` property the head is the property (`Shade.Darken`), a same-file class `Color` takes
  * no link; a member typed as the head itself (`Color Color`) leaves it to the type. A parameter or local of the
@@ -85,6 +91,8 @@ export const csharpManifest: LanguagePluginManifest = {
   language: "csharp",
   overloadedMembers: true,
   lexicalClassRanges: true,
+  ownerPathTypes: true,
+  ownerPathNamespaces: true,
   callPathsFromHead: true,
   collectionElementOf: collectionElementText,
   // `var (club, player) = Load();` over a declared `(Club, Player)` / `(Club club, Player player)`.

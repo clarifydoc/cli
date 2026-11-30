@@ -302,7 +302,7 @@ function registerMeta(meta: LanguagePluginMeta): void {
   if (meta.builtinTypes) registerBuiltinTypes(meta.language, meta.builtinTypes);
   registerTransparentTypeWrappers(meta.language, meta.transparentTypeWrappers);
   registerNestedTypePaths(meta.language, meta.nestedTypePaths, meta.nestedTypeSeparator);
-  registerOwnerPathTypes(meta.language, meta.ownerPathTypes);
+  registerOwnerPathTypes(meta.language, meta.ownerPathTypes, meta.ownerPathNamespaces);
   registerCallPatterns(meta.language, meta.apiCallRoots, meta.dbCallRoots, meta.dbRootTypes);
   registerCallExtraction(meta.language, meta.calls);
   if (meta.securityRules && meta.securityRules.length > 0) {

@@ -1634,6 +1634,13 @@ export interface LanguagePluginManifest {
    */
   ownerPathTypes?: boolean;
   /**
+   * With `ownerPathTypes`: namespaces are capitalized too, so a written path (`Example.League.Left.Builder`) may lead
+   * with names no class bears. The linker tries each tail of it (`League.Left.Builder`, `Left.Builder`) and a path no
+   * class owner bears out reads as the namespace-qualified leaf, as before — never refused, which `ownerPathTypes`
+   * alone does where a package is lowercase and every capitalized name is a class.
+   */
+  ownerPathNamespaces?: boolean;
+  /**
    * A class's `line`..`endLine` is the source block it is written in, so a class or function whose lines lie inside
    * it is declared in it (`class Left { class Builder {…} }`). Core then spells the nested declaration by its owner
    * path in `symbolLinks` and the like (`Left.Builder.build`, `core/owner-paths.ts`). Left off where a class's

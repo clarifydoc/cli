@@ -4478,18 +4478,21 @@ function buildMemberTypes(
       ): void => {
         const name = nameKey(a.language, rawName);
         if (!overwrite && members.has(name)) return;
-        const written = renamedType(a, receiverTypeName(type, a.language));
+        const written = renamedType(a, receiverTypeName(type, a.language, true));
         const bare = written ? followTypeAlias(typeAliases, written, a.filePath, (n, near) => inSpace(classToFiles.get(n) ?? [], near).length > 0) : written;
         // `Crew* crew_;` in `Garage`, whose `Garage::Crew` another file declares: the nested class (see `nestedTypeRef`).
-        const typeName = bare ? nestedMemberType(cls.name, bare, declaredIn, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath)) ?? bare : bare;
+        const typeNameWritten = bare ? nestedMemberType(cls.name, bare, declaredIn, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath)) ?? bare : bare;
         // A member injected by key alone (dry-auto_inject `Import["repo"]`,
         // Swift `@Injected(\.repo) var repo`) has no declared type — its
         // registration decides everything.
-        if (!typeName && !qualifier) return;
+        if (!typeNameWritten && !qualifier) return;
         // `Right.Builder` (`ownerPathTypes`): the class nested in `Right`'s file, or none — never a namesake's.
-        const owned = typeName?.includes(".") && manifestFor(a.language)?.ownerPathTypes
-          ? ownerPathIn(typeName, { fileOf: (n) => fileOf(n, a.filePath), filesNamed: (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), classesOf: (f) => analysisOf.get(f)?.classes })
+        const ownedIn = typeNameWritten?.includes(".") && manifestFor(a.language)?.ownerPathTypes
+          ? ownerPathIn(typeNameWritten, { fileOf: (n) => fileOf(n, a.filePath), filesNamed: (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), classesOf: (f) => analysisOf.get(f)?.classes }, 0, namespacedOwnerPath(a.language))
           : undefined;
+        const owned = ownedIn === null && namespacedOwnerPath(a.language) ? undefined : ownedIn;
+        // A namespace-qualified type no class owner bears out (`Example.League.Club`) is read by its leaf, as before.
+        const typeName = ownedIn === null && namespacedOwnerPath(a.language) && typeNameWritten ? typeNameWritten.slice(typeNameWritten.lastIndexOf(".") + 1) : typeNameWritten;
         // `League::Club` where constants are looked up lexically: the class at that path (as declared), or none.
         const path = typeName?.includes("::") ? lexicalPathIn(lexicalEnv(), typeName, declaredIn, a.projectId) : undefined;
         const inPackage = path === undefined && owned === undefined && typeName && importDirectory && type
@@ -6798,8 +6801,10 @@ function resolveCallToDefinitionBody(
     const qualifier = ctorMatch ? ctorMatch[1]!.split(/[.\\]/).slice(0, -1).join(".") : "";
     // `new Right.Builder()` (`ownerPathTypes`): the class nested in `Right`, or nothing — never a namesake's.
     const ownerPath = ctorMatch && !literal && manifestFor(analysis.language as Language)?.ownerPathTypes ? ownerTypePath(ctorMatch[1]!) : null;
-    if (ownerPath) {
-      const ref = ownerPathType(ctx, ownerPath, sourceFile, analysis.projectId);
+    const ownerRef = ownerPath ? ownerPathType(ctx, ownerPath, sourceFile, analysis.projectId) : null;
+    // A namespace-qualified construction no class owner bears out (`Example.League.Club`) is read as before.
+    if (ownerPath && (ownerRef || !namespacedOwnerPath(analysis.language))) {
+      const ref = ownerRef;
       const cls = ref ? ctx.classAt.get(memberKey(ref.typeFile, ref.typeName)) : undefined;
       if (!ref || !cls) return null;
       const ctor = ownConstructor(cls, ctx.languageOf.get(ref.typeFile), true);
@@ -8242,8 +8247,10 @@ function resolveThroughDeclaredType(
   }
 
   if (call.receiverType || call.receiverQualifier) {
-    let typeName = receiverTypeName(call.receiverType, analysis.language);
+    let typeName = receiverTypeName(call.receiverType, analysis.language, true);
     if (!typeName && !call.receiverQualifier) return null;
+    // A namespace-qualified type no class owner bears out (`Example.League.Club`) is read by its leaf.
+    if (typeName?.includes(".") && namespacedOwnerPath(analysis.language) && !ownerPathType(ctx, typeName, sourceFile, analysis.projectId)) typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
     const imported = typeName ? importedTypeRef(ctx, typeName, sourceFile, analysis.projectId) : undefined;
     if (typeName) typeName = imported?.typeName ?? dealias(ctx, typeName, sourceFile);
     // `MatchEvent::HashScore(…)` inside `MatchLog`, which nests `MatchLog::MatchEvent`.
@@ -9540,7 +9547,7 @@ function instancePoint(
   consumer: string,
   bareCall = false,
 ): InjectionPoint | null {
-  const typeName = bareCall ? written : receiverTypeName(written, (ctx.languageOf.get(sourceFile) ?? "") as Language);
+  const typeName = bareCall ? written : receiverTypeName(written, (ctx.languageOf.get(sourceFile) ?? "") as Language, true);
   if (!typeName || (bareCall && !/^[A-Z]/.test(typeName))) return null;
   const ref = typeRefFor(ctx, typeName, sourceFile, projectId);
   if (!ref || (bareCall && !ctx.classAt.has(memberKey(ref.typeFile, ref.typeName)))) return null;
@@ -9668,7 +9675,7 @@ function scopedNameUncached(
   const param = local ? undefined : callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
   const declared = local ?? param;
   if (declared) {
-    const typeName = receiverTypeName(declared.type, analysis.language);
+    const typeName = receiverTypeName(declared.type, analysis.language, true);
     // `x: Either` for `type Either = Club | Player`: the union the alias states, its names read where it is declared.
     const unionAlias = typeName && !declared.qualifier && branches && ctx.typeAliases && pluginFor(analysis.language)?.candidateTypeUnions
       ? followUnionAlias(ctx.typeAliases, typeName, sourceFile, (n, near) => (ctx.classFiles.get(n) ?? []).some((f) => sameTypeSpace(near, ctx.languageOf.get(near) ?? "", f, ctx.languageOf.get(f) ?? "")))
@@ -9966,6 +9973,11 @@ function typeRefFor(
   scope?: () => NamespaceScope,
   written?: string | null,
 ): { typeName: string; typeFile: string } | null {
+  // A namespace-qualified type no class owner bears out (`Example.League.Club`) is read by its leaf, as before.
+  if (typeName.includes(".") && namespacedOwnerPath(ctx.languageOf.get(sourceFile)) && !ownerPathType(ctx, typeName, sourceFile, projectId)) {
+    written ??= typeName;
+    typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
+  }
   // The same type is named again and again by the calls of one file; the answer reads the namespace scope (which
   // depends on the naming symbol) only where `scope` is called, so an answer that never called it holds for any caller.
   const memo = (ctx.memos.typeRef ??= new Map());
@@ -10396,7 +10408,7 @@ function ownerPathType(ctx: LinkContext, written: string, from: string, projectI
     fileOf: (name) => typeFileFor(ctx, name, from, projectId ?? ctx.projectOf.get(from) ?? ""),
     filesNamed: (name) => (ctx.classFiles.get(name) ?? []).filter((f) => sameTypeSpace(from, lang, f, ctx.languageOf.get(f) ?? "")),
     classesOf: (f) => analysisByFile.get(f)?.classes,
-  });
+  }, 0, !!manifestFor(lang as Language)?.ownerPathNamespaces);
   memo.set(key, found);
   return found;
 }
@@ -10404,6 +10416,11 @@ function ownerPathType(ctx: LinkContext, written: string, from: string, projectI
 /** The file → analysis map of the run, built on first use. */
 function analysisByFileOf(ctx: LinkContext): Map<string, FileAnalysis> {
   return (ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+}
+
+/** Whether `language`'s owner paths may lead with namespaces (`ownerPathNamespaces`): a path no owner bears out is read by its leaf. */
+function namespacedOwnerPath(language: string | undefined): boolean {
+  return !!manifestFor((language ?? "") as Language)?.ownerPathNamespaces;
 }
 
 /** Whether `written` (`Right.Builder`) is a type named through its owner in `language` (`ownerPathTypes`). */
@@ -10425,8 +10442,16 @@ interface OwnerPathEnv {
  * inherits (`TagReconciler.Request`, declared in the interface it implements) is read through its bases, three
  * hops. Several answers decide nothing.
  */
-function ownerPathIn(written: string, env: OwnerPathEnv, depth = 0): { typeName: string; typeFile: string } | null {
+function ownerPathIn(written: string, env: OwnerPathEnv, depth = 0, namespaces = false): { typeName: string; typeFile: string } | null {
   const segments = written.split(".");
+  // Capitalized namespaces may lead (`ownerPathNamespaces`): the longest tail some owner bears out.
+  if (namespaces) {
+    for (let i = 0; i < segments.length - 1; i++) {
+      const hit = ownerPathIn(segments.slice(i).join("."), env, depth);
+      if (hit) return hit;
+    }
+    return null;
+  }
   const owner = segments[0]!;
   const ownerFile = env.fileOf(owner);
   if (!ownerFile) {
@@ -10481,7 +10506,7 @@ function classesNestedAlong(classes: readonly ClassInfo[], owners: readonly Clas
 
 /** The name `file` declares the class at path `written` under (`Club` for `League::Club` in `module League`), else `written`. */
 function declaredTypeName(ctx: LinkContext, file: string, written: string): string {
-  if (writtenThroughOwner(ctx.languageOf.get(file), written)) return ownerPathType(ctx, written, file, undefined)?.typeName ?? written;
+  if (writtenThroughOwner(ctx.languageOf.get(file), written)) return ownerPathType(ctx, written, file, undefined)?.typeName ?? (namespacedOwnerPath(ctx.languageOf.get(file)) ? written.slice(written.lastIndexOf(".") + 1) : written);
   if (!written.includes("::") || ctx.classAt.has(memberKey(file, written))) return written;
   // `LeagueCore::Valve` where the file declares `Valve` in namespace `LeagueCore`: the class as declared.
   const path = written.replace(/^::/, "");
@@ -10750,7 +10775,11 @@ function preferBody(ctx: LinkContext, found: string | null, typeName: string, so
 }
 
 function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
-  if (writtenThroughOwner(ctx.languageOf.get(sourceFile), typeName)) return ownerPathType(ctx, typeName, sourceFile, projectId)?.typeFile ?? null;
+  if (writtenThroughOwner(ctx.languageOf.get(sourceFile), typeName)) {
+    const owned = ownerPathType(ctx, typeName, sourceFile, projectId);
+    if (owned || !namespacedOwnerPath(ctx.languageOf.get(sourceFile))) return owned?.typeFile ?? null;
+    typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
+  }
   const named = typeFileByImportedNamespace(ctx, typeName, sourceFile);
   if (named !== undefined) return named;
   const file = typeFileForInner(ctx, typeName, sourceFile, projectId);
