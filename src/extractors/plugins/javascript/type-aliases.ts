@@ -22,6 +22,7 @@ export function extractTsTypeAliases(tree: Tree): TypeAliasInfo[] {
     const value = decl.childForFieldName("value");
     const named = value ? namedType(value) : null;
     if (name && named) out.push({ name, type: named.text, line: decl.startPosition.row + 1 });
+    else if (name && value && isNamedUnion(value)) out.push({ name, type: value.text.replace(/\s+/g, " ").replace(/^\|\s*/, ""), line: decl.startPosition.row + 1 });
     else if (name && value && isStringLiteralUnion(value)) out.push({ name, type: value.text.replace(/\s+/g, " ").replace(/^\|\s*/, ""), line: decl.startPosition.row + 1 });
   }
   return out;
@@ -59,6 +60,21 @@ function namedType(node: Node): Node | null {
   };
   collect(node);
   return parts.length === 1 && NAMED_TYPES.has(parts[0]!.type) ? parts[0]! : null;
+}
+
+/** `Club | Player` (null and undefined allowed beside them): at least two named types and nothing else. */
+function isNamedUnion(node: Node): boolean {
+  if (node.type !== "union_type") return false;
+  let named = 0;
+  const walk = (n: Node): boolean => {
+    if (n.type === "union_type") return n.namedChildren.every(walk);
+    if (n.type === "predefined_type" && EMPTY_TYPES.has(n.text)) return true;
+    if (n.type === "literal_type" && EMPTY_TYPES.has(n.namedChild(0)?.type ?? "")) return true;
+    if (!NAMED_TYPES.has(n.type)) return false;
+    named++;
+    return true;
+  };
+  return walk(node) && named >= 2;
 }
 
 /** `'clubs' | 'players'` (null and undefined allowed beside them): at least two string literals and nothing else. */

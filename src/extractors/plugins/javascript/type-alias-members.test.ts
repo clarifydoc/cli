@@ -177,3 +177,113 @@ describe("data-only object type alias vs an Elixir namesake", () => {
     expect(stolen).toEqual([]);
   });
 });
+
+const UNIONS: Record<string, string> = {
+  "package.json": `{"name":"club"}`,
+  "src/teams.ts": `export class Club { sign() { return 1 } }
+export class Player { sign() { return 2 } }
+export class Car { sign() { return 3 } }
+export class Staff { scout() { return 4 } }
+export type Either = Club | Player;
+export type Named = Club | null;
+export type Mixed = Club | string;
+export type Pair = Club | Staff;
+`,
+  "src/run.ts": `import { Car, Either, Named, Mixed, Pair } from "./teams";
+export function run(e: Either, c: Car, n: Named, m: Mixed, q: Pair) {
+  e.sign();
+  c.sign();
+  n.sign();
+  m.sign();
+  q.sign();
+}
+`,
+  "src/layout.ts": `export type Layout = { getTop(): number; getWidth(): number };
+export class Other { getTop() { return 0 } }
+declare function $derived<T>(x: T): T;
+declare function useMemo<T>(f: () => T, deps?: unknown[]): T;
+export function getLayout(): Layout { return null as unknown as Layout }
+function compute(): number { return 1 }
+export function go(o: Other) {
+  const geometry = $derived(getLayout());
+  geometry.getTop();
+  const cached = useMemo(() => getLayout(), []);
+  cached.getWidth();
+  const n = $derived(compute());
+  n.getTop();
+  o.getTop();
+}
+`,
+  "src/own.ts": `import type { Layout } from "./layout";
+import { getLayout } from "./layout";
+function $derived(x: Layout): number { return 1 }
+export function own() {
+  const g = $derived(getLayout());
+  g.getTop();
+}
+`,
+  "src/Panel.svelte": `<script lang="ts">
+  import { getLayout } from "./layout";
+  const geometry = $derived(getLayout());
+  function top() { return geometry.getTop(); }
+</script>
+<p>{top()}</p>
+`,
+  "src/props.ts": `export class Named2 { scout() { return 1 } }
+export class Decoy { scout() { return 2 } }
+export type Props = Named2 & { x: number };
+export function wire(p: Props, d: Decoy) { p.scout(); d.scout(); }
+`,
+};
+
+describe("union aliases and wrapped return types", () => {
+  let dir: string;
+  let s: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-type-alias-union-"));
+    for (const [path, text] of Object.entries(UNIONS)) {
+      await mkdir(dirname(join(dir, "p", path)), { recursive: true });
+      await writeFile(join(dir, "p", path), text);
+    }
+    await analyze({ projectRoot: join(dir, "p"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    s = await loadReportSummary(join(dir, "out"));
+  }, 120_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const linksOf = (file: string): string[] =>
+    s.symbolLinks
+      .filter((l) => l.sourceFile === file && l.sourceSymbol !== "(reference)" && l.relation !== "reference")
+      .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol} ${l.confidence}`)
+      .sort();
+
+  it("links a call on a union alias to each arm that declares the member, and nothing for a union with a non-class arm", () => {
+    expect(linksOf("src/run.ts")).toEqual([
+      "c.sign -> src/teams.ts::Car.sign INFERRED",
+      "e.sign -> src/teams.ts::Club.sign AMBIGUOUS",
+      "e.sign -> src/teams.ts::Player.sign AMBIGUOUS",
+      "n.sign -> src/teams.ts::Club.sign INFERRED",
+      "q.sign -> src/teams.ts::Club.sign INFERRED",
+    ]);
+  });
+
+  it("types a local by the call a $derived or useMemo wraps, and not by a namesake or by a number", () => {
+    expect(linksOf("src/layout.ts").filter((l) => /^(cached|geometry|n|o)\./.test(l))).toEqual([
+      "cached.getWidth -> src/layout.ts::Layout.getWidth INFERRED",
+      "geometry.getTop -> src/layout.ts::Layout.getTop INFERRED",
+      "o.getTop -> src/layout.ts::Other.getTop INFERRED",
+    ]);
+  });
+
+  it("states nothing through a $derived the file declares itself", () => {
+    expect(linksOf("src/own.ts").filter((l) => l.includes("::Layout."))).toEqual([]);
+  });
+
+  it("reaches the base of an alias that adds only data", () => {
+    expect(linksOf("src/props.ts")).toEqual(["d.scout -> src/props.ts::Decoy.scout INFERRED", "p.scout -> src/props.ts::Named2.scout INFERRED"]);
+  });
+
+  it("types a Svelte rune the same way", () => {
+    expect(linksOf("src/Panel.svelte").filter((l) => l.startsWith("geometry."))).toEqual(["geometry.getTop -> src/layout.ts::Layout.getTop INFERRED"]);
+  });
+});

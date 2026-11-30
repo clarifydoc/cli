@@ -1139,6 +1139,33 @@ function memberChainText(node: Node): string | null {
   return parts.length >= 2 ? parts.join(".") : null;
 }
 
+/** Calls that hand back what their one inner call returns: Svelte runes and React's `useMemo`. */
+const RETURN_WRAPPERS = new Set(["$derived", "$state", "useMemo"]);
+
+/**
+ * The call a wrapper returns the result of: `$derived(f())`, `$state(f())`, `useMemo(() => f())` (a dependency array
+ * may follow). Null for any other argument shape (a second argument that is no array, a callback that is not one
+ * call, a spread) or when the file declares a function or variable of the wrapper's name itself.
+ */
+function wrappedCall(value: Node): Node | null {
+  if (value.type !== "call_expression") return null;
+  const fn = value.childForFieldName("function");
+  const args = value.childForFieldName("arguments");
+  if (fn?.type !== "identifier" || !RETURN_WRAPPERS.has(fn.text) || args?.type !== "arguments") return null;
+  const list = args.namedChildren.filter((c) => c.type !== "comment");
+  const first = list[0];
+  if (!first || list.length > (fn.text === "useMemo" ? 2 : 1) || (list.length === 2 && list[1]!.type !== "array")) return null;
+  let target: Node | null = first;
+  if (fn.text === "useMemo") {
+    if (first.type !== "arrow_function" || first.childForFieldName("parameters")?.namedChildCount) return null;
+    target = first.childForFieldName("body");
+  }
+  while (target?.type === "parenthesized_expression") target = target.namedChild(0);
+  if (target?.type !== "call_expression") return null;
+  const own = value.tree.rootNode.descendantsOfType(["function_declaration", "variable_declarator"]).some((d) => d?.childForFieldName("name")?.text === fn.text);
+  return own ? null : target;
+}
+
 /**
  * A local initialized by a call that states no type, kept as that call for the
  * linker to type by what it is declared to return: `useUserApi()`, `await
@@ -1146,6 +1173,9 @@ function memberChainText(node: Node): string | null {
  * (`usePublicApi(slug).explore`).
  */
 function initializerLocal(value: Node, name: string): { local: LocalType; annotated: boolean } | null {
+  // `$derived(getLayout())`, `useMemo(() => getLayout(), [deps])`: the wrapper returns what the one call inside returns.
+  const inner = wrappedCall(value);
+  if (inner) return initializerLocal(inner, name);
   // `await http.get<Player>(url)` mis-nests the await inside the call (call(function: await_expression)): awaited too.
   const awaited = value.type === "await_expression" || (value.type === "call_expression" && value.childForFieldName("function")?.type === "await_expression");
   const expr = value.type === "await_expression" ? value.namedChild(0) : value;

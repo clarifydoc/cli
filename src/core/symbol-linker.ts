@@ -42,7 +42,7 @@ import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { bestOverload, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink } from "./symbol-dedup.js";
-import { buildTypeAliasIndex, followTypeAlias, type TypeAliasIndex } from "./type-aliases.js";
+import { buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
@@ -9669,13 +9669,18 @@ function scopedNameUncached(
   const declared = local ?? param;
   if (declared) {
     const typeName = receiverTypeName(declared.type, analysis.language);
-    if (!typeName && !declared.qualifier) {
+    // `x: Either` for `type Either = Club | Player`: the union the alias states, its names read where it is declared.
+    const unionAlias = typeName && !declared.qualifier && branches && ctx.typeAliases && pluginFor(analysis.language)?.candidateTypeUnions
+      ? followUnionAlias(ctx.typeAliases, typeName, sourceFile, (n, near) => (ctx.classFiles.get(n) ?? []).some((f) => sameTypeSpace(near, ctx.languageOf.get(near) ?? "", f, ctx.languageOf.get(f) ?? "")))
+      : null;
+    if ((!typeName && !declared.qualifier) || unionAlias) {
       // `x: Club | Player`, `x: Club & Named`: each candidate class, for a caller that follows the chain on each.
       if (branches && pluginFor(analysis.language)?.candidateTypeUnions) {
-        const candidates = receiverTypeCandidates(declared.type, analysis.language);
+        const candidates = receiverTypeCandidates(unionAlias ? unionAlias.text : declared.type, analysis.language);
+        const nameFile = unionAlias ? unionAlias.file : sourceFile;
         const points: InjectionPoint[] = [];
         for (const name of candidates?.names ?? []) {
-          const ref = nestedTypeRef(ctx, consumer, name, sourceFile) ?? typeRefFor(ctx, name, sourceFile, analysis.projectId, () => namespaceScope(ctx, analysis, sourceSymbol), name);
+          const ref = nestedTypeRef(ctx, consumer, name, nameFile) ?? typeRefFor(ctx, name, nameFile, analysis.projectId, () => namespaceScope(ctx, analysis, sourceSymbol), name);
           // A candidate that is no project class (a library's `Response`, a primitive) may be what the value is
           // and may declare the member: no candidate decides then, and no namesake of it is guessed.
           if (!ref?.typeFile || !ctx.classAt.has(memberKey(ref.typeFile, declaredTypeName(ctx, ref.typeFile, ref.typeName)))) { points.length = 0; break; }

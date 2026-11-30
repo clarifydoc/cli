@@ -1,5 +1,5 @@
 import type { FileAnalysis, Language } from "../types/analysis.js";
-import { receiverTypeName } from "../extractors/shared/type-parser.js";
+import { receiverTypeCandidates, receiverTypeName } from "../extractors/shared/type-parser.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { sameTypeSpace } from "./typed-receivers.js";
 
@@ -20,6 +20,8 @@ interface AliasDef {
 
 export interface TypeAliasIndex {
   byName: Map<string, AliasDef[]>;
+  /** Aliases that state SEVERAL types (`type Either = Club | Player`): `target` is the union text as written. */
+  unions: Map<string, AliasDef[]>;
   languageOf: (file: string) => string;
   projectOf: (file: string) => string | undefined;
   analysisOf: (file: string) => FileAnalysis | undefined;
@@ -29,17 +31,23 @@ export interface TypeAliasIndex {
 /** Every alias the analyses declare, by name; null when none does. */
 export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathMap: Map<string, string>): TypeAliasIndex | null {
   const byName = new Map<string, AliasDef[]>();
+  const unions = new Map<string, AliasDef[]>();
   for (const a of analyses) {
     for (const alias of a.typeAliases ?? []) {
       const target = receiverTypeName(alias.type, a.language as Language);
+      if (!target && receiverTypeCandidates(alias.type, a.language as Language)) {
+        (unions.get(alias.name) ?? unions.set(alias.name, []).get(alias.name)!).push({ file: a.filePath, target: alias.type, ...(alias.fileScoped ? { fileScoped: true } : {}) });
+        continue;
+      }
       if (!target || target === alias.name) continue;
       (byName.get(alias.name) ?? byName.set(alias.name, []).get(alias.name)!).push({ file: a.filePath, target, ...(alias.fileScoped ? { fileScoped: true } : {}) });
     }
   }
-  if (byName.size === 0) return null;
+  if (byName.size === 0 && unions.size === 0) return null;
   const files = new Map(analyses.map((a) => [a.filePath, a]));
   return {
     byName,
+    unions,
     languageOf: (f) => files.get(f)?.language ?? "",
     projectOf: (f) => files.get(f)?.projectId,
     analysisOf: (f) => files.get(f),
@@ -79,6 +87,27 @@ export function followTypeAlias(
     near = def.file;
   }
   return name;
+}
+
+/**
+ * The union text `typeName` stands for as seen from `sourceFile` (`type Either = Club | Player`), with the file
+ * that declares it — the file its member names are read from. Null when the name is no union alias there, or
+ * when a class of that name is the nearer meaning (the same pick as {@link followTypeAlias}).
+ */
+export function followUnionAlias(
+  index: TypeAliasIndex | null,
+  typeName: string,
+  sourceFile: string,
+  isClass: (name: string, nearFile: string) => boolean,
+): { text: string; file: string } | null {
+  const defs = index?.unions.get(typeName);
+  if (!index || !defs) return null;
+  const lang = index.languageOf(sourceFile);
+  const inSpace = defs.filter((d) => (!d.fileScoped || d.file === sourceFile) && sameTypeSpace(sourceFile, lang, d.file, index.languageOf(d.file)));
+  // A same-named single-type alias is a different answer: two meanings of one name join nothing.
+  if (index.byName.has(typeName) && inSpace.length > 0) return null;
+  const def = pickAlias(index, inSpace, typeName, sourceFile, isClass);
+  return def ? { text: def.target, file: def.file } : null;
 }
 
 function pickAlias(
