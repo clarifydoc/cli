@@ -881,11 +881,6 @@ const FLUTTER_FRAMEWORK_TARGET_RE =
   /^(?:(?:Cupertino)?(?:Alert|Simple|About)?Dialog|CupertinoActionSheet|CupertinoPopupSurface|DatePickerDialog|TimePickerDialog|Material|Container|Padding|SafeArea|SizedBox|Center|Align|Column|Row|Stack|Wrap|ListView|SingleChildScrollView|DraggableScrollableSheet|BottomSheet|AnimatedBuilder|StatefulBuilder|LayoutBuilder|Builder|Consumer|ProviderScope|UncontrolledProviderScope|(?:Multi)?(?:Bloc|Repository)Provider|BlocBuilder|BlocConsumer|BlocListener|\w+(?:Bloc|Cubit))$/;
 
 /**
- * An auto_route route class names its page: `AlbumRoute` is generated for `AlbumPage`
- * (`replaceInRouteName: 'Page|Screen,Route'`, the convention). Any other target is the screen itself.
- */
-
-/**
  * Flutter screens: a widget class that renders a `Scaffold` (or a Cupertino
  * page scaffold), is annotated `@RoutePage`, or is named `*Page` / `*Screen`.
  * A `State<X>` class belongs to the screen `X` — its body is scanned for the
