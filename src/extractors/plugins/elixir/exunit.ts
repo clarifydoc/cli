@@ -146,9 +146,10 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
       : extractCallsFromBody(body, b.start, b.end + 1, ["#"], [BANG_CALL]);
     // The parse's calls on the block's own lines, those the scan did not name there (`Repo.insert! changeset`).
     const parsed = (parsedCalls ?? []).filter((c) => c.line - 1 >= b.start && c.line - 1 <= b.end && (b.inline >= 0 ? c.column === undefined || c.column >= b.inline : !skip.has(c.line - 1)));
-    const seen = new Set(scanned.map((c) => `${c.line}\0${c.name}`));
+    // A name is kept once per block, as the scan keeps it.
+    const seen = new Set(scanned.map((c) => c.name));
+    const extra = parsed.filter((c) => !seen.has(c.name) && (seen.add(c.name), true));
     // The scan's own array stays the block's: the calls held back for a receiver's type are keyed on it.
-    const extra = parsed.filter((c) => !seen.has(`${c.line}\0${c.name}`));
     if (extra.length) scanned.push(...extra);
     const calls = scanned;
     const path = pathOf(b);

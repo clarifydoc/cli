@@ -56,7 +56,8 @@ export function readElixirTree(root: TSNode): ParsedStructure {
   return {
     functions: walk.functions.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls) })),
     topLevelCalls: recordPatternCalls(topLevel),
-    moduleBodyCalls: recordPatternCalls(walk.body),
+    // One record per occurrence: a name is kept once per block by the reader of this list, not once per module.
+    moduleBodyCalls: walk.body.flatMap((c) => recordPatternCalls([c])),
     syntaxErrors: countSyntaxErrors(root),
   };
 }

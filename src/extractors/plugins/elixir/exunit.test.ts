@@ -96,6 +96,15 @@ const files: Record<string, string> = {
     "",
     "  test \"one line\" do League.Stadiums.renovate(1) end",
     "",
+    "  test \"again\" do",
+    "    League.Referees.assign club",
+    "  end",
+    "",
+    "  test \"mixed\" do",
+    "    League.Fixtures.draw(1)",
+    "    club |> League.Fixtures.draw",
+    "  end",
+    "",
     "  test \"field and word\" do",
     "    club = %{name: 1}",
     "    club.name",
@@ -171,7 +180,7 @@ describe("ExUnit blocks as test functions", () => {
   it("reads a remote call written without parentheses, a pipe into one and a one-line test; a field and a word are no call", async () => {
     const summary = await loadReportSummary(join(dir, "out"));
     const links = summary.symbolLinks.filter((l) => l.sourceFile === "test/league/parenless_test.exs").map((l) => l.callName).sort();
-    expect(links).toEqual(["Fixtures.draw", "Mascots.dance", "Referees.assign", "Stadiums.renovate"]);
+    expect(links).toEqual(["Fixtures.draw", "Fixtures.draw", "Mascots.dance", "Referees.assign", "Referees.assign", "Stadiums.renovate"]);
     expect(await verdictOf("lib/league/referees.ex")).toBe("tested");
     expect(await verdictOf("lib/league/fixtures.ex")).toBe("tested");
     expect(await verdictOf("lib/league/stadiums.ex")).toBe("tested");
