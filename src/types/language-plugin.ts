@@ -2424,6 +2424,8 @@ export interface ParsedStructure {
   functions: ParsedFunctionSpan[];
   /** Calls outside every function: the file's own statements, `<setup>` for a spec with `topLevelCalls`. */
   topLevelCalls: CallInfo[];
+  /** Calls a type's own body makes outside every function (an ExUnit `test "x" do … end` block), for a plugin's post-processing to place. */
+  moduleBodyCalls?: CallInfo[];
   /** The function-value steps the file's own statements state (`FileAnalysis.moduleValueFlow`). */
   moduleValueFlow?: ValueFlowFact[];
   /** The names the file declares as function types (`FileAnalysis.functionTypeAliases`). */

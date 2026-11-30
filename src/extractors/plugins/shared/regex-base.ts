@@ -2,7 +2,7 @@ import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportIn
 
 import { holdNoiseCall } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
-import type { ParsedFunctionSpan } from "../../../types/language-plugin.js";
+import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 /**
@@ -292,7 +292,7 @@ export interface RegexLangSpec {
   postProcessKeepsStructure?: true;
   /** Post-process extracted classes (e.g. C++ tagging QML_NAMED_ELEMENT registrations
    *  as decorators so the QML→C++ bridge resolver can join on them). */
-  postProcessClasses?: (lines: string[], classes: ClassInfo[], filePath?: string) => ClassInfo[];
+  postProcessClasses?: (lines: string[], classes: ClassInfo[], filePath?: string, parsed?: ParsedStructure) => ClassInfo[];
   /** Named string constants (`#define CUE_TABLE "cues"`) — feeds the project-level
    *  dataSource target/entity macro resolution. */
   extractStringConstants?: (lines: string[]) => Record<string, string>;

@@ -575,7 +575,7 @@ export const elixirSpec: RegexLangSpec = {
   extractRequestAccess: (bodyLines) => extractElixirRequestAccess(bodyLines),
 
   /** Ecto `schema` fields → properties; action-head pattern keys → `requestAccess`. */
-  postProcessClasses: (lines, classes, filePath) => {
+  postProcessClasses: (lines, classes, filePath, parsed) => {
     const channel = isChannelModule(lines);
     const aliases = lines.some((l) => l.includes("raise")) ? elixirAliases(lines, extractElixirImports(lines)) : new Map<string, string>();
     for (const cls of classes) {
@@ -585,7 +585,7 @@ export const elixirSpec: RegexLangSpec = {
       // The exception modules each function raises.
       for (const m of cls.methods) applyEffects(m, elixirMemberEffects(lines, m, aliases));
     }
-    attachExUnitTests(lines, classes, filePath ?? "", elixirSpec.callSourceLines?.(lines) ?? lines);
+    attachExUnitTests(lines, classes, filePath ?? "", elixirSpec.callSourceLines?.(lines) ?? lines, parsed?.moduleBodyCalls);
     attachUseMixins(lines, classes, () => extractElixirImports(lines));
     return classes;
   },

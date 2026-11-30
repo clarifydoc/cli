@@ -68,7 +68,7 @@ export function extractWithRegex(
     analysis.functions = spec.postProcessFunctions(lines, analysis.functions);
   }
   if (spec.postProcessClasses) {
-    analysis.classes = spec.postProcessClasses(lines, analysis.classes, filePath);
+    analysis.classes = spec.postProcessClasses(lines, analysis.classes, filePath, parsed);
   }
   // The exports were read off the raw candidates: one a post-processor dropped (a call that looked like
   // a definition) must not stay exported, or a link lands on a function the file does not define.

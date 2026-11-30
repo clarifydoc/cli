@@ -30,6 +30,8 @@ interface Walk {
   /** The definition just read in the current module: its next clause, same name, macro and arity, is one function. */
   last: { key: string; fn: { span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] } } | null;
   topLevel: PatternCallName[];
+  /** The calls a module's own body makes outside every function: what a `test "x" do … end` block holds. */
+  body: PatternCallName[];
   functions: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] }>;
 }
 
@@ -48,12 +50,13 @@ interface Walk {
  */
 export function readElixirTree(root: TSNode): ParsedStructure {
   const topLevel: PatternCallName[] = [];
-  const walk: Walk = { last: null, topLevel, functions: [] };
+  const walk: Walk = { last: null, topLevel, body: [], functions: [] };
   visit(root, topLevel, walk);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   return {
     functions: walk.functions.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls) })),
     topLevelCalls: recordPatternCalls(topLevel),
+    moduleBodyCalls: recordPatternCalls(walk.body),
     syntaxErrors: countSyntaxErrors(root),
   };
 }
@@ -94,6 +97,12 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk): v
     for (const content of namedChildren(node)) if (content.type === "quoted_content") templateCalls(content, owner);
     return;
   }
+  if (node.type === "binary_operator" && node.childForFieldName("operator")?.text === "|>") {
+    // `club |> Clubs.park`: the right side is a call with its piped argument, written with no arguments of its own.
+    const right = node.childForFieldName("right");
+    const piped = right?.type === "call" ? pipedCallName(right) : null;
+    if (piped) (owner ?? walk.body).push(piped);
+  }
   if (node.type !== "call") {
     visit(node, owner, walk);
     return;
@@ -109,10 +118,8 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk): v
     visit(node, owner === walk.topLevel ? null : owner, walk);
     return;
   }
-  if (owner) {
-    const named = callName(node);
-    if (named) owner.push(named);
-  }
+  const named = callName(node);
+  if (named) (owner ?? walk.body).push(named);
   visit(node, owner, walk);
 }
 
@@ -282,5 +289,18 @@ function callName(call: TSNode): PatternCallName | null {
   const parenthesized = args.child(0)?.type === "(";
   // A paren-less local call is a DSL macro (`get "/", …`, `field :name`); a remote one is a call.
   if (!parenthesized && target.type !== "dot") return null;
+  return nameCall(stepsOf(target), CHAIN_DEPTH);
+}
+
+/**
+ * `Clubs.park` as the right side of a pipe: a remote call whose module is written (`Alias.fun`, never `variable.field`)
+ * and that takes no arguments of its own; the piped value is its first.
+ */
+function pipedCallName(call: TSNode): PatternCallName | null {
+  const target = call.childForFieldName("target");
+  if (target?.type !== "dot" || namedChildren(call).some((c) => c.type === "arguments")) return null;
+  const left = target.childForFieldName("left");
+  if (left?.type !== "alias" && left?.type !== "atom" && left?.type !== "dot") return null;
+  if (left.type === "dot" && !/^[A-Z]/.test(left.text)) return null;
   return nameCall(stepsOf(target), CHAIN_DEPTH);
 }

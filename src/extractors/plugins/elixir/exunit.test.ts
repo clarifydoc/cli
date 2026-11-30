@@ -77,6 +77,34 @@ const files: Record<string, string> = {
     "end",
     "",
   ].join("\n"),
+  "lib/league/referees.ex": "defmodule League.Referees do\n  def assign(m), do: m\n  def retire(m), do: m\nend\n",
+  "lib/league/fixtures.ex": "defmodule League.Fixtures do\n  def draw(m), do: m\n  def postpone(m), do: m\nend\n",
+  "lib/league/stadiums.ex": "defmodule League.Stadiums do\n  def renovate(m), do: m\n  def demolish(m), do: m\nend\n",
+  "lib/league/mascots.ex": "defmodule League.Mascots do\n  def dance(m), do: m\n  def name(m), do: m\nend\n",
+  "test/league/parenless_test.exs": [
+    "defmodule League.ParenlessTest do",
+    "  use ExUnit.Case",
+    "",
+    "  test \"assigns without parentheses\", %{club: club} do",
+    "    League.Referees.assign club",
+    "  end",
+    "",
+    "  test \"pipes into a remote function\" do",
+    "    club = %{}",
+    "    club |> League.Fixtures.draw",
+    "  end",
+    "",
+    "  test \"one line\" do League.Stadiums.renovate(1) end",
+    "",
+    "  test \"field and word\" do",
+    "    club = %{name: 1}",
+    "    club.name",
+    "    assert club.name",
+    "    League.Mascots.dance(club.name)",
+    "  end",
+    "end",
+    "",
+  ].join("\n"),
   "test/league/audit_test.exs": [
     "defmodule League.AuditTest do",
     "  use League.DataCase",
@@ -138,6 +166,17 @@ describe("ExUnit blocks as test functions", () => {
     const summary = await loadReportSummary(join(dir, "out"));
     const rows = summary.symbolLinks.filter((l) => l.sourceFile === "test/league/audit_test.exs").map((l) => `${l.callName} -> ${l.targetFile}`);
     expect(rows).toEqual(["Repo.update_with_audit -> lib/league/audit/repo.ex"]);
+  });
+
+  it("reads a remote call written without parentheses, a pipe into one and a one-line test; a field and a word are no call", async () => {
+    const summary = await loadReportSummary(join(dir, "out"));
+    const links = summary.symbolLinks.filter((l) => l.sourceFile === "test/league/parenless_test.exs").map((l) => l.callName).sort();
+    expect(links).toEqual(["Fixtures.draw", "Mascots.dance", "Referees.assign", "Stadiums.renovate"]);
+    expect(await verdictOf("lib/league/referees.ex")).toBe("tested");
+    expect(await verdictOf("lib/league/fixtures.ex")).toBe("tested");
+    expect(await verdictOf("lib/league/stadiums.ex")).toBe("tested");
+    const rows = (summary.testFunctions?.["test/league/parenless_test.exs"] ?? []).map((r) => r.title);
+    expect(rows).toContain("one line");
   });
 
   it("links only the calls a test writes (never scrap), and a test module's name is no subject", async () => {
