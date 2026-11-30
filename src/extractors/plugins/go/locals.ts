@@ -82,6 +82,9 @@ export function extractGoLocalTypes(
     return env?.packageVars.get(name) ?? null;
   };
   if (reading) reading.typeOfName = typeOfName;
+  // A name this function or file binds as a value: a qualifier that is one is no package.
+  const isValueName = (name: string): boolean =>
+    unknown.has(name) || seen.has(name) || shapes.has(name) || params.some((p) => p.name === name) || name === receiver?.name || !!env?.packageVars.has(name);
   const typed = env ?? { fields: new Map(), packageVars: new Map(), results: new Map() };
   const fromCalls = new Map<string, Set<string>>();
   // A `range` over a field, package variable or call result the body does not type (another file of the package
@@ -96,13 +99,19 @@ export function extractGoLocalTypes(
   // that type is declared as, in this file or another of its package, which the linker reads.
   const holderTypes = new Map<string, Set<string>>();
   const holderBinds = new Map<string, number>();
-  const bindElementOf = (name: string, holder: string): void => {
+  // The bindings that are a one-variable `range`: an index or a key over a slice, a map or an array, the payload over a
+  // channel, which only the declaration tells apart.
+  const receivedBinds = new Map<string, number>();
+  const bindElementOf = (name: string, holder: string, received = false): void => {
     (holderTypes.get(name) ?? holderTypes.set(name, new Set()).get(name)!).add(holder);
     holderBinds.set(name, (holderBinds.get(name) ?? 0) + 1);
+    if (received) receivedBinds.set(name, (receivedBinds.get(name) ?? 0) + 1);
     record(name, null);
   };
   // `first := Pick[*Club](xs)`: what a generic call's result is bound from, per name and call.
   const genericCalls = new Map<string, GenericCall | null>();
+  // `for _, p := range Pick[[]*Club](x)`: the same, for the element of a generic call's result.
+  const elementGenerics = new Map<string, GenericCall | null>();
   const record = (name: string, type: string | null): void => {
     if (name === "_") return;
     declared?.add(name);
@@ -140,7 +149,7 @@ export function extractGoLocalTypes(
     const call = type === null && index === 0 ? singleCall(rhs) ?? fieldAlias(rhs) : null;
     if (call === null || name === "_") { record(name, type); return; }
     declared?.add(name);
-    const generic = genericCall(rhs, typed, typeOfName);
+    const generic = genericCall(rhs, typed, typeOfName, isValueName);
     // Every call-initialised name writes its entry, an unreadable call too: a null poisons the name, so a
     // second, typed binding of it cannot type the first.
     const at = `${name}\0${call}`;
@@ -160,7 +169,8 @@ export function extractGoLocalTypes(
       // `for _, c := range clubs {` — the variable is the collection's element.
       const range = RANGE_RE.exec(statement);
       if (range) {
-        const ranged = goExprType(range[3]!, typed, typeOfName);
+        // `range model.Clubs{…}`: a literal of a named type is that type.
+        const ranged = goExprType(range[3]!, typed, typeOfName) ?? structLiteralType(range[3]!);
         const coll = goCollection(ranged);
         const holder = coll ? null : namedGoType(ranged);
         const [first, second] = [range[1]!, range[2]];
@@ -173,8 +183,12 @@ export function extractGoLocalTypes(
             const set = elementFroms.get(second) ?? elementFroms.set(second, new Set()).get(second)!;
             set.add(from);
             elementBinds.set(second, (elementBinds.get(second) ?? 0) + 1);
+            const at = `${second}\0${from}`;
+            const generic = genericCall(range[3]!, typed, typeOfName, isValueName);
+            elementGenerics.set(at, elementGenerics.has(at) && JSON.stringify(elementGenerics.get(at)) !== JSON.stringify(generic) ? null : generic);
           }
-        } else record(first, coll?.kind === "chan" ? coll.value : null);
+        } else if (holder && first !== "_") bindElementOf(first, holder, true);
+        else record(first, coll?.kind === "chan" ? coll.value : null);
         continue;
       }
       // `if c, ok := m[k]; ok {` — an element or an assertion in an if's init statement.
@@ -235,13 +249,19 @@ export function extractGoLocalTypes(
     if (seen.has(name) || fromCalls.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
     // Every other binding of the name was an element read too (a name rebound to anything else says nothing).
     if ((unknownCount.get(name) ?? 0) !== (elementBinds.get(name) ?? 0)) continue;
-    for (const from of froms) out.push({ name, type: "", from, element: true });
+    for (const from of froms) {
+      const generic = elementGenerics.get(`${name}\0${from}`);
+      out.push({ name, type: "", from, element: true, ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
+    }
   }
   for (const [name, holders] of holderTypes) {
     if (holders.size !== 1 || seen.has(name) || fromCalls.has(name) || elementFroms.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
     // Every other binding of the name was an element read of that type too.
     if ((unknownCount.get(name) ?? 0) !== (holderBinds.get(name) ?? 0)) continue;
-    out.push({ name, type: "", elementOfType: [...holders][0]! });
+    const received = receivedBinds.get(name) ?? 0;
+    // A name bound by a one-variable range and by anything else that reads an element says two things.
+    if (received !== 0 && received !== holderBinds.get(name)) continue;
+    out.push({ name, type: "", elementOfType: [...holders][0]!, ...(received !== 0 ? { received: true as const } : {}) });
   }
   for (const [name, aliases] of aliasFroms) {
     if (aliases.size !== 1 || seen.has(name) || fromCalls.has(name) || elementFroms.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
@@ -264,11 +284,13 @@ interface GenericCall {
  * argument as far as the body states it. Null for any other call, or when it states neither (the linker then types the
  * result by the callee's declared one alone).
  */
-function genericCall(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => string | null): GenericCall | null {
+function genericCall(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => string | null, isValueName: (name: string) => boolean): GenericCall | null {
   const text = rhs.trim().replace(/;\s*$/, "");
-  const head = /^([A-Za-z_]\w*)\s*(\[)?/.exec(text);
+  const head = /^([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\s*(\[)?/.exec(text);
   if (!head || GO_TYPE_KEYWORDS.has(head[1]!)) return null;
-  let rest = text.slice(head[1]!.length).trimStart();
+  // `model.Pick(cs)`: the qualifier is a package, so it is no name the body (or the file) binds as a value.
+  if (head[2] && isValueName(head[1]!)) return null;
+  let rest = text.slice(head[0].length - (head[3] ? 1 : 0)).trimStart();
   let typeArgs: string[] | undefined;
   if (rest.startsWith("[")) {
     const close = matchingClose(rest, 0);
@@ -295,7 +317,7 @@ function genericCall(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => 
  * variable), `Load()`, `r.repo.All()`. Null for a literal, an index, a conversion or a chain of calls.
  */
 function rangeSource(expr: string): string | null {
-  const text = expr.trim().replace(/^&/, "");
+  const text = dropTypeArguments(expr.trim().replace(/^&/, ""));
   if (/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(text)) return text;
   // A chain of calls and fields off a name — `league.Players()`, `league.Club(id).Players()`, `r.repo.All()` — each
   // call spelled without its arguments, as a call chain is written for the linker.

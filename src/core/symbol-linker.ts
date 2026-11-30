@@ -8810,17 +8810,58 @@ function isPlainCallInitializer(local: NonNullable<FunctionInfo["localTypes"]>[n
 
 /**
  * The element a declared type holds, as the language writes a collection (`collectionElementOf`), else — for a bare name
- * a file of the type's space declares as a collection (`type Clubs []*Club`) — the element of that declaration.
+ * a file of the type's space declares as a collection (`type Clubs []*Club`), or a name an import qualifies
+ * (`model.Clubs`, the declaration in the package directory that import names) — the element of that declaration.
+ * `as: "received"` (the one variable of a Go `range`): only what a channel hands out.
  */
-function declaredElement(ctx: LinkContext, language: Language, declared: string, file: string, as?: "iterated" | "dereferenced"): string | null {
+function declaredElement(ctx: LinkContext, language: Language, declared: string, file: string, as?: "iterated" | "dereferenced" | "received"): string | null {
+  return declaredElementIn(ctx, language, declared, file, as)?.element ?? null;
+}
+
+/** {@link declaredElement} with the file its element is written in: a collection declared in another package states it there. */
+function declaredElementIn(ctx: LinkContext, language: Language, declared: string, file: string, as?: "iterated" | "dereferenced" | "received"): { element: string; file: string } | null {
   const plugin = pluginFor(language);
   const written = declared.trim();
   const element = plugin?.collectionElementOf?.(written, as);
-  if (element || !ctx.collectionTypes || as) return element ?? null;
-  const name = written.replace(/^\*/, "");
-  if (!/^[A-Za-z_]\w*$/.test(name)) return null;
-  const collection = followTypeAlias(ctx.collectionTypes, name, file, () => false);
-  return collection !== name ? plugin?.collectionElementOf?.(collection) ?? null : null;
+  if (element) return { element, file };
+  if (as && as !== "received") return null;
+  const decl = collectionDeclaration(ctx, language, written, file);
+  const held = decl ? plugin?.collectionElementOf?.(decl.type, as) : null;
+  return held ? { element: held, file: decl!.file } : null;
+}
+
+/**
+ * The collection a named type stands for, as written, with the file that declares it (`FileAnalysis.collectionTypes`).
+ * In a language whose package is a directory the name is that package's — a bare name the directory declares, a
+ * qualified one (`model.Clubs`) the declaration in the directory the qualifier's import names; never a namesake of
+ * another package. Elsewhere the alias rules (`followTypeAlias`) decide a bare name.
+ */
+function collectionDeclaration(ctx: LinkContext, language: Language, declared: string, file: string): { type: string; file: string } | null {
+  const index = ctx.collectionTypes;
+  const name = declared.trim().replace(/^\*/, "");
+  if (!index) return null;
+  const bare = /^[A-Za-z_]\w*$/.test(name);
+  if (bare && !packageScoped(language)) {
+    const collection = followTypeAlias(index, name, file, () => false);
+    return collection !== name ? { type: collection, file } : null;
+  }
+  const qualified = /^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/.exec(name);
+  if (!packageScoped(language) || (!bare && !qualified)) return null;
+  let dir = file.slice(0, Math.max(0, file.lastIndexOf("/")));
+  let leaf = name;
+  if (qualified) {
+    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+    const imp = ctx.analysisByFile.get(file)?.imports.find((i) => !i.isType && i.specifiers.includes(qualified[1]!));
+    const named = imp ? ctx.importDirectory.exact(imp.source, file) : null;
+    if (named === null || named === undefined) return null;
+    dir = named;
+    leaf = qualified[2]!;
+  }
+  const inDir = new Set(packageFilesOf(ctx, dir, file));
+  if (!qualified) inDir.add(file);
+  const declaredIn = (index.byName.get(leaf) ?? []).filter((d) => inDir.has(d.file) && (!d.fileScoped || d.file === file));
+  if (declaredIn.length === 0 || new Set(declaredIn.map((d) => d.target)).size !== 1) return null;
+  return { type: declaredIn[0]!.target, file: declaredIn[0]!.file };
 }
 
 /**
@@ -8834,9 +8875,9 @@ function elementHop(ctx: LinkContext, before: InjectionPoint, previous: ChainSeg
     : fieldDeclaredType(ctx, before, previous.name);
   if (!declared) return null;
   const language = (ctx.languageOf.get(declared.file) ?? "") as Language;
-  const element = declaredElement(ctx, language, declared.type, declared.file);
+  const element = declaredElementIn(ctx, language, declared.type, declared.file);
   if (!element) return null;
-  const hopped = returnedPoint(ctx, element, declared.file, before);
+  const hopped = returnedPoint(ctx, element.element, element.file, before);
   if (!hopped) return null;
   const named = hop.args?.trim();
   if (named && receiverTypeName(named, language) !== hopped.typeName) return null;
@@ -9145,6 +9186,13 @@ function initializerPoint(
     if (!declared) return null;
     return returnedPoint(ctx, declared.type, declared.file, { typeName: "", typeFile: null, consumer }, local.awaited === true);
   }
+  if (local.element && (local.typeArgs || local.argTypes) && local.fromIndex === undefined && !local.iterator) {
+    // `for _, p := range model.Wrap(club)`: the element of the generic call's result, its type parameters bound.
+    const result = genericResult(ctx, analysis, sourceFile, sourceSymbol, local.from, local.typeArgs, local.argTypes);
+    const held = result ? declaredElementIn(ctx, analysis.language as Language, result.type, result.file) : null;
+    const point = held ? returnedPoint(ctx, held.element, held.file, { typeName: "", typeFile: null, consumer }) : null;
+    if (point) return point;
+  }
   if (local.fromIndex !== undefined || local.element) {
     // A tuple unpacking (`a, b = repo.load()`) or a loop over a collection (`for c in self.clubs`): the element of
     // the declared type the call returns or the field states — read off the declaration, never inferred.
@@ -9164,7 +9212,8 @@ function initializerPoint(
     if (!declared) return null;
     const plugin = pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language);
     const written = local.awaited ? awaitedType(declared.type.trim(), plugin?.asyncResultTypes) : declared.type.trim();
-    const element = local.fromIndex !== undefined ? plugin?.tupleElementsOf?.(written)?.[local.fromIndex] : declaredElement(ctx, (ctx.languageOf.get(declared.file) ?? "") as Language, written, declared.file);
+    const held = local.fromIndex !== undefined ? undefined : declaredElementIn(ctx, (ctx.languageOf.get(declared.file) ?? "") as Language, written, declared.file);
+    const element = local.fromIndex !== undefined ? plugin?.tupleElementsOf?.(written)?.[local.fromIndex] : held?.element;
     if (!element && local.fromIndex !== undefined && plugin?.bindsStructFields) {
       // `auto [club, rank] = standing()` over a class the project declares: its data members, in declaration order.
       const holder = returnedPoint(ctx, written, declared.file, { typeName: "", typeFile: null, consumer });
@@ -9174,7 +9223,7 @@ function initializerPoint(
       return field?.type && holder?.typeFile ? returnedPoint(ctx, field.type, holder.typeFile, { typeName: "", typeFile: null, consumer }) : null;
     }
     if (!element) return null;
-    return returnedPoint(ctx, element, declared.file, { typeName: "", typeFile: null, consumer });
+    return returnedPoint(ctx, element, held?.file ?? declared.file, { typeName: "", typeFile: null, consumer });
   }
   // The initializer is the receiver of an imagined member call on its result: a call, or a
   // member read off one (`usePublicApi(slug).explore`).
@@ -9200,38 +9249,105 @@ function genericResultPoint(
   argTypes: Array<string | null> | undefined,
   awaited: boolean,
 ): InjectionPoint | null {
+  const result = genericResult(ctx, analysis, sourceFile, sourceSymbol, from, typeArgs, argTypes);
+  return result ? returnedPoint(ctx, result.type, result.file, { typeName: "", typeFile: null, consumer }, awaited) : null;
+}
+
+/**
+ * The declared result of the generic function `from` names (a bare call, or `pkg.Pick()` through an import), its type
+ * parameters replaced as {@link genericResultPoint} says, with the file the text is read in. The type arguments are the
+ * caller's spelling, so a package's function reads as written in the caller's file, and a result that also names a class
+ * the project declares (a type of the callee's own package) is no one file's text and says nothing.
+ */
+function genericResult(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  from: string,
+  typeArgs: string[] | undefined,
+  argTypes: Array<string | null> | undefined,
+): { type: string; file: string } | null {
   const chain = receiverChainOf(`${from}.x`, analysis.language);
-  if (!chain || chain.length !== 1 || !chain[0]!.call) return null;
-  const name = chain[0]!.name;
-  let def = symbolIn(ctx, sourceFile, name);
+  const qualified = !!chain && chain.length === 2 && !chain[0]!.call && !!chain[1]!.call;
+  if (!chain || !(qualified || (chain.length === 1 && chain[0]!.call))) return null;
+  const name = qualified ? `${chain[0]!.name}.${chain[1]!.name}` : chain[0]!.name;
+  let def: SymbolDef | undefined;
   let file = sourceFile;
-  if (def?.name !== name) {
-    const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name) ?? packageFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
+  if (qualified) {
+    const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, name);
     def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
-    file = link?.targetFile ?? "";
+    if (!link || def?.name !== chain[1]!.name) return null;
+  } else {
+    def = symbolIn(ctx, sourceFile, name);
+    if (def?.name !== name) {
+      const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name) ?? packageFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
+      def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+      file = link?.targetFile ?? "";
+    }
   }
   const written = def?.declaredReturn ?? def?.returnType;
   if (!def?.generic || !written) return null;
   const bound = new Map<string, string>();
+  // The file each type parameter's type is written in: the caller's, or the one declaring the named collection an
+  // argument of a collection parameter is (`xs []T` handed `cs model.Clubs` binds `T` to what `Clubs` is declared as).
+  const writtenIn = new Map<string, string>();
   const { typeParams, params } = def.generic;
-  (typeArgs ?? []).forEach((t, i) => { if (typeParams[i]) bound.set(typeParams[i]!, t); });
+  (typeArgs ?? []).forEach((t, i) => { if (typeParams[i]) { bound.set(typeParams[i]!, t); writtenIn.set(typeParams[i]!, sourceFile); } });
   if (bound.size < typeParams.length) {
     const conflicts = new Set<string>();
     params.forEach((param, i) => {
       const arg = argTypes?.[i];
-      if (param && arg) bindTypeParameters(param, arg, typeParams, bound, conflicts);
+      if (!param || !arg) return;
+      let text = arg;
+      let at = sourceFile;
+      if (!typeParams.includes(param.replace(/\s+/g, ""))) {
+        const decl = collectionDeclaration(ctx, analysis.language as Language, arg, sourceFile);
+        if (decl) { text = decl.type; at = decl.file; }
+      }
+      const here = new Map<string, string>();
+      bindTypeParameters(param, text, typeParams, here, conflicts);
+      for (const [k, v] of here) {
+        if (bound.has(k) && (bound.get(k) !== v || writtenIn.get(k) !== at)) conflicts.add(k);
+        else { bound.set(k, v); writtenIn.set(k, at); }
+      }
     });
     for (const c of conflicts) bound.delete(c);
   }
   let complete = true;
+  let foreign = false;
+  const spelled = new Set<string>();
   const result = written.replace(/[A-Za-z_]\w*/g, (word) => {
-    if (!typeParams.includes(word)) return word;
+    if (!typeParams.includes(word)) {
+      if (qualified && ctx.classFiles.has(word)) foreign = true;
+      return word;
+    }
     const type = bound.get(word);
     if (!type) complete = false;
+    else spelled.add(writtenIn.get(word)!);
     return type ?? word;
   });
-  if (!complete || result === written) return null;
-  return returnedPoint(ctx, result, file, { typeName: "", typeFile: null, consumer }, awaited);
+  if (!complete || foreign || result === written || spelled.size > 1) return null;
+  const spelledIn = [...spelled][0]!;
+  return { type: result, file: spelledIn === sourceFile ? file : spelledIn };
+}
+
+/**
+ * The definition a qualified call `pkg.Pick(…)` of the enclosing function reaches through an import: the call as the
+ * function writes it, resolved like any other — guarded, since typing a local resolves the very call that reads it.
+ */
+function qualifiedFunctionLink(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): SymbolLink | null {
+  const call = findEnclosingCallable(analysis, sourceSymbol)?.calls.find((c) => c.name === name);
+  if (!call) return null;
+  const guard = `${analysis.filePath}\0${sourceSymbol}\0${name}()`;
+  if (resolvingPackageCalls.has(guard)) return null;
+  resolvingPackageCalls.add(guard);
+  try {
+    const link = resolveCallToDefinition(analysis.filePath, sourceSymbol, call, analysis, ctx);
+    return link?.relation === "calls" && link.targetFile !== analysis.filePath ? link : null;
+  } finally {
+    resolvingPackageCalls.delete(guard);
+  }
 }
 
 /** Binds the type parameters `param` names (`T`, `*T`, `[]T`, `map[K]T`, `chan T`) by the argument type written `arg`; a parameter bound two ways is a conflict. */
@@ -9808,9 +9924,9 @@ function scopedNameUncached(
   if (local?.elementOfType !== undefined && !local.type && !local.qualifier && !local.from) {
     // `for _, c := range clubs` over a value of a declared collection type: the element that declaration holds, when
     // every binding of the name reads the same one.
-    const same = callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).every((l) => !l.type && !l.qualifier && !l.from && l.elementOfType === local!.elementOfType);
-    const element = same ? declaredElement(ctx, analysis.language as Language, local.elementOfType, sourceFile) : null;
-    return element ? returnedPoint(ctx, element, sourceFile, { typeName: "", typeFile: null, consumer }) : null;
+    const same = callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).every((l) => !l.type && !l.qualifier && !l.from && l.elementOfType === local!.elementOfType && l.received === local!.received);
+    const element = same ? declaredElementIn(ctx, analysis.language as Language, local.elementOfType, sourceFile, local.received ? "received" : undefined) : null;
+    return element ? returnedPoint(ctx, element.element, element.file, { typeName: "", typeFile: null, consumer }) : null;
   }
   // A type read off one assignment (`inferred`) holds only while every other assignment of the name from a call
   // gives the same type; one the linker cannot type, or another class, leaves the local untyped (no fan-out).

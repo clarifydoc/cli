@@ -144,12 +144,13 @@ export function openingBracket(text: string): number {
 }
 
 /**
- * The type a value is declared with when it is a plain name no collection syntax spells (`Clubs`, `*Clubs`): the types
- * the linker may find declared as a collection in another file (`FileAnalysis.collectionTypes`).
+ * The type a value is declared with when it is a plain name no collection syntax spells (`Clubs`, `*Clubs`,
+ * `model.Clubs`): the types the linker may find declared as a collection in another file of the package, or of the
+ * package the qualifier's import names (`FileAnalysis.collectionTypes`).
  */
 export function namedGoType(type: string | null | undefined): string | null {
   const t = (type ?? "").trim().replace(/^\*/, "");
-  return /^[A-Za-z_]\w*$/.test(t) && namesGoType(t) ? t : null;
+  return namesGoType(t) ? t : null;
 }
 
 /**
