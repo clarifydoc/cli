@@ -667,7 +667,8 @@ function requiredNames(program: Node): Set<string> {
 /**
  * webpack inline loaders: `'babel-loader!./helper'`, `'!!style-loader!css-loader?modules!./helper'`. The module is
  * what follows the last `!`, without a `?query`; a specifier that is only loaders (`'raw-loader!'`) names no file
- * and is dropped. The rows keep their identity, so the unused-binding check still sees them.
+ * and is dropped. When the text before the last `!` is a path (starts with `./`, `../` or `/`, or ends in a file
+ * extension) the `!` is a SystemJS plugin suffix (`./club.css!text`): the path is the module. The rows keep their identity, so the unused-binding check still sees them.
  */
 function stripInlineLoaders(imports: ImportInfo[]): ImportInfo[] {
   if (!imports.some((i) => i.source.includes("!"))) return imports;
@@ -675,6 +676,13 @@ function stripInlineLoaders(imports: ImportInfo[]): ImportInfo[] {
   for (const imp of imports) {
     const bang = imp.source.lastIndexOf("!");
     if (bang < 0) { out.push(imp); continue; }
+    const head = imp.source.slice(0, bang).replace(/\?.*$/s, "");
+    // A path before the `!` is a SystemJS/jspm plugin suffix (`./club.css!text`, `./crest.css!`), not a loader chain.
+    if (/^\.{0,2}\//.test(head) || /\.[A-Za-z0-9]+$/.test(head)) {
+      imp.source = head;
+      out.push(imp);
+      continue;
+    }
     const file = imp.source.slice(bang + 1).replace(/\?.*$/s, "");
     if (!file) continue;
     imp.source = file;

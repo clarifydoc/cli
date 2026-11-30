@@ -17,9 +17,11 @@ describe("inline-loader import specifiers", () => {
 import { crest } from '!!style-loader!css-loader?modules!./helper'
 import 'raw-loader!'
 const logo = require('url-loader!./logo')
+import style from './club-style.css!text'
+import './crest.css!'
 kickoff()
 logo.paintLogo()
-console.log(crest)
+console.log(crest, style)
 `,
     };
     try {
@@ -34,7 +36,7 @@ console.log(crest)
       expect(to("kickoff")).not.toContain("src/decoy.js");
       expect(to("paintLogo")).toContain("src/logo.js");
       const idx = JSON.parse(await (await import("fs/promises")).readFile(join(dir, "out", "src/index.js.json"), "utf8"));
-      expect(idx.imports.map((i: { source: string }) => i.source)).toEqual(["./helper", "./helper", "./logo"]);
+      expect(idx.imports.map((i: { source: string }) => i.source)).toEqual(["./helper", "./helper", "./logo", "./club-style.css", "./crest.css"]);
       expect(idx.imports.some((i: { unused?: string[] }) => i.unused?.length)).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
