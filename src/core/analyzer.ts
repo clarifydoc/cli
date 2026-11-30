@@ -35,6 +35,7 @@ import {
 import { detectSubProjects, assignProjectId } from "./project-detector.js";
 import { DeployRejects } from "./deploy-rejects.js";
 import { detectDeployment } from "./deployment.js";
+import { readInfraReferences, referenceEdges } from "./infra-references.js";
 import { procfileEntries, repoFiles } from "./dockerfiles.js";
 import { detectGitopsReleases } from "./gitops-releases.js";
 import { resolveViewBySuffix, pickByPathAffinity, extensionFamily, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
@@ -1530,6 +1531,10 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     );
   }
 
+  // The files a Dockerfile or compose file names; their edges join `componentGraph` after the unused-code and layer
+  // readers, before the topology readers (below), and stay out of every import cycle.
+  const fileReferences = await readInfraReferences(projectRoot, allAnalyses);
+
   // Collapse the same endpoint declared twice (Rails: `routes.rb` expansion +
   // controller-action convention) into one richest entry, so the route map and
   // the cross-tier linker don't double-count or pick a code-less handler.
@@ -2191,6 +2196,11 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const { communities, cohesion } = detectCommunities(linkGraph, fileList);
 
   progress.status("Computing topology insights...");
+  const infraEdges = referenceEdges(fileReferences);
+  for (const [from, targets] of Object.entries(infraEdges)) {
+    const deps = componentGraph[from] ?? (componentGraph[from] = []);
+    for (const t of targets) if (!deps.includes(t)) deps.push(t);
+  }
   const godNodes = findGodNodes(componentGraph, fileList, 10);
   const surprisingConnections = findSurprisingConnections(linkGraph, communities, componentGraph, 5);
   const suggestedQuestions = suggestQuestions(linkGraph, communities, cohesion, componentGraph, fileList, 7);
@@ -2507,7 +2517,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const isCycleCandidate = (f: string): boolean => !isUnauthored(f) && fileLayerMap[f] !== "test";
   const cycleGraph: Record<string, string[]> = {};
   for (const [src, targets] of Object.entries(componentGraph)) {
-    if (isCycleCandidate(src)) cycleGraph[src] = targets.filter(isCycleCandidate);
+    // A Dockerfile or compose reference is a dependency of the image, never an import.
+    if (isCycleCandidate(src)) cycleGraph[src] = targets.filter((t) => isCycleCandidate(t) && !infraEdges[src]?.includes(t));
   }
   const importCycles = failingImportCycles(cycleGraph, { typeOnlyEdges: typeOnly, dynamicImportEdges, loadSafeEdges, lateReadEdges });
   const refactorPressure = computeRefactorPressure({
@@ -2858,6 +2869,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     ...(docDrift ? { docDrift } : {}),
     ...(historySecrets ? { historySecrets } : {}),
     deployment,
+    ...(Object.keys(fileReferences).length ? { fileReferences } : {}),
     ...(envVars.length > 0 ? { envVars } : {}),
     ...(configKeys.length > 0 ? { configKeys } : {}),
     ...(memberEffects.fieldWrites.length > 0 ? { fieldWrites: memberEffects.fieldWrites } : {}),

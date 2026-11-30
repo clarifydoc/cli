@@ -660,6 +660,16 @@ export function projectOfContext(context: string, subProjects: readonly SubProje
 /** Directories that hold a project's container files rather than name it. */
 const CONTAINER_DIR_RE = /^(?:\.?docker|containers?|deploy|deployment|src|main|resources)$/i;
 
+/** Every compose file and Dockerfile under `absRoot` (any folder the walk reaches, test stacks included, capped), repo-relative. */
+export async function findInfraFiles(absRoot: string): Promise<{ composeFiles: string[]; dockerfiles: string[] }> {
+  const opts = { cwd: absRoot, ...DOT_SEARCH, absolute: false, caseSensitiveMatch: false, deep: 8 };
+  const clean = (l: string[]): string[] => l.map((f) => f.split("\\").join("/")).sort(byOrdinal).slice(0, 500);
+  return {
+    composeFiles: clean(await glob(["**/*compose*.{yml,yaml}"], opts)),
+    dockerfiles: clean(await glob(["**/Dockerfile", "**/Dockerfile.*", "**/Dockerfile-*", "**/*Dockerfile", "**/*.dockerfile"], opts)),
+  };
+}
+
 /** Dockerfiles outside dependency, build and non-runtime (test, example, CI) directories. */
 async function standaloneDockerfiles(absRoot: string): Promise<string[]> {
   const found = await glob(["**/Dockerfile", "**/Dockerfile.*", "**/Dockerfile-*", "**/*Dockerfile", "**/*.dockerfile"], {

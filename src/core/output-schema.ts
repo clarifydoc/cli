@@ -126,6 +126,7 @@ export const PROJECT_ANALYSIS_FIELDS: Presence<ProjectAnalysis> = {
   fileProjects: "required",
   files: "required",
   componentGraph: "required",
+  fileReferences: "optional",
   linkGraph: "required",
   interactiveElements: "required",
   events: "required",

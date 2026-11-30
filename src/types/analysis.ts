@@ -5691,6 +5691,12 @@ export interface ProjectAnalysis {
   fileProjects: Record<string, string>;
   files: string[];
   componentGraph: Record<string, string[]>;
+  /**
+   * The files a Dockerfile or compose file names (`COPY`/`ADD` sources, `env_file`, bind mounts, `configs`/`secrets`
+   * files, `build.dockerfile`), by the infra file. Each resolved reference is also an edge of `componentGraph`
+   * (so blast radius and `impact` follow it like an import) but never an import cycle; an unresolved one stays as written.
+   */
+  fileReferences?: Record<string, FileReference[]>;
   linkGraph: LinkInfo[];
   interactiveElements: (InteractiveElementInfo & { filePath: string })[];
   events: (EventInfo & { filePath: string })[];
@@ -6481,4 +6487,16 @@ export interface ConfigKeyUse {
   /** A test profile: only test code reads it. */
   test?: boolean;
   consumers: Array<{ file: string; line: number; project?: string; via: "value" | "prefix" | "variable" }>;
+}
+
+/** One file a Dockerfile or compose file names (`ProjectAnalysis.fileReferences`). */
+export interface FileReference {
+  /** The repo-relative file; the path as written (joined onto its base) when `resolved` is false. */
+  to: string;
+  /** What names it: a Dockerfile `COPY`/`ADD`, a compose `env_file`, a bind-mount `volume`, a `config`/`secret` file, the service's `build.dockerfile`. */
+  construct: "copy" | "env_file" | "volume" | "config" | "build.dockerfile";
+  /** 1-based line in the infra file, when the construct is a Dockerfile instruction. */
+  line?: number;
+  /** False when `insideRoot` refused the path or no such file exists: no edge, never read. */
+  resolved: boolean;
 }
