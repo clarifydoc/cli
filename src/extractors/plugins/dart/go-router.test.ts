@@ -255,3 +255,58 @@ final fake = [AutoRoute(page: LoginRoute.page, initial: true)];
     expect(summary.screens.filter((s) => s.startup).map((s) => `${s.filePath} ${s.name}`).sort()).toEqual(["example/lib/demo.page.dart DemoPage", "lib/pages/kickoff.page.dart KickoffPage"]);
   });
 });
+
+describe("start screen review fixes", () => {
+  const initials = async (src: string) => {
+    const { autoRouteInitials } = await import("./go-router.js");
+    const facts: import("../../../types/analysis.js").RouteFact[] = [];
+    autoRouteInitials(src.split("\n"), facts);
+    return facts.map((f) => (f.data as { page: string }).page);
+  };
+
+  it("auto_route: a child list held in a variable is not the router's routes", async () => {
+    expect(await initials(`final tabChildren = [
+  AutoRoute(page: SquadTabRoute.page, initial: true),
+];
+class AppRouter extends RootStackRouter {
+  late final List<AutoRoute> routes = [
+    AutoRoute(page: ShellRoute.page, children: tabChildren),
+    AutoRoute(page: KickoffRoute.page),
+  ];
+}`)).toEqual([]);
+  });
+
+  it("auto_route: an `initial` after `children: [...]` is read, and a getter's list is the routes", async () => {
+    expect(await initials(`class AppRouter extends RootStackRouter {
+  List<AutoRoute> get routes => [
+    AutoRoute(page: KickoffRoute.page, children: [AutoRoute(page: SquadRoute.page, initial: true)], initial: true),
+  ];
+}`)).toEqual(["KickoffPage"]);
+  });
+
+  it("go_router: a parent longer than 30 lines still composes its child's path", () => {
+    const filler = Array.from({ length: 40 }, (_, i) => `    // line ${i}`).join("\n");
+    const routes = goRoutes(`final r = GoRouter(initialLocation: '/league/table/:id/', routes: [
+  GoRoute(path: '/league', builder: (c, s) => const LeaguePage(), routes: [
+${filler}
+    GoRoute(path: 'table/:id', builder: (c, s) => const TablePage()),
+  ]),
+]);`.split("\n"), []);
+    expect(routes.filter((r) => r.startup).map((r) => r.componentPath)).toEqual(["TablePage"]);
+  });
+
+  it("go_router: an own-file route without a widget claims the path and marks nothing", () => {
+    const facts: import("../../../types/analysis.js").RouteFact[] = [];
+    goRoutes(`final r = GoRouter(initialLocation: '/', routes: [GoRoute(path: '/', builder: (c, s) => child)]);`.split("\n"), facts);
+    expect(facts.filter((f) => f.kind === "dart:go-initial")).toEqual([]);
+  });
+});
+
+describe("two GoRoutes on one line", () => {
+  it("each keeps its own full path when matching the initial location", () => {
+    const routes = goRoutes(`final r = GoRouter(initialLocation: '/league/', routes: [
+  GoRoute(path: '/', builder: (c, s) => const KickoffPage()), GoRoute(path: '/league', builder: (c, s) => const TablePage()),
+]);`.split("\n"), []);
+    expect(routes.filter((r) => r.startup).map((r) => r.componentPath)).toEqual(["TablePage"]);
+  });
+});
