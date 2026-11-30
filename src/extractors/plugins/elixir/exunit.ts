@@ -22,7 +22,29 @@ const BANG_CALL: CallPattern = {
 
 /** A test module: a `_test.exs` / `_test.ex` file, or one that `use`s ExUnit. */
 function isTestModule(lines: readonly string[], filePath: string): boolean {
-  return /_test\.exs?$/.test(filePath) || lines.some((l) => /^\s*use\s+ExUnit\.Case\b/.test(l));
+  return /_test\.exs?$/.test(filePath) || lines.some((l) => /^\s*use\s+ExUnit\.(?:Case|CaseTemplate)\b/.test(l));
+}
+
+/** The statement so far goes on: an open string, a trailing comma or backslash, an open bracket. */
+function continues(text: string): boolean {
+  const code = text.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/'(?:[^'\\]|\\.)*'/g, "''").replace(/#.*$/, "").trimEnd();
+  if (code.includes('"') || /[,\\]$/.test(code)) return true;
+  let depth = 0;
+  for (const ch of code) depth += "([{".includes(ch) ? 1 : ")]}".includes(ch) ? -1 : 0;
+  return depth > 0;
+}
+
+/** A block head written over several lines (`test "x",\n %{conn: conn}\n do`): the text joined up to its `do`, and the line it ends on. */
+function joinedHead(lines: readonly string[], i: number, rest: string): { rest: string; end: number } {
+  let cur = rest;
+  let j = i;
+  while (!DO_END_RE.test(cur) && !INLINE_RE.test(cur) && j - i < 8 && j + 1 < lines.length) {
+    const next = (lines[j + 1] ?? "").trim();
+    if (!continues(cur) && !/^do\b/.test(next)) break;
+    j++;
+    cur = `${cur} ${next}`;
+  }
+  return { rest: cur, end: j };
 }
 
 /**
@@ -35,7 +57,7 @@ function isTestModule(lines: readonly string[], filePath: string): boolean {
  */
 export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[], filePath: string, callLines: readonly string[]): void {
   if (!classes.length || !lines.some((l) => GATE_RE.test(l)) || !isTestModule(lines, filePath)) return;
-  interface Block { start: number; end: number; kind: "suite" | "case" | "hook"; title: string; indent: number; inline: number; parent: Block | null; }
+  interface Block { start: number; headEnd: number; end: number; kind: "suite" | "case" | "hook"; title: string; indent: number; inline: number; parent: Block | null; }
   const blocks: Block[] = [];
   const stack: Block[] = [];
   let open: string | null = null;
@@ -50,8 +72,9 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
     const m = BLOCK_RE.exec(text);
     if (!m) continue;
     const word = m[2]!;
-    const rest = m[3] ?? "";
-    const inlineAt = INLINE_RE.exec(rest);
+    const head = joinedHead(lines, i, m[3] ?? "");
+    const rest = head.rest;
+    const inlineAt = head.end === i ? INLINE_RE.exec(rest) : null;
     const opens = DO_END_RE.test(rest);
     if (!opens && !inlineAt) continue;
     const kind = word === "describe" ? "suite" : word === "test" || word === "property" ? "case" : "hook";
@@ -62,7 +85,7 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
     let end = i;
     if (!inlineAt) {
       end = -1;
-      for (let j = i + 1; j < lines.length; j++) {
+      for (let j = head.end + 1; j < lines.length; j++) {
         const t = lines[j] ?? "";
         if (/^\s*end\b/.test(t) && t.length - t.trimStart().length === indent) { end = j; break; }
       }
@@ -70,6 +93,7 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
     }
     const block: Block = {
       start: i,
+      headEnd: head.end,
       end,
       kind,
       title,
@@ -83,8 +107,9 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
   if (!blocks.length) return;
   const pathOf = (b: Block): string[] => (b.parent ? [...pathOf(b.parent), b.parent.title] : []);
   // A block's own lines: its range less its opening line and its nested blocks' lines.
+  const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, k) => from + k);
   const owned = new Map<Block, Set<number>>();
-  for (const b of blocks) owned.set(b, new Set<number>(b.end > b.start ? [b.start] : []));
+  for (const b of blocks) owned.set(b, new Set<number>(b.end > b.start ? range(b.start, b.headEnd) : []));
   for (const c of blocks) {
     if (!c.parent) continue;
     const set = owned.get(c.parent)!;
@@ -94,22 +119,31 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
   const defs = classes.flatMap((c) => c.methods.filter((m) => !m.testCase));
   for (const b of blocks) {
     const set = owned.get(b)!;
-    for (const f of defs) if (f.line - 1 > b.start && f.endLine - 1 <= b.end) for (let i = f.line - 1; i <= f.endLine - 1; i++) set.add(i);
+    for (const f of defs) if (f.line - 1 > b.headEnd && f.endLine - 1 <= b.end) for (let i = f.line - 1; i <= f.endLine - 1; i++) set.add(i);
   }
+  const body: string[] = new Array<string>(lines.length);
+  const hooks = new Map<string, number>();
   for (const b of blocks) {
     let owner: ClassInfo | undefined;
     for (const cls of classes) if (cls.line <= b.start + 1 && b.end + 1 <= cls.endLine && (!owner || cls.line > owner.line)) owner = cls;
     if (!owner) continue;
     const skip = owned.get(b)!;
     // The lines the scan reads: the block's own, the others blank so its calls are its own.
-    const body: string[] = new Array<string>(b.end + 1);
     for (let i = b.start; i <= b.end; i++) body[i] = skip.has(i) && b.end > b.start ? "" : callLines[i] ?? "";
     const calls = b.inline >= 0
       ? extractCallsFromBody(body, b.start, b.start, ["#"], [BANG_CALL], { line: b.start, column: b.inline })
       : extractCallsFromBody(body, b.start, b.end + 1, ["#"], [BANG_CALL]);
     const path = pathOf(b);
+    // A second `setup` in one scope is a hook of its own: named for its line, as RSpec names an untitled example.
+    let title = b.title;
+    if (b.kind === "hook") {
+      const key = `${path.join("\0")}\0${b.title}`;
+      const seen = hooks.get(key) ?? 0;
+      hooks.set(key, seen + 1);
+      if (seen) title = `${b.title} at line ${b.start + 1}`;
+    }
     const fn: FunctionInfo = {
-      name: [...path, b.title].join(" › "),
+      name: [...path, title].join(" › "),
       params: [],
       returnType: null,
       isAsync: false,
@@ -118,7 +152,7 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
       calls,
       line: b.start + 1,
       endLine: b.end + 1,
-      testCase: { title: b.title, path, kind: b.kind },
+      testCase: { title, path, kind: b.kind },
     };
     owner.methods.push(fn);
   }

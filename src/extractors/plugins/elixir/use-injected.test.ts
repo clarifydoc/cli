@@ -234,4 +234,24 @@ describe("Elixir `use` injects the functions of the module's `__using__` quote",
     expect(rows).toEqual(["Repo.update_with_audit -> lib/league/audit/repo.ex#League.Audit.Repo.__using__.update_with_audit"]);
     await rm(dir, { recursive: true, force: true });
   }, 120_000);
+
+  it("an alias a module's use injects is not the alias of a sibling module in the same file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "elixir-use-sibling-"));
+    const files: Record<string, string> = {
+      "mix.exs": `defmodule League.MixProject do\n  use Mix.Project\n  def project, do: [app: :league, version: "0.1.0"]\nend\n`,
+      "lib/league/repo.ex": "defmodule League.Repo do\n  def save(c), do: c\nend\n",
+      "lib/league/other/repo.ex": "defmodule League.Other.Repo do\n  def save(c), do: c\nend\n",
+      "lib/league/base.ex": "defmodule League.Base do\n  defmacro __using__(_opts) do\n    quote do\n      alias League.Repo\n    end\n  end\nend\n",
+      "lib/league/pair.ex": "defmodule League.C do\n  use League.Base\n  def own(c), do: Repo.save(c)\nend\ndefmodule League.D do\n  def other(c), do: Repo.save(c)\nend\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "app", path)), { recursive: true });
+      await writeFile(join(dir, "app", path), text);
+    }
+    await analyzeProject({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    const summary = await loadReportSummary(join(dir, "out"));
+    const rows = summary.symbolLinks.filter((l) => l.sourceFile === "lib/league/pair.ex").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`);
+    expect(rows).toEqual(["League.C.own Repo.save -> League.Repo.save"]);
+    await rm(dir, { recursive: true, force: true });
+  }, 120_000);
 });

@@ -6925,7 +6925,7 @@ function resolveCallToDefinitionBody(
     // An include names its header's stem as the qualifier of what the header declares (`utility::trim` through `utility.h`).
     let imp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(head) || i.includeStem === head));
     if (!imp) {
-      const full = injectedAlias(ctx, analysis, head);
+      const full = injectedAlias(ctx, analysis, head, call.line);
       if (full) imp = { source: full, specifiers: [head], isDefault: false, isNamespace: false, isType: false, line: 0 };
     }
     // The one directory the import names, when the language's package rule
@@ -8171,12 +8171,14 @@ function injectedIn(ctx: LinkContext, mixinName: string, fromFile: string, metho
 }
 
 /**
- * The module an `alias` in the `__using__` quote of a module `sourceFile` `use`s (however deep) gives `head`
+ * The module an `alias` in the `__using__` quote of a module `sourceFile` `use`s (however deep) gives `head` at `line`
  * (`alias League.Repo` there, `Repo.save` here); null where the file has no such `use` or writes the alias itself
  * (the caller reads its own imports first).
  */
-function injectedAlias(ctx: LinkContext, analysis: FileAnalysis, head: string): string | null {
+function injectedAlias(ctx: LinkContext, analysis: FileAnalysis, head: string, line: number): string | null {
   for (const cls of analysis.classes) {
+    // Only the modules around the call: a `use` in a sibling module hands this one nothing.
+    if (line < cls.line || line > cls.endLine) continue;
     for (const m of cls.mixins ?? []) {
       if (!m.injectedOnly) continue;
       for (const mod of injectedModules(ctx, m.name, analysis.filePath)) {

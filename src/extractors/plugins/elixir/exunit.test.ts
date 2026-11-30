@@ -49,6 +49,34 @@ const files: Record<string, string> = {
     "end",
     "",
   ].join("\n"),
+  "lib/league/trophies.ex": "defmodule League.Trophies do\n  def award(c), do: c\n  def polish(c), do: c\n  def melt(c), do: c\nend\n",
+  "test/league/header_test.exs": [
+    "defmodule League.HeaderTest do",
+    "  use ExUnit.Case",
+    "",
+    "  describe \"cups\" do",
+    "    setup do",
+    "      League.Trophies.polish(1)",
+    "    end",
+    "",
+    "    setup do",
+    "      League.Trophies.melt(1)",
+    "    end",
+    "",
+    "    test \"sorts\",",
+    "         %{conn: conn}",
+    "         do",
+    "      League.Trophies.award(conn)",
+    "    end",
+    "",
+    "    test \"multi",
+    "      line\", ctx do",
+    "      League.Trophies.award(ctx)",
+    "    end",
+    "  end",
+    "end",
+    "",
+  ].join("\n"),
   "test/league/audit_test.exs": [
     "defmodule League.AuditTest do",
     "  use League.DataCase",
@@ -85,6 +113,19 @@ describe("ExUnit blocks as test functions", () => {
     const rows = (summary.testFunctions?.["test/league/clubs_test.exs"] ?? []).map((r) => `${r.kind}:${[...(r.path ?? []), r.title].join(" > ")}`);
     expect(rows).toEqual(["hook:setup", "suite:parking", "case:parking > parks the car", "case:parking > signs inline", "case:parking > hires"]);
     expect((summary.testFunctions?.["test/league/clubs_test.exs"] ?? []).some((r) => r.subject)).toBe(false);
+  });
+
+  it("reads a test head written over several lines and keeps two hooks of one scope apart", async () => {
+    const summary = await loadReportSummary(join(dir, "out"));
+    const rows = (summary.testFunctions?.["test/league/header_test.exs"] ?? []).map((r) => `${r.kind}:${[...(r.path ?? []), r.title].join(" > ")}`);
+    expect(rows).toEqual(["suite:cups", "hook:cups > setup", "hook:cups > setup at line 9", "case:cups > sorts", "case:cups > multi line"]);
+    const links = summary.symbolLinks.filter((l) => l.sourceFile === "test/league/header_test.exs").map((l) => `${l.sourceSymbol.split(".").slice(2).join(".")} ${l.callName}`).sort();
+    expect(links).toEqual([
+      "cups › multi line Trophies.award",
+      "cups › setup Trophies.polish",
+      "cups › setup at line 9 Trophies.melt",
+      "cups › sorts Trophies.award",
+    ]);
   });
 
   it("credits the module a test calls fully qualified, from a block, an inline test and a setup; a function it does not call stays", async () => {
