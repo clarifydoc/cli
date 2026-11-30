@@ -32,6 +32,11 @@ describe("Express route whose handler is built by a wrapper call", () => {
     expect(out).toEqual(["GET /plain getPlain", "GET /guarded getGuarded", "GET /wrapped scoped"]);
   });
 
+  it("a wrapper whose arguments are only filter calls stays middleware; one that also names a handler is a route", async () => {
+    expect(await rows(HEAD + `router.post("/g", withMiddleware(validateBody(schema)));\nrouter.get("/m", asyncHandler(validate(schema)));`)).toEqual([]);
+    expect(await rows(HEAD + `router.post("/h", compose(rateLimit(), getH));`)).toEqual(["POST /h compose"]);
+  });
+
   it("still reads a filter factory as middleware, not a handler: a call that is only a guard names no route", async () => {
     expect(await rows(HEAD + `router.get("/open", rateLimit({ max: 5 }));`)).toEqual([]);
     expect(await rows(HEAD + `router.get("/open", requireAuth());`)).toEqual([]);

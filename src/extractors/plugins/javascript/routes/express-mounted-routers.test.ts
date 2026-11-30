@@ -190,3 +190,132 @@ describe("Express router mounted by a function or a call", () => {
     expect(urls).toEqual(["/league/table", "/v1/clubs/list"]);
   });
 });
+
+/** Spellings of the same shapes: assigned and keyed returners, an aliased import, a Koa router with its own prefix, unknown outer prefixes. */
+const MORE: Record<string, string> = {
+  "api/package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0", "koa-router": "12.0.0" } }),
+  "api/mount.js": `function attachRouter(parent, path, child) { parent.use(path, child); }
+module.exports = { attachRouter };
+`,
+  "api/kits.js": `const express = require("express");
+const router = express.Router();
+router.get("/kits", (req, res) => res.json([]));
+exports.init = () => router;
+`,
+  "api/shirts.js": `const express = require("express");
+const api = express.Router();
+api.get("/shirts", (req, res) => res.json([]));
+module.exports = { init: () => api };
+`,
+  "api/boots.js": `import express from "express";
+const router = express.Router();
+router.get("/boots", (req, res) => res.json([]));
+export function init() { return router; }
+`,
+  "api/gloves.js": `const express = require("express");
+const router = express.Router();
+router.get("/gloves", (req, res) => res.json([]));
+module.exports = { init() { return router; } };
+`,
+  "api/club.js": `const express = require("express");
+const router = express.Router();
+router.get("/list", (req, res) => res.json([]));
+function init() { return router; }
+module.exports = { init };
+`,
+  "api/lost.js": `const express = require("express");
+const { attachRouter } = require("./mount");
+const club = require("./club");
+const lost = express.Router();
+attachRouter(lost, "/club", club.init());
+module.exports = { init: function () { return lost; } };
+`,
+  "api/wrong.js": `const express = require("express");
+const { attachRouter } = require("./mount");
+const club = require("./club");
+const wrong = express.Router();
+attachRouter(wrong, "/club", club.init());
+function init() { return wrong; }
+module.exports = { init };
+`,
+  "api/opaque.js": `const express = require("express");
+const { attachRouter } = require("./mount");
+const kits = require("./kits");
+const app = express();
+const inner = express.Router();
+app.use(process.env.BASE + "/inner", inner);
+attachRouter(inner, "/kits", kits.init());
+`,
+  "api/app.js": `const express = require("express");
+const { init: bootsInit } = require("./boots");
+const kits = require("./kits");
+const shirts = require("./shirts");
+const gloves = require("./gloves");
+const wrong = require("./wrong");
+const lost = require("./lost");
+const { attachRouter } = require("./mount");
+const app = express();
+attachRouter(app, "/kits", kits.init());
+attachRouter(app, "/shirts", shirts.init());
+attachRouter(app, "/gloves", gloves.init());
+attachRouter(app, "/boots", bootsInit());
+app.use("/v1", wrong.init());
+app.use(process.env.PREFIX + "/lost", lost.init());
+`,
+  "api/koa.js": `const Router = require("koa-router");
+const clubs = require("./koa-clubs");
+const router = new Router({ prefix: "/p" });
+router.use("/clubs2", clubs.routes());
+module.exports = router;
+`,
+  "api/koa-clubs.js": `const Router = require("koa-router");
+const router = new Router();
+router.get("/koa-list", async (ctx) => { ctx.body = []; });
+module.exports = router;
+`,
+};
+
+describe("Express mounted routers: other spellings", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-express-mounted2-"));
+    for (const [rel, text] of Object.entries(MORE)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 180_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const routes = (file: string) => summary.routeMap
+    .filter((r) => r.kind === "api" && r.filePath === file)
+    .map((r) => `${r.httpMethod ?? "ANY"} ${r.path}`)
+    .sort();
+
+  it("a function assigned to exports, held by an object key or written as a method returns its router", () => {
+    expect(routes("api/kits.js")).toEqual(["GET /kits/kits"]);
+    expect(routes("api/shirts.js")).toEqual(["GET /shirts/shirts"]);
+    expect(routes("api/gloves.js")).toEqual(["GET /gloves/gloves"]);
+  });
+
+  it("an import renamed where it is imported names the function the module declares", () => {
+    expect(routes("api/boots.js")).toEqual(["GET /boots/boots"]);
+  });
+
+  it("a Koa router's own prefix stays in front of a mount the reader composed", () => {
+    expect(routes("api/koa-clubs.js")).toEqual(["GET /p/clubs2/koa-list"]);
+  });
+
+  it("a chain whose outer mount is resolved carries every prefix", () => {
+    expect(routes("api/club.js")).toEqual(["GET /v1/club/list"]);
+  });
+
+  it("a chain whose outer prefix is no literal, or a router mounted at one, states no partial prefix", () => {
+    // `lost` is mounted at a computed prefix: club.js keeps the part that mount would have completed only through wrong.js.
+    expect(routes("api/lost.js")).toEqual([]);
+  });
+});
