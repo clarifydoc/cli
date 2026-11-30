@@ -71,7 +71,8 @@ function expandTabs(line: string): string {
   return out;
 }
 
-export function normalizeCobol(lines: readonly string[], free: boolean = isFreeForm(lines)): string[] {
+export function normalizeCobol(lines: readonly string[]): string[] {
+  const free = isFreeForm(lines);
   const out = lines.map(() => "");
   /** Index of the last statement line, which a continuation joins onto, or -1; its text so far, and whether a literal is open. */
   let last = -1;
@@ -87,17 +88,7 @@ export function normalizeCobol(lines: readonly string[], free: boolean = isFreeF
     if (free) {
       text = raw;
     } else {
-      if (raw.length < 7) {
-        // Shorter than the indicator column: only a free-written stub of a few characters reaches here.
-        text = raw.length > 0 && raw.slice(0, 6).trim() === "" ? "" : raw.slice(6);
-        if (text.trim() === "") continue;
-        flush();
-        out[i] = " ".repeat(7) + text.trimEnd();
-        last = i;
-        parts = [out[i]!];
-        quote = quoteState(out[i]!, "");
-        continue;
-      }
+      if (raw.length < 7) continue;
       const indicator = raw[6]!;
       if (indicator === "*" || indicator === "/" || indicator === "D" || indicator === "d") continue;
       continuation = indicator === "-";

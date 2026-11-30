@@ -1,6 +1,8 @@
 import { posix } from "node:path";
 
-/** Extensions a copybook may carry; the stem is what `COPY` names. */
+/** The COBOL files the plugin claims (its manifest's extensions): the only ones indexed. */
+const COBOL_FILE = /\.(?:cpy|cbl|cob)$/i;
+/** Extensions a `COPY` operand may spell after the stem; `.copy` is only ever a spelling (no file of it is claimed). */
 const COPYBOOK_EXTENSION = /\.(?:cpy|cbl|cob|copy)$/i;
 
 const stems = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
@@ -11,8 +13,8 @@ function stemIndex(files: ReadonlySet<string>): Map<string, string[]> {
   if (!index) {
     index = new Map();
     for (const file of files) {
-      if (!/\.(?:cpy|cbl|cob)$/i.test(file)) continue;
-      const stem = posix.basename(file).replace(COPYBOOK_EXTENSION, "").toUpperCase();
+      if (!COBOL_FILE.test(file)) continue;
+      const stem = posix.basename(file).replace(COBOL_FILE, "").toUpperCase();
       const list = index.get(stem);
       if (list) list.push(file);
       else index.set(stem, [file]);

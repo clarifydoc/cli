@@ -138,6 +138,8 @@ export interface CobolRead {
   imports: ImportInfo[];
   /** Data items whose `VALUE` is a quoted identifier and that no `MOVE`/`SET` of the file assigns: name → value. */
   values: Record<string, string>;
+  /** Names the file cannot give one value: two different `VALUE`s, or an item it assigns and starts a program by. Sorted. */
+  ambiguous: string[];
 }
 
 const memo = new WeakMap<readonly string[], CobolRead>();
@@ -176,9 +178,6 @@ function readNormalized(lines: readonly string[]): CobolRead {
     units.push({ fn, kind });
   };
   const hold = (): FunctionInfo => current ?? (setup ??= newFunction("<setup>", 1, false));
-  const call = (name: string, tok: Tok, extra: Partial<CallInfo> = {}): CallInfo => ({
-    name, kind: "internal", target: null, line: tok.line, column: tok.col, ...extra,
-  });
 
   for (let i = 0; i < toks.length; i++) {
     const tok = toks[i]!;
@@ -223,7 +222,7 @@ function readNormalized(lines: readonly string[]): CobolRead {
     }
     if (u === "EXEC" || u === "EXECUTE") {
       const end = execEnd(toks, i);
-      if (mode && isWord(toks[i + 1], "CICS")) cicsLink(toks, i + 2, end, hold(), call);
+      if (mode && isWord(toks[i + 1], "CICS")) cicsLink(toks, i + 2, end, hold());
       i = end;
       // A block with no `END-EXEC` ends at the sentence's period, which also opens the next sentence.
       if (isPeriod(toks[i])) atStart = true;
@@ -232,7 +231,7 @@ function readNormalized(lines: readonly string[]): CobolRead {
     if (u === "COPY") {
       const name = toks[i + 1];
       if (name && (name.kind === "word" || name.kind === "lit") && name.t !== "") {
-        imports.push({ source: name.kind === "lit" ? name.t : name.t, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: tok.line });
+        imports.push({ source: name.t, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: tok.line });
       }
       // `REPLACING ==a== BY ==b==` and the library clause run to the sentence's period.
       i = skipSentence(toks, i);
@@ -247,7 +246,6 @@ function readNormalized(lines: readonly string[]): CobolRead {
         const fn = newFunction(u, tok.line, false);
         addUnit(fn, "paragraph");
         current = fn;
-        atStart = false;
         i++;
         atStart = true;
         continue;
@@ -263,11 +261,11 @@ function readNormalized(lines: readonly string[]): CobolRead {
     }
 
     if (u === "PERFORM") {
-      i = readPerform(toks, i, hold(), ranges, call);
+      i = readPerform(toks, i, hold(), ranges);
     } else if (u === "GO") {
-      i = readGoTo(toks, i, hold(), call);
+      i = readGoTo(toks, i, hold());
     } else if (u === "CALL") {
-      i = readCall(toks, i, hold(), call);
+      i = readCall(toks, i, hold());
     }
   }
 
@@ -294,17 +292,29 @@ function readNormalized(lines: readonly string[]): CobolRead {
     functions.unshift(setup);
   }
   for (const fn of functions) fn.calls.sort((a, b) => a.line - b.line || (a.column ?? 0) - (b.column ?? 0));
-  // An item some statement assigns is no constant. The file states it as an empty value, which another file's
-  // `VALUE` of the name then disagrees with (core takes a data name's value only where the closure holds one) —
-  // for the names this file starts a program by, the only ones that can matter.
-  const { values, assigned } = valueStrings(toks);
+  // An item some statement assigns is no constant. For the names this file starts a program by (the only ones that
+  // can matter) it states the name as ambiguous, so another file's `VALUE` of it does not link (core takes a data
+  // name's value only where the include closure holds exactly one and no file calls it ambiguous).
+  const { values, assigned, ambiguous } = valueStrings(toks);
   const entryNames = new Set<string>();
   for (const fn of functions) for (const c of fn.calls) if (c.entry === "data-name") entryNames.add(c.name);
   for (const name of assigned) {
-    if (entryNames.has(name)) values[name] = "";
-    else delete values[name];
+    delete values[name];
+    if (entryNames.has(name)) ambiguous.add(name);
+    else ambiguous.delete(name);
   }
-  return { functions, imports, values };
+  return { functions, imports, values, ambiguous: [...ambiguous].sort() };
+}
+
+/** A call of `name` written at `tok`. */
+function call(name: string, tok: Tok, extra: Partial<CallInfo> = {}): CallInfo {
+  return { name, kind: "internal", target: null, line: tok.line, column: tok.col, ...extra };
+}
+
+/** The entry call an operand of `CALL` / `PROGRAM(…)` makes: a program-name literal, or a data item holding the name. */
+function entryCall(operand: Tok, dataNames: boolean): CallInfo | null {
+  if (operand.kind === "lit") return /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t) ? call(operand.t.trim().toUpperCase(), operand, { entry: "literal" }) : null;
+  return dataNames && operand.kind === "word" ? call(operand.t, operand, { entry: "data-name" }) : null;
 }
 
 /** Whether some sentence of the file opens with a statement verb (`EXEC SQL INCLUDE` and `DECLARE` are no statements). */
@@ -358,28 +368,25 @@ function usingParams(toks: readonly Tok[], from: number, end: number): ParamInfo
 }
 
 /** `EXEC CICS LINK|XCTL PROGRAM(name)`: an entry call, by the literal or by the data item that holds the name. */
-function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): void {
+function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionInfo): void {
   const verb = toks[from];
   if (!verb || !(isWord(verb, "LINK") || isWord(verb, "XCTL"))) return;
   for (let i = from + 1; i < end; i++) {
     if (!isWord(toks[i], "PROGRAM") || toks[i + 1]?.t !== "(") continue;
     const operand = toks[i + 2];
     if (!operand || toks[i + 3]?.t !== ")") return;
-    if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t)) fn.calls.push(call(operand.t.trim().toUpperCase(), operand, { entry: "literal" }));
-    else if (operand.kind === "word") fn.calls.push(call(operand.t, operand, { entry: "data-name" }));
+    const entry = entryCall(operand, true);
+    if (entry) fn.calls.push(entry);
     return;
   }
 }
 
 /** `CALL "X" USING …` / `CALL ITEM USING …`: an entry call. Returns the index to go on from. */
-function readCall(toks: readonly Tok[], at: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): number {
+function readCall(toks: readonly Tok[], at: number, fn: FunctionInfo): number {
   const operand = toks[at + 1];
   if (!operand) return at;
-  if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t)) {
-    fn.calls.push(call(operand.t.trim().toUpperCase(), operand, { entry: "literal" }));
-  } else if (operand.kind === "word" && !/^(?:FUNCTION|ADDRESS|PROCEDURE-POINTER|NESTED|OMITTED)$/.test(operand.t) && !endsOperands(operand.t)) {
-    fn.calls.push(call(operand.t, operand, { entry: "data-name" }));
-  }
+  const entry = entryCall(operand, !/^(?:FUNCTION|ADDRESS|PROCEDURE-POINTER|NESTED|OMITTED)$/.test(operand.t) && !endsOperands(operand.t));
+  if (entry) fn.calls.push(entry);
   return at + 1;
 }
 
@@ -389,7 +396,7 @@ function skipQualifier(toks: readonly Tok[], i: number): number {
 }
 
 /** `GO TO a, b c DEPENDING ON item`: a jump to each of a, b and c; without `DEPENDING` only the first name is one. */
-function readGoTo(toks: readonly Tok[], at: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): number {
+function readGoTo(toks: readonly Tok[], at: number, fn: FunctionInfo): number {
   let i = at + 1;
   if (isWord(toks[i], "TO")) i++;
   const names: Tok[] = [];
@@ -404,8 +411,7 @@ function readGoTo(toks: readonly Tok[], at: number, fn: FunctionInfo, call: (nam
     if (endsOperands(tok.t)) break;
     names.push(tok);
     // `A OF SEC`: A.
-    if (isWord(toks[j + 1], "OF") || isWord(toks[j + 1], "IN")) j += 2;
-    j++;
+    j = skipQualifier(toks, j) + 1;
   }
   const targets = depending ? names : names.slice(0, 1);
   for (const t of targets) fn.calls.push(call(t.t, t, { jump: true }));
@@ -424,7 +430,6 @@ function readPerform(
   at: number,
   fn: FunctionInfo,
   ranges: PendingRange[],
-  call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo,
 ): number {
   const first = toks[at + 1];
   if (!first || first.kind !== "word") return at;
@@ -476,7 +481,7 @@ function addRange(range: PendingRange, units: readonly Unit[], byName: ReadonlyM
  * data name reads. An item some `MOVE … TO` / `SET … TO` / `INTO` / `ACCEPT` of the file assigns is no constant,
  * and an `88` condition name is no item.
  */
-function valueStrings(toks: readonly Tok[]): { values: Record<string, string>; assigned: Set<string> } {
+function valueStrings(toks: readonly Tok[]): { values: Record<string, string>; assigned: Set<string>; ambiguous: Set<string> } {
   const out: Record<string, string> = {};
   const assigned = new Set<string>();
   const ambiguous = new Set<string>();
@@ -538,8 +543,8 @@ function valueStrings(toks: readonly Tok[]): { values: Record<string, string>; a
       break;
     }
   }
-  for (const name of ambiguous) out[name] = "";
-  return { values: out, assigned };
+  for (const name of ambiguous) delete out[name];
+  return { values: out, assigned, ambiguous };
 }
 
 /** The receivers inside an EXEC block: `INTO :a, :b` of SQL, and `INTO(x)` / `SET(x)` / `RETURNING(x)` of CICS. */
