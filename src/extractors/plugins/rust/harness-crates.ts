@@ -1,4 +1,5 @@
 import type { ProjectRootView } from "../../../types/language-plugin.js";
+import { packageName, packageSection } from "./foreign-bindings.js";
 
 /** A name token that says a crate is test support: `tests-league`, `league-tests`, `test-support`, `club_test_utils`, `harness`. */
 const TEST_NAME = /(?:^|[-_])(?:tests?|testing|testkit|testutils?|testsupport|harness)(?:$|[-_])/i;
@@ -11,12 +12,11 @@ const TEST_NAME = /(?:^|[-_])(?:tests?|testing|testkit|testutils?|testsupport|ha
  * root, `""` for the root itself (its folder name is then unknown and only the package name counts).
  */
 export function rustHarnessDirectories(root: ProjectRootView, rootPath: string): string[] {
-  const toml = root.read("Cargo.toml");
-  if (!toml) return [];
-  const pkg = /^[ \t]*\[package\][^\S\r\n]*(?:\r?\n|$)([\s\S]*?)(?=^[ \t]*\[|(?![\s\S]))/m.exec(toml)?.[1];
-  if (pkg === undefined) return [];
+  const toml = root.read("Cargo.toml") ?? undefined;
+  const pkg = packageSection(toml);
+  if (pkg === null) return [];
   if (!/^[ \t]*publish[ \t]*=[ \t]*(?:false|\[[ \t]*\])[ \t]*(?:#.*)?$/m.test(pkg)) return [];
-  const name = /^[ \t]*name[ \t]*=[ \t]*"([^"\r\n]+)"/m.exec(pkg)?.[1] ?? "";
+  const name = packageName(toml) ?? "";
   const folder = rootPath.slice(rootPath.lastIndexOf("/") + 1);
   return TEST_NAME.test(name) || TEST_NAME.test(folder) ? [""] : [];
 }

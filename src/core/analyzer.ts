@@ -102,7 +102,7 @@ import { computeRefactorPressure, resolveRefactorPressureConfig } from "./refact
 import { loadProjectConfig, matchesAnyGlob, resolveArchitectureOverrides } from "./project-config.js";
 import { applySecurityRules } from "./security-rules.js";
 import { externalServices } from "./external-services.js";
-import { loadFailingCycles, runtimeGraph, typeOnlyEdges } from "./import-kinds.js";
+import { runtimeGraph, typeOnlyEdges } from "./import-kinds.js";
 import { rankDataFlows } from "./flow-criticality.js";
 import { insideRoot } from "./inside-root.js";
 import { checkDocReferences, docReferences, resolveDocLinks, type DocReference } from "./doc-drift.js";
@@ -136,7 +136,7 @@ import { computeImpactDiff } from "./impact-diff.js";
 import { collectGitHistory, computeHotspots, type GitHistoryResult } from "./git-history.js";
 import { analyzeUnusedCode, analyzeReachability, dropVendoredFacts } from "./dead-code.js";
 import { dropYieldedClasses } from "./yielded-classes.js";
-import { computeHealthScore, findCircularDeps } from "./health-scorer.js";
+import { computeHealthScore, failingImportCycles } from "./health-scorer.js";
 import { generateSuggestions } from "./suggestions-engine.js";
 import { detectCommunities, groupCommunities } from "./community-detector.js";
 import { findGodNodes, findSurprisingConnections, suggestQuestions } from "./topology-analyzer.js";
@@ -2508,8 +2508,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   for (const [src, targets] of Object.entries(componentGraph)) {
     if (isCycleCandidate(src)) cycleGraph[src] = targets.filter(isCycleCandidate);
   }
-  const runtimeCycleGraph = runtimeGraph(cycleGraph, typeOnly, dynamicImportEdges, loadSafeEdges);
-  const importCycles = loadFailingCycles(findCircularDeps(runtimeCycleGraph), runtimeCycleGraph, lateReadEdges);
+  const importCycles = failingImportCycles(cycleGraph, { typeOnlyEdges: typeOnly, dynamicImportEdges, loadSafeEdges, lateReadEdges });
   const refactorPressure = computeRefactorPressure({
     analyses: allAnalyses,
     complexity,

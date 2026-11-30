@@ -65,7 +65,7 @@ export async function joinConfigFiles(
 }
 
 /** The parts as one relative path, or null when it is absolute, a URL, home-relative or has a hole. */
-function relativePath(parts: readonly string[]): string | null {
+export function relativePath(parts: readonly string[]): string | null {
   if (parts.length === 0) return null;
   const joined = parts.map((p) => p.replace(/\\/g, "/")).join("/").replace(/\/{2,}/g, "/").replace(/^\.\//, "");
   if (!joined || /^(?:\/|~|[A-Za-z]:|[A-Za-z][\w+.-]*:\/\/)/.test(joined) || /[${}*?]/.test(joined)) return null;

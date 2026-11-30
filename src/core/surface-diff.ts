@@ -1,6 +1,5 @@
 import type { ApiRouteLink, JsonSchemaNode, ProjectAnalysis, RouteInfo } from "../types/analysis.js";
-import { findCircularDeps } from "./health-scorer.js";
-import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
+import { failingImportCycles } from "./health-scorer.js";
 import { isTestFile } from "./test-file-detector.js";
 import { mdCode, mdText } from "./markdown-escape.js";
 
@@ -71,8 +70,7 @@ function cyclesOf(s: Summary): string[][] {
   const isTest = (f: string) => s.fileLayerMap?.[f] === "test" || isTestFile(f);
   const graph: Record<string, string[]> = {};
   for (const [from, tos] of Object.entries(s.componentGraph)) if (!isTest(from)) graph[from] = tos.filter((t) => !isTest(t));
-  const rg = runtimeGraph(graph, s.typeOnlyEdges, s.dynamicImportEdges, s.loadSafeEdges);
-  return loadFailingCycles(findCircularDeps(rg), rg, s.lateReadEdges).map((c) => [...c].sort());
+  return failingImportCycles(graph, s).map((c) => [...c].sort());
 }
 
 /** Cycles the head introduced or grew, judged against the base's. */

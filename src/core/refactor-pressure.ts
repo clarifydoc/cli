@@ -9,8 +9,7 @@ import type {
   ResponsibilityProfile,
 } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
-import { findCircularDeps } from "./health-scorer.js";
-import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
+import { failingImportCycles } from "./health-scorer.js";
 import { overlayNumbers, type RefactorPressureConfigInput } from "./project-config.js";
 
 /**
@@ -217,8 +216,7 @@ export function computeRefactorPressure(input: RefactorPressureInput): RefactorP
   const churnByFile = input.fileChurn ? new Map(input.fileChurn.map((c) => [c.file, c])) : null;
 
   const inCycle = new Set<string>();
-  const runtimeEdges = input.cycles ? undefined : runtimeGraph(input.componentGraph, input.typeOnlyEdges, input.dynamicImportEdges, input.loadSafeEdges);
-  const cycles = input.cycles ?? loadFailingCycles(findCircularDeps(runtimeEdges!), runtimeEdges!, input.lateReadEdges);
+  const cycles = input.cycles ?? failingImportCycles(input.componentGraph, input);
   for (const scc of cycles) for (const f of scc) inCycle.add(f);
 
   const violationsByFile = new Map<string, number>();

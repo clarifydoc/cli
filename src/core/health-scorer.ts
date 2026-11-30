@@ -42,6 +42,28 @@ interface HealthInput {
   isTest?: (filePath: string) => boolean;
 }
 
+/** The edge kinds a cycle is judged by (import-kinds.ts): what `runtimeGraph` drops and what `loadFailingCycles` reads. */
+export interface ImportEdgeKinds {
+  typeOnlyEdges?: Record<string, string[]>;
+  dynamicImportEdges?: Record<string, string[]>;
+  loadSafeEdges?: Record<string, string[]>;
+  lateReadEdges?: Record<string, string[]>;
+}
+
+/**
+ * The import cycles of `graph` that can fail while their modules load: the strongly connected groups of its runtime
+ * graph (no type-only, dynamic-only or load-safe edge) that hold an edge reading a name at load. Every consumer of
+ * cycles asks this one function, so a new edge kind is added in one place. `runtime` is that graph when the caller
+ * has it already.
+ */
+export function failingImportCycles(
+  graph: Record<string, string[]>,
+  kinds: ImportEdgeKinds,
+  runtime: Record<string, string[]> = runtimeGraph(graph, kinds.typeOnlyEdges, kinds.dynamicImportEdges, kinds.loadSafeEdges),
+): string[][] {
+  return loadFailingCycles(findCircularDeps(runtime), runtime, kinds.lateReadEdges);
+}
+
 /**
  * Find circular dependencies via Tarjan's SCC on the component graph.
  * Returns non-trivial strongly connected components (size > 1).
@@ -236,8 +258,7 @@ export function computeHealthScore(input: HealthInput): HealthScore {
       if (!graded(src)) continue;
       appGraph[src] = targets.filter(graded);
     }
-    const rg = runtimeGraph(appGraph, input.typeOnlyEdges, input.dynamicImportEdges, input.loadSafeEdges);
-    cycles = loadFailingCycles(findCircularDeps(rg), rg, input.lateReadEdges);
+    cycles = failingImportCycles(appGraph, input);
   }
   const cycleFiles = new Set(cycles.flat()).size;
   grade("cycles", cycleFiles, [{ reason: `${cycles.length} circular dependency cycle(s) across ${cycleFiles} file(s)`, share: 1 }]);

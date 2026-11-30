@@ -72,10 +72,15 @@ function flatYaml(text: string): Map<string, string> {
 
 const unquote = (v: string) => v.replace(/^(['"])(.*)\1$/, "$2");
 
+/** The body of a Cargo.toml's `[package]` section; null when it has none. */
+export function packageSection(toml: string | undefined): string | null {
+  if (!toml) return null;
+  return /^[^\S\r\n\u2028\u2029]*\[package\]\s*$([\s\S]*?)(?=^\s*\[|(?![\s\S]))/m.exec(toml)?.[1] ?? null;
+}
+
 /** The `[package] name` a Cargo.toml declares. */
 export function packageName(toml: string | undefined): string | null {
-  if (!toml) return null;
-  const section = /^[^\S\r\n\u2028\u2029]*\[package\]\s*$([\s\S]*?)(?=^\s*\[|(?![\s\S]))/m.exec(toml)?.[1] ?? "";
+  const section = packageSection(toml) ?? "";
   return /^[^\S\r\n\u2028\u2029]*name\s*=\s*"([^"]+)"/m.exec(section)?.[1] ?? null;
 }
 

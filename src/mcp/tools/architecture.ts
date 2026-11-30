@@ -1,6 +1,6 @@
 import { byOrdinal } from "../../core/ordinal.js";
-import { cycleChain, findCircularDeps } from "../../core/health-scorer.js";
-import { loadFailingCycles, runtimeGraph } from "../../core/import-kinds.js";
+import { cycleChain, failingImportCycles, findCircularDeps } from "../../core/health-scorer.js";
+import { runtimeGraph } from "../../core/import-kinds.js";
 import type { McpTool } from "../protocol.js";
 import { bulletList, contains, enumArg, joinLines, numberArg, plural, stringArg } from "../format.js";
 import { noResults } from "../empty.js";
@@ -61,8 +61,7 @@ export function architectureTool(ctx: ToolContext): McpTool {
       // Runtime cycles; a cycle only dynamic `import()`s or type imports close is listed apart, never counted.
       const keyOf = (c: readonly string[]) => [...c].sort().join("\u0000");
       const failingCycles = () => {
-        const rg = runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges, summary.loadSafeEdges);
-        return loadFailingCycles(findCircularDeps(rg), rg, summary.lateReadEdges).sort(order);
+        return failingImportCycles(graph, summary).sort(order);
       };
       const cycles = () => failingCycles().filter(names);
       const lazyGraph = () => runtimeGraph(graph, summary.typeOnlyEdges);

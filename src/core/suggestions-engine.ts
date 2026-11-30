@@ -3,8 +3,8 @@ import type {
   DuplicateGroup, LayerViolation, BlastRadiusInfo, HealthScore, Suggestion,
   RefactorPressureInfo, DeadCodeReport,
 } from "../types/analysis.js";
-import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
-import { cycleChain, findCircularDeps } from "./health-scorer.js";
+import { runtimeGraph } from "./import-kinds.js";
+import { cycleChain, failingImportCycles } from "./health-scorer.js";
 import { describeDrivers, describeGates } from "./refactor-pressure.js";
 import { isTestFile, testSubjectStem } from "./test-file-detector.js";
 
@@ -123,7 +123,7 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
 
   // ── Critical: Circular dependencies (reuse Tarjan SCC from health-scorer) ──
   const graph = runtimeGraph(input.componentGraph, input.typeOnlyEdges, input.dynamicImportEdges, input.loadSafeEdges);
-  const cycles = input.cycles ?? loadFailingCycles(findCircularDeps(graph), graph, input.lateReadEdges);
+  const cycles = input.cycles ?? failingImportCycles(input.componentGraph, input, graph);
   for (const cycle of cycles.slice(0, 5)) {
     // A path the imports really take, not the group's members in stack order.
     const chain = cycleChain(graph, cycle);
