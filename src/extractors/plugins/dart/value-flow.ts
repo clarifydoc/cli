@@ -563,7 +563,16 @@ class FactReader {
         const kids = namedChildren(arg);
         const label = kids[0]?.type === "label" ? kids[0].text.replace(/:$/, "").trim() : null;
         if (!label) continue;
-        const cell = this.argumentCell(kids.slice(1), arg);
+        const before = this.facts.length;
+        let cell = this.argumentCell(kids.slice(1), arg);
+        // A closure written out for an event (`onTap: () => _api.sign('9')`, a block body) is a held function itself:
+        // the pseudo-function the plugin wrote for it (`<onTap@14>`, E-436) — unless the closure only forwards to a
+        // named function, which `closureInto` already seeded.
+        if (/^on[A-Z]\w*$/.test(label) && kids.length === 2 && kids[1]!.type === "function_expression" && !this.facts.slice(before).some((f) => f.kind === "seed")) {
+          cell ??= this.temp(arg);
+          const row = kids[0]!.startPosition.row + 1;
+          this.facts.push({ kind: "seed", to: cell, fn: `<${label}@${row}>`, line: row });
+        }
         if (cell) this.facts.push({ kind: "arg", call: ref.name, line: ref.line, index: -1, name: label, from: cell });
       }
     }
