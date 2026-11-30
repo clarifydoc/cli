@@ -424,7 +424,7 @@ export function buildSymbolLinks(
           }
           let compFile: string | null = null;
           for (const spec of candidateSpecs) {
-            compFile = resolveTarget(spec, sourceFile, ctx.filePathMap);
+            compFile = ownImportFile(ctx, spec, sourceFile) ?? resolveTarget(spec, sourceFile, ctx.filePathMap);
             if (compFile) break;
           }
           const compSyms = compFile ? symbolIndex.get(compFile) : undefined;
@@ -3165,6 +3165,20 @@ function importPath(ctx: LinkContext, source: string, fromFile: string): string 
   return found;
 }
 
+/**
+ * The file a language whose imports name declared modules (`importsNameDeclarations`: an Elixir module by its whole
+ * name) names for a whole-module source, as the import index reads it; null where it names none, and the generic path
+ * rules then read the source. A path-spelling language's resolver is not asked here: its import names a module file,
+ * and the strategies below choose among that type's declarations across files.
+ */
+function ownImportFile(ctx: LinkContext, source: string, fromFile: string): string | null {
+  const language = ctx.languageOf.get(fromFile) as Language | undefined;
+  const manifest = language ? manifestFor(language) : undefined;
+  const own = manifest?.importsNameDeclarations ? manifest.resolveImport : undefined;
+  const file = own ? own(fromFile, source, undefined, importResolveContext(ctx)) : null;
+  return file && ctx.filePathMap.get(file) === file ? file : null;
+}
+
 function importPathUncached(ctx: LinkContext, source: string, fromFile: string): string | null {
   const language = ctx.languageOf.get(fromFile) as Language | undefined;
   const rule = language ? manifestFor(language)?.importedFile : undefined;
@@ -3175,6 +3189,8 @@ function importPathUncached(ctx: LinkContext, source: string, fromFile: string):
     if (file === null) return null;
     if (file !== undefined) return ctx.filePathMap.get(file) === file ? file : null;
   }
+  const own = ownImportFile(ctx, source, fromFile);
+  if (own) return own;
   const target = resolveTarget(source, fromFile, ctx.filePathMap);
   if (target && !withinImportConfinement(ctx, source, fromFile, target)) return null;
   // Where types live in nested namespaces (`nestedPackageLookup`), a file found by the name of its type is the
@@ -12435,21 +12451,8 @@ function importedItemNameIn(ctx: LinkContext, analysis: FileAnalysis, sourceFile
 function importResolveContext(ctx: LinkContext): ImportResolveContext {
   if (ctx.importResolve) return ctx.importResolve;
   ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const byFile = ctx.analysisByFile;
-  const files = new Set(byFile.keys());
-  ctx.importResolve = {
-    files,
-    packageRoot: packageRootLookup(ctx.packageRoots),
-    declares: (file, name) => {
-      const a = byFile.get(file);
-      return !!a && (a.functions.some((f) => f.name === name) || a.classes.some((c) => c.name === name));
-    },
-    globImportsOf: (file) => (byFile.get(file)?.imports ?? []).filter((i) => ((i.specifiers ?? []).length === 0 && i.includeStem === undefined) || i.specifiers.includes("*")).map((i) => i.source),
-    namedImportOf: (file, name) => {
-      const imp = (byFile.get(file)?.imports ?? []).find((i) => !i.isType && (i.specifiers.includes(name) || i.includeStem === name));
-      return imp ? { source: imp.source, name: imp.aliases?.[name] ?? name } : null;
-    },
-  };
+  // The project's one context (the import index and the component graph ask the same), with the run's package roots.
+  ctx.importResolve = { ...buildImportResolveContext(ctx.analyses, new Set(ctx.analysisByFile.keys())), packageRoot: packageRootLookup(ctx.packageRoots) };
   return ctx.importResolve;
 }
 

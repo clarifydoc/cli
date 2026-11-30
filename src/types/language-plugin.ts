@@ -1378,6 +1378,8 @@ export interface ImportResolveContext {
   files: ReadonlySet<string>;
   /** The file declares a function, class or type of that name. */
   declares(file: string, name: string): boolean;
+  /** The files declaring a function, class or type of exactly that name (`declares` asked of every file), in path order. */
+  declaredBy?(name: string): readonly string[];
   /** The sources of the file's own wildcard imports (`pub use chat_sql::*`, `from x import *`). */
   globImportsOf(file: string): readonly string[];
   /**
@@ -1464,6 +1466,12 @@ export interface LanguagePluginManifest {
    * project's. Leaf code: it reads only `ctx`.
    */
   resolveImport?(importingFile: string, source: string, specifier: string | undefined, ctx: ImportResolveContext): string | null;
+  /**
+   * The language's imports name a declared module, not a path (Elixir `alias League.Clubs.MatchReport`): `resolveImport`
+   * answers by declaration, and where a caller reads an import by the generic path rules alone they keep their
+   * path and name readings, which a path-spelling language's own rules switch off.
+   */
+  importsNameDeclarations?: true;
   /**
    * The directory an import's path is confined to, for a language whose path can start from the importer's own
    * unit (`crate::garage::Garage` is the importing crate's, never another crate's): a class the import binds is

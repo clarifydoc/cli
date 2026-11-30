@@ -739,11 +739,15 @@ export const BUILTIN_MEMBERS_BY_LANGUAGE: ReadonlyMap<Language, ReadonlySet<stri
   return m;
 })();
 
-/** Whether the importing file's language resolves its own imports (`LanguagePluginManifest.resolveImport`). */
+/**
+ * Whether the importing file's language resolves its own imports by the path they spell (`LanguagePluginManifest.resolveImport`
+ * without `importsNameDeclarations`): the generic rules then read a dotted import only as that path.
+ */
 export function hasOwnImportRules(importingFile: string): boolean {
   const dot = importingFile.lastIndexOf(".");
   const language = dot >= 0 ? EXTENSION_TO_LANGUAGE[importingFile.slice(dot).toLowerCase()] : undefined;
-  return !!language && !!manifestFor(language)?.resolveImport;
+  const manifest = language ? manifestFor(language) : undefined;
+  return !!manifest?.resolveImport && !manifest.importsNameDeclarations;
 }
 
 /**

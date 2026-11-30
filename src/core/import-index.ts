@@ -4,6 +4,7 @@ import type { ImportIndex } from "../types/project.js";
 import { extensionFamily, relativeModulePath } from "../extractors/plugins/shared/path-utils.js";
 import { EXTENSION_TO_LANGUAGE, PARTIAL_PREFIX_BY_LANGUAGE, extensionsOfFamily, isStandardImport, manifestFor, resolveImportByFiles } from "../extractors/registry.js";
 import type { ImportResolveContext } from "../types/language-plugin.js";
+import { byOrdinal } from "./ordinal.js";
 import { isExternalPackage } from "../extractors/shared/link-scoring.js";
 
 /**
@@ -350,9 +351,25 @@ function rootIdentifier(callName: string): string | null {
 export function importResolveContext(analyses: readonly FileAnalysis[], knownFiles: ReadonlySet<string>, subProjects?: readonly SubProject[]): ImportResolveContext {
   const byPath = new Map(analyses.map((a) => [a.filePath, a]));
   const declared = new Map<string, Set<string>>();
+  let declarers: Map<string, string[]> | undefined;
   return {
     files: knownFiles,
     ...(subProjects?.length ? { packageRoot: packageRootLookup(packageRootsOf(subProjects)) } : {}),
+    declaredBy: (name) => {
+      if (!declarers) {
+        declarers = new Map();
+        const add = (n: string, file: string) => {
+          const list = declarers!.get(n);
+          if (!list) declarers!.set(n, [file]);
+          else if (list[list.length - 1] !== file) list.push(file);
+        };
+        for (const a of [...analyses].sort((x, y) => byOrdinal(x.filePath, y.filePath))) {
+          for (const f of a.functions ?? []) add(f.name, a.filePath);
+          for (const c of a.classes ?? []) add(c.name, a.filePath);
+        }
+      }
+      return declarers.get(name) ?? [];
+    },
     declares: (file, name) => {
       let names = declared.get(file);
       if (!names) {
