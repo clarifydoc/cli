@@ -79,11 +79,13 @@ export function pathParamNames(path: string): Set<string> {
  */
 export function filterKind(text: string): RouteFilter["kind"] | null {
   const t = text.replace(/[\s_-]+/g, "").toLowerCase();
+  // "etag" across a camel-case boundary is two words (`getAgeGroups`), so it is read in the spelling written.
+  const etag = /etag|E[Tt]ag|ETAG/.test(text.replace(/[\s_-]+/g, ""));
   if (/ratelimit|throttl|slowdown|bucket4j|resilience4j\.ratelimiter/.test(t)) return "rate-limit";
   if (/cors/.test(t)) return "cors";
   if (/antiforgery|csrf|xsrf|csurf|lusca/.test(t)) return "csrf";
   if (/valid|celebrate|zvalidator|pipe\(|usepipes/.test(t)) return "validation";
-  if (/cache|etag/.test(t)) return "cache";
+  if (/cache/.test(t) || etag) return "cache";
   if (/transaction|unitofwork|atomic/.test(t)) return "transaction";
   if (/morgan|logging|logger|audit|requestlog|tracing/.test(t)) return "logging";
   if (/exceptionfilter|errorhandler|usefilters|catch\(/.test(t)) return "error";

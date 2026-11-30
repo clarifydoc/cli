@@ -455,8 +455,9 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               // A handler a factory builds (`createUploadHandler({ dir })`): named by the factory. A client request's
               // payload has the same shape (`api.post("/clubs", toPayload(club))`), so only on a proven router.
               const callee = last.childForFieldName("function");
-              // A guard or filter a factory makes (`passport.authenticate('jwt')`, `rateLimit()`) is middleware, no handler.
-              if (callee && (callee.type === "identifier" || callee.type === "member_expression") && !guardFromMiddleware(last) && !filterKind(collapse(last.text))) {
+              // A guard or filter a factory makes (`passport.authenticate('jwt')`, `rateLimit()`) is middleware, no handler: by the factory's own name,
+              // not its arguments (`scoped('read', getAgeGroups)` holds "etag" and `scoped('read', validateKit)` "valid").
+              if (callee && (callee.type === "identifier" || callee.type === "member_expression") && !guardFromMiddleware(last) && !filterKind(collapse(callee.text))) {
                 handler = callee.text;
                 middlewareNodes = rest.slice(0, -1);
                 factoryHandler = true;
