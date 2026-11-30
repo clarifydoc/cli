@@ -142,7 +142,7 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
     this.mayHaveRequire = sourceText.includes("require(");
     this.mayRegisterRequire = this.mayHaveRequire && /\.(?:register|use)\s*\(/.test(sourceText);
     this.bindings = [];
-    const imports = super.extractImports(tree, sourceText, opts);
+    const imports = stripInlineLoaders(super.extractImports(tree, sourceText, opts));
     // `/// <reference path="./types.ts" />`: a file the compiler loads with this one.
     if (sourceText.includes("<reference")) {
       for (const m of sourceText.matchAll(/^[ \t]*\/\/\/\s*<reference\s+path\s*=\s*["']([^"']+)["']/gm)) {
@@ -655,6 +655,25 @@ function requiredNames(program: Node): Set<string> {
     }
   }
   return required;
+}
+
+/**
+ * webpack inline loaders: `'babel-loader!./helper'`, `'!!style-loader!css-loader?modules!./helper'`. The module is
+ * what follows the last `!`, without a `?query`; a specifier that is only loaders (`'raw-loader!'`) names no file
+ * and is dropped. The rows keep their identity, so the unused-binding check still sees them.
+ */
+function stripInlineLoaders(imports: ImportInfo[]): ImportInfo[] {
+  if (!imports.some((i) => i.source.includes("!"))) return imports;
+  const out: ImportInfo[] = [];
+  for (const imp of imports) {
+    const bang = imp.source.lastIndexOf("!");
+    if (bang < 0) { out.push(imp); continue; }
+    const file = imp.source.slice(bang + 1).replace(/\?.*$/s, "");
+    if (!file) continue;
+    imp.source = file;
+    out.push(imp);
+  }
+  return out;
 }
 
 export function requiredSource(node: Node): string | null {
