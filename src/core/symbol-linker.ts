@@ -1871,7 +1871,7 @@ function specRouteHandlerLink(
   // operation after its handler): the one code route of the same verb whose
   // handler has the operation's name serves it.
   if (opId && verb) {
-    const served = codeHandlerRoutes(ctx).get(`${verb} ${opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file)) ?? [];
+    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file)) ?? [];
     if (served.length === 1) {
       const r = served[0]!;
       const def = ctx.symbolIndex.get(r.file)?.get(r.handler) ?? { name: r.handler, line: r.line, endLine: r.line };
@@ -1892,7 +1892,16 @@ function specRouteHandlerLink(
   return null;
 }
 
-/** Code API routes (not a spec's) by `<verb> <handler's own name, lower-cased>`. */
+/**
+ * A name as a generator respells it, case and separators aside: `getClub`, `get_club` and `GetClub` are one.
+ * Only a spec's camelCase operation id is read this way: one that already has separators (`toggle-typing-status`)
+ * is a name of its own, and its snake-case namesake in another controller is no handler of it.
+ */
+function looseName(name: string): string {
+  return name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+
+/** Code API routes (not a spec's) by `<verb> <handler's own name, case and separators dropped>`. */
 function codeHandlerRoutes(ctx: LinkContext): Map<string, Array<{ file: string; handler: string; line: number }>> {
   let idx = ctx.memos.codeHandlers;
   if (idx) return idx;
@@ -1902,8 +1911,11 @@ function codeHandlerRoutes(ctx: LinkContext): Map<string, Array<{ file: string; 
     for (const r of a.routes) {
       if (r.kind !== "api" || !r.handler || !r.httpMethod) continue;
       const leaf = r.handler.split(/[.#:]/).pop()!;
-      const key = `${r.httpMethod.toLowerCase()} ${leaf.toLowerCase()}`;
-      (idx.get(key) ?? idx.set(key, []).get(key)!).push({ file: a.filePath, handler: r.handler, line: r.line });
+      const verb = r.httpMethod.toLowerCase();
+      for (const name of new Set([leaf.toLowerCase(), looseName(leaf)])) {
+        const key = `${verb} ${name}`;
+        (idx.get(key) ?? idx.set(key, []).get(key)!).push({ file: a.filePath, handler: r.handler, line: r.line });
+      }
     }
   }
   ctx.memos.codeHandlers = idx;

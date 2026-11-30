@@ -168,6 +168,7 @@ import { buildServiceAddresses } from "./service-addresses.js";
 import { resolveCallOrigins } from "./call-origins.js";
 import { clientProxyCalls, dropProxiedDatabaseRows, markConsumedContracts, proxiedOnlyTypes } from "./client-proxies.js";
 import { grpcClientCalls } from "./grpc-clients.js";
+import { specClientCalls } from "./spec-client-calls.js";
 import { attachHandlerParams, attachRequestSchemas, attachResponseSchemas } from "./request-schemas.js";
 import { attachWebhookRoutes } from "./webhook-routes.js";
 import { dropProductionToTestLinks, resolveProjectDispatch } from "../extractors/dispatch/index.js";
@@ -1597,6 +1598,12 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // A stub call a plugin also read as a database row (a receiver named `client`) is the rpc only.
   dropProxiedDatabaseRows(allAnalyses, grpcCalls);
   if (grpcCalls.length > 0) progress.detail(`  Calls through gRPC stubs: ${grpcCalls.length}`);
+  // Static calls on a generated service class of the repository's own OpenAPI document (`PlayerService.listPlayers(…)`,
+  // the class git-ignored): the operation of the tag the class is named for.
+  const specClientRows = specClientCalls(allAnalyses, (f, n) => importIndex.localFor(f, n), (f, n) => importIndex.sourceFor(f, n));
+  allApiCalls.push(...specClientRows);
+  dropProxiedDatabaseRows(allAnalyses, specClientRows);
+  if (specClientRows.length > 0) progress.detail(`  Calls on generated service classes: ${specClientRows.length}`);
   // Plugin project passes over the api-call targets — URL-builder helper calls
   // (`axios.get(requestUri('teamtalk','v4'))` → `/api/v4/institution/{}/teamtalk`)
   // so frontend calls funneled through a project URL helper carry a concrete

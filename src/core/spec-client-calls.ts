@@ -1,0 +1,86 @@
+import type { DataSourceInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
+import { isApiContractLanguage } from "../extractors/registry.js";
+
+type ApiCall = DataSourceInfo & { filePath: string };
+
+/** The service a generated class is named for, without its role word: `PlayerService` → `player`. */
+const ROLE_SUFFIX = /(?:Service|Api|Client)$/;
+const stemOf = (name: string): string => name.replace(ROLE_SUFFIX, "").replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+
+/**
+ * Static calls on a generated service class, as requests to the operations of the repository's own spec.
+ *
+ * A generator writes one class per tag of an OpenAPI document and one static method per operation
+ * (`PlayerService.listPlayers(…)` for the operation `listPlayers` of tag `player`), usually into a
+ * git-ignored folder the analyzed tree does not hold — so the import resolves to no file and the call
+ * stays a plain cross-file call. What the code does state is the class, imported from nowhere in the
+ * project, and the method: the spec row declares `PlayerApi#listPlayers` (its tag and its operationId).
+ * A call joins it when the receiver is a name this file imports from outside the project, ends in a
+ * role word (`Service`, `Api`, `Client`), names the same stem as the row's tag, and the method is the
+ * operation. Another tag's class carrying a namesake operation, a class the project declares and a
+ * receiver that is not an import join nothing.
+ *
+ * The row is the contract call a client proxy makes (`contract: { type, method }`); the route linker
+ * joins it to the spec row, and on to the code route implementing it.
+ */
+export function specClientCalls(
+  analyses: readonly FileAnalysis[],
+  /** The project file an imported name comes from (`importIndex.localFor`). */
+  localFor: (file: string, name: string) => string | null,
+  /** The raw import source of an imported name (`importIndex.sourceFor`). */
+  sourceFor: (file: string, name: string) => string | null,
+): ApiCall[] {
+  // stem → operation → the spec rows' contract types (one per tag spelling).
+  const declared = new Map<string, Map<string, Set<string>>>();
+  for (const a of analyses) {
+    if (!isApiContractLanguage(a.language)) continue;
+    for (const r of a.routes) {
+      if (r.kind !== "api" || !r.contract || r.contract.type.includes(".")) continue;
+      const stem = stemOf(r.contract.type);
+      if (!stem) continue;
+      const ops = declared.get(stem) ?? declared.set(stem, new Map()).get(stem)!;
+      (ops.get(r.contract.method) ?? ops.set(r.contract.method, new Set()).get(r.contract.method)!).add(r.contract.type);
+    }
+  }
+  if (declared.size === 0) return [];
+
+  const out: ApiCall[] = [];
+  for (const a of analyses) {
+    if (isApiContractLanguage(a.language)) continue;
+    // The receivers this file imports from outside the project, by their stem.
+    const receivers = new Map<string, Map<string, Set<string>> | null>();
+    const receiverOf = (name: string): Map<string, Set<string>> | null => {
+      const known = receivers.get(name);
+      if (known) return known;
+      if (receivers.has(name)) return null;
+      let ops: Map<string, Set<string>> | null = null;
+      if (ROLE_SUFFIX.test(name) && !localFor(a.filePath, name) && sourceFor(a.filePath, name) !== null) ops = declared.get(stemOf(name)) ?? null;
+      receivers.set(name, ops);
+      return ops;
+    };
+    const emit = (fn: FunctionInfo): void => {
+      for (const call of fn.calls) {
+        const dot = call.name.indexOf(".");
+        if (dot <= 0) continue;
+        const method = call.name.slice(dot + 1);
+        if (!/^[A-Za-z_$][\w$]*$/.test(method)) continue;
+        const types = receiverOf(call.name.slice(0, dot))?.get(method);
+        if (!types || types.size !== 1) continue;
+        const type = [...types][0]!;
+        out.push({
+          kind: "api-call",
+          name: `${type}.${method}`,
+          target: null,
+          line: call.line,
+          ...(call.column !== undefined ? { column: call.column } : {}),
+          calls: [],
+          filePath: a.filePath,
+          contract: { type, method },
+        });
+      }
+    };
+    for (const fn of a.functions) emit(fn);
+    for (const cls of a.classes) for (const m of cls.methods) emit(m);
+  }
+  return out;
+}
