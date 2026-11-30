@@ -2357,6 +2357,13 @@ export interface ClassInfo {
    */
   includerExtends?: string[];
   /**
+   * What the module's `__using__` quote hands every module that `use`s it besides functions (Elixir): the names its
+   * `alias` lines give, each to the module it stands for (`{ Repo: "League.Repo" }`), a name the user's own `alias`
+   * overrides, and the modules its `use` lines name whole (the user is a transitive user of each). Absent otherwise.
+   */
+  injectedAliases?: Record<string, string>;
+  injectedUses?: string[];
+  /**
    * This part only adds members and conformances to a type declared elsewhere — a Rust `impl` block for a type
    * the file does not declare (`impl RouterExt for Router`). The type's name means its declaration; members
    * are looked up in its parts too, and a part that implements an interface may sit in another sub-project

@@ -6920,7 +6920,11 @@ function resolveCallToDefinitionBody(
   if (!def && isQualified) {
     const head = parts[0]!;
     // An include names its header's stem as the qualifier of what the header declares (`utility::trim` through `utility.h`).
-    const imp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(head) || i.includeStem === head));
+    let imp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(head) || i.includeStem === head));
+    if (!imp) {
+      const full = injectedAlias(ctx, analysis, head);
+      if (full) imp = { source: full, specifiers: [head], isDefault: false, isNamespace: false, isType: false, line: 0 };
+    }
     // The one directory the import names, when the language's package rule
     // decides it (a Go import by its go.mod module path): the symbol is that
     // package's, or no project file's — the standard library, a download.
@@ -8134,17 +8138,51 @@ function injectedMember(
 }
 
 /**
+ * The modules a `use` of `mixinName` (written in `fromFile`) hands its user, in order: the module itself, then each
+ * module its `__using__` quote `use`s (`ClassInfo.injectedUses`), one level at a time under `seen`. A module outside the
+ * project is not in the list and ends its branch.
+ */
+function injectedModules(ctx: LinkContext, mixinName: string, fromFile: string, seen: Set<string> = new Set()): Array<{ file: string; cls: ClassInfo }> {
+  const mixinFile = locateClass(ctx, mixinName, fromFile, ctx.projectOf.get(fromFile) ?? "root");
+  const cls = mixinFile ? ctx.classAt.get(memberKey(mixinFile, declaredTypeName(ctx, mixinFile, mixinName))) : undefined;
+  if (!mixinFile || !cls || seen.has(`${mixinFile}\0${cls.name}`)) return [];
+  seen.add(`${mixinFile}\0${cls.name}`);
+  const out = [{ file: mixinFile, cls }];
+  for (const next of cls.injectedUses ?? []) out.push(...injectedModules(ctx, next, mixinFile, seen));
+  return out;
+}
+
+/**
  * `method` as the module `mixinName` (written in `fromFile`) defines it for its users (`FunctionInfo.injected`, a public
- * one: a private function is callable in the using module's body only); null where the module is outside the project
- * or defines it for itself only. The line is the injected definition's, never a namesake the module defines for itself.
+ * one: a private function is callable in the using module's body only), or a module its quote `use`s does; null where
+ * the module is outside the project or defines it for itself only. The line is the injected definition's, never a
+ * namesake the module defines for itself.
  */
 function injectedIn(ctx: LinkContext, mixinName: string, fromFile: string, method: string): { file: string; symbol: string; line: number } | null {
-  const mixinFile = locateClass(ctx, mixinName, fromFile, ctx.projectOf.get(fromFile) ?? "root");
-  const mixin = mixinFile ? ctx.classAt.get(memberKey(mixinFile, declaredTypeName(ctx, mixinFile, mixinName))) : undefined;
-  const fn = mixin?.methods.find((f) => f.injected && f.isExported && f.name === method);
-  if (!mixinFile || !mixin || !fn) return null;
-  const def = symbolIn(ctx, mixinFile, `${mixin.name}.${method}`);
-  return def ? { file: mixinFile, symbol: def.name, line: fn.line } : null;
+  for (const { file, cls } of injectedModules(ctx, mixinName, fromFile)) {
+    const fn = cls.methods.find((f) => f.injected && f.isExported && f.name === method);
+    const def = fn ? symbolIn(ctx, file, `${cls.name}.${method}`) : undefined;
+    if (fn && def) return { file, symbol: def.name, line: fn.line };
+  }
+  return null;
+}
+
+/**
+ * The module an `alias` in the `__using__` quote of a module `sourceFile` `use`s (however deep) gives `head`
+ * (`alias League.Repo` there, `Repo.save` here); null where the file has no such `use` or writes the alias itself
+ * (the caller reads its own imports first).
+ */
+function injectedAlias(ctx: LinkContext, analysis: FileAnalysis, head: string): string | null {
+  for (const cls of analysis.classes) {
+    for (const m of cls.mixins ?? []) {
+      if (!m.injectedOnly) continue;
+      for (const mod of injectedModules(ctx, m.name, analysis.filePath)) {
+        const full = mod.cls.injectedAliases?.[head];
+        if (full) return full;
+      }
+    }
+  }
+  return null;
 }
 
 /**
