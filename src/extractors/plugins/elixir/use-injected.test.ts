@@ -80,4 +80,55 @@ describe("Elixir `use` injects the functions of the module's `__using__` quote",
     expect(summary.symbolLinks.filter((l) => l.sourceFile === "lib/league/clubs.ex")).toEqual([]);
     await rm(dir, { recursive: true, force: true });
   }, 120_000);
+
+  it("a `use` inside another function's quote or inside a heredoc is not the module's own mixin", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "elixir-use-decoy-"));
+    const files: Record<string, string> = {
+      "mix.exs": `defmodule League.MixProject do\n  use Mix.Project\n  def project, do: [app: :league, version: "0.1.0"]\nend\n`,
+      "lib/league/audit/repo.ex": [
+        "defmodule League.Audit.Repo do",
+        "  defmacro __using__(_opts) do",
+        "    quote do",
+        "      def update_with_audit(changeset, entry), do: update(changeset)",
+        "    end",
+        "  end",
+        "end",
+        "",
+      ].join("\n"),
+      "lib/league_web.ex": [
+        "defmodule League.Web do",
+        "  def controller do",
+        "    quote do",
+        "      use League.Audit.Repo",
+        "    end",
+        "  end",
+        "",
+        "  def run(c), do: update_with_audit(c, \"x\")",
+        "end",
+        "",
+      ].join("\n"),
+      "lib/league/docs.ex": [
+        "defmodule League.Docs do",
+        "  @moduledoc \"\"\"",
+        "  Example:",
+        "",
+        "      defmodule Mine do",
+        "        use League.Audit.Repo",
+        "      end",
+        "  \"\"\"",
+        "",
+        "  def run(c), do: update_with_audit(c, \"x\")",
+        "end",
+        "",
+      ].join("\n"),
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "app", path)), { recursive: true });
+      await writeFile(join(dir, "app", path), text);
+    }
+    await analyzeProject({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    const summary = await loadReportSummary(join(dir, "out"));
+    expect(summary.symbolLinks.filter((l) => l.sourceFile === "lib/league_web.ex" || l.sourceFile === "lib/league/docs.ex")).toEqual([]);
+    await rm(dir, { recursive: true, force: true });
+  }, 120_000);
 });
