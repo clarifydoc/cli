@@ -3917,7 +3917,7 @@ function callerClass(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: str
     for (const dot of [sourceSymbol.lastIndexOf("."), sourceSymbol.indexOf(".")]) {
       if (dot > 0 && ctx.classAt.has(memberKey(file, sourceSymbol.slice(0, dot)))) return sourceSymbol.slice(0, dot);
     }
-    const receiver = analysis.functions.find((f) => f.name === sourceSymbol && line >= f.line && line <= f.endLine)?.params.find((p) => p.isReceiver);
+    const receiver = functionsNamed(analysis).get(sourceSymbol)?.find((f) => line >= f.line && line <= f.endLine)?.params.find((p) => p.isReceiver);
     if (receiver) {
       const type = receiverTypeName(receiver.type, analysis.language as Language);
       return type && ctx.classAt.has(memberKey(file, type)) ? type : undefined;
@@ -3976,6 +3976,54 @@ interface NestedScopes {
   nodes: ScopeNode[];
   byFunction: Map<FunctionInfo, ScopeNode>;
   functionsByName: Map<string, ScopeNode[]>;
+  /** Built on the first `spanningNodes` query. */
+  index?: { order: Map<ScopeNode, number>; levels: Map<ScopeNode | null, { sorted: ScopeNode[]; maxEnd: number[] }> };
+}
+
+/**
+ * The nodes whose span holds `line`, in the order of `scopes.nodes`. A node's span holds its children's, so they
+ * are found top-down: per parent, the children sorted by start with a running maximum of their ends, and a
+ * query walks back from the last child starting at or before the line only while some end can still reach it.
+ * One query costs what it finds plus a binary search, not the file's function count.
+ */
+function spanningNodes(scopes: NestedScopes, line: number): ScopeNode[] {
+  if (!scopes.index) {
+    const children = new Map<ScopeNode | null, ScopeNode[]>();
+    scopes.nodes.forEach((n) => {
+      const list = children.get(n.parent);
+      if (list) list.push(n);
+      else children.set(n.parent, [n]);
+    });
+    const levels = new Map<ScopeNode | null, { sorted: ScopeNode[]; maxEnd: number[] }>();
+    for (const [parent, list] of children) {
+      const sorted = [...list].sort((a, b) => a.line - b.line);
+      let max = -Infinity;
+      levels.set(parent, { sorted, maxEnd: sorted.map((n) => (max = Math.max(max, n.endLine))) });
+    }
+    scopes.index = { order: new Map(scopes.nodes.map((n, i) => [n, i])), levels };
+  }
+  const { order, levels } = scopes.index;
+  const found: ScopeNode[] = [];
+  const pending: Array<ScopeNode | null> = [null];
+  for (let parent = pending.pop(); parent !== undefined; parent = pending.pop()) {
+    const level = levels.get(parent);
+    if (!level) continue;
+    let lo = 0;
+    let hi = level.sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (level.sorted[mid]!.line <= line) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let k = lo - 1; k >= 0 && level.maxEnd[k]! >= line; k--) {
+      const n = level.sorted[k]!;
+      if (n.endLine >= line) {
+        found.push(n);
+        pending.push(n);
+      }
+    }
+  }
+  return found.sort((a, b) => order.get(a)! - order.get(b)!);
 }
 
 /**
@@ -4051,8 +4099,7 @@ function nestedDefinition(
   // a callback that is no symbol of its own (`useEffect(() => …)`), the innermost callable holding it.
   let caller: ScopeNode | null = null;
   let around: ScopeNode | null = null;
-  for (const n of scopes.nodes) {
-    if (call.line < n.line || call.line > n.endLine) continue;
+  for (const n of spanningNodes(scopes, call.line)) {
     if (n.name === sourceSymbol && (!caller || n.depth > caller.depth)) caller = n;
     if (!around || n.depth > around.depth) around = n;
   }
@@ -5738,10 +5785,11 @@ function recordCall(
   if (RECORD_ENTRY_CALLS.has(call)) return undefined;
   const caller = findEnclosingCallable(analysis, sourceSymbol);
   // The scopes the caller sees, innermost first: its own, those of the functions around it, the module's.
-  const scopes = [caller, ...analysis.functions.filter((f) => caller && f !== caller && f.name !== "<setup>" && f.line <= caller.line && f.endLine >= caller.endLine).sort((a, b) => b.line - a.line), analysis.functions.find((f) => f.name === "<setup>")]
+  let scopesMemo: Array<NonNullable<typeof caller>> | undefined;
+  const scopesOf = () => scopesMemo ??= [caller, ...analysis.functions.filter((f) => caller && f !== caller && f.name !== "<setup>" && f.line <= caller.line && f.endLine >= caller.endLine).sort((a, b) => b.line - a.line), analysis.functions.find((f) => f.name === "<setup>")]
     .filter((f, i, all): f is NonNullable<typeof f> => !!f && all.indexOf(f) === i);
   const localsNamed = (name: string) => {
-    for (const s of scopes) {
+    for (const s of scopesOf()) {
       const own = (s.localTypes ?? []).filter((l) => l.name === name);
       if (own.length > 0) return own;
       if (s !== caller && s.params.some((p) => p.name === name)) return [];
@@ -7422,12 +7470,28 @@ function receiverDeclaredType(
   return null;
 }
 
+type FunctionRow = FileAnalysis["functions"][number];
+const functionsByNameCache = new WeakMap<FileAnalysis["functions"], { length: number; by: Map<string, FunctionRow[]> }>();
+/** The file's functions by name, in list order: one lookup per call, not a scan. Rebuilt when the list grew or shrank. */
+function functionsNamed(analysis: FileAnalysis): Map<string, FunctionRow[]> {
+  const cached = functionsByNameCache.get(analysis.functions);
+  if (cached && cached.length === analysis.functions.length) return cached.by;
+  const by = new Map<string, FunctionRow[]>();
+  for (const f of analysis.functions) {
+    const list = by.get(f.name);
+    if (list) list.push(f);
+    else by.set(f.name, [f]);
+  }
+  functionsByNameCache.set(analysis.functions, { length: analysis.functions.length, by });
+  return by;
+}
+
 /** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`. */
 function findEnclosingCallable(
   analysis: FileAnalysis,
   sourceSymbol: string,
 ): FileAnalysis["functions"][number] | null {
-  const fn = analysis.functions.find((f) => f.name === sourceSymbol);
+  const fn = functionsNamed(analysis).get(sourceSymbol)?.[0];
   if (fn) return fn;
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
