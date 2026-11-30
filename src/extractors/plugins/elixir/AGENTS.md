@@ -31,6 +31,8 @@ Two joins, both from what the markup states, each linking the markup's handler s
 
 ## Tests and commands
 
+[exunit.ts](exunit.ts) (from `postProcessClasses`, a `_test.exs` file or one that `use`s `ExUnit.Case`): each `describe` (suite), `test` / `property` (case, a one-line `, do:` too) and `setup` / `setup_all` (hook) is a method of the test module with a `testCase` (title, path of enclosing `describe` titles), named `describe › test`, owning the calls of its own lines (a helper `def` inside a `describe` and nested blocks keep theirs). Never a `subject` from the module's name. The regex reading of the body adds `Mod.fun!(` / `?(` calls the baseline matcher misses; a paren-less remote call in a test body is not read.
+
 [test-command.ts](test-command.ts) and [project-commands.ts](project-commands.ts): `mix test file[:line]`; an umbrella app's tests run inside the app (`(cd apps/<app> && mix test …)`).
 
 ## HEEx (`../heex/`, a section of Elixir)

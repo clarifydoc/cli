@@ -3,6 +3,7 @@ import { extractClassesWithSpec } from "../shared/regex-base.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { elixirAliases, elixirMemberEffects } from "./member-effects.js";
 import { attachUseMixins } from "./use-mixins.js";
+import { attachExUnitTests } from "./exunit.js";
 import type { ClassInfo, DataSourceInfo, ImportInfo, ScreenInfo } from "../../../types/analysis.js";
 import { heexSigils, readHeex } from "./heex.js";
 import { attachEctoSchema, attachPatternKeys, extractEctoRelations, extractElixirRequestAccess, extractPhoenixRoutes } from "./phoenix.js";
@@ -574,7 +575,7 @@ export const elixirSpec: RegexLangSpec = {
   extractRequestAccess: (bodyLines) => extractElixirRequestAccess(bodyLines),
 
   /** Ecto `schema` fields → properties; action-head pattern keys → `requestAccess`. */
-  postProcessClasses: (lines, classes) => {
+  postProcessClasses: (lines, classes, filePath) => {
     const channel = isChannelModule(lines);
     const aliases = lines.some((l) => l.includes("raise")) ? elixirAliases(lines, extractElixirImports(lines)) : new Map<string, string>();
     for (const cls of classes) {
@@ -584,6 +585,7 @@ export const elixirSpec: RegexLangSpec = {
       // The exception modules each function raises.
       for (const m of cls.methods) applyEffects(m, elixirMemberEffects(lines, m, aliases));
     }
+    attachExUnitTests(lines, classes, filePath ?? "", elixirSpec.callSourceLines?.(lines) ?? lines);
     attachUseMixins(lines, classes, () => extractElixirImports(lines));
     return classes;
   },
