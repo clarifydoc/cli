@@ -5,6 +5,7 @@ import { screenClassResolver } from "../shared/screen-classes.js";
 import { AndroidManifestComponentsResolver } from "./android-manifest-components.js";
 import { AopAdviceResolver } from "./aop-advice.js";
 import { androidNavGraphResolver } from "./routes/android-nav-graph.js";
+import { androidLauncherResolver } from "./routes/android-launcher.js";
 
 /** One instance for the Java and Kotlin metas: the registry runs a shared resolver once. */
 const androidManifestComponents = new AndroidManifestComponentsResolver();
@@ -14,7 +15,7 @@ const aopAdvice = new AopAdviceResolver();
 const androidScreenClasses = screenClassResolver("android-screen-classes", ["java", "kotlin"], new Set([
   "Activity", "AppCompatActivity", "ComponentActivity", "FragmentActivity", "ListActivity", "PreferenceActivity",
   "Fragment", "DialogFragment", "AppCompatDialogFragment", "BottomSheetDialogFragment", "ListFragment", "PreferenceFragmentCompat",
-]));
+]), (base) => (base.endsWith("Activity") ? "AndroidActivity" : "AndroidFragment"));
 import { javaTaint, kotlinTaint } from "./taint.js";
 import { kotlinFacadeClass, kotlinFacadeFunctions } from "./kotlin-facade.js";
 import { haloGvkResolver } from "./routes/halo.js";
@@ -116,7 +117,7 @@ function jvmMeta(language: Language, opts: {
     ...(opts.preprocess ? { preprocess: opts.preprocess } : {}),
     routes: javaKotlinRouteExtractor,
     // Spring Security's authorizeHttpRequests rules, on the routes they match.
-    routeResolvers: [springInheritedRoutes, springInheritedGuards, jaxrsSubResourceResolver, springSecurityResolver, cxfServiceBeanResolver, cxfAddressResolver, ktorRouteFnResolver, androidScreenClasses, androidNavGraphResolver, haloGvkResolver],
+    routeResolvers: [springInheritedRoutes, springInheritedGuards, jaxrsSubResourceResolver, springSecurityResolver, cxfServiceBeanResolver, cxfAddressResolver, ktorRouteFnResolver, androidScreenClasses, androidLauncherResolver, androidNavGraphResolver, haloGvkResolver],
     // Components an AndroidManifest.xml starts by name, and the Spring AOP advice a pointcut matches onto its join points.
     dispatchResolvers: [androidManifestComponents, aopAdvice],
     functionsClasses: jvmFunctionsClasses,

@@ -47,3 +47,32 @@ describe("AndroidManifestComponentsResolver", () => {
     expect(links.map((l) => l.targetFile)).toEqual(["app/src/main/java/com/example/league/ui/ClubActivity.java"]);
   });
 });
+
+describe("androidManifestFacts intent filters", () => {
+  it("states each activity's filters and an alias's target; launcherKind tells a launcher from a deep link", async () => {
+    const { launcherKind } = await import("../shared/android-manifest.js");
+    const facts: RouteFact[] = [];
+    androidManifestFacts(`<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.league">
+  <application>
+    <activity android:name=".KickoffActivity">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+    <activity android:name=".MatchLinkActivity">
+      <intent-filter><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent-filter>
+    </activity>
+    <service android:name=".SyncService"/>
+    <activity-alias android:name=".TvAlias" android:targetActivity=".GarageActivity">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter>
+    </activity-alias>
+  </application>
+</manifest>`.split("\n"), facts);
+    const comps = (facts[0]!.data as import("../shared/android-manifest.js").AndroidManifestFact).components;
+    const by = (n: string) => comps.find((c) => c.name === n)!;
+    expect(launcherKind(by(".KickoffActivity").filters)).toBe("phone");
+    expect(launcherKind(by(".MatchLinkActivity").filters)).toBeNull();
+    expect(by(".MatchLinkActivity").filters![0]!.schemes).toEqual(["https"]);
+    expect(by(".SyncService").filters).toBeUndefined();
+    expect(by(".TvAlias").target).toBe(".GarageActivity");
+    expect(launcherKind(by(".TvAlias").filters)).toBe("tv");
+  });
+});

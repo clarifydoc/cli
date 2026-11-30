@@ -59,10 +59,17 @@ export function extractSwiftUINavigation(lines: string[]): RouteInfo[] {
   if (!/\bimport\s+SwiftUI\b/.test(text)) return [];
   const out: RouteInfo[] = [];
   const seen = new Set<string>();
-  const push = (view: string | null, offset: number) => {
-    if (!view || seen.has(view)) return;
+  const push = (view: string | null, offset: number, root = false) => {
+    if (!view) return;
+    const had = seen.has(view);
     seen.add(view);
-    out.push({ path: view, httpMethod: null, kind: "frontend", handler: view, componentPath: view, calls: [], middleware: [], line: lineAt(text, offset), navigation: true });
+    // A view the app's scene opens is its start-up screen, whether or not a link opened it first.
+    if (had && root) {
+      const row = out.find((r) => r.path === view);
+      if (row) row.startup = "main";
+    }
+    if (had) return;
+    out.push({ path: view, httpMethod: null, kind: "frontend", handler: view, componentPath: view, calls: [], middleware: [], line: lineAt(text, offset), navigation: true, ...(root ? { startup: "main" as const } : {}) });
   };
   for (const m of text.matchAll(OPENERS)) {
     // `.sheet(` matched its own paren: start there.
@@ -78,6 +85,7 @@ export function extractSwiftUINavigation(lines: string[]): RouteInfo[] {
     // `NavigationLink(value: item) { label }`: the destination is the matching `.navigationDestination`.
     if (m[1] === "NavigationLink" && /\bvalue:/.test(args)) continue;
     const dest = /\bdestination:\s*/.exec(args);
+    const root = m[1] === "WindowGroup" || m[1] === "DocumentGroup";
     if (dest) {
       push(firstView(args.slice(dest.index + dest[0].length)), m.index!);
       continue;
@@ -86,7 +94,7 @@ export function extractSwiftUINavigation(lines: string[]): RouteInfo[] {
     if (closure === null) continue;
     // `{ item in ItemView(item: item) }`: skip the closure's parameters.
     const body = closure.replace(/^\s*[\w\s,()]*\bin\b/, "");
-    push(firstView(body), m.index!);
+    push(firstView(body), m.index!, root);
   }
   // TabView's children are its tabs.
   for (const m of text.matchAll(/\bTabView\s*(?:\([^)]*\))?\s*\{/g)) {

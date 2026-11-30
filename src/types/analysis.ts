@@ -2469,6 +2469,16 @@ export interface RouteInfo {
    */
   navigation?: true;
   /**
+   * Frontend routes only: the app opens on this screen (`MaterialApp(home:)`, SwiftUI's `WindowGroup`, an
+   * Android activity whose manifest filter is `MAIN` + `LAUNCHER`). The screen it leads to is `startup: "main"`.
+   */
+  startup?: "main";
+  /**
+   * Frontend routes only: what kind of screen the platform makes this one (`AndroidActivity`, `AndroidFragment`,
+   * `UIKitViewController`) — the screen's `formType` where the framework label of its language would be wrong.
+   */
+  screenKind?: string;
+  /**
    * API routes only: the route receives a third-party webhook
    * (`core/webhook-routes.ts`) — `provider` from the header it reads, the
    * verification it calls or its path; `verified` true when something it

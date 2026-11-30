@@ -1718,6 +1718,11 @@ export interface LanguagePluginManifest {
    * `/user/orders`, `href=""` the home page.
    */
   linksFromBase?: true;
+  /**
+   * The label of this language's screens in `ScreenInfo.formType` (`SwiftUI` → `SwiftUIPage`), where
+   * the web label a screen of no web file gets would be wrong.
+   */
+  screenFormLabel?: string;
   /** How files of this language are parsed. */
   parsing: "tree-sitter" | "regex" | "custom";
   /**

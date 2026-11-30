@@ -14,6 +14,8 @@ import { swiftProjectCommands } from "./project-commands.js";
  */
 export const swiftManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
+  // SwiftUI views are this language's screens: `SwiftUIPage`, not the web label a screen gets by default.
+  screenFormLabel: "SwiftUI",
   testCommand: swiftTestCommand,
   projectCommands: swiftProjectCommands,
   // `Thread.sleep`, `sleep(…)`/`usleep(…)` and the synchronous `FileManager.default.<call>` inside an `async` function. A call on a variable (`semaphore.wait()`) and the `Data(contentsOf:)` initializers are not listed: a project method or type may carry the name.

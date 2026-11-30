@@ -3547,6 +3547,8 @@ function buildScreensFromRoutes(
     const others = [...new Set(routes.map((r) => r.path))].filter((p) => p !== primary.path);
     if (analysis.screens.length > 0) {
       for (const s of analysis.screens) {
+        // The app opens on this view (a Flutter `home:`): named by the route's widget.
+        if (!s.startup && !isTestFile(analysis.filePath, analysis.language) && routes.some((r) => r.startup && r.componentPath === s.name)) s.startup = "main";
         if (!s.routePath) s.routePath = primary.path;
         if (others.length > 0 && s.routePath === primary.path) s.otherRoutes = others;
       }
@@ -3555,6 +3557,7 @@ function buildScreensFromRoutes(
     const screenName = primary.handler ?? screenNameFromFile(analysis);
     const built = buildScreen(analysis, screenName, primary.path, rawSources);
     if (others.length > 0) built.otherRoutes = others;
+    withRouteKind(built, routes, analysis);
     screens.push(withRenderMode(built, primary));
   }
 
@@ -3715,7 +3718,7 @@ function screenFormType(analysis: FileAnalysis, isComponent: boolean): string {
           ? "Svelte"
           : fw.includes("vue") || fw.includes("vue-router")
             ? "Vue"
-            : "React";
+            : manifestFor(analysis.language as Language)?.screenFormLabel ?? "React";
   return `${label}${isComponent ? "Component" : "Page"}`;
 }
 
@@ -3730,6 +3733,17 @@ function screenFormType(analysis: FileAnalysis, isComponent: boolean): string {
 function withRenderMode(screen: ScreenInfo, route: RouteInfo): ScreenInfo {
   if (route.renderMode) screen.renderMode = route.renderMode;
   return screen;
+}
+
+/**
+ * What the platform makes of the screen its routes lead to: an Android activity is an `AndroidActivity`
+ * (`RouteInfo.screenKind`), not a React page; and the screen an app opens on (`RouteInfo.startup`) is its
+ * `main` start-up screen — unless the route is a test's.
+ */
+function withRouteKind(screen: ScreenInfo, routes: RouteInfo[], analysis: FileAnalysis): void {
+  const kind = routes.find((r) => r.screenKind)?.screenKind;
+  if (kind) screen.formType = kind;
+  if (routes.some((r) => r.startup) && !isTestFile(analysis.filePath, analysis.language)) screen.startup = "main";
 }
 
 function buildScreen(

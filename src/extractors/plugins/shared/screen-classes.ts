@@ -12,7 +12,13 @@ import type { RouteResolver } from "../../route-resolvers/base.js";
  * OrderActivity::class.java)`, `pushViewController(OrderViewController(), …)`)
  * is then an edge to it.
  */
-export function screenClassResolver(id: string, languages: readonly Language[], bases: ReadonlySet<string>): RouteResolver {
+export function screenClassResolver(
+  id: string,
+  languages: readonly Language[],
+  bases: ReadonlySet<string>,
+  /** The `screenKind` of a screen whose chain reaches a platform base (`Activity` → `AndroidActivity`). */
+  kindOf?: (base: string) => string | undefined,
+): RouteResolver {
   return {
     id,
     languages,
@@ -21,21 +27,23 @@ export function screenClassResolver(id: string, languages: readonly Language[], 
       const own = analyses.filter((a) => languages.includes(a.language as Language));
       const parentOf = new Map<string, string>();
       for (const a of own) for (const c of a.classes) if (c.extends) parentOf.set(c.name, simple(c.extends));
-      const isScreen = (name: string): boolean => {
+      /** The platform base a class derives from (not itself one), or null. */
+      const baseOf = (name: string): string | null => {
         let cur: string | undefined = name;
         for (let hops = 0; cur && hops < 8; hops++) {
-          if (bases.has(cur)) return hops > 0;
+          if (bases.has(cur)) return hops > 0 ? cur : null;
           cur = parentOf.get(cur);
         }
-        return false;
+        return null;
       };
       for (const a of own) {
         const rows: RouteInfo[] = [];
         for (const c of a.classes) {
           // An abstract base is not a screen a user opens; its subclasses are.
-          if (!isScreen(c.name) || /^(?:Base|Abstract)[A-Z]/.test(c.name) || c.decorators?.includes("abstract")) continue;
+          const base = baseOf(c.name);
+          if (base === null || /^(?:Base|Abstract)[A-Z]/.test(c.name) || c.decorators?.includes("abstract")) continue;
           if (a.routes.some((r) => r.kind === "frontend" && !r.navigation && r.path === c.name)) continue;
-          rows.push({ path: c.name, httpMethod: null, kind: "frontend", handler: c.name, componentPath: c.name, calls: [], middleware: [], line: c.line });
+          rows.push({ path: c.name, httpMethod: null, kind: "frontend", handler: c.name, componentPath: c.name, calls: [], middleware: [], line: c.line, ...(kindOf?.(base) ? { screenKind: kindOf(base)! } : {}) });
         }
         if (rows.length) a.routes = [...a.routes, ...rows];
       }

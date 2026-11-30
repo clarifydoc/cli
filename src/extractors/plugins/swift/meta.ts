@@ -16,7 +16,7 @@ import { SWIFT_SECURITY_RULES } from "./security-rules.js";
 const uikitScreenClasses = screenClassResolver("uikit-screen-classes", ["swift"], new Set([
   "UIViewController", "UITableViewController", "UICollectionViewController", "UIPageViewController",
   "UISplitViewController", "UITabBarController", "UIHostingController",
-]));
+]), () => "UIKitViewController");
 
 const SWIFT_BUILTINS: ReadonlySet<string> = new Set<string>([
   ...COMMON_PRIMITIVES,

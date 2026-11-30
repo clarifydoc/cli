@@ -54,14 +54,14 @@ export class AndroidManifestComponentsResolver implements DispatchResolver {
 }
 
 /** `app/src/main/AndroidManifest.xml` → `app/`; a manifest outside `src/` owns its folder. */
-function moduleRoot(path: string): string {
+export function moduleRoot(path: string): string {
   const i = path.lastIndexOf("/src/");
   if (i >= 0) return path.slice(0, i + 1);
   const j = path.lastIndexOf("/");
   return j >= 0 ? path.slice(0, j + 1) : "";
 }
 
-function classOf(written: string, pkg: string | null, code: FileAnalysis[]): { file: string; name: string; line: number } | null {
+export function classOf(written: string, pkg: string | null, code: FileAnalysis[]): { file: string; name: string; line: number } | null {
   let dotted: string;
   if (written.startsWith(".")) dotted = (pkg ?? "") + written;
   else if (!written.includes(".")) dotted = pkg ? `${pkg}.${written}` : written;

@@ -94,3 +94,21 @@ describe("GoRouter routes through a screen's constant", () => {
     expect(summary.screens.find((s) => s.name === "ClubScreen")?.navigatesTo).toEqual(["MatchScreen"]);
   });
 });
+
+describe("the screen an app opens on", () => {
+  it("marks the GoRoute `initialLocation` names, and a MaterialApp `home:` and `initialRoute`", async () => {
+    const { materialRoutes } = await import("./go-router.js");
+    const go = goRoutes(`final router = GoRouter(
+  initialLocation: '/kickoff',
+  routes: [
+    GoRoute(path: '/clubs', builder: (c, s) => ClubsPage()),
+    GoRoute(path: '/kickoff', builder: (c, s) => KickoffPage()),
+  ],
+);`.split("\n"), undefined);
+    expect(go.filter((r) => r.startup).map((r) => r.path)).toEqual(["/kickoff"]);
+    const home = materialRoutes(`return MaterialApp(home: const KickoffPage());`.split("\n"), undefined);
+    expect(home).toMatchObject([{ componentPath: "KickoffPage", navigation: true, startup: "main" }]);
+    const table = materialRoutes(`MaterialApp(initialRoute: '/clubs', routes: {'/clubs': (c) => ClubsPage(), '/kickoff': (c) => KickoffPage()})`.split("\n"), undefined);
+    expect(table.filter((r) => r.startup).map((r) => r.componentPath)).toEqual(["ClubsPage"]);
+  });
+});
