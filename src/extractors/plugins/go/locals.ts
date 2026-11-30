@@ -170,7 +170,7 @@ export function extractGoLocalTypes(
       const range = RANGE_RE.exec(statement);
       if (range) {
         // `range model.Clubs{…}`: a literal of a named type is that type.
-        const ranged = goExprType(range[3]!, typed, typeOfName) ?? structLiteralType(range[3]!);
+        const ranged = goExprType(range[3]!, typed, typeOfName) ?? (/^[A-Za-z_][\w.]*\{/.test(range[3]!) ? structLiteralType(range[3]!) : null);
         const coll = goCollection(ranged);
         const holder = coll ? null : namedGoType(ranged);
         const [first, second] = [range[1]!, range[2]];

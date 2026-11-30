@@ -8860,9 +8860,30 @@ function collectionDeclaration(ctx: LinkContext, language: Language, declared: s
     dir = named;
     leaf = qualified[2]!;
   }
-  const inDir = new Set(packageFilesOf(ctx, dir, file));
-  if (!qualified) inDir.add(file);
-  const declaredIn = (index.byName.get(leaf) ?? []).filter((d) => inDir.has(d.file) && (!d.fileScoped || d.file === file));
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const caller = ctx.analysisByFile.get(file);
+  const defs = index.byName.get(leaf) ?? [];
+  // The caller's own file states the name first (a file-scoped declaration too).
+  const own = qualified ? [] : defs.filter((d) => d.file === file);
+  if (own.length > 0) return new Set(own.map((d) => d.target)).size === 1 ? { type: own[0]!.target, file } : null;
+  let inDir = new Set(packageFilesOf(ctx, dir, file));
+  if (!qualified) {
+    inDir.add(file);
+    // A test file sees its package's other test files (`h_test.go` beside `c_test.go`); never another package clause of
+    // the directory (a `package main` generator, an external `_test` package).
+    if (packageTest(ctx, file)) for (const f of ctx.directoryFiles?.get(dir ? `${dir}/` : "") ?? []) if (extensionFamily(f) === extensionFamily(file) && packageTest(ctx, f)) inDir.add(f);
+    inDir = new Set([...inDir].filter((f) => f === file || sameDirectoryPackage(caller, ctx.analysisByFile!.get(f))));
+  } else {
+    // The imported package is the directory's dominant clause: a generator file of another one is no part of it.
+    const clauses = new Map<string, number>();
+    for (const f of inDir) { const c = ctx.analysisByFile.get(f)?.packageClause; if (c) clauses.set(c, (clauses.get(c) ?? 0) + 1); }
+    const ranked = [...clauses].sort((a, b) => b[1] - a[1]);
+    if (ranked.length > 1) {
+      if (ranked[0]![1] === ranked[1]![1]) return null;
+      inDir = new Set([...inDir].filter((f) => ctx.analysisByFile!.get(f)?.packageClause === ranked[0]![0]));
+    }
+  }
+  const declaredIn = defs.filter((d) => inDir.has(d.file) && !d.fileScoped);
   if (declaredIn.length === 0 || new Set(declaredIn.map((d) => d.target)).size !== 1) return null;
   return { type: declaredIn[0]!.target, file: declaredIn[0]!.file };
 }

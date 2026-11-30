@@ -116,6 +116,61 @@ func namesakes(rs rival.Clubs, rf rival.Feed, rraw []*rival.Rival, ext vendored.
 	w.Sign()
 }
 `,
+  // A generator of another package clause in the imported package's directory declares the same name: not part of it.
+  "model/tool.go": `//go:build ignore
+
+package main
+
+type Mascot struct{}
+
+func (m *Mascot) Sign() {}
+
+type Squads []*Mascot
+`,
+  // The same in the caller's own directory: the caller's package declares it, the generator does not.
+  "gen/club.go": `package gen
+
+type Player struct{}
+
+func (p *Player) Sign() {}
+
+type Squad []*Player
+
+func hire(s Squad) {
+	for _, p := range s {
+		p.Sign()
+	}
+}
+`,
+  "gen/tool.go": `//go:build ignore
+
+package main
+
+type Mascot struct{}
+
+func (m *Mascot) Sign() {}
+
+type Squad []*Mascot
+`,
+  // A test file sees the helper type a sibling test file of its package declares.
+  "help/a.go": `package help
+
+type Local struct{}
+
+func (l *Local) Sign() {}
+`,
+  "help/h_test.go": `package help
+
+type HelperList []*Local
+`,
+  "help/c_test.go": `package help
+
+func usesHelper(ts HelperList) {
+	for _, t := range ts {
+		t.Sign()
+	}
+}
+`,
   // The bare spelling inside the package of a named channel.
   "model/stream.go": `package model
 
@@ -184,6 +239,15 @@ describe.each([["ANTLR", undefined], ["regex", "no-antlr"]])("Go named collectio
   it("types a range over a generic call's slice result", () => {
     expect(target("run", "e.Sign")).toEqual(club);
     expect(target("wrapped", "n.Sign")).toEqual(club);
+  });
+
+  it("ignores a generator file of another package clause in either directory", () => {
+    expect(target("channels", "m.Sign")).toEqual(club);
+    expect(target("hire", "p.Sign")).toEqual(["gen/club.go:Player.Sign"]);
+  });
+
+  it("reads a helper type a sibling test file declares", () => {
+    expect(target("usesHelper", "t.Sign")).toEqual(["help/a.go:Local.Sign"]);
   });
 
   it("reads the package the import names, never its namesake or a package outside the project", () => {
