@@ -4134,6 +4134,14 @@ export function buildComponentGraph(
     const loadRefs = new Set<string>();
     /** Targets some import reads a name through while the importer loads (not `lateReads`, not `loadSafe`). */
     const readRefs = new Set<string>();
+    /** A target the file depends on at run time in every sense: a rendered component, a custom element. */
+    const runtimeRef = (target: string): void => {
+      refSet.add(target);
+      valueRefs.add(target);
+      staticRefs.add(target);
+      loadRefs.add(target);
+      readRefs.add(target);
+    };
 
     // Symbols this file actually uses — type-position references plus called
     // names. Gates the bare-namespace fallback (step 3) so a leftover
@@ -4361,11 +4369,7 @@ export function buildComponentGraph(
         const candidate = comp.importSource.replace(/^\.\//, "");
         const match = scanForSubComponent(candidate);
         if (match && match !== a.filePath && familyCompatible(a.filePath, match)) {
-          refSet.add(match);
-          valueRefs.add(match); // a rendered component is a runtime dependency
-          staticRefs.add(match);
-          loadRefs.add(match);
-          readRefs.add(match);
+          runtimeRef(match); // a rendered component is a runtime dependency
         }
       }
     }
@@ -4386,23 +4390,13 @@ export function buildComponentGraph(
         // A tag a plugin names is a use only when ONE file of the importer's family answers to it.
         const declared = (pluginTagFiles.get(normTag(name)) ?? []).filter((f) => f !== a.filePath && familyCompatible(a.filePath, f));
         if (declared.length === 1 && !customElToFiles.has(normTag(name))) {
-          refSet.add(declared[0]!);
-          valueRefs.add(declared[0]!);
-          staticRefs.add(declared[0]!);
-          loadRefs.add(declared[0]!);
-          readRefs.add(declared[0]!);
+          runtimeRef(declared[0]!);
           continue;
         }
         const files = customElToFiles.get(normTag(name));
         if (!files) continue;
         const target = pickByPathAffinity(files.filter((f) => f !== a.filePath), (c) => c, a.filePath);
-        if (target) {
-          refSet.add(target);
-          valueRefs.add(target);
-          staticRefs.add(target);
-          loadRefs.add(target);
-          readRefs.add(target);
-        }
+        if (target) runtimeRef(target);
       }
     }
 
@@ -4412,10 +4406,15 @@ export function buildComponentGraph(
       if (typeOnly.length && typeOnlyOut) typeOnlyOut[a.filePath] = typeOnly;
       const dynamicOnly = [...refSet].filter((t) => !staticRefs.has(t) && valueRefs.has(t));
       if (dynamicOnly.length && dynamicOut) dynamicOut[a.filePath] = dynamicOnly.sort();
-      const safeOnly = [...refSet].filter((t) => staticRefs.has(t) && valueRefs.has(t) && !loadRefs.has(t));
-      if (safeOnly.length && loadSafeOut) loadSafeOut[a.filePath] = safeOnly.sort();
-      const lateOnly = [...refSet].filter((t) => staticRefs.has(t) && valueRefs.has(t) && !readRefs.has(t));
-      if (lateOnly.length && lateReadOut) lateReadOut[a.filePath] = lateOnly.sort();
+      // Both sets hold every target unless an import of the file says `loadSafe` or `lateReads`: only then is there a rest.
+      if (loadSafeOut && loadRefs.size < refSet.size) {
+        const safeOnly = [...refSet].filter((t) => staticRefs.has(t) && valueRefs.has(t) && !loadRefs.has(t));
+        if (safeOnly.length) loadSafeOut[a.filePath] = safeOnly.sort();
+      }
+      if (lateReadOut && readRefs.size < refSet.size) {
+        const lateOnly = [...refSet].filter((t) => staticRefs.has(t) && valueRefs.has(t) && !readRefs.has(t));
+        if (lateOnly.length) lateReadOut[a.filePath] = lateOnly.sort();
+      }
     }
   }
 
