@@ -1162,8 +1162,22 @@ function wrappedCall(value: Node): Node | null {
   }
   while (target?.type === "parenthesized_expression") target = target.namedChild(0);
   if (target?.type !== "call_expression") return null;
-  const own = value.tree.rootNode.descendantsOfType(["function_declaration", "variable_declarator"]).some((d) => d?.childForFieldName("name")?.text === fn.text);
-  return own ? null : target;
+  return declaredNames(value.tree).has(fn.text) ? null : target;
+}
+
+/** Names the file declares as a function or a variable, read once per tree (a per-initializer whole-file walk was quadratic). */
+const declaredNamesMemo = new WeakMap<Tree, Set<string>>();
+function declaredNames(tree: Tree): Set<string> {
+  let names = declaredNamesMemo.get(tree);
+  if (!names) {
+    names = new Set();
+    for (const d of tree.rootNode.descendantsOfType(["function_declaration", "variable_declarator"])) {
+      const n = d?.childForFieldName("name")?.text;
+      if (n !== undefined) names.add(n);
+    }
+    declaredNamesMemo.set(tree, names);
+  }
+  return names;
 }
 
 /**
