@@ -6333,9 +6333,12 @@ function resolveCallToDefinitionBody(
     const key = lexicalTwinKey(ctx, analysis, call.line, parts[0]!, sourceFile, parts[0]!);
     if (key) {
       def = fileSymbols.get(`${key}.self.${parts[1]}`) ?? fileSymbols.get(`${key}.${parts[1]}`);
-      // A twin with no base has no other member to reach: the plain name's (the other twin's) is never its.
-      const twin = def ? undefined : ctx.classAt.get(memberKey(sourceFile, key));
-      if (twin && !twin.extends && twin.implements.length === 0 && !twin.mixins?.length) return null;
+      // What the twin lacks is its own ancestors' (a base, an included or extended module), never the plain name's:
+      // that key holds the other twin. Nothing there links nothing.
+      if (!def) {
+        const hit = findMethodInClass(ctx, key, sourceFile, parts[1]!, sourceFile, "class");
+        return hit ? Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: parts[0]!, viaTypeFile: sourceFile }) : null;
+      }
     }
   }
   if (def && isQualified && targetFile === sourceFile && !call.receiverRebound) {
