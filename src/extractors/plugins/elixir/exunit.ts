@@ -6,7 +6,7 @@ const BLOCK_RE = /^(\s*)(describe|test|property|setup|setup_all)\b(?!\s*[:=,(]\s
 const DO_END_RE = /(?:^|\s)do\s*(?:#.*)?$/;
 const INLINE_RE = /,\s*do:\s/;
 /** `test "x" do assert Clubs.park(1) end`: the whole block on its head's line. */
-const ONE_LINE_RE = /\sdo\s+(?=\S)(.*?)\s+end\s*(?:#.*)?$/;
+const ONE_LINE_RE = /\sdo\s+(?=\S)(.*?)\s+end\s*(?:#.*)?$/d;
 const GATE_RE = /^\s*(?:describe|test|property|setup|setup_all)\b/;
 const TITLE_RE = /^\(?\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
 
@@ -87,7 +87,7 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
     // `test "x" do expr end`: an inline block whose body starts after its `do`.
     const oneLine = !opens && !inlineAt && head.end === i ? ONE_LINE_RE.exec(blankStrings(rest)) : null;
     if (!opens && !inlineAt && !oneLine) continue;
-    const bodyAt = inlineAt ? inlineAt.index + inlineAt[0].length : oneLine ? oneLine.index + oneLine[0].length - oneLine[0].replace(/^\sdo\s+/, "").length : -1;
+    const bodyAt = inlineAt ? inlineAt.index + inlineAt[0].length : oneLine ? oneLine.indices![1]![0] : -1;
     const kind = word === "describe" ? "suite" : word === "test" || word === "property" ? "case" : "hook";
     const named = TITLE_RE.exec(rest);
     const title = named ? (named[1] ?? named[2] ?? "").replace(/\s+/g, " ").trim() : kind === "hook" ? word : "";
@@ -132,6 +132,21 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
     const set = owned.get(b)!;
     for (const f of defs) if (f.line - 1 > b.headEnd && f.endLine - 1 <= b.end) for (let i = f.line - 1; i <= f.endLine - 1; i++) set.add(i);
   }
+  // The parse's calls by line, each with its place in the list (a block reads them in that order).
+  const parsedByLine = new Map<number, Array<{ call: CallInfo; at: number }>>();
+  (parsedCalls ?? []).forEach((call, at) => {
+    const row = parsedByLine.get(call.line - 1);
+    if (row) row.push({ call, at });
+    else parsedByLine.set(call.line - 1, [{ call, at }]);
+  });
+  const parsedOn = (from: number, to: number): CallInfo[] => {
+    const found: Array<{ call: CallInfo; at: number }> = [];
+    for (let i = from; i <= to; i++) {
+      const row = parsedByLine.get(i);
+      if (row) found.push(...row);
+    }
+    return found.sort((x, y) => x.at - y.at).map((f) => f.call);
+  };
   const body: string[] = new Array<string>(lines.length);
   const hooks = new Map<string, number>();
   for (const b of blocks) {
@@ -144,14 +159,15 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
     const scanned = b.inline >= 0
       ? extractCallsFromBody(body, b.start, b.start, ["#"], [BANG_CALL], { line: b.start, column: b.inline })
       : extractCallsFromBody(body, b.start, b.end + 1, ["#"], [BANG_CALL]);
-    // The parse's calls on the block's own lines, those the scan did not name there (`Repo.insert! changeset`).
-    const parsed = (parsedCalls ?? []).filter((c) => c.line - 1 >= b.start && c.line - 1 <= b.end && (b.inline >= 0 ? c.column === undefined || c.column >= b.inline : !skip.has(c.line - 1)));
-    // A name is kept once per block, as the scan keeps it.
+    // The parse's calls on the block's own lines, those the scan did not name there (`Repo.insert! changeset`);
+    // a name is kept once per block, as the scan keeps it. The scan's own array stays the block's: the calls held
+    // back for a receiver's type are keyed on it.
     const seen = new Set(scanned.map((c) => c.name));
-    const extra = parsed.filter((c) => !seen.has(c.name) && (seen.add(c.name), true));
-    // The scan's own array stays the block's: the calls held back for a receiver's type are keyed on it.
-    if (extra.length) scanned.push(...extra);
-    const calls = scanned;
+    for (const c of parsedOn(b.start, b.end)) {
+      if (seen.has(c.name) || !(b.inline >= 0 ? c.column === undefined || c.column >= b.inline : !skip.has(c.line - 1))) continue;
+      seen.add(c.name);
+      scanned.push(c);
+    }
     const path = pathOf(b);
     // A second `setup` in one scope is a hook of its own: named for its line, as RSpec names an untitled example.
     let title = b.title;
@@ -168,7 +184,7 @@ export function attachExUnitTests(lines: readonly string[], classes: ClassInfo[]
       isAsync: false,
       isExported: false,
       decorators: [],
-      calls,
+      calls: scanned,
       line: b.start + 1,
       endLine: b.end + 1,
       testCase: { title, path, kind: b.kind },

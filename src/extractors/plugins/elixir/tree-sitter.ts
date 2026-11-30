@@ -15,6 +15,9 @@ const DEFINITIONS: ReadonlySet<string> = new Set(["def", "defp", "defmacro", "de
 /** Module definitions: what their own bodies call outside a function is no function's. */
 const MODULES: ReadonlySet<string> = new Set(["defmodule", "defprotocol", "defimpl"]);
 
+/** A line opening an ExUnit block (`describe`, `test`, `setup` …): without one no module body is read for a test. */
+const BLOCK_HEAD = /^[ \t]*(?:describe|test|property|setup|setup_all)\b/m;
+
 /** Template sigils: HEEx `~H`, the older `~L`, EEx `~E` and Surface `~F`, whose markup holds Elixir expressions. */
 const TEMPLATE_SIGILS: ReadonlySet<string> = new Set(["H", "L", "E", "F"]);
 
@@ -33,6 +36,10 @@ interface Walk {
   /** The calls a module's own body makes outside every function: what a `test "x" do … end` block holds. */
   body: PatternCallName[];
   functions: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] }>;
+  /** The source holds a `|>`: only then is a binary operator read. */
+  pipes: boolean;
+  /** The source has a line opening an ExUnit block, the one reader of `body` (`attachExUnitTests`): otherwise nothing is collected there. */
+  collectBody: boolean;
 }
 
 /**
@@ -48,9 +55,10 @@ interface Walk {
  * grammar reads a template sigil (`~H"""…"""`) as text: its expressions (`phx-click={show_modal("x")}`,
  * `<%= render_slot(@inner_block) %>`) are read line by line as the patterns read them.
  */
-export function readElixirTree(root: TSNode): ParsedStructure {
+export function readElixirTree(root: TSNode, text?: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
-  const walk: Walk = { last: null, topLevel, body: [], functions: [] };
+  // Without the text (a caller that has none) everything is read.
+  const walk: Walk = { last: null, topLevel, body: [], functions: [], pipes: text === undefined || text.includes("|>"), collectBody: text === undefined || BLOCK_HEAD.test(text) };
   visit(root, topLevel, walk);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   return {
@@ -98,11 +106,12 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk): v
     for (const content of namedChildren(node)) if (content.type === "quoted_content") templateCalls(content, owner);
     return;
   }
-  if (node.type === "binary_operator" && node.childForFieldName("operator")?.text === "|>") {
+  const into = owner ?? (walk.collectBody ? walk.body : null);
+  if (walk.pipes && into && node.type === "binary_operator" && node.childForFieldName("operator")?.text === "|>") {
     // `club |> Clubs.park`: the right side is a call with its piped argument, written with no arguments of its own.
     const right = node.childForFieldName("right");
     const piped = right?.type === "call" ? pipedCallName(right) : null;
-    if (piped) (owner ?? walk.body).push(piped);
+    if (piped) into.push(piped);
   }
   if (node.type !== "call") {
     visit(node, owner, walk);
@@ -119,8 +128,8 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk): v
     visit(node, owner === walk.topLevel ? null : owner, walk);
     return;
   }
-  const named = callName(node);
-  if (named) (owner ?? walk.body).push(named);
+  const named = into ? callName(node) : null;
+  if (named) into!.push(named);
   visit(node, owner, walk);
 }
 
