@@ -17,6 +17,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 | `blazor/` | [Blazor](blazor/AGENTS.md) |
 | `c/`, `cpp/` | [C](c/AGENTS.md), [C++](cpp/AGENTS.md) — `qml/` and `qtui/` facts are in the C++ file |
 | `coffeescript/` | [CoffeeScript](coffeescript/AGENTS.md) |
+| `cobol/` | [COBOL](cobol/AGENTS.md) — fixed and free form, copybooks, `PERFORM`/`GO TO`/`CALL`/CICS `LINK`; family `mainframe` |
 | `crystal/` | [Crystal](crystal/AGENTS.md) |
 | `csharp/` | [C#](csharp/AGENTS.md) |
 | `dart/` | [Dart](dart/AGENTS.md) |

@@ -1,0 +1,27 @@
+# COBOL plugin
+
+Reads `.cbl` / `.cob` / `.cpy` (any case) with a regex front end (`RegexLangSpec`, `index.ts`), `family: mainframe`. The family is the one place a mainframe program is found by name from another file type: JCL and BMS plugins join it later through the same `CallInfo.entry`.
+
+## Structure
+
+- [manifest.ts](manifest.ts) — static tier: extensions, `caseInsensitiveNames`, `importsShareScope`, `textualInclude`, `importsNameDeclarations` and `resolveImport` (a `COPY` names a copybook by its stem).
+- [source.ts](source.ts) — `normalizeCobol`: columns 1–6 and 73–80 dropped, column 7 `*` `/` `D` a comment, `-` a continuation joined onto its statement line, `*>` cut (quotes respected), directives blanked, `PROGRAM-ID.` joined with a name written on the next line. Every line keeps its number and column (seven spaces stand for columns 1–7). Free form: a `>>SOURCE FORMAT FREE` directive, or a letter in columns 1–6 of a statement line. Idempotent.
+- [read.ts](read.ts) — the whole file as tokens (words, quoted literals, punctuation, the sentence-ending period): functions, calls, imports and `VALUE` strings, memoized per `lines` array. [index.ts](index.ts) hands them to the spec's hooks (`postProcessFunctions`, `extractImports`, `extractModuleValues`); `PROGRAM-ID` is the only function pattern, so the export exists.
+- [resolve.ts](resolve.ts) — `resolveCopybook`: the one COBOL file whose stem is the name, in any case, with or without extension; two files or none → none (the copybook of another environment is never guessed).
+- [meta.ts](meta.ts) — the preprocess (normalization; a `.cbl` that is XML is skipped).
+
+## What is a function
+
+- `PROGRAM-ID. NAME.` is the exported program, named upper-case; a paragraph (`NAME.` opening a sentence of procedure code) and a section (`NAME SECTION.`) are unexported. A span ends where the next header starts, so none nests in another; the program ends at its first paragraph, and a section calls its paragraphs (running it runs them).
+- Paragraphs exist only in procedure code: after `PROCEDURE DIVISION`, or in a file with no division header in which some sentence opens with a statement verb (a procedure copybook). Not procedure code: a data copybook, `EXEC SQL INCLUDE` / `DECLARE`, statement words in a literal or after `USAGE`. Statements before the first paragraph of a headerless copybook are `<setup>`.
+
+## Calls and imports
+
+- `PERFORM name` is a call (`OF`/`IN` qualifier dropped). `PERFORM a THRU z` is a call per unit written from `a` through `z` in the file (through a section `z`'s paragraphs); a reversed range or a name the file does not declare gives the two ends only. Inline `PERFORM UNTIL` / `n TIMES` / with its statements below is no call. Nothing inside `EXEC … END-EXEC` is a PERFORM or CALL.
+- `GO TO a, b c DEPENDING ON item` is a jump (`CallInfo.jump`) to each name, never the item; without `DEPENDING` only the first name. Core copies `jump` onto the link; the relation stays `calls`.
+- `CALL "X"` and `EXEC CICS LINK|XCTL PROGRAM('X')` are `CallInfo.entry: "literal"`; `CALL ITEM` and `PROGRAM(ITEM)` are `entry: "data-name"`, resolved through `FileAnalysis.moduleValues` (data items with a quoted-identifier `VALUE` that no `MOVE … TO`, `SET`, `INTO`, `ACCEPT` or `INITIALIZE` of the file assigns). `SEND MAP` / `RECEIVE MAP` are not read here: the BMS plugin owns them, and a map name must never reach a program.
+- `COPY name` / `COPY 'NAME.CPY'` is an import (`REPLACING` and `OF lib` read to the period). `EXEC SQL INCLUDE` is not an import.
+
+## Linking (core, generic facts)
+
+`textualInclude` and `CallInfo.entry` / `jump` are described in [../../../core/AGENTS.md](../../../core/AGENTS.md). Gaps measured on a real repository: a project copybook pulled in by `EXEC SQL INCLUDE member` (a DB2 precompiler include) is a textual include too, and stays unread here by design.

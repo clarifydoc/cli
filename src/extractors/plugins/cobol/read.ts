@@ -1,0 +1,517 @@
+import type { CallInfo, FunctionInfo, ImportInfo, ParamInfo } from "../../../types/analysis.js";
+
+/**
+ * The COBOL reader: functions, calls, imports and `VALUE` strings of one normalized file (`source.ts`).
+ *
+ * COBOL has no braces, and a statement spans lines, so the file is read as TOKENS — words, quoted literals,
+ * punctuation, and the sentence-ending period — and the statements are found in them. What it states:
+ *
+ *  - `PROGRAM-ID. NAME.` is the exported program function; a paragraph (`NAME.` opening a sentence of the procedure
+ *    division) and a section (`NAME SECTION.`) are unexported functions. Every unit's span ends where the next
+ *    header begins, so no span nests in another; a section calls its paragraphs, as running it does.
+ *  - `PERFORM` is a call (`THRU` a range: see `rangeOf`), `GO TO` a jump, `CALL "X"` / `CALL ITEM` and
+ *    `EXEC CICS LINK|XCTL PROGRAM(…)` entry calls (`CallInfo.entry`), `COPY` an import. Nothing inside `EXEC … END-EXEC`
+ *    is a PERFORM or a CALL.
+ *  - A paragraph exists only in procedure code: after `PROCEDURE DIVISION`, or in a file with no division header
+ *    that holds a statement (a procedure copybook). A data copybook has none.
+ *
+ * Every name is upper-cased: COBOL does not tell `perform-a` from `PERFORM-A`.
+ */
+
+interface Tok {
+  /** Upper-cased word, the literal's text, or the punctuation character. */
+  t: string;
+  kind: "word" | "lit" | "punct" | "pseudo";
+  line: number;
+  col: number;
+}
+
+const WORD_CHAR = /[A-Za-z0-9_$#@-]/;
+
+function tokenize(lines: readonly string[]): Tok[] {
+  const toks: Tok[] = [];
+  for (let ln = 0; ln < lines.length; ln++) {
+    const text = lines[ln]!;
+    const n = text.length;
+    let i = 0;
+    while (i < n) {
+      const ch = text[i]!;
+      if (ch === " " || ch === "\t") { i++; continue; }
+      if (ch === "'" || ch === '"') {
+        i = readLiteral(text, i, ln, toks);
+        continue;
+      }
+      if (ch === "=" && text[i + 1] === "=") {
+        const close = text.indexOf("==", i + 2);
+        const end = close < 0 ? n : close + 2;
+        toks.push({ t: text.slice(i, end), kind: "pseudo", line: ln + 1, col: i });
+        i = end;
+        continue;
+      }
+      if (WORD_CHAR.test(ch)) {
+        let j = i + 1;
+        for (;;) {
+          while (j < n && WORD_CHAR.test(text[j]!)) j++;
+          // `1.5`, `A.B`: a period between word characters is part of the word, the sentence's period is not.
+          if (text[j] === "." && j + 1 < n && WORD_CHAR.test(text[j + 1]!)) { j++; continue; }
+          break;
+        }
+        const word = text.slice(i, j);
+        // `X"FF"`, `N'text'`, `Z"…"`: a one- or two-letter prefix glued to a literal.
+        if (j < n && (text[j] === "'" || text[j] === '"') && /^[XxNnZzBbGgHh]{1,2}$/.test(word)) {
+          i = readLiteral(text, j, ln, toks, i);
+          continue;
+        }
+        toks.push({ t: word.toUpperCase(), kind: "word", line: ln + 1, col: i });
+        i = j;
+        continue;
+      }
+      toks.push({ t: ch, kind: "punct", line: ln + 1, col: i });
+      i++;
+    }
+  }
+  return toks;
+}
+
+/** A quoted literal from `from` (its opening quote; a doubled quote is an escaped one); returns the index after it. */
+function readLiteral(text: string, from: number, ln: number, toks: Tok[], startCol = from): number {
+  const quote = text[from]!;
+  let j = from + 1;
+  let value = "";
+  while (j < text.length) {
+    if (text[j] === quote) {
+      if (text[j + 1] === quote) { value += quote; j += 2; continue; }
+      j++;
+      break;
+    }
+    value += text[j];
+    j++;
+  }
+  toks.push({ t: value, kind: "lit", line: ln + 1, col: startCol });
+  return j;
+}
+
+/** A '.' that ends a sentence: the tokenizer emits a period only when whitespace or the line's end follows it. */
+const isPeriod = (t: Tok | undefined): boolean => !!t && t.kind === "punct" && t.t === ".";
+const isWord = (t: Tok | undefined, w?: string): boolean => !!t && t.kind === "word" && (w === undefined || t.t === w);
+
+/** Words that open a statement: a sentence starting with one holds code. */
+const VERBS = new Set([
+  "ACCEPT", "ADD", "ALLOCATE", "ALTER", "CALL", "CANCEL", "CLOSE", "COMPUTE", "CONTINUE", "DELETE", "DISPLAY", "DIVIDE",
+  "ENTRY", "EVALUATE", "EXIT", "FREE", "GENERATE", "GO", "GOBACK", "IF", "INITIALIZE", "INITIATE", "INSPECT", "INVOKE", "JSON",
+  "MERGE", "MOVE", "MULTIPLY", "NEXT", "OPEN", "PERFORM", "RAISE", "READ", "RELEASE", "RESUME", "RETURN", "REWRITE", "SEARCH",
+  "SET", "SORT", "START", "STOP", "STRING", "SUBTRACT", "SUPPRESS", "TERMINATE", "UNLOCK", "UNSTRING", "USE", "VALIDATE",
+  "WRITE", "XML",
+]);
+
+/** Words a paragraph cannot be named: statement words, scope terminators and the figurative constants. */
+const NOT_A_PARAGRAPH = new Set([
+  ...VERBS, "ELSE", "WHEN", "OTHER", "THEN", "SPACE", "SPACES", "ZERO", "ZEROS", "ZEROES", "HIGH-VALUE", "HIGH-VALUES", "LOW-VALUE",
+  "LOW-VALUES", "QUOTE", "QUOTES", "ALL", "TRUE", "FALSE", "DECLARATIVES", "EXEC", "COPY", "REPLACE", "NOT", "AT", "ON",
+  "INVALID", "SIZE", "ERROR", "OVERFLOW", "EXCEPTION", "END", "AND", "OR", "TO", "FROM", "BY", "USING", "GIVING", "INTO",
+]);
+const notParagraph = (word: string): boolean => NOT_A_PARAGRAPH.has(word) || word.startsWith("END-");
+
+/** Words that end an operand list: the next statement or a scope terminator. */
+const endsOperands = (word: string): boolean => VERBS.has(word) || word.startsWith("END-") || word === "ELSE" || word === "WHEN" || word === "EXEC";
+
+const DIVISIONS = new Set(["IDENTIFICATION", "ID", "ENVIRONMENT", "DATA", "PROCEDURE"]);
+const DATA_SECTIONS = new Set(["WORKING-STORAGE", "LINKAGE", "FILE", "LOCAL-STORAGE", "CONFIGURATION", "INPUT-OUTPUT", "SCREEN", "REPORT", "COMMUNICATION"]);
+
+interface Unit {
+  fn: FunctionInfo;
+  kind: "program" | "section" | "paragraph";
+}
+
+interface PendingRange {
+  from: FunctionInfo;
+  first: string;
+  last: string;
+  line: number;
+  column: number;
+  lastLine: number;
+  lastColumn: number;
+}
+
+export interface CobolRead {
+  functions: FunctionInfo[];
+  imports: ImportInfo[];
+  /** Data items whose `VALUE` is a quoted identifier and that no `MOVE`/`SET` of the file assigns: name → value. */
+  values: Record<string, string>;
+}
+
+const memo = new WeakMap<readonly string[], CobolRead>();
+
+/** The read of `lines`, the NORMALIZED text (`source.ts`: the preprocess has run), once per array. */
+export function readCobol(lines: readonly string[]): CobolRead {
+  const known = memo.get(lines);
+  if (known) return known;
+  const read = readNormalized(lines);
+  memo.set(lines, read);
+  return read;
+}
+
+function newFunction(name: string, line: number, exported: boolean): FunctionInfo {
+  return { name, params: [], returnType: null, isAsync: false, isExported: exported, decorators: [], calls: [], line, endLine: line };
+}
+
+function readNormalized(lines: readonly string[]): CobolRead {
+  const toks = tokenize(lines);
+  const imports: ImportInfo[] = [];
+  const units: Unit[] = [];
+  const unitByName = new Map<string, number>();
+  const ranges: PendingRange[] = [];
+  /** Lines that end one unit's span without starting another: `END PROGRAM`, a new `IDENTIFICATION DIVISION`. */
+  const boundaries: number[] = [];
+  let setup: FunctionInfo | undefined;
+
+  const hasDivision = toks.some((t, i) => isWord(t) && (DIVISIONS.has(t.t) && isWord(toks[i + 1], "DIVISION") || t.t === "PROGRAM-ID"));
+  // A file with no division header is a copybook: procedure code when any sentence of it opens with a statement.
+  let mode = !hasDivision && holdsStatement(toks);
+  let current: FunctionInfo | undefined;
+  let atStart = true;
+
+  const addUnit = (fn: FunctionInfo, kind: Unit["kind"]): void => {
+    if (!unitByName.has(fn.name)) unitByName.set(fn.name, units.length);
+    units.push({ fn, kind });
+  };
+  const hold = (): FunctionInfo => current ?? (setup ??= newFunction("<setup>", 1, false));
+  const call = (name: string, tok: Tok, extra: Partial<CallInfo> = {}): CallInfo => ({
+    name, kind: "internal", target: null, line: tok.line, column: tok.col, ...extra,
+  });
+
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i]!;
+    if (isPeriod(tok)) { atStart = true; continue; }
+    const startsSentence = atStart;
+    atStart = false;
+    if (tok.kind !== "word") continue;
+    const u = tok.t;
+
+    if (u === "PROGRAM-ID" && isPeriod(toks[i + 1])) {
+      const name = toks[i + 2];
+      if (name && (name.kind === "word" || name.kind === "lit")) {
+        const program = newFunction(name.t.toUpperCase(), tok.line, true);
+        addUnit(program, "program");
+        current = program;
+        mode = false;
+      }
+      i = skipSentence(toks, i + 2);
+      atStart = true;
+      continue;
+    }
+    if (DIVISIONS.has(u) && isWord(toks[i + 1], "DIVISION")) {
+      if (u === "PROCEDURE") {
+        mode = true;
+        // `PROCEDURE DIVISION USING a b.`: the header's operands are the program's parameters.
+        const end = skipSentence(toks, i);
+        if (current && units.some((x) => x.fn === current && x.kind === "program")) current.params = usingParams(toks, i + 2, end);
+        i = end;
+        atStart = true;
+      } else {
+        mode = false;
+        if (u === "IDENTIFICATION" || u === "ID") boundaries.push(tok.line);
+      }
+      continue;
+    }
+    if (u === "END" && isWord(toks[i + 1], "PROGRAM")) {
+      boundaries.push(tok.line);
+      mode = false;
+      i = skipSentence(toks, i);
+      atStart = true;
+      continue;
+    }
+    if (u === "EXEC" || u === "EXECUTE") {
+      const end = execEnd(toks, i);
+      if (mode && isWord(toks[i + 1], "CICS")) cicsLink(toks, i + 2, end, hold(), call);
+      i = end;
+      // A block with no `END-EXEC` ends at the sentence's period, which also opens the next sentence.
+      if (isPeriod(toks[i])) atStart = true;
+      continue;
+    }
+    if (u === "COPY") {
+      const name = toks[i + 1];
+      if (name && (name.kind === "word" || name.kind === "lit") && name.t !== "") {
+        imports.push({ source: name.kind === "lit" ? name.t : name.t, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: tok.line });
+      }
+      // `REPLACING ==a== BY ==b==` and the library clause run to the sentence's period.
+      i = skipSentence(toks, i);
+      atStart = true;
+      continue;
+    }
+    if (!mode) continue;
+
+    // A paragraph or section header opens a sentence of the procedure division.
+    if (startsSentence && !notParagraph(u)) {
+      if (isPeriod(toks[i + 1])) {
+        const fn = newFunction(u, tok.line, false);
+        addUnit(fn, "paragraph");
+        current = fn;
+        atStart = false;
+        i++;
+        atStart = true;
+        continue;
+      }
+      if (isWord(toks[i + 1], "SECTION") && !DATA_SECTIONS.has(u)) {
+        const fn = newFunction(u, tok.line, false);
+        addUnit(fn, "section");
+        current = fn;
+        i = skipSentence(toks, i);
+        atStart = true;
+        continue;
+      }
+    }
+
+    if (u === "PERFORM") {
+      i = readPerform(toks, i, hold(), ranges, call);
+    } else if (u === "GO") {
+      i = readGoTo(toks, i, hold(), call);
+    } else if (u === "CALL") {
+      i = readCall(toks, i, hold(), call);
+    }
+  }
+
+  // Spans: a unit ends where the next header (or boundary) begins; the last one at the file's last line of text.
+  let lastText = lines.length;
+  while (lastText > 1 && lines[lastText - 1]!.trim() === "") lastText--;
+  const starts = [...units.map((x) => x.fn.line), ...boundaries].sort((a, b) => a - b);
+  let at = 0;
+  for (const x of [...units].sort((a, b) => a.fn.line - b.fn.line)) {
+    while (at < starts.length && starts[at]! <= x.fn.line) at++;
+    x.fn.endLine = Math.max(x.fn.line, at >= starts.length ? lastText : starts[at]! - 1);
+  }
+  // A section runs its paragraphs: it calls each one.
+  units.forEach((x, k) => {
+    if (x.kind !== "section") return;
+    for (let m = k + 1; m < units.length && units[m]!.kind === "paragraph"; m++) {
+      x.fn.calls.push({ name: units[m]!.fn.name, kind: "internal", target: null, line: units[m]!.fn.line });
+    }
+  });
+  for (const range of ranges) addRange(range, units, unitByName);
+  const functions = units.map((x) => x.fn);
+  if (setup) {
+    setup.endLine = lastText;
+    functions.unshift(setup);
+  }
+  for (const fn of functions) fn.calls.sort((a, b) => a.line - b.line || (a.column ?? 0) - (b.column ?? 0));
+  return { functions, imports, values: valueStrings(toks) };
+}
+
+/** Whether some sentence of the file opens with a statement verb (`EXEC SQL INCLUDE` and `DECLARE` are no statements). */
+function holdsStatement(toks: readonly Tok[]): boolean {
+  let start = true;
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i]!;
+    if (isPeriod(tok)) { start = true; continue; }
+    const first = start;
+    start = false;
+    if (!first || tok.kind !== "word") continue;
+    if (tok.t === "EXEC") {
+      const kind = toks[i + 1];
+      const verb = toks[i + 2];
+      const declares = isWord(verb) && /^(?:INCLUDE|DECLARE|BEGIN|END|WHENEVER)$/.test(verb.t);
+      if (!(isWord(kind, "SQL") && declares)) return true;
+      i = execEnd(toks, i);
+      continue;
+    }
+    if (VERBS.has(tok.t)) return true;
+  }
+  return false;
+}
+
+/** The index of the sentence's period at or after `from` (the last token when there is none). */
+function skipSentence(toks: readonly Tok[], from: number): number {
+  let i = from;
+  while (i < toks.length && !isPeriod(toks[i])) i++;
+  return Math.min(i, toks.length - 1);
+}
+
+/** The index of `END-EXEC` closing the block opened at `from`, or of the sentence's period when it has none. */
+function execEnd(toks: readonly Tok[], from: number): number {
+  let i = from + 1;
+  while (i < toks.length && !isWord(toks[i], "END-EXEC") && !isPeriod(toks[i])) i++;
+  return Math.min(i, toks.length - 1);
+}
+
+/** `PROCEDURE DIVISION USING BY REFERENCE a b RETURNING r.`: the operands of `USING`. */
+function usingParams(toks: readonly Tok[], from: number, end: number): ParamInfo[] {
+  const params: ParamInfo[] = [];
+  let using = false;
+  for (let i = from; i < end; i++) {
+    const tok = toks[i]!;
+    if (!isWord(tok)) continue;
+    if (tok.t === "USING") { using = true; continue; }
+    if (tok.t === "RETURNING") break;
+    if (using && !/^(?:BY|REFERENCE|VALUE|CONTENT)$/.test(tok.t)) params.push({ name: tok.t, type: null, defaultValue: null });
+  }
+  return params;
+}
+
+/** `EXEC CICS LINK|XCTL PROGRAM(name)`: an entry call, by the literal or by the data item that holds the name. */
+function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): void {
+  const verb = toks[from];
+  if (!verb || !(isWord(verb, "LINK") || isWord(verb, "XCTL"))) return;
+  for (let i = from + 1; i < end; i++) {
+    if (!isWord(toks[i], "PROGRAM") || toks[i + 1]?.t !== "(") continue;
+    const operand = toks[i + 2];
+    if (!operand || toks[i + 3]?.t !== ")") return;
+    if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+$/.test(operand.t)) fn.calls.push(call(operand.t.toUpperCase(), operand, { entry: "literal" }));
+    else if (operand.kind === "word") fn.calls.push(call(operand.t, operand, { entry: "data-name" }));
+    return;
+  }
+}
+
+/** `CALL "X" USING …` / `CALL ITEM USING …`: an entry call. Returns the index to go on from. */
+function readCall(toks: readonly Tok[], at: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): number {
+  const operand = toks[at + 1];
+  if (!operand) return at;
+  if (operand.kind === "lit" && /^[A-Za-z0-9$#@_-]+$/.test(operand.t)) {
+    fn.calls.push(call(operand.t.toUpperCase(), operand, { entry: "literal" }));
+  } else if (operand.kind === "word" && !/^(?:FUNCTION|ADDRESS|PROCEDURE-POINTER|NESTED|OMITTED)$/.test(operand.t) && !endsOperands(operand.t)) {
+    fn.calls.push(call(operand.t, operand, { entry: "data-name" }));
+  }
+  return at + 1;
+}
+
+/** An `OF`/`IN` qualifier names the section a paragraph is in: it is skipped, the paragraph is the target. */
+function skipQualifier(toks: readonly Tok[], i: number): number {
+  return (isWord(toks[i + 1], "OF") || isWord(toks[i + 1], "IN")) && isWord(toks[i + 2]) ? i + 2 : i;
+}
+
+/** `GO TO a, b c DEPENDING ON item`: a jump to each of a, b and c; without `DEPENDING` only the first name is one. */
+function readGoTo(toks: readonly Tok[], at: number, fn: FunctionInfo, call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo): number {
+  let i = at + 1;
+  if (isWord(toks[i], "TO")) i++;
+  const names: Tok[] = [];
+  let depending = false;
+  let j = i;
+  while (j < toks.length) {
+    const tok = toks[j]!;
+    if (isPeriod(tok)) break;
+    if (tok.kind === "punct" && (tok.t === "," || tok.t === ";")) { j++; continue; }
+    if (tok.kind !== "word") break;
+    if (tok.t === "DEPENDING") { depending = true; break; }
+    if (endsOperands(tok.t)) break;
+    names.push(tok);
+    // `A OF SEC`: A.
+    if (isWord(toks[j + 1], "OF") || isWord(toks[j + 1], "IN")) j += 2;
+    j++;
+  }
+  const targets = depending ? names : names.slice(0, 1);
+  for (const t of targets) fn.calls.push(call(t.t, t, { jump: true }));
+  return depending ? j : Math.max(at, i);
+}
+
+/** Words after `PERFORM` that start an inline loop or its options, never a paragraph name. */
+const PERFORM_OPTIONS = new Set(["UNTIL", "VARYING", "WITH", "TEST", "FOREVER"]);
+
+/**
+ * `PERFORM a [THRU z] [n TIMES | UNTIL … | VARYING …]`: a call of `a`, and a pending range for `THRU`. An inline
+ * `PERFORM UNTIL`, `PERFORM 3 TIMES`, `PERFORM n TIMES` and a `PERFORM` with its statements below name no paragraph.
+ */
+function readPerform(
+  toks: readonly Tok[],
+  at: number,
+  fn: FunctionInfo,
+  ranges: PendingRange[],
+  call: (name: string, tok: Tok, extra?: Partial<CallInfo>) => CallInfo,
+): number {
+  const first = toks[at + 1];
+  if (!first || first.kind !== "word") return at;
+  if (PERFORM_OPTIONS.has(first.t) || endsOperands(first.t) || isWord(toks[at + 2], "TIMES")) return at;
+  const nameEnd = skipQualifier(toks, at + 1);
+  let next = nameEnd + 1;
+  if ((isWord(toks[next], "THRU") || isWord(toks[next], "THROUGH")) && toks[next + 1]?.kind === "word") {
+    const last = toks[next + 1]!;
+    ranges.push({ from: fn, first: first.t, last: last.t, line: first.line, column: first.col, lastLine: last.line, lastColumn: last.col });
+    next = skipQualifier(toks, next + 1);
+    return next;
+  }
+  fn.calls.push(call(first.t, first));
+  return nameEnd;
+}
+
+/**
+ * `PERFORM a THRU z`: a call per unit written from `a` through `z` in the file (through a section `z`'s paragraphs).
+ * A reversed range (`z` written before `a`) or a name the file does not declare gives the two ends only: the
+ * range's own order is the file's, and an end in a copybook is a plain call.
+ */
+function addRange(range: PendingRange, units: readonly Unit[], byName: ReadonlyMap<string, number>): void {
+  const a = byName.get(range.first);
+  const z = byName.get(range.last);
+  const names: Array<{ name: string; line: number; column?: number }> = [{ name: range.first, line: range.line, column: range.column }];
+  if (a !== undefined && z !== undefined && z >= a) {
+    let end = z;
+    if (units[z]!.kind === "section") while (end + 1 < units.length && units[end + 1]!.kind === "paragraph") end++;
+    for (let k = a + 1; k <= end; k++) {
+      const name = units[k]!.fn.name;
+      if (name !== range.last || k !== z) names.push({ name, line: range.line });
+    }
+  }
+  if (range.last !== range.first) {
+    const written = names.find((n) => n.name === range.last);
+    if (written) written.column = range.lastColumn;
+    else names.push({ name: range.last, line: range.lastLine, column: range.lastColumn });
+  }
+  const seen = new Set<string>();
+  for (const n of names) {
+    if (seen.has(n.name)) continue;
+    seen.add(n.name);
+    range.from.calls.push({ name: n.name, kind: "internal", target: null, line: n.line, ...(n.column !== undefined ? { column: n.column } : {}) });
+  }
+}
+
+/**
+ * Data items whose `VALUE` is a quoted identifier (`05 PGM-NAME PIC X(8) VALUE 'KICKOFF'.`): what an `entry` call by a
+ * data name reads. An item some `MOVE … TO` / `SET … TO` / `INTO` / `ACCEPT` of the file assigns is no constant,
+ * and an `88` condition name is no item.
+ */
+function valueStrings(toks: readonly Tok[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const assigned = new Set<string>();
+  let start = true;
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i]!;
+    if (isPeriod(tok)) { start = true; continue; }
+    const first = start;
+    start = false;
+    if (tok.kind !== "word") continue;
+    if (tok.t === "EXEC") { i = execEnd(toks, i); continue; }
+    if (tok.t === "TO" || tok.t === "INTO") {
+      // `MOVE x TO a b(1) c`: every receiver, subscripts and reference modifications left out.
+      let depth = 0;
+      for (let j = i + 1; j < toks.length; j++) {
+        const t = toks[j]!;
+        if (isPeriod(t) || (t.kind === "word" && endsOperands(t.t))) break;
+        if (t.kind === "punct" && t.t === "(") depth++;
+        else if (t.kind === "punct" && t.t === ")") depth--;
+        else if (depth === 0 && t.kind === "word" && t.t !== "OF" && t.t !== "IN") assigned.add(t.t);
+      }
+      continue;
+    }
+    if (tok.t === "SET") {
+      for (let j = i + 1; j < toks.length && !isPeriod(toks[j]) && !isWord(toks[j], "TO") && !isWord(toks[j], "UP") && !isWord(toks[j], "DOWN"); j++) {
+        if (isWord(toks[j]) && toks[j]!.t !== "ADDRESS" && toks[j]!.t !== "OF") assigned.add(toks[j]!.t);
+      }
+      continue;
+    }
+    if (tok.t === "ACCEPT" || tok.t === "INITIALIZE") {
+      const operand = toks[i + 1];
+      if (isWord(operand)) assigned.add(operand.t);
+      continue;
+    }
+    if (!first || !/^(?:0?[1-9]|[1-4][0-9]|77)$/.test(tok.t)) continue;
+    const name = toks[i + 1];
+    if (!isWord(name) || name.t === "FILLER") continue;
+    for (let j = i + 2; j < toks.length && !isPeriod(toks[j]); j++) {
+      if (!isWord(toks[j], "VALUE")) continue;
+      let k = j + 1;
+      if (isWord(toks[k], "IS") || isWord(toks[k], "ARE")) k++;
+      const lit = toks[k];
+      if (lit?.kind === "lit" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(lit.t)) out[name.t] = lit.t.toUpperCase();
+      break;
+    }
+  }
+  for (const name of assigned) delete out[name];
+  return out;
+}
