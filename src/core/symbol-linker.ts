@@ -6924,6 +6924,9 @@ function resolveCallToDefinitionBody(
         if (d) {
           return mkLink(impFile, d.name, d.line, "INFERRED", "import-file");
         }
+        // The module lacks the member, but one it `use`s defines it for its users (Elixir `__using__`).
+        const injected = injectedMember(ctx, impFile, [imp.source, parts.slice(0, -1).join("."), head], leafName);
+        if (injected) return mkLink(injected.file, injected.symbol, injected.line, "INFERRED", "import-file");
       } else if (!impFile) {
         // Import names a directory/package — candidates come from the dir-tail
         // index so this stays a lookup, not an all-files scan per call.
@@ -7269,7 +7272,7 @@ function unseenAncestor(ctx: LinkContext, className: string, classFile: string, 
   const cls = ctx.classAt.get(key);
   if (!cls) return false;
   const project = ctx.projectOf.get(classFile) ?? "root";
-  const supertypes = [cls.extends, ...(cls.mixins ?? []).filter((m) => m.kind !== "extend").map((m) => m.name)];
+  const supertypes = [cls.extends, ...(cls.mixins ?? []).filter((m) => m.kind !== "extend" && !m.injectedOnly).map((m) => m.name)];
   for (const written of supertypes) {
     const name = bareClassName(written);
     if (!name) continue;
@@ -8071,6 +8074,43 @@ function mixinMember(
     name = base;
   }
   return found.size === 1 ? [...found.values()][0]! : null;
+}
+
+/**
+ * A member the module a call names takes from a module it `use`s (`ClassInfo.mixins` flagged `injectedOnly`): the
+ * function the used module defines for its users (`FunctionInfo.injected`), never one it only defines for itself.
+ * `written` are the names the call's receiver may have (as the import wrote it, as the call spells it). The one
+ * member among the used modules, else none: two modules defining it, or one outside the project, link nothing.
+ */
+function injectedMember(
+  ctx: LinkContext,
+  file: string,
+  written: readonly string[],
+  method: string,
+): { file: string; symbol: string; line: number } | null {
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const owner = ctx.analysisByFile.get(file)?.classes.find((c) => c.mixins?.some((m) => m.injectedOnly) && written.includes(c.name));
+  if (!owner) return null;
+  const found = new Map<string, { file: string; symbol: string; line: number }>();
+  for (const m of owner.mixins ?? []) {
+    const hit = m.injectedOnly ? injectedIn(ctx, m.name, file, method) : null;
+    if (hit) found.set(`${hit.file}\0${hit.symbol}`, hit);
+  }
+  return found.size === 1 ? [...found.values()][0]! : null;
+}
+
+/**
+ * `method` as the module `mixinName` (written in `fromFile`) defines it for its users (`FunctionInfo.injected`, a public
+ * one: a private function is callable in the using module's body only); null where the module is outside the project
+ * or defines it for itself only. The line is the injected definition's, never a namesake the module defines for itself.
+ */
+function injectedIn(ctx: LinkContext, mixinName: string, fromFile: string, method: string): { file: string; symbol: string; line: number } | null {
+  const mixinFile = locateClass(ctx, mixinName, fromFile, ctx.projectOf.get(fromFile) ?? "root");
+  const mixin = mixinFile ? ctx.classAt.get(memberKey(mixinFile, declaredTypeName(ctx, mixinFile, mixinName))) : undefined;
+  const fn = mixin?.methods.find((f) => f.injected && f.isExported && f.name === method);
+  if (!mixinFile || !mixin || !fn) return null;
+  const def = symbolIn(ctx, mixinFile, `${mixin.name}.${method}`);
+  return def ? { file: mixinFile, symbol: def.name, line: fn.line } : null;
 }
 
 /**
@@ -11759,6 +11799,12 @@ function methodAlongAncestors(
         if (m.kind !== kind) continue;
         const asked = mixinMethodName(m, method);
         if (!asked) continue;
+        // A `use`d module hands over only what it defines for its users, and its own mixins stay its own.
+        if (m.injectedOnly) {
+          const injected = injectedIn(ctx, m.name, file, asked);
+          if (injected) return injected;
+          continue;
+        }
         const mixinFile = locateClass(ctx, m.name, file, ctx.projectOf.get(file) ?? "root");
         // A module's methods are instance methods of whatever mixes it in — on the class object, for `extend`.
         const hit = mixinFile ? methodAlongAncestors(ctx, m.name, mixinFile, asked, undefined, seen) : null;

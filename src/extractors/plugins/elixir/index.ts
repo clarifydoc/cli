@@ -2,6 +2,7 @@ import type { RegexLangSpec } from "../shared/regex-base.js";
 import { extractClassesWithSpec } from "../shared/regex-base.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { elixirAliases, elixirMemberEffects } from "./member-effects.js";
+import { attachUseMixins } from "./use-mixins.js";
 import type { ClassInfo, DataSourceInfo, ImportInfo, ScreenInfo } from "../../../types/analysis.js";
 import { heexSigils, readHeex } from "./heex.js";
 import { attachEctoSchema, attachPatternKeys, extractEctoRelations, extractElixirRequestAccess, extractPhoenixRoutes } from "./phoenix.js";
@@ -583,6 +584,7 @@ export const elixirSpec: RegexLangSpec = {
       // The exception modules each function raises.
       for (const m of cls.methods) applyEffects(m, elixirMemberEffects(lines, m, aliases));
     }
+    attachUseMixins(lines, classes, () => extractElixirImports(lines));
     return classes;
   },
 

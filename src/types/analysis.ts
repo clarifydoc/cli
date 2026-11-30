@@ -1784,6 +1784,11 @@ export interface FunctionInfo {
    * Absent for declared functions.
    */
   enclosingClass?: string;
+  /**
+   * Defined for the modules that `use` the one declaring it, not for the module itself (an Elixir `def` inside the
+   * `quote` of a `__using__` macro): a mixin marked `injectedOnly` takes only these. Absent otherwise.
+   */
+  injected?: true;
   isAsync: boolean;
   isExported: boolean;
   decorators: string[];
@@ -2294,7 +2299,7 @@ export interface ClassInfo {
    * `prepend` before its own, `extend` on the class itself (`Club.table`, never
    * an instance). Names as written (`League::Scoring`). They are in `implements`
    * too; this keeps the lookup order a mixin language resolves members by.
-   * Absent where the language has no mixins.
+   * Absent where the language has no mixins. (Elixir `use` records the mixin only, not in `implements`.)
    */
   mixins?: Array<{
     name: string;
@@ -2311,6 +2316,11 @@ export interface ClassInfo {
      * where the original is excluded.
      */
     aliases?: Record<string, string>;
+    /**
+     * The module hands its users only the functions it flags `FunctionInfo.injected` (Elixir `use`), not every one
+     * it defines. A call on the class that lacks the member looks them up (never through the module's own mixins).
+     */
+    injectedOnly?: true;
   }>;
   /**
    * The modules a module extends whatever includes it with, by full path (a Rails concern's
