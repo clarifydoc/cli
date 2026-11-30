@@ -1,6 +1,6 @@
 import { byOrdinal } from "../../core/ordinal.js";
 import { cycleChain, findCircularDeps } from "../../core/health-scorer.js";
-import { runtimeGraph } from "../../core/import-kinds.js";
+import { loadFailingCycles, runtimeGraph } from "../../core/import-kinds.js";
 import type { McpTool } from "../protocol.js";
 import { bulletList, contains, enumArg, joinLines, numberArg, plural, stringArg } from "../format.js";
 import { noResults } from "../empty.js";
@@ -60,8 +60,15 @@ export function architectureTool(ctx: ToolContext): McpTool {
       const order = (a: string[], b: string[]) => a.length - b.length || byOrdinal(a[0] ?? "", b[0] ?? "");
       // Runtime cycles; a cycle only dynamic `import()`s or type imports close is listed apart, never counted.
       const keyOf = (c: readonly string[]) => [...c].sort().join("\u0000");
-      const cycles = () => findCircularDeps(runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges)).filter(names).sort(order);
+      const cycles = () => {
+        const rg = runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges, summary.loadSafeEdges);
+        return loadFailingCycles(findCircularDeps(rg), rg, summary.lateReadEdges).filter(names).sort(order);
+      };
       const lazyGraph = () => runtimeGraph(graph, summary.typeOnlyEdges);
+      // Static imports that cannot fail the load (names read only inside functions, an `except ImportError` guard).
+      const safeGraph = () => runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges);
+      const safeCycles = (runtime: ReadonlySet<string>, files: ReadonlySet<string>) =>
+        findCircularDeps(safeGraph()).filter(names).filter((c) => !runtime.has(keyOf(c)) && !c.some((f) => files.has(f))).sort(order);
       const lazyCycles = (runtime: ReadonlySet<string>) =>
         findCircularDeps(lazyGraph()).filter(names).filter((c) => !runtime.has(keyOf(c))).sort(order);
       const typeOnlyCycles = (seen: ReadonlySet<string>) =>
@@ -168,17 +175,21 @@ export function architectureTool(ctx: ToolContext): McpTool {
         case "cycles": {
           const rows = cycles();
           const runtime = new Set(rows.map(keyOf));
-          const lazy = lazyCycles(runtime);
-          const typeOnly = typeOnlyCycles(new Set([...runtime, ...lazy.map(keyOf)]));
+          const safe = safeCycles(runtime, new Set(rows.flat()));
+          const lazy = lazyCycles(new Set([...runtime, ...safe.map(keyOf)]));
+          const typeOnly = typeOnlyCycles(new Set([...runtime, ...safe.map(keyOf), ...lazy.map(keyOf)]));
+          const safeLines = safe.length
+            ? ["", `## Static-only (${safe.length})`, "Closed by static imports that cannot fail while the modules load (the imported names are read only inside function bodies, or an `except ImportError` guard catches the failure): not counted.", ...bulletList(safe, limit, (c) => chainLine(safeGraph(), c))]
+            : [];
           const lazyLines = lazy.length
             ? ["", `## Through dynamic imports (${lazy.length})`, "Closed only by a dynamic `import()` (loaded on demand, usually lazy loading): no load-order cycle, not counted.", ...bulletList(lazy, limit, (c) => chainLine(lazyGraph(), c))]
             : [];
           const typeLines = typeOnly.length
             ? ["", `## Through type-only imports (${typeOnly.length})`, "Closed only by `import type`: no runtime cycle, not counted.", ...bulletList(typeOnly, limit, (c) => chainLine(graph, c))]
             : [];
-          if (rows.length === 0 && lazy.length === 0 && typeOnly.length === 0) return { text: noResults({ headline: file ? "No import cycle names that file." : "No import cycles.", holds: `${plural(Object.keys(graph).length, "file")} with imports.`, next: [] }) };
+          if (rows.length === 0 && safe.length === 0 && lazy.length === 0 && typeOnly.length === 0) return { text: noResults({ headline: file ? "No import cycle names that file." : "No import cycles.", holds: `${plural(Object.keys(graph).length, "file")} with imports.`, next: [] }) };
           const rgraph = runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges);
-          return { text: joinLines([`# Import cycles (${rows.length})`, "Each: one path the imports take around the group; a larger group lists its other files after it.", ...bulletList(rows, limit, (c) => chainLine(rgraph, c)), ...lazyLines, ...typeLines]) };
+          return { text: joinLines([`# Import cycles (${rows.length})`, "Each: one path the imports take around the group; a larger group lists its other files after it.", ...bulletList(rows, limit, (c) => chainLine(rgraph, c)), ...safeLines, ...lazyLines, ...typeLines]) };
         }
         case "surprises": {
           const rows = (summary.surprisingConnections ?? []).filter((s) => !file || contains(s.source, file) || contains(s.target, file));

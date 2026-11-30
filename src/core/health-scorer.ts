@@ -3,7 +3,7 @@ import type {
   DuplicateGroup, LayerViolation, HealthScore,
 } from "../types/analysis.js";
 import { vendoredMinoritySet } from "./security-scanner.js";
-import { runtimeGraph } from "./import-kinds.js";
+import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
 
 interface HealthInput {
   analyses: FileAnalysis[];
@@ -12,6 +12,10 @@ interface HealthInput {
   typeOnlyEdges?: Record<string, string[]>;
   /** Import edges only a dynamic `import()` states (import-kinds.ts): a cycle they close is no load-order cycle. */
   dynamicImportEdges?: Record<string, string[]>;
+  /** Import edges every import of which is load-safe (import-kinds.ts): a cycle they close cannot fail at load. */
+  loadSafeEdges?: Record<string, string[]>;
+  /** Import edges no import reads a name through at load: a cycle of only these cannot fail at load. */
+  lateReadEdges?: Record<string, string[]>;
   /**
    * The import cycles, when the caller computed them once for every consumer
    * (`findCircularDeps` over the runtime graph of authored, non-test files);
@@ -232,7 +236,8 @@ export function computeHealthScore(input: HealthInput): HealthScore {
       if (!graded(src)) continue;
       appGraph[src] = targets.filter(graded);
     }
-    cycles = findCircularDeps(runtimeGraph(appGraph, input.typeOnlyEdges, input.dynamicImportEdges));
+    const rg = runtimeGraph(appGraph, input.typeOnlyEdges, input.dynamicImportEdges, input.loadSafeEdges);
+    cycles = loadFailingCycles(findCircularDeps(rg), rg, input.lateReadEdges);
   }
   const cycleFiles = new Set(cycles.flat()).size;
   grade("cycles", cycleFiles, [{ reason: `${cycles.length} circular dependency cycle(s) across ${cycleFiles} file(s)`, share: 1 }]);

@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import { ImportExportExtractor } from "../../imports-exports/base.js";
 import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/base.js";
 import { spawnImports } from "../shared/process-spawns.js";
+import { catchesImportError, pythonLoadTimeNames } from "./load-time.js";
 
 /**
  * Statements that hold other statements. An import is a statement, so it can
@@ -62,18 +63,31 @@ export class PythonImportExportExtractor extends ImportExportExtractor {
    * annotations and never bind at runtime.
    */
   override extractImports(tree: Tree, sourceText: string, opts: { embedded?: boolean } = {}): ImportInfo[] {
+    this.plainImports = [];
     const imports = super.extractImports(tree, sourceText, opts);
+    // `import m` binds the module, not a name inside it: where nothing reads `m` while the file loads, the import cannot
+    // fail it (`from m import x` can — it needs `x` to exist already). `from` imports are `loadSafe` only when guarded or inside a function.
+    if (this.plainImports.length) {
+      const reads = pythonLoadTimeNames(tree.rootNode);
+      for (const p of this.plainImports) if (!p.names.some((n) => reads.has(n))) p.info.lateReads = true;
+    }
+    this.plainImports = [];
     // Scripts it starts as processes (`subprocess.run([sys.executable, "tools/gen.py"])`): run, not loaded.
     imports.push(...spawnImports(sourceText, "python"));
     imports.push(...dynamicImports(sourceText));
     return imports;
   }
 
-  protected collectImports(node: Node, imports: ImportInfo[], typeOnly = false, scope?: ImportInfo["scope"]): void {
+  /** Module-level `import m` infos with the names they bind, judged once the whole file is read. */
+  private plainImports: Array<{ info: ImportInfo; names: string[] }> = [];
+
+  protected collectImports(node: Node, imports: ImportInfo[], typeOnly = false, scope?: ImportInfo["scope"], guarded = false): void {
     let typeCheckingBranch: number | undefined;
     if (node.type === "if_statement" && isTypeCheckingGuard(node)) {
       typeCheckingBranch = node.childForFieldName("consequence")?.id;
     }
+    // `try: from fast import x / except ImportError:` — an optional import: the failure is caught.
+    const guardedBlock = node.type === "try_statement" && catchesImportError(node) ? node.childForFieldName("body")?.id : undefined;
     for (const child of node.children) {
       if (child.type === "import_statement" || child.type === "import_from_statement") {
         const before = imports.length;
@@ -81,12 +95,18 @@ export class PythonImportExportExtractor extends ImportExportExtractor {
         else this.parseImportFromStatement(child, imports, typeOnly);
         // An import inside a function binds in that function (and the ones it holds) only.
         if (scope) for (let i = before; i < imports.length; i++) imports[i]!.scope = scope;
+        for (let i = before; i < imports.length; i++) {
+          const info = imports[i]!;
+          if (info.isType) continue;
+          if (guarded || scope) info.loadSafe = true;
+          else if (child.type === "import_statement") this.plainImports.push({ info, names: info.specifiers.map((n) => n.split(".")[0]!) });
+        }
       } else if (STATEMENT_CONTAINERS.has(child.type)) {
         // The span includes the decorators, as the function's own lines do.
         const own = child.type === "function_definition"
           ? { line: (child.parent?.type === "decorated_definition" ? child.parent : child).startPosition.row + 1, endLine: child.endPosition.row + 1 }
           : undefined;
-        this.collectImports(child, imports, typeOnly || child.id === typeCheckingBranch, own ?? scope);
+        this.collectImports(child, imports, typeOnly || child.id === typeCheckingBranch, own ?? scope, guarded || child.id === guardedBlock);
       }
     }
   }

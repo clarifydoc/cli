@@ -28,10 +28,13 @@ type EdgeMap = Readonly<Record<string, readonly string[]>>;
  * The import graph a cycle is judged on: without its type-only edges and
  * without the edges only a dynamic `import()` states — a module loaded on
  * demand is not loaded with its importer, so nothing in such a cycle
- * initializes in the wrong order (`ProjectAnalysis.dynamicImportEdges`).
+ * initializes in the wrong order (`ProjectAnalysis.dynamicImportEdges`) — and
+ * without the edges a guard or a function scope makes load-safe (`ImportInfo.loadSafe`,
+ * `ProjectAnalysis.loadSafeEdges`): such an import cannot fail the importer's load, and
+ * the failure of the module it names is caught or happens later.
  */
-export function runtimeGraph(graph: EdgeMap, typeOnly: EdgeMap | undefined, dynamic?: EdgeMap): Record<string, string[]> {
-  const drops = [typeOnly, dynamic].filter((d): d is EdgeMap => !!d && Object.keys(d).length > 0);
+export function runtimeGraph(graph: EdgeMap, typeOnly: EdgeMap | undefined, dynamic?: EdgeMap, loadSafe?: EdgeMap): Record<string, string[]> {
+  const drops = [typeOnly, dynamic, loadSafe].filter((d): d is EdgeMap => !!d && Object.keys(d).length > 0);
   if (drops.length === 0) return graph as Record<string, string[]>;
   const out: Record<string, string[]> = {};
   for (const [from, tos] of Object.entries(graph)) {
@@ -39,4 +42,27 @@ export function runtimeGraph(graph: EdgeMap, typeOnly: EdgeMap | undefined, dyna
     out[from] = drop.length ? tos.filter((t) => !drop.includes(t)) : [...tos];
   }
   return out;
+}
+
+/**
+ * The cycles of `cycles` (strongly connected groups of `graph`) that can fail while their modules load: every group
+ * with at least one edge between its members that reads a name at load (an edge outside `ProjectAnalysis.lateReadEdges`).
+ * A group whose edges all read their names only inside function bodies is static-only: it is no critical cycle. The group is judged whole, not by the graph without the
+ * safe edges: `A` reading `B` only in a function while `B` extends a class of `A` still fails when `B` loads first.
+ */
+export function loadFailingCycles(cycles: readonly string[][], graph: EdgeMap, lateReads: EdgeMap | undefined): string[][] {
+  if (!lateReads || Object.keys(lateReads).length === 0) return cycles as string[][];
+  return cycles.filter((group) => !isLateReadGroup(group, graph, lateReads));
+}
+
+/** Whether every edge between the members of `group` is one no import reads a name through at load. */
+export function isLateReadGroup(group: readonly string[], graph: EdgeMap, lateReads: EdgeMap): boolean {
+  const members = new Set(group);
+  for (const from of group) {
+    const safe = lateReads[from];
+    for (const to of graph[from] ?? []) {
+      if (members.has(to) && !safe?.includes(to)) return false;
+    }
+  }
+  return true;
 }

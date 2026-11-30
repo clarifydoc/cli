@@ -145,6 +145,8 @@ export const PROJECT_ANALYSIS_FIELDS: Presence<ProjectAnalysis> = {
   typeOnlyEdges: "optional",
   starReexports: "optional",
   dynamicImportEdges: "optional",
+  loadSafeEdges: "optional",
+  lateReadEdges: "optional",
   paramOrigins: "optional",
   paramColumns: "optional",
   communityNames: "optional",

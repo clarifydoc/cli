@@ -10,7 +10,7 @@ import type {
 } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
 import { findCircularDeps } from "./health-scorer.js";
-import { runtimeGraph } from "./import-kinds.js";
+import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
 import { overlayNumbers, type RefactorPressureConfigInput } from "./project-config.js";
 
 /**
@@ -159,6 +159,9 @@ export interface RefactorPressureInput {
   typeOnlyEdges?: Record<string, string[]>;
   /** Import edges only a dynamic `import()` states: a cycle they close is no load-order cycle. */
   dynamicImportEdges?: Record<string, string[]>;
+  loadSafeEdges?: Record<string, string[]>;
+  /** Import edges no import reads a name through at load: a cycle of only these cannot fail at load. */
+  lateReadEdges?: Record<string, string[]>;
   /** The import cycles, when the caller computed them once for every consumer; else computed here. */
   cycles?: readonly string[][];
   layerViolations: readonly LayerViolation[];
@@ -214,7 +217,8 @@ export function computeRefactorPressure(input: RefactorPressureInput): RefactorP
   const churnByFile = input.fileChurn ? new Map(input.fileChurn.map((c) => [c.file, c])) : null;
 
   const inCycle = new Set<string>();
-  const cycles = input.cycles ?? findCircularDeps(runtimeGraph(input.componentGraph, input.typeOnlyEdges, input.dynamicImportEdges));
+  const runtimeEdges = input.cycles ? undefined : runtimeGraph(input.componentGraph, input.typeOnlyEdges, input.dynamicImportEdges, input.loadSafeEdges);
+  const cycles = input.cycles ?? loadFailingCycles(findCircularDeps(runtimeEdges!), runtimeEdges!, input.lateReadEdges);
   for (const scc of cycles) for (const f of scc) inCycle.add(f);
 
   const violationsByFile = new Map<string, number>();

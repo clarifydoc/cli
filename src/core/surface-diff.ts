@@ -1,6 +1,6 @@
 import type { ApiRouteLink, JsonSchemaNode, ProjectAnalysis, RouteInfo } from "../types/analysis.js";
 import { findCircularDeps } from "./health-scorer.js";
-import { runtimeGraph } from "./import-kinds.js";
+import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
 import { isTestFile } from "./test-file-detector.js";
 import { mdCode, mdText } from "./markdown-escape.js";
 
@@ -63,7 +63,7 @@ export interface SurfaceDiff {
   cycles?: { introduced: string[][]; grown: Array<{ files: string[]; added: string[] }> };
 }
 
-type Summary = Pick<ProjectAnalysis, "routeMap"> & Partial<Pick<ProjectAnalysis, "apiRouteLinks" | "apiCalls" | "dataFlows" | "componentGraph" | "typeOnlyEdges" | "dynamicImportEdges" | "fileLayerMap">>;
+type Summary = Pick<ProjectAnalysis, "routeMap"> & Partial<Pick<ProjectAnalysis, "apiRouteLinks" | "apiCalls" | "dataFlows" | "componentGraph" | "typeOnlyEdges" | "dynamicImportEdges" | "loadSafeEdges" | "lateReadEdges" | "fileLayerMap">>;
 
 /** The import cycles of an analysis, each a sorted file list. */
 function cyclesOf(s: Summary): string[][] {
@@ -71,7 +71,8 @@ function cyclesOf(s: Summary): string[][] {
   const isTest = (f: string) => s.fileLayerMap?.[f] === "test" || isTestFile(f);
   const graph: Record<string, string[]> = {};
   for (const [from, tos] of Object.entries(s.componentGraph)) if (!isTest(from)) graph[from] = tos.filter((t) => !isTest(t));
-  return findCircularDeps(runtimeGraph(graph, s.typeOnlyEdges, s.dynamicImportEdges)).map((c) => [...c].sort());
+  const rg = runtimeGraph(graph, s.typeOnlyEdges, s.dynamicImportEdges, s.loadSafeEdges);
+  return loadFailingCycles(findCircularDeps(rg), rg, s.lateReadEdges).map((c) => [...c].sort());
 }
 
 /** Cycles the head introduced or grew, judged against the base's. */

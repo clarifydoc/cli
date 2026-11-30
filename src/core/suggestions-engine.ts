@@ -3,7 +3,7 @@ import type {
   DuplicateGroup, LayerViolation, BlastRadiusInfo, HealthScore, Suggestion,
   RefactorPressureInfo, DeadCodeReport,
 } from "../types/analysis.js";
-import { runtimeGraph } from "./import-kinds.js";
+import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
 import { cycleChain, findCircularDeps } from "./health-scorer.js";
 import { describeDrivers, describeGates } from "./refactor-pressure.js";
 import { isTestFile, testSubjectStem } from "./test-file-detector.js";
@@ -52,6 +52,9 @@ interface SuggestionInput {
   typeOnlyEdges?: Record<string, string[]>;
   /** Import edges only a dynamic `import()` states (import-kinds.ts): a cycle they close is no load-order cycle. */
   dynamicImportEdges?: Record<string, string[]>;
+  loadSafeEdges?: Record<string, string[]>;
+  /** Import edges no import reads a name through at load: a cycle of only these cannot fail at load. */
+  lateReadEdges?: Record<string, string[]>;
   /** The import cycles, when the caller computed them once for every consumer; else computed here. */
   cycles?: readonly string[][];
   /** Files placed by path in a layer their content contradicts (analyzer `layerDisagreements`). */
@@ -119,8 +122,8 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
   }
 
   // ── Critical: Circular dependencies (reuse Tarjan SCC from health-scorer) ──
-  const graph = runtimeGraph(input.componentGraph, input.typeOnlyEdges, input.dynamicImportEdges);
-  const cycles = input.cycles ?? findCircularDeps(graph);
+  const graph = runtimeGraph(input.componentGraph, input.typeOnlyEdges, input.dynamicImportEdges, input.loadSafeEdges);
+  const cycles = input.cycles ?? loadFailingCycles(findCircularDeps(graph), graph, input.lateReadEdges);
   for (const cycle of cycles.slice(0, 5)) {
     // A path the imports really take, not the group's members in stack order.
     const chain = cycleChain(graph, cycle);

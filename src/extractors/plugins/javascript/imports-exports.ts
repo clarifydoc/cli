@@ -7,6 +7,7 @@ import { escapeRegex } from "../shared/path-utils.js";
 import { wrappedDefaultName } from "./wrapped-functions.js";
 import { tableEntry } from "./functions-classes.js";
 import { moduleLoaders } from "./loaded-members.js";
+import { jsLoadTimeNames } from "./load-time.js";
 
 /** Initializer node types that make a `const` export a function. */
 const FUNCTION_VALUE_TYPES: ReadonlySet<string> = new Set([
@@ -151,6 +152,12 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
     }
     // Scripts it starts as processes (`fork("./worker.js")`): run, not loaded.
     imports.push(...spawnImports(sourceText, "js"));
+    // A static import whose names the module never reads while it loads cannot fail the importer's load.
+    const statics = this.bindings.filter((b) => !b.info.isType && !b.info.dynamic);
+    if (statics.length) {
+      const reads = jsLoadTimeNames(tree.rootNode);
+      for (const b of statics) if (!b.names.some((n) => reads.has(n))) b.info.lateReads = true;
+    }
     // A template beside the script (Vue, Svelte) uses imports the script never mentions.
     if (!opts.embedded && this.bindings.length) markUnusedBindings(sourceText, this.bindings);
     this.bindings = [];

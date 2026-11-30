@@ -102,7 +102,7 @@ import { computeRefactorPressure, resolveRefactorPressureConfig } from "./refact
 import { loadProjectConfig, matchesAnyGlob, resolveArchitectureOverrides } from "./project-config.js";
 import { applySecurityRules } from "./security-rules.js";
 import { externalServices } from "./external-services.js";
-import { runtimeGraph, typeOnlyEdges } from "./import-kinds.js";
+import { loadFailingCycles, runtimeGraph, typeOnlyEdges } from "./import-kinds.js";
 import { rankDataFlows } from "./flow-criticality.js";
 import { insideRoot } from "./inside-root.js";
 import { checkDocReferences, docReferences, resolveDocLinks, type DocReference } from "./doc-drift.js";
@@ -1397,7 +1397,10 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const typeOnlyImports: Record<string, string[]> = {};
   // Edges only a dynamic `import()` states: loaded on demand, so no cycle they close is a load-order cycle.
   const dynamicImportEdges: Record<string, string[]> = {};
-  const componentGraph = buildComponentGraph(allAnalyses, typeOnlyImports, dynamicImportEdges, importDirectory, (source) => namesWorkspacePackage(projectRoot, source), subProjects, pluginScope, declaredPackageImports(externalPackages));
+  // Edges every import of which is load-safe (`ImportInfo.loadSafe`), and edges no import reads a name through at load.
+  const loadSafeEdges: Record<string, string[]> = {};
+  const lateReadEdges: Record<string, string[]> = {};
+  const componentGraph = buildComponentGraph(allAnalyses, typeOnlyImports, dynamicImportEdges, importDirectory, (source) => namesWorkspacePackage(projectRoot, source), subProjects, pluginScope, declaredPackageImports(externalPackages), loadSafeEdges, lateReadEdges);
   progress.status("Building link graph...");
   const linkGraph = buildLinkGraph(allAnalyses);
   progress.status("Resolving cross-file symbols...");
@@ -2074,7 +2077,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
       componentGraph,
       fileLayerMap,
       architecture.rules,
-      runtimeGraph(componentGraph, typeOnly, dynamicImportEdges),
+      runtimeGraph(componentGraph, typeOnly, dynamicImportEdges, loadSafeEdges),
     ),
   ].filter(
     (v) => !isUnauthored(v.sourceFile) && !isUnauthored(v.targetFile),
@@ -2496,7 +2499,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   for (const [src, targets] of Object.entries(componentGraph)) {
     if (isCycleCandidate(src)) cycleGraph[src] = targets.filter(isCycleCandidate);
   }
-  const importCycles = findCircularDeps(runtimeGraph(cycleGraph, typeOnly, dynamicImportEdges));
+  const runtimeCycleGraph = runtimeGraph(cycleGraph, typeOnly, dynamicImportEdges, loadSafeEdges);
+  const importCycles = loadFailingCycles(findCircularDeps(runtimeCycleGraph), runtimeCycleGraph, lateReadEdges);
   const refactorPressure = computeRefactorPressure({
     analyses: allAnalyses,
     complexity,
@@ -2586,6 +2590,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     componentGraph,
     typeOnlyEdges: typeOnly,
     dynamicImportEdges,
+    loadSafeEdges,
+    lateReadEdges,
     cycles: importCycles,
     patterns,
     // The grade is about this analysis: another tool's findings stay out of it.
@@ -2661,6 +2667,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const suggestions = generateSuggestions({
     typeOnlyEdges: typeOnly,
     dynamicImportEdges,
+    loadSafeEdges,
+    lateReadEdges,
     cycles: importCycles,
     layerConflicts: layerSplit.conflicts,
     analyses: allAnalyses,
@@ -2718,6 +2726,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     ...(Object.keys(typeOnly).length ? { typeOnlyEdges: typeOnly } : {}),
     ...(Object.keys(starReexports).length ? { starReexports } : {}),
     ...(Object.keys(dynamicImportEdges).length ? { dynamicImportEdges } : {}),
+    ...(Object.keys(loadSafeEdges).length ? { loadSafeEdges } : {}),
+    ...(Object.keys(lateReadEdges).length ? { lateReadEdges } : {}),
     linkGraph,
     interactiveElements: allInteractiveElements,
     componentUsage: allComponentUsage,
@@ -3924,6 +3934,10 @@ export function buildComponentGraph(
   packageScope?: ReadonlySet<Language>,
   /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
   declaredPackage?: (source: string, language: Language) => boolean,
+  /** Filled with each file's edges every import of which is load-safe (`ImportInfo.loadSafe`): the importer cannot fail loading through them. */
+  loadSafeOut?: Record<string, string[]>,
+  /** Filled with each file's edges no import of which reads a name at load (`ImportInfo.lateReads` or `loadSafe`). */
+  lateReadOut?: Record<string, string[]>,
 ): Record<string, string[]> {
   const graph: Record<string, string[]> = {};
 
@@ -4109,6 +4123,10 @@ export function buildComponentGraph(
     const valueRefs = new Set<string>();
     /** Targets something other than a dynamic `import()` reaches; an edge outside it is dynamic-only. */
     const staticRefs = new Set<string>();
+    /** Targets something that can fail at load reaches: an import not stated load-safe, a rendered component. */
+    const loadRefs = new Set<string>();
+    /** Targets some import reads a name through while the importer loads (not `lateReads`, not `loadSafe`). */
+    const readRefs = new Set<string>();
 
     // Symbols this file actually uses — type-position references plus called
     // names. Gates the bare-namespace fallback (step 3) so a leftover
@@ -4140,6 +4158,8 @@ export function buildComponentGraph(
         refSet.add(target);
         if (!imp.isType) valueRefs.add(target);
         if (!imp.dynamic) staticRefs.add(target);
+        if (!imp.loadSafe) loadRefs.add(target);
+        if (!imp.loadSafe && !imp.lateReads) readRefs.add(target);
       };
       // 0. A script it RUNS, named relative to where it runs (`spawn("node", ["tools/import.js"])`,
       // `subprocess.run(["bash", "tools/x.sh"])`): the path under the nearest directory, from the
@@ -4337,6 +4357,8 @@ export function buildComponentGraph(
           refSet.add(match);
           valueRefs.add(match); // a rendered component is a runtime dependency
           staticRefs.add(match);
+          loadRefs.add(match);
+          readRefs.add(match);
         }
       }
     }
@@ -4360,6 +4382,8 @@ export function buildComponentGraph(
           refSet.add(declared[0]!);
           valueRefs.add(declared[0]!);
           staticRefs.add(declared[0]!);
+          loadRefs.add(declared[0]!);
+          readRefs.add(declared[0]!);
           continue;
         }
         const files = customElToFiles.get(normTag(name));
@@ -4369,6 +4393,8 @@ export function buildComponentGraph(
           refSet.add(target);
           valueRefs.add(target);
           staticRefs.add(target);
+          loadRefs.add(target);
+          readRefs.add(target);
         }
       }
     }
@@ -4379,6 +4405,10 @@ export function buildComponentGraph(
       if (typeOnly.length && typeOnlyOut) typeOnlyOut[a.filePath] = typeOnly;
       const dynamicOnly = [...refSet].filter((t) => !staticRefs.has(t) && valueRefs.has(t));
       if (dynamicOnly.length && dynamicOut) dynamicOut[a.filePath] = dynamicOnly.sort();
+      const safeOnly = [...refSet].filter((t) => staticRefs.has(t) && valueRefs.has(t) && !loadRefs.has(t));
+      if (safeOnly.length && loadSafeOut) loadSafeOut[a.filePath] = safeOnly.sort();
+      const lateOnly = [...refSet].filter((t) => staticRefs.has(t) && valueRefs.has(t) && !readRefs.has(t));
+      if (lateOnly.length && lateReadOut) lateReadOut[a.filePath] = lateOnly.sort();
     }
   }
 

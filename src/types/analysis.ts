@@ -993,6 +993,19 @@ export interface ImportInfo {
    */
   dynamic?: true;
   /**
+   * Loading the importer cannot fail through this import, whichever module loads first: Python's
+   * `try: … except ImportError:` guards it, or it sits inside a function (the module loads when that runs). A cycle it
+   * closes has no load-order consequence (`ProjectAnalysis.loadSafeEdges`). Absent for any other import.
+   */
+  loadSafe?: true;
+  /**
+   * No name this import binds is read while the importer loads: a JS/TS `import { x }` or a Python `import m` whose
+   * names appear only inside function bodies (nothing at the top level, in a class header, a decorator, a default
+   * value or a function the top level runs reads them). The import still orders the load: a cycle fails when another
+   * of its edges does read at load (`ProjectAnalysis.lateReadEdges`). Absent when a name is read, or not known.
+   */
+  lateReads?: true;
+  /**
    * A named import bound under another local name: local → the name the module
    * declares (`import { addPlayer as signPlayer }`, `const { getClub: fetchClub } =
    * require()`, Python `from m import f as g`, PHP `use App\Models\Player as
@@ -5760,6 +5773,18 @@ export interface ProjectAnalysis {
    * cycles are judged without them, like type-only edges.
    */
   dynamicImportEdges?: Record<string, string[]>;
+  /**
+   * Edges of `componentGraph` every import of which is `ImportInfo.loadSafe` (an `except ImportError` guard catches
+   * the failure, or the import sits inside a function): cycles are judged without them, like dynamic edges, and
+   * listed apart.
+   */
+  loadSafeEdges?: Record<string, string[]>;
+  /**
+   * Edges of `componentGraph` no import of which reads a name at load (`ImportInfo.lateReads` or `loadSafe`). A cycle
+   * whose every edge is one of these cannot fail at load and is listed apart, not counted; one with an edge outside
+   * the set stays a cycle that can.
+   */
+  lateReadEdges?: Record<string, string[]>;
   /** Credentials found in git history's added lines (`analyze --history-secrets`, core/history-secrets.ts), masked. */
   historySecrets?: import("../core/history-secrets.js").HistorySecretsReport;
   /** What the project's Markdown names — paths, routes, class members — that the tree no longer bears out (core/doc-drift.ts). */
