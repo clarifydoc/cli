@@ -741,6 +741,7 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
       if (/\b(?:final|required|this\.|VoidCallback|Function)\b/.test(line.slice(0, m.index + 2))) continue;
       const valueAt = m.index + m[0].length - m[2]!.length;
       const head = line.slice(valueAt).trimStart();
+      const headAt = line.length - head.length;
       const closure = /^\([^()]*\)\s*(?:async\s*)?(=>|\{)/.exec(head);
       if (!closure) {
         // `onTap: onTap`, `onTap: widget.onTap`: the click runs the callback the widget is handed.
@@ -748,12 +749,10 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
         // `onTap: onTap⏎ ? () { … }⏎ : null`: the value goes on over lines as a conditional, which the element expands.
         const continued = bare && head.length === bare[0].length && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
         if (bare && !continued && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
-          const at = valueAt + (line.slice(valueAt).length - head.length);
-          out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: at, end: i, endCol: at + bare[1]!.length, bare: bare[1]! });
+          out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt, end: i, endCol: headAt + bare[1]!.length, bare: bare[1]! });
         }
         continue;
       }
-      const headAt = valueAt + (line.slice(valueAt).length - head.length);
       const span = closureEnd(lines, i, headAt);
       if (!span) continue;
       // `() => _save(ctx)` forwards to a named function: that name is the handler.

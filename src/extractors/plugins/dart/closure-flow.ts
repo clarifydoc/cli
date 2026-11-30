@@ -63,15 +63,14 @@ export function closureValueFlow(lines: readonly string[], analysis: FileAnalysi
   }
 }
 
-/** The callback a closure stands for when its event's value is only that name (`onTap: widget.onTap`), else null. */
+/**
+ * The callback a closure stands for when its event's value is only that name (`onTap: widget.onTap`), else null. The
+ * call `flutterClosureFunctions` writes for such a value sits at the value's column, so the text from there is the
+ * value itself; a call a written closure makes is followed by its arguments and never reads as a bare name.
+ */
 function bareHandler(lines: readonly string[], closure: FunctionInfo): { call: string; member: string } | null {
   const call = closure.calls.length === 1 ? closure.calls[0]! : null;
-  const event = /^<(\w+)@\d+>$/.exec(closure.name)?.[1];
-  if (!call || !event || closure.endLine !== closure.line) return null;
-  const text = lines[closure.line - 1] ?? "";
-  const at = text.search(new RegExp(`\\b${event}\\s*:\\s*`));
-  if (at < 0) return null;
-  const head = text.slice(at).replace(new RegExp(`^${event}\\s*:\\s*`), "");
-  const bare = BARE_CALLBACK.exec(head);
+  if (!call || call.column === undefined || closure.endLine !== closure.line) return null;
+  const bare = BARE_CALLBACK.exec((lines[closure.line - 1] ?? "").slice(call.column));
   return bare && bare[1] === call.name ? { call: call.name, member: bare[2]! } : null;
 }
