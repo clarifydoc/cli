@@ -4,7 +4,7 @@ import type { DispatchResolver } from "../../dispatch/base.js";
 import { resolveTarget, buildFilePathMap } from "../../shared/link-scoring.js";
 import { propFunctionName } from "./markup-calls.js";
 import { WHOLE_SLOT_PROPS } from "./template-scopes.js";
-import { dispatchMapHoldersOf, type MapHeld } from "./dispatch-map-props.js";
+import { dispatchMapHoldersOf, importedBindings, type MapHeld } from "./dispatch-map-props.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { destructuredArrayProps, destructuredProps, destructuredRest } from "../../shared/destructuring.js";
 
@@ -602,7 +602,13 @@ export class JsPropCallbackResolver implements DispatchResolver {
       if (els.length === 0 && !parent.functionProps?.length && renamed.length === 0) continue;
       const subByKey = new Map<string, string>([...(autoImported.get(parent.projectId ?? "") ?? []), ...globals]);
       for (const sub of parent.subComponents ?? []) if (sub.importSource && !sub.global) subByKey.set(tagKey(sub.name), sub.importSource);
+      // A bare name the parent imports from a project module (`onClose={closeBench}`): the function is that module's export.
+      const parentImports = importedBindings(parent.imports);
       const bind = (line: number, component: string, prop: string, handler: string, bound?: string, importSource?: string, creator?: string, handlerImport?: { source: string; name: string }, owner?: FileAnalysis) => {
+        if (!handlerImport && !owner && !bound && !creator) {
+          const named = cleanHandler(handler);
+          handlerImport = named && !handler.startsWith("<") ? parentImports.get(named) : undefined;
+        }
         const src = importSource ?? subByKey.get(tagKey(component));
         let childFile = src ? resolveTarget(src, parent.filePath, filePathMap) : null;
         // A component the parent's own file declares (`const FollowButton = props => …`, beside its user): keyed by the pair.
@@ -813,6 +819,9 @@ export class JsPropCallbackResolver implements DispatchResolver {
             return !!bound && name === bound + (slot[2] ?? "");
           }
           const local = propLocalOf(child, head, line);
+          // A Svelte component's `let { onClose: close } = $props()` runs the prop as `close`.
+          const renamed = local === undefined ? child.propLocals?.[head] : undefined;
+          if (renamed) return name === renamed + member;
           // `actions.map((a) => a.run())` over the prop: the element's member is the prop's `actions.run`.
           if (member && propElementsOf(child, local ? [local] : [`props.${head}`, `this.props.${head}`], line).some((e) => name === e + member)) return true;
           if (local !== undefined) return local !== null && name === local + member;
@@ -840,7 +849,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
           if (!el.handler || (within && (el.line < within.line || el.line > within.endLine))) return false;
           const handler = cleanHandler(el.handler);
           if (!handler) return false;
-          if (childFile.endsWith(".svelte")) return handler === prop;
+          if (childFile.endsWith(".svelte")) return handler === (child.propLocals?.[prop] ?? prop);
           // `x.run()` in a loop `v-for="x in extra"` over the prop: its `extra.run`.
           if (member && el.scope?.some((sc) => sc.fromProp === head && el.handler!.replace(/\(.*$/s, "").trim() === `${sc.name}${member}`)) return true;
           const local = propLocalOf(child, head, el.line);

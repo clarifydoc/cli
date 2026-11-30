@@ -54,6 +54,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   reactiveCells: "optional",
   dynamicEmits: "optional",
   declaredProps: "optional",
+  propLocals: "optional",
   componentName: "optional",
   declaredEmits: "optional",
   eventLiterals: "optional",

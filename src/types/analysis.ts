@@ -487,9 +487,15 @@ export interface FileAnalysis {
   dynamicEmits?: number[];
   /**
    * The props a Vue component declares (`defineProps([...])`, `defineProps({...})`, `defineProps<{...}>()`,
-   * `withDefaults(…)`, the Options API `props:` key), by name as written. Absent where it declares none.
+   * `withDefaults(…)`, the Options API `props:` key) or a Svelte one (`let { a, b } = $props()`, `export let a`), by
+   * name as written. Absent where it declares none.
    */
   declaredProps?: string[];
+  /**
+   * The local a Svelte component binds a prop to when it renames it (`let { onClose: close } = $props()` →
+   * `{ onClose: "close" }`): the prop's call is `close()`. Absent where no prop is renamed.
+   */
+  propLocals?: Record<string, string>;
   /** A Vue component's literal Options API `name` — the key `Vue.component(c.name, c)` registers it under. */
   componentName?: string;
   /**

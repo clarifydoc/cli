@@ -247,6 +247,40 @@ export function extractSvelteInteractiveElements(
   return elements;
 }
 
+/** Attribute names no function rides on, whatever the value spells. */
+const NOT_A_FUNCTION_PROP = /^(?:class|style|this|slot|id|key|href|src|alt|name|type|value|title)$/;
+
+/** `(club) => signPlayer(club)`, `async () => { await signPlayer() }`: the first function an arrow's body calls. */
+const INLINE_CALL = /^(?:async\s+)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{?\s*(?:(?:void|await|return)\s+)?([A-Za-z_$][\w$]*)\s*\(/;
+
+/**
+ * The functions a template hands a component by name as a prop under any name (`release={releasePlayer}`,
+ * `{closeDialog}`): a bare identifier `handsOn` accepts. An `on…` callback is an interactive element already, a
+ * directive (`bind:`, `use:`, `class:`) is none, and a name `handsOn` refuses (`title={label}`) is data.
+ */
+export function extractSvelteFunctionProps(
+  markup: string,
+  handsOn: (name: string) => boolean,
+): Array<{ component: string; prop: string; handler: string; line: number }> {
+  const out: Array<{ component: string; prop: string; handler: string; line: number }> = [];
+  let line = 1;
+  let at = 0;
+  for (const { tag, index, attrs } of scanSvelteTags(markup)) {
+    if (!/^[A-Z]/.test(tag) && !tag.includes(".")) continue;
+    for (const a of attrs) {
+      const name = a.name;
+      if (name.includes(":") || /^on[A-Z]/.test(name) || NOT_A_FUNCTION_PROP.test(name) || name.startsWith("...") || a.value === null) continue;
+      const raw = a.value.trim();
+      // An inline closure hands on the function it calls first (`() => signPlayer('9')`), as an `on…` prop's does.
+      const value = /^[A-Za-z_$][\w$]*$/.test(raw) ? raw : INLINE_CALL.exec(raw)?.[1] ?? "";
+      if (!value || !handsOn(value)) continue;
+      for (; at < index; at++) if (markup[at] === "\n") line++;
+      out.push({ component: tag, prop: name, handler: value, line });
+    }
+  }
+  return out;
+}
+
 /**
  * Normalize a handler expression to a short name (`() => save()` → `save`, `() => { void run({ id }); }` → `run`).
  * A Svelte store auto-subscription call (`() => $table.previousPage()`, `$table.nextPage`) becomes the store's

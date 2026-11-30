@@ -1,8 +1,11 @@
 import type { PreprocessOutcome } from "../../../types/language-plugin.js";
 import {
   parseSvelteSfc,
+  extractSvelteFunctionProps,
   extractSvelteInteractiveElements,
 } from "../../../parsers/svelte-sfc.js";
+import { destructuredProps } from "../../shared/destructuring.js";
+import { importedBindings } from "./dispatch-map-props.js";
 import { routeFromSegments } from "./routes/file-routes.js";
 import { withMarkupExpressions } from "./markup-expressions.js";
 import { blankExceptScripts } from "../../../parsers/vue-sfc.js";
@@ -43,6 +46,18 @@ export function sveltePreprocess(
         analysis.interactiveElements.push(
           ...extractSvelteInteractiveElements(sfc.template, svelteKitPagePath(relativePath)),
         );
+      }
+
+      // The props the script takes (`let { onClose: close } = $props()`, `export let release`), and the functions the
+      // template hands a child under any name: the resolver joins the child's call of the prop to the function.
+      const taken = svelteScriptProps(sfc.script ?? "");
+      if (taken.names.length > 0) analysis.declaredProps = taken.names;
+      if (Object.keys(taken.locals).length > 0) analysis.propLocals = taken.locals;
+      if (sfc.template && /<[A-Z]|<[a-z]\w*\./.test(sfc.template)) {
+        const own = new Set(analysis.functions.filter((f) => f.name !== "<setup>" && !f.name.includes(".")).map((f) => f.name));
+        const imported = importedBindings(analysis.imports);
+        const handed = extractSvelteFunctionProps(sfc.template, (name) => own.has(name) || imported.has(name));
+        if (handed.length > 0) analysis.functionProps = [...(analysis.functionProps ?? []), ...handed];
       }
 
       for (const comp of sfc.templateComponents) {
@@ -105,4 +120,32 @@ function withAwaitedExpressions(raw: string, blanked: string): string {
 function svelteKitPagePath(relativePath: string): string | undefined {
   const m = relativePath.replace(/\\/g, "/").match(/^(?:src\/)?routes\/(.*)\+page\.svelte$/);
   return m ? routeFromSegments(m[1]!) : undefined;
+}
+
+/**
+ * The props a Svelte script takes: the keys of `let { a, b: local = fallback, ...rest } = $props()` (the local a
+ * renamed one is called by) and each `export let name`. A component taking `$props()` whole names none.
+ */
+export function svelteScriptProps(script: string): { names: string[]; locals: Record<string, string> } {
+  const names: string[] = [];
+  const locals: Record<string, string> = {};
+  for (const m of script.matchAll(/\b(?:let|const)\s*\{/g)) {
+    const open = m.index! + m[0].length - 1;
+    let depth = 0;
+    let close = -1;
+    for (let i = open; i < script.length; i++) {
+      const ch = script[i]!;
+      if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) { close = i; break; }
+    }
+    if (close < 0) continue;
+    // After the pattern: an optional type annotation, then the rune.
+    if (!/^\s*(?::[\s\S]{0,800}?)?=\s*\$props\s*\(\s*\)/.test(script.slice(close + 1, close + 900))) continue;
+    for (const [prop, local] of destructuredProps(script.slice(open, close + 1))) {
+      names.push(prop);
+      if (local && local !== prop) locals[prop] = local;
+    }
+  }
+  for (const m of script.matchAll(/^[ \t]*export\s+let\s+([A-Za-z_$][\w$]*)/gm)) names.push(m[1]!);
+  return { names: [...new Set(names)], locals };
 }
