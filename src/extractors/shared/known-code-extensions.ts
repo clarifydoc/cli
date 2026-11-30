@@ -13,7 +13,6 @@ export const KNOWN_CODE_EXTENSIONS: Readonly<Record<string, string>> = {
   ".purs": "PureScript",
   ".rei": "Reason",
   ".tcl": "Tcl",
-  ".nix": "Nix",
   ".gd": "GDScript",
   ".gdshader": "Godot shader",
   ".luau": "Luau",

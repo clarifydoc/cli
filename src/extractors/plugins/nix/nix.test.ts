@@ -92,6 +92,51 @@ describe("Nix file inputs and inherit", () => {
   });
 });
 
+describe("Nix binding shapes", () => {
+  it("ends a binding past hyphenated and dotted names that spell let or in", () => {
+    const a = analyze([
+      "{ common }:",
+      "{",
+      "  mkClub = x:",
+      "    let sub-in = 1;",
+      "        in-use = 2;",
+      "    in common.build-in x;",
+      "  mkCup = x: cup.in x;",
+      "  other = y: y;",
+      "}",
+    ].join("\n"));
+    expect(fn(a, "mkClub")!.endLine).toBe(6);
+    expect(fn(a, "mkCup")!.endLine).toBe(7);
+    expect(fn(a, "other")!.line).toBe(8);
+  });
+
+  it("reads a head that starts on the line after the equals sign", () => {
+    const a = analyze([
+      "{ common }:",
+      "{",
+      "  signNew =",
+      "    x: common.mkBadge x;",
+      "  signOld =",
+      "    { a, b ? 2 }:",
+      "    common.mkBadge a;",
+      "  plain =",
+      "    common;",
+      "}",
+    ].join("\n"));
+    expect(a.functions.map((f) => f.name).filter((n) => n !== "<setup>").sort()).toEqual(["signNew", "signOld"]);
+    expect(fn(a, "signNew")!.endLine).toBe(4);
+    expect(fn(a, "signOld")!.params.map((p) => p.name)).toEqual(["a", "b"]);
+    expect(fn(a, "signOld")!.endLine).toBe(7);
+    expect(calls(a, "signOld")).toEqual(["common.mkBadge"]);
+  });
+
+  it("reads a # inside a URL as text and import ./. as the directory", () => {
+    const a = analyze(["{", "  url = http://example.com/page#top;", "  f = x: g x;", "  g = y: y;", "  d = import ./.;", "}"].join("\n"));
+    expect(fn(a, "f")!.calls.map((c) => c.name)).toEqual(["g"]);
+    expect(a.imports.map((i) => i.source)).toEqual(["./default.nix"]);
+  });
+});
+
 describe("Nix calls across files", () => {
   const files: Record<string, string> = {
     "nix/pitch.nix": "{ pkgs }:\n{\n  laySod = size: pkgs.runCommand \"sod\" { } size;\n  mowLines = size: laySod size;\n}\n",

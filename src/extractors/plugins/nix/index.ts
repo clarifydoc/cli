@@ -62,7 +62,7 @@ function blank(text: string): string {
   let i = 0;
   while (i < text.length) {
     const c = text[i]!;
-    if (c === "#") {
+    if (c === "#" && (i === 0 || /[\s;{}()\[\],]/.test(text[i - 1]!))) {
       let e = text.indexOf("\n", i);
       if (e < 0) e = text.length;
       wipe(i, e);
@@ -85,24 +85,20 @@ function blank(text: string): string {
   return out.join("");
 }
 
-let lastIn: readonly string[] | null = null;
-let lastOut: readonly string[] = [];
-/** The file's lines as code only. Memoized on the last input: the spec asks once per declaration. */
+const codeCache = new WeakMap<readonly string[], readonly string[]>();
+/** The file's lines as code only. Memoized per lines array: the spec asks once per declaration. */
 function codeLines(lines: readonly string[]): readonly string[] {
-  if (lines === lastIn) return lastOut;
-  lastIn = lines;
-  lastOut = blank(lines.join("\n")).split("\n");
-  return lastOut;
+  let out = codeCache.get(lines);
+  if (!out) codeCache.set(lines, (out = blank(lines.join("\n")).split("\n")));
+  return out;
 }
 
-let lastCallIn: readonly string[] | null = null;
-let lastCallOut: readonly string[] = [];
+const callCache = new WeakMap<readonly string[], readonly string[]>();
 /** The call scan's lines: code only, and an `inherit a b;` statement blanked (its names are bound, not applied). */
 function callLines(lines: readonly string[]): readonly string[] {
-  if (lines === lastCallIn) return lastCallOut;
-  lastCallIn = lines;
-  lastCallOut = codeLines(lines).join("\n").replace(/\binherit\b[^;]*;/g, (t) => t.replace(/[^\n]/g, " ")).split("\n");
-  return lastCallOut;
+  let out = callCache.get(lines);
+  if (!out) callCache.set(lines, (out = codeLines(lines).join("\n").replace(/\binherit\b[^;]*;/g, (t) => t.replace(/[^\n]/g, " ")).split("\n")));
+  return out;
 }
 
 /** `name = `, `a.b.name = ` — group 1 the last name segment, group 2 the text after the `=`. */
@@ -172,7 +168,7 @@ function bindingEnd(code: readonly string[], i: number): number {
   let nest = 0;
   for (let l = i; l < code.length; l++) {
     const text = l === i ? (code[l] ?? "").slice((code[l] ?? "").length - m![2]!.length) : (code[l] ?? "");
-    const re = /[{(\[]|[})\]]|;|\b(?:let|in)\b/g;
+    const re = /[{(\[]|[})\]]|;|(?<![\w'.-])(?:let|in)(?![\w'-])/g;
     let t: RegExpExecArray | null;
     while ((t = re.exec(text)) !== null) {
       const w = t[0];
@@ -184,23 +180,22 @@ function bindingEnd(code: readonly string[], i: number): number {
   return code.length;
 }
 
-let lastEndsIn: readonly string[] | null = null;
-let lastEnds: ReadonlyMap<number, number> = new Map();
+const endsCache = new WeakMap<readonly string[], ReadonlyMap<number, number>>();
 /** Every function binding's block: 0-based start line → 1-based end line. */
 function blockEnds(lines: readonly string[]): ReadonlyMap<number, number> {
-  if (lines === lastEndsIn) return lastEnds;
+  const cached = endsCache.get(lines);
+  if (cached) return cached;
   const code = codeLines(lines);
   const ends = new Map<number, number>();
   for (let i = 0; i < code.length; i++) {
     if (!BINDING.test(code[i]!)) continue;
     if (functionHead(lines, i)) ends.set(i, bindingEnd(code, i));
   }
-  lastEndsIn = lines;
-  lastEnds = ends;
+  endsCache.set(lines, ends);
   return ends;
 }
 
-const FUNCTION = new RegExp(String.raw`^\s*(?:${IDENT}\.)*(${IDENT})\s*=(?!=)\s*(?=[{\w])`);
+const FUNCTION = new RegExp(String.raw`^\s*(?:${IDENT}\.)*(${IDENT})\s*=(?!=)\s*(?=$|[{\w])`);
 
 /** Names that are keywords, never callees. */
 const KEYWORDS = new Set(["let", "in", "if", "then", "else", "with", "assert", "rec", "inherit", "or", "import", "builtins", "true", "false", "null"]);
@@ -221,7 +216,7 @@ function importOf(code: string, i: number, imports: ImportInfo[]): void {
   const re = /\b(import|callPackages?)\s+(\.{1,2}\/[\w./+-]*)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) {
-    let source = m[2]!.replace(/\/+$/, "");
+    let source = m[2]!.replace(/\/\.$/, "/").replace(/\/+$/, "");
     if (!/\.nix$/.test(source)) source += "/default.nix";
     const before = code.slice(0, m.index);
     const bound = m[1] === "import" ? BOUND.exec(before) : null;

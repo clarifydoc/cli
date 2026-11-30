@@ -22,8 +22,8 @@ describe("code no plugin reads", () => {
         "contracts/Match.ts": "export const match = 1;",
         "ui/Player.elm": "module Player exposing (..)",
         "third_party/lib/Engine.sol": "contract Engine {}",
-        "node_modules/pkg/Car.nix": "{}",
-        "garage/car.nix": "{ car = 1; }",
+        "node_modules/pkg/Car.ada": "procedure Car is begin null; end Car;",
+        "garage/car.ada": "procedure Car is begin null; end Car;",
         "ignored/Referee.sol": "contract Referee {}",
         "data/readme.txt": "{}",
         ".clarifydocignore": "ignored/\n",
@@ -35,9 +35,9 @@ describe("code no plugin reads", () => {
       const found = await discoverFiles(root);
       expect(found.files.map((f) => f.relativePath)).toEqual(["contracts/Match.ts"]);
       const unread = summarizeUnreadCode(found.unreadCode);
-      expect(unread.map((u) => `${u.extension}:${u.files}`)).toEqual([".sol:2", ".elm:1", ".nix:1"]);
+      expect(unread.map((u) => `${u.extension}:${u.files}`)).toEqual([".sol:2", ".ada:1", ".elm:1"]);
       expect(unread[0]!.examples).toEqual(["contracts/Club.sol", "contracts/Match.sol"]);
-      expect(unreadCodeLine(unread)).toBe("4 code files no plugin reads, so they are not in the map: 2 Solidity (.sol), 1 Elm (.elm), 1 Nix (.nix)");
+      expect(unreadCodeLine(unread)).toBe("4 code files no plugin reads, so they are not in the map: 2 Solidity (.sol), 1 Ada (.ada), 1 Elm (.elm)");
       expect(unreadCodeLine([])).toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
