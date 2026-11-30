@@ -60,10 +60,11 @@ export function architectureTool(ctx: ToolContext): McpTool {
       const order = (a: string[], b: string[]) => a.length - b.length || byOrdinal(a[0] ?? "", b[0] ?? "");
       // Runtime cycles; a cycle only dynamic `import()`s or type imports close is listed apart, never counted.
       const keyOf = (c: readonly string[]) => [...c].sort().join("\u0000");
-      const cycles = () => {
+      const failingCycles = () => {
         const rg = runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges, summary.loadSafeEdges);
-        return loadFailingCycles(findCircularDeps(rg), rg, summary.lateReadEdges).filter(names).sort(order);
+        return loadFailingCycles(findCircularDeps(rg), rg, summary.lateReadEdges).sort(order);
       };
+      const cycles = () => failingCycles().filter(names);
       const lazyGraph = () => runtimeGraph(graph, summary.typeOnlyEdges);
       // Static imports that cannot fail the load (names read only inside functions, an `except ImportError` guard).
       const safeGraph = () => runtimeGraph(graph, summary.typeOnlyEdges, summary.dynamicImportEdges);
@@ -175,7 +176,8 @@ export function architectureTool(ctx: ToolContext): McpTool {
         case "cycles": {
           const rows = cycles();
           const runtime = new Set(rows.map(keyOf));
-          const safe = safeCycles(runtime, new Set(rows.flat()));
+          // What a static-only cycle must not overlap is every failing cycle, not only those the `file` filter shows.
+          const safe = safeCycles(runtime, new Set(failingCycles().flat()));
           const lazy = lazyCycles(new Set([...runtime, ...safe.map(keyOf)]));
           const typeOnly = typeOnlyCycles(new Set([...runtime, ...safe.map(keyOf), ...lazy.map(keyOf)]));
           const safeLines = safe.length
