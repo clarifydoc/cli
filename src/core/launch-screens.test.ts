@@ -46,6 +46,12 @@ describe("a mobile app's launch screen", () => {
         <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
       </intent-filter>
     </activity>
+    <activity android:name=".BenchActivity" android:enabled="false">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
     <activity android:name=".TrainingActivity"/>
     <activity-alias android:name=".TrainingAlias" android:targetActivity=".TrainingActivity">
       <intent-filter>
@@ -61,6 +67,7 @@ describe("a mobile app's launch screen", () => {
     put(`${dir}/KickoffActivity.kt`, kotlin("KickoffActivity", "Activity", "startActivity(Intent(this, ClubsActivity::class.java))"));
     put(`${dir}/MatchLinkActivity.kt`, kotlin("MatchLinkActivity"));
     put(`${dir}/GarageTvActivity.kt`, kotlin("GarageTvActivity"));
+    put(`${dir}/BenchActivity.kt`, kotlin("BenchActivity"));
     put(`${dir}/TrainingActivity.kt`, kotlin("TrainingActivity"));
     put(`${dir}/SquadFragment.kt`, "package com.example.league\nimport androidx.fragment.app.Fragment\nclass SquadFragment : Fragment()\n");
     put("flutter/pubspec.yaml", "name: league\ndependencies:\n  flutter:\n    sdk: flutter\n");
@@ -102,6 +109,7 @@ class TrainingApp extends StatelessWidget {
     expect(startup("GarageTvActivity")).toBe("main");
     expect(startup("ClubsActivity")).toBeUndefined();
     expect(startup("MatchLinkActivity")).toBeUndefined();
+    expect(startup("BenchActivity")).toBeUndefined();
   });
 
   it("labels an activity and a fragment as Android screens", () => {

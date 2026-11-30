@@ -23,7 +23,7 @@ export const androidLauncherResolver: RouteResolver = {
         if (fact.kind !== ANDROID_MANIFEST) continue;
         const data = fact.data as AndroidManifestFact;
         for (const comp of data.components) {
-          if (!launcherKind(comp.filters)) continue;
+          if (comp.disabled || !launcherKind(comp.filters)) continue;
           const written = comp.target ?? comp.name;
           const found = classOf(written, data.package, inModule);
           let owner = found && inModule.find((a) => a.filePath === found.file);

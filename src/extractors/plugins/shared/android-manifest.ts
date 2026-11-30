@@ -22,6 +22,8 @@ export interface AndroidManifestFact {
     filters?: AndroidIntentFilter[];
     /** An `<activity-alias>`'s `android:targetActivity`, on the entry of the alias's own name. */
     target?: string;
+    /** `android:enabled="false"` or `tools:node="remove"`: the component is never started, so it is no launcher. */
+    disabled?: true;
   }>;
 }
 
@@ -53,15 +55,15 @@ const ATTR_RE = /\bandroid:(name|targetActivity)\s*=\s*"([^"]*)"/g;
 const FILTER_TAG_RE = /<(\/?)(activity-alias|activity|intent-filter|action|category|data)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
 const androidName = (attrs: string, attr = "name"): string | undefined => new RegExp(`\\bandroid:${attr}\\s*=\\s*"([^"]*)"`).exec(attrs)?.[1];
 
-/** The intent filters of each `<activity>` / `<activity-alias>`, keyed by the line its opening tag is on. */
-function intentFiltersByLine(text: string): Map<number, AndroidIntentFilter[]> {
+/** The intent filters of each `<activity>` / `<activity-alias>`, keyed by the offset of its opening tag (two components may share a line). */
+function intentFiltersByOffset(text: string): Map<number, AndroidIntentFilter[]> {
   const out = new Map<number, AndroidIntentFilter[]>();
   let owner: number | null = null;
   let filter: AndroidIntentFilter | null = null;
   for (const m of text.matchAll(FILTER_TAG_RE)) {
     const [, closing, tag, attrs, selfClosed] = m as unknown as [string, string, string, string, string];
     if (tag === "activity" || tag === "activity-alias") {
-      owner = closing || selfClosed ? null : text.slice(0, m.index).split("\n").length;
+      owner = closing || selfClosed ? null : m.index!;
     } else if (tag === "intent-filter") {
       if (closing) {
         if (filter && owner !== null) (out.get(owner) ?? out.set(owner, []).get(owner)!).push(filter);
@@ -87,15 +89,18 @@ export function androidManifestFacts(lines: string[], facts: RouteFact[]): void 
   const text = lines.join("\n").replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, " "));
   if (!isAndroidManifest(text)) return;
   const fact: AndroidManifestFact = { package: /<manifest\b[^>]*?\bpackage\s*=\s*"([^"]+)"/.exec(text)?.[1] ?? null, components: [] };
-  const filters = intentFiltersByLine(text);
+  const filters = intentFiltersByOffset(text);
   for (const m of text.matchAll(TAG_RE)) {
     const tag = m[1]!;
     if (!COMPONENT_TAGS.includes(tag)) continue;
     const line = text.slice(0, m.index).split("\n").length;
     const target = androidName(m[2]!, "targetActivity");
+    // `android:enabled="false"` or a merge marker `tools:node="remove"`: the platform never starts it.
+    const disabled = androidName(m[2]!, "enabled") === "false" || /\btools:node\s*=\s*"remove"/.test(m[2]!);
+    const at = m.index!;
     for (const a of m[2]!.matchAll(ATTR_RE)) {
       const own = a[1] === "name";
-      fact.components.push({ tag, name: a[2]!, line, ...(own && filters.get(line) ? { filters: filters.get(line)! } : {}), ...(own && target ? { target } : {}) });
+      fact.components.push({ tag, name: a[2]!, line, ...(own && filters.get(at) ? { filters: filters.get(at)! } : {}), ...(own && target ? { target } : {}), ...(own && disabled ? { disabled: true as const } : {}) });
     }
   }
   if (fact.components.length) facts.push({ kind: ANDROID_MANIFEST, line: 1, data: fact });

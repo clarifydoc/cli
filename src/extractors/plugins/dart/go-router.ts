@@ -104,11 +104,12 @@ export function materialRoutes(lines: string[], facts: RouteFact[] | undefined):
     const app = /\b(?:Material|Cupertino|GetMaterial|GetCupertino|Widgets)App(?:\.\w+)?\s*\(/.exec(lines[i]!);
     if (!app || /^\s*\/\//.test(lines[i]!)) continue;
     const text = callText(lines, i, app.index, 400);
-    // The app's first screen: `home: KickoffPage()`, or the table entry `initialRoute` names.
-    const home = /\bhome\s*:\s*(?:const\s+)?([A-Z]\w*)\s*(?:<[^<>()]*>)?\(/.exec(text);
-    if (home) routes.push({ path: home[1]!, httpMethod: null, kind: "frontend", handler: home[1]!, componentPath: home[1]!, calls: [], middleware: [], line: i + 1 + text.slice(0, home.index).split("\n").length - 1, navigation: true, startup: "main" });
+    // The app's first screen: `initialRoute` when it names a route other than `/`, else `home:`, else the `/` entry.
     const initial = /\binitialRoute\s*:\s*(?:'([^']*)'|"([^"]*)")/.exec(text);
     const initialPath = initial ? (initial[1] ?? initial[2]!) : null;
+    const home = /\bhome\s*:\s*(?:const\s+)?([A-Z]\w*)\s*(?:<[^<>()]*>)?\(/.exec(text);
+    const routeWins = initialPath !== null && initialPath !== "/";
+    if (home) routes.push({ path: home[1]!, httpMethod: null, kind: "frontend", handler: home[1]!, componentPath: home[1]!, calls: [], middleware: [], line: i + 1 + text.slice(0, home.index).split("\n").length - 1, navigation: true, ...(routeWins ? {} : { startup: "main" as const }) });
     const table = /\broutes\s*:\s*(?:<[^<>{}]*>\s*)?\{/.exec(text);
     if (!table) continue;
     // The table's own braces: its entries' closures hold braces of their own.
@@ -126,7 +127,7 @@ export function materialRoutes(lines: string[], facts: RouteFact[] | undefined):
       if (m[3]) facts?.push({ kind: GO_ROUTE_FACT, line, data: { cls: m[3], field: m[4]!, widget } satisfies GoRouteFact });
       else {
         const path = m[1] ?? m[2]!;
-        routes.push({ path, httpMethod: null, kind: "frontend", handler: widget, componentPath: widget, calls: [], middleware: [], line, ...(path === initialPath ? { startup: "main" as const } : {}) });
+        routes.push({ path, httpMethod: null, kind: "frontend", handler: widget, componentPath: widget, calls: [], middleware: [], line, ...(path === initialPath && (routeWins || !home) ? { startup: "main" as const } : {}) });
       }
     }
   }

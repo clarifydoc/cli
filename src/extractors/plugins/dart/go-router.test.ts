@@ -112,3 +112,13 @@ describe("the screen an app opens on", () => {
     expect(table.filter((r) => r.startup).map((r) => r.componentPath)).toEqual(["ClubsPage"]);
   });
 });
+
+describe("MaterialApp with both home and initialRoute", () => {
+  it("opens on the initialRoute when it is not '/', else on home", async () => {
+    const { materialRoutes } = await import("./go-router.js");
+    const started = (src: string) => materialRoutes([src], undefined).filter((r) => r.startup).map((r) => r.componentPath);
+    const table = "routes: {'/match': (c) => MatchPage(), '/': (c) => KickoffPage()}";
+    expect(started(`MaterialApp(home: KickoffPage(), initialRoute: '/match', ${table})`)).toEqual(["MatchPage"]);
+    expect(started(`MaterialApp(home: KickoffPage(), initialRoute: '/', ${table})`)).toEqual(["KickoffPage"]);
+  });
+});
