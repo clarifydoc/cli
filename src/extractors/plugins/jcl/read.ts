@@ -1,4 +1,5 @@
 import type { CallInfo, FunctionInfo, ImportInfo } from "../../../types/analysis.js";
+import { lastNonBlank } from "../shared/text-scan.js";
 import { normalizeJcl, parseStatement } from "./source.js";
 
 /**
@@ -30,8 +31,8 @@ const UTILITIES: ReadonlySet<string> = new Set([
 ]);
 const TSO_DRIVERS: ReadonlySet<string> = new Set(["IKJEFT01", "IKJEFT1A", "IKJEFT1B"]);
 
-/** A program name as a step writes it: 1–8 characters of the name set, no symbol (`&`) and no qualifier. */
-const PROGRAM_NAME = /^[A-Za-z0-9$#@]{1,8}$/;
+/** A program or procedure name as a step writes it: 1–8 characters of the name set, no symbol (`&`) and no qualifier. */
+const MEMBER_NAME = /^[A-Za-z0-9$#@]{1,8}$/;
 
 export interface JclRead {
   functions: FunctionInfo[];
@@ -107,15 +108,15 @@ function readNormalized(lines: readonly string[]): JclRead {
       const eq = op.text.indexOf("=");
       if (eq < 0) {
         // The first positional operand is the procedure's name (`EXEC MATCHPRC,MEM=X`).
-        if (k === 0 && /^[A-Za-z0-9$#@]{1,8}$/.test(op.text)) proc = op.text.toUpperCase();
+        if (k === 0 && MEMBER_NAME.test(op.text)) proc = op.text.toUpperCase();
         return;
       }
       const key = op.text.slice(0, eq).toUpperCase();
       const value = op.text.slice(eq + 1);
       if (key === "PGM" && pgm === undefined) pgm = { name: value, at: st.start + op.at + eq + 1 };
-      else if (key === "PROC" && proc === undefined && /^[A-Za-z0-9$#@]{1,8}$/.test(value)) proc = value.toUpperCase();
+      else if (key === "PROC" && proc === undefined && MEMBER_NAME.test(value)) proc = value.toUpperCase();
     });
-    if (pgm && PROGRAM_NAME.test(pgm.name)) {
+    if (pgm && MEMBER_NAME.test(pgm.name)) {
       const name = pgm.name.toUpperCase();
       if (TSO_DRIVERS.has(name)) tso = fn;
       // A column is known where the operand sits on the statement's first line (a continued one was joined on).
@@ -131,13 +132,11 @@ function readNormalized(lines: readonly string[]): JclRead {
     imports.push({ source: p.source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: p.line });
   }
 
-  let lastText = lines.length;
-  while (lastText > 1 && lines[lastText - 1]!.trim() === "") lastText--;
-  const sorted = [...starts].sort((a, b) => a - b);
+  const lastText = lastNonBlank(lines);
   let at = 0;
   for (const fn of functions) {
-    while (at < sorted.length && sorted[at]! <= fn.line) at++;
-    fn.endLine = Math.max(fn.line, at >= sorted.length ? lastText : sorted[at]! - 1);
+    while (at < starts.length && starts[at]! <= fn.line) at++;
+    fn.endLine = Math.max(fn.line, at >= starts.length ? lastText : starts[at]! - 1);
   }
   return { functions, imports };
 }

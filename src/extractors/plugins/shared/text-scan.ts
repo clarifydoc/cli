@@ -134,6 +134,19 @@ export function blankCComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
 }
 
+/** Whether an apostrophe literal is still open after `text`, given whether one was open before it (a doubled `''` closes and reopens). */
+export function apostropheOpenAfter(text: string, open = false): boolean {
+  for (let i = 0; i < text.length; i++) if (text[i] === "'") open = !open;
+  return open;
+}
+
+/** The last line number (1-based) that holds text: `lines.length` less the trailing blank lines (at least 1). */
+export function lastNonBlank(lines: readonly string[]): number {
+  let last = lines.length;
+  while (last > 1 && lines[last - 1]!.trim() === "") last--;
+  return last;
+}
+
 export interface BlankCommentsOptions {
   /** The characters that open a string literal (a backslash escapes inside it). Default: `"`, `'` and a backtick. */
   quotes?: string;

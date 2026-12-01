@@ -13,6 +13,8 @@
  * Normalizing already-normalized text changes nothing, so a hook handed either form reads the same lines.
  */
 
+import { apostropheOpenAfter } from "../shared/text-scan.js";
+
 /** One statement taken apart: the name, the operation and the operands field, with the offsets of the field. */
 export interface JclStatement {
   name: string;
@@ -59,12 +61,6 @@ function firstOperand(line: string): number {
   let i = 2;
   while (isBlank(line[i])) i++;
   return i;
-}
-
-function countQuotes(text: string): number {
-  let n = 0;
-  for (let i = 0; i < text.length; i++) if (text[i] === "'") n++;
-  return n;
 }
 
 const NOT_OPERANDS = new Set(["IF", "ELSE", "ENDIF"]);
@@ -129,8 +125,8 @@ export function normalizeJcl(lines: readonly string[]): string[] {
         continue;
       }
     }
-    if (line.startsWith("//*") || line.startsWith("/*")) continue;
-    if (!line.startsWith("//")) continue;
+    // Not a `//` statement line: `/*` delimiters and data, and `//*` comments.
+    if (!line.startsWith("//") || line[2] === "*") continue;
     if (open && isBlank(line[2])) {
       // The continuation line: its operands field joins the statement; a name or comment here is no operand.
       const from = quoteOpen ? 15 : firstOperand(line);
@@ -138,8 +134,7 @@ export function normalizeJcl(lines: readonly string[]): string[] {
       const piece = line.slice(from, end);
       if (piece !== "" || quoteOpen) {
         parts.push(piece);
-        if (quoteOpen && countQuotes(piece) % 2 === 1) quoteOpen = false;
-        else if (!quoteOpen && countQuotes(piece) % 2 === 1) quoteOpen = true;
+        quoteOpen = apostropheOpenAfter(piece, quoteOpen);
         open = quoteOpen || piece.endsWith(",");
         if (!open) flush();
         continue;
@@ -152,7 +147,7 @@ export function normalizeJcl(lines: readonly string[]): string[] {
     out[i] = text;
     last = i;
     parts = [text];
-    quoteOpen = countQuotes(st.operands) % 2 === 1;
+    quoteOpen = apostropheOpenAfter(st.operands);
     open = quoteOpen || st.operands.endsWith(",");
     if (!open) flush();
   }

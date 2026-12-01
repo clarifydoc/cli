@@ -8,16 +8,12 @@
  * 71 continues exactly at column 16 of the next line; otherwise the join drops the blanks around the seam.
  */
 
+import { apostropheOpenAfter } from "../shared/text-scan.js";
+
 /** The last column of the statement text; column 72 is the continuation indicator. */
 const TEXT_END = 71;
 /** The first column (0-based) of a continuation line's text. */
 const CONTINUATION_START = 15;
-
-/** Whether a literal is open after `text`, given the state before it (a doubled quote closes and reopens it). */
-function quoteAfter(text: string, open: boolean): boolean {
-  for (let i = 0; i < text.length; i++) if (text[i] === "'") open = !open;
-  return open;
-}
 
 export function normalizeBms(lines: readonly string[]): string[] {
   const out = lines.map(() => "");
@@ -40,14 +36,14 @@ export function normalizeBms(lines: readonly string[]): string[] {
         while (pieces.length > 0 && (pieces[pieces.length - 1] = pieces[pieces.length - 1]!.trimEnd()) === "") pieces.pop();
         pieces.push(body.trimStart());
       }
-      quote = quoteAfter(body, quote);
+      quote = apostropheOpenAfter(body, quote);
       if (!more) { out[first] = pieces.join("").trimEnd(); continued = false; }
       continue;
     }
     if (raw.trim() === "" || raw[0] === "*" || raw.startsWith(".*")) continue;
     first = i;
     pieces = [text];
-    quote = quoteAfter(text, false);
+    quote = apostropheOpenAfter(text, false);
     if (more) continued = true;
     else out[i] = text.trimEnd();
   }

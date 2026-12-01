@@ -1,5 +1,6 @@
 import type { FunctionInfo, ScreenComponentInfo, ScreenInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
+import { lastNonBlank } from "../shared/text-scan.js";
 
 /**
  * The BMS reader: the mapsets, maps and fields of one normalized file (`source.ts`: comments gone, a continued
@@ -7,7 +8,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
  *
  *  - `SQUAD DFHMSD TYPE=&SYSPARM,…` opens mapset `SQUAD` (`DFHMSD TYPE=FINAL` ends it).
  *  - `PITCH DFHMDI SIZE=(24,80),…` is a map of the open mapset, an EXPORTED function named `SQUAD/PITCH` (what
- *    `CallInfo.entryScope` of a COBOL `SEND MAP` names). A map outside any mapset is an unexported function: no
+ *    `CallInfo.entryQualifiers` of a COBOL `SEND MAP` names). A map outside any mapset is an unexported function: no
  *    program can name its mapset.
  *  - `LINEUP DFHMDF POS=(5,10),LENGTH=12,ATTRB=(UNPROT,FSET),INITIAL='…'` is a field of the map above it: not a call.
  *    A map is also the screen the terminal shows: one `ScreenInfo` per map, its fields the components.
@@ -75,8 +76,7 @@ export function readBms(lines: readonly string[]): BmsRead {
   const maps: BmsMap[] = [];
   let mapset: string | null = null;
   let map: BmsMap | null = null;
-  let lastText = lines.length;
-  while (lastText > 1 && lines[lastText - 1]!.trim() === "") lastText--;
+  const lastText = lastNonBlank(lines);
   const close = (before: number): void => {
     if (map) map.endLine = Math.max(map.line, before);
     map = null;
