@@ -6,7 +6,7 @@ import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { computeImpactDiff } from "./impact-diff.js";
 import { boundReaders } from "./changed-symbols.js";
-import { composeNames, dockerfileSources, infraReferences, referenceEdges } from "./infra-references.js";
+import { composeNames, dockerfileSources, infraReferences, readInfraReferences, referenceEdges } from "./infra-references.js";
 import { parseSimpleYaml } from "./deployment.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
@@ -417,5 +417,69 @@ module "outside" {
     const t = Date.now();
     await infraReferences({ composeFiles: [], dockerfiles: [], files: ["main.tf"], read: () => 'x = file("a.sh")\n'.repeat(5000) + "  ".repeat(200000), exists: async () => false });
     expect(Date.now() - t).toBeLessThan(2000);
+  });
+});
+
+describe("review fixes", () => {
+  const wf = (text: string, extra: Partial<Parameters<typeof infraReferences>[0]> = {}) => infraReferences({
+    composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/a.yml"], read: () => text,
+    exists: async (f) => f.endsWith("action.yml"), ...extra,
+  });
+  const tf = (text: string) => infraReferences({ composeFiles: [], dockerfiles: [], files: ["main.tf", "a.sh"], read: () => text, exists: async (f) => f === "a.sh" });
+
+  it("reads uses only at a step or job key: not under with/env, not in a continued scalar", async () => {
+    const r = await wf("jobs:\n  b:\n    steps:\n      - name: x\n        with:\n          uses: ./under/with\n        env:\n          uses: ./under/env\n        if: a ==\n          uses: ./continued\n      - uses: ./real\n");
+    expect(r[".github/workflows/a.yml"]!.map((x) => x.to)).toEqual(["real/action.yml"]);
+  });
+
+  it("cuts a trailing comment in linear time", async () => {
+    const t = Date.now();
+    await wf("- uses: x" + " ".repeat(200000) + "y\n");
+    await wf("- uses: ./x" + " ".repeat(200000) + "# note\n");
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  it("skips an action with no repository root above it", async () => {
+    const r = await infraReferences({
+      composeFiles: [], dockerfiles: [], files: [], workflowFiles: ["vend/other/action.yml"],
+      read: () => "steps:\n  - uses: ./tools/x\n", exists: async () => true,
+    });
+    expect(r).toEqual({});
+    const ok = await infraReferences({
+      composeFiles: [], dockerfiles: [], files: [], workflowFiles: ["vend/other/action.yml"],
+      read: () => "steps:\n  - uses: ./tools/x\n", exists: async () => true, isRepoRoot: async (d) => d === "vend",
+    });
+    expect(ok["vend/other/action.yml"]![0]!.to).toBe("vend/tools/x/action.yml");
+  });
+
+  it("reads Terraform lines and module blocks in linear time", async () => {
+    const t = Date.now();
+    await tf('x = file("a.sh")\n'.repeat(60000));
+    await tf('module "a" {\n'.repeat(20000));
+    await tf('module "a" {\n  source = "./a"\n}\n'.repeat(20000));
+    expect(Date.now() - t).toBeLessThan(3000);
+  });
+
+  it("keeps a ${file()} interpolation inside a heredoc, not the bare text, and ignores a module's own folder", async () => {
+    const r = await tf('x = <<EOT\nfile("bare.sh")\n${file("a.sh")}\nEOT\nmodule "m" {\n  source = "./"\n}\n');
+    expect(r["main.tf"]!.map((x) => `${x.to}@${x.line}`)).toEqual(["a.sh@3"]);
+  });
+
+  it("a repository holding only a .tf gets its edges from the analysis", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-tf-only-"));
+    try {
+      await writeFile(join(dir, "main.tf"), 'resource "x" "y" {\n  data = file("${path.module}/kick.sh")\n}\n');
+      await writeFile(join(dir, "kick.sh"), "echo\n");
+      const r = await readInfraReferences(dir, [{ filePath: "main.tf" }, { filePath: "kick.sh" }]);
+      expect(r["main.tf"]).toEqual([{ to: "kick.sh", construct: "terraform-file", line: 2, resolved: true }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("states that impact knows every referenced file (an env file or script, not only a workflow) by its edge", () => {
+    // Intended by E-380: impact on a file an infra file names lists that infra file, whatever the file's kind.
+    const summary = { files: ["a.ts"], componentGraph: {}, fileReferences: { Dockerfile: [{ to: ".env", construct: "copy", resolved: true }] } } as unknown as ProjectAnalysis;
+    expect(computeImpactDiff(summary, [".env"]).unknownFiles).toEqual([]);
   });
 });
