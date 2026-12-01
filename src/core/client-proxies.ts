@@ -53,16 +53,12 @@ export function clientProxyCalls(
    */
   spec?: SpecClients | null,
 ): ApiCall[] {
-  const proxied = new Set<string>();
   const bySimple = new Map<string, Set<string>>();
   const notHttp = notHttpTypes(analyses);
-  for (const a of analyses) {
-    for (const r of a.httpClientRegistrations ?? []) {
-      if (!r.proxyOf || notHttp.get(a.projectId ?? "")?.has(r.proxyOf.split(".").pop()!)) continue;
-      proxied.add(r.proxyOf);
-      const simple = r.proxyOf.split(".").pop()!;
-      (bySimple.get(simple) ?? bySimple.set(simple, new Set()).get(simple)!).add(r.proxyOf);
-    }
+  const proxied = liveProxyTypes(analyses, notHttp);
+  for (const t of proxied) {
+    const simple = t.split(".").pop()!;
+    (bySimple.get(simple) ?? bySimple.set(simple, new Set()).get(simple)!).add(t);
   }
   if (proxied.size === 0 && !spec) return [];
 
@@ -368,6 +364,16 @@ function closedCall(name: string, open: number): string | null {
   return null;
 }
 
+/** The types client-proxy registrations name (`proxyOf`), without those a plugin withdrew as no network client. */
+function liveProxyTypes(analyses: readonly FileAnalysis[], notHttp = notHttpTypes(analyses)): Set<string> {
+  const out = new Set<string>();
+  for (const a of analyses) {
+    const withdrawn = notHttp.get(a.projectId ?? "");
+    for (const r of a.httpClientRegistrations ?? []) if (r.proxyOf && !withdrawn?.has(r.proxyOf.split(".").pop()!)) out.add(r.proxyOf);
+  }
+  return out;
+}
+
 /** Per sub-project, the simple names a plugin states are no network client (`HttpClientRegistration.notHttp`). */
 function notHttpTypes(analyses: readonly FileAnalysis[]): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -388,9 +394,7 @@ function notHttpTypes(analyses: readonly FileAnalysis[]): Map<string, Set<string
  * this project reaches through the proxy — not routes it serves.
  */
 export function proxiedOnlyTypes(analyses: readonly FileAnalysis[]): Set<string> {
-  const proxied = new Set<string>();
-  const notHttp = notHttpTypes(analyses);
-  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.proxyOf && !notHttp.get(a.projectId ?? "")?.has(r.proxyOf.split(".").pop()!)) proxied.add(r.proxyOf);
+  const proxied = liveProxyTypes(analyses);
   if (proxied.size === 0) return proxied;
   const simple = (t: string) => t.replace(/<.*$/s, "").trim().split(".").pop()!;
   const implemented = new Set<string>();
