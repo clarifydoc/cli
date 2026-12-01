@@ -6,6 +6,7 @@ import { HTTP_VERBS_LOWER } from "../../../shared/http-verbs.js";
 import { enclosingFunctionNode, literalString, paramNames, unwrapExpression } from "../../../shared/node-helpers.js";
 import { joinRoutePrefix } from "../../shared/router-functions.js";
 import { requiredSource } from "../imports-exports.js";
+import { escapeRegex } from "../../shared/path-utils.js";
 import { NOT_HELPERS } from "./path-helpers.js";
 
 /**
@@ -185,30 +186,27 @@ const argsOf = (call: Node): Node[] => call.childForFieldName("arguments")?.name
  * Express, a call held in a variable the file registers routes on and returns. A function of the same file that returns what such a wrapper returns
  * (`return initKind("match")`) is stated beside it.
  */
-function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>, declarators: Array<Node | null>, express: boolean): void {
-  if (imported.size === 0) return;
-  const inits = callInits(declarators);
-  const declared = declaredFunctions(root, declarators);
-  // A variable this file registers routes on (`router.post(…)`) is a router, whoever made it.
+function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>, inits: Map<string, Node | null>, declared: Set<string>, express: boolean): void {
+  // A variable this file registers routes on (`router.post(…)`) is a router, whoever made it; read only in an Express file.
   const routedOn = new Set<string>();
-  for (const call of root.descendantsOfType("call_expression")) {
-    const fn = call?.childForFieldName("function");
-    const object = fn?.type === "member_expression" ? fn.childForFieldName("object") : null;
-    if (object?.type === "identifier" && HTTP_VERBS_LOWER.has(fn?.childForFieldName("property")?.text ?? "")) routedOn.add(object.text);
+  if (express) {
+    for (const call of root.descendantsOfType("call_expression")) {
+      const fn = call?.childForFieldName("function");
+      const object = fn?.type === "member_expression" ? fn.childForFieldName("object") : null;
+      if (object?.type === "identifier" && HTTP_VERBS_LOWER.has(fn?.childForFieldName("property")?.text ?? "")) routedOn.add(object.text);
+    }
   }
-  const found: RouterDelegate[] = [];
-  const lines: number[] = [];
+  const found: Array<{ d: RouterDelegate; line: number }> = [];
   const sameFile: Array<{ d: RouterDelegate; line: number }> = [];
   const emit = (fnNode: Node, value: Node | null | undefined, at: Node) => {
-    let call = value?.type === "call_expression" ? value : value?.type === "identifier" ? inits.get(value.text) ?? null : null;
-    if (call?.type !== "call_expression") call = null;
+    const call = value?.type === "call_expression" ? value : value?.type === "identifier" ? inits.get(value.text) ?? null : null;
     const c = call ? callee(call) : null;
     const name = fnNameOf(fnNode);
     if (!c || !name || ROUTER_FACTORY_CALL.test(c)) return;
     const { head, member } = splitCallee(c);
     const line = at.startPosition.row + 1;
     if (member === undefined && express && declared.has(c) && c !== name) sameFile.push({ d: { fn: name, call: c, sameFile: true }, line });
-    else if (imported.has(head) && ((member ?? head) === name && paramNames(fnNode).length === 0 || (value?.type === "identifier" && routedOn.has(value.text) && express))) (found.push({ fn: name, call: c }), lines.push(line));
+    else if (imported.has(head) && ((member ?? head) === name && paramNames(fnNode).length === 0 || (value?.type === "identifier" && routedOn.has(value.text) && express))) found.push({ d: { fn: name, call: c }, line });
   };
   for (const ret of root.descendantsOfType("return_statement")) {
     const fnNode = ret ? enclosingFunctionNode(ret) : null;
@@ -219,8 +217,8 @@ function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>,
     if (fnNode && body && body.type !== "statement_block") emit(fnNode, body, fnNode);
   }
   // A same-file chain counts only when the function it calls is a wrapper this file states.
-  const wrappers = new Set(found.map((d) => d.fn));
-  found.forEach((d, i) => facts.push({ kind: ROUTER_DELEGATE, line: lines[i]!, data: d }));
+  const wrappers = new Set(found.map(({ d }) => d.fn));
+  for (const { d, line } of found) facts.push({ kind: ROUTER_DELEGATE, line, data: d });
   for (const { d, line } of sameFile) if (wrappers.has(d.call)) facts.push({ kind: ROUTER_DELEGATE, line, data: d });
 }
 
@@ -229,13 +227,16 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
   if (!sourceText.includes("(")) return;
   const gated = GATE.test(sourceText);
   const { names: imported, modules } = relativeBindings(root);
+  // Outside an Express file a delegate is the wrapper form: a call on an imported binding.
+  const delegates = imported.size > 0 && (gated || new RegExp(`(?<![\\w$.])(?:${[...imported].map(escapeRegex).join("|")})\\s*[.(]`).test(sourceText));
+  if (!delegates && !gated) return;
   const declarators = root.descendantsOfType("variable_declarator");
-  collectDelegates(root, facts, imported, declarators, gated);
+  const inits = callInits(declarators);
+  const declared = gated ? declaredFunctions(root, declarators) : new Set<string>();
+  if (delegates) collectDelegates(root, facts, imported, inits, declared, gated);
   if (!gated) return;
   const calls = root.descendantsOfType("call_expression");
-  const declared = declaredFunctions(root, declarators);
   const express = EXPRESS_FILE.test(sourceText);
-  const inits = callInits(declarators);
   // The prefixes a router variable is mounted at in this file: `app.use("/api", router)`.
   const mountedAt = new Map<string, string[]>();
   const opaque = new Set<string>();
