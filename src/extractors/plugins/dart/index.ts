@@ -32,7 +32,7 @@ import { extractDartImports, extractDartReExports } from "./imports.js";
 import { applyDartExtensionReceivers } from "./extensions.js";
 import { dartModuleBindings } from "./module-bindings.js";
 import { dartFieldValues, dartUrlArg, dartVerbArg, extractDartPathArgCalls, isDartHttpReceiver } from "./request-wrappers.js";
-import { balancedArgs } from "../shared/text-scan.js";
+import { balancedArgs, blankStringAwareComments, matchingBracket } from "../shared/text-scan.js";
 import { dartMemberEffects } from "./member-effects.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 
@@ -1156,16 +1156,28 @@ function retrofitClients(lines: string[]): HttpClientRegistration[] {
  */
 function platformChannelApis(lines: string[]): HttpClientRegistration[] {
   const out: HttpClientRegistration[] = [];
-  lines.forEach((l, i) => {
-    if (!/^\s*@(?:HostApi|FlutterApi|EventChannelApi)\b/.test(l)) return;
-    for (let k = i; k < Math.min(lines.length, i + 6); k++) {
-      const cls = /^\s*(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/.exec(lines[k]!)?.[1];
-      if (cls) {
-        out.push({ client: cls, scope: "project", notHttp: true, line: k + 1 });
-        return;
+  // Comments and strings (triple-quoted too) blanked, newlines kept, so an annotation in either is no annotation.
+  const text = blankStringAwareComments(
+    lines.join("\n").replace(/'''[\s\S]*?'''|"""[\s\S]*?"""/g, (m) => m.replace(/[^\n]/g, " ")),
+    { quotes: "\"'", strings: "blank", stringsEndAtLine: true },
+  );
+  for (const m of text.matchAll(/^[ \t]*@(?:HostApi|FlutterApi|EventChannelApi)\b/gm)) {
+    let pos = m.index + m[0].indexOf("@");
+    // Walk the annotations in a row (`@ConfigurePigeon(…)` too); the first other token must be a class declaration.
+    for (;;) {
+      const at = /^@[\w.]+[ \t\r\n]*/.exec(text.slice(pos, pos + 200));
+      if (!at) break;
+      pos += at[0].length;
+      if (text[pos] === "(") {
+        const close = matchingBracket(text, pos, { pair: "()" });
+        if (close < 0) break;
+        pos = close + 1;
       }
+      while (/\s/.test(text[pos] ?? "")) pos++;
     }
-  });
+    const decl = /^(?:(?:abstract|interface|base|sealed|final|mixin)\s+)*class\s+([A-Za-z_$][\w$]*)/.exec(text.slice(pos, pos + 200));
+    if (decl) out.push({ client: decl[1]!, scope: "project", notHttp: true, line: text.slice(0, pos).split("\n").length });
+  }
   return out;
 }
 
@@ -1178,14 +1190,13 @@ function platformChannelApis(lines: string[]): HttpClientRegistration[] {
 function generatedApiClients(lines: string[]): HttpClientRegistration[] {
   const channels = platformChannelApis(lines);
   const retrofit = retrofitClients(lines);
-  if (channels.length > 0) return [...channels, ...retrofit];
-  if (retrofit.length > 0) return retrofit;
-  if (!lines.some((l) => /^\s*import\s+['"]package:openapi\//.test(l))) return [];
-  const out: HttpClientRegistration[] = [];
+  if (retrofit.length > 0) return [...channels, ...retrofit];
+  if (!lines.some((l) => /^\s*import\s+['"]package:openapi\//.test(l))) return channels;
+  const out: HttpClientRegistration[] = [...channels];
   const seen = new Set<string>();
   lines.forEach((l, i) => {
     if (/^\s*import\b/.test(l)) return;
-    for (const m of l.matchAll(/\b([A-Z]\w*Api)\b(?=\s+[_a-z]\w*\s*[;=,)]|\s*\()/g)) {
+    for (const m of l.matchAll(/(?<!@)\b([A-Z]\w*Api)\b(?=\s+[_a-z]\w*\s*[;=,)]|\s*\()/g)) {
       if (seen.has(m[1]!)) continue;
       seen.add(m[1]!);
       out.push({ client: m[1]!, scope: "project", proxyOf: m[1]!, line: i + 1 });

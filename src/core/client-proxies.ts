@@ -39,7 +39,7 @@ export function clientProxyCalls(
   const notHttp = notHttpTypes(analyses);
   for (const a of analyses) {
     for (const r of a.httpClientRegistrations ?? []) {
-      if (!r.proxyOf || notHttp.has(r.proxyOf.split(".").pop()!)) continue;
+      if (!r.proxyOf || notHttp.get(a.projectId ?? "")?.has(r.proxyOf.split(".").pop()!)) continue;
       proxied.add(r.proxyOf);
       const simple = r.proxyOf.split(".").pop()!;
       (bySimple.get(simple) ?? bySimple.set(simple, new Set()).get(simple)!).add(r.proxyOf);
@@ -102,9 +102,10 @@ export function clientProxyCalls(
     for (const imp of a.imports) {
       for (const spec of imp.specifiers ?? []) if (imp.source.endsWith("." + spec)) imported.set(spec, imp.source);
     }
+    const withdrawn = notHttp.get(a.projectId ?? "");
     const proxyOf = (raw: string | null | undefined): string | null => {
       const t = receiverTypeName(raw, a.language) ?? raw?.trim() ?? null;
-      if (!t) return null;
+      if (!t || withdrawn?.has(t.split(".").pop()!)) return null;
       if (proxied.has(t)) return t;
       const imp = imported.get(t);
       if (imp) return proxied.has(imp) ? imp : null;
@@ -241,10 +242,16 @@ function helperCall(name: string): { fn: string; method: string } | null {
   return null;
 }
 
-/** The simple names a plugin states are no network client (`HttpClientRegistration.notHttp`). */
-function notHttpTypes(analyses: readonly FileAnalysis[]): Set<string> {
-  const out = new Set<string>();
-  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.notHttp) out.add(r.client);
+/** Per sub-project, the simple names a plugin states are no network client (`HttpClientRegistration.notHttp`). */
+function notHttpTypes(analyses: readonly FileAnalysis[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const a of analyses) {
+    for (const r of a.httpClientRegistrations ?? []) {
+      if (!r.notHttp) continue;
+      const key = a.projectId ?? "";
+      (out.get(key) ?? out.set(key, new Set()).get(key)!).add(r.client);
+    }
+  }
   return out;
 }
 
@@ -257,7 +264,7 @@ function notHttpTypes(analyses: readonly FileAnalysis[]): Set<string> {
 export function proxiedOnlyTypes(analyses: readonly FileAnalysis[]): Set<string> {
   const proxied = new Set<string>();
   const notHttp = notHttpTypes(analyses);
-  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.proxyOf && !notHttp.has(r.proxyOf.split(".").pop()!)) proxied.add(r.proxyOf);
+  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.proxyOf && !notHttp.get(a.projectId ?? "")?.has(r.proxyOf.split(".").pop()!)) proxied.add(r.proxyOf);
   if (proxied.size === 0) return proxied;
   const simple = (t: string) => t.replace(/<.*$/s, "").trim().split(".").pop()!;
   const implemented = new Set<string>();

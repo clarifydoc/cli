@@ -443,6 +443,35 @@ class Decoy {
     const calls = clientProxyCalls([pigeon, user]);
     expect(calls.map((c) => `${c.contract?.type}#${c.contract?.method}`)).toEqual(["LeaguesApi#getFixtures"]);
   });
+
+  const channelsOf = async (src: string) => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    return (extractWithRegex(src, "mobile/pigeon/x.dart", "dart").httpClientRegistrations ?? []).filter((r) => r.notHttp).map((r) => r.client);
+  };
+
+  it("reads the declaration, not the text: skips comments, annotations and strings", async () => {
+    expect(await channelsOf(`@HostApi()\n// one\n// two\n// three\n// four\n// five\n@ConfigurePigeon(PigeonOptions(\n  dartOut: 'x',\n))\nabstract interface class PitchSensorApi {}`)).toEqual(["PitchSensorApi"]);
+    expect(await channelsOf(`class Box {\n  @FlutterApi()\n  void tick();\n}\nclass NotApi {}`)).toEqual([]);
+    expect(await channelsOf(`/*\n@HostApi()\n*/\nclass NotApi {}\nconst s = '''\n@HostApi()\n''';\nclass AlsoNot {}`)).toEqual([]);
+  });
+
+  it("keeps a pigeon file's own generated-client registrations", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const a = extractWithRegex(`import 'package:openapi/api.dart';\n\n@HostApi()\nabstract class PitchSensorApi {}\n\nclass S {\n  final LeaguesApi _api;\n  S(this._api);\n}`, "mobile/pigeon/y.dart", "dart");
+    expect((a.httpClientRegistrations ?? []).map((r) => `${r.client}:${r.notHttp ? "no" : r.proxyOf}`).sort()).toEqual(["LeaguesApi:LeaguesApi", "PitchSensorApi:no", "PitchSensorApi:PitchSensorApi"].sort());
+  });
+
+  it("withdraws a name only inside the sub-project that declares the channel", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const { clientProxyCalls } = await import("../../../core/client-proxies.js");
+    const pigeon = { ...extractWithRegex(`@HostApi()\nabstract class PitchSensorApi {}`, "app/pigeon/p.dart", "dart"), projectId: "app" };
+    const user = (path: string, projectId: string) => ({
+      ...extractWithRegex(`import 'package:openapi/api.dart';\nclass S {\n  final PitchSensorApi _api;\n  S(this._api);\n  void f() { _api.readLevel(); }\n}`, path, "dart"),
+      projectId,
+    });
+    const calls = clientProxyCalls([pigeon, user("app/lib/a.dart", "app"), user("other/lib/b.dart", "other")]);
+    expect(calls.map((c) => c.filePath)).toEqual(["other/lib/b.dart"]);
+  });
 });
 
 describe("Flutter auto_route navigation", () => {
