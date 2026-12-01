@@ -1,4 +1,5 @@
-import type { FileAnalysis } from "../../../types/analysis.js";
+import type { ClassInfo, FileAnalysis } from "../../../types/analysis.js";
+import { byOrdinal } from "../../../core/ordinal.js";
 import { EntityExtractor, type EntityExtractResult } from "../../entities/base.js";
 
 /**
@@ -16,28 +17,31 @@ export class CobolTableEntities extends EntityExtractor {
   }
 
   reconcileProject(analyses: FileAnalysis[]): void {
+    const isTable = (c: ClassInfo): boolean => (c.decorators ?? []).includes("table");
+    // The members first: a project with no COBOL table has nothing to reconcile (and no other file is read).
+    const members = analyses.filter((a) => a.language === "cobol" && (a.classes ?? []).some(isTable));
+    if (members.length === 0) return;
     // Per sub-project: a script of an unrelated project states nothing about this one's members.
+    const scope = (a: FileAnalysis, name: string): string => `${a.projectId ?? "root"}\0${name}`;
     const qualified = new Set<string>();
     const bare = new Set<string>();
-    const scope = (a: FileAnalysis, name: string): string => `${a.projectId ?? "root"}\0${name}`;
     for (const a of analyses) {
       if (a.language === "cobol") continue;
       for (const c of a.classes ?? []) {
-        if (!(c.decorators ?? []).includes("table")) continue;
+        if (!isTable(c)) continue;
         const name = c.name.toLowerCase();
         qualified.add(scope(a, name));
         // A script that leaves the schema off (`CREATE TABLE club`) means the default schema: any schema's member is it.
         if (!name.includes(".")) bare.add(scope(a, name));
       }
     }
-    const members = analyses.filter((a) => a.language === "cobol" && (a.classes ?? []).some((c) => (c.decorators ?? []).includes("table")));
     // A `.dcl` member first (it is the DCLGEN output), then by path.
     const rank = (a: FileAnalysis): number => (/\.dcl$/i.test(a.filePath) ? 0 : 1);
-    members.sort((x, y) => rank(x) - rank(y) || (x.filePath < y.filePath ? -1 : x.filePath > y.filePath ? 1 : 0));
+    members.sort((x, y) => rank(x) - rank(y) || byOrdinal(x.filePath, y.filePath));
     const kept = new Set<string>();
     for (const a of members) {
       a.classes = a.classes.filter((c) => {
-        if (!(c.decorators ?? []).includes("table")) return true;
+        if (!isTable(c)) return true;
         const name = c.name.toLowerCase();
         if (qualified.has(scope(a, name)) || bare.has(scope(a, name.split(".").pop()!))) return false;
         const key = scope(a, name);
