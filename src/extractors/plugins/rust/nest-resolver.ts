@@ -18,15 +18,29 @@ export const rustNestResolver: RouteResolver = {
   priority: 46,
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     interface Entry { file: FileAnalysis; facts: RustNestFacts; module: string }
-    /** A module path is one crate's: two crates both have a `lib.rs` (the module ""), so the crate's directory keys it. */
-    const crateOf = (filePath: string): string => /^(.*\/)?src\//.exec(filePath)?.[0] ?? "";
+    /** The directories holding a `Cargo.toml`: a crate's root, wherever its sources sit (`src/`, or `[lib] path = "lib.rs"`). */
+    const cargoDirs = new Set<string>();
+    for (const a of analyses) if (/(?:^|\/)Cargo\.toml$/.test(a.filePath)) cargoDirs.add(a.filePath.replace(/(?:^|\/)?Cargo\.toml$/, ""));
+    /** The nearest crate root above a file ("" when none is analyzed: the files then share one key, as before). */
+    const crateOf = (filePath: string): string => {
+      for (let dir = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : ""; ; dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "") {
+        if (cargoDirs.has(dir)) return dir;
+        if (dir === "") return "";
+      }
+    };
+    /** A file's module path inside its crate: `src/a/b.rs` and `a/b.rs` are both `a::b`; `lib.rs`, `main.rs`, `mod.rs` are their directory. */
+    const modOf = (filePath: string): string => {
+      const root = crateOf(filePath);
+      const rel = root && filePath.startsWith(root + "/") ? filePath.slice(root.length + 1) : filePath;
+      return moduleOf(rel.startsWith("src/") ? rel : "src/" + rel);
+    };
     const byModule = new Map<string, Entry>();
     const byFile = new Map<string, Entry>();
     const entries: Entry[] = [];
     for (const a of analyses) {
       const facts = a.routeFacts?.find((r) => r.kind === RUST_NEST_FACT)?.data as RustNestFacts | undefined;
       if (!facts) continue;
-      const e = { file: a, facts, module: moduleOf(a.filePath) };
+      const e = { file: a, facts, module: modOf(a.filePath) };
       byModule.set(`${crateOf(a.filePath)}\0${e.module}`, e);
       byFile.set(a.filePath, e);
       entries.push(e);
@@ -64,10 +78,30 @@ export const rustNestResolver: RouteResolver = {
         const fn = parts.pop()!;
         add(byModule.get(`${crateOf(from.file.filePath)}\0${parts.join("::")}`), fn);
       }
-      // Another crate (`league_api::routes`, a path through a workspace crate's name): the import resolver names the file.
-      if (hits.length === 0) {
-        const file = ctx?.resolveImport?.(from.file.filePath, written);
-        if (file) add(byFile.get(file), written.split("::").pop()!);
+      const parts = written.split("::");
+      const fnName = parts.pop()!;
+      // Another crate (`league_api::routes`, a path through a workspace crate's name): the import resolver names the file,
+      // following a module that only re-exports another (`pub use real_crate::groups::*`) by the fn's name.
+      if (hits.length === 0 && parts.length > 0) {
+        const file = ctx?.resolveImport?.(from.file.filePath, parts.join("::"), fnName);
+        if (file) add(byFile.get(file), fnName);
+      }
+      // A crate whose root is not under `src/` and a module loaded by `#[path]`: the crate's directory name, then the one module of that name.
+      if (hits.length === 0 && parts.length > 0) {
+        const norm = (n: string) => n.replace(/-/g, "_");
+        const found = entries.filter((e) => {
+          if (e === from || !knows(e, fnName)) return false;
+          const root = crateOf(e.file.filePath);
+          const crate = norm(root.slice(root.lastIndexOf("/") + 1));
+          const mod = e.module ? e.module.split("::") : [];
+          return parts[0] === crate && mod.join("::") === parts.slice(1).join("::");
+        });
+        if (found.length === 1) add(found[0], fnName);
+      }
+      if (hits.length === 0 && parts.length > 0) {
+        const leaf = parts[parts.length - 1]!;
+        const found = entries.filter((e) => e !== from && knows(e, fnName) && e.file.filePath.replace(/\.rs$/, "").split("/").slice(-1)[0] === leaf);
+        if (found.length === 1) add(found[0], fnName);
       }
       return hits.length === 1 ? hits[0]! : null;
     };

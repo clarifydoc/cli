@@ -22,8 +22,8 @@ import { enclosingPrefix, nestSpans } from "./nest-spans.js";
  * axum `.nest("/api", user_routes())` composes when the nested router is
  * built by a SAME-FILE function: routes remember which `fn` they were declared
  * in, nest calls map that fn to a prefix (transitively — a nest inside a
- * nested fn chains), and prefixes are applied in a second pass. Cross-file
- * nesting stays out of scope.
+ * nested fn chains), and prefixes are applied in a second pass. A fn nested
+ * from another file is placed by the project pass (nest-resolver.ts).
  *
  * Parameters and guards:
  *   - An attribute-macro route has its handler right below, so its signature
