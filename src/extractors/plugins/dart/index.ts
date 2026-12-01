@@ -1155,6 +1155,7 @@ function retrofitClients(lines: string[]): HttpClientRegistration[] {
  * imports `package:openapi/`. Stated as a `notHttp` registration core withdraws the type by.
  */
 function platformChannelApis(lines: string[]): HttpClientRegistration[] {
+  if (!lines.some((l) => /@(?:HostApi|FlutterApi|EventChannelApi)\b/.test(l))) return [];
   const out: HttpClientRegistration[] = [];
   // Comments and strings (triple-quoted too) blanked, newlines kept, so an annotation in either is no annotation.
   const text = blankStringAwareComments(
@@ -1181,18 +1182,10 @@ function platformChannelApis(lines: string[]): HttpClientRegistration[] {
   return out;
 }
 
-/**
- * The API classes of an OpenAPI-generated Dart client (`package:openapi/api.dart`,
- * often a gitignored path dependency): `final AlbumsApi _api;` makes `_api.createAlbum(…)`
- * the spec's `createAlbum` operation of the `Albums` tag. Each `*Api` type the file
- * names is registered as a proxy of itself, so the call carries that contract.
- */
-function generatedApiClients(lines: string[]): HttpClientRegistration[] {
-  const channels = platformChannelApis(lines);
-  const retrofit = retrofitClients(lines);
-  if (retrofit.length > 0) return [...channels, ...retrofit];
-  if (!lines.some((l) => /^\s*import\s+['"]package:openapi\//.test(l))) return channels;
-  const out: HttpClientRegistration[] = [...channels];
+/** The `*Api` types an OpenAPI-generated client file names, each a proxy of itself (none without the `package:openapi/` import). */
+function openapiClients(lines: string[]): HttpClientRegistration[] {
+  if (!lines.some((l) => /^\s*import\s+['"]package:openapi\//.test(l))) return [];
+  const out: HttpClientRegistration[] = [];
   const seen = new Set<string>();
   lines.forEach((l, i) => {
     if (/^\s*import\b/.test(l)) return;
@@ -1203,6 +1196,17 @@ function generatedApiClients(lines: string[]): HttpClientRegistration[] {
     }
   });
   return out;
+}
+
+/**
+ * The API classes of an OpenAPI-generated Dart client (`package:openapi/api.dart`,
+ * often a gitignored path dependency): `final AlbumsApi _api;` makes `_api.createAlbum(…)`
+ * the spec's `createAlbum` operation of the `Albums` tag. Each `*Api` type the file
+ * names is registered as a proxy of itself, so the call carries that contract.
+ */
+function generatedApiClients(lines: string[]): HttpClientRegistration[] {
+  const retrofit = retrofitClients(lines);
+  return [...platformChannelApis(lines), ...(retrofit.length > 0 ? retrofit : openapiClients(lines))];
 }
 
 export const dartSpec: RegexLangSpec = {
