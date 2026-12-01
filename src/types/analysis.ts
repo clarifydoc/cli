@@ -4618,6 +4618,11 @@ export type SymbolLinkStrategy =
   /** A plugin dispatch resolver, identified by its `id` (`dispatch:mediatr`). */
   | `dispatch:${string}`;
 
+/** A contract route joined to its code handler: the exact `spec-join` or the respelled `spec-join-loose`. */
+export function isSpecJoin(strategy: string | undefined): boolean {
+  return strategy === "spec-join" || strategy === "spec-join-loose";
+}
+
 /**
  * What KIND of edge this is, as opposed to how it was found.
  *
