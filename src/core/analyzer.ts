@@ -168,7 +168,7 @@ import { buildServiceAddresses } from "./service-addresses.js";
 import { resolveCallOrigins } from "./call-origins.js";
 import { clientProxyCalls, dropProxiedDatabaseRows, markConsumedContracts, proxiedOnlyTypes } from "./client-proxies.js";
 import { grpcClientCalls } from "./grpc-clients.js";
-import { specClientCalls } from "./spec-client-calls.js";
+import { specClientCalls, specClients } from "./spec-client-calls.js";
 import { attachHandlerParams, attachRequestSchemas, attachResponseSchemas } from "./request-schemas.js";
 import { attachWebhookRoutes } from "./webhook-routes.js";
 import { dropProductionToTestLinks, resolveProjectDispatch } from "../extractors/dispatch/index.js";
@@ -1594,7 +1594,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Calls through REST client proxies (`personRepository.getPerson(…)` on a
   // JAX-RS proxy a Spring bean builds): outbound calls named by the interface
   // operation they invoke, which the linker joins to the route declaring it.
-  const proxyCalls = clientProxyCalls(allAnalyses, (f, n) => importIndex.localFor(f, n));
+  // The classes and modules generated from the repository's own OpenAPI documents into a folder the tree lacks.
+  const generatedClients = specClients(allAnalyses, (f, n) => importIndex.localFor(f, n), (f, n) => importIndex.sourceFor(f, n));
+  const proxyCalls = clientProxyCalls(allAnalyses, (f, n) => importIndex.localFor(f, n), generatedClients);
   allApiCalls.push(...proxyCalls);
   dropProxiedDatabaseRows(allAnalyses, proxyCalls);
   if (proxyCalls.length > 0) progress.detail(`  Calls through client proxies: ${proxyCalls.length}`);
@@ -1605,8 +1607,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   dropProxiedDatabaseRows(allAnalyses, grpcCalls);
   if (grpcCalls.length > 0) progress.detail(`  Calls through gRPC stubs: ${grpcCalls.length}`);
   // Static calls on a generated service class of the repository's own OpenAPI document (`PlayerService.listPlayers(…)`,
-  // the class git-ignored): the operation of the tag the class is named for.
-  const specClientRows = specClientCalls(allAnalyses, (f, n) => importIndex.localFor(f, n), (f, n) => importIndex.sourceFor(f, n));
+  // the class git-ignored), and a generated module's functions through a namespace import: the spec's operations.
+  const specClientRows = specClientCalls(allAnalyses, generatedClients);
   allApiCalls.push(...specClientRows);
   dropProxiedDatabaseRows(allAnalyses, specClientRows);
   if (specClientRows.length > 0) progress.detail(`  Calls on generated service classes: ${specClientRows.length}`);

@@ -232,3 +232,89 @@ async fn list_players() -> String { String::new() }
     }
   }, 180_000);
 });
+
+/**
+ * Real-repo FP: calls on instances of the classes a generator writes from the repository's own spec into a folder
+ * the tree lacks reached no route — a module's exported instance read elsewhere, an arrow factory
+ * (`const clubsApi = () => new ClubsApi(config)`), a static factory method, an inline `new`, and the functions of a
+ * namespace import.
+ */
+describe("an instance of a generated class, a factory of one, and a namespace import", () => {
+  const LEAGUE = `openapi: 3.0.3
+info: { title: League, version: "1" }
+paths:
+  /api/clubs:
+    get: { operationId: listClubs, tags: [club-controller], responses: { "200": { description: ok } } }
+  /api/clubs/{id}:
+    get:
+      operationId: getClub
+      tags: [club-controller]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /api/clubs/{id}/archive:
+    post:
+      operationId: archive
+      tags: [club-controller]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /api/players:
+    get: { operationId: listPlayers, tags: [player-controller], responses: { "200": { description: ok } } }
+  /api/players/{id}/archive:
+    post:
+      operationId: archive
+      tags: [player-controller]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+`;
+  it("is a request to the tag's operation through each binding; a package, a project class and another tag's operation are not", async () => {
+    const { summary, done } = await analyzeFiles({
+      "league/openapi.yaml": LEAGUE,
+      "web/package.json": JSON.stringify({ name: "web", dependencies: { react: "18.0.0", "league-sdk": "1.0.0", "player-sdk": "1.0.0" } }),
+      "web/src/lib/clients.ts": `import { PlayerControllerApi, ClubControllerApi, Configuration } from './match-output'
+const cfg = new Configuration()
+export const playerApi = new PlayerControllerApi(cfg)
+export const clubApi = () => new ClubControllerApi(cfg)
+export class LeagueApi {
+  static players() {
+    return new PlayerControllerApi(cfg)
+  }
+}
+`,
+      "web/src/lib/helpers.ts": "export function listPlayers() { return []; }\n",
+      "web/src/lib/garage.ts": "export class ClubControllerApi { listClubs() { return []; } }\n",
+      "web/src/Squad.tsx": `import { playerApi, clubApi, LeagueApi } from './lib/clients'
+import { ClubControllerApi } from './lib/match-output'
+import * as league from './lib/sdk-output'
+export function Squad() {
+  const a = () => playerApi.listPlayers()
+  const b = () => clubApi().listClubs()
+  const c = () => { const p = LeagueApi.players(); return p.listPlayers() }
+  const d = () => LeagueApi.players().listPlayers()
+  const e = () => new ClubControllerApi().getClub({ id: '1' })
+  const f = () => league.listClubs()
+  const g = () => league.archive({ id: '1' })
+  const h = () => playerApi.withMiddleware()
+  const i = () => clubApi().listPlayers()
+  return <button onClick={a}>x</button>
+}
+`,
+      "web/src/Decoys.tsx": `import * as other from 'league-sdk'
+import * as helpers from './lib/helpers'
+import { PlayerControllerApi } from 'player-sdk'
+import { ClubControllerApi } from './lib/garage'
+export function Decoys() {
+  const a = () => other.listClubs()
+  const b = () => helpers.listPlayers()
+  const c = () => new PlayerControllerApi().listPlayers()
+  const d = () => new ClubControllerApi().listClubs()
+  return <button onClick={a}>x</button>
+}
+`,
+    });
+    try {
+      expect(linkLines(summary)).toEqual([5, 6, 7, 8, 9, 10].map((n) => `web/src/Squad.tsx:${n} EXTRACTED`).sort());
+    } finally {
+      await done();
+    }
+  }, 180_000);
+});

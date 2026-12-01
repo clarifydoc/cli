@@ -4,8 +4,13 @@ import { SELF_HEADS, isConstructor } from "./typed-receivers.js";
 import { resolveImportSource } from "./import-index.js";
 import { isTestFile } from "./test-file-detector.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
+import type { SpecClients } from "./spec-client-calls.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
+/** A client proxy's type: the interface a registration names, or a class generated from the spec as one file imports it. */
+type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
+type Proxy = string | { file: string; name: string };
+const proxyKey = (p: Proxy): string => (typeof p === "string" ? p : `${p.file}\0${p.name}`);
 
 /**
  * Calls through REST client proxies, as outbound API calls.
@@ -28,11 +33,25 @@ type ApiCall = DataSourceInfo & { filePath: string };
  * (`import a.b.PlayerApi` → `a.b.PlayerApi`), or by being the one registered
  * type of that name. The row is `{ contract: { type, method }, baseRef: client }`, the contract an interface
  * operation such as `a.b.PersonApi#getPerson`.
+ *
+ * A class generated from the repository's own spec into a folder the tree lacks (`specClients`) is a proxy in the
+ * file importing it, with no registration: its row names the spec row's type, carries no `baseRef`, and is made only
+ * for a method the class's tag declares. A receiver is typed by its declared type, by a module binding another file
+ * exports, or by a factory: a function or static method that declares no return type and whose every return
+ * constructs one proxy class (`FunctionInfo.returnedFrom`: `const clubsApi = () => new ClubsApi(cfg)`), called in
+ * place (`clubsApi().listClubs()`, `LeagueApi.players().listPlayers()`) or bound to a local. A call on the
+ * construction itself (`new ClubsApi(cfg).getClub(id)`) is one too.
  */
 export function clientProxyCalls(
   analyses: readonly FileAnalysis[],
   /** The project file an imported name comes from (`importIndex.localFor`): a client instance a module exports. */
   localFor?: (file: string, name: string) => string | null,
+  /**
+   * The classes generated from the repository's own spec (`specClients`): a class one file imports from a folder the
+   * tree lacks is a proxy in that file, and a call on it requests the operation of the class's tag — none for a
+   * method the tag does not declare.
+   */
+  spec?: SpecClients | null,
 ): ApiCall[] {
   const proxied = new Set<string>();
   const bySimple = new Map<string, Set<string>>();
@@ -45,15 +64,81 @@ export function clientProxyCalls(
       (bySimple.get(simple) ?? bySimple.set(simple, new Set()).get(simple)!).add(r.proxyOf);
     }
   }
-  if (proxied.size === 0) return [];
+  if (proxied.size === 0 && !spec) return [];
 
   const byPath = new Map(analyses.map((a) => [a.filePath, a]));
   /** A type as another file names it: the proxied type, simple or qualified. */
-  const proxyOfIn = (_f: FileAnalysis, raw: string): string | null => {
+  const proxyOfIn = (f: FileAnalysis, raw: string): Proxy | null => {
     const t = raw.trim();
     if (proxied.has(t)) return t;
     const cands = bySimple.get(t.split(".").pop()!);
-    return cands?.size === 1 ? [...cands][0]! : null;
+    if (cands?.size === 1) return [...cands][0]!;
+    return generatedIn(f, receiverTypeName(t, f.language) ?? t);
+  };
+  /** A class generated from the spec, as `f` imports it. */
+  const generatedIn = (f: FileAnalysis, name: string): Proxy | null =>
+    spec && /^[A-Za-z_$][\w$]*$/.test(name) && spec.isGenerated(f.filePath, name) ? { file: f.filePath, name } : null;
+  /**
+   * What a function of `f` returns when it declares no type and every return constructs one proxy class
+   * (`FunctionInfo.returnedFrom`: `const clubsApi = () => new ClubsApi(config)`, a static `getClubsApi()`).
+   */
+  const factoryResult = (f: FileAnalysis, fn: FunctionInfo | undefined): Proxy | null => {
+    if (!fn?.returnedFrom?.length || fn.returnType || fn.isAsync) return null;
+    let found: Proxy | null = null;
+    for (const returned of fn.returnedFrom) {
+      const cls = /^new\s+([A-Za-z_$][\w$]*)\(\)$/.exec(returned)?.[1];
+      const p = cls ? proxyOfIn(f, cls) : null;
+      if (!p || (found && proxyKey(found) !== proxyKey(p))) return null;
+      found = p;
+    }
+    return found;
+  };
+  /** The module `f` imports `name` from, and the name that module declares it under. */
+  const importedDeclaration = (f: FileAnalysis, name: string): { file: FileAnalysis; local: string } | null => {
+    const from = localFor?.(f.filePath, name);
+    const source = from ? byPath.get(from) : undefined;
+    if (!source) return null;
+    const imp = f.imports.find((i) => !i.isType && !i.isNamespace && i.specifiers.includes(name));
+    const exported = imp?.aliases?.[name] ?? (imp?.isDefault && imp.specifiers[0] === name ? "default" : name);
+    return { file: source, local: source.exports.find((e) => e.name === exported && !e.source)?.sourceName ?? exported };
+  };
+  const factories = new Map<string, Proxy | null>();
+  /** The proxy a call of `callee` (`clubsApi`, `LeagueApi.players`) hands back, read in `f`: its own function or class, or the one it imports. */
+  const factoryOf = (f: FileAnalysis, callee: string): Proxy | null => {
+    const key = `${f.filePath}\0${callee}`;
+    if (factories.has(key)) return factories.get(key)!;
+    factories.set(key, null);
+    const [head, member, extra] = callee.split(".");
+    let found: Proxy | null = null;
+    if (head && !extra) {
+      const own = member ? f.classes.find((c) => c.name === head) : undefined;
+      const ownFn = member ? undefined : f.functions.find((fn) => fn.name === head);
+      if (own || ownFn) found = factoryResult(f, ownFn ?? own!.methods.find((m) => m.name === member && m.isStatic));
+      else {
+        const decl = importedDeclaration(f, head);
+        if (decl) {
+          const fn = member
+            ? decl.file.classes.find((c) => c.name === decl.local)?.methods.find((m) => m.name === member && m.isStatic)
+            : decl.file.functions.find((fn) => fn.name === decl.local);
+          found = factoryResult(decl.file, fn);
+        }
+      }
+    }
+    factories.set(key, found);
+    return found;
+  };
+  /** A local or module binding read off its initializers: a typed one by its type, else every call initializing it a factory of one proxy. */
+  const boundBy = (f: FileAnalysis, entries: readonly LocalType[]): Proxy | null => {
+    let found: Proxy | null = null;
+    for (const l of entries) {
+      // A typed initializer is `bind`'s; a part of the result (an element, a destructured key, a member) is not the result.
+      if (l.type || l.element || l.destructured || l.member || l.field || l.iterator || l.aliasOf) return null;
+      const callee = !l.awaited ? /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\(\)$/.exec(l.from ?? "")?.[1] : undefined;
+      const p = callee ? factoryOf(f, callee) : null;
+      if (!p || (found && proxyKey(found) !== proxyKey(p))) return null;
+      found = p;
+    }
+    return found;
   };
   const moduleTypes = (f: FileAnalysis | undefined) => f?.functions.find((fn) => fn.name === "<setup>")?.localTypes ?? [];
   const knownFiles = new Set(byPath.keys());
@@ -87,6 +172,15 @@ export function clientProxyCalls(
     if (held === undefined) holders.set(key, (held = holderOf(file, name, 0, new Set())));
     return held;
   };
+  /** Binds each untyped local of `locals` that every initializer makes through a factory of one proxy (`const p = LeagueApi.players()`). */
+  const bindFactoryLocals = (into: Map<string, Proxy>, f: FileAnalysis, locals: readonly LocalType[] | undefined): void => {
+    if (!locals?.some((l) => !l.type && l.from)) return;
+    for (const name of new Set(locals.filter((l) => !l.type && l.from).map((l) => l.name))) {
+      if (into.has(name)) continue;
+      const p = boundBy(f, locals.filter((l) => l.name === name));
+      if (p) into.set(name, p);
+    }
+  };
   // A project class by its simple name (one of that name), for a member holding a proxy one level down.
   const classesNamed = new Map<string, Array<{ file: string; cls: ClassInfo }>>();
   for (const a of analyses) for (const c of a.classes) (classesNamed.get(c.name) ?? classesNamed.set(c.name, []).get(c.name)!).push({ file: a.filePath, cls: c });
@@ -103,7 +197,7 @@ export function clientProxyCalls(
       for (const spec of imp.specifiers ?? []) if (imp.source.endsWith("." + spec)) imported.set(spec, imp.source);
     }
     const withdrawn = notHttp.get(a.projectId ?? "");
-    const proxyOf = (raw: string | null | undefined): string | null => {
+    const proxyOf = (raw: string | null | undefined): Proxy | null => {
       const t = receiverTypeName(raw, a.language) ?? raw?.trim() ?? null;
       if (!t || withdrawn?.has(t.split(".").pop()!)) return null;
       if (proxied.has(t)) return t;
@@ -111,23 +205,39 @@ export function clientProxyCalls(
       if (imp) return proxied.has(imp) ? imp : null;
       // Not imported: the same package, or a name only one registration has.
       const cands = bySimple.get(t);
-      return cands?.size === 1 ? [...cands][0]! : null;
+      return cands?.size === 1 ? [...cands][0]! : generatedIn(a, t);
+    };
+    const push = (p: Proxy, method: string, line: number, column?: number): void => {
+      if (typeof p === "string") {
+        out.push(contractCall(p, method, line, a.filePath, column));
+        return;
+      }
+      const type = spec!.contractOf(p.file, p.name, method);
+      if (type) out.push({ ...contractCall(type, method, line, a.filePath, column), baseRef: undefined });
     };
 
-    const emit = (fn: FunctionInfo, scope: ReadonlyMap<string, string>, returns?: ReadonlyMap<string, string>) => {
+    const emit = (fn: FunctionInfo, scope: ReadonlyMap<string, Proxy>, returns?: ReadonlyMap<string, Proxy>) => {
       for (const call of fn.calls) {
-        // `getClubService(id).getClub(id)`: a method of the same class declared to return the proxy.
-        const helper = returns?.size ? helperCall(call.name) : null;
-        const returned = helper ? returns!.get(helper.fn) : undefined;
+        // `getClubService(id).getClub(id)`: a method of the same class declared to return the proxy; `clubsApi().listClubs()`,
+        // `LeagueApi.players().listPlayers()`: a function or static method that returns a new one.
+        const helper = helperCall(call.name);
+        const returned = helper ? returns?.get(helper.fn) ?? (helper.self ? null : factoryOf(a, helper.fn)) : null;
         if (helper && returned) {
-          out.push(contractCall(returned, helper.method, call.line, a.filePath, call.column));
+          push(returned, helper.method, call.line, call.column);
+          continue;
+        }
+        // `new ClubsApi(config).getClub(id)`: called on the construction itself.
+        const built = constructedCall(call.name);
+        const builtProxy = built ? proxyOf(built.cls) : null;
+        if (built && builtProxy) {
+          push(builtProxy, built.method, call.line, call.column);
           continue;
         }
         // `Factory.fromClient(client, PlayerApi.class).getPlayer(id)`: the plugin states the receiver's type.
         const stated = call.receiverType ? proxyOf(call.receiverType) : null;
         const statedMethod = stated ? /\.([A-Za-z_$][\w$]*)$/.exec(call.name)?.[1] : undefined;
         if (stated && statedMethod) {
-          out.push(contractCall(stated, statedMethod, call.line, a.filePath, call.column));
+          push(stated, statedMethod, call.line, call.column);
           continue;
         }
         const parts = call.name.split(".");
@@ -140,7 +250,7 @@ export function clientProxyCalls(
         if (!type) continue;
         const method = parts[parts.length - 1]!;
         if (!/^[A-Za-z_$][\w$]*$/.test(method)) continue;
-        out.push(contractCall(type, method, call.line, a.filePath, call.column));
+        push(type, method, call.line, call.column);
       }
     };
     /**
@@ -148,7 +258,7 @@ export function clientProxyCalls(
      * (`final ApiService _apiService;` whose `AuthenticationApi authenticationApi`) —
      * each proxy member under `name.member`.
      */
-    const bind = (into: Map<string, string>, name: string, raw: string | null | undefined): void => {
+    const bind = (into: Map<string, Proxy>, name: string, raw: string | null | undefined): void => {
       const t = proxyOf(raw);
       if (t) {
         into.set(name, t);
@@ -160,14 +270,15 @@ export function clientProxyCalls(
         if (inner) into.set(`${name}.${p.name}`, inner);
       }
     };
-    const scopeOf = (fn: FunctionInfo, members: ReadonlyMap<string, string>) => {
+    const scopeOf = (fn: FunctionInfo, members: ReadonlyMap<string, Proxy>) => {
       const scope = new Map(members);
       for (const p of fn.params) bind(scope, p.name, p.type);
       for (const l of fn.localTypes ?? []) bind(scope, l.name, l.type);
+      bindFactoryLocals(scope, a, fn.localTypes);
       return scope;
     };
     const membersOf = (cls: ClassInfo) => {
-      const members = new Map<string, string>();
+      const members = new Map<string, Proxy>();
       for (const p of cls.properties) bind(members, p.name, p.type);
       for (const m of cls.methods) {
         if (!isConstructor(m, cls)) continue;
@@ -179,22 +290,24 @@ export function clientProxyCalls(
     // Module-level instances — this file's own (`const api = new ClubsApi(cfg)`) and those
     // a module it imports exports (`export const clubsApi = new ClubsApi(cfg)`) — are in
     // scope in every function of the file.
-    const moduleScope = new Map<string, string>();
+    const moduleScope = new Map<string, Proxy>();
     for (const l of moduleTypes(a)) {
       const t = proxyOf(l.type);
       if (t) moduleScope.set(l.name, t);
     }
+    bindFactoryLocals(moduleScope, a, moduleTypes(a));
     if (localFor) {
       for (const imp of a.imports) {
-        for (const spec of imp.specifiers ?? []) {
-          if (moduleScope.has(spec)) continue;
-          const from = localFor(a.filePath, spec);
-          const held = from ? exportHolder(from, spec) : null;
+        for (const name of imp.specifiers ?? []) {
+          if (moduleScope.has(name)) continue;
+          const from = localFor(a.filePath, name);
+          const held = from ? exportHolder(from, name) : null;
           if (!held) continue;
-          for (const l of moduleTypes(held.file)) {
+          const heldTypes = moduleTypes(held.file);
+          for (const l of heldTypes) {
             if (l.name !== held.local && !l.name.startsWith(held.local + ".")) continue;
-            const t = proxyOfIn(held.file, l.type);
-            if (t) moduleScope.set(spec + l.name.slice(held.local.length), t);
+            const t = l.type ? proxyOfIn(held.file, l.type) : boundBy(held.file, heldTypes.filter((h) => h.name === l.name));
+            if (t) moduleScope.set(name + l.name.slice(held.local.length), t);
           }
         }
       }
@@ -202,9 +315,9 @@ export function clientProxyCalls(
     for (const fn of a.functions) emit(fn, scopeOf(fn, moduleScope));
     for (const cls of a.classes) {
       const members = new Map([...moduleScope, ...membersOf(cls)]);
-      const returns = new Map<string, string>();
+      const returns = new Map<string, Proxy>();
       for (const m of cls.methods) {
-        const t = proxyOf(m.returnType);
+        const t = proxyOf(m.returnType) ?? factoryResult(a, m);
         if (t) returns.set(m.name, t);
       }
       for (const m of cls.methods) emit(m, scopeOf(m, members), returns);
@@ -227,17 +340,30 @@ function contractCall(type: string, method: string, line: number, filePath: stri
   };
 }
 
-/** `helper(args).method` / `this.helper(args).method` → its parts; null for any other shape. */
-function helperCall(name: string): { fn: string; method: string } | null {
-  const head = /^(?:this\.)?([A-Za-z_$][\w$]*)\(/.exec(name);
-  if (!head) return null;
+/**
+ * `helper(args).method`, `this.helper(args).method`, `Factory.make(args).method` → its parts (`self` for `this.`);
+ * null for any other shape.
+ */
+function helperCall(name: string): { fn: string; method: string; self: boolean } | null {
+  const head = /^(this\.)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\(/.exec(name);
+  if (!head || (head[1] && head[2]!.includes("."))) return null;
+  const tail = closedCall(name, head[0].length - 1);
+  return tail ? { fn: head[2]!, method: tail, self: !!head[1] } : null;
+}
+
+/** `new ClubsApi(config).getClub` → the class and the method; null for any other shape. */
+function constructedCall(name: string): { cls: string; method: string } | null {
+  const head = /^new\s+([A-Za-z_$][\w$]*)\(/.exec(name);
+  const method = head ? closedCall(name, head[0].length - 1) : null;
+  return head && method ? { cls: head[1]!, method } : null;
+}
+
+/** The method called on the result of the parenthesised arguments opening at `open`: `(…).method` and nothing after. */
+function closedCall(name: string, open: number): string | null {
   let depth = 0;
-  for (let i = head[0].length - 1; i < name.length; i++) {
+  for (let i = open; i < name.length; i++) {
     if (name[i] === "(") depth++;
-    else if (name[i] === ")" && --depth === 0) {
-      const method = /^\.([A-Za-z_$][\w$]*)$/.exec(name.slice(i + 1))?.[1];
-      return method ? { fn: head[1]!, method } : null;
-    }
+    else if (name[i] === ")" && --depth === 0) return /^\.([A-Za-z_$][\w$]*)$/.exec(name.slice(i + 1))?.[1] ?? null;
   }
   return null;
 }
