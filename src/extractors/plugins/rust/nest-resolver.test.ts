@@ -78,7 +78,7 @@ describe("axum nests spanning lines and inline routers", () => {
         .nest(
             "/api",
             Router::new()
-                .nest("/w/{id}", Router::new()
+                .nest("/league/{id}", Router::new()
                     .nest("/clubs", clubs::service())
                     .route("/table", get(table)))
                 .nest(
@@ -94,8 +94,8 @@ describe("axum nests spanning lines and inline routers", () => {
     const other = file("src/other.rs", `pub fn service() -> Router { Router::new().route("/x", get(x)) }`);
     const files = file("src/files.rs", `pub fn service() -> Router { Router::new().route("/f", get(f)) }`);
     rustNestResolver.resolve([main, clubs, garage, other, files], {} as ProjectContext);
-    expect(paths(main)).toEqual(["GET /api/w/{id}/table"]);
-    expect(paths(clubs)).toEqual(["GET /api/w/{id}/clubs/list"]);
+    expect(paths(main)).toEqual(["GET /api/league/{id}/table"]);
+    expect(paths(clubs)).toEqual(["GET /api/league/{id}/clubs/list"]);
     expect(paths(garage)).toEqual(["GET /api/garage/cars"]);
     expect(paths(other)).toEqual(["GET /x"]);
     expect(paths(files)).toEqual(["GET /api/files/f"]);

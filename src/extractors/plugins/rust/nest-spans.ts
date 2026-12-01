@@ -1,7 +1,7 @@
 /**
  * axum `.nest("/p", <router>)` read over the whole text, not a line at a time: the call may span lines
  * (`.nest(\n "/p",\n api::routes()\n)`), and a router written inline in its argument
- * (`.nest("/w/{id}", Router::new().route("/x", …).nest("/y", y::routes()))`) mounts everything inside it under that
+ * (`.nest("/league/{id}", Router::new().route("/x", …).nest("/y", y::routes()))`) mounts everything inside it under that
  * prefix. Only a string literal is a prefix: a constant or a `format!` leaves the nest, and what sits in its
  * argument, unprefixed.
  */
