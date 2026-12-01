@@ -42,6 +42,10 @@ paths:
     get:
       operationId: loadMatch
       responses: {"200": {description: ok}}
+  /rest/transfers/{id}/sign:
+    post:
+      operationId: createTransfer
+      responses: {"200": {description: ok}}
 `,
   "server/app.js": `const express = require("express");
 const app = express();
@@ -59,7 +63,16 @@ function approveIt(req, res) { res.send("ok"); }
 app.post("/api/v1/transfers/:id/approve", approveIt);
 function runImport(req, res) { res.send("ok"); }
 app.post("/api/v1/imports/:kind/run", runImport);
+function signTransfer(req, res) { res.send("ok"); }
+app.post("/transfers/:id/sign", signTransfer);
 module.exports = app;
+`,
+  // A test-support service under production sources (real-repo FP): its handler shares the operation's name, at another path.
+  "server/seed.js": `const express = require("express");
+const seed = express();
+function createTransfer(req, res) { res.send("ok"); }
+seed.post("/test/transfers/:id/seed", createTransfer);
+module.exports = seed;
 `,
   "web/clubs.js": `export function deleteClubs(ids) { return ids.length; }
 export function deleteSeasons(ids) { return ids.length; }
@@ -107,6 +120,10 @@ describe("spec join beside a code route of the same method and path", () => {
 
   it("keeps the operation-id join of a row no code serves", () => {
     expect(links.some((l) => l.strategy === "spec-join" && l.sourceSymbol === "route:GET /api/v1/referees" && l.targetSymbol === "loadReferee")).toBe(true);
+  });
+
+  it("does not join an operation id to a namesake handler at another path when a code route serves the row's path", () => {
+    expect(links.filter((l) => l.strategy?.startsWith("spec-join") && l.sourceSymbol === "route:POST /rest/transfers/{id}/sign")).toEqual([]);
   });
 
   it("still joins the operation's own id beside the code route", () => {

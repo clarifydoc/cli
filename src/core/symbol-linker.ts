@@ -1876,7 +1876,9 @@ function specRouteHandlerLink(
   // handler has the operation's name serves it.
   if (opId && verb) {
     // A respelled handler (`get_club` for `getClub`) counts only inside the spec's own top-level folder: another service's is no handler of it.
-    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file) && (!r.loose || topFolder(r.file) === topFolder(sourceFile))) ?? [];
+    // Where a code route serves the row's method and path (`codeTwin`), a namesake handler elsewhere (a test-support
+    // service's `createTransfer` at `/test/…`) is not it: only one in the twin's file is.
+    const served = codeHandlerRoutes(ctx).get(`${verb} ${/^[A-Za-z0-9]+$/.test(opId) ? looseName(opId) : opId.toLowerCase()}`)?.filter((r) => !isExcluded(r.file) && (!r.loose || topFolder(r.file) === topFolder(sourceFile)) && (!codeTwin || r.file === codeTwin)) ?? [];
     if (served.length === 1) {
       const r = served[0]!;
       const def = ctx.symbolIndex.get(r.file)?.get(r.handler) ?? { name: r.handler, line: r.line, endLine: r.line };
