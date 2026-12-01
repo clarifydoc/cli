@@ -1332,6 +1332,12 @@ export type ValueFlowFact =
    */
   | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string };
 
+/** One part of an entry call's target name: a literal as written, or a data item holding the name (`CallInfo.entry`). */
+export interface EntryPart {
+  name: string;
+  entry: "literal" | "data-name";
+}
+
 export interface CallInfo {
   name: string;
   kind: "cross-file" | "database" | "api-call" | "internal";
@@ -1434,12 +1440,13 @@ export interface CallInfo {
    */
   entry?: "literal" | "data-name";
   /**
-   * An `entry` call whose target is known inside a scope, where the same name in another scope is another target (a
-   * CICS `SEND MAP('PITCH') MAPSET('SQUAD')`: map `PITCH` of mapset `SQUAD`). The target program is named
-   * `<scope>/<name>`, each part as `entry` reads it: `scope.name` a literal, or a data item resolved through its single
-   * `VALUE` like a data-name call. An unresolved scope leaves the call unlinked. Omitted for a plain program name.
+   * The scopes an `entry` call's target is known inside, outermost first, where the same name in another scope is
+   * another target (a CICS `SEND MAP('PITCH') MAPSET('SQUAD')`: map `PITCH` of mapset `SQUAD`). The target program is
+   * named by the qualifiers and `name` joined with the manifest's `entryQualifierJoin` (`SQUAD/PITCH`), each part as
+   * `entry` reads it: a literal, or a data item resolved through its single `VALUE` like a data-name call. An
+   * unresolved part leaves the call unlinked. Omitted for a plain program name.
    */
-  entryScope?: { name: string; entry: "literal" | "data-name" };
+  entryQualifiers?: EntryPart[];
   /**
    * The call transfers control and does not return to the next statement (COBOL `GO TO`). The linker copies it onto the
    * link (`SymbolLink.jump`); the relation stays `calls`, and reach follows the edge as it follows any call.

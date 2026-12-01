@@ -17,6 +17,8 @@ export const cobolManifest: LanguagePluginManifest = {
   // `COPY KIT.` puts the copybook's text in the program: its paragraphs are the program's, and the program's the book's.
   importsShareScope: true,
   textualInclude: true,
+  // `SEND MAP('PITCH') MAPSET('SQUAD')` starts the BMS map exported as `SQUAD/PITCH`.
+  entryQualifierJoin: "/",
   // A copybook is named by its stem, in any case, with or without its extension (`COPY KIT`, `COPY 'KIT.CPY'`).
   importsNameDeclarations: true,
   resolveImport: (importingFile, source, _specifier, ctx) => resolveCopybook(importingFile, source, ctx.files),

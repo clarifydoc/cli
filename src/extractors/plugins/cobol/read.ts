@@ -1,4 +1,4 @@
-import type { CallInfo, FunctionInfo, ImportInfo, ParamInfo } from "../../../types/analysis.js";
+import type { CallInfo, EntryPart, FunctionInfo, ImportInfo, ParamInfo } from "../../../types/analysis.js";
 
 /**
  * The COBOL reader: functions, calls, imports and `VALUE` strings of one normalized file (`source.ts`).
@@ -309,7 +309,7 @@ function readNormalized(lines: readonly string[]): CobolRead {
   for (const fn of functions) {
     for (const c of fn.calls) {
       if (c.entry === "data-name") entryNames.add(c.name);
-      if (c.entryScope?.entry === "data-name") entryNames.add(c.entryScope.name);
+      for (const q of c.entryQualifiers ?? []) if (q.entry === "data-name") entryNames.add(q.name);
     }
   }
   for (const name of assigned) {
@@ -325,10 +325,16 @@ function call(name: string, tok: Tok, extra: Partial<CallInfo> = {}): CallInfo {
   return { name, kind: "internal", target: null, line: tok.line, column: tok.col, ...extra };
 }
 
-/** The entry call an operand of `CALL` / `PROGRAM(…)` makes: a program-name literal, or a data item holding the name. */
+/** What an operand of `CALL` / `PROGRAM(…)` names: a program-name literal, or a data item holding the name. */
+function entryTarget(operand: Tok, dataNames: boolean): EntryPart | null {
+  if (operand.kind === "lit") return /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t) ? { name: operand.t.trim().toUpperCase(), entry: "literal" } : null;
+  return dataNames && operand.kind === "word" ? { name: operand.t, entry: "data-name" } : null;
+}
+
+/** The entry call an operand of `CALL` / `PROGRAM(…)` makes. */
 function entryCall(operand: Tok, dataNames: boolean): CallInfo | null {
-  if (operand.kind === "lit") return /^[A-Za-z0-9$#@_-]+ *$/.test(operand.t) ? call(operand.t.trim().toUpperCase(), operand, { entry: "literal" }) : null;
-  return dataNames && operand.kind === "word" ? call(operand.t, operand, { entry: "data-name" }) : null;
+  const target = entryTarget(operand, dataNames);
+  return target && call(target.name, operand, { entry: target.entry });
 }
 
 /** Whether some sentence of the file opens with a statement verb (`EXEC SQL INCLUDE` and `DECLARE` are no statements). */
@@ -405,34 +411,37 @@ function optionOperand(toks: readonly Tok[], at: number): Tok | null {
 const SEND_WITHOUT_MAP = new Set(["TEXT", "CONTROL", "PAGE", "PARTNSET"]);
 
 /**
- * `EXEC CICS SEND|RECEIVE MAP(m) [MAPSET(s)]`: an entry call to map `m` of mapset `s` (`CallInfo.entryScope`; the BMS
- * plugin exports each map as `SET/MAP`). The mapset defaults to the map's own name when the statement omits it, as CICS
- * does. A mapset or map written as anything but a literal or a data name states no call. `SEND TEXT`/`CONTROL`/`PAGE`
- * and a `RECEIVE` with no `MAP` send or read no map.
+ * `EXEC CICS SEND|RECEIVE MAP(m) [MAPSET(s)]`: an entry call to map `m` qualified by mapset `s` (`CallInfo.entryQualifiers`;
+ * the BMS plugin exports each map as `SET/MAP`). The mapset defaults to the map's own name when the statement omits it,
+ * as CICS does. A mapset or map written as anything but a literal or a data name states no call. `SEND TEXT`/`CONTROL`/
+ * `PAGE` and a `RECEIVE` with no `MAP` send or read no map.
  */
 function cicsMap(toks: readonly Tok[], from: number, end: number, fn: FunctionInfo): void {
   const verb = toks[from];
-  if (!verb || !(isWord(verb, "SEND") || isWord(verb, "RECEIVE"))) return;
-  if (isWord(verb, "SEND") && toks[from + 1] && SEND_WITHOUT_MAP.has(toks[from + 1]!.t)) return;
+  const send = isWord(verb, "SEND");
+  if (!verb || !(send || isWord(verb, "RECEIVE"))) return;
+  if (send && toks[from + 1] && SEND_WITHOUT_MAP.has(toks[from + 1]!.t)) return;
   let map: Tok | null = null;
-  let mapset: Tok | null | undefined;
+  let mapset: Tok | null = null;
+  /** The last `MAPSET(…)` written as something other than a literal or a data name. */
+  let badMapset = false;
   for (let i = from + 1; i < end; i++) {
     // A word is an option only when `(` follows; its operand is skipped, so `FROM(MAPSET)` names no option.
     if (!isWord(toks[i]) || toks[i + 1]?.t !== "(") continue;
     if (isWord(toks[i], "MAP") && map === null) map = optionOperand(toks, i);
-    else if (isWord(toks[i], "MAPSET")) mapset = optionOperand(toks, i);
+    else if (isWord(toks[i], "MAPSET")) {
+      mapset = optionOperand(toks, i);
+      badMapset = mapset === null;
+    }
     for (let depth = 0, j = i + 1; j < end; j++) {
       if (toks[j]!.kind === "punct") depth += toks[j]!.t === "(" ? 1 : toks[j]!.t === ")" ? -1 : 0;
       if (depth === 0) { i = j; break; }
     }
   }
-  if (!map || mapset === null) return;
+  if (!map || badMapset) return;
   const entry = entryCall(map, true);
-  if (!entry) return;
-  const scope = mapset ?? map;
-  const scoped = entryCall(scope, true);
-  if (!scoped) return;
-  fn.calls.push({ ...entry, entryScope: { name: scoped.name, entry: scoped.entry! } });
+  const scope = entryTarget(mapset ?? map, true);
+  if (entry && scope) fn.calls.push({ ...entry, entryQualifiers: [scope] });
 }
 
 /** `CALL "X" USING …` / `CALL ITEM USING …`: an entry call. Returns the index to go on from. */

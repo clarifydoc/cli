@@ -122,7 +122,7 @@ describe("BMS review fixes", () => {
     ].join("\n");
     const pre = pluginFor("cobol")!.preprocess!(src, "src/REFEREE.cbl");
     const a = extractWithRegex("sourceText" in pre! ? pre.sourceText : src, "src/REFEREE.cbl", "cobol");
-    const calls = a.functions.flatMap((f) => f.calls).map((c) => `${c.name}/${c.entryScope?.name}:${c.entryScope?.entry}`);
+    const calls = a.functions.flatMap((f) => f.calls).map((c) => `${c.name}/${c.entryQualifiers?.[0]?.name}:${c.entryQualifiers?.[0]?.entry}`);
     expect(calls).toEqual(["PITCH/MAPSET:data-name", "BENCH/RESERVE:literal", "LINEUP/LINEUP:literal"]);
   });
 });

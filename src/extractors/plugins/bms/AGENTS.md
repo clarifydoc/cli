@@ -1,6 +1,6 @@
 # BMS plugin
 
-Reads `.bms` mapsets (CICS Basic Mapping Support, assembler macros) with a regex front end (`RegexLangSpec`, `index.ts`), `family: mainframe`, so a COBOL `SEND MAP` / `RECEIVE MAP` reaches the map through `CallInfo.entry` + `entryScope` (see [../cobol/AGENTS.md](../cobol/AGENTS.md)).
+Reads `.bms` mapsets (CICS Basic Mapping Support, assembler macros) with a regex front end (`RegexLangSpec`, `index.ts`), `family: mainframe`, so a COBOL `SEND MAP` / `RECEIVE MAP` reaches the map through `CallInfo.entry` + `entryQualifiers` (see [../cobol/AGENTS.md](../cobol/AGENTS.md)).
 
 ## Structure
 

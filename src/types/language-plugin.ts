@@ -1922,6 +1922,12 @@ export interface LanguagePluginManifest {
    */
   textualInclude?: boolean;
   /**
+   * What joins the parts of a qualified entry target (`CallInfo.entryQualifiers`, then the call's own name): `"/"` names
+   * map `PITCH` of mapset `SQUAD` as `SQUAD/PITCH`, the name the target language's plugin gives its function. Unset
+   * on a language that states no qualifier.
+   */
+  entryQualifierJoin?: string;
+  /**
    * Extensions of the files that DECLARE what a same-named file defines (C/C++
    * headers: `helpers.h` declares `int helper(int)`, `helpers.c` holds its
    * body). With `importsShareScope`, an include of such a file also brings in

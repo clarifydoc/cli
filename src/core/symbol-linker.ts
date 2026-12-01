@@ -12,6 +12,7 @@ import {
   type SymbolLink,
   type SymbolLinkStrategy,
   type CallInfo,
+  type EntryPart,
   type Confidence,
   type ParamInfo,
   type PackageEcosystem,
@@ -11562,29 +11563,28 @@ function entryPrograms(ctx: LinkContext, family: string): Map<string, Array<{ fi
 function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): SymbolLink | null {
   const family = manifestFor(analysis.language as Language)?.family;
   if (!family) return null;
-  let confidence: Confidence = "EXTRACTED";
-  const part = (written: string, kind: "literal" | "data-name"): string | null => {
-    if (kind !== "data-name") return written;
-    const values = new Set<string>();
+  const values = (written: string): string | null => {
+    const found = new Set<string>();
     ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const files = textualInclude(analysis.language) ? includeClosure(ctx, sourceFile) : new Set([sourceFile]);
     for (const f of files) {
       const a = ctx.analysisByFile.get(f);
       if (a?.ambiguousModuleValues?.includes(written)) return null;
       const value = a?.moduleValues?.[written];
-      if (value !== undefined) values.add(value);
+      if (value !== undefined) found.add(value);
     }
-    if (values.size !== 1) return null;
-    confidence = "INFERRED";
-    return [...values][0]!;
+    return found.size === 1 ? [...found][0]! : null;
   };
-  let name = part(call.name, call.entry!);
-  if (name === null) return null;
-  if (call.entryScope) {
-    const scope = part(call.entryScope.name, call.entryScope.entry);
-    if (scope === null) return null;
-    name = `${scope}/${name}`;
-  }
+  /** The name a written part stands for, and whether it took a data item's `VALUE` to get there. */
+  const entryValue = (written: string, kind: EntryPart["entry"]): { name: string; inferred: boolean } | null => {
+    if (kind !== "data-name") return { name: written, inferred: false };
+    const value = values(written);
+    return value === null ? null : { name: value, inferred: true };
+  };
+  const parts = [...(call.entryQualifiers ?? []), { name: call.name, entry: call.entry! }].map((p) => entryValue(p.name, p.entry));
+  if (parts.some((p) => p === null)) return null;
+  const confidence: Confidence = parts.some((p) => p!.inferred) ? "INFERRED" : "EXTRACTED";
+  const name = parts.map((p) => p!.name).join(manifestFor(analysis.language as Language)?.entryQualifierJoin ?? "");
   const hits = entryPrograms(ctx, family).get(callablesFoldCase(analysis.language) ? name.toLowerCase() : name);
   if (!hits || hits.length !== 1) return null;
   const hit = hits[0]!;
