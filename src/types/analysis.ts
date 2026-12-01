@@ -4563,6 +4563,8 @@ export type SymbolLinkStrategy =
   | "route-scan"
   /** Spec route (OpenAPI/WSDL/GraphQL) joined to an implementation by name. */
   | "spec-join"
+  /** A spec route joined to the code route handler whose name is the operation's respelled (`get_club` for `getClub`); INFERRED. */
+  | "spec-join-loose"
   /**
    * A route its `owner` class serves through an inherited action: linked to the
    * owner's override of a method that action calls on itself.

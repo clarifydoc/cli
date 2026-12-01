@@ -111,6 +111,35 @@ describe("a static call on a generated service class the tree does not hold", ()
     expect(row("listClubs")?.implementedBy?.filePath).toBe("backend/clubs/src/lib.rs");
     expect(row("listPlayers")?.implementedBy).toBeUndefined();
   });
+
+  it("records a respelled handler under its own strategy, INFERRED; an exact-name handler keeps spec-join", async () => {
+    const { summary, done } = await analyzeFiles({
+      "league/openapi.yaml": `openapi: 3.0.3
+info: { title: League, version: "1" }
+paths:
+  /api/clubs:
+    get: { operationId: listClubs, tags: [club], responses: { "200": { description: ok } } }
+  /api/cars:
+    get: { operationId: list_cars, tags: [car], responses: { "200": { description: ok } } }
+`,
+      "league/Cargo.toml": '[package]\nname = "league"\nversion = "0.1.0"\n\n[dependencies]\naxum = "0.7"\n',
+      "league/src/lib.rs": `use axum::{routing::get, Router};
+
+pub fn service() -> Router {
+    Router::new().route("/clubs", get(list_clubs)).route("/cars", get(list_cars))
+}
+
+async fn list_clubs() -> String { String::new() }
+async fn list_cars() -> String { String::new() }
+`,
+    });
+    try {
+      const joins = (summary.symbolLinks ?? []).filter((l) => l.strategy?.startsWith("spec-join")).map((l) => `${l.callName} → ${l.targetSymbol} ${l.strategy} ${l.confidence}`).sort();
+      expect(joins).toEqual(["listClubs → list_clubs spec-join-loose INFERRED", "list_cars → list_cars spec-join INFERRED"]);
+    } finally {
+      await done();
+    }
+  }, 180_000);
 });
 
 const SPEC = (title: string, route = "/api/players") => `openapi: 3.0.3

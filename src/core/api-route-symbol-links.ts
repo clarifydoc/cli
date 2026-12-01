@@ -217,7 +217,7 @@ export function synthesizeApiRouteSymbolLinks(
   const specJoinOf = (file: string, routeSymbol: string): SymbolLink | undefined => {
     if (!specJoins) {
       specJoins = new Map();
-      for (const l of symbolLinks) if (l.strategy === "spec-join") specJoins.set(`${l.sourceFile}\0${l.sourceSymbol}`, l);
+      for (const l of symbolLinks) if ((l.strategy === "spec-join" || l.strategy === "spec-join-loose")) specJoins.set(`${l.sourceFile}\0${l.sourceSymbol}`, l);
     }
     return specJoins.get(`${file}\0${routeSymbol}`);
   };

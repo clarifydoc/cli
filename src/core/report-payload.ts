@@ -196,6 +196,7 @@ export const SYMBOL_LINK_STRATEGIES: readonly string[] = [
   "route-override",
   "value-flow",
   "header-pair",
+  "spec-join-loose",
 ];
 
 /** Wire alphabet for `SymbolLink.relation`, 1-based like the strategies. Append only. */

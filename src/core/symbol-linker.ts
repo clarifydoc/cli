@@ -1824,7 +1824,7 @@ function specRouteHandlerLink(
     ...(camel && !codeTwin ? [camel] : []),
   ];
   if (candidates.length === 0) return null;
-  const link = (cand: string, file: string, def: SymbolDef): SymbolLink => ({
+  const link = (cand: string, file: string, def: SymbolDef, strategy: "spec-join" | "spec-join-loose" = "spec-join"): SymbolLink => ({
     sourceFile,
     sourceSymbol,
     sourceLine: route.line,
@@ -1833,7 +1833,7 @@ function specRouteHandlerLink(
     targetSymbol: def.name,
     targetLine: def.line,
     confidence: "INFERRED",
-    strategy: "spec-join",
+    strategy,
     relation: "calls",
   });
   // A class method implements it: the JAX-WS / JAX-RS class implementing the
@@ -1880,7 +1880,8 @@ function specRouteHandlerLink(
     if (served.length === 1) {
       const r = served[0]!;
       const def = ctx.symbolIndex.get(r.file)?.get(r.handler) ?? { name: r.handler, line: r.line, endLine: r.line };
-      return link(opId, r.file, def);
+      // Found only through the respelled name (`get_club` for `getClub`): its own strategy, so it is told from an exact-name join.
+      return link(opId, r.file, def, r.handler.split(/[.#:]/).pop()!.toLowerCase() === opId.toLowerCase() ? "spec-join" : "spec-join-loose");
     }
     if (served.length > 1) return null;
   }

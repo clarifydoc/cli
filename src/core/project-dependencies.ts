@@ -88,7 +88,7 @@ export function buildProjectDependencies(input: {
   // join found its implementation: that sub-project is the one called.
   const implementedIn = new Map<string, string | null>();
   for (const l of input.symbolLinks) {
-    if (l.strategy !== "spec-join" || !l.sourceSymbol.startsWith("route:")) continue;
+    if ((l.strategy !== "spec-join" && l.strategy !== "spec-join-loose") || !l.sourceSymbol.startsWith("route:")) continue;
     // Keyed on `route:<METHOD> <path>` (a registrar's ` @name` cut off): the call side names no registrar.
     const key = `${l.sourceFile}\0route:${routeSymbolPath(l.sourceSymbol.slice("route:".length))}`;
     const project = input.projectOf(l.targetFile) ?? null;
