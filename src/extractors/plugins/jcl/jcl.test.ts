@@ -140,6 +140,48 @@ describe("JCL steps and programs", () => {
     expect(entries(a, "SRT02")).toEqual([]);
   });
 
+  it("reads a procstep-qualified SYSTSIN override as TSO input", async () => {
+    const a = await analyze(job(
+      "//TSO01    EXEC PGM=IKJEFT01",
+      "//TSO01.SYSTSIN DD *",
+      "  RUN PROGRAM(SCORECAL) PLAN(LEAGUE)",
+      "/*",
+      "//TSO02    EXEC PGM=IKJEFT01",
+      "//OTHERDD  DD *",
+      "  RUN PROGRAM(GHOSTPGM)",
+      "/*",
+    ));
+    expect(entries(a, "TSO01")).toEqual(["SCORECAL"]);
+    expect(entries(a, "TSO02")).toEqual([]);
+  });
+
+  it("joins TSO continuation lines before reading RUN PROGRAM", async () => {
+    const a = await analyze(job(
+      "//TSO01    EXEC PGM=IKJEFT01",
+      "//SYSTSIN  DD *",
+      "  DSN SYSTEM(DB2A)",
+      "  RUN PROGRAM -",
+      "     (SCORECAL) +",
+      "  PLAN(LEAGUE)",
+      "  RUN PROGRAM(DSNTIAUL) -",
+      "  PLAN(DSNTIAUL)",
+      "/*",
+    ));
+    expect(entries(a, "TSO01")).toEqual(["SCORECAL"]);
+    expect(a.functions).toHaveLength(1);
+  });
+
+  it("joins a quoted operand continued at column 16 without reading its text as a statement", async () => {
+    const a = await analyze(job(
+      "//SCORE01  EXEC PGM=SCORECAL,PARM='AAAA",
+      "//" + " ".repeat(13) + "EXEC PGM=GHOSTPGM'",
+      "//KICKOFF  EXEC PGM=KICKOFF",
+    ));
+    expect(a.functions.map((f) => f.name)).toEqual(["SCORE01", "KICKOFF"]);
+    expect(entries(a, "SCORE01")).toEqual(["SCORECAL"]);
+    expect(entries(a, "KICKOFF")).toEqual(["KICKOFF"]);
+  });
+
   it("is idempotent, so a hook handed either form reads the same lines", () => {
     const lines = ["//SCORE01 EXEC PGM=SCORECAL,", "//  REGION=0M", "//SYSTSIN DD *", "  RUN PROGRAM(KICKOFF)", "/*", "//X EXEC PGM=Y"];
     const once = normalizeJcl(lines);
