@@ -458,7 +458,7 @@ class Decoy {
   it("keeps a pigeon file's own generated-client registrations", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");
     const a = extractWithRegex(`import 'package:openapi/api.dart';\n\n@HostApi()\nabstract class PitchSensorApi {}\n\nclass S {\n  final LeaguesApi _api;\n  S(this._api);\n}`, "mobile/pigeon/y.dart", "dart");
-    expect((a.httpClientRegistrations ?? []).map((r) => `${r.client}:${r.notHttp ? "no" : r.proxyOf}`).sort()).toEqual(["LeaguesApi:LeaguesApi", "PitchSensorApi:no", "PitchSensorApi:PitchSensorApi"].sort());
+    expect((a.httpClientRegistrations ?? []).map((r) => `${r.client}:${r.notHttp ? "no" : r.proxyOf}`).sort()).toEqual(["LeaguesApi:LeaguesApi", "PitchSensorApi:no"].sort());
   });
 
   it("withdraws a name only inside the sub-project that declares the channel", async () => {
