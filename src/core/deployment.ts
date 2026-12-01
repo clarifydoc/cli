@@ -243,7 +243,7 @@ export const IGNORE = [
  * may keep its stack in `.docker/` or `.script/docker/` — except tool state
  * and editor, dev-container and cache trees, which never describe the deployment.
  */
-const DOT_SEARCH = {
+export const DOT_SEARCH = {
   dot: true,
   ignore: [
     ...IGNORE,

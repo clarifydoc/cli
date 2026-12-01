@@ -6,9 +6,10 @@ import { commandWords } from "./dockerfiles.js";
 import { insideRoot } from "./inside-root.js";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
 import { byOrdinal } from "./ordinal.js";
-import { findInfraFiles, parseSimpleYaml, type YamlMap, type YamlValue } from "./deployment.js";
+import { DOT_SEARCH, findInfraFiles, parseSimpleYaml, type YamlMap, type YamlValue } from "./deployment.js";
 import { diskFileExists } from "./config-files.js";
 import { readTextFileSync } from "./read-text-file.js";
+import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -52,6 +53,18 @@ const FLAG_RE = /^--[\w-]+(?:=\S*)?$/;
 /** A path no filesystem lookup should follow from here: URL, variable, absolute, home-relative. */
 function unreadable(p: string): boolean {
   return !p || /^[A-Za-z][\w+.-]*:\/\//.test(p) || /^[\w.-]+@[\w.-]+:/.test(p) || /[$`]/.test(p) || /^(?:[\\/]|~)/.test(p);
+}
+
+/** A path to skip: unreadable, or spelled with a backslash. */
+const skipPath = (p: string): boolean => unreadable(p) || p.includes("\\");
+
+/** The folder of a repo-relative file, `""` for the root. */
+const dirOf = (f: string): string => { const d = posix.dirname(f); return d === "." ? "" : d; };
+
+/** The folder holding the `.github` directory a file sits under (`""` for the root), undefined for a file outside any. */
+function githubRootOf(file: string): string | undefined {
+  const at = file.indexOf(".github/");
+  return at === 0 || (at > 0 && file[at - 1] === "/") ? file.slice(0, at).replace(/\/$/, "") : undefined;
 }
 
 /** `COPY` / `ADD` sources of one Dockerfile (flags, stages, URLs, variables and heredocs left out), with their lines. */
@@ -190,35 +203,32 @@ export function workflowUses(text: string): RawReference[] {
   return out;
 }
 
+/** `text[from, to)` with every character but a newline a space, so lines and offsets stay. */
+const blankedSlice = (text: string, from: number, to: number): string => text.slice(from, to).replace(/[^\n]/g, " ");
+
 /** `text` of a `.tf` file with comments and heredoc bodies replaced by spaces (newlines kept, so lines stay), strings intact. */
 export function blankTerraformNoise(text: string): string {
+  // Unchanged runs are one slice each; only a blanked or kept-apart piece is pushed on its own.
   const out: string[] = [];
   const n = text.length;
   let i = 0;
-  const blank = (from: number, to: number): void => { for (let k = from; k < to; k++) out.push(text[k] === "\n" ? "\n" : " "); };
+  let run = 0;
+  const cut = (to: number, piece: string): void => { if (to > run) out.push(text.slice(run, to)); out.push(piece); };
   while (i < n) {
     const c = text[i]!;
     if (c === '"') {
-      let j = i + 1, depth = 0;
-      for (; j < n; j++) {
-        const d = text[j]!;
-        if (d === "\\") { j++; continue; }
-        if (depth === 0 && d === '"') break;
-        if (d === "$" && text[j + 1] === "{") { depth++; j++; } else if (d === "}" && depth > 0) depth--;
-      }
-      out.push(text.slice(i, Math.min(j + 1, n)));
-      i = j + 1;
+      i = skipString(text, i) + 1;
     } else if (c === "#" || (c === "/" && text[i + 1] === "/")) {
       let j = i;
       while (j < n && text[j] !== "\n") j++;
-      blank(i, j); i = j;
+      cut(i, blankedSlice(text, i, j)); run = i = j;
     } else if (c === "/" && text[i + 1] === "*") {
       const e = text.indexOf("*/", i + 2);
       const j = e < 0 ? n : e + 2;
-      blank(i, j); i = j;
+      cut(i, blankedSlice(text, i, j)); run = i = j;
     } else if (c === "<" && text[i + 1] === "<") {
       const m = /^<<-?([A-Za-z_][\w]*)[ \t]*\r?\n/.exec(text.slice(i, i + 80));
-      if (!m) { out.push(c); i++; continue; }
+      if (!m) { i++; continue; }
       // The body runs to a line holding only the delimiter.
       let j = i + m[0].length;
       for (;;) {
@@ -229,33 +239,38 @@ export function blankTerraformNoise(text: string): string {
         j = e + 1;
       }
       // Only the `${…}` interpolations of the body stay (a `file()` inside one is a real call).
+      if (i > run) out.push(text.slice(run, i));
       let k = i;
       while (k < j) {
         if (text[k] === "$" && text[k + 1] === "{" && text[k - 1] !== "$") {
           let d = 0, e = k;
           for (; e < j; e++) { if (text[e] === "{") d++; else if (text[e] === "}" && --d === 0) { e++; break; } }
           out.push(text.slice(k, e)); k = e;
-        } else { out.push(text[k] === "\n" ? "\n" : " "); k++; }
+        } else {
+          let e = k + 1;
+          while (e < j && !(text[e] === "$" && text[e + 1] === "{" && text[e - 1] !== "$")) e++;
+          out.push(blankedSlice(text, k, e)); k = e;
+        }
       }
-      i = j;
-    } else { out.push(c); i++; }
+      run = i = j;
+    } else i++;
   }
+  if (run === 0) return text;
+  if (n > run) out.push(text.slice(run));
   return out.join("");
 }
+
+/** The constructs `terraformNames` reads: a file with none of them is not scanned. */
+const TF_GATE_RE = /(?:file|filebase64|filesha256|filebase64sha256|filemd5)\(|module[ \t]+"/;
 
 const TF_FILE_FN_RE = /\b(?:file|filebase64|filesha256|filebase64sha256|filemd5|templatefile)\([ \t\r\n]*"((?:[^"\\]|\\.)*)"/g;
 
 /** What one `.tf` file names: file-function paths and local module sources, as written, with 1-based lines. */
 export function terraformNames(text: string): RawReference[] {
+  if (!TF_GATE_RE.test(text)) return [];
   const clean = blankTerraformNoise(text);
   const out: RawReference[] = [];
-  let starts: number[] | undefined;
-  const lineAt = (at: number): number => {
-    if (!starts) { starts = [0]; for (let k = clean.indexOf("\n"); k >= 0; k = clean.indexOf("\n", k + 1)) starts.push(k + 1); }
-    let lo = 0, hi = starts.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid]! <= at) lo = mid; else hi = mid - 1; }
-    return lo + 1;
-  };
+  const lineAt = lineIndex(clean);
   for (const m of clean.matchAll(TF_FILE_FN_RE)) {
     let p = m[1]!;
     if (p.startsWith("${path.module}/")) p = p.slice("${path.module}/".length);
@@ -346,7 +361,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     return { path, inside: insideRoot("/root", path) !== null };
   };
   const resolve = async (from: string, base: string, raw: RawReference, inContext = false): Promise<void> => {
-    if (unreadable(raw.path) || raw.path.includes("\\")) return;
+    if (skipPath(raw.path)) return;
     const { path, inside } = joined(base, raw.path);
     const row = (to: string, resolved: boolean, extra: Partial<FileReference> = {}): void =>
       add(from, { to, construct: raw.construct, resolved, ...extra, ...(raw.line !== undefined ? { line: raw.line } : {}) });
@@ -383,7 +398,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   for (const file of input.composeFiles) {
     const text = input.read(file);
     if (text === undefined || text.length > 1_000_000) continue;
-    const dir = posix.dirname(file) === "." ? "" : posix.dirname(file);
+    const dir = dirOf(file);
     const { refs, builds } = composeNames(parseSimpleYaml(text));
     for (const raw of refs) await resolve(file, dir, raw);
     for (const b of builds) {
@@ -399,33 +414,35 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   for (const df of input.dockerfiles) {
     const text = input.read(df);
     if (text === undefined || text.length > 1_000_000) continue;
-    const own = posix.dirname(df) === "." ? "" : posix.dirname(df);
+    const own = dirOf(df);
     const sources = dockerfileSources(text);
     for (const ctx of contexts.get(df) ?? [own]) for (const raw of sources) await resolve(df, ctx, raw, true);
   }
   // Workflows and local actions: paths are read from the repository root (the folder holding `.github`).
   const wf = input.workflowFiles ?? [];
   const repoRoots = new Set<string>();
-  for (const f of wf) {
-    const at = f.indexOf(".github/");
-    if (at === 0 || (at > 0 && f[at - 1] === "/")) repoRoots.add(f.slice(0, at).replace(/\/$/, ""));
-  }
+  for (const f of wf) { const r = githubRootOf(f); if (r !== undefined) repoRoots.add(r); }
+  const rootAnswers = new Map<string, Promise<boolean>>();
+  const isRepoRoot = (dir: string): Promise<boolean> => {
+    let a = rootAnswers.get(dir);
+    if (!a) rootAnswers.set(dir, a = input.isRepoRoot?.(dir) ?? Promise.resolve(false));
+    return a;
+  };
   for (const file of wf) {
     const text = input.read(file);
     if (text === undefined || text.length > 500_000) continue;
-    const at = file.indexOf(".github/");
-    let root = at === 0 || (at > 0 && file[at - 1] === "/") ? file.slice(0, at).replace(/\/$/, "") : undefined;
+    let root = githubRootOf(file);
     if (root === undefined) {
       // An action outside `.github`: its repository root is the nearest folder above it that is one; none, no reading.
       for (let d = posix.dirname(file); ; d = posix.dirname(d)) {
         const dd = d === "." ? "" : d;
-        if (repoRoots.has(dd) || (await input.isRepoRoot?.(dd))) { root = dd; break; }
+        if (repoRoots.has(dd) || (await isRepoRoot(dd))) { root = dd; break; }
         if (dd === "") break;
       }
       if (root === undefined) continue;
     }
     for (const raw of workflowUses(text)) {
-      if (unreadable(raw.path) || raw.path.includes("\\")) continue;
+      if (skipPath(raw.path)) continue;
       const base = raw.path.replace(/\/$/, "");
       if (/\.ya?ml$/i.test(base) || /^\.\.(?:\/|$)/.test(posix.normalize(base))) { await resolve(file, root, { ...raw, path: base }, true); continue; }
       // A folder: its `action.yml`, else `action.yaml`; neither stays written as the `action.yml` it should have.
@@ -442,10 +459,8 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   }
   // Terraform: the `.tf` files the analysis holds, each read from its own folder.
   const tfByDir = new Map<string, string[]>();
-  const tfList: string[] = [];
-  for (const f of known) if (/\.tf$/i.test(f)) tfList.push(f);
-  for (const f of tfList.sort(byOrdinal)) {
-    const d = posix.dirname(f) === "." ? "" : posix.dirname(f);
+  for (const f of [...known].filter((k) => /\.tf$/i.test(k)).sort(byOrdinal)) {
+    const d = dirOf(f);
     (tfByDir.get(d) ?? tfByDir.set(d, []).get(d)!).push(f);
   }
   for (const [dir, tfs] of tfByDir) {
@@ -454,14 +469,14 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
       if (text === undefined || text.length > 1_000_000) continue;
       for (const raw of terraformNames(text)) {
         if (raw.construct === "terraform-file") { await resolve(file, dir, raw); continue; }
-        if (unreadable(raw.path) || raw.path.includes("\\")) continue;
+        if (skipPath(raw.path)) continue;
         const target = joined(dir, raw.path);
         const row = (to: string, resolved: boolean): void => add(file, { to, construct: "module-source", resolved, ...(raw.line !== undefined ? { line: raw.line } : {}) });
-        if (!target.inside || target.path === "." || target.path === "") { if (target.path !== "." && target.path !== "") row(target.path, false); continue; }
+        const targetDir = target.path === "." ? "" : target.path;
+        if (!target.inside || targetDir === "") { if (targetDir !== "") row(targetDir, false); continue; }
         // `source = "./"` names the module's own folder: no module, no edge.
-        if (target.path === dir) continue;
-        const own = tfByDir.get(target.path === "." ? "" : target.path) ?? [];
-        const hits = own.filter((f) => f !== file);
+        if (targetDir === dir) continue;
+        const hits = (tfByDir.get(targetDir) ?? []).filter((f) => f !== file);
         if (hits.length === 0) row(target.path, false);
         for (const f of hits) row(f, true);
       }
@@ -491,11 +506,8 @@ export function withReferenceEdges(componentGraph: Record<string, string[]>, ref
 
 /** The GitHub workflows (`.github/workflows/*.yml|yaml`) and the composite actions (`action.yml|yaml`) under `absRoot`, repo-relative, capped. */
 export async function findWorkflowFiles(absRoot: string): Promise<string[]> {
-  const opts = { cwd: absRoot, absolute: false, dot: true, deep: 8, ignore: ["**/node_modules/**", "**/vendor/**"] };
-  const clean = (l: string[]): string[] => l.map((f) => f.split("\\").join("/"));
-  const wfs = clean(await glob([".github/workflows/*.{yml,yaml}", "**/.github/workflows/*.{yml,yaml}"], opts));
-  const actions = clean(await glob(["**/action.{yml,yaml}"], opts));
-  return [...new Set([...wfs, ...actions])].sort(byOrdinal).slice(0, 500);
+  const found = await glob(["**/.github/workflows/*.{yml,yaml}", "**/action.{yml,yaml}"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 8 });
+  return [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 500);
 }
 
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
