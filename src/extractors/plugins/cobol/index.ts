@@ -1,5 +1,6 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
+import { cobolDataSources, cobolTables } from "./db2.js";
 import { readCobol } from "./read.js";
 
 /**
@@ -14,12 +15,15 @@ const PROGRAM_ID = /^\s*PROGRAM-ID\s*\.\s*["']?([A-Za-z0-9][A-Za-z0-9_-]*)/i;
 
 export const cobolSpec: RegexLangSpec = {
   language: "cobol",
-  extensions: [".cbl", ".cob", ".cpy"],
+  extensions: [".cbl", ".cob", ".cpy", ".dcl"],
   // Free-form comments only; a fixed-form `*` in column 7 is dropped by the preprocess.
   lineCommentPrefixes: ["*>"],
   functionPatterns: [{ pattern: PROGRAM_ID, isExported: () => true, rename: (written) => written.toUpperCase() }],
   classPatterns: [],
   importPatterns: [],
+  // `EXEC SQL DECLARE t TABLE (…)` states a table, a data statement the tables it reads and writes (db2.ts).
+  extractClasses: (lines) => cobolTables(lines),
+  extractDataSources: (lines) => cobolDataSources(lines),
   extractImports: (lines) => readCobol(lines).imports,
   extractModuleValues: (lines) => readCobol(lines).values,
   extractAmbiguousModuleValues: (lines) => readCobol(lines).ambiguous,

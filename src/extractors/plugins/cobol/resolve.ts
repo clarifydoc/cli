@@ -1,9 +1,9 @@
 import { posix } from "node:path";
 
 /** The COBOL files the plugin claims (its manifest's extensions): the only ones indexed. */
-const COBOL_FILE = /\.(?:cpy|cbl|cob)$/i;
+const COBOL_FILE = /\.(?:cpy|cbl|cob|dcl)$/i;
 /** Extensions a `COPY` operand may spell after the stem; `.copy` is only ever a spelling (no file of it is claimed). */
-const COPYBOOK_EXTENSION = /\.(?:cpy|cbl|cob|copy)$/i;
+const COPYBOOK_EXTENSION = /\.(?:cpy|cbl|cob|dcl|copy)$/i;
 
 const stems = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
 

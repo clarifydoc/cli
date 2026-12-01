@@ -384,7 +384,7 @@ describe("COBOL copybooks", () => {
 
   it("reads upper-case extensions like lower-case ones", () => {
     const meta = pluginFor("cobol")!;
-    expect(meta.extensions).toEqual([".cbl", ".cob", ".cpy"]);
+    expect(meta.extensions).toEqual([".cbl", ".cob", ".cpy", ".dcl"]);
   });
 });
 

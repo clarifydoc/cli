@@ -10,8 +10,8 @@ export const cobolManifest: LanguagePluginManifest = {
   // The mainframe family (COBOL, and later JCL and BMS): a program is started by name from any of them.
   family: "mainframe",
   parsing: "regex",
-  // Programs (`.cbl`, `.cob`) and copybooks (`.cpy`), in any case (`MATCH.CBL`, `KIT.CPY`).
-  extensions: [".cbl", ".cob", ".cpy"],
+  // Programs (`.cbl`, `.cob`), copybooks (`.cpy`) and DCLGEN members (`.dcl`: a table declaration and its host structure), in any case (`MATCH.CBL`, `KIT.CPY`).
+  extensions: [".cbl", ".cob", ".cpy", ".dcl"],
   // `PERFORM CHECK-KIT` and `CALL WS-PROG` ignore case: `perform-a` is `PERFORM-A`.
   caseInsensitiveNames: true,
   // `COPY KIT.` puts the copybook's text in the program: its paragraphs are the program's, and the program's the book's.

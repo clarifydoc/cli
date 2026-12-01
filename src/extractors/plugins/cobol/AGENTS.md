@@ -1,12 +1,14 @@
 # COBOL plugin
 
-Reads `.cbl` / `.cob` / `.cpy` (any case) with a regex front end (`RegexLangSpec`, `index.ts`), `family: mainframe`. The family is the one place a mainframe program is found by name from another file type: JCL and BMS plugins join it later through the same `CallInfo.entry`.
+Reads `.cbl` / `.cob` / `.cpy` / `.dcl` (any case) with a regex front end (`RegexLangSpec`, `index.ts`), `family: mainframe`. The family is the one place a mainframe program is found by name from another file type: JCL and BMS plugins join it later through the same `CallInfo.entry`.
 
 ## Structure
 
 - [manifest.ts](manifest.ts) — static tier: extensions, `caseInsensitiveNames`, `importsShareScope`, `textualInclude`, `importsNameDeclarations` and `resolveImport` (a `COPY` names a copybook by its stem).
 - [source.ts](source.ts) — `normalizeCobol`: columns 1–6 and 73–80 dropped, column 7 `*` `/` `D` a comment, `-` a continuation joined onto its statement line, `*>` cut (quotes respected), directives blanked, `PROGRAM-ID.` joined with a name written on the next line. Every line keeps its number and column (seven spaces stand for columns 1–7). Free form: a `>>SOURCE FORMAT FREE` directive, or a letter in columns 1–6 of a statement line. Idempotent.
 - [read.ts](read.ts) — the whole file as tokens (words, quoted literals, punctuation, the sentence-ending period): functions, calls, imports and `VALUE` strings, memoized per `lines` array. [index.ts](index.ts) hands them to the spec's hooks (`postProcessFunctions`, `extractImports`, `extractModuleValues`); `PROGRAM-ID` is the only function pattern, so the export exists.
+- [db2.ts](db2.ts) — embedded DB2: `EXEC SQL … END-EXEC` blocks of the normalized lines (literals blanked, one linear pass); `cobolTables` (`extractClasses`) and `cobolDataSources` (`extractDataSources`).
+- [entities.ts](entities.ts) — `CobolTableEntities`: its `reconcileProject` drops a member's table the project's schema scripts already state.
 - [resolve.ts](resolve.ts) — `resolveCopybook`: the one COBOL file whose stem is the name, in any case, with or without extension; two files or none → none (the copybook of another environment is never guessed).
 - [meta.ts](meta.ts) — the preprocess (normalization; a `.cbl` that is XML is skipped).
 
@@ -25,3 +27,9 @@ Reads `.cbl` / `.cob` / `.cpy` (any case) with a regex front end (`RegexLangSpec
 ## Linking (core, generic facts)
 
 `textualInclude` and `CallInfo.entry` / `jump` are described in [../../../core/AGENTS.md](../../../core/AGENTS.md).
+
+## DB2 and DCLGEN members
+
+- `.dcl` is a COBOL file (a DCLGEN member: the table declaration and its host structure, no paragraphs), so `EXEC SQL INCLUDE DCLCLUB` resolves to it through the stem index like a copybook; `SQLCA` still resolves to nothing.
+- `EXEC SQL DECLARE schema.table TABLE ( col type, … ) END-EXEC` is a `table` class named as written (schema kept), its columns read by the SQL plugin's `CREATE TABLE` reader (`extractSqlClasses`, handed a synthetic statement — no second column reader). The data model holds a table once: `CobolTableEntities.reconcileProject` drops a member's table when a non-COBOL file declares it (qualified name equal, or the script leaves the schema off) and keeps the first of several members by path; a table only members declare stays.
+- `SELECT` / `WITH` / `INSERT` / `UPDATE` / `DELETE` / `MERGE` and a cursor `DECLARE c CURSOR [WITH HOLD] FOR SELECT …` are `database` data sources (line of `EXEC SQL`; verb access, joined tables as joined reads) read by the shared `statementAccesses`. States nothing: `INCLUDE`, `WHENEVER`, `COMMIT`, `OPEN` / `FETCH` / `CLOSE`, a cursor of a prepared statement, `DECLARE … TABLE` as an access, a table inside a quoted literal, the DB2 catalogue (`SYSIBM.` and kin). A block never closed (`END-EXEC` past column 72) ends where the next `EXEC SQL` opens.
