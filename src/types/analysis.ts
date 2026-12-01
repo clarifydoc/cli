@@ -6515,8 +6515,8 @@ export interface ConfigKeyUse {
 export interface FileReference {
   /** The repo-relative file; the path as written (joined onto its base) when `resolved` is false. */
   to: string;
-  /** What names it: a Dockerfile `COPY`/`ADD`, a compose `env_file`, a bind-mount `volume`, a `config`/`secret` file, the service's `build.dockerfile`. */
-  construct: "copy" | "env_file" | "volume" | "config" | "build.dockerfile";
+  /** What names it: a Dockerfile `COPY`/`ADD`, a compose `env_file`, a bind-mount `volume`, a `config`/`secret` file, the service's `build.dockerfile`, a workflow's local `uses:` (an action's `action.yml`, a reusable workflow). */
+  construct: "copy" | "env_file" | "volume" | "config" | "build.dockerfile" | "uses";
   /** 1-based line in the infra file, when the construct is a Dockerfile instruction. */
   line?: number;
   /** False when `insideRoot` refused the path or no such file exists: no edge, never read. */

@@ -267,6 +267,14 @@ export function computeImpactDiff(
     canonical.set(f, f);
     if (!lower.has(f.toLowerCase())) lower.set(f.toLowerCase(), f);
   }
+  // An infra file that names or is named by a reference (a workflow and its local action under `.github/`, which discovery
+  // never walks) is a file the analysis knows by that edge.
+  for (const [from, refs] of Object.entries(summary.fileReferences ?? {})) {
+    for (const f of [from, ...refs.filter((r) => r.resolved).map((r) => r.to)]) {
+      if (!canonical.has(f)) canonical.set(f, f);
+      if (!lower.has(f.toLowerCase())) lower.set(f.toLowerCase(), f);
+    }
+  }
 
   const changedFiles: string[] = [];
   const unknownFiles: string[] = [];

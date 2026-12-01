@@ -254,3 +254,106 @@ describe("review defects", () => {
     expect(r["Dockerfile"]).toEqual([{ to: "src", construct: "copy", line: 2, resolved: false, kind: "directory" }]);
   });
 });
+
+describe("GitHub workflows and local actions", () => {
+  const present = new Set([
+    ".github/actions/setup-garage/action.yml", ".github/actions/pit-stop/action.yaml", ".github/workflows/league-release.yml",
+    "garage/.github/actions/tune/action.yml", "garage/.github/workflows/car-build.yml",
+  ]);
+  const texts: Record<string, string> = {
+    ".github/workflows/match-day.yml": `name: Match day
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-garage
+        with:
+          team: home
+      - uses: "./.github/actions/pit-stop" # tyres
+      - uses: ./.github/actions/missing
+      - uses: docker://league/runner:1
+      - uses: ../outside/action
+      - uses: ./\${{ matrix.club }}
+      - run: |
+          echo "uses: ./.github/actions/setup-garage"
+  release:
+    uses: ./.github/workflows/league-release.yml
+    secrets: inherit
+`,
+    ".github/actions/setup-garage/action.yml": `runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/pit-stop
+`,
+    "garage/.github/workflows/car-build.yml": "jobs:\n  b:\n    steps:\n      - uses: ./.github/actions/tune\n",
+  };
+  const run = () => infraReferences({
+    composeFiles: [], dockerfiles: [], files: [],
+    workflowFiles: [".github/workflows/match-day.yml", ".github/actions/setup-garage/action.yml", "garage/.github/workflows/car-build.yml"],
+    read: (f) => texts[f],
+    exists: async (f) => present.has(f),
+  });
+
+  it("links a step's local action and a job's reusable workflow, from the repository root, and none of the decoys", async () => {
+    const r = await run();
+    expect(r[".github/workflows/match-day.yml"]!.filter((x) => x.resolved).map((x) => `${x.construct}:${x.to}@${x.line}`)).toEqual([
+      "uses:.github/actions/setup-garage/action.yml@8",
+      "uses:.github/actions/pit-stop/action.yaml@11",
+      "uses:.github/workflows/league-release.yml@19",
+    ]);
+    expect(r[".github/workflows/match-day.yml"]!.filter((x) => !x.resolved).map((x) => x.to)).toEqual([".github/actions/missing/action.yml", "../outside/action"]);
+    expect(r[".github/actions/setup-garage/action.yml"]).toEqual([{ to: ".github/actions/pit-stop/action.yaml", construct: "uses", line: 4, resolved: true }]);
+    // A repository nested in the analysis root resolves from its own root.
+    expect(r["garage/.github/workflows/car-build.yml"]).toEqual([{ to: "garage/.github/actions/tune/action.yml", construct: "uses", line: 4, resolved: true }]);
+  });
+
+  it("never asks the filesystem about a path outside the root", async () => {
+    const asked: string[] = [];
+    await infraReferences({
+      composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/a.yml"],
+      read: () => "steps:\n  - uses: ../x\n  - uses: ./../x\n  - uses: ./a/../../x\n",
+      exists: async (f) => { asked.push(f); return false; },
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("reads uses lines of a long file in linear time", async () => {
+    const t = Date.now();
+    await infraReferences({ composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/a.yml"], read: () => " ".repeat(300000) + "\n" + "- uses: x\n".repeat(20000), exists: async () => false });
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+});
+
+describe("a workflow's local action in an analysis", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-wf-refs-"));
+    const root = join(dir, "app");
+    const wf: Record<string, string> = {
+      ".github/workflows/match-day.yml": "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/setup-garage\n",
+      ".github/actions/setup-garage/action.yml": "runs:\n  using: composite\n  steps:\n    - run: echo tune\n      shell: bash\n",
+      "src/club.ts": "export const club = 1;\n",
+    };
+    for (const [path, text] of Object.entries(wf)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+    const out = join(dir, "out");
+    await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false, stableOutput: true });
+    summary = await loadReportSummary(out);
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("states the edge, keeps it out of componentGraph, and impact on the action lists the workflow", () => {
+    expect(summary.fileReferences![".github/workflows/match-day.yml"]).toEqual([
+      { to: ".github/actions/setup-garage/action.yml", construct: "uses", line: 7, resolved: true },
+    ]);
+    expect(summary.componentGraph[".github/workflows/match-day.yml"] ?? []).not.toContain(".github/actions/setup-garage/action.yml");
+    expect(JSON.stringify(computeImpactDiff(summary, [".github/actions/setup-garage/action.yml"]))).toContain(".github/workflows/match-day.yml");
+  });
+});

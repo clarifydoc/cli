@@ -3,6 +3,8 @@ import type { FileReference } from "../types/analysis.js";
 import { fnmatch } from "./clarifydoc-ignore.js";
 import { commandWords } from "./dockerfiles.js";
 import { insideRoot } from "./inside-root.js";
+import { globUnignored as glob } from "./clarifydoc-ignore.js";
+import { byOrdinal } from "./ordinal.js";
 import { findInfraFiles, parseSimpleYaml, type YamlMap, type YamlValue } from "./deployment.js";
 import { diskFileExists } from "./config-files.js";
 import { readTextFileSync } from "./read-text-file.js";
@@ -16,7 +18,12 @@ import { readTextFileSync } from "./read-text-file.js";
  *   compose:     `env_file`, bind-mount `volumes` (`./x:/y`, or the long form `type: bind`), top-level
  *                `configs` / `secrets` with `file:`, and `build.dockerfile` (the Dockerfile the service builds).
  *
- * Not an edge: `COPY --from=<stage>`, a URL, a heredoc, a path holding a `${variable}` or `$VAR`, an absolute or
+ *   workflow:    `uses: ./path` of a step (the folder's `action.yml` / `action.yaml`) and a job-level
+ *                `uses: ./.github/workflows/x.yml` (that workflow); the same in a local composite action's own
+ *                `action.yml`. GitHub reads these paths from the repository root, not from the workflow's folder: the
+ *                root is the folder holding the `.github` directory (the analysis root when the files sit in one repo).
+ *
+ * Not an edge: `uses: owner/repo@ref`, `docker://image`, an expression (`${{ … }}`), a `..` path, `COPY --from=<stage>`, a URL, a heredoc, a path holding a `${variable}` or `$VAR`, an absolute or
  * home-relative path, a named volume (`data:/var/lib`), a directory (a folder reference would name every file in it).
  * Every path the corpus wrote becomes a filesystem lookup only through `insideRoot`; a path that leaves the root or is
  * not a file stays as written (`resolved: false`, no edge) and is never read. Pure functions here; `infraReferences`
@@ -133,11 +140,37 @@ export function composeNames(doc: YamlMap): ComposeNames {
   return { refs, builds };
 }
 
+/** `uses:` values of one workflow or composite action, with their 1-based lines; a block scalar's body (`run: |`) is not read. */
+export function workflowUses(text: string): RawReference[] {
+  const out: RawReference[] = [];
+  const lines = text.split(/\r?\n/);
+  let blockIndent = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const indent = line.length - line.trimStart().length;
+    if (blockIndent >= 0) {
+      if (line.trim() === "" || indent > blockIndent) continue;
+      blockIndent = -1;
+    }
+    if (/:[ \t]*[|>][+-]?\d*[ \t]*(?:#.*)?$/.test(line)) { blockIndent = indent; continue; }
+    const m = /^[ \t]*(?:-[ \t]+)?uses:[ \t]*(\S.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[1]!.trim();
+    const q = /^(["'])(.*?)\1/.exec(v);
+    v = q ? q[2]! : v.replace(/[ \t]+#.*$/, "");
+    // A local reference starts at `./` (or `../`, kept so insideRoot refuses it as written); a remote one never does.
+    if (/^\.{1,2}(?:\/|$)/.test(v)) out.push({ construct: "uses", path: v, line: i + 1 });
+  }
+  return out;
+}
+
 /** What `infraReferences` needs: the two kinds of files, and the files the analysis holds. */
 export interface InfraReferenceInput {
   /** Repo-relative paths of the compose files and the Dockerfiles. */
   composeFiles: readonly string[];
   dockerfiles: readonly string[];
+  /** Repo-relative paths of the GitHub workflows and the local composite actions (`action.yml`). */
+  workflowFiles?: readonly string[];
   /** Every file the analysis holds (a glob expands against these only). */
   files: Iterable<string>;
   /** The file's text, undefined when it cannot be read. */
@@ -233,6 +266,38 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     const sources = dockerfileSources(text);
     for (const ctx of contexts.get(df) ?? [own]) for (const raw of sources) await resolve(df, ctx, raw, true);
   }
+  // Workflows and local actions: paths are read from the repository root (the folder holding `.github`).
+  const wf = input.workflowFiles ?? [];
+  const repoRoots = new Set<string>();
+  for (const f of wf) {
+    const at = f.indexOf(".github/");
+    if (at === 0 || (at > 0 && f[at - 1] === "/")) repoRoots.add(f.slice(0, at).replace(/\/$/, ""));
+  }
+  for (const file of wf) {
+    const text = input.read(file);
+    if (text === undefined || text.length > 500_000) continue;
+    const at = file.indexOf(".github/");
+    let root = at === 0 || (at > 0 && file[at - 1] === "/") ? file.slice(0, at).replace(/\/$/, "") : undefined;
+    if (root === undefined) {
+      root = "";
+      for (const r of repoRoots) if (file.startsWith(r + "/") && r.length > root.length) root = r;
+    }
+    for (const raw of workflowUses(text)) {
+      if (unreadable(raw.path) || raw.path.includes("\\")) continue;
+      const base = raw.path.replace(/\/$/, "");
+      if (/\.ya?ml$/i.test(base) || /^\.\.(?:\/|$)/.test(posix.normalize(base))) { await resolve(file, root, { ...raw, path: base }, true); continue; }
+      // A folder: its `action.yml`, else `action.yaml`; neither stays written as the `action.yml` it should have.
+      const dir = joined(root, base);
+      let hit: string | undefined;
+      if (dir.inside) {
+        for (const name of ["action.yml", "action.yaml"]) {
+          const cand = posix.join(dir.path, name);
+          if (known.has(cand) || (await input.exists(cand))) { hit = cand; break; }
+        }
+      }
+      await resolve(file, root, { ...raw, path: hit ? (root ? posix.relative(root, hit) : hit) : `${base}/action.yml` }, true);
+    }
+  }
   return out;
 }
 
@@ -255,13 +320,24 @@ export function withReferenceEdges(componentGraph: Record<string, string[]>, ref
   return out;
 }
 
+/** The GitHub workflows (`.github/workflows/*.yml|yaml`) and the composite actions (`action.yml|yaml`) under `absRoot`, repo-relative, capped. */
+export async function findWorkflowFiles(absRoot: string): Promise<string[]> {
+  const opts = { cwd: absRoot, absolute: false, dot: true, deep: 8, ignore: ["**/node_modules/**", "**/vendor/**"] };
+  const clean = (l: string[]): string[] => l.map((f) => f.split("\\").join("/"));
+  const wfs = clean(await glob([".github/workflows/*.{yml,yaml}", "**/.github/workflows/*.{yml,yaml}"], opts));
+  const actions = clean(await glob(["**/action.{yml,yaml}"], opts));
+  return [...new Set([...wfs, ...actions])].sort(byOrdinal).slice(0, 500);
+}
+
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
 export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
   const { composeFiles, dockerfiles } = await findInfraFiles(projectRoot);
-  if (composeFiles.length === 0 && dockerfiles.length === 0) return {};
+  const workflowFiles = await findWorkflowFiles(projectRoot);
+  if (composeFiles.length === 0 && dockerfiles.length === 0 && workflowFiles.length === 0) return {};
   return infraReferences({
     composeFiles,
     dockerfiles,
+    workflowFiles,
     files: analyses.map((a) => a.filePath),
     read: (rel) => {
       try {
