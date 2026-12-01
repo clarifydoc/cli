@@ -130,6 +130,7 @@ import { tclManifest } from "./plugins/tcl/manifest.js";
 import { nixManifest } from "./plugins/nix/manifest.js";
 import { cobolManifest } from "./plugins/cobol/manifest.js";
 import { jclManifest } from "./plugins/jcl/manifest.js";
+import { bmsManifest } from "./plugins/bms/manifest.js";
 import { dManifest } from "./plugins/dlang/manifest.js";
 import { vManifest } from "./plugins/vlang/manifest.js";
 import { fortranManifest } from "./plugins/fortran/manifest.js";
@@ -176,6 +177,7 @@ const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
   nixManifest,
   cobolManifest,
   jclManifest,
+  bmsManifest,
   dManifest,
   vManifest,
   fortranManifest,
@@ -272,6 +274,7 @@ const LOADERS: readonly PluginLoader[] = [
   { languages: ["nix"], load: () => import("./plugins/nix/meta.js").then((m) => [m.nixMeta]) },
   { languages: ["cobol"], load: () => import("./plugins/cobol/meta.js").then((m) => [m.cobolMeta]) },
   { languages: ["jcl"], load: () => import("./plugins/jcl/meta.js").then((m) => [m.jclMeta]) },
+  { languages: ["bms"], load: () => import("./plugins/bms/meta.js").then((m) => [m.bmsMeta]) },
   { languages: ["nim"], load: () => import("./plugins/nim/meta.js").then((m) => [m.nimMeta]) },
   { languages: ["dlang"], load: () => import("./plugins/dlang/meta.js").then((m) => [m.dMeta]) },
   { languages: ["vlang"], load: () => import("./plugins/vlang/meta.js").then((m) => [m.vMeta]) },

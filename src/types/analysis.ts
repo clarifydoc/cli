@@ -6,7 +6,7 @@ export type Language =
   | "haskell" | "clojure" | "blazor" | "html" | "erb" | "heex" | "handlebars" | "liquid" | "velocity" | "razor" | "gotemplate" | "freemarker" | "ejs" | "qml" | "qtui" | "xaml" | "jsp" | "springxml" | "jsight"
   | "openapi" | "graphql" | "wsdl" | "groovy" | "powershell" | "bash" | "batch" | "fsharp" | "coffeescript" | "r" | "julia" | "crystal" | "zig" | "ocaml" | "raku" | "racket" | "scheme" | "commonlisp"
   | "nim" | "tcl" | "cobol" | "dlang" | "vlang" | "fortran" | "haxe" | "mojo" | "serverless" | "coredata" | "storyboard" | "terraform" | "protobuf" | "thrift"
-  | "nix" | "jcl" | "scss" | "sass" | "less" | "autohotkey" | "autoit" | "applescript" | "apex" | "sfmarkup";
+  | "nix" | "jcl" | "scss" | "sass" | "less" | "autohotkey" | "autoit" | "applescript" | "apex" | "sfmarkup" | "bms";
 
 export interface ExtractorWarning {
   /** Dotted-path location, e.g. "functions[3].endLine" or "routes[0].kind". */
@@ -1433,6 +1433,13 @@ export interface CallInfo {
    * with no single value stays unresolved.
    */
   entry?: "literal" | "data-name";
+  /**
+   * An `entry` call whose target is known inside a scope, where the same name in another scope is another target (a
+   * CICS `SEND MAP('PITCH') MAPSET('SQUAD')`: map `PITCH` of mapset `SQUAD`). The target program is named
+   * `<scope>/<name>`, each part as `entry` reads it: `scope.name` a literal, or a data item resolved through its single
+   * `VALUE` like a data-name call. An unresolved scope leaves the call unlinked. Omitted for a plain program name.
+   */
+  entryScope?: { name: string; entry: "literal" | "data-name" };
   /**
    * The call transfers control and does not return to the next statement (COBOL `GO TO`). The linker copies it onto the
    * link (`SymbolLink.jump`); the relation stays `calls`, and reach follows the edge as it follows any call.

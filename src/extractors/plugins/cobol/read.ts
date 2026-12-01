@@ -222,7 +222,10 @@ function readNormalized(lines: readonly string[]): CobolRead {
     }
     if (u === "EXEC" || u === "EXECUTE") {
       const end = execEnd(toks, i);
-      if (mode && isWord(toks[i + 1], "CICS")) cicsLink(toks, i + 2, end, hold());
+      if (mode && isWord(toks[i + 1], "CICS")) {
+        cicsLink(toks, i + 2, end, hold());
+        cicsMap(toks, i + 2, end, hold());
+      }
       // `EXEC SQL INCLUDE member END-EXEC`: the precompiler's textual include, an import like `COPY`. A member no
       // project book answers to (`SQLCA`) resolves to nothing, as `COPY DFHAID` does.
       const member = toks[i + 3];
@@ -303,7 +306,12 @@ function readNormalized(lines: readonly string[]): CobolRead {
   // name's value only where the include closure holds exactly one and no file calls it ambiguous).
   const { values, assigned, ambiguous } = valueStrings(toks);
   const entryNames = new Set<string>();
-  for (const fn of functions) for (const c of fn.calls) if (c.entry === "data-name") entryNames.add(c.name);
+  for (const fn of functions) {
+    for (const c of fn.calls) {
+      if (c.entry === "data-name") entryNames.add(c.name);
+      if (c.entryScope?.entry === "data-name") entryNames.add(c.entryScope.name);
+    }
+  }
   for (const name of assigned) {
     delete values[name];
     if (entryNames.has(name)) ambiguous.add(name);
@@ -385,6 +393,40 @@ function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionI
     if (entry) fn.calls.push(entry);
     return;
   }
+}
+
+/** The operand of a `NAME(operand)` option at `at` (the name's token): its token, when it is one literal or data name closed by `)`. */
+function optionOperand(toks: readonly Tok[], at: number): Tok | null {
+  const operand = toks[at + 2];
+  return toks[at + 1]?.t === "(" && operand && (operand.kind === "lit" || operand.kind === "word") && toks[at + 3]?.t === ")" ? operand : null;
+}
+
+/** Second words of `EXEC CICS SEND …` that send no map. */
+const SEND_WITHOUT_MAP = new Set(["TEXT", "CONTROL", "PAGE", "PARTNSET"]);
+
+/**
+ * `EXEC CICS SEND|RECEIVE MAP(m) [MAPSET(s)]`: an entry call to map `m` of mapset `s` (`CallInfo.entryScope`; the BMS
+ * plugin exports each map as `SET/MAP`). The mapset defaults to the map's own name when the statement omits it, as CICS
+ * does. A mapset or map written as anything but a literal or a data name states no call. `SEND TEXT`/`CONTROL`/`PAGE`
+ * and a `RECEIVE` with no `MAP` send or read no map.
+ */
+function cicsMap(toks: readonly Tok[], from: number, end: number, fn: FunctionInfo): void {
+  const verb = toks[from];
+  if (!verb || !(isWord(verb, "SEND") || isWord(verb, "RECEIVE"))) return;
+  if (isWord(verb, "SEND") && toks[from + 1] && SEND_WITHOUT_MAP.has(toks[from + 1]!.t)) return;
+  let map: Tok | null = null;
+  let mapset: Tok | null | undefined;
+  for (let i = from + 1; i < end; i++) {
+    if (isWord(toks[i], "MAP") && map === null) map = optionOperand(toks, i);
+    else if (isWord(toks[i], "MAPSET")) mapset = optionOperand(toks, i);
+  }
+  if (!map || mapset === null) return;
+  const entry = entryCall(map, true);
+  if (!entry) return;
+  const scope = mapset ?? map;
+  const scoped = entryCall(scope, true);
+  if (!scoped) return;
+  fn.calls.push({ ...entry, entryScope: { name: scoped.name, entry: scoped.entry! } });
 }
 
 /** `CALL "X" USING …` / `CALL ITEM USING …`: an entry call. Returns the index to go on from. */
@@ -541,8 +583,9 @@ function valueStrings(toks: readonly Tok[]): { values: Record<string, string>; a
       let k = j + 1;
       if (isWord(toks[k], "IS") || isWord(toks[k], "ARE")) k++;
       const lit = toks[k];
-      if (lit?.kind === "lit" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(lit.t)) {
-        const value = lit.t.toUpperCase();
+      // `VALUE 'SQUAD   '` in a `PIC X(8)` is the name padded with blanks.
+      if (lit?.kind === "lit" && /^[A-Za-z0-9][A-Za-z0-9_-]* *$/.test(lit.t)) {
+        const value = lit.t.trimEnd().toUpperCase();
         if (out[name.t] !== undefined && out[name.t] !== value) ambiguous.add(name.t);
         else out[name.t] = value;
       }

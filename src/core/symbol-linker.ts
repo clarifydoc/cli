@@ -11560,21 +11560,28 @@ function entryPrograms(ctx: LinkContext, family: string): Map<string, Array<{ fi
 function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): SymbolLink | null {
   const family = manifestFor(analysis.language as Language)?.family;
   if (!family) return null;
-  let name = call.name;
   let confidence: Confidence = "EXTRACTED";
-  if (call.entry === "data-name") {
+  const part = (written: string, kind: "literal" | "data-name"): string | null => {
+    if (kind !== "data-name") return written;
     const values = new Set<string>();
     ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const files = textualInclude(analysis.language) ? includeClosure(ctx, sourceFile) : new Set([sourceFile]);
     for (const f of files) {
       const a = ctx.analysisByFile.get(f);
-      if (a?.ambiguousModuleValues?.includes(call.name)) return null;
-      const value = a?.moduleValues?.[call.name];
+      if (a?.ambiguousModuleValues?.includes(written)) return null;
+      const value = a?.moduleValues?.[written];
       if (value !== undefined) values.add(value);
     }
     if (values.size !== 1) return null;
-    name = [...values][0]!;
     confidence = "INFERRED";
+    return [...values][0]!;
+  };
+  let name = part(call.name, call.entry!);
+  if (name === null) return null;
+  if (call.entryScope) {
+    const scope = part(call.entryScope.name, call.entryScope.entry);
+    if (scope === null) return null;
+    name = `${scope}/${name}`;
   }
   const hits = entryPrograms(ctx, family).get(callablesFoldCase(analysis.language) ? name.toLowerCase() : name);
   if (!hits || hits.length !== 1) return null;
