@@ -376,6 +376,8 @@ interface MountState {
   /** Per file, the functions that make their own router (`RouterReturner.local`). */
   localFns: Map<string, Set<string>>;
   byFile: Map<string, FileAnalysis>;
+  /** Per file, the API routes that are no mount (read once: a mount row added later is no such route). */
+  plainRoutes: Map<string, RouteInfo[]>;
   /**
    * The files with API routes. A file that only mounts (`app.use` of a router) is a router for the mount pass: its
    * mounts count as routes, so a chain of mounts resolves from its leaves up.
@@ -388,6 +390,12 @@ function headFile(expr: RouterExpr, caller: FileAnalysis, ctx: ProjectContext): 
   if ("module" in expr) return ctx.importIndex.fileForSource?.(caller.filePath, expr.module) ?? null;
   if ("binding" in expr) return ctx.importIndex.localFor(caller.filePath, expr.binding);
   return ctx.importIndex.localFor(caller.filePath, splitCallee(expr.call).head);
+}
+
+function plainRoutesOf(st: MountState, file: string): RouteInfo[] {
+  let routes = st.plainRoutes.get(file);
+  if (!routes) st.plainRoutes.set(file, (routes = st.byFile.get(file)!.routes.filter((r) => r.kind === "api" && !r.mount)));
+  return routes;
 }
 
 /** The file a router expression names, when it names exactly one that declares API routes. */
@@ -405,15 +413,14 @@ function routerFile(expr: RouterExpr, caller: FileAnalysis, st: MountState): { f
   if (!returner) return null;
   // A function that returns what another function of its file returns: the routes are that function's.
   if (returner.via !== undefined) {
-    const routes = st.byFile.get(file)!.routes.filter((r) => r.kind === "api" && !r.mount);
-    return routes.every((r) => r.declaredIn === returner.via) ? { file, row: { handler: head, mountScope: returner.via } } : null;
+    return plainRoutesOf(st, file).every((r) => r.declaredIn === returner.via) ? { file, row: { handler: head, mountScope: returner.via } } : null;
   }
   // The mount pass prefixes a file's routes. Two routers returned from one file, or a router made inside the function
   // beside routes outside it, say which routes the call means only when every route was declared by a function that
   // makes its own router: the mount then reaches the routes of the function it called (`mountScope`).
   const local = st.localFns.get(file);
-  const apiRoutes = st.byFile.get(file)!.routes.filter((r) => r.kind === "api" && !r.mount);
-  if ((st.routersOf.get(file)?.size ?? 0) > 1 || (returner.local && apiRoutes.some((r) => r.declaredIn !== fn))) {
+  const apiRoutes = plainRoutesOf(st, file);
+  if ((st.routersOf.get(file)?.size ?? 0) > 1 || (returner.local && (apiRoutes.some((r) => r.declaredIn !== fn) || (local?.size ?? 0) > 1))) {
     if (!returner.local || !local || local.size < 2 || !apiRoutes.every((r) => r.declaredIn !== undefined && local.has(r.declaredIn))) return null;
     return { file, row: { handler: head, mountScope: fn } };
   }
@@ -458,6 +465,7 @@ export const expressMountedRoutersResolver: RouteResolver = {
     const st: MountState = {
       ctx, helpers, returners, routersOf, localFns,
       byFile: new Map(analyses.map((a) => [a.filePath, a])),
+      plainRoutes: new Map(),
       withRoutes: new Set(analyses.filter((a) => a.routes.some((r) => r.kind === "api")).map((a) => a.filePath)),
     };
     const done = new Set<MountSite>();
@@ -546,9 +554,11 @@ function joinDelegates(delegates: Array<{ a: FileAnalysis; fn: string; call: str
       if (!target) return;
       done.add(i);
       progress = true;
-      st.returners.set(`${d.a.filePath}#${d.fn}`, { fn: d.fn, router: `delegate:${d.call}`, local: false });
+      // The wrapper is a function of its file that makes its router (the factory's), so a mount names it by `mountScope`.
+      st.returners.set(`${d.a.filePath}#${d.fn}`, { fn: d.fn, router: `delegate:${d.call}`, local: true });
+      (st.localFns.get(d.a.filePath) ?? st.localFns.set(d.a.filePath, new Set()).get(d.a.filePath)!).add(d.fn);
       const row: RouteInfo = { path: "", httpMethod: null, kind: "api", calls: [], middleware: [], line: d.line, mount: true, declaredIn: d.fn, ...target.row };
-      d.a.routes = [...d.a.routes, row];
+      d.a.routes.push(row);
       st.withRoutes.add(d.a.filePath);
       (addedBy.get(d.a.filePath) ?? addedBy.set(d.a.filePath, []).get(d.a.filePath)!).push({ row, target: target.file });
     });

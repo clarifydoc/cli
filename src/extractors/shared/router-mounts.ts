@@ -228,12 +228,19 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
     const guards = isMounted ? mountGuards(a.filePath) : [];
 
     const next: RouteInfo[] = [];
+    // The placements a route's function reaches, read once per function (a file may hold thousands of scoped ones).
+    const reach = new Map<string | undefined, Placement[]>();
+    const reachOf = (fn: string | undefined): Placement[] => {
+      let mine = reach.get(fn);
+      if (!mine) reach.set(fn, (mine = prefixes.filter((p) => p.scope === undefined || p.scope === fn)));
+      return mine;
+    };
     for (const r of routes) {
       if (dropped.has(r)) continue; // resolved router mount — not an endpoint
       if (isMounted && r.kind === "api") {
         const guarded = inheritGuards(r, guards);
         // A scoped prefix reaches the routes its function declared; a route no placement reaches stays as written.
-        const mine = prefixes.filter((p) => p.scope === undefined || p.scope === r.declaredIn);
+        const mine = reachOf(r.declaredIn);
         for (const p of mine.length > 0 ? mine : [{ prefix: "", mountedFrom: [] } as Placement]) {
           let row: RouteInfo = p.prefix === "" ? guarded : { ...guarded, path: joinRoutePath(p.prefix, r.path) };
           if (p.mountedFrom.length > 0) {

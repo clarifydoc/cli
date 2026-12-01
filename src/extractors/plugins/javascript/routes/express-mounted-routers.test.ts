@@ -520,3 +520,85 @@ describe("Express routers two functions of one file return", () => {
     expect(routes("api/kind-routes.js")).toEqual(["POST /v1/matches/:id/run", "POST /v1/trainings/:id/run"]);
   });
 });
+
+/** A file holding a wrapper and a router function of its own: each mount reaches only its function's routes. */
+const MIXED: Record<string, string> = {
+  "api/package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0" } }),
+  "api/kinds.js": `const express = require("express");
+function init(kind) {
+  const router = express.Router();
+  router.get("/list", (req, res) => res.json([kind]));
+  return router;
+}
+module.exports = { init };
+`,
+  "api/wrapper.js": `const express = require("express");
+const kinds = require("./kinds");
+function init() {
+  return kinds.init("club");
+}
+function adminRouter() {
+  const router = express.Router();
+  router.get("/admin", (req, res) => res.json([]));
+  return router;
+}
+module.exports = { init, adminRouter };
+`,
+  "api/app.js": `const express = require("express");
+const wrapper = require("./wrapper");
+const app = express();
+app.use("/club", wrapper.init());
+app.use("/ctl", wrapper.adminRouter());
+`,
+};
+
+/** Many wrappers over one factory file: the passes read each function once, not once per wrapper. */
+const MANY = 2000;
+const BULK: Record<string, string> = {
+  "api/package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0" } }),
+  "api/big.js": `const express = require("express");
+${Array.from({ length: MANY }, (_, i) => `function init${i}() { const r = express.Router(); r.get("/p${i}", h); return r; }`).join("\n")}
+`,
+  "api/w.js": `const big = require("./big");
+${Array.from({ length: MANY }, (_, i) => `function init${i}() { return big.init${i}(); }`).join("\n")}
+`,
+  "api/app.js": `const express = require("express");
+const w = require("./w");
+const app = express();
+${Array.from({ length: 100 }, (_, i) => `app.use("/a${i}", w.init${i}());`).join("\n")}
+`,
+};
+
+describe("Express wrapper beside a router function of its own", () => {
+  const run = async (files: Record<string, string>) => {
+    const dir = await mkdtemp(join(tmpdir(), "cd-express-mixed-"));
+    try {
+      for (const [rel, text] of Object.entries(files)) {
+        await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+        await writeFile(join(dir, "app", rel), text);
+      }
+      await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+      return await loadReportSummary(join(dir, "out"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  const routesOf = (summary: ProjectAnalysis, file: string) => summary.routeMap
+    .filter((r) => r.kind === "api" && r.filePath === file)
+    .map((r) => `${r.httpMethod ?? "ANY"} ${r.path}`)
+    .sort();
+
+  it("a mount of the wrapper does not prefix the file's other router, and the other way round", async () => {
+    const summary = await run(MIXED);
+    expect(routesOf(summary, "api/kinds.js")).toEqual(["GET /club/list"]);
+    expect(routesOf(summary, "api/wrapper.js")).toEqual(["GET /ctl/admin"]);
+  }, 180_000);
+
+  it("a file of two thousand wrappers is read in seconds", async () => {
+    const t0 = Date.now();
+    const summary = await run(BULK);
+    expect(routesOf(summary, "api/big.js")).toHaveLength(MANY);
+    expect(routesOf(summary, "api/big.js")).toContain("GET /a99/p99");
+    expect(Date.now() - t0).toBeLessThan(15_000);
+  }, 120_000);
+});
