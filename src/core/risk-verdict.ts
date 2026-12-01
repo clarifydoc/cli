@@ -248,55 +248,98 @@ function fireRules(input: FileRiskInput, cfg: RiskVerdictConfig): Array<[RiskCat
   ];
 }
 
-/** Per-category level ladders — the reason this is more than a relabelled score. */
-function levelFor(category: RiskCategory, input: FileRiskInput, cfg: RiskVerdictConfig): Level {
+/** A level and the one sentence that says which threshold set it. */
+interface GradedLevel {
+  level: Level;
+  basis: string;
+}
+
+const pct = (share: number): string => `${Math.round(share * 100)}%`;
+
+/**
+ * Per-category level ladders — the reason this is more than a relabelled score.
+ * Each rung returns the sentence naming the count that decided it and the
+ * threshold it met or missed, so the level is never shown without its rule.
+ */
+function levelFor(category: RiskCategory, input: FileRiskInput, cfg: RiskVerdictConfig): GradedLevel {
   const b = input.blast;
   const t = b.traceImpact;
   const upstream = t ? t.screenCount + t.routeCount : 0;
   const downstream = t ? t.entityCount + t.queueCount : 0;
   const importers = b.directDependents;
   const callers = symbolCallersOf(b);
+  const importedBy = plural(importers, "file imports it directly", "files import it directly");
+  const reachedBy = `reached by ${plural(upstream, "screen or route", "screens or routes")}`;
 
   switch (category) {
     case "foundation": {
       const refs = typeReferencesOf(b);
       const f = cfg.foundation;
-      if (importers >= f.criticalImporters || refs >= f.criticalRefs) return "critical";
-      if (importers >= f.highImporters || refs >= f.highRefs) return "high";
-      return importers >= 1 || refs >= 1 ? "medium" : "low";
+      const referenced = `its types are referenced ${plural(refs, "time")}`;
+      if (importers >= f.criticalImporters) return { level: "critical", basis: `${importedBy}; ${f.criticalImporters} or more make a foundation critical` };
+      if (refs >= f.criticalRefs) return { level: "critical", basis: `${referenced}; ${f.criticalRefs} or more make a foundation critical` };
+      if (importers >= f.highImporters) return { level: "high", basis: `${importedBy}; ${f.highImporters} or more make a foundation high` };
+      if (refs >= f.highRefs) return { level: "high", basis: `${referenced}; ${f.highRefs} or more make a foundation high` };
+      if (importers >= 1 || refs >= 1) {
+        return { level: "medium", basis: `${importedBy} and ${referenced}: in use, but under ${f.highImporters} importers and ${f.highRefs} references, which would make it high` };
+      }
+      return { level: "low", basis: "nothing imports it or references its types yet" };
     }
     case "boundary": {
       const bo = cfg.boundary;
-      if (upstream >= bo.criticalUpstream) return "critical";
-      if (upstream >= bo.highUpstream || callers >= bo.highSymbolCallers) return "high";
+      if (upstream >= bo.criticalUpstream) return { level: "critical", basis: `${reachedBy}; ${bo.criticalUpstream} or more make a boundary critical` };
+      if (upstream >= bo.highUpstream) return { level: "high", basis: `${reachedBy}; ${bo.highUpstream} or more make a boundary high` };
+      if (callers >= bo.highSymbolCallers) {
+        return { level: "high", basis: `${plural(callers, "call site")} in other files use its exports; ${bo.highSymbolCallers} or more make a boundary high` };
+      }
       // `importers` is the floor, not a driver: reach is what grades a
       // boundary, but a boundary something imports is never "low".
-      return upstream >= 1 || callers >= 1 || importers >= 1 ? "medium" : "low";
+      if (upstream >= 1 || callers >= 1 || importers >= 1) {
+        const seen = upstream >= 1 ? reachedBy : callers >= 1 ? `${plural(callers, "call site")} in other files use its exports` : importedBy;
+        return { level: "medium", basis: `${seen}: under ${bo.highUpstream} screens or routes or ${bo.highSymbolCallers} call sites, which would make it high` };
+      }
+      return { level: "low", basis: "no screen, route, caller or importer reaches it" };
     }
     case "flow": {
       const fl = cfg.flow;
-      if (upstream >= fl.criticalUpstream && downstream >= fl.criticalDownstream) return "critical";
-      if (upstream >= fl.highUpstream || downstream >= fl.highDownstream) return "high";
-      return upstream >= 1 && downstream >= 1 ? "medium" : "low";
+      const below = plural(downstream, "table or queue", "tables or queues");
+      if (upstream >= fl.criticalUpstream && downstream >= fl.criticalDownstream) {
+        return { level: "critical", basis: `${reachedBy} and reaching ${below}; ${fl.criticalUpstream} above and ${fl.criticalDownstream} below make a flow critical` };
+      }
+      if (upstream >= fl.highUpstream) {
+        const short = upstream >= fl.criticalUpstream ? `; with ${fl.criticalDownstream} tables or queues below it would be critical` : "";
+        return { level: "high", basis: `${reachedBy}; ${fl.highUpstream} or more make a flow high${short}` };
+      }
+      if (downstream >= fl.highDownstream) return { level: "high", basis: `it reaches ${below}; ${fl.highDownstream} or more make a flow high` };
+      if (upstream >= 1 && downstream >= 1) {
+        return { level: "medium", basis: `${reachedBy} and reaching ${below}: under the ${fl.highUpstream} either way that would make it high` };
+      }
+      return { level: "low", basis: `${reachedBy}, but it reaches no table or queue` };
     }
     case "shared": {
       const sh = cfg.shared;
       // With no project size to divide by, the share tests simply never fire
       // and the ladder falls back to direct importers.
       const share = input.totalFiles && input.totalFiles > 0 ? b.transitiveDependents / input.totalFiles : 0;
-      if (importers >= sh.critical || share >= sh.criticalTransitiveShare) return "critical";
-      if (importers >= sh.high || share >= sh.highTransitiveShare) return "high";
+      const reach = `${plural(b.transitiveDependents, "file depends", "files depend")} on it, ${pct(share)} of the project`;
+      if (importers >= sh.critical) return { level: "critical", basis: `${importedBy}; ${sh.critical} or more make a shared file critical` };
+      if (share >= sh.criticalTransitiveShare) return { level: "critical", basis: `${reach}; ${pct(sh.criticalTransitiveShare)} or more make a shared file critical` };
+      if (importers >= sh.high) return { level: "high", basis: `${importedBy}; ${sh.high} or more make a shared file high` };
+      if (share >= sh.highTransitiveShare) return { level: "high", basis: `${reach}; ${pct(sh.highTransitiveShare)} or more make a shared file high` };
       // The category only fires on substantial fan-in, so "low" would
       // contradict the rule that produced it.
-      return "medium";
+      return { level: "medium", basis: `widely used, but under ${sh.high} direct importers or ${pct(sh.highTransitiveShare)} of the project, which would make it high` };
     }
     case "localized":
-      return "low";
+      return { level: "low", basis: `${plural(importers, "importer")} and ${plural(callers, "outside call site")}; ${cfg.localized.maxFanIn} or fewer together keep a change local` };
     default:
       // `unknown` has, by definition, no category-specific evidence to grade.
       // Deferring to the import-graph level keeps the verdict from
       // contradicting the number shown beside it.
-      return b.level;
+      return {
+        level: b.level,
+        basis: `no category rule fired, so the level is the import graph's: ${importedBy} and ${plural(b.exportedSymbols.length, "export is", "exports are")} used elsewhere`,
+      };
   }
 }
 
@@ -407,7 +450,7 @@ export function classifyRiskVerdict(input: FileRiskInput, config?: RiskVerdictCo
   // Fixed again and again: what broke here before is likely to break again.
   if (input.history && input.history.fixes >= 3 && input.history.fixes / input.history.commits >= 0.3) reasons.push("fix_prone");
 
-  const level = levelFor(category, input, cfg);
+  const { level, basis } = levelFor(category, input, cfg);
   if (category === "unknown") {
     // Nothing fired, and nothing can have: any cross-tier reach large enough
     // to escalate also fires the `flow` arm, so `reasons` is empty here.
@@ -429,6 +472,7 @@ export function classifyRiskVerdict(input: FileRiskInput, config?: RiskVerdictCo
     category,
     level,
     summary: summarize(category, level, input),
+    levelBasis: basis,
     behaviourAtRisk: behaviourAtRisk(input, cfg),
     reasons,
     confidence,

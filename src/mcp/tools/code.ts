@@ -1863,6 +1863,7 @@ export function blastRadiusTool(ctx: ToolContext): McpTool {
         blocks.push(
           section("Why", [
             `${describeReasons(b.verdict.reasons)} (confidence ${b.verdict.confidence})`,
+            ...(b.verdict.levelBasis ? [`level ${b.verdict.level}: ${b.verdict.levelBasis}`] : []),
           ]),
         );
         if (b.verdict.behaviourAtRisk.length) {

@@ -5395,6 +5395,12 @@ export interface RiskVerdict {
   /** One deterministic sentence built from the category and the counts. */
   summary: string;
   /**
+   * Which threshold set `level`, as one sentence: the count that decided it
+   * and the rule it met or missed ("6 files import it directly; 5 or more
+   * make a foundation critical"). Absent on artifacts written before it.
+   */
+  levelBasis?: string;
+  /**
    * The user-visible behaviour that changes with this file — screen names,
    * route labels, entities written.
    *

@@ -259,6 +259,54 @@ describe("classifyRiskVerdict — the level ladder is per category", () => {
   });
 });
 
+describe("classifyRiskVerdict — the level says which threshold set it", () => {
+  const basis = (over: Partial<FileRiskInput>) => classifyRiskVerdict(input(over)).levelBasis;
+
+  it("names the count and the rule for each rung of a ladder", () => {
+    const foundation = (n: number) => basis({ declaresEntity: true, blast: blast({ directDependents: n }) });
+    expect(foundation(6)).toBe("6 files import it directly; 5 or more make a foundation critical");
+    expect(foundation(2)).toBe("2 files import it directly; 2 or more make a foundation high");
+    expect(foundation(1)).toBe(
+      "1 file imports it directly and its types are referenced 0 times: in use, but under 2 importers and 10 references, which would make it high",
+    );
+    expect(foundation(0)).toBe("nothing imports it or references its types yet");
+  });
+
+  it("states a shared file's transitive share as a percentage of the project", () => {
+    const v = classifyRiskVerdict(
+      input({ totalFiles: 400, blast: blast({ directDependents: 2, transitiveDependents: 120 }) }),
+    );
+    expect(v.level).toBe("high");
+    expect(v.levelBasis).toBe("120 files depend on it, 30% of the project; 25% or more make a shared file high");
+  });
+
+  it("explains a boundary by its reach and a flow by both ends", () => {
+    expect(
+      basis({ profile: profile({ servesRequests: true }), blast: blast({ traceImpact: reach({ routeCount: 3 }) }) }),
+    ).toBe("reached by 3 screens or routes; 3 or more make a boundary high");
+    expect(basis({ blast: blast({ traceImpact: reach({ screenCount: 5, entityCount: 3 }) }) })).toBe(
+      "reached by 5 screens or routes and reaching 3 tables or queues; 5 above and 3 below make a flow critical",
+    );
+    expect(basis({ blast: blast({ traceImpact: reach({ screenCount: 8, entityCount: 1 }) }) })).toBe(
+      "reached by 8 screens or routes; 3 or more make a flow high; with 3 tables or queues below it would be critical",
+    );
+    expect(
+      basis({ profile: profile({ servesRequests: true }), blast: blast({ exportedSymbols: [{ name: "kickOff", usedByCount: 5, callers: [] }] }) }),
+    ).toBe("5 call sites in other files use its exports: under 3 screens or routes or 30 call sites, which would make it high");
+  });
+
+  it("says a localized file stays local and an unclassified one falls back to the import graph", () => {
+    expect(basis({ blast: blast({ directDependents: 1 }) })).toBe(
+      "1 importer and 0 outside call sites; 2 or fewer together keep a change local",
+    );
+    const unknown = classifyRiskVerdict(input({ blast: blast({ directDependents: 4, level: "high" }) }));
+    expect(unknown.category).toBe("unknown");
+    expect(unknown.levelBasis).toBe(
+      "no category rule fired, so the level is the import graph's: 4 files import it directly and 0 exports are used elsewhere",
+    );
+  });
+});
+
 describe("classifyRiskVerdict — the cross-tier escalation is named", () => {
   it("records cross_tier_escalation exactly when the escalation fires", () => {
     // Reach that escalates (1 screen + 1 entity raises a safe/low entry).
