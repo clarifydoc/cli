@@ -1200,8 +1200,8 @@ function openapiClients(lines: string[]): HttpClientRegistration[] {
 
 /**
  * The API classes of an OpenAPI-generated Dart client (`package:openapi/api.dart`,
- * often a gitignored path dependency): `final AlbumsApi _api;` makes `_api.createAlbum(…)`
- * the spec's `createAlbum` operation of the `Albums` tag. Each `*Api` type the file
+ * often a gitignored path dependency): `final LeaguesApi _api;` makes `_api.createLeague(…)`
+ * the spec's `createLeague` operation of the `Leagues` tag. Each `*Api` type the file
  * names is registered as a proxy of itself, so the call carries that contract.
  */
 function generatedApiClients(lines: string[]): HttpClientRegistration[] {
