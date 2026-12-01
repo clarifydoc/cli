@@ -3673,6 +3673,12 @@ export interface HttpClientRegistration {
    * interface method declares.
    */
   proxyOf?: string;
+  /**
+   * The type this registration names is not a network client: a platform-channel interface (a pigeon host or Flutter
+   * API) another file may take for a generated spec client by its name. A project's one such registration withdraws
+   * that type from the proxies, whatever other files register.
+   */
+  notHttp?: true;
   line: number;
 }
 

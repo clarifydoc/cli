@@ -413,6 +413,38 @@ class SquadApiRepository extends ApiRepository {
   });
 });
 
+describe("Dart platform-channel Api types are not spec clients", () => {
+  it("withdraws a pigeon host API from the proxies, keeps the generated client", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const { clientProxyCalls } = await import("../../../core/client-proxies.js");
+    const pigeon = extractWithRegex(`import 'package:pigeon/pigeon.dart';
+
+@HostApi()
+abstract class PitchSensorApi {
+  int readLevel();
+}`, "mobile/pigeon/pitch_sensor_api.dart", "dart");
+    const user = extractWithRegex(`import 'package:openapi/api.dart';
+import 'package:league_mobile/platform/pitch_sensor_api.g.dart';
+
+class FixtureService {
+  final LeaguesApi _api;
+  final PitchSensorApi _sensor;
+  FixtureService(this._api, this._sensor);
+
+  Future<void> load() async {
+    await _api.getFixtures();
+    _sensor.readLevel();
+  }
+}
+
+class Decoy {
+  Future<void> getFixtures() async {}
+}`, "mobile/lib/fixture_service.dart", "dart");
+    const calls = clientProxyCalls([pigeon, user]);
+    expect(calls.map((c) => `${c.contract?.type}#${c.contract?.method}`)).toEqual(["LeaguesApi#getFixtures"]);
+  });
+});
+
 describe("Flutter auto_route navigation", () => {
   it("navigates to the page a route class is generated for", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");

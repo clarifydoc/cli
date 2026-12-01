@@ -36,9 +36,10 @@ export function clientProxyCalls(
 ): ApiCall[] {
   const proxied = new Set<string>();
   const bySimple = new Map<string, Set<string>>();
+  const notHttp = notHttpTypes(analyses);
   for (const a of analyses) {
     for (const r of a.httpClientRegistrations ?? []) {
-      if (!r.proxyOf) continue;
+      if (!r.proxyOf || notHttp.has(r.proxyOf.split(".").pop()!)) continue;
       proxied.add(r.proxyOf);
       const simple = r.proxyOf.split(".").pop()!;
       (bySimple.get(simple) ?? bySimple.set(simple, new Set()).get(simple)!).add(r.proxyOf);
@@ -240,6 +241,13 @@ function helperCall(name: string): { fn: string; method: string } | null {
   return null;
 }
 
+/** The simple names a plugin states are no network client (`HttpClientRegistration.notHttp`). */
+function notHttpTypes(analyses: readonly FileAnalysis[]): Set<string> {
+  const out = new Set<string>();
+  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.notHttp) out.add(r.client);
+  return out;
+}
+
 /**
  * The API interfaces a project only calls: each type a client-proxy registration
  * names (`HttpClientRegistration.proxyOf`) that no class of the project
@@ -248,7 +256,8 @@ function helperCall(name: string): { fn: string; method: string } | null {
  */
 export function proxiedOnlyTypes(analyses: readonly FileAnalysis[]): Set<string> {
   const proxied = new Set<string>();
-  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.proxyOf) proxied.add(r.proxyOf);
+  const notHttp = notHttpTypes(analyses);
+  for (const a of analyses) for (const r of a.httpClientRegistrations ?? []) if (r.proxyOf && !notHttp.has(r.proxyOf.split(".").pop()!)) proxied.add(r.proxyOf);
   if (proxied.size === 0) return proxied;
   const simple = (t: string) => t.replace(/<.*$/s, "").trim().split(".").pop()!;
   const implemented = new Set<string>();

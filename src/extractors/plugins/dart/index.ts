@@ -1150,13 +1150,35 @@ function retrofitClients(lines: string[]): HttpClientRegistration[] {
 }
 
 /**
+ * pigeon's input files: `@HostApi() abstract class PitchSensorApi` (also `@FlutterApi()`, `@EventChannelApi()`) is a
+ * platform channel to native code, so another file's `PitchSensorApi` field is no spec client even where that file
+ * imports `package:openapi/`. Stated as a `notHttp` registration core withdraws the type by.
+ */
+function platformChannelApis(lines: string[]): HttpClientRegistration[] {
+  const out: HttpClientRegistration[] = [];
+  lines.forEach((l, i) => {
+    if (!/^\s*@(?:HostApi|FlutterApi|EventChannelApi)\b/.test(l)) return;
+    for (let k = i; k < Math.min(lines.length, i + 6); k++) {
+      const cls = /^\s*(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/.exec(lines[k]!)?.[1];
+      if (cls) {
+        out.push({ client: cls, scope: "project", notHttp: true, line: k + 1 });
+        return;
+      }
+    }
+  });
+  return out;
+}
+
+/**
  * The API classes of an OpenAPI-generated Dart client (`package:openapi/api.dart`,
  * often a gitignored path dependency): `final AlbumsApi _api;` makes `_api.createAlbum(…)`
  * the spec's `createAlbum` operation of the `Albums` tag. Each `*Api` type the file
  * names is registered as a proxy of itself, so the call carries that contract.
  */
 function generatedApiClients(lines: string[]): HttpClientRegistration[] {
+  const channels = platformChannelApis(lines);
   const retrofit = retrofitClients(lines);
+  if (channels.length > 0) return [...channels, ...retrofit];
   if (retrofit.length > 0) return retrofit;
   if (!lines.some((l) => /^\s*import\s+['"]package:openapi\//.test(l))) return [];
   const out: HttpClientRegistration[] = [];
