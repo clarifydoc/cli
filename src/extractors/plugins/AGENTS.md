@@ -18,6 +18,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 | `c/`, `cpp/` | [C](c/AGENTS.md), [C++](cpp/AGENTS.md) — `qml/` and `qtui/` facts are in the C++ file |
 | `coffeescript/` | [CoffeeScript](coffeescript/AGENTS.md) |
 | `cobol/` | [COBOL](cobol/AGENTS.md) — fixed and free form, copybooks, `PERFORM`/`GO TO`/`CALL`/CICS `LINK`; family `mainframe` |
+| `jcl/` | [JCL](jcl/AGENTS.md) — jobs and procedure members, steps, `EXEC PGM=` as an `entry` call onto a COBOL program, in-stream data skipped; family `mainframe` |
 | `crystal/` | [Crystal](crystal/AGENTS.md) |
 | `csharp/` | [C#](csharp/AGENTS.md) |
 | `dart/` | [Dart](dart/AGENTS.md) |
