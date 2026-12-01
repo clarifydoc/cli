@@ -68,6 +68,8 @@ interface Mount {
 interface Placement {
   prefix: string;
   mountedFrom: Array<{ file: string; fn: string }>;
+  /** Set when the mount reaches one function's routes of the file only (`RouteInfo.mountScope`). */
+  scope?: string;
 }
 
 /** A mount site along the chain that contributes guards or middleware reach. */
@@ -142,13 +144,15 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
     for (const m of incoming) {
       const from = m.route.declaredIn ? [{ file: m.mountingFile, fn: m.route.declaredIn }] : [];
       for (const base of effective(m.mountingFile)) {
-        out.push({ prefix: joinRoutePath(base.prefix, m.prefix), mountedFrom: [...base.mountedFrom, ...from] });
+        // A prefix the mounting file got for one function's routes reaches only the mounts that function declared.
+        if (base.scope !== undefined && base.scope !== m.route.declaredIn) continue;
+        out.push({ prefix: joinRoutePath(base.prefix, m.prefix), mountedFrom: [...base.mountedFrom, ...from], ...(m.route.mountScope !== undefined ? { scope: m.route.mountScope } : {}) });
       }
     }
     onStack.delete(file);
     const seen = new Set<string>();
     const result = out.filter((p) => {
-      const key = `${p.prefix}\0${p.mountedFrom.map((m) => `${m.file}#${m.fn}`).join(",")}`;
+      const key = `${p.prefix}\0${p.scope ?? ""}\0${p.mountedFrom.map((m) => `${m.file}#${m.fn}`).join(",")}`;
       return seen.has(key) ? false : (seen.add(key), true);
     });
     const uniq = result.length ? result : [{ prefix: "", mountedFrom: [] }];
@@ -228,7 +232,9 @@ export function resolveRouterMounts(analyses: FileAnalysis[], importIndex: Impor
       if (dropped.has(r)) continue; // resolved router mount — not an endpoint
       if (isMounted && r.kind === "api") {
         const guarded = inheritGuards(r, guards);
-        for (const p of prefixes) {
+        // A scoped prefix reaches the routes its function declared; a route no placement reaches stays as written.
+        const mine = prefixes.filter((p) => p.scope === undefined || p.scope === r.declaredIn);
+        for (const p of mine.length > 0 ? mine : [{ prefix: "", mountedFrom: [] } as Placement]) {
           let row: RouteInfo = p.prefix === "" ? guarded : { ...guarded, path: joinRoutePath(p.prefix, r.path) };
           if (p.mountedFrom.length > 0) {
             row = {

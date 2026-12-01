@@ -168,8 +168,8 @@ describe("Express router mounted by a function or a call", () => {
     expect(routes("api/src/cars.js")).toEqual(["GET /garage"]);
   });
 
-  it("two routers one file makes in two functions are left as written: the pass prefixes a whole file", () => {
-    expect(routes("api/src/fixtures.js")).toEqual(["GET /away-fixtures", "GET /home-fixtures"]);
+  it("two routers one file makes in two functions each take the prefix of the call that returned them", () => {
+    expect(routes("api/src/fixtures.js")).toEqual(["GET /v1/away/away-fixtures", "GET /v1/home/home-fixtures"]);
   });
 
   it("a router mounted by a helper into a router that is itself mounted takes both prefixes", () => {
@@ -317,5 +317,206 @@ describe("Express mounted routers: other spellings", () => {
   it("a chain whose outer prefix is no literal, or a router mounted at one, states no partial prefix", () => {
     // `lost` is mounted at a computed prefix: club.js keeps the part that mount would have completed only through wrong.js.
     expect(routes("api/lost.js")).toEqual([]);
+  });
+});
+
+/** Two routers one file makes in two functions: each mount prefixes only the routes its own function declared. */
+const SCOPED: Record<string, string> = {
+  "api/package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0" } }),
+  "api/mount.js": `function attachRouter(parent, path, child) { parent.use(path, child); }
+module.exports = { attachRouter };
+`,
+  "api/pitch.js": `const express = require("express");
+function init() {
+  const router = express.Router();
+  router.get("/:id/lines", (req, res) => res.json([]));
+  return router;
+}
+function initSquad() {
+  const router = express.Router();
+  router.get("/", (req, res) => res.json([]));
+  router.delete("/:squadId", (req, res) => res.json([]));
+  return router;
+}
+module.exports = { init, initSquad };
+`,
+  "api/transfer-routes.js": `const express = require("express");
+function initDeals() {
+  const router = express.Router();
+  router.get("/deals", (req, res) => res.json([]));
+  return router;
+}
+function initWindows() {
+  const router = express.Router();
+  router.get("/windows", (req, res) => res.json([]));
+  return router;
+}
+module.exports = { initDeals, initWindows };
+`,
+  "api/shared-routes.js": `const express = require("express");
+const router = express.Router();
+router.get("/shared", (req, res) => res.json([]));
+function initOne() {
+  const router = express.Router();
+  router.get("/one", (req, res) => res.json([]));
+  return router;
+}
+function initTwo() {
+  const router = express.Router();
+  router.get("/two", (req, res) => res.json([]));
+  return router;
+}
+module.exports = { initOne, initTwo };
+`,
+  "api/dynamic-routes.js": `const express = require("express");
+function initFirst() {
+  const router = express.Router();
+  router.get("/first", (req, res) => res.json([]));
+  return router;
+}
+function initSecond() {
+  const router = express.Router();
+  router.get("/second", (req, res) => res.json([]));
+  return router;
+}
+module.exports = { initFirst, initSecond };
+`,
+  "api/kinds.js": `const express = require("express");
+function init(kind) {
+  const router = express.Router();
+  router.get("/", (req, res) => res.json([kind]));
+  router.get("/:id", (req, res) => res.json([kind]));
+  return router;
+}
+module.exports = { init };
+`,
+  "api/clubs.js": `const kinds = require("./kinds");
+function init() {
+  return kinds.init("club");
+}
+module.exports = { init };
+`,
+  "api/cars.js": `const kinds = require("./kinds");
+function init() {
+  const router = kinds.init("car");
+  router.post("/:id/service", (req, res) => res.json([]));
+  return router;
+}
+module.exports = { init };
+`,
+  "api/kind-routes.js": `const express = require("express");
+const kinds = require("./kinds");
+function initKind(kind) {
+  const router = kinds.init(kind);
+  router.post("/:id/run", (req, res) => res.json([kind]));
+  return router;
+}
+function initMatches() {
+  return initKind("match");
+}
+function initTrainings() {
+  return initKind("training");
+}
+module.exports = { initMatches, initTrainings };
+`,
+  "api/garage.js": `const helpers = require("./helpers");
+function init() {
+  return helpers.init("garage");
+}
+module.exports = { init };
+`,
+  "api/helpers.js": `function init(name) {
+  return { name };
+}
+module.exports = { init };
+`,
+  "api/api.js": `const express = require("express");
+const { attachRouter } = require("./mount");
+const pitch = require("./pitch");
+const clubs = require("./clubs");
+const cars = require("./cars");
+const garage = require("./garage");
+const kindRoutes = require("./kind-routes");
+const transferRoutes = require("./transfer-routes");
+const sharedRoutes = require("./shared-routes");
+const dynamicRoutes = require("./dynamic-routes");
+function init() {
+  const router = express.Router();
+  attachRouter(router, "/pitches", pitch.init());
+  attachRouter(router, "/squads", pitch.initSquad());
+  attachRouter(router, "/deals", transferRoutes.initDeals());
+  attachRouter(router, "/windows", transferRoutes.initWindows());
+  attachRouter(router, "/one", sharedRoutes.initOne());
+  attachRouter(router, "/two", sharedRoutes.initTwo());
+  attachRouter(router, "/clubs", clubs.init());
+  attachRouter(router, "/cars", cars.init());
+  attachRouter(router, "/garage", garage.init());
+  attachRouter(router, "/matches", kindRoutes.initMatches());
+  attachRouter(router, "/trainings", kindRoutes.initTrainings());
+  attachRouter(router, "/first", dynamicRoutes.initFirst());
+  attachRouter(router, process.env.SEASON, dynamicRoutes.initSecond());
+  return router;
+}
+module.exports = { init };
+`,
+  "api/app.js": `const express = require("express");
+const api = require("./api");
+const app = express();
+app.use("/v1", api.init());
+`,
+};
+
+describe("Express routers two functions of one file return", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-express-scoped-"));
+    for (const [rel, text] of Object.entries(SCOPED)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 180_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const routes = (file: string) => summary.routeMap
+    .filter((r) => r.kind === "api" && r.filePath === file)
+    .map((r) => `${r.httpMethod ?? "ANY"} ${r.path}`)
+    .sort();
+
+  it("each mount prefixes only the routes its own function declared", () => {
+    expect(routes("api/pitch.js")).toEqual(["DELETE /v1/squads/:squadId", "GET /v1/pitches/:id/lines", "GET /v1/squads"]);
+  });
+
+  it("a returner other than init named on a module object joins like init", () => {
+    expect(routes("api/transfer-routes.js")).toEqual(["GET /v1/deals/deals", "GET /v1/windows/windows"]);
+  });
+
+  it("a file whose routers share a route declared outside both functions stays as written", () => {
+    expect(routes("api/shared-routes.js")).toEqual(["GET /one", "GET /shared", "GET /two"]);
+  });
+
+  it("a mount whose path is no literal leaves its function's routes as written", () => {
+    expect(routes("api/dynamic-routes.js")).toEqual(["GET /second", "GET /v1/first/first"]);
+  });
+
+  it("a function returning what another module's returner returns takes the mount, and so do that module's routes", () => {
+    expect(routes("api/kinds.js")).toEqual([
+      "GET /v1/cars", "GET /v1/cars/:id", "GET /v1/clubs", "GET /v1/clubs/:id",
+      "GET /v1/matches", "GET /v1/matches/:id", "GET /v1/trainings", "GET /v1/trainings/:id",
+    ]);
+    expect(routes("api/cars.js")).toEqual(["POST /v1/cars/:id/service"]);
+  });
+
+  it("a function returning what an imported function that returns no router returns joins nothing", () => {
+    expect(routes("api/helpers.js")).toEqual([]);
+    expect(routes("api/garage.js")).toEqual([]);
+  });
+
+  it("a function returning what another function of its file returns takes that function's routes", () => {
+    expect(routes("api/kind-routes.js")).toEqual(["POST /v1/matches/:id/run", "POST /v1/trainings/:id/run"]);
   });
 });

@@ -2642,6 +2642,12 @@ export interface RouteInfo {
    */
   mountModule?: string;
   /**
+   * A mount that reaches only the routes one function of the router's file declared (`declaredIn`): a file
+   * returning two routers from two functions is mounted once per function, and each mount prefixes its own
+   * function's routes. Absent: the mount prefixes every API route of the file.
+   */
+  mountScope?: string;
+  /**
    * The request media types the endpoint accepts, as declared (JAX-RS `@Consumes`): two methods on
    * one method + path that differ only here are two endpoints.
    */
