@@ -223,6 +223,12 @@ function readNormalized(lines: readonly string[]): CobolRead {
     if (u === "EXEC" || u === "EXECUTE") {
       const end = execEnd(toks, i);
       if (mode && isWord(toks[i + 1], "CICS")) cicsLink(toks, i + 2, end, hold());
+      // `EXEC SQL INCLUDE member END-EXEC`: the precompiler's textual include, an import like `COPY`. A member no
+      // project book answers to (`SQLCA`) resolves to nothing, as `COPY DFHAID` does.
+      const member = toks[i + 3];
+      if (isWord(toks[i + 1], "SQL") && isWord(toks[i + 2], "INCLUDE") && member && i + 3 < end && (member.kind === "word" || member.kind === "lit") && member.t !== "") {
+        imports.push({ source: member.t, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: tok.line });
+      }
       i = end;
       // A block with no `END-EXEC` ends at the sentence's period, which also opens the next sentence.
       if (isPeriod(toks[i])) atStart = true;

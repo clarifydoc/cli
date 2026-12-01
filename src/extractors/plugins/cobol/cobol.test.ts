@@ -303,7 +303,7 @@ describe("COBOL entry calls", () => {
 });
 
 describe("COBOL COPY", () => {
-  it("reads COPY name, COPY 'NAME.CPY' and COPY ... REPLACING as imports, and EXEC SQL INCLUDE as none", async () => {
+  it("reads COPY name, COPY 'NAME.CPY', COPY ... REPLACING and EXEC SQL INCLUDE member as imports", async () => {
     const a = await analyze([fx("COPY COMMENTED.", "*"), fixed(
       "PROGRAM-ID. MATCH.",
       "DATA DIVISION.",
@@ -313,9 +313,15 @@ describe("COBOL COPY", () => {
       "    COPY SQUAD REPLACING ==:TAG:== BY ==WS==.",
       "    COPY STAFF OF LIB.",
       "    EXEC SQL INCLUDE SQLCA END-EXEC.",
+      "    EXEC SQL",
+      "        INCLUDE SHOOTOUT",
+      "    END-EXEC.",
+      "    EXEC SQL DECLARE C1 CURSOR FOR SELECT NAME FROM CLUB END-EXEC.",
       "    01 WS-X PIC X(10) VALUE 'COPY GHOST.'.",
     )].join("\n"));
-    expect(a.imports.map((i) => i.source)).toEqual(["KIT", "PITCH.CPY", "SQUAD", "STAFF"]);
+    // A precompiler include is the same textual include as COPY; one that names no project book (SQLCA) resolves
+    // to nothing, like `COPY DFHAID`.
+    expect(a.imports.map((i) => i.source)).toEqual(["KIT", "PITCH.CPY", "SQUAD", "STAFF", "SQLCA", "SHOOTOUT"]);
   });
 
   it("resolves a copybook by its stem in any case, one file or none", () => {
@@ -478,6 +484,26 @@ describe("COBOL across files", () => {
     expect(rows.filter((r) => r.startsWith("cbl/LONER.cbl#MAIN-PARA -CHECK-KIT->"))).toEqual([]);
     expect(rows).toContain("cbl/LONER.cbl#MAIN-PARA -CLEAR-PITCH-> cbl/LONER.cbl#CLEAR-PITCH EXTRACTED");
     expect(rows.filter((r) => r.includes("-> cbl/LONER.cbl#CLEAR-PITCH") && !r.startsWith("cbl/LONER.cbl"))).toEqual([]);
+  });
+
+  it("links a PERFORM into a project book an EXEC SQL INCLUDE pulls in, and nothing for SQLCA", async () => {
+    const rows = await links({
+      "app/cpy/SHOOTOUT.cpy": fixed("PENALTY-KICK.", "    EXIT."),
+      "app/cbl/DERBY.cbl": program(
+        "DERBY",
+        "DATA DIVISION.",
+        "WORKING-STORAGE SECTION.",
+        "    EXEC SQL INCLUDE SQLCA END-EXEC.",
+        "PROCEDURE DIVISION.",
+        "MAIN-PARA.",
+        "    EXEC SQL INCLUDE SHOOTOUT END-EXEC.",
+        "    PERFORM PENALTY-KICK.",
+      ),
+    });
+    expect(rows).toContain("cbl/DERBY.cbl#MAIN-PARA -PENALTY-KICK-> cpy/SHOOTOUT.cpy#PENALTY-KICK INFERRED");
+    expect(rows.filter((r) => r.includes("SQLCA"))).toEqual([]);
+    // LONER includes nothing: the book's paragraph is no scope there.
+    expect(rows.filter((r) => r.startsWith("cbl/LONER.cbl") && r.includes("PENALTY-KICK"))).toEqual([]);
   });
 
   it("leaves a name two copied books define unlinked", async () => {
