@@ -26,6 +26,8 @@ interface SqlBlock {
 
 const EXEC_SQL = /\bEXEC\s+SQL\b/gi;
 const WORD = /[A-Za-z0-9_$#@-]/;
+/** `END-EXEC` at the start of the text, ending as a word of the SQL. */
+const END_EXEC = new RegExp(`^END-EXEC(?!${WORD.source})`, "i");
 
 /**
  * Every `EXEC SQL … END-EXEC` block of the file, in order, several to a line when they are written so; one that never
@@ -33,6 +35,17 @@ const WORD = /[A-Za-z0-9_$#@-]/;
  * blanked, a `--` line comment and a slash-star block comment (which may span lines) are dropped, and `END-EXEC` ends it only as a word of the SQL.
  */
 function sqlBlocks(lines: readonly string[]): SqlBlock[] {
+  const known = memo.get(lines);
+  if (known) return known;
+  const blocks = lines.some((l) => EXEC_SQL_TEST.test(l)) ? readBlocks(lines) : [];
+  memo.set(lines, blocks);
+  return blocks;
+}
+
+const memo = new WeakMap<readonly string[], SqlBlock[]>();
+const EXEC_SQL_TEST = new RegExp(EXEC_SQL.source, "i");
+
+function readBlocks(lines: readonly string[]): SqlBlock[] {
   const blocks: SqlBlock[] = [];
   let cur: { line: number; parts: string[] } | null = null;
   let inComment = false;
@@ -65,15 +78,22 @@ function sqlBlocks(lines: readonly string[]): SqlBlock[] {
       }
       let out = "";
       let ended = false;
+      /** Where the plain text not yet appended to `out` starts: an unchanged run goes in as one slice. */
+      let run = pos;
+      const takeRun = (to: number): void => {
+        if (to > run) out += text.slice(run, to);
+      };
       while (pos < n) {
         const ch = text[pos]!;
         if (inComment) {
           const close = text.indexOf("*/", pos);
-          if (close < 0) { pos = n; break; }
+          if (close < 0) { pos = n; run = n; break; }
           inComment = false;
           pos = close + 2;
           out += " ";
+          run = pos;
         } else if (ch === "'") {
+          takeRun(pos);
           let j = pos + 1;
           while (j < n) {
             if (text[j] === "'") {
@@ -84,21 +104,26 @@ function sqlBlocks(lines: readonly string[]): SqlBlock[] {
             j++;
           }
           out += "''";
-          pos = j;
+          pos = run = j;
         } else if (ch === "-" && text[pos + 1] === "-") {
-          pos = n;
+          takeRun(pos);
+          pos = run = n;
         } else if (ch === "/" && text[pos + 1] === "*") {
+          takeRun(pos);
           inComment = true;
           pos += 2;
-        } else if ((ch === "E" || ch === "e") && !WORD.test(text[pos - 1] ?? " ") && /^END-EXEC(?![A-Za-z0-9_$#@-])/i.test(text.slice(pos, pos + 9 + 1))) {
+          run = pos;
+        } else if ((ch === "E" || ch === "e") && !WORD.test(text[pos - 1] ?? " ") && END_EXEC.test(text.slice(pos, pos + 9 + 1))) {
+          takeRun(pos);
           pos += 8;
+          run = pos;
           ended = true;
           break;
         } else {
-          out += ch;
           pos++;
         }
       }
+      takeRun(pos);
       cur.parts.push(out);
       if (ended) finish(i + 1);
       else break;
@@ -117,7 +142,7 @@ const DATA_CHANGE_TABLE = /\b(?:NEW|OLD|FINAL)\s+TABLE\s*\(/gi;
 /** The statements a block runs: a cursor's `SELECT`, the DML itself, a temporary table's defining `SELECT`, the DML inside a data-change table. */
 function dmlsOf(text: string): string[] {
   const out: string[] = [];
-  const main = dmlOf(text);
+  const main = statementOf(text);
   if (main) {
     out.push(main.replace(DATA_CHANGE_TABLE, "("));
     for (const m of main.matchAll(DATA_CHANGE_TABLE)) out.push(main.slice(m.index + m[0].length));
@@ -126,7 +151,7 @@ function dmlsOf(text: string): string[] {
 }
 
 /** The statement a block runs: a cursor's `SELECT`, or the DML itself; null for every other statement. */
-function dmlOf(text: string): string | null {
+function statementOf(text: string): string | null {
   if (/^DECLARE\s+GLOBAL\s+TEMPORARY\s+TABLE\b/i.test(text)) {
     const as = /\bAS\s*\(\s*(?=(?:SELECT|WITH)\b)/i.exec(text);
     return as ? text.slice(as.index + as[0].length) : null;
@@ -157,7 +182,8 @@ export function cobolDataSources(lines: readonly string[]): DataSourceInfo[] {
   return rows;
 }
 
-const DECLARE_TABLE = /^DECLARE\s+((?:"[^"]+"|[A-Za-z0-9_$#@-]+)(?:\.(?:"[^"]+"|[A-Za-z0-9_$#@-]+))*)\s+TABLE\s*\(/i;
+const NAME_PART = `(?:"[^"]+"|${WORD.source}+)`;
+const DECLARE_TABLE = new RegExp(`^DECLARE\\s+(${NAME_PART}(?:\\.${NAME_PART})*)\\s+TABLE\\s*\\(`, "i");
 
 /** The tables the file declares (`extractClasses`): one `table` class per `DECLARE … TABLE ( … )`. */
 export function cobolTables(lines: readonly string[]): ClassInfo[] {
