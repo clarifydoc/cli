@@ -1,3 +1,5 @@
+import { matchingBracket } from "../shared/text-scan.js";
+
 /**
  * axum `.nest("/p", <router>)` read over the whole text, not a line at a time: the call may span lines
  * (`.nest(\n "/p",\n api::routes()\n)`), and a router written inline in its argument
@@ -21,40 +23,16 @@ const NEST_OPEN_RE = /\.[^\S\r\n]*nest(?:_service)?[^\S\r\n]*\(\s*"((?:[^"\\\r\n
 const CALLEE_RE = /^\s*((?:\w+::)*\w+)\s*(\(|\)|,|\.|$)/;
 const INLINE_ROUTER_RE = /^Router(?:::<.*>)?::new$/;
 
-/** The offset just after the `)` closing the paren at `open`, skipping strings, comments and char literals; -1 when unclosed. */
-function closeOf(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    const ch = text[i]!;
-    if (ch === '"') {
-      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
-    } else if (ch === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-    } else if (ch === "/" && text[i + 1] === "*") {
-      const e = text.indexOf("*/", i + 2);
-      if (e < 0) return -1;
-      i = e + 1;
-    } else if (ch === "'") {
-      // A char literal ('(' or '\n'); a lifetime ('a) has no closing quote two or three characters on.
-      if (text[i + 1] === "\\") i += text[i + 2] === "u" ? text.indexOf("'", i + 3) - i : 3;
-      else if (text[i + 2] === "'") i += 2;
-    } else if (ch === "(" || ch === "[" || ch === "{") depth++;
-    else if (ch === ")" || ch === "]" || ch === "}") {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
-  }
-  return -1;
-}
-
 export function nestSpans(text: string): NestSpan[] {
   const out: NestSpan[] = [];
   NEST_OPEN_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = NEST_OPEN_RE.exec(text)) !== null) {
     const open = text.indexOf("(", m.index);
-    const end = closeOf(text, open);
-    if (end < 0) continue;
+    // The text arrives with comments blanked (`commentFreeLines`); strings are kept, so they are skipped here.
+    const close = matchingBracket(text, open, { quotes: '"' });
+    if (close < 0) continue;
+    const end = close + 1;
     const argStart = m.index + m[0].length;
     const c = CALLEE_RE.exec(text.slice(argStart, Math.min(end, argStart + 200)));
     const callee = c && !INLINE_ROUTER_RE.test(c[1]!) ? c[1]! : null;

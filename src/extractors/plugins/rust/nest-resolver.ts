@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { FileAnalysis } from "../../../types/analysis.js";
 import type { RouteResolver } from "../../route-resolvers/base.js";
 import type { ProjectContext } from "../../../types/project.js";
@@ -66,60 +67,74 @@ export const rustNestResolver: RouteResolver = {
     const knows = (e: Entry, fn: string): boolean =>
       Object.values(e.facts.owners).includes(fn) || e.facts.local.some((l) => l.fn === fn || l.owner === fn) || e.facts.calls.some((c) => c.owner === fn);
 
+    /**
+     * Entries by `crate directory name\0module` for the crate-name fallback, built once: a crate whose root is not under
+     * `src/` is named by its directory (`-` for `_`). Files of `examples/`, `benches/` and `tests/` are left out.
+     */
+    const byCrateName = new Map<string, Entry[]>();
+    for (const e of entries) {
+      const root = crateOf(e.file.filePath);
+      if (root === "" || TARGET_DIR_RE.test(e.file.filePath)) continue;
+      const key = `${posix.basename(root).replace(/-/g, "_")}\0${e.module}`;
+      (byCrateName.get(key) ?? byCrateName.set(key, []).get(key)!).push(e);
+    }
+
     /** The (file, fn) a callee path names from `from`, when it is a fn that file's facts know. */
     const target = (callee: string, from: Entry): { entry: Entry; fn: string } | null => {
       const segs = callee.split("::");
       const head = from.facts.uses[segs[0]!];
       const written = head ? [...head.split("::"), ...segs.slice(1)].join("::") : callee;
-      const candidates = new Set([resolvePath(written, from.module), written.replace(/^crate::/, "")]);
-      const hits: Array<{ entry: Entry; fn: string }> = [];
-      const add = (entry: Entry | undefined, fn: string): void => {
-        if (entry && entry !== from && knows(entry, fn) && !hits.some((h) => h.entry === entry)) hits.push({ entry, fn });
-      };
-      for (const c of candidates) {
-        const parts = c.split("::");
-        const fn = parts.pop()!;
-        add(byModule.get(`${crateOf(from.file.filePath)}\0${parts.join("::")}`), fn);
-      }
       const parts = written.split("::");
       const fnName = parts.pop()!;
-      // Another crate (`league_api::routes`, a path through a workspace crate's name): the import resolver names the file,
-      // following a module that only re-exports another (`pub use real_crate::groups::*`) by the fn's name.
-      if (hits.length === 0 && parts.length > 0) {
-        const file = ctx?.resolveImport?.(from.file.filePath, parts.join("::"), fnName);
-        if (file) add(byFile.get(file), fnName);
-      }
-      // A crate whose root is not under `src/` and a module loaded by `#[path]`: the crate's directory name, then the one module of that name.
-      if (hits.length === 0 && parts.length > 0) {
-        const norm = (n: string) => n.replace(/-/g, "_");
-        const found = entries.filter((e) => {
-          if (e === from || !knows(e, fnName) || TARGET_DIR_RE.test(e.file.filePath)) return false;
-          const root = crateOf(e.file.filePath);
-          if (root === "" || !cargoDirs.has(root)) return false;
-          const crate = norm(root.slice(root.lastIndexOf("/") + 1));
-          const mod = e.module ? e.module.split("::") : [];
-          return parts[0] === crate && mod.join("::") === parts.slice(1).join("::");
-        });
-        if (found.length === 1) add(found[0], fnName);
-      }
-      // A module loaded by `#[path = "…"] mod x;` in the calling file (an import of that file): the one candidate that file names.
-      if (hits.length === 0 && parts.length > 0) {
-        const leaf = parts[parts.length - 1]!;
-        const dir = from.file.filePath.includes("/") ? from.file.filePath.slice(0, from.file.filePath.lastIndexOf("/")) : "";
-        const named = new Set<string>();
-        for (const imp of from.file.imports ?? []) {
-          if (!imp.source.endsWith(".rs") || !/^\.\.?\//.test(imp.source) || !imp.specifiers.includes(leaf)) continue;
-          const out: string[] = dir ? dir.split("/") : [];
-          for (const seg of imp.source.split("/")) {
-            if (seg === "..") out.pop();
-            else if (seg !== "." && seg !== "") out.push(seg);
+      const usable = (e: Entry | undefined): e is Entry => e !== undefined && e !== from && knows(e, fnName);
+      /** The one usable entry among `list`: a namesake is no answer. */
+      const only = (list: Array<Entry | undefined>): Entry[] => {
+        const found = list.filter(usable);
+        return found.length === 1 ? found : [];
+      };
+      const crateKey = crateOf(from.file.filePath);
+      const sameCrate = (path: string): Entry | undefined => {
+        const mod = path.split("::");
+        mod.pop();
+        return byModule.get(`${crateKey}\0${mod.join("::")}`);
+      };
+      /** Strategies in order; the first to name one entry wins. Only the first applies to a bare name. */
+      const strategies: Array<() => Entry[]> = [
+        // The module in the same crate, as the `use` renames and `crate::` / `self::` / `super::` read it.
+        () => {
+          const hit: Entry[] = [];
+          for (const c of new Set([resolvePath(written, from.module), written.replace(/^crate::/, "")])) {
+            const e = sameCrate(c);
+            if (usable(e) && !hit.includes(e)) hit.push(e);
           }
-          named.add(out.join("/"));
-        }
-        const found = entries.filter((e) => e !== from && named.has(e.file.filePath) && knows(e, fnName));
-        if (found.length === 1) add(found[0], fnName);
+          return hit;
+        },
+        // Another crate (`league_api::routes`, a path through a workspace crate's name): the import resolver names the file,
+        // following a module that only re-exports another (`pub use real_crate::groups::*`) by the fn's name.
+        () => {
+          const file = ctx.resolveImport?.(from.file.filePath, parts.join("::"), fnName);
+          return file ? [byFile.get(file)].filter(usable) : [];
+        },
+        // A crate whose root is not under `src/`: the crate's directory name, then the one module of that name.
+        () => only(byCrateName.get(`${parts[0]}\0${parts.slice(1).join("::")}`) ?? []),
+        // A module loaded by `#[path = "…"] mod x;` in the calling file (an import of that file): the one candidate that file names.
+        () => {
+          const leaf = parts[parts.length - 1]!;
+          const dir = posix.dirname(from.file.filePath);
+          const named = new Set<string>();
+          for (const imp of from.file.imports ?? []) {
+            if (imp.source.endsWith(".rs") && /^\.\.?\//.test(imp.source) && imp.specifiers.includes(leaf)) named.add(posix.join(dir, imp.source));
+          }
+          return only(entries.filter((e) => named.has(e.file.filePath)));
+        },
+      ];
+      for (const [k, strategy] of strategies.entries()) {
+        if (k > 0 && parts.length === 0) break;
+        const hits = strategy();
+        if (hits.length === 1) return { entry: hits[0]!, fn: fnName };
+        if (hits.length > 1) return null;
       }
-      return hits.length === 1 ? hits[0]! : null;
+      return null;
     };
 
     /** Every nest naming one (file, root fn): `file\0fn` → distinct prefixes with the nest that carries them. */

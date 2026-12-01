@@ -3,7 +3,7 @@ import { blankCode, blankedText } from "../shared/brace-code.js";
 import { RUST_LEXICON } from "./lexicon.js";
 import { parseRustParam } from "./params.js";
 import { HTTP_VERBS } from "../../shared/http-verbs.js";
-import { lineOfOffset, lineStarts } from "../shared/text-scan.js";
+import { lineOfOffset, lineStarts, matchingBracket } from "../shared/text-scan.js";
 
 /**
  * A project's own request wrapper, and the facts the core's request-factory
@@ -61,20 +61,6 @@ const KEYWORDS = new Set(["if", "while", "for", "match", "return", "loop", "in",
 /** Pointer types whose method calls reach their pointee (`Arc<Api>` calls `Api`'s methods). */
 const WRAPPERS = new Set(["Arc", "Box", "Rc", "Cow"]);
 
-/** The index of the bracket closing the one at `open` in blanked code, or -1. */
-function closeOf(code: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < code.length; i++) {
-    const c = code[i];
-    if (c === "(" || c === "[" || c === "{") depth++;
-    else if (c === ")" || c === "]" || c === "}") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-}
-
 /** `[from, to)` of each argument between the brackets at `open` and `close`, split at top-level commas (`<>` too when `angles`). */
 function argSpans(code: string, open: number, close: number, angles = false, text = code): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -113,7 +99,7 @@ export function readRustCode(lines: readonly string[]): RustCode {
   const fns: RustFn[] = [];
   for (const m of code.matchAll(FN_RE)) {
     const open = m.index + m[0].length - 1;
-    const close = closeOf(code, open);
+    const close = matchingBracket(code, open);
     if (close < 0) continue;
     const params = new Map<string, string>();
     for (const [a, b] of argSpans(code, open, close, true, text)) {
@@ -126,7 +112,7 @@ export function readRustCode(lines: readonly string[]): RustCode {
     let i = close + 1;
     while (i < code.length && code[i] !== "{" && code[i] !== ";") i++;
     if (code[i] !== "{") continue;
-    const end = closeOf(code, i);
+    const end = matchingBracket(code, i);
     if (end > 0) fns.push({ from: i, to: end, params });
   }
   const impls: ImplSpan[] = [];
@@ -135,7 +121,7 @@ export function readRustCode(lines: readonly string[]): RustCode {
     const target = / for\s+(.+)$/s.exec(head)?.[1] ?? head;
     const type = rustTypeName(target);
     const open = m.index + m[0].length - 1;
-    const end = closeOf(code, open);
+    const end = matchingBracket(code, open);
     if (type && end > 0) impls.push({ from: open, to: end, type });
   }
   return { text, lines, code, lineStarts: starts, fns, impls };
@@ -243,7 +229,7 @@ export function rustClientRequests(rc: RustCode): DataSourceInfo[] {
     // The receiver: a name ending in `client`, or `Client::new()` / `client()`.
     if (!/(?:\b\w*client|Client::new\s*\(\s*\)|\bclient\s*\(\s*\))$/i.test(before)) continue;
     const open = m.index + m[0].length - 1;
-    const close = closeOf(rc.code, open);
+    const close = matchingBracket(rc.code, open);
     if (close < 0) continue;
     const args = argSpans(rc.code, open, close, false, rc.text).map(([a, b]) => rc.text.slice(a, b).trim());
     if (args.length !== 2) continue;
@@ -272,7 +258,7 @@ export function extractRustPathArgCalls(lines: string[]): PathArgCall[] {
 export function rustPathArgCalls(rc: RustCode): PathArgCall[] {
   const out: PathArgCall[] = [];
   const site = (at: number, callee: string, open: number, receiver?: { type: string; fields: string[] }): void => {
-    const close = closeOf(rc.code, open);
+    const close = matchingBracket(rc.code, open);
     if (close < 0) return;
     const fn = fnAt(rc, at);
     if (!fn) return;

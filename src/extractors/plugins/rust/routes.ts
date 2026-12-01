@@ -5,7 +5,7 @@ import { parseRustParam } from "./params.js";
 import { classifyRustParamType } from "./request-schema.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
 import { joinTrimmedPath } from "../../shared/route-paths.js";
-import { enclosingPrefix, nestSpans } from "./nest-spans.js";
+import { enclosingPrefix, nestSpans, type NestSpan } from "./nest-spans.js";
 
 /**
  * Rust server routes — the three dominant frameworks, none of which produced
@@ -220,20 +220,11 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
   const crossCalls: RustNestFacts["calls"] = [];
   const owners: Record<number, string> = {};
   const wholeText = lines.join("\n");
-  const spans = nestSpans(wholeText);
+  const spans: NestSpan[] = nestSpans(wholeText);
   const lineStart: number[] = [];
   for (let at = 0, k = 0; k < lines.length; at += lines[k]!.length + 1, k++) lineStart.push(at);
-  const spansByLine = new Map<number, typeof spans>();
-  for (const s of spans) {
-    let lo = 0;
-    let hi = lineStart.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (lineStart[mid]! <= s.at) lo = mid;
-      else hi = mid - 1;
-    }
-    (spansByLine.get(lo) ?? spansByLine.set(lo, []).get(lo)!).push(s);
-  }
+  /** Spans are ordered by `at`: the next one not yet handed to a line. */
+  let nextSpan = 0;
   /** A prefix written at an offset, under the literal prefixes of the inline routers around it. */
   const withEnclosing = (offset: number, own: string): string => {
     const around = enclosingPrefix(spans, offset);
@@ -256,6 +247,10 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     const lineNo = i + 1;
     const trimmed = line.trim();
     let scanned = 0;
+    // The nests whose `.` sits on this line, taken before any `continue` below skips the line.
+    const lineEnd = i + 1 < lines.length ? lineStart[i + 1]! : Infinity;
+    const hereSpans: NestSpan[] = [];
+    while (nextSpan < spans.length && spans[nextSpan]!.at < lineEnd) hereSpans.push(spans[nextSpan++]!);
 
     const fnDef = line.match(FN_DEF_RE);
     if (fnDef) { currentFn = fnDef[1]!; chain = null; }
@@ -317,7 +312,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     if (ROUTER_NEW_RE.test(line)) chain = { routes: [], nested: [] };
 
     // Nests starting on this line (the call may continue on later lines), each under the inline routers it sits in.
-    const here = (spansByLine.get(i) ?? []).filter((s) => s.callee !== null);
+    const here = hereSpans.filter((s) => s.callee !== null);
     const merge = here.length > 0 ? null : line.match(MERGE_RE);
     const items = here.length > 0
       ? here.map((s) => ({ prefix: withEnclosing(s.at, s.prefix), path: s.callee! }))
