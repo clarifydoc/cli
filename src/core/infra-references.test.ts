@@ -357,3 +357,65 @@ describe("a workflow's local action in an analysis", () => {
     expect(JSON.stringify(computeImpactDiff(summary, [".github/actions/setup-garage/action.yml"]))).toContain(".github/workflows/match-day.yml");
   });
 });
+
+describe("Terraform file functions and local modules", () => {
+  const texts: Record<string, string> = {
+    "infra/pitch/main.tf": `# file("commented.sh")
+resource "aws_instance" "stand" {
+  user_data = filebase64("\${path.module}/kickoff.sh")
+  config    = templatefile("config/line-up.tpl", { club = var.club })
+  other     = file(var.script)
+  more      = file("\${path.root}/root.sh")
+  bad       = file("\${path.module}/../../../outside.sh")
+  gone      = file("\${path.module}/missing.sh")
+  scan      = fileset(path.module, "*.sh")
+  note      = <<EOT
+file("heredoc.sh")
+EOT
+  /* file("block.sh") */
+}
+module "squad" {
+  source = "../modules/club"
+  tags   = { source = "./modules/decoy" }
+}
+module "registry" {
+  source = "hashicorp/consul/aws"
+}
+module "remote" {
+  source = "git::https://example.com/league.git//club"
+}
+module "outside" {
+  source = "../../../../elsewhere"
+}
+`,
+  };
+  const files = ["infra/pitch/main.tf", "infra/modules/club/main.tf", "infra/modules/club/vars.tf", "infra/modules/club/README.md", "infra/pitch/kickoff.sh", "infra/pitch/config/line-up.tpl", "infra/pitch/root.sh"];
+  const present = new Set(files);
+
+  it("links literal and path.module paths and local module folders, and none of the decoys", async () => {
+    const r = await infraReferences({ composeFiles: [], dockerfiles: [], files, read: (f) => texts[f], exists: async (f) => present.has(f) });
+    const refs = r["infra/pitch/main.tf"]!;
+    expect(refs.filter((x) => x.resolved).map((x) => `${x.construct}:${x.to}@${x.line}`)).toEqual([
+      "terraform-file:infra/pitch/kickoff.sh@3",
+      "terraform-file:infra/pitch/config/line-up.tpl@4",
+      "module-source:infra/modules/club/main.tf@16",
+      "module-source:infra/modules/club/vars.tf@16",
+    ]);
+    const open = refs.filter((x) => !x.resolved).map((x) => x.to);
+    expect(open).toContain("infra/pitch/missing.sh");
+    expect(open.some((p) => p.includes("outside.sh") || p.includes("elsewhere"))).toBe(true);
+    expect(refs.some((x) => /root\.sh|decoy|consul|heredoc|commented|block\.sh|league\.git/.test(x.to))).toBe(false);
+  });
+
+  it("never asks the filesystem about a path outside the root", async () => {
+    const asked: string[] = [];
+    await infraReferences({ composeFiles: [], dockerfiles: [], files: ["main.tf"], read: () => 'x = file("../out.sh")\nmodule "m" {\n  source = "../mod"\n}\n', exists: async (f) => { asked.push(f); return false; } });
+    expect(asked).toEqual([]);
+  });
+
+  it("reads a long file with many strings in linear time", async () => {
+    const t = Date.now();
+    await infraReferences({ composeFiles: [], dockerfiles: [], files: ["main.tf"], read: () => 'x = file("a.sh")\n'.repeat(5000) + "  ".repeat(200000), exists: async () => false });
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+});

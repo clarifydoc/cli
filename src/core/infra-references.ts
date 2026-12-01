@@ -22,6 +22,14 @@ import { readTextFileSync } from "./read-text-file.js";
  *                `uses: ./.github/workflows/x.yml` (that workflow); the same in a local composite action's own
  *                `action.yml`. GitHub reads these paths from the repository root, not from the workflow's folder: the
  *                root is the folder holding the `.github` directory (the analysis root when the files sit in one repo).
+ *   Terraform:   `file()`, `filebase64()`, `filesha256()`, `filebase64sha256()`, `filemd5()`, `templatefile()` with a
+ *                literal path or `"${path.module}/…"` (`terraform-file`, read from the `.tf` file's folder: Terraform
+ *                resolves a bare literal against the working directory, which no file knows, so the folder is the guess and
+ *                the file must exist), and a `module` block's local `source = "./…"` / `"../…"` (`module-source`, one edge
+ *                to each `.tf` file of that folder). The `.tf` files are the analysis's own; comments (hash, double-slash and slash-star)
+ *                and heredoc bodies are blanked first. Not an edge: `file(var.x)` or any other interpolation,
+ *                `${path.root}` / `${path.cwd}` (the root module's folder is not a per-file fact), `fileset()`, a registry,
+ *                git or http source. core reads `.tf` here the way `deployment-terraform.ts` already does.
  *
  * Not an edge: `uses: owner/repo@ref`, `docker://image`, an expression (`${{ … }}`), a `..` path, `COPY --from=<stage>`, a URL, a heredoc, a path holding a `${variable}` or `$VAR`, an absolute or
  * home-relative path, a named volume (`data:/var/lib`), a directory (a folder reference would name every file in it).
@@ -164,6 +172,97 @@ export function workflowUses(text: string): RawReference[] {
   return out;
 }
 
+/** `text` of a `.tf` file with comments and heredoc bodies replaced by spaces (newlines kept, so lines stay), strings intact. */
+export function blankTerraformNoise(text: string): string {
+  const out: string[] = [];
+  const n = text.length;
+  let i = 0;
+  const blank = (from: number, to: number): void => { for (let k = from; k < to; k++) out.push(text[k] === "\n" ? "\n" : " "); };
+  while (i < n) {
+    const c = text[i]!;
+    if (c === '"') {
+      let j = i + 1, depth = 0;
+      for (; j < n; j++) {
+        const d = text[j]!;
+        if (d === "\\") { j++; continue; }
+        if (depth === 0 && d === '"') break;
+        if (d === "$" && text[j + 1] === "{") { depth++; j++; } else if (d === "}" && depth > 0) depth--;
+      }
+      out.push(text.slice(i, Math.min(j + 1, n)));
+      i = j + 1;
+    } else if (c === "#" || (c === "/" && text[i + 1] === "/")) {
+      let j = i;
+      while (j < n && text[j] !== "\n") j++;
+      blank(i, j); i = j;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const e = text.indexOf("*/", i + 2);
+      const j = e < 0 ? n : e + 2;
+      blank(i, j); i = j;
+    } else if (c === "<" && text[i + 1] === "<") {
+      const m = /^<<-?([A-Za-z_][\w]*)[ \t]*\r?\n/.exec(text.slice(i, i + 80));
+      if (!m) { out.push(c); i++; continue; }
+      // The body runs to a line holding only the delimiter.
+      let j = i + m[0].length;
+      for (;;) {
+        let e = text.indexOf("\n", j);
+        if (e < 0) e = n;
+        if (text.slice(j, e).trim() === m[1]) { j = e; break; }
+        if (e >= n) { j = n; break; }
+        j = e + 1;
+      }
+      blank(i, j); i = j;
+    } else { out.push(c); i++; }
+  }
+  return out.join("");
+}
+
+const TF_FILE_FN_RE = /\b(?:file|filebase64|filesha256|filebase64sha256|filemd5|templatefile)\([ \t\r\n]*"((?:[^"\\]|\\.)*)"/g;
+
+/** What one `.tf` file names: file-function paths and local module sources, as written, with 1-based lines. */
+export function terraformNames(text: string): RawReference[] {
+  const clean = blankTerraformNoise(text);
+  const out: RawReference[] = [];
+  const lineAt = (at: number): number => { let l = 1; for (let k = clean.indexOf("\n"); k >= 0 && k < at; k = clean.indexOf("\n", k + 1)) l++; return l; };
+  for (const m of clean.matchAll(TF_FILE_FN_RE)) {
+    let p = m[1]!;
+    if (p.startsWith("${path.module}/")) p = p.slice("${path.module}/".length);
+    if (p.includes("${") || p.includes("%{")) continue;
+    out.push({ construct: "terraform-file", path: p, line: lineAt(m.index!) });
+  }
+  for (const m of clean.matchAll(/\bmodule[ \t]+"[^"\n]*"[ \t]*\{/g)) {
+    let depth = 1;
+    let j = m.index! + m[0].length;
+    const start = j;
+    for (; j < clean.length && depth > 0; j++) {
+      const d = clean[j]!;
+      if (d === '"') { j = skipString(clean, j); continue; }
+      if (d === "{") depth++; else if (d === "}") depth--;
+    }
+    // Only a `source` at the block's own level counts, not one inside a nested map.
+    let level = 0;
+    const body = clean.slice(start, j);
+    for (const sm of body.matchAll(/\bsource[ \t]*=[ \t]*"([^"\n]*)"|"(?:[^"\\\n]|\\.)*"|[{}]/g)) {
+      if (sm[0] === "{") level++; else if (sm[0] === "}") level--;
+      else if (sm[1] !== undefined && level === 0 && /^\.{1,2}\//.test(sm[1]) && !sm[1].includes("${")) {
+        out.push({ construct: "module-source", path: sm[1], line: lineAt(start + sm.index!) });
+      }
+    }
+  }
+  return out;
+}
+
+/** The index of the quote closing the string that opens at `at`. */
+function skipString(t: string, at: number): number {
+  let depth = 0;
+  for (let j = at + 1; j < t.length; j++) {
+    const d = t[j]!;
+    if (d === "\\") { j++; continue; }
+    if (depth === 0 && d === '"') return j;
+    if (d === "$" && t[j + 1] === "{") { depth++; j++; } else if (d === "}" && depth > 0) depth--;
+  }
+  return t.length;
+}
+
 /** What `infraReferences` needs: the two kinds of files, and the files the analysis holds. */
 export interface InfraReferenceInput {
   /** Repo-relative paths of the compose files and the Dockerfiles. */
@@ -296,6 +395,30 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
         }
       }
       await resolve(file, root, { ...raw, path: hit ? (root ? posix.relative(root, hit) : hit) : `${base}/action.yml` }, true);
+    }
+  }
+  // Terraform: the `.tf` files the analysis holds, each read from its own folder.
+  const tfByDir = new Map<string, string[]>();
+  for (const f of [...known].sort(byOrdinal)) {
+    if (!/\.tf$/i.test(f)) continue;
+    const d = posix.dirname(f) === "." ? "" : posix.dirname(f);
+    (tfByDir.get(d) ?? tfByDir.set(d, []).get(d)!).push(f);
+  }
+  for (const [dir, tfs] of tfByDir) {
+    for (const file of tfs) {
+      const text = input.read(file);
+      if (text === undefined || text.length > 1_000_000) continue;
+      for (const raw of terraformNames(text)) {
+        if (raw.construct === "terraform-file") { await resolve(file, dir, raw); continue; }
+        if (unreadable(raw.path) || raw.path.includes("\\")) continue;
+        const target = joined(dir, raw.path);
+        const row = (to: string, resolved: boolean): void => add(file, { to, construct: "module-source", resolved, ...(raw.line !== undefined ? { line: raw.line } : {}) });
+        if (!target.inside || target.path === "." || target.path === "") { if (target.path !== "." && target.path !== "") row(target.path, false); continue; }
+        const own = tfByDir.get(target.path === "." ? "" : target.path) ?? [];
+        const hits = own.filter((f) => f !== file);
+        if (hits.length === 0) row(target.path, false);
+        for (const f of hits) row(f, true);
+      }
     }
   }
   return out;
