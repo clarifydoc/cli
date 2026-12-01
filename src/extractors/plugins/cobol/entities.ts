@@ -16,28 +16,33 @@ export class CobolTableEntities extends EntityExtractor {
   }
 
   reconcileProject(analyses: FileAnalysis[]): void {
+    // Per sub-project: a script of an unrelated project states nothing about this one's members.
     const qualified = new Set<string>();
     const bare = new Set<string>();
+    const scope = (a: FileAnalysis, name: string): string => `${a.projectId ?? "root"}\0${name}`;
     for (const a of analyses) {
       if (a.language === "cobol") continue;
       for (const c of a.classes ?? []) {
         if (!(c.decorators ?? []).includes("table")) continue;
         const name = c.name.toLowerCase();
-        qualified.add(name);
+        qualified.add(scope(a, name));
         // A script that leaves the schema off (`CREATE TABLE club`) means the default schema: any schema's member is it.
-        if (!name.includes(".")) bare.add(name);
+        if (!name.includes(".")) bare.add(scope(a, name));
       }
     }
     const members = analyses.filter((a) => a.language === "cobol" && (a.classes ?? []).some((c) => (c.decorators ?? []).includes("table")));
-    members.sort((x, y) => (x.filePath < y.filePath ? -1 : x.filePath > y.filePath ? 1 : 0));
+    // A `.dcl` member first (it is the DCLGEN output), then by path.
+    const rank = (a: FileAnalysis): number => (/\.dcl$/i.test(a.filePath) ? 0 : 1);
+    members.sort((x, y) => rank(x) - rank(y) || (x.filePath < y.filePath ? -1 : x.filePath > y.filePath ? 1 : 0));
     const kept = new Set<string>();
     for (const a of members) {
       a.classes = a.classes.filter((c) => {
         if (!(c.decorators ?? []).includes("table")) return true;
         const name = c.name.toLowerCase();
-        if (qualified.has(name) || bare.has(name.split(".").pop()!)) return false;
-        if (kept.has(name)) return false;
-        kept.add(name);
+        if (qualified.has(scope(a, name)) || bare.has(scope(a, name.split(".").pop()!))) return false;
+        const key = scope(a, name);
+        if (kept.has(key)) return false;
+        kept.add(key);
         return true;
       });
     }

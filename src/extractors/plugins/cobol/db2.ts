@@ -1,4 +1,5 @@
 import type { ClassInfo, DataSourceInfo } from "../../../types/analysis.js";
+import { splitTopLevelCommas } from "../shared/text-scan.js";
 import { sqlAccessRow, statementAccesses } from "../shared/sql-string-sources.js";
 import { extractSqlClasses } from "../sql/index.js";
 
@@ -16,44 +17,92 @@ import { extractSqlClasses } from "../sql/index.js";
  */
 
 interface SqlBlock {
-  /** The statement's text between `EXEC SQL` and `END-EXEC`, literals blanked, lines joined by a space. */
+  /** The statement's text between `EXEC SQL` and `END-EXEC`: literals blanked (`''`), comments dropped, lines joined by a space. */
   text: string;
   /** The line of `EXEC SQL` (1-based) and of the line `END-EXEC` ends on. */
   line: number;
   endLine: number;
-  /** The statement's own lines, literal-blanked, for the column list of a table declaration. */
-  parts: string[];
 }
 
-const EXEC_SQL = /\bEXEC\s+SQL\b/i;
-const END_EXEC = /\bEND-EXEC\b/i;
-const LITERAL = /'(?:[^']|'')*'/g;
+const EXEC_SQL = /\bEXEC\s+SQL\b/gi;
+const WORD = /[A-Za-z0-9_$#@-]/;
 
-/** Every `EXEC SQL … END-EXEC` block of the file, in order; one that never ends runs to the file's end. Linear. */
+/**
+ * Every `EXEC SQL … END-EXEC` block of the file, in order, several to a line when they are written so; one that never
+ * ends runs to the next `EXEC SQL`, or the file's end. One left-to-right pass: inside a block a quoted literal is
+ * blanked, a `--` line comment and a slash-star block comment (which may span lines) are dropped, and `END-EXEC` ends it only as a word of the SQL.
+ */
 function sqlBlocks(lines: readonly string[]): SqlBlock[] {
   const blocks: SqlBlock[] = [];
-  let cur: SqlBlock | null = null;
+  let cur: { line: number; parts: string[] } | null = null;
+  let inComment = false;
   const finish = (endLine: number): void => {
     if (!cur) return;
-    cur.endLine = endLine;
-    cur.text = cur.parts.join(" ").replace(/[ \t]+/g, " ").trim();
-    blocks.push(cur);
+    blocks.push({ text: cur.parts.join(" ").replace(/[ \t]+/g, " ").trim(), line: cur.line, endLine });
     cur = null;
+    inComment = false;
   };
   for (let i = 0; i < lines.length; i++) {
-    let text = lines[i]!;
-    // A block that never ended (a closing keyword past column 72) ends where the next `EXEC SQL` opens.
-    const open = EXEC_SQL.exec(text);
-    if (cur && open) finish(i);
-    if (!cur) {
-      if (!open) continue;
-      cur = { text: "", line: i + 1, endLine: i + 1, parts: [] };
-      text = text.slice(open.index + open[0].length);
+    const text = lines[i]!;
+    const n = text.length;
+    let pos = 0;
+    while (pos < n || (cur && pos === 0)) {
+      if (!cur) {
+        EXEC_SQL.lastIndex = pos;
+        const open = EXEC_SQL.exec(text);
+        if (!open) break;
+        cur = { line: i + 1, parts: [] };
+        pos = open.index + open[0].length;
+      } else if (pos === 0) {
+        // A block that never ended (a closing keyword past column 72) ends where the next `EXEC SQL` opens.
+        EXEC_SQL.lastIndex = 0;
+        const open = EXEC_SQL.exec(text);
+        const endAt = text.search(/\bEND-EXEC\b/i);
+        if (open && !inComment && (endAt < 0 || endAt > open.index)) {
+          finish(i);
+          continue;
+        }
+      }
+      let out = "";
+      let ended = false;
+      while (pos < n) {
+        const ch = text[pos]!;
+        if (inComment) {
+          const close = text.indexOf("*/", pos);
+          if (close < 0) { pos = n; break; }
+          inComment = false;
+          pos = close + 2;
+          out += " ";
+        } else if (ch === "'") {
+          let j = pos + 1;
+          while (j < n) {
+            if (text[j] === "'") {
+              if (text[j + 1] === "'") { j += 2; continue; }
+              j++;
+              break;
+            }
+            j++;
+          }
+          out += "''";
+          pos = j;
+        } else if (ch === "-" && text[pos + 1] === "-") {
+          pos = n;
+        } else if (ch === "/" && text[pos + 1] === "*") {
+          inComment = true;
+          pos += 2;
+        } else if ((ch === "E" || ch === "e") && !WORD.test(text[pos - 1] ?? " ") && /^END-EXEC(?![A-Za-z0-9_$#@-])/i.test(text.slice(pos, pos + 9 + 1))) {
+          pos += 8;
+          ended = true;
+          break;
+        } else {
+          out += ch;
+          pos++;
+        }
+      }
+      cur.parts.push(out);
+      if (ended) finish(i + 1);
+      else break;
     }
-    text = text.replace(LITERAL, "''");
-    const end = END_EXEC.exec(text);
-    cur.parts.push(end ? text.slice(0, end.index) : text);
-    if (end) finish(i + 1);
   }
   finish(lines.length);
   return blocks;
@@ -62,8 +111,26 @@ function sqlBlocks(lines: readonly string[]): SqlBlock[] {
 /** DB2's own catalogue and the dummy table: no table of the schema. */
 const CATALOGUE = /^(?:SYSIBM|SYSIBMADM|SYSCAT|SYSSTAT|SYSPROC|SYSFUN)\./i;
 
+/** `FROM NEW TABLE (INSERT …)`: DB2's data-change table expression, read as the statement it wraps. */
+const DATA_CHANGE_TABLE = /\b(?:NEW|OLD|FINAL)\s+TABLE\s*\(/gi;
+
+/** The statements a block runs: a cursor's `SELECT`, the DML itself, a temporary table's defining `SELECT`, the DML inside a data-change table. */
+function dmlsOf(text: string): string[] {
+  const out: string[] = [];
+  const main = dmlOf(text);
+  if (main) {
+    out.push(main.replace(DATA_CHANGE_TABLE, "("));
+    for (const m of main.matchAll(DATA_CHANGE_TABLE)) out.push(main.slice(m.index + m[0].length));
+  }
+  return out;
+}
+
 /** The statement a block runs: a cursor's `SELECT`, or the DML itself; null for every other statement. */
 function dmlOf(text: string): string | null {
+  if (/^DECLARE\s+GLOBAL\s+TEMPORARY\s+TABLE\b/i.test(text)) {
+    const as = /\bAS\s*\(\s*(?=(?:SELECT|WITH)\b)/i.exec(text);
+    return as ? text.slice(as.index + as[0].length) : null;
+  }
   if (/^DECLARE\b/i.test(text)) {
     const cursor = /\bCURSOR\b/i.exec(text);
     if (!cursor) return null;
@@ -80,11 +147,11 @@ function dmlOf(text: string): string | null {
 export function cobolDataSources(lines: readonly string[]): DataSourceInfo[] {
   const rows: DataSourceInfo[] = [];
   for (const block of sqlBlocks(lines)) {
-    const dml = dmlOf(block.text);
-    if (!dml) continue;
-    for (const hit of statementAccesses(dml)) {
-      if (hit.routine || CATALOGUE.test(hit.table)) continue;
-      rows.push(sqlAccessRow(hit, hit.verb, block.line));
+    for (const dml of dmlsOf(block.text)) {
+      for (const hit of statementAccesses(dml)) {
+        if (hit.routine || CATALOGUE.test(hit.table)) continue;
+        rows.push(sqlAccessRow(hit, hit.verb, block.line));
+      }
     }
   }
   return rows;
@@ -102,8 +169,8 @@ export function cobolTables(lines: readonly string[]): ClassInfo[] {
     const close = block.text.lastIndexOf(")");
     if (open < 0 || close < open) continue;
     // The column list as the SQL plugin reads a `CREATE TABLE`: one column per line, the parenthesis closing last.
-    const columns = block.text.slice(open + 1, close);
-    const synthetic = [`CREATE TABLE ${head[1]!.replace(/"/g, "")} (`, columns, ");"];
+    const columns = splitTopLevelCommas(block.text.slice(open + 1, close)).map((c) => c.trim()).filter(Boolean);
+    const synthetic = [`CREATE TABLE ${head[1]!.replace(/"/g, "")} (`, ...columns.map((c, k) => (k < columns.length - 1 ? `${c},` : c)), ");"];
     const read = extractSqlClasses(synthetic, []).find((c) => c.decorators.includes("table"));
     if (!read) continue;
     tables.push({ ...read, line: block.line, endLine: block.endLine });

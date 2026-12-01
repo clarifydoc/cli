@@ -132,6 +132,10 @@ describe("COBOL DCLGEN member resolution", () => {
         "dcl/DCLCLUB.dcl": DCLCLUB,
         "dcl/A-PLAYER.dcl": player("PLAYER"),
         "dcl/B-PLAYER.dcl": player("PLAYER"),
+        "cpy/A-PLAYER.cpy": player("PLAYER"),
+        "other/pom.xml": "<project/>",
+        "other/ddl/team.sql": "CREATE TABLE LEAGUE.TEAM (ID INT);\n",
+        "other/dcl/DCLTEAM.dcl": player("TEAM"),
       };
       for (const [path, text] of Object.entries(files)) {
         await mkdir(dirname(join(dir, "app", path)), { recursive: true });
@@ -139,10 +143,36 @@ describe("COBOL DCLGEN member resolution", () => {
       }
       await analyzeProject({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
       const summary = await loadReportSummary(join(dir, "out"));
-      expect((summary.entityGraph?.nodes ?? []).map((n) => `${n.name} ${n.filePath}`).sort()).toEqual(["LEAGUE.CLUB ddl/club.sql", "LEAGUE.PLAYER dcl/A-PLAYER.dcl"]);
+      expect((summary.entityGraph?.nodes ?? []).map((n) => `${n.name} ${n.filePath}`).sort()).toEqual(["LEAGUE.CLUB ddl/club.sql", "LEAGUE.PLAYER dcl/A-PLAYER.dcl", "LEAGUE.TEAM other/ddl/team.sql"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("reads every column of a declaration written on one line, and the table of a one-line list with a key", async () => {
+    const decl = (name: string, cols: string) => fixed(`EXEC SQL DECLARE LEAGUE.${name} TABLE`, `( ${cols} ) END-EXEC.`);
+    const cols = async (name: string, list: string) => (await analyze(decl(name, list), "dcl/X.dcl")).classes.map((c) => c.properties.map((p) => p.name).join(","));
+    expect(await cols("A1", "A DECIMAL(9, 2) NOT NULL, B INT, C INT")).toEqual(["A,B,C"]);
+    expect(await cols("A2", 'A INT, "Name" VARCHAR(30) NOT NULL, CODE CHAR(3), D INT')).toEqual(["A,Name,CODE,D"]);
+    expect(await cols("A3", "A INT, B INT, C INT, PRIMARY KEY (A)")).toEqual(["A,B,C"]);
+  });
+
+  it("drops SQL comments, reads several blocks of one line, and the tables behind temporary and data-change tables", async () => {
+    const a = await analyze(fixed(
+      "PROGRAM-ID. SQUAD.",
+      "PROCEDURE DIVISION.",
+      "MAIN-PARA.",
+      "    EXEC SQL SELECT X FROM -- from hidden",
+      "        CLUB /* FROM bogus",
+      "        more */ END-EXEC.",
+      "    EXEC SQL SELECT X FROM CLUB END-EXEC. EXEC SQL SELECT Y",
+      "        FROM SECOND END-EXEC. EXEC SQL SELECT Z FROM T3 END-EXEC.",
+      "    EXEC SQL DECLARE GLOBAL TEMPORARY TABLE SESSION.TMP AS",
+      "        (SELECT * FROM PLAYER) WITH DATA END-EXEC.",
+      "    EXEC SQL SELECT ID INTO :WS-ID FROM NEW TABLE",
+      "        (INSERT INTO TRANSFER (ID) VALUES (1)) END-EXEC.",
+    ));
+    expect(a.dataSources.map((d) => `${d.target} ${d.access}`)).toEqual(["CLUB read", "CLUB read", "SECOND read", "T3 read", "PLAYER read", "TRANSFER write"]);
   });
 
   it("reads a long statement in linear time", async () => {
