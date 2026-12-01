@@ -70,3 +70,34 @@ fn run() { App::new().service(web::scope("/x").configure(cfg)); }`);
     expect(paths(a)).toEqual(["POST /x/p"]);
   });
 });
+
+describe("axum nests spanning lines and inline routers", () => {
+  it("prefixes what a multi-line nest and an inline router's own nests and routes sit under", () => {
+    const main = file("src/main.rs", `fn app() -> Router {
+    Router::new()
+        .nest(
+            "/api",
+            Router::new()
+                .nest("/w/{id}", Router::new()
+                    .nest("/clubs", clubs::service())
+                    .route("/table", get(table)))
+                .nest(
+                    "/garage",
+                    garage::service().layer(cors()),
+                )
+                .nest(PREFIX, other::service())
+                .nest_service("/files", files::service()),
+        )
+}`);
+    const clubs = file("src/clubs.rs", `pub fn service() -> Router { Router::new().route("/list", get(list_clubs)) }`);
+    const garage = file("src/garage.rs", `pub fn service() -> Router { Router::new().route("/cars", get(list_cars)) }`);
+    const other = file("src/other.rs", `pub fn service() -> Router { Router::new().route("/x", get(x)) }`);
+    const files = file("src/files.rs", `pub fn service() -> Router { Router::new().route("/f", get(f)) }`);
+    rustNestResolver.resolve([main, clubs, garage, other, files], {} as ProjectContext);
+    expect(paths(main)).toEqual(["GET /api/w/{id}/table"]);
+    expect(paths(clubs)).toEqual(["GET /api/w/{id}/clubs/list"]);
+    expect(paths(garage)).toEqual(["GET /api/garage/cars"]);
+    expect(paths(other)).toEqual(["GET /x"]);
+    expect(paths(files)).toEqual(["GET /api/files/f"]);
+  });
+});

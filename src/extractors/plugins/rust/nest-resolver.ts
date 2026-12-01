@@ -1,5 +1,6 @@
 import type { FileAnalysis } from "../../../types/analysis.js";
 import type { RouteResolver } from "../../route-resolvers/base.js";
+import type { ProjectContext } from "../../../types/project.js";
 import { RUST_NEST_FACT, type RustNestFacts } from "./routes.js";
 import { moduleOf, resolvePath } from "./rocket-mounts.js";
 
@@ -15,15 +16,19 @@ export const rustNestResolver: RouteResolver = {
   id: "rust-nests",
   languages: ["rust"],
   priority: 46,
-  resolve(analyses: FileAnalysis[]): void {
+  resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     interface Entry { file: FileAnalysis; facts: RustNestFacts; module: string }
+    /** A module path is one crate's: two crates both have a `lib.rs` (the module ""), so the crate's directory keys it. */
+    const crateOf = (filePath: string): string => /^(.*\/)?src\//.exec(filePath)?.[0] ?? "";
     const byModule = new Map<string, Entry>();
+    const byFile = new Map<string, Entry>();
     const entries: Entry[] = [];
     for (const a of analyses) {
       const facts = a.routeFacts?.find((r) => r.kind === RUST_NEST_FACT)?.data as RustNestFacts | undefined;
       if (!facts) continue;
       const e = { file: a, facts, module: moduleOf(a.filePath) };
-      byModule.set(e.module, e);
+      byModule.set(`${crateOf(a.filePath)}\0${e.module}`, e);
+      byFile.set(a.filePath, e);
       entries.push(e);
     }
     if (!entries.some((e) => e.facts.calls.length > 0)) return;
@@ -51,11 +56,18 @@ export const rustNestResolver: RouteResolver = {
       const written = head ? [...head.split("::"), ...segs.slice(1)].join("::") : callee;
       const candidates = new Set([resolvePath(written, from.module), written.replace(/^crate::/, "")]);
       const hits: Array<{ entry: Entry; fn: string }> = [];
+      const add = (entry: Entry | undefined, fn: string): void => {
+        if (entry && entry !== from && knows(entry, fn) && !hits.some((h) => h.entry === entry)) hits.push({ entry, fn });
+      };
       for (const c of candidates) {
         const parts = c.split("::");
         const fn = parts.pop()!;
-        const entry = byModule.get(parts.join("::"));
-        if (entry && entry !== from && knows(entry, fn) && !hits.some((h) => h.entry === entry)) hits.push({ entry, fn });
+        add(byModule.get(`${crateOf(from.file.filePath)}\0${parts.join("::")}`), fn);
+      }
+      // Another crate (`league_api::routes`, a path through a workspace crate's name): the import resolver names the file.
+      if (hits.length === 0) {
+        const file = ctx?.resolveImport?.(from.file.filePath, written);
+        if (file) add(byFile.get(file), written.split("::").pop()!);
       }
       return hits.length === 1 ? hits[0]! : null;
     };

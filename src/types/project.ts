@@ -71,6 +71,12 @@ export interface ProjectContext {
   readonly classes: ClassIndex;
   /** A module specifier as written (`./auth`, `dcim.api.urls`) → the project file it names, or null. */
   resolveModule(fromFile: string, specifier: string): string | null;
+  /**
+   * The project file an import path names as the importing file's language reads it (`resolveImport` of its plugin:
+   * Rust `league_api::routes` → the crate's `lib.rs`), else the generic rule; null when none. For a pass that holds a
+   * path written in code, not an import statement.
+   */
+  resolveImport?(fromFile: string, source: string, specifier?: string): string | null;
   fileOf(path: string): FileAnalysis | undefined;
   /** The root directory of a sub-project (`""` for the analysis root), or null for an unknown id. */
   projectRootOf?(projectId: string): string | null;

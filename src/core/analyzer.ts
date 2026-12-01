@@ -1350,10 +1350,16 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // The directory each package import names (Go: by its go.mod module path).
   const importDirectory = buildImportDirectoryResolver(allAnalyses, subProjects);
   const moduleValue = buildModuleValueLookup(allAnalyses, importIndex, classIndex, importDirectory);
+  let ownImportCtx: ImportResolveContext | undefined;
   const projectContext: ProjectContext = {
     importIndex,
     classes: classIndex,
     resolveModule: (fromFile, specifier) => resolveImportSource(fromFile, specifier, knownFiles),
+    resolveImport: (fromFile, source, specifier) => {
+      const own = manifestFor(analysisByPath.get(fromFile)?.language as Language)?.resolveImport;
+      if (!own) return resolveImportSource(fromFile, source, knownFiles, specifier);
+      return own(fromFile, source, specifier, (ownImportCtx ??= importResolveContext(allAnalyses, knownFiles, subProjects)));
+    },
     fileOf: (path) => analysisByPath.get(path),
     projectRootOf: (id) => subProjectRoots.get(id) ?? null,
     moduleValue,

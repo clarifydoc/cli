@@ -5,6 +5,7 @@ import { parseRustParam } from "./params.js";
 import { classifyRustParamType } from "./request-schema.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
 import { joinTrimmedPath } from "../../shared/route-paths.js";
+import { enclosingPrefix, nestSpans } from "./nest-spans.js";
 
 /**
  * Rust server routes — the three dominant frameworks, none of which produced
@@ -60,8 +61,6 @@ const ACTIX_TO_RE = /\b(?:web::)?(get|post|put|patch|delete|head)\s*\(\s*\)\s*\.
 const FN_RE = /\bfn\s+(\w+)/;
 /** Top-level fn declaration — marks route-ownership scope for nest resolution. */
 const FN_DEF_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)/;
-/** `.nest("/api", user_routes())` / `.nest("/api", routes::users())`. */
-const NEST_RE = /\.\s*nest\s*\(\s*"([^"]+)"\s*,\s*((?:\w+::)*\w+)/;
 /** actix `.configure(routes::cfg)` — a fn taking `&mut ServiceConfig`, served under the scope it is configured on. */
 const CONFIGURE_RE = /^\.\s*configure\s*\(\s*((?:\w+::)*\w+)\s*\)/;
 /** The fact the cross-file nest resolver reads. */
@@ -221,6 +220,25 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
   const crossCalls: RustNestFacts["calls"] = [];
   const owners: Record<number, string> = {};
   const wholeText = lines.join("\n");
+  const spans = nestSpans(wholeText);
+  const lineStart: number[] = [];
+  for (let at = 0, k = 0; k < lines.length; at += lines[k]!.length + 1, k++) lineStart.push(at);
+  const spansByLine = new Map<number, typeof spans>();
+  for (const s of spans) {
+    let lo = 0;
+    let hi = lineStart.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStart[mid]! <= s.at) lo = mid;
+      else hi = mid - 1;
+    }
+    (spansByLine.get(lo) ?? spansByLine.set(lo, []).get(lo)!).push(s);
+  }
+  /** A prefix written at an offset, under the literal prefixes of the inline routers around it. */
+  const withEnclosing = (offset: number, own: string): string => {
+    const around = enclosingPrefix(spans, offset);
+    return around ? joinPath(around, own) : own;
+  };
   const onConfigure = (callee: string, prefix: string): void => {
     if (prefix) crossCalls.push({ prefix, callee, owner: currentFn });
     const name = callee.split("::").pop()!;
@@ -298,17 +316,22 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     // ── axum chain ────────────────────────────────────────────────────────
     if (ROUTER_NEW_RE.test(line)) chain = { routes: [], nested: [] };
 
-    const nest = line.match(NEST_RE);
-    const merge = nest ? null : line.match(MERGE_RE);
-    const nestedPath = nest ? nest[2]! : merge ? merge[1]! : null;
-    // A qualified path (`api::routes`) names another module's fn: the project pass places it. Only `self::`/an inline module stays here.
-    const qualified = nestedPath !== null && nestedPath.includes("::") && !/^(?:self|Self)::/.test(nestedPath) && !new RegExp(`\\bmod\\s+${nestedPath.split("::")[0]}\\s*\\{`).test(wholeText);
-    const nestedFn = nestedPath === null ? null : qualified ? null : nestedPath.split("::").pop()!;
-    if (nestedPath !== null && (qualified || !definesFn(lines, nestedPath.split("::").pop()!))) crossCalls.push({ prefix: nest ? nest[1]! : "", callee: nestedPath, owner: currentFn });
-    if (nestedFn) {
-      if (!nests.has(nestedFn)) nests.set(nestedFn, { prefix: nest ? nest[1]! : "", owner: currentFn });
-      if (!chain) chain = { routes: [], nested: [] };
-      chain.nested.push(nestedFn);
+    // Nests starting on this line (the call may continue on later lines), each under the inline routers it sits in.
+    const here = (spansByLine.get(i) ?? []).filter((s) => s.callee !== null);
+    const merge = here.length > 0 ? null : line.match(MERGE_RE);
+    const items = here.length > 0
+      ? here.map((s) => ({ prefix: withEnclosing(s.at, s.prefix), path: s.callee! }))
+      : merge ? [{ prefix: withEnclosing(lineStart[i]! + merge.index!, ""), path: merge[1]! }] : [];
+    for (const { prefix: nestPrefix, path: nestedPath } of items) {
+      // A qualified path (`api::routes`) names another module's fn: the project pass places it. Only `self::`/an inline module stays here.
+      const qualified = nestedPath.includes("::") && !/^(?:self|Self)::/.test(nestedPath) && !new RegExp(`\\bmod\\s+${nestedPath.split("::")[0]}\\s*\\{`).test(wholeText);
+      const nestedFn = qualified ? null : nestedPath.split("::").pop()!;
+      if (qualified || !definesFn(lines, nestedPath.split("::").pop()!)) crossCalls.push({ prefix: nestPrefix, callee: nestedPath, owner: currentFn });
+      if (nestedFn) {
+        if (!nests.has(nestedFn)) nests.set(nestedFn, { prefix: nestPrefix, owner: currentFn });
+        if (!chain) chain = { routes: [], nested: [] };
+        chain.nested.push(nestedFn);
+      }
     }
 
     // `.route(` with its path on the next line (`.route(` / `"/c/{name}/followers",` / `web::get().to(h),`):
@@ -328,7 +351,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       if (!chain) chain = { routes: [], nested: [] };
       const scope = scopes[scopes.length - 1];
       const inherited = scope ? scopes.flatMap((s) => s.guards) : [];
-      const prefix = scopes.map((s) => s.prefix).join("");
+      const prefix = withEnclosing(lineStart[i]! + Math.max(routeAt, 0), scopes.map((s) => s.prefix).join(""));
       const emit = (verb: string, handler: string | null): void => {
         routes.push({
           path: prefix ? joinPath(prefix, axum[1]!) : axum[1]!,
