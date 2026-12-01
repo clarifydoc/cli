@@ -83,6 +83,50 @@ describe("BMS mapsets and maps", () => {
   });
 });
 
+describe("BMS review fixes", () => {
+  it("joins a long continued statement in linear time", () => {
+    const lines = [cont("A  DFHMDF INITIAL='x',")];
+    for (let i = 0; i < 40000; i++) lines.push(cont(next(`K${i}=1,`)));
+    lines.push(next("LAST=1"));
+    const start = Date.now();
+    const out = normalizeBms(lines);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(out[0]!.startsWith("A  DFHMDF INITIAL='x',K0=1,K1=1,")).toBe(true);
+    expect(out[0]!.endsWith("K39999=1,LAST=1")).toBe(true);
+  });
+
+  it("is protected by default, input only with UNPROT or NUM, and takes LENGTH from INITIAL", async () => {
+    const a = await analyze(["ONE DFHMSD TYPE=MAP", "M DFHMDI SIZE=(24,80)", "A DFHMDF POS=(1,1),INITIAL='ABC'", "B DFHMDF POS=(2,1),LENGTH=5,ATTRB=(BRT)", "C DFHMDF POS=(3,1),LENGTH=5,ATTRB=(NUM)", "D DFHMDF POS=(4,1),LENGTH=0,INITIAL='XY'"].join("\n"));
+    const [x, y, z, w] = a.screens![0]!.components;
+    expect(x).toMatchObject({ category: "display", position: { left: 1, top: 1, width: 3, height: 1 } });
+    expect(y!.category).toBe("display");
+    expect(z!.category).toBe("input");
+    // An explicit LENGTH=0 stays an attribute byte.
+    expect(w!.position).toBeNull();
+  });
+
+  it("keeps the first of two identical SET/MAP pairs the exported map and the later one distinct and unexported", async () => {
+    const a = await analyze(["ONE DFHMSD TYPE=MAP", "M DFHMDI SIZE=(24,80)", "M DFHMDI SIZE=(24,80)", "  DFHMSD TYPE=FINAL"].join("\n"));
+    expect(a.functions.map((f) => [f.name, f.isExported])).toEqual([["ONE/M", true], ["ONE/M#3", false]]);
+    expect(a.screens!.map((x) => x.name)).toEqual(["ONE/M", "ONE/M#3"]);
+  });
+
+  it("reads MAP and MAPSET only as options: a data item named MAPSET is no option", async () => {
+    await pluginFor("cobol");
+    const src = [
+      "       IDENTIFICATION DIVISION.", "       PROGRAM-ID. REFEREE.", "       PROCEDURE DIVISION.", "       MAIN-PARA.",
+      "           EXEC CICS SEND MAP('PITCH') MAPSET(MAPSET) END-EXEC.",
+      "           EXEC CICS SEND MAP('BENCH') MAPSET('RESERVE')",
+      "               FROM(MAPSET) END-EXEC.",
+      "           EXEC CICS SEND MAP('LINEUP') FROM(MAP) END-EXEC.",
+    ].join("\n");
+    const pre = pluginFor("cobol")!.preprocess!(src, "src/REFEREE.cbl");
+    const a = extractWithRegex("sourceText" in pre! ? pre.sourceText : src, "src/REFEREE.cbl", "cobol");
+    const calls = a.functions.flatMap((f) => f.calls).map((c) => `${c.name}/${c.entryScope?.name}:${c.entryScope?.entry}`);
+    expect(calls).toEqual(["PITCH/MAPSET:data-name", "BENCH/RESERVE:literal", "LINEUP/LINEUP:literal"]);
+  });
+});
+
 describe("BMS maps reached from COBOL", () => {
   /** A fixed-form COBOL line. */
   const fx = (text: string) => `       ${text}`;

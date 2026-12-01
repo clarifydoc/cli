@@ -31,6 +31,8 @@ export interface BmsMap {
   endLine: number;
   keys: Map<string, string>;
   fields: Field[];
+  /** The same `SET/MAP` an earlier map of the file already is: kept, unexported, under a name that carries its line. */
+  duplicate?: true;
 }
 
 export interface BmsRead {
@@ -92,6 +94,7 @@ export function readBms(lines: readonly string[]): BmsRead {
       close(i);
       if (!label) continue;
       map = { mapset, name: label, line: i + 1, endLine: lastText, keys, fields: [] };
+      if (maps.some((x) => x.mapset === mapset && x.name === label && !x.duplicate)) map.duplicate = true;
       maps.push(map);
     } else if (map) {
       map.fields.push({ name: label, line: i + 1, keys });
@@ -104,7 +107,7 @@ export function readBms(lines: readonly string[]): BmsRead {
 }
 
 /** The name a map is known by: `SQUAD/PITCH` inside a mapset, the bare map name outside one. */
-export const mapKey = (map: BmsMap): string => (map.mapset ? `${map.mapset}/${map.name}` : map.name);
+export const mapKey = (map: BmsMap): string => (map.mapset ? `${map.mapset}/${map.name}` : map.name) + (map.duplicate ? `#${map.line}` : "");
 
 export function bmsFunctions(lines: readonly string[]): FunctionInfo[] {
   return readBms(lines).maps.map((map) => ({
@@ -112,7 +115,7 @@ export function bmsFunctions(lines: readonly string[]): FunctionInfo[] {
     params: [],
     returnType: null,
     isAsync: false,
-    isExported: map.mapset !== null,
+    isExported: map.mapset !== null && !map.duplicate,
     decorators: [],
     calls: [],
     line: map.line,
@@ -141,9 +144,12 @@ function initial(value: string | undefined): string | null {
 function component(field: Field): ScreenComponentInfo {
   const attrs = attributes(field.keys.get("ATTRB"));
   const pos = pair(field.keys.get("POS"));
-  const length = Number(field.keys.get("LENGTH") ?? "");
-  const readOnly = attrs.has("PROT") || attrs.has("ASKIP");
   const caption = initial(field.keys.get("INITIAL"));
+  // LENGTH defaults to the length of the INITIAL text; an explicit `LENGTH=0` is an attribute byte only.
+  const written = field.keys.get("LENGTH");
+  const length = written === undefined ? (caption?.length ?? 0) : Number(written);
+  // The attribute defaults to ASKIP: a field is open for input only when it says UNPROT (NUM implies it).
+  const readOnly = !(attrs.has("UNPROT") || attrs.has("NUM"));
   const known = Number.isInteger(length) && length > 0;
   return {
     name: field.name || (pos ? `R${pos[0]}C${pos[1]}` : `line${field.line}`),

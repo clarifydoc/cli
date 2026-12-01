@@ -417,8 +417,14 @@ function cicsMap(toks: readonly Tok[], from: number, end: number, fn: FunctionIn
   let map: Tok | null = null;
   let mapset: Tok | null | undefined;
   for (let i = from + 1; i < end; i++) {
+    // A word is an option only when `(` follows; its operand is skipped, so `FROM(MAPSET)` names no option.
+    if (!isWord(toks[i]) || toks[i + 1]?.t !== "(") continue;
     if (isWord(toks[i], "MAP") && map === null) map = optionOperand(toks, i);
     else if (isWord(toks[i], "MAPSET")) mapset = optionOperand(toks, i);
+    for (let depth = 0, j = i + 1; j < end; j++) {
+      if (toks[j]!.kind === "punct") depth += toks[j]!.t === "(" ? 1 : toks[j]!.t === ")" ? -1 : 0;
+      if (depth === 0) { i = j; break; }
+    }
   }
   if (!map || mapset === null) return;
   const entry = entryCall(map, true);
