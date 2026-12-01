@@ -101,3 +101,29 @@ describe("axum nests spanning lines and inline routers", () => {
     expect(paths(files)).toEqual(["GET /api/files/f"]);
   });
 });
+
+describe("axum nest callee fallbacks stay inside the project", () => {
+  const cargo = (dir: string) => ({ ...createEmptyAnalysis(`${dir}Cargo.toml`, "rust") });
+  it("does not take a namesake module for an external crate's path, nor an example program", () => {
+    const main = file("league/src/main.rs", `fn app() -> Router {
+    Router::new()
+        .nest("/E", axum_extra::routes::router())
+        .nest("/T", tokio::helpers::router())
+}`);
+    const routes = file("other/src/routes.rs", `pub fn router() -> Router { Router::new().route("/mine", get(mine)) }`);
+    const helpers = file("league/examples/helpers.rs", `pub fn router() -> Router { Router::new().route("/helpers", get(h)) }`);
+    rustNestResolver.resolve([cargo("league/"), cargo("other/"), main, routes, helpers], {} as ProjectContext);
+    expect(paths(routes)).toEqual(["GET /mine"]);
+    expect(paths(helpers)).toEqual(["GET /helpers"]);
+  });
+
+  it("follows a module the calling file loads by #[path]", () => {
+    const main = file("league/src/main.rs", `#[path = "../shared/pitch.rs"]
+mod pitch;
+fn app() -> Router { Router::new().nest("/p", pitch::router()) }`);
+    main.imports = [{ source: "../shared/pitch.rs", specifiers: ["pitch"] } as FileAnalysis["imports"][number]];
+    const pitch = file("league/shared/pitch.rs", `pub fn router() -> Router { Router::new().route("/grass", get(g)) }`);
+    rustNestResolver.resolve([cargo("league/"), main, pitch], {} as ProjectContext);
+    expect(paths(pitch)).toEqual(["GET /p/grass"]);
+  });
+});

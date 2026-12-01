@@ -12,6 +12,9 @@ import { moduleOf, resolvePath } from "./rocket-mounts.js";
  * module and prefixes the routes of that fn — chained, so a nest inside a
  * nested fn composes. Same-file callees were composed per file already.
  */
+/** A file under a crate's `examples/`, `benches/` or `tests/` is a program of its own: no nest names it by a module path. */
+const TARGET_DIR_RE = /(?:^|\/)(?:examples|benches|tests)\//;
+
 export const rustNestResolver: RouteResolver = {
   id: "rust-nests",
   languages: ["rust"],
@@ -90,17 +93,30 @@ export const rustNestResolver: RouteResolver = {
       if (hits.length === 0 && parts.length > 0) {
         const norm = (n: string) => n.replace(/-/g, "_");
         const found = entries.filter((e) => {
-          if (e === from || !knows(e, fnName)) return false;
+          if (e === from || !knows(e, fnName) || TARGET_DIR_RE.test(e.file.filePath)) return false;
           const root = crateOf(e.file.filePath);
+          if (root === "" || !cargoDirs.has(root)) return false;
           const crate = norm(root.slice(root.lastIndexOf("/") + 1));
           const mod = e.module ? e.module.split("::") : [];
           return parts[0] === crate && mod.join("::") === parts.slice(1).join("::");
         });
         if (found.length === 1) add(found[0], fnName);
       }
+      // A module loaded by `#[path = "…"] mod x;` in the calling file (an import of that file): the one candidate that file names.
       if (hits.length === 0 && parts.length > 0) {
         const leaf = parts[parts.length - 1]!;
-        const found = entries.filter((e) => e !== from && knows(e, fnName) && e.file.filePath.replace(/\.rs$/, "").split("/").slice(-1)[0] === leaf);
+        const dir = from.file.filePath.includes("/") ? from.file.filePath.slice(0, from.file.filePath.lastIndexOf("/")) : "";
+        const named = new Set<string>();
+        for (const imp of from.file.imports ?? []) {
+          if (!imp.source.endsWith(".rs") || !/^\.\.?\//.test(imp.source) || !imp.specifiers.includes(leaf)) continue;
+          const out: string[] = dir ? dir.split("/") : [];
+          for (const seg of imp.source.split("/")) {
+            if (seg === "..") out.pop();
+            else if (seg !== "." && seg !== "") out.push(seg);
+          }
+          named.add(out.join("/"));
+        }
+        const found = entries.filter((e) => e !== from && named.has(e.file.filePath) && knows(e, fnName));
         if (found.length === 1) add(found[0], fnName);
       }
       return hits.length === 1 ? hits[0]! : null;
