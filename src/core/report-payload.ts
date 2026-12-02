@@ -594,6 +594,8 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
         if (!base) continue;
         if (base.typeUsages && base.typeUsages.length > 0) info.typeUsages = base.typeUsages;
         if (base.traceImpact) info.traceImpact = base.traceImpact;
+        // An LSP delta written before `kind` existed: the base run knows which rows are infra; the delta's rating and verdict give way.
+        if (base.kind === "infra" && !info.kind) { info.kind = "infra"; info.changeRisk = "safe"; info.level = "low"; delete info.verdict; }
         if (base.contextBurden && !info.contextBurden) info.contextBurden = base.contextBurden;
         if (base.tests) info.tests = base.tests;
         if (base.untestedDependents !== undefined) info.untestedDependents = base.untestedDependents;

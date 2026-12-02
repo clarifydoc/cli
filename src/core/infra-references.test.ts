@@ -398,6 +398,30 @@ jobs:
     expect(asked).toEqual([]);
   });
 
+  it("ends a block script at a sibling working-directory, in either order, and reads it", () => {
+    const after = workflowRuns("jobs:\n  a:\n    steps:\n      - run: |\n          ./scripts/kickoff.sh\n        working-directory: sub\n");
+    const before = workflowRuns("jobs:\n  a:\n    steps:\n      - working-directory: sub\n        run: |\n          ./scripts/kickoff.sh\n");
+    expect(after.map((r) => `${r.path}#${r.workingDirectory}`)).toEqual(["./scripts/kickoff.sh#sub"]);
+    expect(before.map((r) => `${r.path}#${r.workingDirectory}`)).toEqual(["./scripts/kickoff.sh#sub"]);
+  });
+
+  it("joins a folded scalar, ignores here-strings and shifts, skips flag values, reads if/while prefixes", () => {
+    const runs = workflowRuns([
+      "steps:",
+      "  - run: >",
+      "      ./a.sh",
+      "      ./b.sh",
+      "  - run: |",
+      "      grep x <<< \"$y\"",
+      "      echo $(( 1 << n ))",
+      "      ./after-herestring.sh",
+      "      node --require ./pre.js app.js",
+      "      if ./check.sh; then ./yes.sh; fi",
+      "      while ./loop.sh; do :; done",
+    ].join("\n"));
+    expect(runs.map((r) => r.path)).toEqual(["./a.sh", "./after-herestring.sh", "app.js", "./check.sh", "./yes.sh", "./loop.sh"]);
+  });
+
   it("reads long scripts in linear time", () => {
     const t = Date.now();
     workflowRuns("jobs:\n  a:\n    steps:\n      - run: |\n" + "          bash x.sh && ./y.sh | node z.mjs ; \n".repeat(20000) + " ".repeat(300000) + "\n");

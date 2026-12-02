@@ -67,6 +67,24 @@ describe("loadReportSummary — LSP delta age guard", () => {
   });
 });
 
+describe("loadReportSummary — infra rows survive an LSP delta", () => {
+  it("keeps kind infra, safe, low and no verdict on a row the delta rated", async () => {
+    writeAnalysis("2026-05-01T00:00:00.000Z", "2026-05-02T00:00:00.000Z");
+    const row = { directDependents: 9, transitiveDependents: 0, impactScore: 9, centrality: 9, affectedFiles: [], transitiveFiles: [], dependsOn: [], exportedSymbols: [], maxDepth: 1 };
+    const sp = join(dir, "project-summary.json");
+    const summary = JSON.parse(readFileSync(sp, "utf-8"));
+    summary.blastRadius = [{ ...row, filePath: "deploy/pit.yml", kind: "infra", level: "low", changeRisk: "safe" }];
+    writeFileSync(sp, JSON.stringify(summary));
+    const lp = join(dir, "lsp-enhancement.json");
+    const delta = JSON.parse(readFileSync(lp, "utf-8"));
+    delta.blastRadius = [{ ...row, filePath: "deploy/pit.yml", level: "critical", changeRisk: "dangerous", verdict: { category: "shared", level: "high", summary: "x", levelBasis: "x", behaviourAtRisk: [], reasons: [], confidence: 1 } }];
+    writeFileSync(lp, JSON.stringify(delta));
+    const b = (await loadReportSummary(dir)).blastRadius![0]!;
+    expect(b).toMatchObject({ kind: "infra", level: "low", changeRisk: "safe" });
+    expect(b.verdict).toBeUndefined();
+  });
+});
+
 describe("loadReportSummary — one bad record never aborts the merge", () => {
   it("carries the valid added links past a malformed one, and still marks the delta stale", async () => {
     writeAnalysis("2026-05-02T00:00:00.000Z", "2026-05-01T00:00:00.000Z");

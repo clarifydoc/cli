@@ -189,7 +189,7 @@ export async function updateLsp(options: UpdateLspOptions): Promise<UpdateLspRes
     componentGraph,
     lspResult.enhancedLinks,
     perFileAnalyses.length,
-    { lineCounts },
+    { lineCounts, codeFiles: new Set(perFileAnalyses.map((a) => a.filePath)) },
   );
 
   // 5. Write the enhancement delta as its own file

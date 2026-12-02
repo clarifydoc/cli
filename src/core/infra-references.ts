@@ -220,8 +220,11 @@ export interface RunReference extends RawReference {
 
 /** Interpreters whose first non-flag word is a script file (`-c`, `-e` and `-m` name code or a module, not a file). */
 const SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "source", ".", "node", "nodejs", "deno", "bun", "python", "python2", "python3", "ruby", "perl", "php", "pwsh", "powershell"]);
-const COMMAND_PREFIXES = new Set(["sudo", "exec", "time", "nohup", "command", "then", "do", "else", "!", "env"]);
+const COMMAND_PREFIXES = new Set(["sudo", "exec", "time", "nohup", "command", "then", "do", "else", "!", "env", "if", "while", "until"]);
 const CODE_FLAGS = new Set(["-c", "-e", "-m", "-p", "-r", "--eval", "--print", "-Command", "-EncodedCommand"]);
+
+/** Interpreter flags that take the next word as their value (`node --require ./pre.js app.js`): that word is not the script. Any other flag is read as taking none. */
+const VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "-W", "-X", "-o", "-O", "--rcfile", "--init-file", "-I", "-C", "-i"]);
 
 /** The repository file one command of a `run:` script starts: `./x.sh`, or the script after an interpreter. */
 function runCommandPath(words: readonly string[]): string | undefined {
@@ -234,7 +237,7 @@ function runCommandPath(words: readonly string[]): string | undefined {
   for (let k = i + 1; k < words.length; k++) {
     const a = words[k]!;
     if (CODE_FLAGS.has(a)) return undefined;
-    if (a.startsWith("-")) continue;
+    if (a.startsWith("-")) { if (VALUE_FLAGS.has(a)) k++; continue; }
     const f = a.replace(/^(["'])(.*)\1$/, "$2");
     return /^[\w@.+-][\w@.+/-]*$/.test(f) && (f.includes("/") || /\.\w+$/.test(f)) ? f : undefined;
   }
@@ -256,10 +259,13 @@ export function workflowRuns(text: string): RunReference[] {
   let step: Step | undefined;
   let blockIndent = -1;
   let blockStep: Step | undefined;
+  let blockFolded = false;
   let blockScript: { line: number; text: string }[] | undefined;
   const flush = (): void => {
     if (!blockScript || !blockStep) return;
-    scanScript(blockScript, blockStep);
+    // A folded scalar (`>`) joins its lines into one command.
+    const body = blockFolded && blockScript.length > 0 ? [{ line: blockScript[0]!.line, text: blockScript.map((l) => l.text.trim()).join(" ") }] : blockScript;
+    scanScript(body, blockStep);
     blockScript = undefined;
   };
   const scanScript = (script: readonly { line: number; text: string }[], into: Step): void => {
@@ -271,7 +277,8 @@ export function workflowRuns(text: string): RunReference[] {
       const wasContinued = continued;
       continued = t.endsWith("\\");
       if (wasContinued || t === "" || t.charCodeAt(0) === 35) continue;
-      const hd = /<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/.exec(t);
+      // Only `<<` / `<<-` followed by a delimiter word opens one: not a `<<<` here-string, not `$(( 1 << n ))`.
+      const hd = t.includes("((") ? null : /(?<!<)<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/.exec(t);
       if (hd) heredoc = hd[2];
       let cd = false;
       for (const seg of t.split(/&&|\|\||[;|]/)) {
@@ -318,7 +325,9 @@ export function workflowRuns(text: string): RunReference[] {
       continue;
     }
     if (key !== "run" || parent?.key !== "steps" || !step || v === "") continue;
-    if (/^[|>][+-]?\d*[ \t]*(?:#.*)?$/.test(v)) { blockIndent = indent; blockStep = step; blockScript = []; continue; }
+    // The body is every line deeper than the `run` key's own column (after a `- ` marker that is not the dash's), so a
+    // sibling key at the key's column (`working-directory:`) ends it.
+    if (/^[|>][+-]?\d*[ \t]*(?:#.*)?$/.test(v)) { blockIndent = keyCol; blockStep = step; blockScript = []; blockFolded = v[0] === ">"; continue; }
     const q = /^(["'])(.*)\1/.exec(v);
     if (q) v = q[2]!;
     else { const c = v.search(/[ \t]#/); if (c >= 0) v = v.slice(0, c).trimEnd(); }

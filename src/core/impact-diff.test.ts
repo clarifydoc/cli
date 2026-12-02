@@ -154,6 +154,18 @@ describe("computeImpactDiff", () => {
 
 // ─── renderers ──────────────────────────────────────────────────────────────
 
+describe("an infra blast row in impact", () => {
+  it("rates a changed shared local action by its dependents, without a verdict", () => {
+    const s = {
+      files: [".github/actions/pit/action.yml"], componentGraph: {}, symbolLinks: [],
+      blastRadius: [{ filePath: ".github/actions/pit/action.yml", kind: "infra", directDependents: 10, transitiveDependents: 0, impactScore: 10, centrality: 10, level: "low", affectedFiles: [], transitiveFiles: [], dependsOn: [], exportedSymbols: [], changeRisk: "safe", maxDepth: 1 }],
+    } as unknown as ProjectAnalysis;
+    const r = computeImpactDiff(s, [".github/actions/pit/action.yml"]);
+    expect(r.risk.level).toBe("high");
+    expect(r.risk.reasons.join(" ")).toContain("is an infra file with 10 dependent(s)");
+  });
+});
+
 describe("impact renderers", () => {
   const r = computeImpactDiff(summary, ["srv/service.ts"], { baseLabel: "HEAD" });
 

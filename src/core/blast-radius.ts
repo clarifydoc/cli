@@ -140,6 +140,14 @@ function contextBurdenFor(
  * @param options - Line counts for the context burden
  * @returns One entry per file, in file order
  */
+/** The import-graph change risk of a file from its dependents and dependencies (what an infra row no longer carries as `changeRisk`). */
+export function importGraphRisk(direct: number, transitive: number, dependsOn: number): BlastRadiusInfo["changeRisk"] {
+  const riskScore = (direct + transitive * 0.3) * 2 + dependsOn;
+  if (riskScore >= 15 || (direct >= 6 && dependsOn >= 3)) return "dangerous";
+  if (riskScore >= 5 || direct >= 3) return "moderate";
+  return "safe";
+}
+
 export function analyzeBlastRadius(
   componentGraph: Record<string, string[]>,
   symbolLinks: SymbolLink[],
@@ -269,15 +277,7 @@ export function analyzeBlastRadius(
 
     // ── Change risk: accounts for both inbound (dependents) and outbound (dependencies) ──
     // A file that is both heavily depended upon AND depends on many things is most dangerous
-    const inboundWeight = directCount + transitiveCount * 0.3;
-    const outboundWeight = dependsOn.length;
-    const riskScore = inboundWeight * 2 + outboundWeight;
-    let changeRisk: BlastRadiusInfo["changeRisk"] = "safe";
-    if (riskScore >= 15 || (directCount >= 6 && dependsOn.length >= 3)) {
-      changeRisk = "dangerous";
-    } else if (riskScore >= 5 || directCount >= 3) {
-      changeRisk = "moderate";
-    }
+    let changeRisk = importGraphRisk(directCount, transitiveCount, dependsOn.length);
 
     // A file the analysis does not read as code is in the graph only through `fileReferences`: no judgement of how fragile it is.
     const infra = options.codeFiles !== undefined && !options.codeFiles.has(filePath);
