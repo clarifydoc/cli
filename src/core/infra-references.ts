@@ -317,6 +317,17 @@ const KUSTOMIZE_GENERATORS = new Set(["configMapGenerator", "secretGenerator"]);
 const KEY_RE = /^([A-Za-z_][\w.-]*):(?:[ \t]+(.*))?$/;
 const BLOCK_MARK_RE = /^[|>][+-]?\d*$/;
 
+/** A YAML null scalar: empty, `~`, `null` in any of its three spellings. */
+const yamlNull = (v: string): boolean => v === "" || v === "~" || v === "null" || v === "Null" || v === "NULL";
+
+/** A scalar without its leading tag (`!!str x`, `!tag x`), unquoted again when the tag held a quoted value. */
+function untagged(v: string): string {
+  if (v.charCodeAt(0) !== 33) return v;
+  let k = 1;
+  while (k < v.length && v[k] !== " " && v[k] !== "\t") k++;
+  return yamlScalar(v.slice(k));
+}
+
 /** A scalar as written on its line: quotes dropped, a trailing ` #` comment cut by one forward scan. */
 function yamlScalar(raw: string): string {
   const v = raw.trim();
@@ -331,9 +342,9 @@ function yamlScalar(raw: string): string {
 
 /** The items of a value after `key:` or `- `: a flow list `[a, b]` or one scalar; inline YAML (a map, a block, `k: v`) is no path. */
 function yamlItems(raw: string): string[] {
-  const v = yamlScalar(raw);
-  if (v.startsWith("[") && v.endsWith("]")) return v.slice(1, -1).split(",").map(yamlScalar).filter(Boolean);
-  if (!v || v.startsWith("{") || v.startsWith("[") || BLOCK_MARK_RE.test(v) || v.includes(": ") || v.endsWith(":")) return [];
+  const v = untagged(yamlScalar(raw));
+  if (v.startsWith("[") && v.endsWith("]")) return v.slice(1, -1).split(",").map((x) => untagged(yamlScalar(x))).filter((x) => !yamlNull(x));
+  if (yamlNull(v) || v.startsWith("{") || v.startsWith("[") || BLOCK_MARK_RE.test(v) || v.includes(": ") || v.endsWith(":")) return [];
   return [v];
 }
 

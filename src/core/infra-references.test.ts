@@ -563,6 +563,11 @@ images:
     ]);
   });
 
+  it("skips null scalars and reads a tagged one without its tag", () => {
+    const names = kustomizationNames("resources:\n  - ~\n  - null\n  - Null\n  - NULL\n  - !!str club.yaml\n  - !tag \"stadium.yaml\"\n  -\ncomponents: [~, !!str lamp, null]\n");
+    expect(names.map((n) => `${n.construct}:${n.path}`)).toEqual(["resource:club.yaml", "resource:stadium.yaml", "component:lamp"]);
+  });
+
   it("resolves files, folders to their kustomization file and components, and keeps the decoys out", async () => {
     const r = (await run())["deploy/overlays/home/kustomization.yaml"]!;
     expect(r.filter((x) => x.resolved).map((x) => `${x.construct}:${x.to}@${x.line}`)).toEqual([
