@@ -292,7 +292,7 @@ export function isRouteRegistration(call: Node): boolean {
 
 /** Package names that serve routes: a file importing one of them registers routes, a client wrapper of the project does not. */
 const SERVER_FRAMEWORK = /(?:^|[/@-])(?:express|fastify|koa|hono|hapi|restify|polka|h3|elysia|connect|itty-router|nestjs|adonisjs|sails|feathers|nitro|micro)(?:$|[/.-])/;
-interface ImportShape { projectNames: Set<string>; server: boolean }
+interface ImportShape { projectNames: Set<string>; fnNames: Set<string>; server: boolean }
 const importShapes = new WeakMap<object, ImportShape>();
 
 /** The names a file binds from modules of the project (relative or an `@/`, `~/`, `#` alias), and whether it imports a server framework. */
@@ -300,10 +300,21 @@ function importShape(root: Node): ImportShape {
   let found = importShapes.get(root.tree);
   if (found) return found;
   const projectNames = new Set<string>();
+  /** Functions the file declares at its top level: a handler named by one is a handler, not a payload. */
+  const fnNames = new Set<string>();
   let server = false;
-  const isProject = (src: string) => src.startsWith(".") || /^(?:@|~|#)\//.test(src) || src.startsWith("#");
+  const isProject = (src: string) => src.startsWith(".") || /^(?:@|~|#)\//.test(src);
   const names = (n: Node | null) => { for (const c of n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) projectNames.add(c.text); };
-  for (const stmt of root.namedChildren) {
+  for (const top of root.namedChildren) {
+    const stmt = top.type === "export_statement" ? top.childForFieldName("declaration") ?? top : top;
+    if (stmt.type === "function_declaration") { const n = stmt.childForFieldName("name")?.text; if (n) fnNames.add(n); continue; }
+    if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") {
+      for (const d of stmt.namedChildren) {
+        const v = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
+        const n = d.childForFieldName("name");
+        if (v && n?.type === "identifier" && (v.type === "arrow_function" || v.type === "function_expression" || v.type === "function")) fnNames.add(n.text);
+      }
+    }
     if (stmt.type === "import_statement") {
       const src = stmt.childForFieldName("source")?.text.slice(1, -1) ?? "";
       if (isProject(src)) names(stmt.namedChildren.find((c) => c.type === "import_clause") ?? null);
@@ -319,7 +330,7 @@ function importShape(root: Node): ImportShape {
       }
     }
   }
-  importShapes.set(root.tree, (found = { projectNames, server }));
+  importShapes.set(root.tree, (found = { projectNames, fnNames, server }));
   return found;
 }
 
@@ -338,7 +349,23 @@ function clientShapedReceiver(receiverNode: Node | null, at: Node): boolean {
   }
   if (receiverNode.type !== "identifier") return false;
   const shape = importShape(at.tree.rootNode);
-  return !shape.server && shape.projectNames.has(receiverNode.text) && !enclosingFunction(at)?.params.includes(receiverNode.text);
+  if (shape.server || !shape.projectNames.has(receiverNode.text) || enclosingFunction(at)?.params.includes(receiverNode.text)) return false;
+  // Client evidence: the last argument is a payload. A function, a function the file declares or imports, or a
+  // `controller.method` is a handler, and `app.get("/clubs", list)` on an imported `app` stays a route.
+  const args = at.childForFieldName("arguments")?.namedChildren.filter((a) => a.type !== "comment") ?? [];
+  const last = args[args.length - 1];
+  if (!last) return false;
+  if (last.type === "arrow_function" || last.type === "function_expression" || last.type === "function") return false;
+  // A wrapped handler: `asyncHandler(async (req, res) => …)`, `wrap(list)`.
+  if (last.type === "call_expression") {
+    return !(last.childForFieldName("arguments")?.namedChildren ?? []).some((a) => a.type === "arrow_function" || a.type === "function_expression" || a.type === "function" || (a.type === "identifier" && (shape.fnNames.has(a.text) || shape.projectNames.has(a.text))));
+  }
+  if (last.type === "identifier") return !(shape.fnNames.has(last.text) || shape.projectNames.has(last.text));
+  if (last.type === "member_expression") {
+    const obj = last.childForFieldName("object");
+    return !(obj?.type === "identifier" && last.childForFieldName("property")?.text !== "value");
+  }
+  return true;
 }
 
 /** A route another reader built (AdonisJS resources) takes part in the router-level guard pass like one read here. */
@@ -826,7 +853,7 @@ function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): vo
   const dropped: RouteInfo[] = [];
   const kept = routes.filter((r) => {
     const meta = routeMeta.get(r);
-    if (meta?.clientShaped && !meta.routerKnown && !(meta.receiver && routers.has(meta.receiver))) {
+    if (meta?.clientShaped && !(meta.receiver && routers.has(meta.receiver))) {
       routeMeta.delete(r);
       dropped.push(r);
       return false;

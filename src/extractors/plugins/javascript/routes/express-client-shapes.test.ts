@@ -28,6 +28,35 @@ export const park = (car) => garage.post("/cars/park", car)`)).routes).toEqual([
 garage.put("/cars/park", car)`)).routes).toEqual([]);
   });
 
+  it("keeps the split-file registrations: an imported app, router or api with a handler", async () => {
+    const out = async (src: string) => (await read(src)).routes;
+    expect(await out(`import app from "../app"
+function list(req, res) {}
+app.get("/clubs", list)`)).toEqual(["GET /clubs"]);
+    expect(await out(`import app from "../app"
+app.get("/clubs", (req, res) => res.json([]))`)).toEqual(["GET /clubs"]);
+    expect(await out(`const router = require("./router")
+const { create } = require("./players")
+router.post("/players", create)`)).toEqual(["POST /players"]);
+    expect(await out(`import { api } from "@/server"
+import { listMatches } from "./matches"
+api.get("/matches", listMatches)`)).toEqual(["GET /matches"]);
+    expect(await out(`import { api } from "@/server"
+api.get("/matches", matchesController.list)`)).toEqual(["GET /matches"]);
+    expect(await out(`import { api } from "@/server"
+api.get("/matches", wrap(async (req, res) => res.json([])))`)).toEqual(["GET /matches"]);
+  });
+
+  it("drops a project-imported client whose last argument is a payload", async () => {
+    const out = async (src: string) => (await read(src)).routes;
+    expect(await out(`import api from "@/http"
+export const save = async (row) => api.post("/clubs/save", row)`)).toEqual([]);
+    expect(await out(`import api from "@/http"
+export const save = async (form) => api.post("/clubs/save", form.value)`)).toEqual([]);
+    expect(await out(`import api from "@/http"
+export const save = async () => api.post("/clubs/save", { name: "x" })`)).toEqual([]);
+  });
+
   it("keeps a registration on a proven router, a typed Router parameter and a framework file's imported app", async () => {
     expect((await read(`import { Router } from "express"
 const league = Router()
