@@ -41,20 +41,18 @@ export function linkScreenCallers(screens: ScreenInfo[], symbolLinks: readonly S
 
 /**
  * Where a screen leads when its program hands control on: a screen `S` that a function starts, where that function and the
- * function making a transfer (`CallInfo.transfer`, CICS `XCTL`, an `entry` link) are one, or one reaches the other through
+ * function making a transfer (`SymbolLink.jump` on an `entry` link: CICS `XCTL`) are one, or one reaches the other through
  * calls inside their file (a `PERFORM` chain), gets in `navigatesTo` the name of each screen the transfer's target file
  * starts (`T`, as a screen is found by its name). A second screen of the same file whose function neither is nor reaches
  * the transferring one is not paired. A target file that starts no screen adds nothing — an `XCTL` to a program that sends
  * no map, or a `LINK` / `CALL` (which return, no transfer), leaves `navigatesTo` as it was. A screen never leads to itself.
  * Runs after `linkScreenCallers` (it reads `invokedBy`).
  *
- * `isTransfer` says whether a link's call is one; returns how many screens gained an entry. Language-agnostic: it reads
- * only files, names and the links.
+ * Returns how many screens gained an entry. Language-agnostic: it reads only files, names and the links.
  */
 export function linkScreenTransfers(
   screens: ScreenInfo[],
   symbolLinks: readonly SymbolLink[],
-  isTransfer: (link: SymbolLink) => boolean,
 ): number {
   const startedBy = new Map<string, ScreenInfo[]>();
   for (const s of screens) {
@@ -96,7 +94,7 @@ export function linkScreenTransfers(
     if (!l.entry || l.navigational || (l.relation && l.relation !== "calls") || l.sourceFile === l.targetFile) continue;
     const from = startedBy.get(l.sourceFile);
     const to = startedBy.get(l.targetFile);
-    if (!from || !to || !isTransfer(l)) continue;
+    if (!from || !to || !l.jump) continue;
     for (const s of from) {
       const near = (s.invokedBy ?? []).some((r) => r.filePath === l.sourceFile && (reaches(l.sourceFile, l.sourceSymbol, r.symbol) || reaches(l.sourceFile, r.symbol, l.sourceSymbol)));
       if (!near) continue;

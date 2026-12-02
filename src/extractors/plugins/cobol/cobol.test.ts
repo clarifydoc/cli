@@ -279,6 +279,10 @@ describe("COBOL entry calls", () => {
       "KICKOFF:literal", "WS-PROG:data-name", "TRAINING:literal", "WS-NEXT:data-name",
     ]);
     expect(a.moduleValues).toEqual({ "WS-PROG": "KICKOFF" });
+    // Only the XCTL hands control on for good: the others return.
+    expect(fn(a, "MAIN-PARA")!.calls.map((c) => `${c.name}:${c.jump === true}`)).toEqual([
+      "KICKOFF:false", "WS-PROG:false", "TRAINING:false", "WS-NEXT:true",
+    ]);
   });
 
   it("reads a nested program and an ENTRY as exported functions, each ending where the next unit begins", async () => {

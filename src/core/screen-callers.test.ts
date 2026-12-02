@@ -44,12 +44,12 @@ describe("linkScreenCallers", () => {
 describe("linkScreenTransfers", () => {
   const started = (s: ScreenInfo, file: string): ScreenInfo => ({ ...s, invokedBy: [{ filePath: file, symbol: "kickoff", line: 1, callName: s.name }] });
   const hop = (over: Partial<SymbolLink>): SymbolLink =>
-    link({ sourceFile: "src/Match.x", targetFile: "src/Bench.x", targetSymbol: "BENCH", callName: "BENCH", sourceLine: 7, ...over });
+    link({ sourceFile: "src/Match.x", targetFile: "src/Bench.x", targetSymbol: "BENCH", callName: "BENCH", sourceLine: 7, jump: true, ...over });
 
   it("leads a screen to the screens of the program its file transfers to, never to itself", () => {
     const lineup = started(screen("Lineup", "ui/Lineup.x"), "src/Match.x");
     const bench = started(screen("Bench", "ui/Bench.x"), "src/Bench.x");
-    expect(linkScreenTransfers([lineup, bench], [hop({})], () => true)).toBe(1);
+    expect(linkScreenTransfers([lineup, bench], [hop({})])).toBe(1);
     expect(lineup.navigatesTo).toEqual(["Bench"]);
     expect(bench.navigatesTo).toEqual([]);
   });
@@ -62,20 +62,20 @@ describe("linkScreenTransfers", () => {
     const xctl = hop({ sourceSymbol: "pa" });
     // main performs pa and pb; it makes the transfer in the second case, so both screens lead on.
     const perform = (to: string) => link({ sourceFile: "src/Match.x", targetFile: "src/Match.x", sourceSymbol: "main", targetSymbol: to, entry: undefined });
-    expect(linkScreenTransfers([a, b, c], [xctl, perform("pa"), perform("pb")], () => true)).toBe(1);
+    expect(linkScreenTransfers([a, b, c], [xctl, perform("pa"), perform("pb")])).toBe(1);
     expect(a.navigatesTo).toEqual(["C"]);
     expect(b.navigatesTo).toEqual([]);
     const d = { ...screen("D", "ui/D.x"), invokedBy: [row("pa")] };
     const e = { ...screen("E", "ui/E.x"), invokedBy: [row("pb")] };
-    expect(linkScreenTransfers([d, e, c], [hop({ sourceSymbol: "main" }), perform("pa"), perform("pb")], () => true)).toBe(2);
+    expect(linkScreenTransfers([d, e, c], [hop({ sourceSymbol: "main" }), perform("pa"), perform("pb")])).toBe(2);
   });
 
   it("adds nothing for a call that returns, a program that starts no screen, or a link in the same file", () => {
     const lineup = started(screen("Lineup", "ui/Lineup.x"), "src/Match.x");
     const bench = started(screen("Bench", "ui/Bench.x"), "src/Bench.x");
-    expect(linkScreenTransfers([lineup, bench], [hop({})], () => false)).toBe(0);
-    expect(linkScreenTransfers([lineup, bench], [hop({ targetFile: "src/Empty.x" })], () => true)).toBe(0);
-    expect(linkScreenTransfers([lineup, bench], [hop({ targetFile: "src/Match.x" })], () => true)).toBe(0);
+    expect(linkScreenTransfers([lineup, bench], [hop({ jump: undefined })])).toBe(0);
+    expect(linkScreenTransfers([lineup, bench], [hop({ targetFile: "src/Empty.x" })])).toBe(0);
+    expect(linkScreenTransfers([lineup, bench], [hop({ targetFile: "src/Match.x" })])).toBe(0);
     expect(lineup.navigatesTo).toEqual([]);
   });
 });

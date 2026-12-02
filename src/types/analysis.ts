@@ -1448,16 +1448,10 @@ export interface CallInfo {
    */
   entryQualifiers?: EntryPart[];
   /**
-   * The call transfers control and does not return to the next statement (COBOL `GO TO`). The linker copies it onto the
+   * The call transfers control and does not return to the next statement (COBOL `GO TO`, CICS `XCTL`: a jump to another program). The linker copies it onto the
    * link (`SymbolLink.jump`); the relation stays `calls`, and reach follows the edge as it follows any call.
    */
   jump?: true;
-  /**
-   * The call hands control to the target program for good (CICS `XCTL`): the caller does not resume. Read by core's
-   * screen-callers pass, where a screen whose program transfers to a program that starts another screen navigates to it.
-   * Unlike a `LINK` or a `CALL`, which return. Not copied onto the link.
-   */
-  transfer?: true;
   /**
    * The lines of the later sites of the same attribute assignment in the function (`club.status = 1 … club.status = 2`):
    * a syntax call is one row per name, so each further site is kept as a line, read only where the assignment turns out

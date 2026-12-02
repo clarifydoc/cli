@@ -1699,12 +1699,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // The code that starts a screen: the callers of the function it is declared as.
   const calledScreens = linkScreenCallers(allScreens, symbolLinks);
   if (calledScreens > 0) progress.detail(`  Screens with callers: ${calledScreens}`);
-  if (calledScreens > 0) {
-    // A transfer of control (`CallInfo.transfer`) from the file that starts a screen to one that starts another.
-    const transfers = new Set<string>();
-    for (const a of allAnalyses) for (const f of a.functions) for (const c of f.calls) if (c.transfer) transfers.add(`${a.filePath}\0${c.line}\0${c.name}`);
-    if (transfers.size > 0) linkScreenTransfers(allScreens, symbolLinks, (l) => transfers.has(`${l.sourceFile}\0${l.sourceLine}\0${l.callName}`));
-  }
+  // A jump (`SymbolLink.jump`, CICS `XCTL`) from the file that starts a screen to one that starts another.
+  if (calledScreens > 0) linkScreenTransfers(allScreens, symbolLinks);
   // A POST form with no action posts to the page's own URL: the route rendering the page.
   allApiCalls.push(...linkOwnViewPosts(allScreens, allAnalyses));
   // Copied after the own-page posts are stated on their elements, so the navigation map sees them.
