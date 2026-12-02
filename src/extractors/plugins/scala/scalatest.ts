@@ -1,6 +1,7 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { ParsedFunctionSpan } from "../../../types/language-plugin.js";
 import type { PatternCallName } from "../shared/antlr-calls.js";
+import { unquoteTitle } from "../shared/test-title.js";
 
 /**
  * ScalaTest's registrations. A test is a block handed to a registration written as an infix call (`"a club" should "sign" in { … }`,
@@ -35,8 +36,7 @@ const isBlock = (n: TSNode | null | undefined): n is TSNode => n?.type === "bloc
 /** A plain string literal's text without its quotes; null for an interpolated one or any other node. */
 function stringOf(node: TSNode | null | undefined): string | null {
   if (node?.type !== "string") return null;
-  const text = node.text.replace(/^"""|"""$/g, "").replace(/^"|"$/g, "");
-  return text.replace(/\s+/g, " ").trim() || null;
+  return unquoteTitle(node.text);
 }
 
 /** The title and subject of a case's head: `"a club" should "sign"`, `it should "sign"`, `"signs"`, any of them `taggedAs Slow`. */
@@ -90,18 +90,24 @@ export function extendsScalaTestStyle(cls: TSNode): boolean {
   });
 }
 
+/** One registration as a function span, with the calls of its own block. */
+export interface ScalaTestSpan {
+  span: Omit<ParsedFunctionSpan, "calls">;
+  calls: PatternCallName[];
+}
+
 /**
  * The function spans of a spec class's registrations, at any nesting, each with the calls of its own block (`read` collects them,
- * leaving out the registrations below — `isRegistration` — which are spans of their own). `testCase` names the suite path from the class.
+ * leaving out the registrations below — `isRegistration` — which are spans of their own). Each span's `testCase` names the suite path from the class.
  */
 export function scalaTestSpans(
   cls: TSNode,
   className: string,
   read: (block: TSNode, skip: (n: TSNode) => boolean) => PatternCallName[],
-): Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] }> {
+): ScalaTestSpan[] {
   const body = cls.namedChildren.find((c) => c.type === "template_body");
   if (!body) return [];
-  const out: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] }> = [];
+  const out: ScalaTestSpan[] = [];
   const isRegistration = (n: TSNode): boolean => scalaTestBlock(n, "it") !== null;
   const visit = (parent: TSNode, titles: string[]): void => {
     let subject: string | undefined;

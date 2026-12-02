@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { unquoteTitle } from "../shared/test-title.js";
 
 /**
  * Kotest specs: a test is a lambda handed to a registration call inside the spec class's constructor argument
@@ -34,8 +35,7 @@ function lambdaOf(suffix: Node | undefined): Node | null {
 function titleOf(arg: Node | undefined): string | null {
   const str = arg?.type === "value_argument" ? arg.namedChildren.find((c) => c.type === "string_literal") : arg;
   if (str?.type !== "string_literal") return null;
-  const text = str.text.replace(/^"""|"""$/g, "").replace(/^"|"$/g, "");
-  return text.replace(/\s+/g, " ").trim() || null;
+  return unquoteTitle(str.text);
 }
 
 /** The registration a node is: `test("x") { }`, `"x" { }` (StringSpec), `beforeTest { }`; null for any other node. */

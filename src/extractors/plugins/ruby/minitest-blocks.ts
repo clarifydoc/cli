@@ -20,15 +20,45 @@ const GATE = /^\s*(?:test|setup|teardown)\b/;
 const TEST_CLASS = /(?:^|::)\w*Test(?:Case)?$/;
 const TEST_PATH = /(?:^|\/)(?:tests?|spec)\/|_test\.rb$/;
 
+/** The lines the methods of `cls` that are no test block cover, as sorted disjoint ranges: a block inside one is a call, not a test. */
+function methodRanges(cls: ClassInfo): Array<[number, number]> {
+  const spans = cls.methods.filter((f) => !f.testCase).map((f): [number, number] => [f.line, f.endLine]).sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [from, to] of spans) {
+    const last = merged[merged.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return merged;
+}
+
+/** Whether `line` falls inside one of the sorted disjoint `ranges`. */
+function inRanges(ranges: ReadonlyArray<[number, number]>, line: number): boolean {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [from, to] = ranges[mid]!;
+    if (line < from) hi = mid - 1;
+    else if (line > to) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
 export function attachMinitestBlocks(lines: readonly string[], classes: ClassInfo[], filePath: string, callPatterns: CallPattern[]): void {
   if (!classes.length || !lines.some((l) => GATE.test(l))) return;
   const inTestFolder = TEST_PATH.test(filePath);
   const code = rubyCallLinesOf(lines);
   const heads = rubyCodeLinesOf(lines);
   const ends = rubyBlockEndsOf(lines);
-  const hooks = new Map<string, number>();
   const titles = new Map<string, number>();
   const added = new Map<ClassInfo, FunctionInfo[]>();
+  // The heads come in line order: the classes are swept once, keeping those that have begun and not yet ended (the innermost is the owner; the earlier of two starting on one line wins).
+  const byStart = classes.map((cls, index) => ({ cls, index })).sort((a, b) => a.cls.line - b.cls.line || a.index - b.index);
+  let next = 0;
+  let open: Array<{ cls: ClassInfo; index: number }> = [];
+  const ranges = new Map<ClassInfo, Array<[number, number]>>();
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]!;
     if (!GATE.test(text) || !text.includes("do")) continue;
@@ -38,11 +68,16 @@ export function attachMinitestBlocks(lines: readonly string[], classes: ClassInf
     // The head must be code, not a line inside a heredoc or a string.
     if (!GATE.test(heads[i]!)) continue;
     if (word === "test" && m[3] === undefined) continue;
-    let owner: ClassInfo | undefined;
-    for (const cls of classes) if (cls.line <= i + 1 && i + 1 <= cls.endLine && (!owner || cls.line > owner.line)) owner = cls;
+    while (next < byStart.length && byStart[next]!.cls.line <= i + 1) open.push(byStart[next++]!);
+    open = open.filter((o) => o.cls.endLine >= i + 1);
+    let best: { cls: ClassInfo; index: number } | undefined;
+    for (const o of open) if (!best || o.cls.line > best.cls.line || (o.cls.line === best.cls.line && o.index < best.index)) best = o;
+    const owner = best?.cls;
     if (!owner || !(TEST_CLASS.test(owner.name) || (owner.extends !== null && TEST_CLASS.test(owner.extends)) || inTestFolder)) continue;
     // A block inside a method (a production `test "x" do` helper call) is no test of the class.
-    if (owner.methods.some((f) => !f.testCase && f.line <= i + 1 && i + 1 <= f.endLine)) continue;
+    let inMethods = ranges.get(owner);
+    if (!inMethods) ranges.set(owner, (inMethods = methodRanges(owner)));
+    if (inRanges(inMethods, i + 1)) continue;
     const end1 = ends.get(i);
     const end = end1 !== undefined ? end1 - 1 : i;
     const owned = new Set<number>(end > i ? [i] : []);
@@ -57,14 +92,9 @@ export function attachMinitestBlocks(lines: readonly string[], classes: ClassInf
     const titleKey = `${owner.name}\0${kind}\0${title}`;
     const written = titles.get(titleKey) ?? 0;
     titles.set(titleKey, written + 1);
-    if (written && kind === "case") title = `${title} at line ${i + 1}`;
+    // A hook's key holds its word, so the count is the one of the hooks of that word in the class.
+    if (written) title = kind === "case" ? `${title} at line ${i + 1}` : `${word} at line ${i + 1}`;
     const path: string[] = [];
-    if (kind === "hook") {
-      const key = `${owner.name}\0${word}`;
-      const seen = hooks.get(key) ?? 0;
-      hooks.set(key, seen + 1);
-      if (seen) title = `${word} at line ${i + 1}`;
-    }
     const fn: FunctionInfo = {
       name: title,
       params: [],
