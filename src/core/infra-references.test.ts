@@ -859,7 +859,7 @@ describe("the files an Ansible playbook names", () => {
     expect(rows("ops/match.yml")).toEqual([
       "include:ops/vars/league.yml", "role:ops/roles/striker/tasks/main.yml", "role:ops/roles/keeper/tasks/main.yml",
       "ansible-src:ops/templates/squad.conf.j2", "ansible-src:ops/files/kit.txt", "ansible-src:ops/scripts/kickoff.sh",
-      "ansible-src:../outside/secret.j2 (unresolved)", "include:ops/tasks/warmup.yml", "include:ops/second-half.yml",
+      "ansible-src:../../outside/secret.j2 (unresolved)", "include:ops/tasks/warmup.yml", "include:ops/second-half.yml",
     ]);
     expect(rows("ops/tasks/warmup.yml")).toEqual(["ansible-src:ops/tasks/warmup.j2"]);
     expect(rows("ops/roles/striker/tasks/main.yml")).toEqual(["ansible-src:ops/roles/striker/files/boots.txt"]);
@@ -901,5 +901,31 @@ describe("an Ansible playbook in an analysis", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Ansible review defects", () => {
+  it("detects a playbook with CRLF line ends", () => {
+    expect(isPlaybook("---\r\n- hosts: clubs\r\n  tasks: []\r\n")).toBe(true);
+    expect(ansibleNames("- hosts: x\r\n  tasks:\r\n    - import_tasks: a.yml\r\n").map((r) => r.path)).toEqual(["a.yml"]);
+  });
+
+  it("reads include_vars file=, and no module key under vars:", () => {
+    const text = "- hosts: x\n  vars:\n    sample:\n      template: src=nope.j2\n  tasks:\n    - include_vars: file=squad.yml name=s\n";
+    expect(ansibleNames(text).map((r) => `${r.construct}:${r.path}`)).toEqual(["include:squad.yml"]);
+  });
+
+  it("finds a role in the repository root's roles/ from a playbook in a subfolder, and never asks exists for a refused path", async () => {
+    const asked: string[] = [];
+    const files: Record<string, string> = {
+      "playbooks/site.yml": "- hosts: x\n  roles:\n    - striker\n  tasks:\n    - template: src=../../../etc/passwd dest=/x\n",
+      "roles/striker/tasks/main.yml": "- debug: msg=hi\n",
+    };
+    const r = await infraReferences({
+      composeFiles: [], dockerfiles: [], files: Object.keys(files), ansibleFiles: ["playbooks/site.yml"],
+      read: (f) => files[f], exists: async (f) => { asked.push(f); return f in files; },
+    });
+    expect(r["playbooks/site.yml"]!.map((x) => `${x.construct}:${x.to}:${x.resolved}`)).toEqual(["role:roles/striker/tasks/main.yml:true", "ansible-src:../../../etc/passwd:false"]);
+    expect(asked.some((f) => f.startsWith(".."))).toBe(false);
   });
 });

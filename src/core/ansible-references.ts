@@ -39,7 +39,7 @@ export function isPlaybook(text: string): boolean {
   while (from <= text.length) {
     let to = text.indexOf("\n", from);
     if (to < 0) to = text.length;
-    const line = text.slice(from, to);
+    const line = text.slice(from, text.charCodeAt(to - 1) === 13 ? to - 1 : to);
     from = to + 1;
     if (line.charCodeAt(0) === 45 /* - */ && line.startsWith("---") === false) {
       const m = /^-([ \t]+)(\S.*)$/.exec(line);
@@ -96,6 +96,8 @@ export function ansibleNames(text: string): AnsibleReference[] {
   const out: AnsibleReference[] = [];
   const lines = text.split(/\r?\n/);
   let blockIndent = -1;
+  // A `vars:` map: module-looking keys inside it are data, not tasks.
+  let varsCol = -1;
   let block: Block | undefined;
   // A `roles:` / `vars_files:` list: the key's column and what its items are.
   let list: { keyCol: number; kind: "role" | "include"; itemCol: number } | undefined;
@@ -118,6 +120,10 @@ export function ansibleNames(text: string): AnsibleReference[] {
     }
     if (line.trim() === "" || line.charCodeAt(indent) === 35) continue;
     if (block && indent <= block.keyCol) flush();
+    if (varsCol >= 0) {
+      if (indent > varsCol) continue;
+      varsCol = -1;
+    }
     const dash = /^[ \t]*-[ \t]+/.exec(line);
     if (list) {
       if (indent < list.keyCol || (indent === list.keyCol && !dash)) list = undefined;
@@ -155,6 +161,7 @@ export function ansibleNames(text: string): AnsibleReference[] {
     if (!m) continue;
     const key = m[1]!;
     const value = m[2] === undefined ? undefined : scalar(m[2]);
+    if (key === "vars" && value === undefined) { varsCol = keyCol; continue; }
     if (key === "roles" && value === undefined) { list = { keyCol, kind: "role", itemCol: -1 }; continue; }
     if (key === "vars_files" && value === undefined) { list = { keyCol, kind: "include", itemCol: -1 }; continue; }
     const kind = SRC_MODULES.test(key) ? "src" : INCLUDE_MODULES.test(key) ? "include" : ROLE_MODULES.test(key) ? "role" : undefined;
@@ -168,7 +175,7 @@ export function ansibleNames(text: string): AnsibleReference[] {
     if (kind === "role") continue;
     if (kind === "src" && /^(?:win_)?script$/.test(module)) path = value.split(/[ \t]/)[0];
     else if (kind === "src") { path = inlineArg(value, "src"); remote = truthy(inlineArg(value, "remote_src")); }
-    else path = value.split(/[ \t]/)[0];
+    else path = /(?:^|[ \t])file=/.test(value) ? inlineArg(value, "file") : value.split(/[ \t]/)[0];
     if (path && !remote && !SCALAR_REFUSED_RE.test(path)) {
       out.push(kind === "src" ? { construct: "ansible-src", path, module, line: i + 1 } : { construct: "include", path, line: i + 1 });
     }

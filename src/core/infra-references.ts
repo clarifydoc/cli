@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { FileReference } from "../types/analysis.js";
@@ -795,7 +796,11 @@ async function ansibleResolve(roots: readonly string[], c: AnsibleCtx): Promise<
       if (skipPath(ref.path)) continue;
       if (ref.construct === "role") {
         if (ref.path.includes("/")) continue;
-        for (const base of new Set([origin === "" ? "roles" : `${origin}/roles`, ...(roleRoot !== undefined ? [folderOf(roleRoot)] : [])])) {
+        // `roles/` beside the playbook, in every folder above it up to the repository root (where `ansible.cfg` usually sits), and beside the including role; a custom `roles_path` is not read.
+        const bases = new Set<string>();
+        for (let d = origin; ; d = folderOf(d)) { bases.add(d === "" ? "roles" : `${d}/roles`); if (d === "") break; }
+        if (roleRoot !== undefined) bases.add(folderOf(roleRoot));
+        for (const base of bases) {
           let hit: string | undefined;
           for (const name of ["tasks/main.yml", "tasks/main.yaml"]) {
             const cand = joined(base, `${ref.path}/${name}`);
@@ -812,7 +817,7 @@ async function ansibleResolve(roots: readonly string[], c: AnsibleCtx): Promise<
       search: for (const base of new Set(bases)) {
         for (const sub of subs) {
           const cand = joined(sub === "" ? base : posix.join(base, sub), ref.path);
-          if (!cand.inside) { escaped ??= cand.path; continue; }
+          if (!cand.inside) { escaped ??= ref.path; continue; }
           if (cand.path === file || cand.path === "." || cand.path === "") continue;
           if (await hasFile(cand.path)) { hit = cand.path; break search; }
         }
@@ -872,13 +877,13 @@ export async function findAnsibleFiles(absRoot: string, skip: ReadonlySet<string
   const out: string[] = [];
   for (const rel of all) {
     if (skip.has(rel) || rel.startsWith(".github/") || rel.includes("/.github/")) continue;
-    if (isRoleTaskFile(rel)) { out.push(rel); continue; }
+    if (isRoleTaskFile(rel)) { out.push(rel); if (out.length >= INFRA_FILE_CAP) break; continue; }
     let text: string | undefined;
     try {
       const abs = insideRoot(absRoot, rel);
-      text = abs ? readTextFileSync(abs) : undefined;
+      text = abs && statSync(abs).size <= 500_000 ? readTextFileSync(abs) : undefined;
     } catch { text = undefined; }
-    if (text !== undefined && text.length <= 500_000 && isPlaybook(text)) out.push(rel);
+    if (text !== undefined && isPlaybook(text)) out.push(rel);
     if (out.length >= INFRA_FILE_CAP) break;
   }
   return out;
