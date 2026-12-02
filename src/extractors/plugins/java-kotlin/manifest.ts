@@ -9,6 +9,7 @@ import { mavenPackageManager, gradlePackageManager } from "./package-manifests.j
 import { jvmServiceConfig } from "./service-config.js";
 import { jvmPlatformFunctionTypes } from "./function-types.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
+import { JVM_UNTYPED_RECEIVER_MEMBERS } from "../shared/jvm-untyped-receiver-members.js";
 
 /**
  * Static tier of this plugin — the cheap pure data the registry aggregates
@@ -24,13 +25,6 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * the repo. Fed into ALL_BUILTIN_MEMBERS (symbol-linker Strategy 7 veto).
  * Builder members cover Lombok/protobuf/immutables generated code.
  */
-/**
- * Library members a plain receiver the project cannot type (`groupCaptor.capture`, `javaClass.getResourceAsStream`,
- * `git.getRepository.resolve`) calls far more often than a project method that shares the name: Mockito's `ArgumentCaptor`, the class
- * loader's resources, JGit's `resolve`. Never linked by name-uniqueness; a typed receiver is unaffected.
- */
-const JVM_UNTYPED_RECEIVER_MEMBERS = ["capture", "getResource", "getResourceAsStream", "resolve"];
-
 const JVM_BUILTIN_MEMBERS = [
   // Collections / Map / Iterable / Deque
   "isEmpty", "size", "contains", "containsAll", "containsKey", "containsValue",

@@ -3210,9 +3210,11 @@ export interface ApiCallMiss {
   line: number;
   method: string | null;
   url: string;
+  /**
+   * Why the call joined no route. `self-registration`: the only route that fits is the one declared on the call's own line —
+   * a reader stated one registration as both a route and a call; the linker never links them, and the row stays visible here.
+   */
   reason: "unmatched" | "method-mismatch" | "origin-mismatch" | "ambiguous-suffix" | "self-registration";
-  // `self-registration`: the only route that fits is the one declared on the call's own line — a reader stated one
-  // registration as both a route and a call; the linker never links them, and the row stays visible here.
   /**
    * The routes that DO serve this path, refused for the reason given: the
    * other methods of a `method-mismatch` ("the backend accepts PUT"), another

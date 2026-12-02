@@ -54,7 +54,7 @@ export function batsSource(raw: string): PreprocessOutcome {
       const t = TEST_HEAD.exec(line);
       if (t) {
         const id = `__bats_test_${++n}`;
-        titles.set(`${id}`, (t[2] ?? t[3] ?? "").replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim());
+        titles.set(id, (t[2] ?? t[3] ?? "").replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim());
         return `${t[1]}${id}() {${t[4]}`;
       }
     }

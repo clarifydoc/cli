@@ -12,12 +12,12 @@ const FEATURE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|st
 const HOOKS: ReadonlySet<string> = new Set(["setup", "cleanup", "setupSpec", "cleanupSpec"]);
 
 export function markSpockTests(lines: readonly string[], classes: readonly ClassInfo[]): void {
-  if (!lines.some((l) => /^\s*import\s+(?:static\s+)?spock\./.test(l))) return;
+  if (!lines.some((l) => l.includes("spock.") && /^\s*import\s+(?:static\s+)?spock\./.test(l))) return;
   for (const cls of classes) {
     if (!cls.extends || !/(?:^|\.)\w*Specification$/.test(cls.extends)) continue;
     for (const m of cls.methods) {
-      if (FEATURE.test(lines[m.line - 1] ?? "")) m.testCase = { title: m.name, path: [cls.name], kind: "case" };
-      else if (HOOKS.has(m.name)) m.testCase = { title: m.name, path: [cls.name], kind: "hook" };
+      const kind = FEATURE.test(lines[m.line - 1] ?? "") ? "case" : HOOKS.has(m.name) ? "hook" : null;
+      if (kind) m.testCase = { title: m.name, path: [cls.name], kind };
     }
   }
 }

@@ -4,6 +4,7 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 import { scalaTestCommand } from "./test-command.js";
 import { scalaProjectCommands } from "./project-commands.js";
 import { notSbtMetaBuild } from "./project-markers.js";
+import { JVM_UNTYPED_RECEIVER_MEMBERS } from "../shared/jvm-untyped-receiver-members.js";
 
 /**
  * Static tier of this plugin — the cheap pure data the registry aggregates
@@ -26,7 +27,7 @@ export const scalaManifest: LanguagePluginManifest = {
   // A value is named for its type more often than not (`gameRepo`, `api` of a `ClubApi`).
   typeNamedByReceiver: (receiver) => (/^[a-z][A-Za-z\d]+$/.test(receiver) ? receiver[0]!.toUpperCase() + receiver.slice(1) : null),
   // Mockito's `groupCaptor.capture`, the class loader's resources and JGit's `resolve` on an untyped receiver are the library's, never a project method of that name.
-  untypedReceiverMembers: ["capture", "getResource", "getResourceAsStream", "resolve"],
+  untypedReceiverMembers: JVM_UNTYPED_RECEIVER_MEMBERS,
   parsing: "regex",
   // Read by the `tree-sitter:scala` front end only (meta.treeSitter): the wasm `npm run setup` builds.
   grammar: { variants: { scala: { pkg: "tree-sitter-scala", wasm: "tree-sitter-scala.wasm" } } },
