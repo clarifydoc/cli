@@ -55,6 +55,8 @@ export const save = async (row) => api.post("/clubs/save", row)`)).toEqual([]);
 export const save = async (form) => api.post("/clubs/save", form.value)`)).toEqual([]);
     expect(await out(`import api from "@/http"
 export const save = async () => api.post("/clubs/save", { name: "x" })`)).toEqual([]);
+    expect(await out(`import api from "@/http"
+export const save = async (keys) => api.post("/clubs/save", Object.keys(keys).map((k) => ({ k })))`)).toEqual([]);
   });
 
   it("keeps a registration on a proven router, a typed Router parameter and a framework file's imported app", async () => {

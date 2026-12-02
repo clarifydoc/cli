@@ -358,6 +358,8 @@ function clientShapedReceiver(receiverNode: Node | null, at: Node): boolean {
   if (last.type === "arrow_function" || last.type === "function_expression" || last.type === "function") return false;
   // A wrapped handler: `asyncHandler(async (req, res) => …)`, `wrap(list)`.
   if (last.type === "call_expression") {
+    // A plain callee only: `Object.keys(x).map((k) => …)` is a payload built by a chain.
+    if (last.childForFieldName("function")?.type !== "identifier") return true;
     return !(last.childForFieldName("arguments")?.namedChildren ?? []).some((a) => a.type === "arrow_function" || a.type === "function_expression" || a.type === "function" || (a.type === "identifier" && (shape.fnNames.has(a.text) || shape.projectNames.has(a.text))));
   }
   if (last.type === "identifier") return !(shape.fnNames.has(last.text) || shape.projectNames.has(last.text));
