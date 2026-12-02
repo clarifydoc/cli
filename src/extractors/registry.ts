@@ -19,6 +19,7 @@ import type {
   MigrationFileRule,
 } from "../types/language-plugin.js";
 import type { RegexLangSpec } from "./plugins/shared/regex-base.js";
+import { escapeRegex } from "./plugins/shared/path-utils.js";
 import { KNOWN_CODE_EXTENSIONS } from "./shared/known-code-extensions.js";
 import { registerBuiltinTypes } from "./shared/builtin-types.js";
 import { registerNestedTypePaths, registerOwnerPathTypes, registerTransparentTypeWrappers } from "./shared/type-parser.js";
@@ -518,7 +519,7 @@ export function requiresServiceTie(language: string): boolean {
 
 const GENERATED_CLIENT_ROLE: RegExp | null = (() => {
   const words = [...new Set(ALL_MANIFESTS.flatMap((m) => m.generatedClientRoleWords ?? []))];
-  return words.length > 0 ? new RegExp(`(?:${words.join("|")})$`) : null;
+  return words.length > 0 ? new RegExp(`(?:${words.map(escapeRegex).join("|")})$`) : null;
 })();
 
 /**
