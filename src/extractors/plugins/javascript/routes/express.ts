@@ -671,9 +671,13 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
  * the shape of a client request (`this.requests.put(routes.password, payload)`): it stays only on a receiver the file
  * shows is a router — one made by a router factory, or one registering a route by a literal path.
  */
+const ROUTER_TYPED_NAME = /(?<![\w$])([\w$]+)\??\s*:\s*(?:express\.)?I?Router\b/g;
+
 function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): void {
   if (!routes.some((r) => routeMeta.get(r)?.needsRouter)) return;
   const routers = routerFactoryNames(sourceText);
+  // A parameter typed as a router (`function registerClubs(router: Router)`) is one, whoever hands it.
+  for (const m of sourceText.matchAll(ROUTER_TYPED_NAME)) routers.add(m[1]!.toLowerCase());
   for (const r of routes) {
     const meta = routeMeta.get(r);
     if (meta?.receiver && !meta.needsRouter) routers.add(meta.receiver);

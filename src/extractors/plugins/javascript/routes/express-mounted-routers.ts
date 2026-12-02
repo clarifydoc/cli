@@ -4,7 +4,7 @@ import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
 import { HTTP_VERBS_LOWER } from "../../../shared/http-verbs.js";
 import { enclosingFunctionNode, literalString, paramNames, unwrapExpression } from "../../../shared/node-helpers.js";
-import { joinRoutePrefix } from "../../shared/router-functions.js";
+import { ROUTER_CALL, joinRoutePrefix, type RouterCall } from "../../shared/router-functions.js";
 import { requiredSource } from "../imports-exports.js";
 import { escapeRegex } from "../../shared/path-utils.js";
 import { NOT_HELPERS } from "./path-helpers.js";
@@ -58,6 +58,14 @@ interface RouterDelegate {
   call: string;
   /** The callee is a function this file declares (`return initCategory("action")`), not an import. */
   sameFile?: true;
+  /** The names written as arguments of the call (`init("kind", undefined, registerExtra)`), by position: the functions a factory may hand its router to. */
+  callbacks?: Array<{ index: number; name: string }>;
+}
+
+/** A function that hands the router it makes to a function it is given (`extra?.(router)`): which parameter runs on it. */
+interface RouterCallback {
+  fn: string;
+  param: number;
 }
 
 /** The router an argument names: a binding, a `require`d module, or a call whose callee returns it. */
@@ -73,6 +81,8 @@ interface MountSite {
 }
 
 const ROUTER_DELEGATE = "express-router-delegate";
+const ROUTER_CALLBACK = "express-router-callback";
+const CALLBACK_CAP = 4;
 const SITE_CAP = 120;
 // A fact needs a `.use` call, a quoted `express` (a helper call's file) or a `Router` (a factory call).
 const GATE = /['"]express['"]|Router|\.\s*use\b/;
@@ -206,7 +216,11 @@ function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>,
     const { head, member } = splitCallee(c);
     const line = at.startPosition.row + 1;
     if (member === undefined && express && declared.has(c) && c !== name) sameFile.push({ d: { fn: name, call: c, sameFile: true }, line });
-    else if (imported.has(head) && ((member ?? head) === name && paramNames(fnNode).length === 0 || (value?.type === "identifier" && routedOn.has(value.text) && express))) found.push({ d: { fn: name, call: c }, line });
+    else if (imported.has(head) && ((member ?? head) === name && paramNames(fnNode).length === 0 || (value?.type === "identifier" && routedOn.has(value.text) && express))) {
+      const callbacks: Array<{ index: number; name: string }> = [];
+      argsOf(call!).forEach((a, index) => { if (a.type === "identifier" && callbacks.length < CALLBACK_CAP) callbacks.push({ index, name: a.text }); });
+      found.push({ d: { fn: name, call: c, ...(callbacks.length > 0 ? { callbacks } : {}) }, line });
+    }
   };
   for (const ret of root.descendantsOfType("return_statement")) {
     const fnNode = ret ? enclosingFunctionNode(ret) : null;
@@ -341,6 +355,18 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
     if (name?.type === "identifier" && c && ROUTER_FACTORY_CALL.test(c)) routers.set(name.text, { local: enclosingFunctionNode(d) !== null });
   }
   if (routers.size === 0) return;
+  // A function that hands the router it makes to one of its parameters: `extra?.(router)`.
+  const handed = new Set<string>();
+  for (const call of calls) {
+    const fn = call?.childForFieldName("function");
+    const encl = call && fn?.type === "identifier" ? enclosingFunctionNode(call) : null;
+    const name = encl ? fnNameOf(encl) : undefined;
+    const param = encl && fn ? paramNames(encl).indexOf(fn.text) : -1;
+    if (!call || !name || param < 0 || handed.has(`${name}#${param}`)) continue;
+    if (!argsOf(call).some((a) => a.type === "identifier" && routers.get(a.text)?.local)) continue;
+    handed.add(`${name}#${param}`);
+    facts.push({ kind: ROUTER_CALLBACK, line: call.startPosition.row + 1, data: { fn: name, param } satisfies RouterCallback });
+  }
   const emit = (fnNode: Node, at: Node, router: string) => {
     const name = fnNameOf(fnNode);
     if (name) facts.push({ kind: ROUTER_RETURNER, line: at.startPosition.row + 1, data: { fn: name, router, local: routers.get(router)!.local } satisfies RouterReturner });
@@ -384,6 +410,14 @@ interface MountState {
    * mounts count as routes, so a chain of mounts resolves from its leaves up.
    */
   withRoutes: Set<string>;
+  /** The parameters a factory hands its router to, by `file#fn` (`RouterCallback`). */
+  callbackParams: Map<string, Set<number>>;
+  /** The leaf names of the functions some call hands a router to (`registerClubs(r)`): their routes keep their own reading. */
+  called: Set<string>;
+  /** Per file, the functions whose routes a wrapper took as a callback and that keep their own rows too. */
+  callbackFns: Map<string, Set<string>>;
+  /** Per file, the routes a function registered on a router it is handed, by function (read once). */
+  ownedRoutes: Map<string, Map<string, RouteInfo[]>>;
 }
 
 /** The file the head of a router expression is bound to, whether or not it turns out to be a router. */
@@ -421,8 +455,10 @@ function routerFile(expr: RouterExpr, caller: FileAnalysis, st: MountState): { f
   // makes its own router: the mount then reaches the routes of the function it called (`mountScope`).
   const local = st.localFns.get(file);
   const apiRoutes = plainRoutesOf(st, file);
+  const handedOn = st.callbackFns.get(file);
   if ((st.routersOf.get(file)?.size ?? 0) > 1 || (returner.local && (apiRoutes.some((r) => r.declaredIn !== fn) || (local?.size ?? 0) > 1))) {
-    if (!returner.local || !local || local.size < 2 || !apiRoutes.every((r) => r.declaredIn !== undefined && local.has(r.declaredIn))) return null;
+    // A function a wrapper took as a callback keeps its own rows beside the copies the wrapper declares.
+    if (!returner.local || !local || (local.size < 2 && !handedOn) || !apiRoutes.every((r) => r.declaredIn !== undefined && (local.has(r.declaredIn) || handedOn?.has(r.declaredIn)))) return null;
     return { file, row: { handler: head, mountScope: fn } };
   }
   return { file, row: { handler: head } };
@@ -444,7 +480,10 @@ export const expressMountedRoutersResolver: RouteResolver = {
     const routersOf = new Map<string, Set<string>>();
     const localFns = new Map<string, Set<string>>();
     // Each file's mount sites, in file order: the joins below revisit them every round.
-    const delegates: Array<{ a: FileAnalysis; fn: string; call: string; line: number; sameFile?: true }> = [];
+    const delegates: Array<{ a: FileAnalysis; fn: string; call: string; line: number; sameFile?: true; callbacks?: RouterDelegate["callbacks"] }> = [];
+    const callbackParams = new Map<string, Set<number>>();
+    const called = new Set<string>();
+    const factoryFiles: FileAnalysis[] = [];
     const siteFiles: Array<{ a: FileAnalysis; sites: Array<{ line: number; site: MountSite }> }> = [];
     for (const a of analyses) {
       const sites: Array<{ line: number; site: MountSite }> = [];
@@ -458,6 +497,11 @@ export const expressMountedRoutersResolver: RouteResolver = {
           (routersOf.get(a.filePath) ?? routersOf.set(a.filePath, new Set()).get(a.filePath)!).add(r.router);
           if (r.local) (localFns.get(a.filePath) ?? localFns.set(a.filePath, new Set()).get(a.filePath)!).add(r.fn);
         } else if (f.kind === ROUTER_DELEGATE) delegates.push({ a, ...(f.data as RouterDelegate), line: f.line });
+        else if (f.kind === ROUTER_CALLBACK) {
+          const c = f.data as RouterCallback;
+          (callbackParams.get(`${a.filePath}#${c.fn}`) ?? callbackParams.set(`${a.filePath}#${c.fn}`, new Set()).get(`${a.filePath}#${c.fn}`)!).add(c.param);
+          if (factoryFiles[factoryFiles.length - 1] !== a) factoryFiles.push(a);
+        } else if (f.kind === ROUTER_CALL) called.add((f.data as RouterCall).callee.replace(/^.*\./, ""));
         else if (f.kind === MOUNT_SITE) sites.push({ line: f.line, site: f.data as MountSite });
       }
       if (sites.length > 0) siteFiles.push({ a, sites });
@@ -467,6 +511,7 @@ export const expressMountedRoutersResolver: RouteResolver = {
       ctx, helpers, returners, routersOf, localFns,
       byFile: new Map(analyses.map((a) => [a.filePath, a])),
       plainRoutes: new Map(),
+      callbackParams, called, callbackFns: new Map(), ownedRoutes: new Map(),
       withRoutes: new Set(analyses.filter((a) => a.routes.some((r) => r.kind === "api")).map((a) => a.filePath)),
     };
     const done = new Set<MountSite>();
@@ -519,6 +564,7 @@ export const expressMountedRoutersResolver: RouteResolver = {
     // The facts served their pass: no later reader needs them, so the summary does not carry them.
     for (const { a } of siteFiles) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== MOUNT_SITE);
     for (const { a } of delegates) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== ROUTER_DELEGATE);
+    for (const a of factoryFiles) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== ROUTER_CALLBACK);
     const queue = [...blocked];
     const seen = new Set(queue);
     while (queue.length > 0) {
@@ -537,8 +583,9 @@ export const expressMountedRoutersResolver: RouteResolver = {
  * stated once as a mount row at no path on the function's own file, which the mount pass prefixes like any other.
  * Chains settle in rounds. The rows go with the file when its own mount cannot be resolved.
  */
-function joinDelegates(delegates: Array<{ a: FileAnalysis; fn: string; call: string; line: number; sameFile?: true }>, st: MountState, addedBy: Map<string, Added[]>): void {
+function joinDelegates(delegates: Array<{ a: FileAnalysis; fn: string; call: string; line: number; sameFile?: true; callbacks?: RouterDelegate["callbacks"] }>, st: MountState, addedBy: Map<string, Added[]>): void {
   const done = new Set<number>();
+  const drop = new Map<FileAnalysis, Set<RouteInfo>>();
   for (let round = 0; round < 4; round++) {
     let progress = false;
     delegates.forEach((d, i) => {
@@ -562,8 +609,60 @@ function joinDelegates(delegates: Array<{ a: FileAnalysis; fn: string; call: str
       d.a.routes.push(row);
       st.withRoutes.add(d.a.filePath);
       (addedBy.get(d.a.filePath) ?? addedBy.set(d.a.filePath, []).get(d.a.filePath)!).push({ row, target: target.file });
+      if (d.callbacks) addCallbackRoutes(d, d.callbacks, target.file, st, addedBy, drop);
     });
-    if (!progress) return;
+    if (!progress) break;
+  }
+  for (const [a, rows] of drop) a.routes = a.routes.filter((r) => !rows.has(r));
+}
+
+/** The routes `fn` registered on a router it is handed, in `file` (the index is read once per file). */
+function ownedBy(st: MountState, a: FileAnalysis, fn: string): RouteInfo[] {
+  let index = st.ownedRoutes.get(a.filePath);
+  if (!index) {
+    st.ownedRoutes.set(a.filePath, (index = new Map()));
+    for (const r of a.routes) if (r.kind === "api" && !r.mount && r.owner?.startsWith("fn:")) (index.get(r.owner.slice(3)) ?? index.set(r.owner.slice(3), []).get(r.owner.slice(3))!).push(r);
+  }
+  return index.get(fn) ?? [];
+}
+
+/**
+ * A wrapper that hands a function to a factory which runs that parameter on its router (`kit.init("x", undefined,
+ * registerBench)`, `extra?.(router)`): the function's routes are the wrapper's too, so they take its mounts. A function
+ * of the wrapper's own file is copied as the wrapper's routes (`declaredIn` the wrapper) and its own rows go unless a
+ * call hands it another router; one from another module gets a scoped mount row from the wrapper's file.
+ */
+function addCallbackRoutes(
+  d: { a: FileAnalysis; fn: string; call: string; line: number },
+  callbacks: NonNullable<RouterDelegate["callbacks"]>,
+  factoryFile: string,
+  st: MountState,
+  addedBy: Map<string, Added[]>,
+  drop: Map<FileAnalysis, Set<RouteInfo>>,
+): void {
+  const { member } = splitCallee(d.call);
+  const params = st.callbackParams.get(`${factoryFile}#${member ?? declaredName(d.a, d.call)}`);
+  if (!params) return;
+  for (const { index, name } of callbacks) {
+    if (!params.has(index)) continue;
+    const own = ownedBy(st, d.a, name);
+    if (own.length > 0) {
+      d.a.routes.push(...own.map(({ owner: _owner, ...r }) => ({ ...r, declaredIn: d.fn })));
+      st.plainRoutes.delete(d.a.filePath);
+      if (st.called.has(name)) (st.callbackFns.get(d.a.filePath) ?? st.callbackFns.set(d.a.filePath, new Set()).get(d.a.filePath)!).add(name);
+      else {
+        const rows = drop.get(d.a) ?? drop.set(d.a, new Set()).get(d.a)!;
+        for (const r of own) rows.add(r);
+      }
+      continue;
+    }
+    const file = st.ctx.importIndex.localFor(d.a.filePath, name);
+    const declared = declaredName(d.a, name);
+    const target = file && file !== d.a.filePath ? st.byFile.get(file) : undefined;
+    if (!target || ownedBy(st, target, declared).length === 0) continue;
+    const row: RouteInfo = { path: "", httpMethod: null, kind: "api", calls: [], middleware: [], line: d.line, mount: true, declaredIn: d.fn, handler: name, mountScope: declared };
+    d.a.routes.push(row);
+    (addedBy.get(d.a.filePath) ?? addedBy.set(d.a.filePath, []).get(d.a.filePath)!).push({ row, target: file! });
   }
 }
 
