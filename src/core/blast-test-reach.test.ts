@@ -100,6 +100,21 @@ describe("attachTestReach", () => {
     expect(rs[0]!.tests).toBeUndefined();
   });
 
+  it("a folder-wide hook names the cases of every test file of its directory; a big suite lists a few and counts all", () => {
+    const mk = (kind: "case" | "hook", symbol: string, extra = {}) => ({ symbol, line: 1, kind, title: symbol, path: [] as string[], ...extra });
+    const many = Array.from({ length: 500 }, (_, i) => mk("case", `case${i}`, { path: ["Big"] }));
+    const sum = {
+      fileLayerMap: {},
+      testFunctions: { "pkg/main_test.go": [mk("hook", "TestMain", { scope: "folder" })], "pkg/a_test.go": [mk("case", "TestA")], "pkg/sub/b_test.go": [mk("case", "TestB")], "big/b_test.py": [mk("hook", "Big.setUp", { path: ["Big"] }), ...many] },
+      symbolLinks: [link("pkg/main_test.go::TestMain", "pkg/club.go::Build"), link("big/b_test.py::Big.setUp", "src/big.py::run")],
+    };
+    const rs = [row("pkg/club.go", []), row("src/big.py", [])];
+    attachTestReach(rs, sum as never, [file("pkg/club.go", "Build"), file("src/big.py", "run")]);
+    expect(rs[0]!.tests!.sample.map((t) => t.symbol)).toEqual(["TestA"]);
+    expect(rs[1]!.tests!.sample).toHaveLength(10);
+    expect(rs[1]!.tests!.reaching).toBe(200);
+  });
+
   it("testReachWalker's countsAsTest turns a rejected test caller into a hop", () => {
     const sum = { fileLayerMap: {}, testFunctions: {}, symbolLinks: [link("a.test.ts::case one", "a.test.ts::setup"), link("a.test.ts::setup", "src/x.ts::f")] };
     const all = testReachWalker(sum as never)([{ file: "src/x.ts", symbol: "f" }]).get("src/x.ts::f");

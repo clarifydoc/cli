@@ -1,4 +1,4 @@
-import type { FunctionInfo } from "../../../types/analysis.js";
+import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 
 /**
  * A test framework's marker on a method — a Java/Kotlin annotation, a C# attribute — read from the decorators the
@@ -22,5 +22,25 @@ export function markMarkedTests(methods: readonly FunctionInfo[], className: str
     const markers = fn.decorators.map(markerName);
     const kind = markers.some((m) => cases.has(m)) ? "case" : markers.some((m) => hooks.has(m)) ? "hook" : null;
     if (kind) fn.testCase = { title: fn.name.replace(/^`|`$/g, ""), path: [className], kind };
+  }
+}
+
+/**
+ * The gate and the scope of a file's marks, run by core once the path rules have called the file a test file
+ * (`AstExtractorHooks.testCases`): a method marked in a production file (a Spring `@Aspect`'s `@Before`) is no test hook, so the
+ * marks go; in a test file a nested class (`@Nested`, a C# nested fixture) takes its owners' names ahead of its own, found by
+ * line containment, so an outer class's `setUp` stands for the inner cases.
+ */
+export function scopeTestMarks(classes: readonly ClassInfo[], isTestFile: boolean): void {
+  for (const cls of classes) {
+    if (!cls.methods.some((m) => m.testCase)) continue;
+    if (!isTestFile) {
+      for (const m of cls.methods) delete m.testCase;
+      continue;
+    }
+    const owners = classes.filter((o) => o !== cls && o.line <= cls.line && o.endLine >= cls.endLine && (o.line < cls.line || o.endLine > cls.endLine)).sort((a, b) => a.line - b.line);
+    if (!owners.length) continue;
+    const path = [...owners.map((o) => o.name), cls.name];
+    for (const m of cls.methods) if (m.testCase) m.testCase.path = path;
   }
 }

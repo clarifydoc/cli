@@ -26,7 +26,7 @@ export function collectTestFunctions(analyses: readonly FileAnalysis[]): Record<
     const rows: TestFunctionRow[] = [];
     const add = (symbol: string, fn: FileAnalysis["functions"][number]) => {
       if (!fn.testCase) return;
-      rows.push({ symbol, line: fn.line, kind: fn.testCase.kind, title: fn.testCase.title, ...(fn.testCase.path.length ? { path: fn.testCase.path } : {}), ...(fn.testCase.subject ? { subject: fn.testCase.subject } : {}) });
+      rows.push({ symbol, line: fn.line, kind: fn.testCase.kind, title: fn.testCase.title, ...(fn.testCase.path.length ? { path: fn.testCase.path } : {}), ...(fn.testCase.subject ? { subject: fn.testCase.subject } : {}), ...(fn.testCase.scope ? { scope: fn.testCase.scope } : {}) });
     };
     for (const fn of a.functions) add(fn.name, fn);
     for (const c of a.classes) for (const m of c.methods) add(`${c.name}.${m.name}`, m);
@@ -149,6 +149,9 @@ function inProcessRequest(summary: ReachSummary, testCode: TestCodeIndex): (link
   };
 }
 
+/** A hook standing for more cases than this lists only this many of them per target (`TestReach.tests` still counts all). */
+const STAND_IN_LISTED = 200;
+
 /** A test reaching a function: the nearest, how many calls away, and the chain of calls it takes. */
 export interface TestReach {
   test: { file: string; symbol: string; line: number };
@@ -187,7 +190,7 @@ export function testReachWalker(
   /** When given, only a caller it accepts is counted as a test (a helper in a test file is a hop on the way up). */
   countsAsTest: (file: string, symbol: string) => boolean = () => true,
   /** When given, a test caller `countsAsTest` rejects may stand for cases that run it (a hook runs before each case of its suite): those are counted at its depth. */
-  standsFor: (file: string, symbol: string) => ReadonlyArray<{ symbol: string; line: number }> = () => [],
+  standsFor: (file: string, symbol: string) => ReadonlyArray<{ file: string; symbol: string; line: number }> = () => [],
 ): (targets: ReadonlyArray<{ file: string; symbol: string }>) => Map<string, TestReach> {
   const links = summary.symbolLinks ?? [];
   const follow = hubFollow(links, testCode);
@@ -208,9 +211,10 @@ export function testReachWalker(
       const parent = new Map<string, { from: string; link: SymbolLink }>();
       const seen = new Set([start]);
       let frontier = [start];
-      let nearest: { key: string; link: SymbolLink; depth: number; as?: { symbol: string; line: number } } | null = null;
+      let nearest: { key: string; link: SymbolLink; depth: number; as?: { file: string; symbol: string; line: number } } | null = null;
       let count = 0;
       const counted = new Set<string>();
+      const bigSeen = new Set<unknown>();
       const found: { file: string; symbol: string; depth: number }[] = [];
       /** Whether a file of the path from the target up to `key` is replaced by a double. */
       const chainMocked = (mocked: ReadonlySet<string>, key: string): boolean => {
@@ -234,13 +238,26 @@ export function testReachWalker(
             seen.add(caller);
             parent.set(caller, { from: key, link: l });
             if (testCode.isTest(l.sourceFile, l.sourceSymbol)) {
-              const named = countsAsTest(l.sourceFile, l.sourceSymbol) ? [{ symbol: l.sourceSymbol, line: l.sourceLine }] : standsFor(l.sourceFile, l.sourceSymbol);
-              for (const n of named) {
-                if (counted.has(`${l.sourceFile}::${n.symbol}`)) continue;
-                counted.add(`${l.sourceFile}::${n.symbol}`);
-                count++;
-                found.push({ file: l.sourceFile, symbol: n.symbol, depth });
-                nearest ??= { key: caller, link: l, depth, ...(n.symbol !== l.sourceSymbol ? { as: n } : {}) };
+              const named = countsAsTest(l.sourceFile, l.sourceSymbol) ? [{ file: l.sourceFile, symbol: l.sourceSymbol, line: l.sourceLine }] : standsFor(l.sourceFile, l.sourceSymbol);
+              // A hook standing for thousands of cases is counted whole once (the memoised list is one array) and lists only its first
+              // `STAND_IN_LISTED`: `tests` stays the count, the sample is the nearest few.
+              const big = named.length > STAND_IN_LISTED;
+              if (big) {
+                if (bigSeen.has(named)) { next.push(caller); continue; }
+                bigSeen.add(named);
+                count += named.length;
+                for (const n of named.slice(0, STAND_IN_LISTED)) found.push({ file: n.file, symbol: n.symbol, depth });
+                const n = named[0]!;
+                nearest ??= { key: caller, link: l, depth, as: n };
+              } else {
+                for (const n of named) {
+                  const id = `${n.file}::${n.symbol}`;
+                  if (counted.has(id)) continue;
+                  counted.add(id);
+                  count++;
+                  found.push({ file: n.file, symbol: n.symbol, depth });
+                  nearest ??= { key: caller, link: l, depth, ...(n.symbol !== l.sourceSymbol || n.file !== l.sourceFile ? { as: n } : {}) };
+                }
               }
             }
             next.push(caller);
@@ -252,7 +269,7 @@ export function testReachWalker(
       const via: string[] = [];
       for (let at = parent.get(nearest.key)!.from; at !== start; at = parent.get(at)!.from) via.push(at.slice(at.indexOf("::") + 2));
       out.set(start, {
-        test: { file: nearest.link.sourceFile, symbol: nearest.as?.symbol ?? nearest.link.sourceSymbol, line: nearest.as?.line ?? nearest.link.sourceLine },
+        test: { file: nearest.as?.file ?? nearest.link.sourceFile, symbol: nearest.as?.symbol ?? nearest.link.sourceSymbol, line: nearest.as?.line ?? nearest.link.sourceLine },
         depth: nearest.depth,
         via,
         tests: count,
@@ -386,7 +403,7 @@ export function testVerdictContext(summary: VerdictSummary): TestVerdictContext 
       return importers.get(path) ?? [];
     },
     reach(targets) {
-      walker ??= testReachWalker(summary, 6, testCode);
+      walker ??= testReachWalker(summary, 6, testCode, testCaseRule(summary, testCode), testStandIn(summary, testCode));
       return walker(targets);
     },
     coverageRow(path) {
@@ -502,16 +519,27 @@ export function testCaseRule(summary: ReachSummary, testCode: TestCodeIndex): (f
  * its suite, so a hook the walk reaches names the file's cases whose suite path starts with the hook's own (a hook of no suite names nothing); a class's constructor (a function `X.X` in a file whose cases sit in `X`) is the
  * same setup. Only in a file with marked cases; any other function stands for nothing.
  */
-export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (file: string, symbol: string) => ReadonlyArray<{ symbol: string; line: number }> {
+export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (file: string, symbol: string) => ReadonlyArray<{ file: string; symbol: string; line: number }> {
   const casesOf = new Map<string, TestFunctionRow[]>();
+  const byFolder = new Map<string, string[]>();
   for (const [f, rows] of Object.entries(summary.testFunctions ?? {})) {
     const cases = rows.filter((r) => r.kind === "case");
-    if (cases.length) casesOf.set(f, cases);
+    if (!cases.length) continue;
+    casesOf.set(f, cases);
+    const dir = f.slice(0, f.lastIndexOf("/") + 1);
+    (byFolder.get(dir) ?? byFolder.set(dir, []).get(dir)!).push(f);
   }
-  return (file, symbol) => {
+  const memo = new Map<string, ReadonlyArray<{ file: string; symbol: string; line: number }>>();
+  const compute = (file: string, symbol: string): ReadonlyArray<{ file: string; symbol: string; line: number }> => {
     const cases = casesOf.get(file);
-    if (!cases) return [];
     const row = testCode.testOf(file, symbol);
+    const own = (c: TestFunctionRow) => ({ file, symbol: c.symbol, line: c.line });
+    // A folder-wide hook (a Go package's `TestMain`) runs before every test of the directory, in the file or beside it.
+    if (row?.kind === "hook" && row.scope === "folder") {
+      const dir = file.slice(0, file.lastIndexOf("/") + 1);
+      return (byFolder.get(dir) ?? []).flatMap((f) => casesOf.get(f)!.map((c) => ({ file: f, symbol: c.symbol, line: c.line })));
+    }
+    if (!cases) return [];
     let scope: string[];
     if (row) {
       if (row.kind !== "hook") return [];
@@ -525,7 +553,14 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
       if (!owner || owner !== symbol.slice(dot + 1)) return [];
       scope = [owner];
     }
-    return cases.filter((c) => scope.every((t, i) => c.path?.[i] === t)).map((c) => ({ symbol: c.symbol, line: c.line }));
+    return cases.filter((c) => scope.every((t, i) => c.path?.[i] === t)).map(own);
+  };
+  // One answer per function: a setup reached from hundreds of production functions names its cases once.
+  return (file, symbol) => {
+    const key = `${file}\0${symbol}`;
+    let hit = memo.get(key);
+    if (!hit) memo.set(key, (hit = compute(file, symbol)));
+    return hit;
   };
 }
 

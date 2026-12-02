@@ -2115,6 +2115,8 @@ export interface FunctionInfo {
     kind: "suite" | "case" | "hook" | "helper";
     /** A suite describing a type rather than a behaviour (`RSpec.describe Club do`): that type, as written. */
     subject?: string;
+    /** `folder` on a hook that runs before every test of its directory (a Go package's `TestMain`), not of its own suite or file. */
+    scope?: "folder";
   };
 }
 
@@ -2129,6 +2131,8 @@ export interface TestFunctionRow {
   path?: string[];
   /** A suite describing a type rather than a behaviour (`FunctionInfo.testCase.subject`): that type, as written. */
   subject?: string;
+  /** `FunctionInfo.testCase.scope`; omitted when the hook is not folder-wide. */
+  scope?: "folder";
 }
 
 export interface PropertyInfo {
