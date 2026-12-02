@@ -10,6 +10,7 @@ import { DOT_SEARCH, findInfraFiles, parseInlineArray, parseSimpleYaml, stripCom
 import { diskFileExists } from "./config-files.js";
 import { readTextFileSync } from "./read-text-file.js";
 import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
+import { ansibleNames, folderOf, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -41,6 +42,14 @@ import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
  *                of `configMapGenerator` / `secretGenerator`: constructs `resource`, `component`, `crd`, `patch`, `generator`, read from the
  *                kustomization's folder (`../base` is fine while it stays inside the root). Not an edge: a remote resource (a URL,
  *                `github.com/org/repo`, `?ref=`), `literals`, an inline `patch: |-` body, a path that does not exist (kept as written).
+ *
+ *   Ansible:     a playbook (a top-level list of plays holding `hosts:` / `import_playbook:`) or a role's `tasks/` / `handlers/` file, read by
+ *                [ansible-references.ts](ansible-references.ts): `template` / `copy` / `unarchive` `src` and a `script:` file (`ansible-src`: a
+ *                role's `templates/` or `files/`, the file's folder, the playbook's folder, each with its `templates/` / `files/`, the module's
+ *                own first), `import_playbook` / `import_tasks` / `include_tasks` / `include_vars` / `vars_files` (`include`, from the including
+ *                file's folder, else the playbook's) and `roles:` / `include_role` (`role`: the role's `tasks/main.yml` under the playbook's
+ *                `roles/`). The task files a play includes are read in turn. Only an existing file makes a row; a path that leaves the root stays
+ *                as written, unresolved. A role from Galaxy (no such folder) and a `{{ }}` path are no edge.
  *
  * Not an edge: `uses: owner/repo@ref`, `docker://image`, an expression (`${{ … }}`), a `..` path, `COPY --from=<stage>`, a URL, a heredoc, a path holding a `${variable}` or `$VAR`, an absolute or
  * home-relative path, a named volume (`data:/var/lib`), a directory (a folder reference would name every file in it).
@@ -551,6 +560,8 @@ export interface InfraReferenceInput {
   workflowFiles?: readonly string[];
   /** Repo-relative paths of the kustomization files (`kustomization.yaml`, `.yml`, `Kustomization`). */
   kustomizationFiles?: readonly string[];
+  /** Repo-relative paths of the Ansible playbooks and role task files (`findAnsibleFiles`). */
+  ansibleFiles?: readonly string[];
   /** Every file the analysis holds (a glob expands against these only). */
   files: Iterable<string>;
   /** The file's text, undefined when it cannot be read. */
@@ -743,7 +754,75 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
       await resolve(file, dir, raw);
     }
   }
+  await ansibleResolve(input.ansibleFiles ?? [], { input, known, joined, add });
   return out;
+}
+
+/** The pieces of `infraReferences` the Ansible pass shares. */
+interface AnsibleCtx {
+  input: InfraReferenceInput;
+  known: Set<string>;
+  joined(base: string, rel: string): { path: string; inside: boolean };
+  add(from: string, ref: FileReference): void;
+}
+
+const ANSIBLE_FILE_CAP = 2000;
+const SRC_FOLDERS: Record<string, readonly string[]> = {
+  template: ["templates", "files", ""], win_template: ["templates", "files", ""], copy: ["files", "templates", ""], win_copy: ["files", "templates", ""],
+  script: ["files", ""], win_script: ["files", ""], unarchive: ["files", ""],
+};
+
+/** Resolve the references of every Ansible root and of the task files they include (each file read once, at most `ANSIBLE_FILE_CAP`). */
+async function ansibleResolve(roots: readonly string[], c: AnsibleCtx): Promise<void> {
+  if (roots.length === 0) return;
+  const { input, known, joined, add } = c;
+  const hasFile = async (p: string): Promise<boolean> => known.has(p) || (await input.exists(p));
+  const queue: { file: string; origin: string }[] = [];
+  const seen = new Set<string>();
+  const enqueue = (file: string, origin: string): void => { if (!seen.has(file) && seen.size < ANSIBLE_FILE_CAP) { seen.add(file); queue.push({ file, origin }); } };
+  for (const f of [...roots].sort(byOrdinal)) {
+    const rr = isRoleTaskFile(f) ? roleRootOf(f) : undefined;
+    enqueue(f, rr !== undefined ? folderOf(rr) : folderOf(f));
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const { file, origin } = queue[q]!;
+    const text = input.read(file);
+    if (text === undefined || text.length > 1_000_000) continue;
+    const here = folderOf(file);
+    const roleRoot = roleRootOf(file);
+    const row = (to: string, construct: FileReference["construct"], resolved: boolean, line: number): void => add(file, { to, construct, resolved, line });
+    for (const ref of ansibleNames(text)) {
+      if (skipPath(ref.path)) continue;
+      if (ref.construct === "role") {
+        if (ref.path.includes("/")) continue;
+        for (const base of new Set([origin === "" ? "roles" : `${origin}/roles`, ...(roleRoot !== undefined ? [folderOf(roleRoot)] : [])])) {
+          let hit: string | undefined;
+          for (const name of ["tasks/main.yml", "tasks/main.yaml"]) {
+            const cand = joined(base, `${ref.path}/${name}`);
+            if (cand.inside && await hasFile(cand.path)) { hit = cand.path; break; }
+          }
+          if (hit) { row(hit, "role", true, ref.line); enqueue(hit, origin); break; }
+        }
+        continue;
+      }
+      const bases = ref.construct === "include" ? [here, origin] : [...(roleRoot !== undefined ? [roleRoot] : []), here, origin];
+      const subs = ref.construct === "include" ? [""] : (SRC_FOLDERS[ref.module ?? ""] ?? ["files", ""]);
+      let escaped: string | undefined;
+      let hit: string | undefined;
+      search: for (const base of new Set(bases)) {
+        for (const sub of subs) {
+          const cand = joined(sub === "" ? base : posix.join(base, sub), ref.path);
+          if (!cand.inside) { escaped ??= cand.path; continue; }
+          if (cand.path === file || cand.path === "." || cand.path === "") continue;
+          if (await hasFile(cand.path)) { hit = cand.path; break search; }
+        }
+      }
+      if (hit) {
+        row(hit, ref.construct, true, ref.line);
+        if (ref.construct === "include" && isYamlPath(hit)) enqueue(hit, origin);
+      } else if (escaped !== undefined) row(escaped, ref.construct, false, ref.line);
+    }
+  }
 }
 
 /** The resolved references as edges: source → targets in the order stated. */
@@ -783,15 +862,39 @@ export async function findKustomizationFiles(absRoot: string): Promise<string[]>
   return capFound(found);
 }
 
+/**
+ * The Ansible roots under `absRoot`: a YAML file that is a role's task file by its place or a playbook by its shape (`isPlaybook`), repo-relative,
+ * capped. The files another finder already owns (`skip`: workflows, compose, kustomizations) and anything under `.github` are not read.
+ */
+export async function findAnsibleFiles(absRoot: string, skip: ReadonlySet<string>): Promise<string[]> {
+  const found = await glob(["**/*.{yml,yaml}"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 });
+  const all = [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 20000);
+  const out: string[] = [];
+  for (const rel of all) {
+    if (skip.has(rel) || rel.startsWith(".github/") || rel.includes("/.github/")) continue;
+    if (isRoleTaskFile(rel)) { out.push(rel); continue; }
+    let text: string | undefined;
+    try {
+      const abs = insideRoot(absRoot, rel);
+      text = abs ? readTextFileSync(abs) : undefined;
+    } catch { text = undefined; }
+    if (text !== undefined && text.length <= 500_000 && isPlaybook(text)) out.push(rel);
+    if (out.length >= INFRA_FILE_CAP) break;
+  }
+  return out;
+}
+
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
 export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
   const [{ composeFiles, dockerfiles }, workflowFiles, kustomizationFiles] = await Promise.all([findInfraFiles(projectRoot), findWorkflowFiles(projectRoot), findKustomizationFiles(projectRoot)]);
-  if ([composeFiles, dockerfiles, workflowFiles, kustomizationFiles].every((l) => l.length === 0) && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
+  const ansibleFiles = await findAnsibleFiles(projectRoot, new Set([...composeFiles, ...workflowFiles, ...kustomizationFiles]));
+  if ([composeFiles, dockerfiles, workflowFiles, kustomizationFiles, ansibleFiles].every((l) => l.length === 0) && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
   return infraReferences({
     composeFiles,
     dockerfiles,
     workflowFiles,
     kustomizationFiles,
+    ansibleFiles,
     files: analyses.map((a) => a.filePath),
     read: (rel) => {
       try {

@@ -8,6 +8,7 @@ import { computeImpactDiff } from "./impact-diff.js";
 import { boundReaders } from "./changed-symbols.js";
 import { workflowRuns, composeNames, dockerfileSources, infraReferences, kustomizationNames, readInfraReferences, referenceEdges } from "./infra-references.js";
 import { parseSimpleYaml } from "./deployment.js";
+import { ansibleNames, isPlaybook, isRoleTaskFile } from "./ansible-references.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 /**
@@ -765,5 +766,140 @@ describe("a kustomization in an analysis", () => {
     const code = summary.blastRadius!.find((b) => b.filePath === "src/club.ts")!;
     expect(code.kind).toBeUndefined();
     expect(code.verdict).toBeDefined();
+  });
+});
+
+describe("the files an Ansible playbook names", () => {
+  const playbook = [
+    "---",
+    "- hosts: clubs",
+    "  vars_files:",
+    "    - vars/league.yml",
+    "  roles:",
+    "    - striker",
+    "    - { role: keeper, tags: [goal] }",
+    "    - role: galaxy.coach",
+    "      vars:",
+    "        squad:",
+    "          - winger",
+    "  tasks:",
+    "    - name: Squad sheet",
+    "      template:",
+    "        src: templates/squad.conf.j2",
+    "        dest: /etc/squad.conf",
+    "    - copy: src=files/kit.txt dest=/etc/kit.txt",
+    "    - name: Remote copy",
+    "      copy:",
+    "        src: files/remote.txt",
+    "        remote_src: yes",
+    "        dest: /tmp/x",
+    "    - copy:",
+    "        content: |",
+    "          src: files/fake.txt",
+    "        dest: /tmp/y",
+    "    - template: src=\"templates/{{ item }}.j2\" dest=/etc/x",
+    "    - script: scripts/kickoff.sh --now",
+    "    - template:",
+    "        src: ../../outside/secret.j2",
+    "        dest: /etc/z",
+    "    - import_tasks: tasks/warmup.yml",
+    "    - include_role:",
+    "        name: keeper",
+    "- import_playbook: second-half.yml",
+  ].join("\n");
+
+  it("reads each family by construct, with its line, and none of the decoys", () => {
+    expect(ansibleNames(playbook).map((r) => `${r.construct}:${r.path}@${r.line}`)).toEqual([
+      "include:vars/league.yml@4", "role:striker@6", "role:keeper@7", "role:galaxy.coach@8",
+      "ansible-src:templates/squad.conf.j2@14", "ansible-src:files/kit.txt@17",
+      "ansible-src:scripts/kickoff.sh@28", "ansible-src:../../outside/secret.j2@29",
+      "include:tasks/warmup.yml@32", "role:keeper@33", "include:second-half.yml@35",
+    ]);
+  });
+
+  it("is a playbook by its shape, never a workflow, a compose file or a manifest", () => {
+    expect(isPlaybook(playbook)).toBe(true);
+    expect(isPlaybook("- import_playbook: x.yml\n")).toBe(true);
+    expect(isPlaybook("name: build\non: push\njobs:\n  test:\n    steps:\n      - uses: ./hosts\n        with:\n          hosts: all\n")).toBe(false);
+    expect(isPlaybook("services:\n  api:\n    image: x\n    hosts: [a]\n")).toBe(false);
+    expect(isPlaybook("apiVersion: networking.k8s.io/v1\nkind: Ingress\nspec:\n  tls:\n  - hosts:\n    - league.example.com\n")).toBe(false);
+    expect(isRoleTaskFile("ops/roles/keeper/tasks/main.yml")).toBe(true);
+    expect(isRoleTaskFile("ops/keeper/tasks/main.yml")).toBe(false);
+  });
+
+  const files: Record<string, string> = {
+    "ops/match.yml": playbook,
+    "ops/second-half.yml": "- hosts: all\n  tasks:\n    - debug: msg=hi\n",
+    "ops/vars/league.yml": "club: Rovers\n",
+    "ops/templates/squad.conf.j2": "squad\n",
+    "ops/files/kit.txt": "kit\n",
+    "ops/files/remote.txt": "r\n",
+    "ops/scripts/kickoff.sh": "echo go\n",
+    "ops/tasks/warmup.yml": "- name: Stretch\n  template:\n    src: warmup.j2\n    dest: /etc/w\n",
+    "ops/tasks/warmup.j2": "w\n",
+    "ops/roles/striker/tasks/main.yml": "- name: Shoot\n  copy:\n    src: boots.txt\n    dest: /etc/boots\n",
+    "ops/roles/striker/files/boots.txt": "b\n",
+    "ops/roles/keeper/tasks/main.yml": "- import_tasks: gloves.yml\n",
+    "ops/roles/keeper/tasks/gloves.yml": "- template:\n    src: gloves.j2\n    dest: /etc/g\n",
+    "ops/roles/keeper/templates/gloves.j2": "g\n",
+    "web/.github/workflows/ci.yml": "name: ci\non: push\njobs:\n  t:\n    steps:\n      - copy: src=files/kit.txt\n",
+    "web/compose.yml": "services:\n  api:\n    image: x\n    volumes:\n      - ./files/kit.txt:/kit\n",
+    "web/pods.yaml": "apiVersion: v1\nkind: Pod\nspec:\n  template:\n    src: files/kit.txt\n",
+    "web/files/kit.txt": "k\n",
+  };
+  const run = () => infraReferences({
+    composeFiles: [], dockerfiles: [], files: Object.keys(files),
+    ansibleFiles: ["ops/match.yml", "ops/second-half.yml", "ops/roles/striker/tasks/main.yml", "ops/roles/keeper/tasks/main.yml", "ops/roles/keeper/tasks/gloves.yml"],
+    read: (f) => files[f], exists: async (f) => f in files,
+  });
+
+  it("resolves each path the way Ansible searches, follows includes and roles, and states a path that leaves the root as written", async () => {
+    const r = await run();
+    const rows = (f: string) => r[f]!.map((x) => `${x.construct}:${x.to}${x.resolved ? "" : " (unresolved)"}`);
+    expect(rows("ops/match.yml")).toEqual([
+      "include:ops/vars/league.yml", "role:ops/roles/striker/tasks/main.yml", "role:ops/roles/keeper/tasks/main.yml",
+      "ansible-src:ops/templates/squad.conf.j2", "ansible-src:ops/files/kit.txt", "ansible-src:ops/scripts/kickoff.sh",
+      "ansible-src:../outside/secret.j2 (unresolved)", "include:ops/tasks/warmup.yml", "include:ops/second-half.yml",
+    ]);
+    expect(rows("ops/tasks/warmup.yml")).toEqual(["ansible-src:ops/tasks/warmup.j2"]);
+    expect(rows("ops/roles/striker/tasks/main.yml")).toEqual(["ansible-src:ops/roles/striker/files/boots.txt"]);
+    expect(rows("ops/roles/keeper/tasks/gloves.yml")).toEqual(["ansible-src:ops/roles/keeper/templates/gloves.j2"]);
+    expect(rows("ops/roles/keeper/tasks/main.yml")).toEqual(["include:ops/roles/keeper/tasks/gloves.yml"]);
+    // The workflow, the compose file and the manifest hold no Ansible reading.
+    for (const f of ["web/.github/workflows/ci.yml", "web/compose.yml", "web/pods.yaml"]) expect(r[f]).toBeUndefined();
+    expect(Object.values(r).flat().some((x) => x.to === "web/files/kit.txt")).toBe(false);
+  });
+
+  it("makes the playbook a dependent of its template, its role and its script in the edges", async () => {
+    const edges = referenceEdges(await run());
+    expect(edges["ops/match.yml"]).toEqual(expect.arrayContaining(["ops/templates/squad.conf.j2", "ops/scripts/kickoff.sh", "ops/roles/keeper/tasks/main.yml"]));
+    expect(edges["ops/roles/keeper/tasks/gloves.yml"]).toEqual(["ops/roles/keeper/templates/gloves.j2"]);
+  });
+});
+
+describe("an Ansible playbook in an analysis", () => {
+  it("lists the playbook in impact on its template, and not a workflow with the same file name", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-ansible-refs-"));
+    try {
+      const root = join(dir, "app");
+      const tree: Record<string, string> = {
+        "ops/site.yml": "- hosts: clubs\n  tasks:\n    - template:\n        src: templates/lineup.j2\n        dest: /etc/lineup\n",
+        "ops/templates/lineup.j2": "lineup\n",
+        ".github/workflows/lineup.yml": "name: lineup\non: push\njobs:\n  t:\n    runs-on: x\n    steps:\n      - run: echo hi\n",
+        "src/club.ts": "export const club = 1;\n",
+      };
+      for (const [path, text] of Object.entries(tree)) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), text);
+      }
+      const out = join(dir, "out");
+      await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false, stableOutput: true });
+      const summary = await loadReportSummary(out);
+      expect(summary.fileReferences!["ops/site.yml"]!.map((r) => `${r.construct}:${r.to}`)).toEqual(["ansible-src:ops/templates/lineup.j2"]);
+      expect(summary.fileReferences![".github/workflows/lineup.yml"]).toBeUndefined();
+      expect(JSON.stringify(computeImpactDiff(summary, ["ops/templates/lineup.j2"]))).toContain("ops/site.yml");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
