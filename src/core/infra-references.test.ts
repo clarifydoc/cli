@@ -6,7 +6,7 @@ import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { computeImpactDiff } from "./impact-diff.js";
 import { boundReaders } from "./changed-symbols.js";
-import { composeNames, dockerfileSources, infraReferences, kustomizationNames, readInfraReferences, referenceEdges } from "./infra-references.js";
+import { workflowRuns, composeNames, dockerfileSources, infraReferences, kustomizationNames, readInfraReferences, referenceEdges } from "./infra-references.js";
 import { parseSimpleYaml } from "./deployment.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
@@ -323,6 +323,87 @@ jobs:
     const t = Date.now();
     await infraReferences({ composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/a.yml"], read: () => " ".repeat(300000) + "\n" + "- uses: x\n".repeat(20000), exists: async () => false });
     expect(Date.now() - t).toBeLessThan(1000);
+  });
+});
+
+describe("a workflow step's run scripts", () => {
+  const wf = `name: Match day
+on: push
+defaults:
+  run:
+    working-directory: stadium
+jobs:
+  kickoff:
+    steps:
+      - run: ./scripts/kickoff.sh
+      - run: bash scripts/kit.sh home
+      - name: tools
+        run: node tools/table.mjs && python3 -m league.table
+      - run: |
+          # ./scripts/comment.sh
+          sudo ./scripts/whistle.sh --loud
+          python3 -c "print(1)"
+          cat <<EOF
+          ./scripts/inside-heredoc.sh
+          EOF
+          ./scripts/long.sh \\
+            ./scripts/continued.sh
+          cd pitch
+          ./scripts/after-cd.sh
+      - run: ./scripts/\${{ matrix.club }}.sh
+      - run: make -C pitch
+      - run: npm test
+      - run: ../../escape.sh
+      - run: bash https://example.com/x.sh
+      - run: ./scripts/missing.sh
+      - run: ./scripts/step-dir.sh
+        working-directory: academy
+  other:
+    defaults:
+      run:
+        working-directory: garage
+    steps:
+      - run: ./scripts/job-dir.sh
+      - run: ./scripts/with-var.sh
+        working-directory: \${{ github.workspace }}
+`;
+  it("reads each command that starts a file, with the working directory in force", () => {
+    expect(workflowRuns(wf).map((r) => `${r.path}@${r.line}${r.workingDirectory ? "#" + r.workingDirectory : ""}`)).toEqual([
+      "./scripts/kickoff.sh@9#stadium", "scripts/kit.sh@10#stadium", "tools/table.mjs@12#stadium",
+      "./scripts/whistle.sh@15#stadium", "./scripts/long.sh@20#stadium",
+      "./scripts/${{@24#stadium", "../../escape.sh@27#stadium", "./scripts/missing.sh@29#stadium", "./scripts/step-dir.sh@30#academy",
+      "./scripts/job-dir.sh@37#garage", "./scripts/with-var.sh@38#\${{ github.workspace }}",
+    ]);
+  });
+
+  const present = new Set(["stadium/scripts/kickoff.sh", "stadium/scripts/kit.sh", "stadium/tools/table.mjs", "stadium/scripts/whistle.sh", "academy/scripts/step-dir.sh", "garage/scripts/job-dir.sh", "escape.sh", "scripts/with-var.sh"]);
+  const resolve = (text: string) => infraReferences({ composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/match-day.yml"], read: () => text, exists: async (f) => present.has(f) });
+
+  it("resolves from the working directory, only existing files, only inside the root", async () => {
+    const r = await resolve(wf);
+    expect(r[".github/workflows/match-day.yml"]!.map((x) => `${x.construct}:${x.to}@${x.line}:${x.resolved}`)).toEqual([
+      "run:stadium/scripts/kickoff.sh@9:true", "run:stadium/scripts/kit.sh@10:true", "run:stadium/tools/table.mjs@12:true", "run:stadium/scripts/whistle.sh@15:true",
+      "run:academy/scripts/step-dir.sh@30:true", "run:garage/scripts/job-dir.sh@37:true",
+    ]);
+  });
+
+  it("resolves from the repository root when no working directory is set", async () => {
+    const r = await resolve("jobs:\n  a:\n    steps:\n      - run: ./scripts/with-var.sh\n      - run: echo ./scripts/with-var.sh\n");
+    expect(r[".github/workflows/match-day.yml"]).toEqual([{ to: "scripts/with-var.sh", construct: "run", line: 4, resolved: true }]);
+  });
+
+  it("never asks the filesystem about a path outside the root", async () => {
+    const asked: string[] = [];
+    await infraReferences({ composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/a.yml"], read: () => "jobs:\n  a:\n    steps:\n      - run: ../x.sh\n      - run: bash ./a/../../y.sh\n", exists: async (f) => { asked.push(f); return false; } });
+    expect(asked).toEqual([]);
+  });
+
+  it("reads long scripts in linear time", () => {
+    const t = Date.now();
+    workflowRuns("jobs:\n  a:\n    steps:\n      - run: |\n" + "          bash x.sh && ./y.sh | node z.mjs ; \n".repeat(20000) + " ".repeat(300000) + "\n");
+    workflowRuns("jobs:\n  a:\n    steps:\n      - run: " + "bash ".repeat(100000) + "\n");
+    workflowRuns("steps:\n" + "- run: a\n  working-directory: b\n".repeat(20000));
+    expect(Date.now() - t).toBeLessThan(1500);
   });
 });
 

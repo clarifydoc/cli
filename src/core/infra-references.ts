@@ -24,6 +24,9 @@ import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
  *                `uses: ./.github/workflows/x.yml` (that workflow); the same in a local composite action's own
  *                `action.yml`. GitHub reads these paths from the repository root, not from the workflow's folder: the
  *                root is the folder holding the `.github` directory (the analysis root when the files sit in one repo).
+ *                A step's `run:` script (inline or a block) that starts a repository file — `./x.sh`, `bash x.sh`, `node x.mjs`, `source x.sh` —
+ *                is construct `run`, read from the repository root or the step's (else the job's, else the workflow's) `working-directory`;
+ *                only an existing file makes a row. See `workflowRuns`.
  *   Terraform:   `file()`, `filebase64()`, `filesha256()`, `filebase64sha256()`, `filemd5()`, `templatefile()` with a
  *                literal path or `"${path.module}/…"` (`terraform-file`, read from the `.tf` file's folder: Terraform
  *                resolves a bare literal against the working directory, which no file knows, so the folder is the guess and
@@ -205,6 +208,127 @@ export function workflowUses(text: string): RawReference[] {
     }
     // A local reference starts at `./` (or `../`, kept so insideRoot refuses it as written); a remote one never does.
     if (/^\.{1,2}(?:\/|$)/.test(v)) out.push({ construct: "uses", path: v, line: i + 1 });
+  }
+  return out;
+}
+
+/** A command of a workflow `run:` script that starts a repository file, before resolution. */
+export interface RunReference extends RawReference {
+  /** The step's, else its job's, else the workflow's `defaults.run.working-directory`, as written; undefined when none is set. */
+  workingDirectory?: string;
+}
+
+/** Interpreters whose first non-flag word is a script file (`-c`, `-e` and `-m` name code or a module, not a file). */
+const SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "source", ".", "node", "nodejs", "deno", "bun", "python", "python2", "python3", "ruby", "perl", "php", "pwsh", "powershell"]);
+const COMMAND_PREFIXES = new Set(["sudo", "exec", "time", "nohup", "command", "then", "do", "else", "!", "env"]);
+const CODE_FLAGS = new Set(["-c", "-e", "-m", "-p", "-r", "--eval", "--print", "-Command", "-EncodedCommand"]);
+
+/** The repository file one command of a `run:` script starts: `./x.sh`, or the script after an interpreter. */
+function runCommandPath(words: readonly string[]): string | undefined {
+  let i = 0;
+  while (i < words.length && (COMMAND_PREFIXES.has(words[i]!) || /^[A-Za-z_]\w*=/.test(words[i]!))) i++;
+  const w = words[i]?.replace(/^(["'])(.*)\1$/, "$2");
+  if (w === undefined) return undefined;
+  if (/^\.{1,2}\//.test(w)) return w;
+  if (!SCRIPT_RUNNERS.has(w)) return undefined;
+  for (let k = i + 1; k < words.length; k++) {
+    const a = words[k]!;
+    if (CODE_FLAGS.has(a)) return undefined;
+    if (a.startsWith("-")) continue;
+    const f = a.replace(/^(["'])(.*)\1$/, "$2");
+    return /^[\w@.+-][\w@.+/-]*$/.test(f) && (f.includes("/") || /\.\w+$/.test(f)) ? f : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The repository files a workflow's (or composite action's) `run:` scripts start, with their 1-based lines: `./scripts/x.sh`,
+ * `bash scripts/x.sh arg`, `node tools/x.mjs`, `source x.sh`. A `run: |` block reads each line; commands are split at `&&`, `||`, `;` and `|`.
+ * Not read: a `-c`/`-e`/`-m` script (`python3 -m pkg`), a line after a `cd` in the same script, a heredoc body, a continuation line, a comment,
+ * and a path holding `$`, a backtick or a URL (the caller drops those). One pass over the lines; each word is scanned once.
+ */
+export function workflowRuns(text: string): RunReference[] {
+  const lines = text.split(/\r?\n/);
+  interface Step { job: string; wd?: string; runs: RunReference[] }
+  const steps: Step[] = [];
+  const stack: { col: number; key: string }[] = [];
+  const defaults = new Map<string, string>();
+  let step: Step | undefined;
+  let blockIndent = -1;
+  let blockStep: Step | undefined;
+  let blockScript: { line: number; text: string }[] | undefined;
+  const flush = (): void => {
+    if (!blockScript || !blockStep) return;
+    scanScript(blockScript, blockStep);
+    blockScript = undefined;
+  };
+  const scanScript = (script: readonly { line: number; text: string }[], into: Step): void => {
+    let heredoc: string | undefined;
+    let continued = false;
+    for (const { line, text: raw } of script) {
+      const t = raw.trim();
+      if (heredoc !== undefined) { if (t === heredoc) heredoc = undefined; continue; }
+      const wasContinued = continued;
+      continued = t.endsWith("\\");
+      if (wasContinued || t === "" || t.charCodeAt(0) === 35) continue;
+      const hd = /<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/.exec(t);
+      if (hd) heredoc = hd[2];
+      let cd = false;
+      for (const seg of t.split(/&&|\|\||[;|]/)) {
+        const words = seg.trim().split(/[ \t]+/);
+        if (words[0] === "cd" || words[0] === "pushd") { cd = true; break; }
+        const p = runCommandPath(words);
+        if (p !== undefined) into.runs.push({ construct: "run", path: p, line });
+      }
+      if (cd) return;
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const indent = line.length - line.trimStart().length;
+    if (blockIndent >= 0) {
+      if (line.trim() === "" || indent > blockIndent) { blockScript?.push({ line: i + 1, text: line }); continue; }
+      flush();
+      blockIndent = -1;
+    }
+    if (line.trim() === "" || line.charCodeAt(indent) === 35) continue;
+    const dash = /^[ \t]*-[ \t]+/.exec(line);
+    const keyCol = dash ? dash[0].length : indent;
+    const m = /^([\w.-]+):(?:[ \t]+(\S.*))?$/.exec(line.slice(keyCol));
+    if (!m) continue;
+    const key = m[1]!;
+    while (stack.length > 0 && stack[stack.length - 1]!.col >= keyCol) stack.pop();
+    const parent = stack[stack.length - 1];
+    if (dash && parent?.key === "steps") {
+      const at = stack.findIndex((e) => e.key === "jobs");
+      step = { job: at >= 0 ? (stack[at + 1]?.key ?? "") : "", runs: [] };
+      steps.push(step);
+    }
+    stack.push({ col: keyCol, key });
+    let v = (m[2] ?? "").trim();
+    if (key === "working-directory" && v !== "") {
+      const q = /^(["'])(.*?)\1/.exec(v);
+      if (q) v = q[2]!;
+      else { const c = v.search(/[ \t]#/); if (c >= 0) v = v.slice(0, c).trimEnd(); }
+      if (parent?.key === "steps" && step) step.wd = v;
+      else if (parent?.key === "run" && stack[stack.length - 3]?.key === "defaults") {
+        const at = stack.findIndex((e) => e.key === "jobs");
+        defaults.set(at >= 0 ? (stack[at + 1]?.key ?? "") : "", v);
+      }
+      continue;
+    }
+    if (key !== "run" || parent?.key !== "steps" || !step || v === "") continue;
+    if (/^[|>][+-]?\d*[ \t]*(?:#.*)?$/.test(v)) { blockIndent = indent; blockStep = step; blockScript = []; continue; }
+    const q = /^(["'])(.*)\1/.exec(v);
+    if (q) v = q[2]!;
+    else { const c = v.search(/[ \t]#/); if (c >= 0) v = v.slice(0, c).trimEnd(); }
+    scanScript([{ line: i + 1, text: v }], step);
+  }
+  flush();
+  const out: RunReference[] = [];
+  for (const s of steps) {
+    const wd = s.wd ?? defaults.get(s.job) ?? defaults.get("");
+    for (const r of s.runs) out.push(wd === undefined ? r : { ...r, workingDirectory: wd });
   }
   return out;
 }
@@ -546,6 +670,17 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
         if (dd === "") break;
       }
       if (root === undefined) continue;
+    }
+    for (const raw of workflowRuns(text)) {
+      // A `run:` command names a file only when it exists: no unresolved rows, a step's `npm test` is not a reference.
+      if (skipPath(raw.path)) continue;
+      const wd = raw.workingDirectory;
+      if (wd !== undefined && (skipPath(wd) || wd === "")) continue;
+      const base = joined(root, wd ?? "");
+      if (!base.inside) continue;
+      const target = joined(base.path === "." ? "" : base.path, raw.path);
+      if (!target.inside || target.path === file || GLOB_CHARS.test(target.path)) continue;
+      if (known.has(target.path) || (await input.exists(target.path))) add(file, { to: target.path, construct: "run", resolved: true, ...(raw.line !== undefined ? { line: raw.line } : {}) });
     }
     for (const raw of workflowUses(text)) {
       if (skipPath(raw.path)) continue;
