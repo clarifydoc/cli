@@ -592,6 +592,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // Test files (unit/integration/e2e specs) never expose real routes — a
     // Cypress `cy.get('button')` or `request(app).get('/x')` is not an endpoint.
     const isTest = isTestFile(file.relativePath, language);
+    hooks?.testCases?.(analysis.functions, analysis.classes, isTest);
     const routeFacts: RouteFact[] = [];
     analysis.routes = isTest ? [] : extractRoutes(tree, sourceText, language, analysis.filePath, routeFacts);
     applyAliasesToComponentPaths(analysis);

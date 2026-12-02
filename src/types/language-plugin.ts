@@ -928,6 +928,11 @@ export interface AstExtractorHooks {
   typeAliases?(tree: Tree, sourceText: string): import("./analysis.js").TypeAliasInfo[];
   /** Module-level names bound to another name (`s = attrs`) → `FileAnalysis.nameAliases` (as written; core follows them). */
   nameAliases?(tree: Tree, sourceText: string): import("./analysis.js").NameAliasInfo[];
+  /**
+   * States which functions and methods a test runner runs (`FunctionInfo.testCase`), in place, for a file the path rules
+   * call a test file (`isTestFile`): the plugin knows its framework's naming, core knows the path.
+   */
+  testCases?(functions: import("./analysis.js").FunctionInfo[], classes: import("./analysis.js").ClassInfo[], isTestFile: boolean): void;
   /** The names the module binds at its top level, with the lines each owns → `FileAnalysis.moduleNames` (what an edit there changes). */
   moduleNames?(tree: Tree, sourceText: string): import("./analysis.js").ModuleNameSpan[];
   /** Typed variables declared at module level (`var dmLeague: TdmLeague;`) → `FileAnalysis.moduleBindings` (types as written). */

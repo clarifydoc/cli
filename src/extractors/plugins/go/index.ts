@@ -1,3 +1,4 @@
+import { markGoTests } from "./test-cases.js";
 import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { extractGoPathArgCalls } from "./path-arg-calls.js";
 import { goFuncVars, goInlineBodyColumn } from "./func-vars.js";
@@ -193,7 +194,7 @@ export const goSpec: RegexLangSpec = {
   // Both post-passes add calls, returns and origins to what they are given, never a function of their own.
   postProcessKeepsStructure: true,
   postProcessFunctions: (lines, fns) => {
-    const out = withGoArgOrigins(lines, withCompositeArgs(lines, withGoDeclaredReturns(lines, withStructLiteralCalls(lines, fns, GO_LITERALS, "//"))));
+    const out = markGoTests(lines, withGoArgOrigins(lines, withCompositeArgs(lines, withGoDeclaredReturns(lines, withStructLiteralCalls(lines, fns, GO_LITERALS, "//")))));
     for (const fn of out) hideShadowedTypes(lines, fn);
     return out;
   },

@@ -1,3 +1,4 @@
+import { markPythonTests } from "./test-cases.js";
 import { extractPythonFilePathReads } from "./file-path-reads.js";
 import { extractPythonHttpClientRegistrations } from "./http-clients.js";
 import { DjangoTemplateUrlResolver } from "./django/template-links.js";
@@ -247,6 +248,8 @@ export const pythonMeta: LanguagePluginMeta = {
     moduleValueFlow: (tree, sourceText) => moduleFlowOf(tree.rootNode, sourceText).facts,
     entryPoints: (tree, sourceText) => [...extractPythonEntryPoints(tree, sourceText), ...extractPythonScheduledJobs(tree, sourceText)],
     filePathReads: extractPythonFilePathReads,
+    // pytest and unittest cases, and the fixtures and setUp methods around them (see test-cases.ts).
+    testCases: markPythonTests,
   },
   calls: pythonCallHooks,
   requestSchema: pythonRequestSchema,
