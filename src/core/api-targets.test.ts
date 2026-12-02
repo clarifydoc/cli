@@ -150,9 +150,10 @@ describe("expandRequestFactories", () => {
       { callee: "createFetchHandler", args: ["club.list", "/clubs"], line: 3 },
       { callee: "createFetchHandler", args: ["club.form", "/forms"], line: 4 },
     ]);
-    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
-    expect(calls[0]!.factoryExpanded).toBe(true);
-    expect(calls.slice(1).some((c) => c.factoryExpanded)).toBe(false);
+    const covered = new Set<DataSourceInfo & { filePath: string }>();
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }), undefined, undefined, covered);
+    expect(covered.has(calls[0]!)).toBe(true);
+    expect(calls.slice(1).some((c) => covered.has(c))).toBe(false);
   });
 
   it("leaves a factory unmarked when one of its callers hands a variable and adds no row (decoy)", () => {
@@ -161,23 +162,26 @@ describe("expandRequestFactories", () => {
       ...analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", "/clubs"], line: 3 }]),
       functions: [{ ...fn("list", 2, 4, []), calls: [{ name: "createFetchHandler", kind: "cross-file", target: null, line: 3 }] }, { ...fn("any", 6, 8, ["v"]), calls: [{ name: "createFetchHandler", kind: "cross-file", target: null, line: 7 }] }],
     } as unknown as FileAnalysis;
-    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
+    const covered = new Set<DataSourceInfo & { filePath: string }>();
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }), undefined, undefined, covered);
     expect(calls).toHaveLength(2);
-    expect(calls[0]!.factoryExpanded).toBeUndefined();
+    expect(covered.size).toBe(0);
   });
 
   it("leaves a factory no call site filled unmarked (decoy)", () => {
     const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
     const site = analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", null], line: 3 }]);
-    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
-    expect(calls[0]!.factoryExpanded).toBeUndefined();
+    const covered = new Set<DataSourceInfo & { filePath: string }>();
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }), undefined, undefined, covered);
+    expect(covered.size).toBe(0);
   });
 
   it("leaves a row unmarked when one of its holes is not the function's parameter (decoy)", () => {
     const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), target: "${url}/${stadium}", targetAlternatives: undefined }];
     const site = analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", "/clubs"], line: 3 }]);
-    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
-    expect(calls[0]!.factoryExpanded).toBeUndefined();
+    const covered = new Set<DataSourceInfo & { filePath: string }>();
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }), undefined, undefined, covered);
+    expect(covered.size).toBe(0);
   });
 
   it("a call site that omits the verb parameter of a conditional-method fetch requests GET, one that passes it keeps its verb", () => {

@@ -1624,8 +1624,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // A wrapper of a wrapper (`_post(url)` → `_fetch("POST", url)` → `fetch(url)`) is a factory once
   // the inner one's rows land in it: expand until a round adds nothing.
   let factoryCalls = 0;
+  const factoryCovered = new Set<(typeof allApiCalls)[number]>();
   for (let round = 0, added = -1; round < 4 && added !== 0; round++) {
-    added = expandRequestFactories(allApiCalls, allAnalyses, importIndex, projectContext.classes, importDirectory);
+    added = expandRequestFactories(allApiCalls, allAnalyses, importIndex, projectContext.classes, importDirectory, factoryCovered);
     factoryCalls += added;
   }
   if (factoryCalls > 0 && verbose) progress.detail(`  request-factory calls: ${factoryCalls}`);
@@ -1828,14 +1829,13 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   if (consumedContracts > 0) progress.detail(`  Consumed contract operations: ${consumedContracts}`);
   const { links: apiRouteLinks, stats: apiRouteLinkStats } = linkApiCallsToRoutesDetailed(allApiCalls, allRoutes, {
     isContract: isContractRoute,
+    factoryCovered,
     projectOf: (f) => analysisByPath.get(f)?.projectId,
     servedBy: projectServesClosure(componentGraph, (f) => analysisByPath.get(f)?.projectId),
     contractTwins,
     // A vendored copy of a contract (a client's own `.proto`) yields to the copy its service implements.
     implementedContracts: implementedContractRows,
   });
-  // `factoryExpanded` is the hand-off from request-factory expansion to the linker above, not a fact to keep.
-  for (const call of allApiCalls) delete call.factoryExpanded;
   if (apiRouteLinks.length > 0) {
     progress.detail(`  API↔route links: ${apiRouteLinks.length}`);
   }

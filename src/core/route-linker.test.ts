@@ -615,7 +615,7 @@ describe("linkApiCallsToRoutes — method policy", () => {
   it("gives an expanded request factory's own row no link, and an unmarked one keeps its guess", () => {
     const catchAll = route("srv/app.ts", "GET", "/api/v1/{*path}", "proxy");
     const own = apiCall("web/leagueClient.ts", "fetch", "/api/v1/clubs/${path}");
-    expect(linkApiCallsToRoutes([{ ...own, factoryExpanded: true }], [catchAll])).toEqual([]);
+    expect(linkApiCallsToRoutesDetailed([own], [catchAll], { factoryCovered: new Set([own]) }).links).toEqual([]);
     expect(linkApiCallsToRoutes([own], [catchAll])).toHaveLength(1);
   });
 
