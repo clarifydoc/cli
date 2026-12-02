@@ -180,8 +180,8 @@ export function dartUrlArg(lines: string[], row: number, fromIndex: number): str
   return rendered !== null && rendered !== `\${${first}}` ? rendered : null;
 }
 
-/** A file's code lines (strings blanked) joined once, for the helper lookups of all its request sites. */
-const codeJoined = new WeakMap<string[], string>();
+/** A file's lines joined once as code (strings blanked) and as written, for the helper lookups of all its request sites. */
+const codeJoined = new WeakMap<string[], { code: string; raw: string }>();
 
 /**
  * `final uri = _buildUri(path);` — a local a helper of this file builds: the helper's one `Uri.parse(<template>)` /
@@ -194,19 +194,22 @@ function urlOfHelperCall(lines: string[], value: string): string | null {
   if (!call) return null;
   const name = call[1]!;
   const args = call[2]!.split(",").map((a) => a.trim()).filter(Boolean);
-  let text = codeJoined.get(lines);
-  if (text === undefined) codeJoined.set(lines, (text = lines.map(codeOf).join("\n")));
+  let joined = codeJoined.get(lines);
+  if (joined === undefined) codeJoined.set(lines, (joined = { code: lines.map(codeOf).join("\n"), raw: lines.join("\n") }));
+  const { code: text, raw: rawText } = joined;
   const decl = new RegExp(String.raw`(?:^|\n)[ \t]*(?:static\s+)?(?:Uri|String)\s+${name}\s*\(([^)]*)\)\s*(?:=>|\{)`, "g");
   const heads = [...text.matchAll(decl)];
   if (heads.length !== 1) return null;
   const head = heads[0]!;
   const params = (head[1] ?? "").replace(/[{}[\]]/g, "").split(",").map((p) => p.trim().split(/\s+/).pop() ?? "").filter(Boolean);
   if (params.length !== args.length) return null;
-  const rawText = lines.join("\n");
   const bodyStart = head.index! + head[0].length;
-  const body = head[0].endsWith("{")
-    ? (() => { const end = closeOf(text, bodyStart - 1); return end < 0 ? null : rawText.slice(bodyStart, end - 1).trim().replace(/^return\s+/, "").replace(/;\s*$/, ""); })()
-    : (() => { const end = text.indexOf(";", bodyStart); return end < 0 ? null : rawText.slice(bodyStart, end).trim(); })();
+  const isBlock = head[0].endsWith("{");
+  // A block body ends after its closing brace (`closeOf` returns the index past it), an arrow body at its `;`.
+  const end = isBlock ? closeOf(text, bodyStart - 1) : text.indexOf(";", bodyStart);
+  if (end < 0) return null;
+  const written = rawText.slice(bodyStart, isBlock ? end - 1 : end).trim();
+  const body = isBlock ? written.replace(/^return\s+/, "").replace(/;\s*$/, "") : written;
   if (!body) return null;
   const rendered = dartUrlExpr(body.replace(/^Uri\.(?:parse|tryParse)\(([\s\S]*)\)$/, "$1"));
   if (rendered === null) return null;

@@ -172,6 +172,9 @@ function urlOfLocal(lines: string[], i: number, name: string | undefined): strin
   return null;
 }
 
+/** The lines after the verb's own that a `format!` argument may continue on. */
+const FORMAT_ARGUMENT_LINES = 8;
+
 /**
  * `client.get(format!("{}/v1/clubs", self.club_url))` — the verb's argument is itself a `format!` (the base a struct
  * field holds, the path a literal): its template with the literal arguments in place and every other one a `${…}` hole,
@@ -180,7 +183,7 @@ function urlOfLocal(lines: string[], i: number, name: string | undefined): strin
 function urlOfInlineFormat(lines: string[], i: number, verbAt: number): string | null | undefined {
   const open = lines[i]!.indexOf("(", verbAt);
   if (open < 0) return undefined;
-  const text = [lines[i]!.slice(open + 1), ...lines.slice(i + 1, i + 9)].join("\n");
+  const text = [lines[i]!.slice(open + 1), ...lines.slice(i + 1, i + 1 + FORMAT_ARGUMENT_LINES)].join("\n");
   const head = /^\s*&?\s*format!\s*\(/.exec(text);
   if (!head) return undefined;
   const close = closingAt(text, head[0].length - 1);
@@ -379,7 +382,12 @@ export function extractRustDataSources(lines: string[]): DataSourceInfo[] {
     if (req) {
       const name = /\(\s*&?([a-z_]\w*)\s*[),]/.exec(line.slice(req.index ?? 0))?.[1];
       // A local's URL, else the wrapper's own parameter (`client.get(url)` in `fn fetch(url: &str)`) as a hole its callers fill.
-      const viaHelper = req[2] === undefined ? (() => { const h = urlOfHelperCall(lines, line, req.index ?? 0); return h === undefined ? urlOfInlineFormat(lines, i, req.index ?? 0) : h; })() : undefined;
+      let viaHelper: string | null | undefined;
+      if (req[2] === undefined) {
+        // `null` (a helper or `format!` read, no URL out of it) stays distinct from `undefined` (not this shape).
+        viaHelper = urlOfHelperCall(lines, line, req.index ?? 0);
+        if (viaHelper === undefined) viaHelper = urlOfInlineFormat(lines, i, req.index ?? 0);
+      }
       const target = req[2] ?? (viaHelper !== undefined ? viaHelper : urlOfLocal(lines, i, name) ?? (name && paramsAt(i)?.has(name) ? `\${${name}}` : null));
       sources.push({ kind: "api-call", name: req[1]!.toUpperCase(), target, calls: [], line: lineNo, column: direct ? direct.index! : line.search(/\S/) });
       continue;

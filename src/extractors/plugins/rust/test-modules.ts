@@ -20,7 +20,7 @@ const MOD = /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*([{;])/;
 export function rustTestModules(lines: readonly string[]): { spans: Array<[number, number]>; declared: Array<{ name: string; path?: string }> } {
   const spans: Array<[number, number]> = [];
   const declared: Array<{ name: string; path?: string }> = [];
-  if (!lines.some((l) => /cfg\(\s*(?:all\(\s*)?test\b/.test(l))) return { spans, declared };
+  if (!lines.some((l) => l.includes("cfg(") && /cfg\(\s*(?:all\(\s*)?test\b/.test(l))) return { spans, declared };
   let text: string | undefined;
   const starts: number[] = [];
   for (let i = 0, at = 0; i < lines.length; at += lines[i]!.length + 1, i++) starts.push(at);

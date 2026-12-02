@@ -46,10 +46,10 @@ export function resolveProcedure(importingFile: string, source: string, files: R
     for (const whole of [true, false]) {
       for (const lib of libs) {
         const need = whole ? lib.split(".").length : 1;
-        const held = hits.filter((f) => rank(f, lib) >= need);
+        const held = hits.map((f) => ({ f, r: rank(f, lib) })).filter(({ r }) => r >= need);
         if (held.length === 0) continue;
-        const best = Math.max(...held.map((f) => rank(f, lib)));
-        return pick(held.filter((f) => rank(f, lib) === best));
+        const best = Math.max(...held.map(({ r }) => r));
+        return pick(held.filter(({ r }) => r === best).map(({ f }) => f));
       }
     }
   }
