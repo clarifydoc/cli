@@ -281,6 +281,43 @@ describe("COBOL entry calls", () => {
     expect(a.moduleValues).toEqual({ "WS-PROG": "KICKOFF" });
   });
 
+  it("reads a nested program and an ENTRY as exported functions, each ending where the next unit begins", async () => {
+    const a = await analyze(fixed(
+      "IDENTIFICATION DIVISION.",
+      "PROGRAM-ID. MATCH.",
+      "PROCEDURE DIVISION.",
+      "MAIN-PARA.",
+      "    PERFORM SCORE.",
+      "    GOBACK.",
+      "SCORE.",
+      "    DISPLAY 'GOAL'.",
+      "    ENTRY 'halftime' USING WS-A WS-B.",
+      "    PERFORM SCORE.",
+      "IDENTIFICATION DIVISION.",
+      "PROGRAM-ID. SCORE.",
+      "PROCEDURE DIVISION.",
+      "INNER-PARA.",
+      "    EXIT PROGRAM.",
+      "END PROGRAM SCORE.",
+      "END PROGRAM MATCH.",
+    ));
+    expect(a.functions.filter((f) => f.isExported).map((f) => f.name).sort()).toEqual(["HALFTIME", "MATCH", "SCORE"]);
+    expect(fn(a, "HALFTIME")).toMatchObject({ line: 9, endLine: 10, params: [{ name: "WS-A" }, { name: "WS-B" }] });
+    // The paragraph falls through into the entry, which holds the statements after it.
+    expect(a.functions.find((f) => f.name === "SCORE" && !f.isExported)).toMatchObject({ line: 7, endLine: 8 });
+    expect(a.functions.find((f) => f.name === "SCORE" && !f.isExported)!.calls.map((c) => c.name)).toEqual(["HALFTIME"]);
+    expect(calls(a, "HALFTIME")).toEqual(["SCORE"]);
+    expect(fn(a, "MATCH")).toMatchObject({ line: 2, endLine: 3 });
+    // The nested program shares its name with a paragraph: the paragraph is listed last, so a bare `PERFORM SCORE` reaches it.
+    expect(a.functions.filter((f) => f.name === "SCORE").map((f) => f.isExported)).toEqual([true, false]);
+    expect(a.functions.filter((f) => f.name === "SCORE").map((f) => f.line)).toEqual([12, 7]);
+  });
+
+  it("states no ENTRY for a statement that names no literal", async () => {
+    const a = await analyze(fixed("PROGRAM-ID. MATCH.", "PROCEDURE DIVISION.", "MAIN-PARA.", "    ENTRY WS-NAME.", "    EXIT."));
+    expect(a.functions.map((f) => f.name)).toEqual(["MATCH", "MAIN-PARA"]);
+  });
+
   it("keeps no VALUE of an item the file assigns", async () => {
     const a = await analyze(fixed(
       "PROGRAM-ID. MATCH.",

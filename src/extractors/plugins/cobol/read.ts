@@ -120,7 +120,7 @@ const DATA_SECTIONS = new Set(["WORKING-STORAGE", "LINKAGE", "FILE", "LOCAL-STOR
 
 interface Unit {
   fn: FunctionInfo;
-  kind: "program" | "section" | "paragraph";
+  kind: "program" | "entry" | "section" | "paragraph";
 }
 
 interface PendingRange {
@@ -174,7 +174,8 @@ function readNormalized(lines: readonly string[]): CobolRead {
   let atStart = true;
 
   const addUnit = (fn: FunctionInfo, kind: Unit["kind"]): void => {
-    if (!unitByName.has(fn.name)) unitByName.set(fn.name, units.length);
+    // A `PERFORM a THRU z` range runs paragraphs and sections: a program or entry of that name is not an end of it.
+    if ((kind === "paragraph" || kind === "section") && !unitByName.has(fn.name)) unitByName.set(fn.name, units.length);
     units.push({ fn, kind });
   };
   const hold = (): FunctionInfo => current ?? (setup ??= newFunction("<setup>", 1, false));
@@ -269,6 +270,20 @@ function readNormalized(lines: readonly string[]): CobolRead {
       }
     }
 
+    // `ENTRY 'NAME' [USING a b].`: a second way into the program, exported like the program itself. The statements after
+    // it belong to it until the next header, as a paragraph's do; the unit before it falls through into it, so it calls it.
+    if (u === "ENTRY" && toks[i + 1]?.kind === "lit" && /^[A-Za-z0-9$#@_-]+ *$/.test(toks[i + 1]!.t)) {
+      const end = skipSentence(toks, i);
+      const entry = newFunction(toks[i + 1]!.t.trim().toUpperCase(), tok.line, true);
+      entry.params = usingParams(toks, i + 2, end);
+      if (current && current.name !== entry.name) current.calls.push({ name: entry.name, kind: "internal", target: null, line: tok.line, column: tok.col });
+      addUnit(entry, "entry");
+      current = entry;
+      i = end;
+      atStart = true;
+      continue;
+    }
+
     if (u === "PERFORM") {
       i = readPerform(toks, i, hold(), ranges);
     } else if (u === "GO") {
@@ -295,7 +310,14 @@ function readNormalized(lines: readonly string[]): CobolRead {
     }
   });
   for (const range of ranges) addRange(range, units, unitByName);
-  const functions = units.map((x) => x.fn);
+  // A program or entry named like a paragraph or section of the file: a `PERFORM` of the name is the paragraph, a `CALL` the
+  // program. The linker keeps the LAST same-named function of a file for a bare name and reads the exported ones for an
+  // entry call, so the paragraph is listed after the program.
+  const procedural = new Set(units.filter((x) => x.kind === "paragraph" || x.kind === "section").map((x) => x.fn.name));
+  const functions = [
+    ...units.filter((x) => (x.kind === "program" || x.kind === "entry") && procedural.has(x.fn.name)),
+    ...units.filter((x) => !((x.kind === "program" || x.kind === "entry") && procedural.has(x.fn.name))),
+  ].map((x) => x.fn);
   if (setup) {
     setup.endLine = lastText;
     functions.unshift(setup);

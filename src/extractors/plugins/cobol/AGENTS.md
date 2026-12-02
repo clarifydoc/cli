@@ -14,6 +14,7 @@ Reads `.cbl` / `.cob` / `.cpy` / `.dcl` (any case) with a regex front end (`Rege
 
 ## What is a function
 
+- A nested program (`PROGRAM-ID.` again, closed by `END PROGRAM`) is one more exported program of its file, and `ENTRY 'NAME' [USING …].` is an exported function of its own (params from `USING`): a header like a paragraph's, so the unit before it ends there and calls it (it falls through), and the statements after it belong to it. A program or entry named like a paragraph or section of the file is listed BEFORE it, because the linker keeps the last same-named function of a file for a bare name (`PERFORM NAME` reaches the paragraph) and reads the exported ones for an entry call (`CALL 'NAME'` reaches the program); it is never an end of a `PERFORM … THRU` range.
 - `PROGRAM-ID. NAME.` is the exported program, named upper-case; a paragraph (`NAME.` opening a sentence of procedure code) and a section (`NAME SECTION.`) are unexported. A span ends where the next header starts, so none nests in another; the program ends at its first paragraph, and a section calls its paragraphs (running it runs them).
 - Paragraphs exist only in procedure code: after `PROCEDURE DIVISION`, or in a file with no division header in which some sentence opens with a statement verb (a procedure copybook). Not procedure code: a data copybook, `EXEC SQL INCLUDE` / `DECLARE`, statement words in a literal or after `USAGE`. Statements before the first paragraph of a headerless copybook are `<setup>`.
 

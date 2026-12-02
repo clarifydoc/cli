@@ -12,6 +12,7 @@ const root = resolve(__dirname, "../../../../test-fixtures/sample-mainframe-leag
 describe("test-fixtures/sample-mainframe-league", () => {
   let dir = "";
   let rows: string[] = [];
+  let links: Array<{ sourceFile: string; sourceSymbol: string; callName: string; targetLine: number }> = [];
   let screens: Array<{ name: string; navigatesTo?: string[]; invokedBy?: Array<{ filePath: string; symbol: string; line: number }> }> = [];
 
   beforeAll(async () => {
@@ -19,6 +20,7 @@ describe("test-fixtures/sample-mainframe-league", () => {
     await analyzeProject({ projectRoot: root, outputDir: dir, lsp: false, gitHistory: false });
     const summary = await loadReportSummary(dir);
     screens = summary.screens ?? [];
+    links = summary.symbolLinks;
     rows = summary.symbolLinks
       .filter((l) => l.strategy !== "reference")
       .map((l) => `${l.sourceFile}#${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol} ${l.confidence}`)
@@ -67,6 +69,18 @@ describe("test-fixtures/sample-mainframe-league", () => {
     // XCTL SUBS01 sends RESERVE/BENCH; XCTL TABLE01 sends nothing; LINK PEEK01 sends RESERVE/LINEUP but returns.
     expect(pitch?.navigatesTo).toEqual(["RESERVE/BENCH"]);
     expect(screens.find((s) => s.name === "RESERVE/BENCH")?.navigatesTo ?? []).toEqual([]);
+  });
+
+  it("links a CALL to a nested program and to an ENTRY, and a PERFORM to the paragraph of a nested program's name", () => {
+    expect(rows).toContain("cbl/CUPCALL.cbl#MAIN-PARA -REFEREE-> cbl/CUP01.cbl#REFEREE EXTRACTED");
+    expect(rows).toContain("cbl/CUPCALL.cbl#MAIN-PARA -WHISTLE-> cbl/CUP01.cbl#WHISTLE EXTRACTED");
+    expect(rows).toContain("cbl/CUPCALL.cbl#MAIN-PARA -HALFTIME-> cbl/CUP01.cbl#HALFTIME EXTRACTED");
+    expect(rows).toContain("cbl/CUP01.cbl#MAIN-PARA -REFEREE-> cbl/CUP01.cbl#REFEREE EXTRACTED");
+    // The paragraph is at line 8; the nested program of the same name starts at line 20.
+    expect(links.find((l) => l.callName === "WHISTLE" && l.sourceFile === "cbl/CUP01.cbl" && l.sourceSymbol === "MAIN-PARA")?.targetLine).toBe(8);
+    expect(links.find((l) => l.callName === "WHISTLE" && l.sourceFile === "cbl/CUPCALL.cbl")?.targetLine).toBe(20);
+    // A paragraph of a nested program is no program.
+    expect(rows.filter((r) => r.includes("-BLOW-PARA->"))).toEqual([]);
   });
 
   it("leaves the decoys unlinked", () => {
