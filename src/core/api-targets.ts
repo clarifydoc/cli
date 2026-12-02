@@ -449,7 +449,7 @@ function markExpandedFactories(factories: readonly FactoryRow[], filled: Readonl
       const reaches = a.filePath === file || importIndex.localFor(a.filePath, owner) === file ||
         (a.imports ?? []).some((i) => (importIndex.fileForSource?.(a.filePath, i.source) ?? null) === file);
       if (!reaches) continue;
-      const calls = [...a.functions.flatMap((fn) => fn.calls), ...a.classes.flatMap((c) => c.methods.flatMap((m) => m.calls))];
+      const calls = [...(a.functions ?? []).flatMap((fn) => fn.calls ?? []), ...(a.classes ?? []).flatMap((c) => (c.methods ?? []).flatMap((m) => m.calls ?? []))];
       for (const c of calls) if (c.name.split(/\.|->|::/).includes(owner)) n++;
     }
     callsTo.set(key, n);
