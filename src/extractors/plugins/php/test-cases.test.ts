@@ -62,6 +62,15 @@ describe(Club::class, function () { it('wins', function () { Club::win(); }); })
     expect(calls("matches › it is played")).toContain("play");
   });
 
+  it("removes only the Pest functions from a production file, never another function with a testCase", async () => {
+    const src = PEST + "function helper() { }\n";
+    const functions = await new PhpExtractor().extractFunctions(await parseSource(src, "php" as any, "src/x.php"), src);
+    const real = functions.find((f) => f.name === "helper")!;
+    real.testCase = { title: "helper", path: [], kind: "case" };
+    scopePhpTestMarks(functions, [], false);
+    expect(functions).toEqual([real]);
+  });
+
   it("drops the registrations of a production file; a plain file calling it() declares nothing else", async () => {
     const functions = (await new PhpExtractor().extractFunctions(await parseSource(PEST, "php" as any, "src/x.php"), PEST));
     scopePhpTestMarks(functions, [], false);

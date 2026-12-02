@@ -1,5 +1,8 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 
+/** The Java methods declared `static`, kept off the output: JUnit 3 runs instance methods only. */
+export const staticMethods = new WeakSet<FunctionInfo>();
+
 /** The JUnit 3 base itself, spelled bare or qualified. */
 const JUNIT3_BASE = /^(?:junit\.framework\.)?TestCase$/;
 /** A project base class of another file (`AbstractClubTestCase`, `LeagueTest`): the name says it is a test base. */
@@ -19,7 +22,7 @@ export function markJUnit3Tests(methods: readonly FunctionInfo[], className: str
   if (!direct && !PROJECT_BASE.test(extendsName)) return;
   if (!direct && (methods.some((m) => m.testCase) || ANNOTATION_RUNNER.test(fileText()))) return;
   for (const fn of methods) {
-    if (fn.testCase || fn.params.length > 0) continue;
+    if (fn.testCase || fn.params.length > 0 || fn.abstract || staticMethods.has(fn)) continue;
     const returnsNothing = fn.returnType === null || fn.returnType === "void" || fn.returnType === "Unit";
     if (/^test/.test(fn.name) && returnsNothing && fn.visibility === "public") fn.testCase = { title: fn.name, path: [className], kind: "case" };
     else if ((fn.name === "setUp" || fn.name === "tearDown") && returnsNothing) fn.testCase = { title: fn.name, path: [className], kind: "hook" };

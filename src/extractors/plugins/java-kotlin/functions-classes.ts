@@ -1,5 +1,5 @@
 import { constantString } from "./constant-expr.js";
-import { markJUnit3Tests } from "./junit3.js";
+import { markJUnit3Tests, staticMethods } from "./junit3.js";
 import { markMarkedTests } from "../shared/test-attributes.js";
 import { kotestRegistration, kotestRegistrations, kotestSpecBodies } from "./kotest.js";
 import { jvmMemberEffects } from "./member-effects.js";
@@ -747,7 +747,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     typeVariableArgs(calls, params, body, language);
     const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library);
     const effects = jvmMemberEffects(node, body, language, params, localTypes.filter((l) => l.type).map((l) => l.name));
-    return {
+    const method: FunctionInfo = {
       name,
       params,
       returnType,
@@ -766,6 +766,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       ...(!body && isAbstract(node) ? { abstract: true as const } : {}),
       ...(unreadParams ? { variadic: true } : {}),
     };
+    if (language === "java" && node.children.some((c) => c.type === "modifiers" && /(?:^|\s)static(?:\s|$)/.test(c.text.replace(/@\w+(?:\([^)]*\))?/g, "")))) staticMethods.add(method);
+    return method;
   }
 
   private getJkName(node: Node): string {

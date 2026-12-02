@@ -150,3 +150,14 @@ class Car extends Vehicle { public void testDrive() { } }`, "java");
     expect(marks(plain)).toEqual({ testDrive: null });
   });
 });
+
+describe("JUnit 3 skips static and abstract test* methods", () => {
+  it("marks only public instance methods", async () => {
+    const [cls] = await classesOf(`abstract class ClubTest extends TestCase {
+  public static void testShared() { }
+  public abstract void testLater();
+  public void testRuns() { }
+}`, "java");
+    expect(marks(cls)).toEqual({ testShared: null, testLater: null, testRuns: "case" });
+  });
+});

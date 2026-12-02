@@ -7,6 +7,9 @@ const CASES = new Set(["it", "test", "todo"]);
 const SUITES = new Set(["describe"]);
 const HOOKS = new Set(["beforeEach", "afterEach", "beforeAll", "afterAll"]);
 
+/** The functions this reader created: core's production-file gate removes exactly these, never another function with a `testCase`. */
+export const pestCreated = new WeakSet<FunctionInfo>();
+
 /** Cheap gate: the source calls one of the registrations at all. */
 export const PEST_GATE = /\b(?:it|test|describe|beforeEach|afterEach|beforeAll|afterAll)\s*\(/;
 
@@ -78,7 +81,7 @@ export function pestFunctions(root: Node, localTypesOf: (body: Node) => Function
       used.add(name);
       const body = reg.closure?.childForFieldName("body") ?? null;
       const localTypes = body ? localTypesOf(body) : undefined;
-      out.push({
+      const fn: FunctionInfo = {
         name,
         params: [], returnType: null, isAsync: false, isExported: false, decorators: [],
         calls,
@@ -86,7 +89,9 @@ export function pestFunctions(root: Node, localTypesOf: (body: Node) => Function
         endLine: statement.endPosition.row + 1,
         ...(localTypes?.length ? { localTypes } : {}),
         testCase: { title: reg.title, path, kind: reg.kind },
-      });
+      };
+      pestCreated.add(fn);
+      out.push(fn);
       if (reg.kind === "suite" && reg.closure) visit(reg.closure, [...path, reg.title]);
     }
   };
