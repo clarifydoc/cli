@@ -706,6 +706,7 @@ describe("a kustomization in an analysis", () => {
       "deploy/base/line-up.txt": "nine\n",
       "deploy/overlays/home/kustomization.yaml": "resources:\n  - ../../base\n",
       "src/club.ts": "export const club = 1;\n",
+      "src/match.ts": "import { club } from './club';\nexport const match = club;\n",
     };
     for (const [path, text] of Object.entries(files)) {
       await mkdir(dirname(join(root, path)), { recursive: true });
@@ -730,5 +731,15 @@ describe("a kustomization in an analysis", () => {
     const impact = JSON.stringify(computeImpactDiff(summary, ["deploy/base/line-up.txt"]));
     expect(impact).toContain("deploy/base/kustomization.yaml");
     expect(impact).toContain("deploy/overlays/home/kustomization.yaml");
+  });
+
+  it("rates no infra row: kind infra, safe and low, no verdict, while a code row keeps its verdict", () => {
+    const infra = summary.blastRadius!.filter((b) => /\.ya?ml$|\.txt$/.test(b.filePath));
+    expect(infra.length).toBeGreaterThan(0);
+    for (const b of infra) expect(b).toMatchObject({ kind: "infra", changeRisk: "safe", level: "low" });
+    for (const b of infra) expect(b.verdict).toBeUndefined();
+    const code = summary.blastRadius!.find((b) => b.filePath === "src/club.ts")!;
+    expect(code.kind).toBeUndefined();
+    expect(code.verdict).toBeDefined();
   });
 });

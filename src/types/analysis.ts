@@ -5458,6 +5458,12 @@ export interface BlastRadiusInfo {
   exportedSymbols: BlastSymbolUsage[];
   changeRisk: "safe" | "moderate" | "dangerous";
   maxDepth: number;
+  /**
+   * `"infra"`: the analysis does not read this file as code (a Dockerfile, a kustomization, a workflow, a copied config): it is a
+   * row only because `fileReferences` names it or it names files. Its counts are kept, but `changeRisk` is `safe`, `level` is
+   * `low` and no `verdict` is attached: a reference edge says "re-check this", not "this file is fragile". Omitted on code rows.
+   */
+  kind?: "infra";
   /** Per-class type-usage breakdown for classes defined in THIS file.
    *  Omitted (or empty) when the file defines no classes. Lets the report
    *  answer "if I change User, what's the blast?" alongside the existing

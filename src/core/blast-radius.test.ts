@@ -68,6 +68,20 @@ describe("analyzeBlastRadius — level and risk classification", () => {
     expect(level(8)).toBe("critical");
   });
 
+  it("rates no file the analysis does not read as code: an infra row keeps its counts, is safe and low, and is marked", () => {
+    const graph: Record<string, string[]> = { ...fanIn(9), "src/main.go": [] };
+    const rows = analyzeBlastRadius(graph, [], 11, { codeFiles: new Set(["src/main.go", ...Object.keys(fanIn(9))]) });
+    const hub = rows.find((r) => r.filePath === "hub.ts")!;
+    expect(hub.directDependents).toBe(9);
+    expect(hub.kind).toBe("infra");
+    expect(hub.changeRisk).toBe("safe");
+    expect(hub.level).toBe("low");
+    // A code row, and a run that names no code set, are unchanged.
+    expect(rows.find((r) => r.filePath === "dep0.ts")!.kind).toBeUndefined();
+    expect(analyzeBlastRadius(graph, [], 11).find((r) => r.filePath === "hub.ts")).toMatchObject({ changeRisk: "dangerous", level: "critical" });
+    expect(analyzeBlastRadius(graph, [], 11).find((r) => r.filePath === "hub.ts")!.kind).toBeUndefined();
+  });
+
   it("classifies changeRisk from inbound weight and outbound fragility", () => {
     // Pure sink with low fan-in stays safe: riskScore = 1*2 + 0 = 2.
     const safe = analyzeBlastRadius(fanIn(1), [], 2).find((r) => r.filePath === "hub.ts")!;

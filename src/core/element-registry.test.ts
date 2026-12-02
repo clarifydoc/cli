@@ -305,6 +305,14 @@ describe("element-registry codec — synthetic edge cases", () => {
     roundTrips(p);
   });
 
+  it("an infra blast row keeps its kind through the codec", () => {
+    const p = baseProject();
+    p.blastRadius = [
+      { filePath: "deploy/kustomization.yaml", directDependents: 1, transitiveDependents: 0, impactScore: 1, centrality: 1, level: "low", affectedFiles: ["src/a.ts"], transitiveFiles: [], dependsOn: [], exportedSymbols: [], changeRisk: "safe", maxDepth: 1, kind: "infra" },
+    ];
+    roundTrips(p);
+  });
+
   it("entityGraph columns/edges tri-state optionals and null orm", () => {
     const p = baseProject();
     p.entityGraph = {

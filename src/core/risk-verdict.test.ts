@@ -393,6 +393,14 @@ describe("attachRiskVerdicts", () => {
     expect(named).toBe(2);
   });
 
+  it("gives an infra row no verdict and does not count it", () => {
+    const rows = [blast({ filePath: "deploy/kustomization.yaml", directDependents: 9, kind: "infra" }), blast({ filePath: "src/hub.ts", directDependents: 9 })];
+    const named = attachRiskVerdicts(rows, { analyses: [] });
+    expect(rows[0]!.verdict).toBeUndefined();
+    expect(rows[1]!.verdict?.category).toBe("shared");
+    expect(named).toBe(1);
+  });
+
   it("picks up dataclass/abc patterns as foundation evidence", () => {
     const rows = [blast({ filePath: "src/dto.py" })];
     attachRiskVerdicts(rows, {

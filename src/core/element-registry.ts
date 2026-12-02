@@ -297,6 +297,8 @@ export interface NormBlastRadiusInfo {
   traceImpact?: TraceImpactInfo;
   /** Two-hop neighbourhood size — plain numbers, carried verbatim. */
   contextBurden?: ContextBurden;
+  /** `"infra"` on a row of a file the analysis does not read as code. */
+  kind?: "infra";
   /** Risk verdict — carried VERBATIM. `behaviourAtRisk` holds names, never
    *  paths, precisely so there is nothing here to intern. */
   verdict?: RiskVerdict;
@@ -941,6 +943,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
       };
       if (r.b.traceImpact) nb.traceImpact = r.b.traceImpact;
       if (r.b.contextBurden) nb.contextBurden = r.b.contextBurden;
+      if (r.b.kind) nb.kind = r.b.kind;
       if (r.b.verdict) nb.verdict = r.b.verdict;
       if (r.b.tests && r.tests) nb.tests = { reaching: r.b.tests.reaching, sample: r.tests.map(({ t, file }) => ({ file: remap[file], symbol: t.symbol, depth: t.depth })) };
       if (r.b.untestedDependents !== undefined) nb.untestedDependents = r.b.untestedDependents;
@@ -1164,6 +1167,7 @@ export function denormalizeProject(obj: unknown): ProjectAnalysis {
       };
       if (nb.traceImpact) info.traceImpact = nb.traceImpact;
       if (nb.contextBurden) info.contextBurden = nb.contextBurden;
+      if (nb.kind) info.kind = nb.kind;
       if (nb.verdict) info.verdict = nb.verdict;
       if (nb.tests) info.tests = { reaching: nb.tests.reaching, sample: nb.tests.sample.map((t) => ({ file: fileOf(elements, t.file), symbol: t.symbol, depth: t.depth })) };
       if (nb.untestedDependents !== undefined) info.untestedDependents = nb.untestedDependents;

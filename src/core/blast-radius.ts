@@ -33,6 +33,8 @@ const TOKENS_PER_LINE = 10;
 export interface BlastRadiusOptions {
   /** Physical line count per file (from `FileAnalysis.lineCount`); sizes the context burden. */
   lineCounts?: ReadonlyMap<string, number>;
+  /** The files the analysis reads as code; a row of any other file is `kind: "infra"` and carries no risk judgement. Unset: every row is code. */
+  codeFiles?: ReadonlySet<string>;
 }
 
 /**
@@ -277,6 +279,10 @@ export function analyzeBlastRadius(
       changeRisk = "moderate";
     }
 
+    // A file the analysis does not read as code is in the graph only through `fileReferences`: no judgement of how fragile it is.
+    const infra = options.codeFiles !== undefined && !options.codeFiles.has(filePath);
+    if (infra) { level = "low"; changeRisk = "safe"; }
+
     results.push({
       filePath,
       directDependents: directCount,
@@ -290,6 +296,7 @@ export function analyzeBlastRadius(
       exportedSymbols,
       changeRisk,
       maxDepth,
+      ...(infra ? { kind: "infra" as const } : {}),
       contextBurden: contextBurdenFor(id, graph, lineCounts, CONTEXT_HOPS, burdenSeen, stamp),
     });
   }

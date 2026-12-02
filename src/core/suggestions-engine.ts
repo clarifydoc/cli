@@ -244,7 +244,7 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
 
   // ── High: Dangerous files without tests ──
   // Only files the analysis reads as code: an infra file that names and is named by files (`fileReferences`) is no fragile node.
-  const codeBlast = input.blastRadius.filter((b) => byPath.has(b.filePath));
+  const codeBlast = input.blastRadius.filter((b) => b.kind !== "infra" && byPath.has(b.filePath));
   if (codeBlast.length > 0) {
     const dangerousUntested = codeBlast
       .filter((b) => b.changeRisk === "dangerous")

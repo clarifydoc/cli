@@ -2230,7 +2230,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   progress.status("Computing blast radius and health score...");
   const lineCounts = new Map<string, number>();
   for (const a of allAnalyses) if (a.lineCount !== undefined) lineCounts.set(a.filePath, a.lineCount);
-  const blastRadius = analyzeBlastRadius(withReferenceEdges(componentGraph, fileReferences), symbolLinks, allAnalyses.length, { lineCounts });
+  const blastRadius = analyzeBlastRadius(withReferenceEdges(componentGraph, fileReferences), symbolLinks, allAnalyses.length, { lineCounts, codeFiles: new Set(allAnalyses.map((a) => a.filePath)) });
 
   progress.status("Building entity and data-access graphs...");
   // Per-class type-usage blast — attach to the BlastRadiusInfo for the file

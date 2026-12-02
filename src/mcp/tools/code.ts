@@ -680,7 +680,7 @@ export function fileTool(ctx: ToolContext): McpTool {
         const lines = [
           ...(b.verdict ? [`${b.verdict.category} / ${b.verdict.level} — ${b.verdict.summary}`, ""] : []),
           facts([
-            ["risk", `${b.changeRisk} (${b.level})`],
+            ["risk", b.kind === "infra" ? "not rated (infra file, not read as code)" : `${b.changeRisk} (${b.level})`],
             ["impact score", b.impactScore],
             ["direct dependents", b.directDependents],
             ["transitive dependents", b.transitiveDependents],
@@ -1769,7 +1769,7 @@ export function blastRadiusTool(ctx: ToolContext): McpTool {
               limit,
               (b) =>
                 `${b.filePath}${movedRow(b.filePath)} — ${b.verdict ? `${b.verdict.category}, ` : ""}score ${b.impactScore}, ` +
-                `${b.level}/${b.changeRisk}, ` +
+                `${b.kind === "infra" ? "infra" : `${b.level}/${b.changeRisk}`}, ` +
                 `${b.directDependents} direct / ${b.transitiveDependents} transitive dependents`,
             ),
           ]),
@@ -1841,7 +1841,7 @@ export function blastRadiusTool(ctx: ToolContext): McpTool {
           ...(b.verdict ? [b.verdict.summary, ""] : []),
           facts([
             ["verdict", b.verdict ? `${b.verdict.category} (${b.verdict.level})` : undefined],
-            ["risk", `${b.changeRisk} (${b.level})`],
+            ["risk", b.kind === "infra" ? "not rated (infra file, not read as code)" : `${b.changeRisk} (${b.level})`],
             ["impact score", b.impactScore],
             ["centrality", b.centrality],
             ["direct dependents", namingReasons ? `${direct.length} name ${members.join(", ")} (${b.directDependents} import the file)` : b.directDependents],

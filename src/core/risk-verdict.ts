@@ -503,6 +503,8 @@ export function attachRiskVerdicts(blastRadius: BlastRadiusInfo[], input: RiskVe
 
   let classified = 0;
   for (const blast of blastRadius) {
+    // An infra row (a file the analysis does not read as code) gets no verdict: nothing in it can be judged fragile.
+    if (blast.kind === "infra") continue;
     const verdict = classifyRiskVerdict(
       {
         blast,
