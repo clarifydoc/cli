@@ -1,5 +1,4 @@
-import { statSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { FileReference } from "../types/analysis.js";
 import { fnmatch } from "./clarifydoc-ignore.js";
@@ -7,11 +6,11 @@ import { commandWords } from "./dockerfiles.js";
 import { insideRoot } from "./inside-root.js";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
 import { byOrdinal } from "./ordinal.js";
-import { DOT_SEARCH, findInfraFiles, parseInlineArray, parseSimpleYaml, stripComment, unquote, type YamlMap, type YamlValue } from "./deployment.js";
+import { DOT_SEARCH, findInfraFiles, parseInlineArray, parseSimpleYaml, type YamlMap, type YamlValue } from "./deployment.js";
 import { diskFileExists } from "./config-files.js";
-import { readTextFileSync } from "./read-text-file.js";
+import { readTextFile, readTextFileSync } from "./read-text-file.js";
 import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
-import { ansibleNames, folderOf, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
+import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -78,7 +77,6 @@ function unreadable(p: string): boolean {
 const skipPath = (p: string): boolean => unreadable(p) || p.includes("\\");
 
 /** The folder of a repo-relative file, `""` for the root. */
-const dirOf = (f: string): string => { const d = posix.dirname(f); return d === "." ? "" : d; };
 
 /** The folder holding the `.github` directory a file sits under (`""` for the root), undefined for a file outside any. */
 function githubRootOf(file: string): string | undefined {
@@ -465,7 +463,6 @@ function untagged(v: string): string {
 }
 
 /** A scalar as written on its line: a trailing ` #` comment cut (quote-aware), quotes dropped. */
-const yamlScalar = (raw: string): string => unquote(stripComment(raw));
 
 /** A generator `files` item: `key=path` names the path after the first `=`. */
 const afterEquals = (item: string): string => { const at = item.indexOf("="); return at < 0 ? item : item.slice(at + 1); };
@@ -640,7 +637,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   for (const file of input.composeFiles) {
     const text = input.read(file);
     if (text === undefined || text.length > 1_000_000) continue;
-    const dir = dirOf(file);
+    const dir = folderOf(file);
     const { refs, builds } = composeNames(parseSimpleYaml(text));
     for (const raw of refs) await resolve(file, dir, raw);
     for (const b of builds) {
@@ -656,7 +653,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   for (const df of input.dockerfiles) {
     const text = input.read(df);
     if (text === undefined || text.length > 1_000_000) continue;
-    const own = dirOf(df);
+    const own = folderOf(df);
     const sources = dockerfileSources(text);
     for (const ctx of contexts.get(df) ?? [own]) for (const raw of sources) await resolve(df, ctx, raw, true);
   }
@@ -713,7 +710,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   // Terraform: the `.tf` files the analysis holds, each read from its own folder.
   const tfByDir = new Map<string, string[]>();
   for (const f of [...known].filter((k) => /\.tf$/i.test(k)).sort(byOrdinal)) {
-    const d = dirOf(f);
+    const d = folderOf(f);
     (tfByDir.get(d) ?? tfByDir.set(d, []).get(d)!).push(f);
   }
   for (const [dir, tfs] of tfByDir) {
@@ -739,7 +736,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   for (const file of input.kustomizationFiles ?? []) {
     const text = input.read(file);
     if (text === undefined || text.length > 1_000_000) continue;
-    const dir = dirOf(file);
+    const dir = folderOf(file);
     for (const raw of kustomizationNames(text)) {
       if (skipPath(raw.path) || remoteResource(raw.path)) continue;
       const target = joined(dir, raw.path);
@@ -777,7 +774,14 @@ const SRC_FOLDERS: Record<string, readonly string[]> = {
 async function ansibleResolve(roots: readonly string[], c: AnsibleCtx): Promise<void> {
   if (roots.length === 0) return;
   const { input, known, joined, add } = c;
-  const hasFile = async (p: string): Promise<boolean> => known.has(p) || (await input.exists(p));
+  // A candidate path is asked about once per run: every file and role naming it reaches the same answer.
+  const found = new Map<string, boolean>();
+  const hasFile = async (p: string): Promise<boolean> => {
+    if (known.has(p)) return true;
+    let has = found.get(p);
+    if (has === undefined) { has = await input.exists(p); found.set(p, has); }
+    return has;
+  };
   const queue: { file: string; origin: string }[] = [];
   const seen = new Set<string>();
   const enqueue = (file: string, origin: string): void => { if (!seen.has(file) && seen.size < ANSIBLE_FILE_CAP) { seen.add(file); queue.push({ file, origin }); } };
@@ -874,17 +878,23 @@ export async function findKustomizationFiles(absRoot: string): Promise<string[]>
 export async function findAnsibleFiles(absRoot: string, skip: ReadonlySet<string>): Promise<string[]> {
   const found = await glob(["**/*.{yml,yaml}"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 });
   const all = [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 20000);
-  const out: string[] = [];
-  for (const rel of all) {
-    if (skip.has(rel) || rel.startsWith(".github/") || rel.includes("/.github/")) continue;
-    if (isRoleTaskFile(rel)) { out.push(rel); if (out.length >= INFRA_FILE_CAP) break; continue; }
-    let text: string | undefined;
+  const candidates = all.filter((rel) => !skip.has(rel) && !rel.startsWith(".github/") && !rel.includes("/.github/"));
+  // `isPlaybook` decides only on the whole text (a `false` needs every line), so each candidate is read in full — a chunk at a time, concurrently, then taken in order.
+  const qualifies = async (rel: string): Promise<boolean> => {
+    if (isRoleTaskFile(rel)) return true;
     try {
       const abs = insideRoot(absRoot, rel);
-      text = abs && statSync(abs).size <= 500_000 ? readTextFileSync(abs) : undefined;
-    } catch { text = undefined; }
-    if (text !== undefined && isPlaybook(text)) out.push(rel);
-    if (out.length >= INFRA_FILE_CAP) break;
+      return !!abs && (await stat(abs)).size <= 500_000 && isPlaybook(await readTextFile(abs));
+    } catch { return false; }
+  };
+  const out: string[] = [];
+  for (let i = 0; i < candidates.length && out.length < INFRA_FILE_CAP; i += 32) {
+    const chunk = candidates.slice(i, i + 32);
+    const verdicts = await Promise.all(chunk.map(qualifies));
+    for (let k = 0; k < chunk.length; k++) {
+      if (verdicts[k]) out.push(chunk[k]!);
+      if (out.length >= INFRA_FILE_CAP) break;
+    }
   }
   return out;
 }

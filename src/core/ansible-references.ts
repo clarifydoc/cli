@@ -71,11 +71,16 @@ const ROLE_MODULES = /^(?:ansible\.builtin\.)?(?:include_role|import_role)$/;
 const KEY_RE = /^([\w.]+):(?:[ \t]+(\S.*))?$/;
 const SCALAR_REFUSED_RE = /\{\{|\{%/;
 
-const scalar = (raw: string): string => unquote(stripComment(raw).trim());
+/** A YAML scalar as written after its key: the comment cut, the surrounding quotes dropped. */
+export const yamlScalar = (raw: string): string => unquote(stripComment(raw));
+
+const INLINE_ARG_RES = new Map<string, RegExp>();
 
 /** The first `key=value` argument of an inline module line (`src=a.j2 dest=/x`), the value unquoted. */
 function inlineArg(args: string, key: string): string | undefined {
-  const m = new RegExp(`(?:^|[ \\t])${key}=("[^"]*"|'[^']*'|\\S+)`).exec(args);
+  let re = INLINE_ARG_RES.get(key);
+  if (!re) { re = new RegExp(`(?:^|[ \\t])${key}=("[^"]*"|'[^']*'|\\S+)`); INLINE_ARG_RES.set(key, re); }
+  const m = re.exec(args);
   return m ? unquote(m[1]!) : undefined;
 }
 const truthy = (v: string | undefined): boolean => v !== undefined && /^(?:yes|true|on|1)$/i.test(v.trim());
@@ -101,14 +106,11 @@ export function ansibleNames(text: string): AnsibleReference[] {
   let block: Block | undefined;
   // A `roles:` / `vars_files:` list: the key's column and what its items are.
   let list: { keyCol: number; kind: "role" | "include"; itemCol: number } | undefined;
+  const emit = (kind: Block["kind"], path: string, module: string, line: number): void => {
+    out.push(kind === "src" ? { construct: "ansible-src", path, module, line } : { construct: kind, path, line });
+  };
   const flush = (): void => {
-    if (block && block.src !== undefined && !block.remote && !SCALAR_REFUSED_RE.test(block.src)) {
-      out.push(block.kind === "role"
-        ? { construct: "role", path: block.src, line: block.line }
-        : block.kind === "include"
-          ? { construct: "include", path: block.src, line: block.line }
-          : { construct: "ansible-src", path: block.src, module: block.module, line: block.line });
-    }
+    if (block && block.src !== undefined && !block.remote && !SCALAR_REFUSED_RE.test(block.src)) emit(block.kind, block.src, block.module, block.line);
     block = undefined;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -136,8 +138,8 @@ export function ansibleNames(text: string): AnsibleReference[] {
         const flow = /^\{[ \t]*(?:role|name):[ \t]*("[^"]*"|'[^']*'|[^,}\s]+)/.exec(item);
         const keyed = /^(?:role|name):[ \t]*(\S.*)$/.exec(item);
         if (flow) name = unquote(flow[1]!);
-        else if (keyed) name = scalar(keyed[1]!);
-        else if (!/^[\w.-]+:/.test(item) && !item.startsWith("{")) name = scalar(item);
+        else if (keyed) name = yamlScalar(keyed[1]!);
+        else if (!/^[\w.-]+:/.test(item) && !item.startsWith("{")) name = yamlScalar(item);
         if (name && !SCALAR_REFUSED_RE.test(name)) out.push({ construct: list.kind, path: name, line: i + 1 });
         continue;
       } else continue;
@@ -150,7 +152,7 @@ export function ansibleNames(text: string): AnsibleReference[] {
       if (indent === block.childCol) {
         const c = KEY_RE.exec(line.slice(indent));
         if (c && c[2] !== undefined) {
-          const v = scalar(c[2]);
+          const v = yamlScalar(c[2]);
           if (block.kind === "src" ? c[1] === "src" || ((c[1] === "cmd" || c[1] === "_raw_params") && /script$/.test(block.module)) : block.kind === "role" ? c[1] === "name" : c[1] === "file" || c[1] === "_raw_params") block.src = block.kind === "src" && c[1] !== "src" ? v.split(/[ \t]/)[0] : v;
           if (c[1] === "remote_src" && truthy(v)) block.remote = true;
         }
@@ -160,7 +162,7 @@ export function ansibleNames(text: string): AnsibleReference[] {
     const m = KEY_RE.exec(line.slice(keyCol));
     if (!m) continue;
     const key = m[1]!;
-    const value = m[2] === undefined ? undefined : scalar(m[2]);
+    const value = m[2] === undefined ? undefined : yamlScalar(m[2]);
     if (key === "vars" && value === undefined) { varsCol = keyCol; continue; }
     if (key === "roles" && value === undefined) { list = { keyCol, kind: "role", itemCol: -1 }; continue; }
     if (key === "vars_files" && value === undefined) { list = { keyCol, kind: "include", itemCol: -1 }; continue; }
@@ -168,16 +170,15 @@ export function ansibleNames(text: string): AnsibleReference[] {
     if (kind === undefined) continue;
     if (value === undefined || value === "") { block = { module: key.replace(/^.*\./, ""), kind, keyCol, childCol: -1, line: i + 1, remote: false }; continue; }
     // The scalar form. A flow map (`{ src: x }`) is left alone.
-    if (value.startsWith("{")) continue;
+    if (value.startsWith("{") || kind === "role") continue;
     const module = key.replace(/^.*\./, "");
     let path: string | undefined;
     let remote = false;
-    if (kind === "role") continue;
     if (kind === "src" && /^(?:win_)?script$/.test(module)) path = value.split(/[ \t]/)[0];
     else if (kind === "src") { path = inlineArg(value, "src"); remote = truthy(inlineArg(value, "remote_src")); }
     else path = /(?:^|[ \t])file=/.test(value) ? inlineArg(value, "file") : value.split(/[ \t]/)[0];
     if (path && !remote && !SCALAR_REFUSED_RE.test(path)) {
-      out.push(kind === "src" ? { construct: "ansible-src", path, module, line: i + 1 } : { construct: "include", path, line: i + 1 });
+      emit(kind, path, module, i + 1);
     }
   }
   flush();

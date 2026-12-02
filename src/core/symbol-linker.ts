@@ -2527,6 +2527,8 @@ interface LinkContext {
   filePathMap: Map<string, string>;
   /** The run's caches (`LinkMemos`), empty at the start. */
   memos: LinkMemos;
+  /** `packageTest` per file, filled on first use. */
+  packageTestMemo?: Map<string, boolean>;
   /** Files of one declared package (sub-project + language + package), built on first use by `packageScope` languages. */
   samePackageIndex?: Map<string, string[]>;
   /** Files per directory (with trailing `/`), built on first use by `directoryScope` languages. */
@@ -2728,15 +2730,21 @@ function packageScoped(language: string): boolean {
 }
 
 /**
- * A test of its package by the language's own rule (`_test.go`), which no
- * import loads — not by directory name: `modules/test` is a package like any.
+ * Whether `file` is a test of its package. A package-scoped language (Go) keeps only its own
+ * rule (`_test.go`), which no import loads — not a directory name: `modules/test` is a package
+ * like any. Elsewhere it is `isTestFile`, which also counts the plugin's own file names and a
+ * `tests/` folder. Memoised per file for the run.
  */
 function packageTest(ctx: LinkContext, file: string): boolean {
-  const language = (ctx.languageOf.get(file) ?? "") as Language;
-  const own = testFilePatternsFor(language);
-  // A package-scoped language (Go) keeps its own rule; elsewhere a `tests/` folder is a test as well as the plugin's file names.
-  if (own.length > 0 && packageScoped(language)) return own.some((re) => re.test(file));
-  return own.some((re) => re.test(file)) || isTestFile(file, language);
+  const memo = (ctx.packageTestMemo ??= new Map());
+  let known = memo.get(file);
+  if (known === undefined) {
+    const language = (ctx.languageOf.get(file) ?? "") as Language;
+    const own = testFilePatternsFor(language);
+    known = own.length > 0 && packageScoped(language) ? own.some((re) => re.test(file)) : isTestFile(file, language);
+    memo.set(file, known);
+  }
+  return known;
 }
 
 /**
