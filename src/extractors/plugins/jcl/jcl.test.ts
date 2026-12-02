@@ -206,6 +206,36 @@ describe("JCL steps and programs", () => {
   });
 });
 
+describe("JCL SET symbols", () => {
+  it("gives PGM=&SYM the value of the last SET above the step, and nothing for a symbol no SET gave", async () => {
+    const a = await analyze(job(
+      "//MATCHDAY JOB (ACCT)",
+      "//         SET PGM1=KICKOFF,UNUSED=TRAINING",
+      "//S1       EXEC PGM=&PGM1",
+      "//         SET PGM1='SCORECAL'",
+      "//S2       EXEC PGM=&PGM1.",
+      "//S3       EXEC PGM=&NEVERSET",
+      "//         SET SUF=02",
+      "//S4       EXEC PGM=PLAY&SUF",
+      "//S5       EXEC PGM=&NEVERSET2",
+      "//         SET NEVERSET2=LATE",
+    ));
+    expect(entries(a, "S1")).toEqual(["KICKOFF"]);
+    expect(entries(a, "S2")).toEqual(["SCORECAL"]);
+    expect(entries(a, "S3")).toEqual([]);
+    expect(entries(a, "S4")).toEqual(["PLAY02"]);
+    // A SET below the step does not reach it; a symbol set and never used states no call.
+    expect(entries(a, "S5")).toEqual([]);
+    expect(Object.values(a.functions).flatMap((f) => f.calls).some((c) => c.name === "TRAINING")).toBe(false);
+  });
+
+  it("states no column for a name a symbol spells", async () => {
+    const a = await analyze(job("//         SET P=KICKOFF", "//S1       EXEC PGM=&P", "//S2       EXEC PGM=SCORECAL"));
+    expect(fn(a, "S1")!.calls[0]!.column).toBeUndefined();
+    expect(fn(a, "S2")!.calls[0]!.column).toBe(20);
+  });
+});
+
 describe("JCL procedures", () => {
   it("imports the procedure member, in the explicit and the implicit form, not an in-stream one", async () => {
     const a = await analyze(job(
@@ -225,6 +255,34 @@ describe("JCL procedures", () => {
     expect(entries(a, "S2")).toEqual([]);
     expect(entries(a, "PRC001")).toEqual(["SCORECAL"]);
     expect(entries(a, "S4")).toEqual(["KICKOFF"]);
+  });
+
+  it("imports an INCLUDE member and carries a JCLLIB order on the sources after it", async () => {
+    const a = await analyze(job(
+      "//MATCHDAY JOB (ACCT)",
+      "//         INCLUDE MEMBER=GEAR",
+      "//OPENLIB  JCLLIB ORDER=('LEAGUE.PROD.PROCLIB',LEAGUE.TEST.PROCLIB)",
+      "//         INCLUDE MEMBER=KIT",
+      "//S1       EXEC PROC=LINEUP",
+      "//         INCLUDE MEMBER=&NOTSET",
+      "//         INCLUDE DSN=LEAGUE.INCLIB",
+    ));
+    expect(a.imports.map((i) => i.source)).toEqual(["GEAR", "LEAGUE.PROD.PROCLIB,LEAGUE.TEST.PROCLIB(KIT)", "LEAGUE.PROD.PROCLIB,LEAGUE.TEST.PROCLIB(LINEUP)"]);
+  });
+
+  it("reads JCLLIB libraries a SET symbol spells", async () => {
+    const a = await analyze(job("//         SET HLQ=LEAGUE", "//         JCLLIB ORDER=&HLQ..PROC.UTIL", "//S1       EXEC PROC=KIT"));
+    expect(a.imports.map((i) => i.source)).toEqual(["LEAGUE.PROC.UTIL(KIT)"]);
+  });
+
+  it("orders the member lookup by the JCLLIB libraries, falling back to the plain lookup when none is a folder", () => {
+    const files = new Set(["jcl/MATCHDAY.jcl", "league/prod/proclib/KIT.prc", "league/test/proclib/KIT.prc", "other/TWIN.prc", "more/TWIN.prc"]);
+    expect(resolveProcedure("jcl/MATCHDAY.jcl", "LEAGUE.TEST.PROCLIB,LEAGUE.PROD.PROCLIB(KIT)", files)).toBe("league/test/proclib/KIT.prc");
+    expect(resolveProcedure("jcl/MATCHDAY.jcl", "LEAGUE.PROD.PROCLIB,LEAGUE.TEST.PROCLIB(KIT)", files)).toBe("league/prod/proclib/KIT.prc");
+    // Neither library is a folder holding it: the plain rule, which refuses two candidates and takes a single one.
+    expect(resolveProcedure("jcl/MATCHDAY.jcl", "SYS1.PROCLIB(KIT)", files)).toBeNull();
+    expect(resolveProcedure("jcl/MATCHDAY.jcl", "SYS1.PROCLIB(TWIN)", files)).toBeNull();
+    expect(resolveProcedure("jcl/MATCHDAY.jcl", "SYS1.PROCLIB(MATCHDAY)", files)).toBeNull();
   });
 
   it("resolves a member by its stem in any case, preferring the .prc and refusing two", () => {

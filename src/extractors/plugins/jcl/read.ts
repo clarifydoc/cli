@@ -14,6 +14,11 @@ import { normalizeJcl, parseStatement } from "./source.js";
  *    (`PGM=&PROG`) or a referback (`PGM=*.STEP.DD`) names nothing the file states, and gets none either.
  *  - `EXEC PROC=NAME` and `EXEC NAME` (the implicit form) import the procedure member; a procedure written in the
  *    same file (`//NAME PROC` … `PEND`) is no import.
+ *  - `//  INCLUDE MEMBER=NAME` imports the member like `PROC=`. `//  JCLLIB ORDER=(LIB1,LIB2)` orders where a member is
+ *    looked up: after it, an import's source is written `LIB1,LIB2(NAME)` (`resolve.ts` reads it), before it plainly
+ *    `NAME`.
+ *  - `//  SET SYM=value` gives `&SYM` (also `&SYM.`) its value for the `PGM=` of the steps below it, the last one set
+ *    before the step winning; `PGM=&SYM` with no `SET` before it names nothing.
  *  - A TSO step (`PGM=IKJEFT01`, `IKJEFT1A`, `IKJEFT1B`) whose `SYSTSIN` data holds `RUN PROGRAM(NAME)` starts that
  *    program under DB2: an `entry` call of the step too, unless the program is a DB2 utility.
  *
@@ -77,7 +82,10 @@ function readNormalized(lines: readonly string[]): JclRead {
   /** The TSO driver step the `@RUN` lines below it belong to. */
   let tso: FunctionInfo | undefined;
   let stepNo = 0;
-  const pendingImports: Array<{ source: string; line: number }> = [];
+  const pendingImports: Array<{ source: string; line: number; libraries: readonly string[] }> = [];
+  /** `SET` symbols so far, and the libraries a `JCLLIB` names. */
+  const symbols = new Map<string, string>();
+  let libraries: string[] = [];
 
   for (let ln = 0; ln < lines.length; ln++) {
     const text = lines[ln]!;
@@ -87,6 +95,27 @@ function readNormalized(lines: readonly string[]): JclRead {
     const line = ln + 1;
     if (st.op === "PROC" && st.name !== "") { inStream.add(st.name); starts.push(line); tso = undefined; continue; }
     if (st.op === "PEND" || st.op === "JOB") { starts.push(line); tso = undefined; continue; }
+    if (st.op === "SET") {
+      for (const op of operandList(st.operands)) {
+        const eq = op.text.indexOf("=");
+        if (eq > 0) symbols.set(op.text.slice(0, eq).toUpperCase(), substitute(unquote(op.text.slice(eq + 1)), symbols));
+      }
+      continue;
+    }
+    if (st.op === "JCLLIB") {
+      const order = /^ORDER=\(?([^()]*)\)?$/i.exec(st.operands);
+      if (order) {
+        libraries = order[1]!.split(",")
+          .map((l) => substitute(unquote(l.trim()), symbols).toUpperCase())
+          .filter((l) => /^[A-Z0-9$#@]+(?:\.[A-Z0-9$#@]+)*$/.test(l));
+      }
+      continue;
+    }
+    if (st.op === "INCLUDE") {
+      const member = /^MEMBER=([A-Za-z0-9$#@]{1,8})$/i.exec(st.operands);
+      if (member) pendingImports.push({ source: member[1]!.toUpperCase(), line, libraries });
+      continue;
+    }
     if (st.op === "@RUN") {
       const name = st.operands.toUpperCase();
       if (tso && !UTILITIES.has(name)) tso.calls.push(entryCall(name, line, undefined));
@@ -113,23 +142,28 @@ function readNormalized(lines: readonly string[]): JclRead {
       }
       const key = op.text.slice(0, eq).toUpperCase();
       const value = op.text.slice(eq + 1);
-      if (key === "PGM" && pgm === undefined) pgm = { name: value, at: st.start + op.at + eq + 1 };
+      if (key === "PGM" && pgm === undefined) {
+        // `&SYM` / `&SYM.` stand for the value a `SET` above gave; the column is kept only for a name written as is.
+        const written = value.includes("&") ? substitute(value, symbols) : value;
+        pgm = { name: written, at: written === value ? st.start + op.at + eq + 1 : -1 };
+      }
       else if (key === "PROC" && proc === undefined && MEMBER_NAME.test(value)) proc = value.toUpperCase();
     });
     if (pgm && MEMBER_NAME.test(pgm.name)) {
       const name = pgm.name.toUpperCase();
       if (TSO_DRIVERS.has(name)) tso = fn;
       // A column is known where the operand sits on the statement's first line (a continued one was joined on).
-      if (!UTILITIES.has(name)) fn.calls.push(entryCall(name, line, pgm.at));
+      if (!UTILITIES.has(name)) fn.calls.push(entryCall(name, line, pgm.at < 0 ? undefined : pgm.at));
     } else if (!pgm && proc) {
-      pendingImports.push({ source: proc, line });
+      pendingImports.push({ source: proc, line, libraries });
     }
   }
 
   // A procedure written in this file is no member to look up.
   for (const p of pendingImports) {
     if (inStream.has(p.source)) continue;
-    imports.push({ source: p.source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: p.line });
+    const source = p.libraries.length > 0 ? `${p.libraries.join(",")}(${p.source})` : p.source;
+    imports.push({ source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: p.line });
   }
 
   const lastText = lastNonBlank(lines);
@@ -145,4 +179,14 @@ function entryCall(name: string, line: number, column: number | undefined): Call
   const call: CallInfo = { name, kind: "internal", target: null, line, entry: "literal" };
   if (column !== undefined) call.column = column;
   return call;
+}
+
+/** A value with its surrounding quotes removed (`'KICKOFF'`). */
+function unquote(value: string): string {
+  return value.length >= 2 && value.startsWith("'") && value.endsWith("'") ? value.slice(1, -1).replace(/''/g, "'") : value;
+}
+
+/** `value` with each `&SYM` (and `&SYM.`) a `SET` gave replaced; a symbol nothing set stays, and then is no member name. */
+function substitute(value: string, symbols: ReadonlyMap<string, string>): string {
+  return value.replace(/&([A-Za-z$#@][A-Za-z0-9$#@]{0,7})\.?/g, (whole, sym: string) => symbols.get(sym.toUpperCase()) ?? whole);
 }

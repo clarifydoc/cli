@@ -12,6 +12,7 @@ const root = resolve(__dirname, "../../../../test-fixtures/sample-mainframe-leag
 describe("test-fixtures/sample-mainframe-league", () => {
   let dir = "";
   let rows: string[] = [];
+  let graph: Record<string, string[]> = {};
   let links: Array<{ sourceFile: string; sourceSymbol: string; callName: string; targetLine: number }> = [];
   let screens: Array<{ name: string; navigatesTo?: string[]; invokedBy?: Array<{ filePath: string; symbol: string; line: number }> }> = [];
 
@@ -21,6 +22,7 @@ describe("test-fixtures/sample-mainframe-league", () => {
     const summary = await loadReportSummary(dir);
     screens = summary.screens ?? [];
     links = summary.symbolLinks;
+    graph = summary.componentGraph ?? {};
     rows = summary.symbolLinks
       .filter((l) => l.strategy !== "reference")
       .map((l) => `${l.sourceFile}#${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol} ${l.confidence}`)
@@ -81,6 +83,18 @@ describe("test-fixtures/sample-mainframe-league", () => {
     expect(links.find((l) => l.callName === "WHISTLE" && l.sourceFile === "cbl/CUPCALL.cbl")?.targetLine).toBe(20);
     // A paragraph of a nested program is no program.
     expect(rows.filter((r) => r.includes("-BLOW-PARA->"))).toEqual([]);
+  });
+
+  it("reads JCL SET symbols, INCLUDE members and the JCLLIB order", () => {
+    // `PGM=&PGM1` is CLUBUPD through the SET above it; `PGM=&NOTSET` and the unused `SET SPARE=TABLE01` start nothing.
+    expect(rows).toContain("jcl/CUPDAY.jcl#STEP01 -CLUBUPD-> cbl/CLUBUPD.cbl#CLUBUPD EXTRACTED");
+    expect(rows.filter((r) => r.startsWith("jcl/CUPDAY.jcl#STEP02") || (r.startsWith("jcl/CUPDAY.jcl#") && r.includes("TABLE01")))).toEqual([]);
+    // INCLUDE MEMBER= imports the member, and the order of the libraries picks the procedure.
+    expect(graph["jcl/CUPDAY.jcl"]).toEqual(expect.arrayContaining(["inc/GEAR.jcl", "league/test/proclib/LINEUP.prc"]));
+    expect(graph["jcl/CUPDAY.jcl"]).not.toContain("league/prod/proclib/LINEUP.prc");
+    expect(graph["jcl/PRODDAY.jcl"]).toEqual(["league/prod/proclib/LINEUP.prc"]);
+    // The procedure's own steps start their programs.
+    expect(rows).toContain("league/prod/proclib/LINEUP.prc#PRODSTEP -LEAGUE01-> cbl/LEAGUE01.cbl#LEAGUE01 EXTRACTED");
   });
 
   it("leaves the decoys unlinked", () => {
