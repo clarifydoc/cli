@@ -81,4 +81,10 @@ describe("bats tests as functions", () => {
     const a = await analyze("go() {\n  run club_park\n  load pitch\n}\n", "scripts/go.sh");
     expect(a.functions[0]!.calls.map((c) => c.name)).toEqual(["run", "load"]);
   });
+
+  it("leaves a heredoc body alone", async () => {
+    const a = await analyze(['@test "writes a helper" {', "  cat > helper.bats <<'EOF'", '@test "inner" {', "  run club_park", "EOF", "  club_park", "}"].join("\n"), "test/gen.bats");
+    expect(a.functions.map((f) => f.name)).toEqual(["writes a helper"]);
+    expect(a.imports).toEqual([]);
+  });
 });

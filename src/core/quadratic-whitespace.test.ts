@@ -77,3 +77,32 @@ describe("the linear readings equal the patterns they replace", () => {
     }
   });
 });
+
+/** A test file of many blocks is read in time linear in its size: a scan per block must read that block's lines only. */
+describe("many test blocks in one file", () => {
+  const BLOCKS = 20_000;
+  const cases: Array<[string, string, string]> = [
+    ["a Rails test class", "test/models/car_test.rb", `class CarTest < ActiveSupport::TestCase\n${Array.from({ length: BLOCKS }, (_, i) => `  test "case ${i}" do\n    Car.park(${i})\n  end\n`).join("")}  test "wide"${" ".repeat(RUN)}do\n    Car.park\n  end\nend\n`],
+    ["an RSpec group", "spec/models/car_spec.rb", `RSpec.describe Car do\n${Array.from({ length: BLOCKS }, (_, i) => `  it "case ${i}" do\n    Car.park(${i})\n  end\n`).join("")}end\n`],
+  ];
+  for (const [name, rel, src] of cases) {
+    it(`${name} of ${BLOCKS} blocks is read in a few seconds`, async () => {
+      await loadAllPlugins();
+      const root = mkdtempSync(join(tmpdir(), "clarifydoc-blocks-"));
+      try {
+        const out = join(root, "out");
+        mkdirSync(out);
+        mkdirSync(join(root, rel.slice(0, rel.lastIndexOf("/"))), { recursive: true });
+        writeFileSync(join(root, rel), src);
+        const t0 = Date.now();
+        const result = await analyzeFile({ file: { absolutePath: join(root, rel), relativePath: rel, language: EXTENSION_TO_LANGUAGE[".rb"]! }, frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map() } as never);
+        const ms = Date.now() - t0;
+        const fns = [...(result?.analysis.functions ?? []), ...(result?.analysis.classes ?? []).flatMap((c) => c.methods)].filter((f) => f.testCase?.kind === "case");
+        expect(fns.length).toBeGreaterThanOrEqual(BLOCKS);
+        expect(ms).toBeLessThan(8000);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 60_000);
+  }
+});

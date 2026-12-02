@@ -18,6 +18,8 @@ const RUN = /^(\s*)run((?:\s+(?:!|-\d+|--[A-Za-z-]+))*)(?=\s+[^\s;|&<>()])/;
 const LOAD = /^(\s*)load(?:\s+(?:"([^"$`\\]+)"|'([^'$`\\]+)'|([^\s"'$`\;|&<>()]+)))\s*(?:#.*)?$/;
 /** The script a `run` starts by a path with no extension (`run ./bin/league-table`, `run "$BATS_TEST_DIRNAME/../bin/x"`); an `.sh` one is the import reader's. */
 const RUN_SCRIPT = /^\s+["']?((?:\$\{?BATS_TEST_DIRNAME\}?\/|\.{1,2}\/)?(?:[\w.+-]+\/)+[\w+-]+)["']?(?:\s|$)/;
+/** `cat <<EOF`, `cat <<-'EOF'`: the word that ends the body (never a `<<<` here-string). */
+const HEREDOC = /(?<!<)<<-?\s*(?:"([^"]+)"|'([^']+)'|\\?(\w+))/;
 const HOOKS: ReadonlySet<string> = new Set(["setup", "teardown", "setup_file", "teardown_file", "setup_suite", "teardown_suite"]);
 
 /** The path as the import reader spells it: the test's own directory is `./`, a plain relative path is from the run directory. */
@@ -37,7 +39,17 @@ export function batsSource(raw: string): PreprocessOutcome {
   const titles = new Map<string, string>();
   const runs: ImportInfo[] = [];
   let n = 0;
+  // The word ending the heredoc being read: its body is text, whatever it spells.
+  let heredoc: string | null = null;
   const lines = raw.split("\n").map((line, at) => {
+    if (heredoc !== null) {
+      if (line.trim() === heredoc) heredoc = null;
+      return line;
+    }
+    if (line.includes("<<")) {
+      const h = HEREDOC.exec(line);
+      if (h) heredoc = h[1] ?? h[2] ?? h[3] ?? null;
+    }
     if (line.includes("@test")) {
       const t = TEST_HEAD.exec(line);
       if (t) {

@@ -62,24 +62,29 @@ export function withDescribedClass(line: string, fn: FunctionInfo): string {
  */
 export function callsOver(code: readonly string[], from: number, to: number, owned: ReadonlySet<number>, prefixes: string[], patterns: CallPattern[], subject: string | undefined): CallInfo[] {
   const shifts = new Map<number, number[]>();
-  // Only the block's own range is read; the scan sees an array as long as the file's up to `to`.
-  const body: string[] = new Array<string>(to + 1);
+  // Only the block's own range is read: the scan sees an array of that range, its lines shifted back afterwards
+  // (an array as long as the file up to `to` made a file of many blocks quadratic).
+  const body: string[] = new Array<string>(to - from + 1);
   for (let i = from; i <= to; i++) {
     const l = code[i]!;
-    if (owned.has(i)) { body[i] = ""; continue; }
-    if (!subject || !l.includes("described_class")) { body[i] = l; continue; }
+    if (owned.has(i)) { body[i - from] = ""; continue; }
+    if (!subject || !l.includes("described_class")) { body[i - from] = l; continue; }
     const at: number[] = [];
     const text = l.replace(DESCRIBED, (_m, offset: number) => {
       at.push(offset + at.length * (subject.length - DESCRIBED_LENGTH));
       return subject;
     });
     shifts.set(i + 1, at);
-    body[i] = text;
+    body[i - from] = text;
   }
   // The registration itself (`it`, `describe`) is the enclosing block's statement, not a call of this one.
   // Removed in place: the member calls held back as noise (`League::Club.new`) are kept against
   // this array, and come back once the file's classes are known (`restoreTypedReceiverCalls`).
-  const calls = extractCallsFromBody(body, from, to + 1, prefixes, patterns);
+  const calls = extractCallsFromBody(body, 0, to - from + 1, prefixes, patterns);
+  if (from) {
+    calls.forEach((c) => { c.line += from; });
+    heldCallsOf(calls).forEach((c) => { c.line += from; });
+  }
   for (let i = calls.length - 1; i >= 0; i--) if (REGISTRATIONS.has(calls[i]!.name.replace(/^RSpec\./, ""))) calls.splice(i, 1);
   if (shifts.size) {
     // Back to the columns as written; held calls are the same objects, so they come back right too.

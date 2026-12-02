@@ -27,6 +27,7 @@ export function attachMinitestBlocks(lines: readonly string[], classes: ClassInf
   const heads = rubyCodeLinesOf(lines);
   const ends = rubyBlockEndsOf(lines);
   const hooks = new Map<string, number>();
+  const titles = new Map<string, number>();
   const added = new Map<ClassInfo, FunctionInfo[]>();
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]!;
@@ -52,6 +53,11 @@ export function attachMinitestBlocks(lines: readonly string[], classes: ClassInf
     const kind = word === "test" ? "case" : "hook";
     let title = word === "test" ? (m[3] ?? "").replace(/\s+/g, " ").trim() : word;
     if (!title) continue;
+    // A title written twice in one class is a second function of its own: named for its line, as a second hook is.
+    const titleKey = `${owner.name}\0${kind}\0${title}`;
+    const written = titles.get(titleKey) ?? 0;
+    titles.set(titleKey, written + 1);
+    if (written && kind === "case") title = `${title} at line ${i + 1}`;
     const path: string[] = [];
     if (kind === "hook") {
       const key = `${owner.name}\0${word}`;

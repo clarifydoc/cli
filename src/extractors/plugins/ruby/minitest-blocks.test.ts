@@ -64,4 +64,19 @@ end
 `, "app/models/garage.rb");
     expect(a.classes[0]!.methods.map((m) => m.testCase)).toEqual([undefined]);
   });
+
+  it("names a title written twice in a class for its line", () => {
+    const a = analyze(`
+class CarTest < ActiveSupport::TestCase
+  test "dup" do
+    Car.wash
+  end
+
+  test "dup" do
+    Car.wax
+  end
+end
+`);
+    expect(a.classes[0]!.methods.map((m) => m.name)).toEqual(["dup", "dup at line 6"]);
+  });
 });
