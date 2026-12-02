@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attachTestReach } from "./test-functions.js";
+import { attachTestReach, testReachWalker } from "./test-functions.js";
 import { buildReportPayload } from "./report-payload.js";
 import type { BlastRadiusInfo, SymbolLink } from "../types/analysis.js";
 
@@ -50,6 +50,33 @@ describe("attachTestReach", () => {
     const rows = [row("src/table.ts", [])];
     attachTestReach(rows, sum as never, [file("src/table.ts", "rank")]);
     expect(rows[0]!.tests).toEqual({ reaching: 1, sample: [{ file: "src/table.test.ts", symbol: "ranks clubs", depth: 2 }] });
+  });
+
+  it("in a file with no marked cases, a function another test function calls is a hop, not a test", () => {
+    const sum = {
+      fileLayerMap: {},
+      testFunctions: {},
+      symbolLinks: [
+        link("tests/test_score.py::test_score", "tests/test_score.py::helper"),
+        link("tests/test_score.py::helper", "src/score.py::grade"),
+        link("tests/test_other.py::test_other", "src/score.py::bonus"),
+      ],
+    };
+    const rows = [row("src/score.py", [])];
+    attachTestReach(rows, sum as never, [file("src/score.py", "grade", "bonus")]);
+    // The union over both functions: each test once, nearest first.
+    expect(rows[0]!.tests).toEqual({
+      reaching: 2,
+      sample: [{ file: "tests/test_other.py", symbol: "test_other", depth: 1 }, { file: "tests/test_score.py", symbol: "test_score", depth: 2 }],
+    });
+  });
+
+  it("testReachWalker's countsAsTest turns a rejected test caller into a hop", () => {
+    const sum = { fileLayerMap: {}, testFunctions: {}, symbolLinks: [link("a.test.ts::case one", "a.test.ts::setup"), link("a.test.ts::setup", "src/x.ts::f")] };
+    const all = testReachWalker(sum as never)([{ file: "src/x.ts", symbol: "f" }]).get("src/x.ts::f");
+    expect(all?.test.symbol).toBe("setup");
+    const cases = testReachWalker(sum as never, 6, undefined, (_f, symbol) => symbol !== "setup")([{ file: "src/x.ts", symbol: "f" }]).get("src/x.ts::f");
+    expect(cases).toMatchObject({ test: { symbol: "case one" }, depth: 2, via: ["setup"], tests: 1 });
   });
 
   it("writes the sample's paths as payload indexes", () => {

@@ -157,6 +157,8 @@ export interface TestReach {
   via: string[];
   /** Every test reaching it within the depth. */
   tests: number;
+  /** Each of those tests with the calls it is away, nearest first (the walk is breadth first). */
+  found?: { file: string; symbol: string; depth: number }[];
 }
 
 /**
@@ -206,6 +208,7 @@ export function testReachWalker(
       let frontier = [start];
       let nearest: { key: string; link: SymbolLink; depth: number } | null = null;
       let count = 0;
+      const found: { file: string; symbol: string; depth: number }[] = [];
       /** Whether a file of the path from the target up to `key` is replaced by a double. */
       const chainMocked = (mocked: ReadonlySet<string>, key: string): boolean => {
         for (let at: string | undefined = key; at !== undefined; at = parent.get(at)?.from) {
@@ -229,6 +232,7 @@ export function testReachWalker(
             parent.set(caller, { from: key, link: l });
             if (testCode.isTest(l.sourceFile, l.sourceSymbol) && countsAsTest(l.sourceFile, l.sourceSymbol)) {
               count++;
+              found.push({ file: l.sourceFile, symbol: l.sourceSymbol, depth });
               nearest ??= { key: caller, link: l, depth };
             }
             next.push(caller);
@@ -244,6 +248,7 @@ export function testReachWalker(
         depth: nearest.depth,
         via,
         tests: count,
+        found,
       });
     }
     return out;
@@ -465,13 +470,32 @@ function describedBy(file: Pick<FileAnalysis, "classes">, path: string, ctx: Tes
   return undefined;
 }
 
-/** Tests named per blast row: the nearest one per function, nearest first. */
+/**
+ * What counts as a test when a walk reaches test code, per test file:
+ * - a file whose cases the extractor marked (`testFunctions` rows of kind `case`): only a marked case — a helper there is a hop;
+ * - a file with none marked (pytest, Go …): a function that no other test-code function calls — the roots of the test call
+ *   graph; a function another test-file function calls is a helper, a hop on the way up to the test calling it.
+ */
+export function testCaseRule(summary: ReachSummary, testCode: TestCodeIndex): (file: string, symbol: string) => boolean {
+  const marked = new Set(Object.entries(summary.testFunctions ?? {}).filter(([, rows]) => rows.some((r) => r.kind === "case")).map(([f]) => f));
+  const called = new Set<string>();
+  for (const l of summary.symbolLinks ?? []) {
+    if (l.navigational || l.sourceSymbol.startsWith("(") || !testCode.isTestFile(l.sourceFile) || !testCode.isTestFile(l.targetFile)) continue;
+    if (l.sourceFile === l.targetFile && l.sourceSymbol === l.targetSymbol) continue;
+    called.add(`${l.targetFile}::${l.targetSymbol}`);
+  }
+  return (file, symbol) => (marked.has(file) ? testCode.testOf(file, symbol)?.kind === "case" : !called.has(`${file}::${symbol}`));
+}
+
+/** Tests named per blast row: each test reaching any function of the file once, nearest first, capped. */
 export const BLAST_TEST_SAMPLE_CAP = 10;
 
 /**
  * Fills `BlastRadiusInfo.tests` and `untestedDependents` from one reach walker, built once for the run:
  * each file's own functions (as `fileTestVerdict` judges them) are walked once and remembered, so a
  * file that is a dependent of many rows costs one walk. Reach only — importers and coverage are not read.
+ * `tests.sample` is the union of the tests reaching any function of the file (each once, at its nearest depth, capped),
+ * `reaching` the size of that union; what counts as a test is `testCaseRule`.
  * Returns the number of rows that name at least one test.
  */
 export function attachTestReach(
@@ -480,9 +504,7 @@ export function attachTestReach(
   analyses: ReadonlyArray<Pick<FileAnalysis, "filePath" | "functions" | "classes"> & Partial<Pick<FileAnalysis, "excludedFromDefaultBuild">>>,
 ): number {
   const testCode = testCodeIndex(summary);
-  // A file whose test cases the extractor marked: only a case counts, a helper in it is a hop. Files with no marked rows keep every function.
-  const marked = new Set(Object.entries(summary.testFunctions ?? {}).filter(([, rows]) => rows.some((r) => r.kind === "case")).map(([f]) => f));
-  const walker = testReachWalker(summary, 6, testCode, (file, symbol) => !marked.has(file) || testCode.testOf(file, symbol)?.kind === "case");
+  const walker = testReachWalker(summary, 6, testCode, testCaseRule(summary, testCode));
   const byFile = new Map(analyses.map((a) => [a.filePath, a]));
   const memo = new Map<string, { functions: number; reach: Map<string, TestReach> }>();
   const reachOf = (path: string) => {
@@ -504,17 +526,17 @@ export function attachTestReach(
   for (const row of blastRadius) {
     const { reach } = reachOf(row.filePath);
     if (reach.size) {
-      const seen = new Set<string>();
-      const sample: { file: string; symbol: string; depth: number }[] = [];
-      let reaching = 0;
-      for (const r of [...reach.values()].sort((a, b) => a.depth - b.depth || byOrdinal(a.test.file, b.test.file) || byOrdinal(a.test.symbol, b.test.symbol))) {
-        reaching = Math.max(reaching, r.tests);
-        const id = `${r.test.file}::${r.test.symbol}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (sample.length < BLAST_TEST_SAMPLE_CAP) sample.push({ file: r.test.file, symbol: r.test.symbol, depth: r.depth });
+      // The union over the file's functions: each test once, at the nearest depth any function of the file is from it.
+      const nearest = new Map<string, { file: string; symbol: string; depth: number }>();
+      for (const r of reach.values()) {
+        for (const t of r.found ?? [{ ...r.test, depth: r.depth }]) {
+          const id = `${t.file}::${t.symbol}`;
+          const had = nearest.get(id);
+          if (!had || t.depth < had.depth) nearest.set(id, { file: t.file, symbol: t.symbol, depth: t.depth });
+        }
       }
-      row.tests = { reaching: Math.max(reaching, seen.size), sample };
+      const sorted = [...nearest.values()].sort((a, b) => a.depth - b.depth || byOrdinal(a.file, b.file) || byOrdinal(a.symbol, b.symbol));
+      row.tests = { reaching: sorted.length, sample: sorted.slice(0, BLAST_TEST_SAMPLE_CAP) };
       named++;
     }
     let judged = 0;
