@@ -5456,6 +5456,17 @@ export interface BlastRadiusInfo {
    * written before the classifier existed.
    */
   verdict?: RiskVerdict;
+  /**
+   * Tests that reach this file's functions through the call graph (static reach, not coverage):
+   * how many tests, and the nearest one per function, nearest first, capped. Omitted when no test
+   * reaches the file. A test that replaces the file with a double reaches nothing of it.
+   */
+  tests?: { reaching: number; sample: { file: string; symbol: string; depth: number }[] };
+  /**
+   * Of the listed dependents (`affectedFiles`) that have functions of their own, how many no test
+   * reaches through calls. Omitted when the file has no tested-or-untested dependents to judge.
+   */
+  untestedDependents?: number;
 }
 
 export interface ContextBurden {

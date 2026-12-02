@@ -194,7 +194,7 @@ import { applyAttributeRequests } from "./attribute-requests.js";
 import { demoteProjectCallDataSources } from "./project-call-data-sources.js";
 import { denormalizeFileAnalysis, denormalizeProject } from "./element-registry.js";
 import { qualifyNestedSymbols, type RowLines } from "./owner-paths.js";
-import { collectMockedModules, collectTestFunctions, collectTestSuites, collectTestTargets } from "./test-functions.js";
+import { attachTestReach, collectMockedModules, collectTestFunctions, collectTestSuites, collectTestTargets } from "./test-functions.js";
 import {
   UNUSED_IMPORTS_LIMIT,
   type FileAnalysis,
@@ -2426,6 +2426,10 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     const perTest = testCoverage.sources.reduce((n, s) => n + (s.tests ?? 0), 0);
     progress.detail(`  Test coverage: ${testCoverage.total ? `${pct}% of ${testCoverage.total} lines` : "no counted lines"} in ${testCoverage.files.length} file(s) from ${testCoverage.sources.map((s) => `${s.file} (${s.format}${s.stale ? ", older than the sources" : ""}${s.tests ? `, ${s.tests} tests by name` : ""}${s.unread ? `, not read: ${s.unread}` : ""})`).join(", ")}${perTest ? "" : " — aggregate-only, no per-test contexts"}`);
   }
+  // Tests reaching each file, and the dependents no test reaches (one walker for the run).
+  const testReachStart = performance.now();
+  const testReachRows = attachTestReach(blastRadius, { symbolLinks, fileLayerMap, testFunctions, fileProjects, routeMap: allRoutes, mockedModules }, allAnalyses);
+  if (testReachRows > 0) progress.detail(`  Tests reaching files: ${testReachRows} of ${blastRadius.length} file(s) (${Math.round(performance.now() - testReachStart)} ms)`);
   const verdictCount = attachRiskVerdicts(blastRadius, {
     analyses: allAnalyses,
     responsibilityProfiles,

@@ -11,7 +11,7 @@
  */
 
 import { routeSymbolName } from "./route-symbol.js";
-import type { FileAnalysis, ProjectAnalysis, SymbolLink, TestFunctionRow } from "../types/analysis.js";
+import type { BlastRadiusInfo, FileAnalysis, ProjectAnalysis, SymbolLink, TestFunctionRow } from "../types/analysis.js";
 import type { FileTestCoverage } from "./test-coverage.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { resolveImportSource } from "./import-index.js";
@@ -461,4 +461,67 @@ function describedBy(file: Pick<FileAnalysis, "classes">, path: string, ctx: Tes
     if (hit) return { test: hit.test, subject: c.name, line: hit.line };
   }
   return undefined;
+}
+
+/** Tests named per blast row: the nearest one per function, nearest first. */
+export const BLAST_TEST_SAMPLE_CAP = 10;
+
+/**
+ * Fills `BlastRadiusInfo.tests` and `untestedDependents` from one reach walker, built once for the run:
+ * each file's own functions (as `fileTestVerdict` judges them) are walked once and remembered, so a
+ * file that is a dependent of many rows costs one walk. Reach only — importers and coverage are not read.
+ * Returns the number of rows that name at least one test.
+ */
+export function attachTestReach(
+  blastRadius: BlastRadiusInfo[],
+  summary: ReachSummary,
+  analyses: ReadonlyArray<Pick<FileAnalysis, "filePath" | "functions" | "classes"> & Partial<Pick<FileAnalysis, "excludedFromDefaultBuild">>>,
+): number {
+  const testCode = testCodeIndex(summary);
+  const walker = testReachWalker(summary, 6, testCode);
+  const byFile = new Map(analyses.map((a) => [a.filePath, a]));
+  const memo = new Map<string, { functions: number; reach: Map<string, TestReach> }>();
+  const reachOf = (path: string) => {
+    let hit = memo.get(path);
+    if (hit) return hit;
+    const file = byFile.get(path);
+    const declared = new Set((summary.testFunctions?.[path] ?? []).map((d) => d.symbol));
+    const targets =
+      !file || file.excludedFromDefaultBuild || testCode.isTestFile(path)
+        ? []
+        : functionIds(file)
+            .filter(({ symbol, fn, owner }) => !fn.synthetic && (owner || fn.name !== "<setup>") && !declared.has(symbol))
+            .map(({ symbol }) => ({ file: path, symbol }));
+    hit = { functions: targets.length, reach: targets.length ? walker(targets) : new Map() };
+    memo.set(path, hit);
+    return hit;
+  };
+  let named = 0;
+  for (const row of blastRadius) {
+    const { reach } = reachOf(row.filePath);
+    if (reach.size) {
+      const seen = new Set<string>();
+      const sample: { file: string; symbol: string; depth: number }[] = [];
+      let reaching = 0;
+      for (const r of [...reach.values()].sort((a, b) => a.depth - b.depth || byOrdinal(a.test.file, b.test.file) || byOrdinal(a.test.symbol, b.test.symbol))) {
+        reaching = Math.max(reaching, r.tests);
+        const id = `${r.test.file}::${r.test.symbol}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (sample.length < BLAST_TEST_SAMPLE_CAP) sample.push({ file: r.test.file, symbol: r.test.symbol, depth: r.depth });
+      }
+      row.tests = { reaching: Math.max(reaching, seen.size), sample };
+      named++;
+    }
+    let judged = 0;
+    let untested = 0;
+    for (const dep of row.affectedFiles) {
+      const d = reachOf(dep);
+      if (!d.functions) continue;
+      judged++;
+      if (!d.reach.size) untested++;
+    }
+    if (judged) row.untestedDependents = untested;
+  }
+  return named;
 }

@@ -308,6 +308,7 @@ function encodeBlastRow(b: any, ref: (p: string) => string | number): any {
       usagesByFile: tu.usagesByFile.map((uf: any) => ({ ...uf, filePath: ref(uf.filePath) })),
     }));
   }
+  if (b.tests) out.tests = { ...b.tests, sample: b.tests.sample.map((t: any) => ({ ...t, file: ref(t.file) })) };
   if (b.traceImpact) {
     out.traceImpact = {
       ...b.traceImpact,
@@ -586,16 +587,20 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
           typeUsages?: BlastRadiusInfo["typeUsages"];
           traceImpact?: BlastRadiusInfo["traceImpact"];
           contextBurden?: BlastRadiusInfo["contextBurden"];
+          tests?: BlastRadiusInfo["tests"];
+          untestedDependents?: number;
         }
       >();
       const baseBlast = (summary.blastRadius ?? []) as BlastRadiusInfo[];
       for (const info of baseBlast) {
         const hasTu = info.typeUsages && info.typeUsages.length > 0;
-        if (hasTu || info.traceImpact || info.contextBurden) {
+        if (hasTu || info.traceImpact || info.contextBurden || info.tests || info.untestedDependents !== undefined) {
           additiveByFile.set(info.filePath, {
             typeUsages: hasTu ? info.typeUsages : undefined,
             traceImpact: info.traceImpact,
             contextBurden: info.contextBurden,
+            tests: info.tests,
+            untestedDependents: info.untestedDependents,
           });
         }
       }
@@ -609,6 +614,8 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
         if (add?.typeUsages) info.typeUsages = add.typeUsages;
         if (add?.traceImpact) info.traceImpact = add.traceImpact;
         if (add?.contextBurden && !info.contextBurden) info.contextBurden = add.contextBurden;
+        if (add?.tests) info.tests = add.tests;
+        if (add?.untestedDependents !== undefined) info.untestedDependents = add.untestedDependents;
       }
       // Synthetic zero-scored entries (cross-tier reach without import-graph
       // presence) exist only in the base blast — carry them over too.
