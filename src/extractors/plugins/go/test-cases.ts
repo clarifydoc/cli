@@ -1,4 +1,4 @@
-import type { FunctionInfo } from "../../../types/analysis.js";
+import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 
 /**
  * The functions `go test` runs, stated on a test file's functions (`FunctionInfo.testCase`): a top-level
@@ -38,4 +38,35 @@ export function markGoTests(lines: readonly string[], fns: FunctionInfo[]): Func
     }
   }
   return fns;
+}
+
+const TESTIFY_IMPORT = /"github\.com\/stretchr\/testify\/suite"/;
+/** The methods testify's runner calls around the cases. */
+const SUITE_HOOKS: ReadonlySet<string> = new Set(["SetupSuite", "SetupTest", "SetupSubTest", "TearDownSuite", "TearDownTest", "TearDownSubTest", "BeforeTest", "AfterTest", "HandleStats", "WithStats"]);
+
+/**
+ * The methods of a testify suite: in a file importing `testify/suite`, a type that embeds `suite.Suite` — or a
+ * type of the same file that embeds one — has its exported `TestX()` methods (no parameters) as cases and its
+ * `SetupTest`, `TearDownSuite`, `BeforeTest` … as hooks, titled by the method and nested under the type. A suite
+ * whose base type is declared in another file, or whose methods sit in another file than the struct, is not
+ * followed: a file states only what it holds. A `TestX()` method of a type that embeds no suite is no case.
+ */
+export function markGoSuiteTests(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  if (!lines.some((l) => TESTIFY_IMPORT.test(l))) return;
+  const suites = new Set<string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of classes) {
+      if (suites.has(c.name) || !(c.embeds ?? []).some((e) => e === "Suite" || suites.has(e))) continue;
+      suites.add(c.name);
+      grew = true;
+    }
+  }
+  for (const c of classes) {
+    if (!suites.has(c.name)) continue;
+    for (const m of c.methods) {
+      if (SUITE_HOOKS.has(m.name)) m.testCase = { title: m.name, path: [c.name], kind: "hook" };
+      else if (/^Test(?![a-z])/.test(m.name) && m.params.length === 0) m.testCase = { title: m.name, path: [c.name], kind: "case" };
+    }
+  }
 }

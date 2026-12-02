@@ -47,4 +47,40 @@ describe("Go test cases", () => {
     const marks = Object.fromEntries(fns.filter((f) => f.testCase).map((f) => [f.name, f.testCase!.kind]));
     expect(marks).toEqual({ TestScore: "case", TestTable: "case", BenchmarkScore: "case", FuzzScore: "case", ExampleScore: "case", TestMain: "hook" });
   });
+
+  it("marks the methods of a testify suite, a nested suite included; a namesake method on a plain type stays unmarked", () => {
+    const src = `package garage
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/suite"
+)
+
+type BaseSuite struct{ suite.Suite }
+
+type GarageSuite struct {
+	BaseSuite
+	cars int
+}
+
+type Workshop struct{ cars int }
+
+func (s *GarageSuite) SetupTest() {}
+
+func (s *GarageSuite) TestAddCar() {}
+
+func (s *GarageSuite) TestWithArg(x int) {}
+
+func (s *GarageSuite) helper() {}
+
+func (w *Workshop) TestAddCar() {}
+
+func TestGarageSuite(t *testing.T) { suite.Run(t, new(GarageSuite)) }
+`;
+    const r = extractWithRegex(src, "garage/garage_test.go", "go");
+    const marks = Object.fromEntries(r.classes.flatMap((c) => c.methods.filter((m) => m.testCase).map((m) => [`${c.name}.${m.name}`, `${m.testCase!.kind}:${m.testCase!.path.join("/")}`])));
+    expect(marks).toEqual({ "GarageSuite.SetupTest": "hook:GarageSuite", "GarageSuite.TestAddCar": "case:GarageSuite" });
+    expect(r.functions.find((f) => f.name === "TestGarageSuite")?.testCase?.kind).toBe("case");
+  });
 });

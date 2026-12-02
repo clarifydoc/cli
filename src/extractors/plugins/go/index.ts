@@ -1,4 +1,4 @@
-import { markGoTests } from "./test-cases.js";
+import { markGoSuiteTests, markGoTests } from "./test-cases.js";
 import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { extractGoPathArgCalls } from "./path-arg-calls.js";
 import { goFuncVars, goInlineBodyColumn } from "./func-vars.js";
@@ -203,6 +203,7 @@ export const goSpec: RegexLangSpec = {
     for (const cls of classes) withGoDeclaredReturns(lines, cls.methods);
     const out = withGoArgOriginsInClasses(lines, withCompositeArgsInClasses(lines, classes));
     for (const cls of out) for (const fn of cls.methods) hideShadowedTypes(lines, fn);
+    markGoSuiteTests(lines, out);
     return out;
   },
 
