@@ -40,12 +40,13 @@ export function linkScreenCallers(screens: ScreenInfo[], symbolLinks: readonly S
 }
 
 /**
- * Where a screen leads when its program hands control on: a screen `S` that a file starts, in a file that has an `entry`
- * link marked a transfer (`CallInfo.transfer`, CICS `XCTL`) to a program in another file that starts the screen `T`,
- * gets `T` in its `navigatesTo` (the screen's name, as a screen is found by it). The rule is the narrowest the facts
- * allow: the transfer is the caller file's own statement, the screens are the ones `invokedBy` already holds (so it runs
- * after `linkScreenCallers`), and a target file that starts no screen adds nothing — an `XCTL` to a program that sends no
- * map, or a `LINK` / `CALL` (which return, no transfer), leaves `navigatesTo` as it was. A screen never leads to itself.
+ * Where a screen leads when its program hands control on: a screen `S` that a function starts, where that function and the
+ * function making a transfer (`CallInfo.transfer`, CICS `XCTL`, an `entry` link) are one, or one reaches the other through
+ * calls inside their file (a `PERFORM` chain), gets in `navigatesTo` the name of each screen the transfer's target file
+ * starts (`T`, as a screen is found by its name). A second screen of the same file whose function neither is nor reaches
+ * the transferring one is not paired. A target file that starts no screen adds nothing — an `XCTL` to a program that sends
+ * no map, or a `LINK` / `CALL` (which return, no transfer), leaves `navigatesTo` as it was. A screen never leads to itself.
+ * Runs after `linkScreenCallers` (it reads `invokedBy`).
  *
  * `isTransfer` says whether a link's call is one; returns how many screens gained an entry. Language-agnostic: it reads
  * only files, names and the links.
@@ -64,17 +65,41 @@ export function linkScreenTransfers(
     }
   }
   if (startedBy.size === 0) return 0;
+  // The calls inside one file, symbol to symbols: what "reaches" follows.
+  let calls: Map<string, Map<string, string[]>> | undefined;
+  const reaches = (file: string, from: string, to: string): boolean => {
+    if (from === to) return true;
+    if (!calls) {
+      calls = new Map();
+      for (const l of symbolLinks) {
+        if (l.sourceFile !== l.targetFile || l.entry || (l.relation && l.relation !== "calls")) continue;
+        let byFile = calls.get(l.sourceFile);
+        if (!byFile) calls.set(l.sourceFile, (byFile = new Map()));
+        const list = byFile.get(l.sourceSymbol);
+        if (list) list.push(l.targetSymbol);
+        else byFile.set(l.sourceSymbol, [l.targetSymbol]);
+      }
+    }
+    const adj = calls.get(file) ?? new Map<string, string[]>();
+    const seen = new Set([from]);
+    const stack = [from];
+    while (stack.length > 0) {
+      for (const next of adj.get(stack.pop()!) ?? []) {
+        if (next === to) return true;
+        if (!seen.has(next)) { seen.add(next); stack.push(next); }
+      }
+    }
+    return false;
+  };
   const gained = new Set<ScreenInfo>();
-  const done = new Set<string>();
   for (const l of symbolLinks) {
     if (!l.entry || l.navigational || (l.relation && l.relation !== "calls") || l.sourceFile === l.targetFile) continue;
     const from = startedBy.get(l.sourceFile);
     const to = startedBy.get(l.targetFile);
     if (!from || !to || !isTransfer(l)) continue;
-    const pair = `${l.sourceFile}\0${l.targetFile}`;
-    if (done.has(pair)) continue;
-    done.add(pair);
     for (const s of from) {
+      const near = (s.invokedBy ?? []).some((r) => r.filePath === l.sourceFile && (reaches(l.sourceFile, l.sourceSymbol, r.symbol) || reaches(l.sourceFile, r.symbol, l.sourceSymbol)));
+      if (!near) continue;
       for (const t of to) {
         if (t === s || s.navigatesTo.includes(t.name)) continue;
         s.navigatesTo.push(t.name);

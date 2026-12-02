@@ -236,7 +236,10 @@ export function buildScreenFlow(input: {
     for (const t of s.navigatesTo) {
       const to = resolveTarget(s, t);
       if (to) {
-        push(s.filePath, { to: addScreen(to), kind: "navigate", via: t });
+        // A screen that code starts (`invokedBy`: a BMS map a program sends) is a node of its own, and the edge leaves from it:
+        // the file it is declared in may hold several, and is no page the walk below starts from.
+        if (s.invokedBy?.length) addEdge(addScreen(s), addScreen(to), "navigate", t);
+        else push(s.filePath, { to: addScreen(to), kind: "navigate", via: t });
         continue;
       }
       if (!t.startsWith("/")) continue;
