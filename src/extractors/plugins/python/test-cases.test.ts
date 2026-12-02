@@ -48,6 +48,21 @@ class PlayerTests(unittest.TestCase):
 class Garage:
     def test_door(self):
         return 1
+
+class BaseCase(Fixtures):
+    pass
+
+class SeasonTests(BaseCase):
+    def test_table(self):
+        return 1
+    def helper(self):
+        return 2
+
+class TestPlanner:
+    def __init__(self):
+        pass
+    def test_never_collected(self):
+        return 1
 `;
 
 async function marked(path: boolean) {
@@ -73,6 +88,7 @@ describe("Python test cases", () => {
       "PlayerTests.setUp": "hook:PlayerTests",
       "PlayerTests.test_goal": "case:PlayerTests",
       "PlayerTests.testGoal": "case:PlayerTests",
+      "SeasonTests.test_table": "case:SeasonTests",
     });
   });
 
