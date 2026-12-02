@@ -19,10 +19,34 @@ const MAIN_PARAM = /^\(\s*(?:\w+\s+)?\*testing\.M\s*\)/;
 /** `// Output:` and `// Unordered output:` — what makes an `ExampleX()` a test `go test` checks. */
 const EXAMPLE_OUTPUT = /^\s*\/\/\s*(?:Unordered output|Output):/i;
 
+/**
+ * `t.Run("name", testNewKit)` runs the function it is handed, yet the reading records a bare identifier
+ * argument as a value, not a call: the enclosing test would reach nothing of `testNewKit`. A function with a
+ * `*testing.T`/`*testing.B` parameter that hands a name on to that parameter's `Run` calls it — one call row, when
+ * the name is no parameter or local of the function (a table's `tc.fn` or a loop variable names nothing here).
+ */
+function addSubtestCalls(lines: readonly string[], fn: FunctionInfo): void {
+  const head = lines[fn.line - 1] ?? "";
+  const handle = /([A-Za-z_]\w*)\s+\*testing\.[TB]\b/.exec(head)?.[1];
+  if (!handle || fn.endLine < fn.line) return;
+  const body = lines.slice(fn.line - 1, fn.endLine);
+  const run = new RegExp(String.raw`(?<![\w.])${handle}\.Run\(\s*(?:"(?:[^"\\]|\\.)*"|[^,()]+)\s*,\s*([A-Za-z_]\w*)\s*\)`, "g");
+  const known = new Set(fn.calls.map((c) => c.name));
+  body.forEach((text, row) => {
+    for (const m of text.matchAll(run)) {
+      const name = m[1]!;
+      if (known.has(name) || fn.params.some((p) => p.name === name) || new RegExp(String.raw`\b${name}\s*(?:,\s*\w+\s*)*:=|\bvar\s+${name}\b`).test(body.join("\n"))) continue;
+      known.add(name);
+      fn.calls.push({ name, kind: "internal", target: null, line: fn.line + row, column: m.index! + m[0].lastIndexOf(name) });
+    }
+  });
+}
+
 /** Marks the cases (and `TestMain`) among a file's top-level functions, in place. */
 export function markGoTests(lines: readonly string[], fns: FunctionInfo[]): FunctionInfo[] {
   for (const fn of fns) {
     if (fn.name === "<setup>" || fn.line < 1) continue;
+    addSubtestCalls(lines, fn);
     const head = /^func\s+([A-Za-z_]\w*)\s*(\(.*)$/.exec(lines[fn.line - 1] ?? "");
     // A method (`func (s *Suite) TestX`) or a function variable has no such head here.
     if (!head || head[1] !== fn.name) continue;
@@ -30,7 +54,7 @@ export function markGoTests(lines: readonly string[], fns: FunctionInfo[]): Func
     if (!prefix) continue;
     const rest = head[2]!;
     if (fn.name === "TestMain" && MAIN_PARAM.test(rest)) {
-      fn.testCase = { title: fn.name, path: [], kind: "hook" };
+      fn.testCase = { title: fn.name, path: [], kind: "hook", scope: "folder" };
     } else if (prefix === "Example") {
       if (/^\(\s*\)/.test(rest) && lines.slice(fn.line, Math.max(fn.endLine, fn.line)).some((l) => EXAMPLE_OUTPUT.test(l))) fn.testCase = { title: fn.name, path: [], kind: "case" };
     } else if (PARAM[prefix]!.test(rest)) {

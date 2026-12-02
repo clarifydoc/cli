@@ -83,4 +83,33 @@ func TestGarageSuite(t *testing.T) { suite.Run(t, new(GarageSuite)) }
     expect(marks).toEqual({ "GarageSuite.SetupTest": "hook:GarageSuite", "GarageSuite.TestAddCar": "case:GarageSuite" });
     expect(r.functions.find((f) => f.name === "TestGarageSuite")?.testCase?.kind).toBe("case");
   });
+
+  it("states the call a subtest passed by name makes; TestMain is a folder-scoped hook", () => {
+    const src = `package garage
+
+import "testing"
+
+func testNewCar(t *testing.T) { Build() }
+
+func testOldCar(t *testing.T) { Build() }
+
+func TestMain(m *testing.M) { m.Run() }
+
+func TestCars(t *testing.T) {
+	t.Run("new", testNewCar)
+	t.Run("inline", func(t *testing.T) { Build() })
+	for _, tc := range cases {
+		t.Run(tc.name, tc.run)
+	}
+	fn := testOldCar
+	t.Run("old", fn)
+}
+`;
+    const fns = extractWithRegex(src, "garage/car_test.go", "go").functions;
+    const calls = fns.find((f) => f.name === "TestCars")!.calls.map((c) => c.name);
+    expect(calls).toContain("testNewCar");
+    expect(calls).not.toContain("fn");
+    expect(calls).not.toContain("tc.run");
+    expect(fns.find((f) => f.name === "TestMain")?.testCase).toEqual({ title: "TestMain", path: [], kind: "hook", scope: "folder" });
+  });
 });
