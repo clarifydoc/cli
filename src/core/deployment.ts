@@ -84,7 +84,7 @@ interface YamlLine {
 }
 
 /** Cut a `#` comment off a YAML line, ignoring `#` inside quotes and inside a word. */
-function stripComment(raw: string): string {
+export function stripComment(raw: string): string {
   let inS = false;
   let inD = false;
   for (let i = 0; i < raw.length; i++) {
@@ -99,7 +99,7 @@ function stripComment(raw: string): string {
 }
 
 /** Drop one pair of matching surrounding quotes, if present. */
-function unquote(s: string): string {
+export function unquote(s: string): string {
   const t = s.trim();
   if (t.length >= 2 && ((t[0] === '"' && t.endsWith('"')) || (t[0] === "'" && t.endsWith("'")))) {
     return t.slice(1, -1);
@@ -124,7 +124,7 @@ function splitKeyValue(text: string): { key: string; value: string } | null {
 }
 
 /** Parse an inline `[a, b]` sequence; null when the value is not one. */
-function parseInlineArray(v: string): YamlValue[] | null {
+export function parseInlineArray(v: string): YamlValue[] | null {
   const t = v.trim();
   if (!t.startsWith("[") || !t.endsWith("]")) return null;
   const inner = t.slice(1, -1).trim();

@@ -6,7 +6,7 @@ import { commandWords } from "./dockerfiles.js";
 import { insideRoot } from "./inside-root.js";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
 import { byOrdinal } from "./ordinal.js";
-import { DOT_SEARCH, findInfraFiles, parseSimpleYaml, type YamlMap, type YamlValue } from "./deployment.js";
+import { DOT_SEARCH, findInfraFiles, parseInlineArray, parseSimpleYaml, stripComment, unquote, type YamlMap, type YamlValue } from "./deployment.js";
 import { diskFileExists } from "./config-files.js";
 import { readTextFileSync } from "./read-text-file.js";
 import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
@@ -314,6 +314,8 @@ const KUSTOMIZE_LISTS: Record<string, FileReference["construct"]> = {
 };
 const KUSTOMIZE_PATH_KEYS = new Set(["patches", "patchesJson6902"]);
 const KUSTOMIZE_GENERATORS = new Set(["configMapGenerator", "secretGenerator"]);
+/** A generator's keys naming files as a block list; `env` (one file, `key=value` free) is also read written inline. */
+const GENERATOR_FILE_KEYS = new Set(["files", "envs"]);
 const KEY_RE = /^([A-Za-z_][\w.-]*):(?:[ \t]+(.*))?$/;
 const BLOCK_MARK_RE = /^[|>][+-]?\d*$/;
 
@@ -328,22 +330,17 @@ function untagged(v: string): string {
   return yamlScalar(v.slice(k));
 }
 
-/** A scalar as written on its line: quotes dropped, a trailing ` #` comment cut by one forward scan. */
-function yamlScalar(raw: string): string {
-  const v = raw.trim();
-  const q = v[0];
-  if (q === '"' || q === "'") {
-    const close = v.indexOf(q, 1);
-    return close > 0 ? v.slice(1, close) : v;
-  }
-  for (let k = v.indexOf("#"); k > 0; k = v.indexOf("#", k + 1)) if (v[k - 1] === " " || v[k - 1] === "\t") return v.slice(0, k).trimEnd();
-  return v;
-}
+/** A scalar as written on its line: a trailing ` #` comment cut (quote-aware), quotes dropped. */
+const yamlScalar = (raw: string): string => unquote(stripComment(raw));
+
+/** A generator `files` item: `key=path` names the path after the first `=`. */
+const afterEquals = (item: string): string => { const at = item.indexOf("="); return at < 0 ? item : item.slice(at + 1); };
 
 /** The items of a value after `key:` or `- `: a flow list `[a, b]` or one scalar; inline YAML (a map, a block, `k: v`) is no path. */
 function yamlItems(raw: string): string[] {
   const v = untagged(yamlScalar(raw));
-  if (v.startsWith("[") && v.endsWith("]")) return v.slice(1, -1).split(",").map((x) => untagged(yamlScalar(x))).filter((x) => !yamlNull(x));
+  const flow = parseInlineArray(v);
+  if (flow) return flow.map((x) => untagged(String(x))).filter((x) => !yamlNull(x));
   if (yamlNull(v) || v.startsWith("{") || v.startsWith("[") || BLOCK_MARK_RE.test(v) || v.includes(": ") || v.endsWith(":")) return [];
   return [v];
 }
@@ -360,6 +357,12 @@ export function kustomizationNames(text: string): RawReference[] {
   let section: string | undefined;
   let sub: { key: string; col: number } | undefined;
   let block = -1;
+  const pushGenerator = (items: string[], subKey: string, line: number): void => {
+    for (const p of items) {
+      const path = subKey === "files" ? afterEquals(p) : p;
+      if (path) out.push({ construct: "generator", path, line });
+    }
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const indent = line.length - line.trimStart().length;
@@ -388,19 +391,14 @@ export function kustomizationNames(text: string): RawReference[] {
     } else if (KUSTOMIZE_GENERATORS.has(section)) {
       if (key) {
         sub = { key: key[1]!, col: keyCol };
-        if (key[2] !== undefined && (sub.key === "files" || sub.key === "envs" || sub.key === "env")) {
-          for (const p of yamlItems(key[2])) { const path = sub.key === "files" ? afterEquals(p) : p; if (path) out.push({ construct: "generator", path, line: i + 1 }); }
-        }
-      } else if (dash && sub && indent >= sub.col && (sub.key === "files" || sub.key === "envs")) {
-        for (const p of yamlItems(content)) { const path = sub.key === "files" ? afterEquals(p) : p; if (path) out.push({ construct: "generator", path, line: i + 1 }); }
+        if (key[2] !== undefined && (GENERATOR_FILE_KEYS.has(sub.key) || sub.key === "env")) pushGenerator(yamlItems(key[2]), sub.key, i + 1);
+      } else if (dash && sub && indent >= sub.col && GENERATOR_FILE_KEYS.has(sub.key)) {
+        pushGenerator(yamlItems(content), sub.key, i + 1);
       }
     }
   }
   return out;
 }
-
-/** A generator `files` item: `key=path` names the path after the first `=`. */
-const afterEquals = (item: string): string => { const at = item.indexOf("="); return at < 0 ? item : item.slice(at + 1); };
 
 /** A path that names a remote kustomization or resource (a URL, `github.com/org/repo`, `?ref=`), never a file here. */
 const remoteResource = (p: string): boolean => /^(?:github\.com|gitlab\.com|bitbucket\.org)\//i.test(p) || p.includes("?") || /\.git(?:\/|$)/.test(p);
@@ -632,24 +630,28 @@ export function withReferenceEdges(componentGraph: Record<string, string[]>, ref
   return out;
 }
 
+/** The most infrastructure files of one kind read from a repository. */
+const INFRA_FILE_CAP = 500;
+
+/** A glob's hits as posix paths, each once, in ordinal order, at most `INFRA_FILE_CAP`. */
+const capFound = (found: readonly string[]): string[] => [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, INFRA_FILE_CAP);
+
 /** The GitHub workflows (`.github/workflows/*.yml|yaml`) and the composite actions (`action.yml|yaml`) under `absRoot`, repo-relative, capped. */
 export async function findWorkflowFiles(absRoot: string): Promise<string[]> {
   const found = await glob(["**/.github/workflows/*.{yml,yaml}", "**/action.{yml,yaml}"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 8 });
-  return [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 500);
+  return capFound(found);
 }
 
 /** The kustomization files (`kustomization.yaml`, `.yml`, `Kustomization`) under `absRoot`, repo-relative, capped. */
 export async function findKustomizationFiles(absRoot: string): Promise<string[]> {
   const found = await glob(["**/kustomization.{yaml,yml}", "**/Kustomization"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 });
-  return [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 500);
+  return capFound(found);
 }
 
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
 export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
-  const { composeFiles, dockerfiles } = await findInfraFiles(projectRoot);
-  const workflowFiles = await findWorkflowFiles(projectRoot);
-  const kustomizationFiles = await findKustomizationFiles(projectRoot);
-  if (composeFiles.length === 0 && dockerfiles.length === 0 && workflowFiles.length === 0 && kustomizationFiles.length === 0 && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
+  const [{ composeFiles, dockerfiles }, workflowFiles, kustomizationFiles] = await Promise.all([findInfraFiles(projectRoot), findWorkflowFiles(projectRoot), findKustomizationFiles(projectRoot)]);
+  if ([composeFiles, dockerfiles, workflowFiles, kustomizationFiles].every((l) => l.length === 0) && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
   return infraReferences({
     composeFiles,
     dockerfiles,
