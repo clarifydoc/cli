@@ -5,6 +5,7 @@ import { callStep, nameCall, patternNamedCall, type CalleeStep } from "../shared
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { scalaDiCallPatterns } from "./di.js";
 import { idStep } from "../shared/callee-names.js";
+import { extendsScalaTestStyle, scalaTestSpans } from "./scalatest.js";
 
 /** How many calls deep a chain is named (the linker types each step through declared return types). */
 const CHAIN_DEPTH = 8;
@@ -24,6 +25,10 @@ interface Walk {
   text: string;
   topLevel: PatternCallName[];
   functions: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] }>;
+  /** A subtree the walk leaves out (a registration of a spec read as a function of its own). */
+  skip?: (node: TSNode) => boolean;
+  /** Whether the file imports ScalaTest: a class extending a style is a spec only then. */
+  scalaTest: boolean;
 }
 
 /**
@@ -43,7 +48,7 @@ interface Walk {
  */
 export function readScalaTree(root: TSNode, text: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
-  const walk: Walk = { text, topLevel, functions: [] };
+  const walk: Walk = { text, topLevel, functions: [], scalaTest: text.includes("org.scalatest") };
   visit(root, topLevel, walk);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   return {
@@ -64,6 +69,7 @@ function visit(node: TSNode, owner: PatternCallName[] | null, walk: Walk, lend: 
 }
 
 function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, lend: PatternCallName[] | null = null): void {
+  if (walk.skip?.(node)) return;
   if (FUNCTIONS.has(node.type)) {
     const name = node.childForFieldName("name");
     const calls: PatternCallName[] = [];
@@ -76,6 +82,7 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, le
     return;
   }
   if (TYPES.has(node.type)) {
+    if (walk.scalaTest && node.type === "class_definition" && extendsScalaTestStyle(node)) readSpec(node, walk);
     visit(node, owner === walk.topLevel ? null : owner, walk);
     return;
   }
@@ -161,4 +168,15 @@ function constructionName(node: TSNode): PatternCallName | null {
   const leaf = names.at(-1)!;
   const name = names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf;
   return { name, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column };
+}
+
+/** A ScalaTest spec's registrations as functions of the file (`scalatest.ts`): each reads its own block's calls into a scratch walk, so a `def` written inside is read once, by the main walk. */
+function readSpec(cls: TSNode, walk: Walk): void {
+  const name = cls.childForFieldName("name")?.text;
+  if (!name) return;
+  walk.functions.push(...scalaTestSpans(cls, name, (block, skip) => {
+    const calls: PatternCallName[] = [];
+    visitNode(block, calls, { text: walk.text, topLevel: [], functions: [], scalaTest: false, skip });
+    return calls;
+  }));
 }

@@ -1,7 +1,8 @@
 import { constantString } from "./constant-expr.js";
 import { markMarkedTests } from "../shared/test-attributes.js";
+import { kotestRegistration, kotestRegistrations, kotestSpecBodies } from "./kotest.js";
 import { jvmMemberEffects } from "./member-effects.js";
-import type { ModuleBindingInfo } from "../../../types/analysis.js";
+import type { CallInfo, ModuleBindingInfo } from "../../../types/analysis.js";
 import type { Node } from "web-tree-sitter";
 import { FunctionClassExtractor } from "../../functions-classes/base.js";
 import type { FunctionInfo, ClassInfo, ParamInfo, PropertyInfo, Language } from "../../functions-classes/base.js";
@@ -214,6 +215,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       isAnnotationType ||
       node.children.some((c) => c.type === "interface");
     if (body) this.collectMembers(body, lang, methods, properties, primary, isInterface);
+    if (lang === "kotlin") this.collectKotestTests(node, name, methods);
     // Kotlin `data class Dto(val a: String)` and a Java `record Dto(String a)`
     // declare their fields in the header, not the body — the request-model
     // shape in both languages. Without these, DTOs have zero properties.
@@ -269,6 +271,44 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
     };
+  }
+
+  /**
+   * A Kotest spec's registrations (`test("signs") { … }`, `"adds" { … }`, `beforeTest { … }`) as methods of the spec named by their
+   * title path, each with the calls of its own lambda (a registration nested in it is a method of its own) and the locals the
+   * suites around it declare. What the spec's own body does outside a registration is its constructor's.
+   */
+  private collectKotestTests(cls: Node, className: string, methods: FunctionInfo[]): void {
+    const bodies = kotestSpecBodies(cls, () => cls.tree.rootNode.text);
+    if (!bodies) return;
+    const skip = (n: Node): boolean => kotestRegistration(n) !== null;
+    const own = (root: Node): CallInfo[] => withCallNarrowing(undefined, () => extractCalls(root, "kotlin", skip));
+    // The statements a lambda or `init` block declares directly: what a registration below it reads as locals.
+    const declared = (root: Node): LocalType[] =>
+      root.children.find((c) => c.type === "statements")?.children.filter((c) => c.type === "property_declaration").flatMap((c) => extractLocalTypes(c, "kotlin")) ?? [];
+    const setup = methods.find((m) => m.name === "constructor");
+    for (const body of bodies) {
+      const calls = own(body);
+      if (setup && calls.length) setup.calls = [...setup.calls, ...calls];
+      for (const reg of kotestRegistrations(body)) {
+        const titles = reg.suites.map((s) => s.title);
+        const localTypes = extractLocalTypes(reg.lambda, "kotlin");
+        const have = new Set(localTypes.map((l) => l.name));
+        for (const outer of [...reg.suites.map((s) => s.lambda).reverse(), body]) {
+          for (const l of declared(outer)) if (!have.has(l.name)) { have.add(l.name); localTypes.push(l); }
+        }
+        methods.push({
+          // `::` would read as the `file::symbol` separator; the title itself stays as written.
+          name: [...titles, reg.title].join(" › ").replace(/::/g, ":"),
+          params: [], returnType: null, isAsync: false, isExported: true, visibility: "public", decorators: [],
+          calls: own(reg.lambda),
+          line: reg.node.startPosition.row + 1,
+          endLine: reg.node.endPosition.row + 1,
+          ...(localTypes.length > 0 ? { localTypes } : {}),
+          testCase: { title: reg.title, path: [className, ...titles], kind: reg.kind },
+        });
+      }
+    }
   }
 
   /**

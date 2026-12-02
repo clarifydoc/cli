@@ -2443,6 +2443,8 @@ export interface ParsedFunctionSpan {
   /** The class whose body declares it, by name: a member the class pass could not read is still adopted by it, even on the class's own line. */
   owner?: string;
   calls: CallInfo[];
+  /** What a test runner makes of it, where the parser reads a registration (a ScalaTest `"x" should "y" in { … }`) as the function (`FunctionInfo.testCase`). */
+  testCase?: import("./analysis.js").FunctionInfo["testCase"];
   /** The function-value steps its body states (`FunctionInfo.valueFlow`). */
   valueFlow?: ValueFlowFact[];
 }

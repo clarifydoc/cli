@@ -2,6 +2,7 @@ import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../
 import { extractClassesWithSpec, findEndLine, splitBracketedArgs, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
+import { markSpockTests } from "./spock.js";
 
 /**
  * Groovy regex spec (Grails, Spock, Gradle-free Groovy, Jenkins pipelines).
@@ -241,6 +242,7 @@ export const groovySpec: RegexLangSpec = {
       cls.implements = interfaces;
       cls.methods = dropNestedClosures(lines, cls.methods);
     }
+    markSpockTests(lines, classes);
     return classes;
   },
   postProcessFunctions: (lines, fns) => dropNestedClosures(lines, fns),

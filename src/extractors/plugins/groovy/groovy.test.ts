@@ -226,3 +226,36 @@ describe("GORM entities", () => {
     expect(extractEntities(analyze(src), src, "groovy").entities).toEqual([]);
   });
 });
+
+describe("Spock features marked as test cases", () => {
+  const SPEC = `package league
+import spock.lang.Specification
+class ClubSpec extends Specification {
+  def squad = new Squad()
+  def setup() { squad.release("x") }
+  def "signs a player"() {
+    when:
+    squad.sign("Ann")
+    then:
+    1 * coach.check(_)
+  }
+  @Unroll
+  def 'releases #name'() { expect: squad.release(name) where: name << ["a"] }
+  def helperMethod() { squad.sign("h") }
+}
+class Plain { def "quoted"() { } }
+`;
+  it("marks quoted feature methods as cases and setup/cleanup as hooks; a helper and a non-spec class stay unmarked", () => {
+    const a = extractWithRegex(SPEC, "src/test/groovy/ClubSpec.groovy", "groovy");
+    const marks = (n: string) => a.classes.find((c) => c.name === n)!.methods.map((m) => [m.name, m.testCase?.kind ?? null]);
+    expect(marks("ClubSpec")).toEqual([["setup", "hook"], ["signs a player", "case"], ["releases #name", "case"], ["helperMethod", null]]);
+    expect(a.classes.find((c) => c.name === "ClubSpec")!.methods[1]!.testCase).toEqual({ title: "signs a player", path: ["ClubSpec"], kind: "case" });
+    expect(a.classes.find((c) => c.name === "ClubSpec")!.methods[1]!.calls.map((c) => c.name)).toContain("squad.sign");
+    expect(marks("Plain").every(([, k]) => k === null)).toBe(true);
+  });
+
+  it("marks nothing in a file that does not import Spock", () => {
+    const a = extractWithRegex(SPEC.replace("spock.lang", "league.lang"), "src/test/groovy/ClubSpec.groovy", "groovy");
+    expect(a.classes.flatMap((c) => c.methods).some((m) => m.testCase)).toBe(false);
+  });
+});

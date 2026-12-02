@@ -52,3 +52,55 @@ describe("test marks are scoped by core's test-file verdict", () => {
     expect(classes.flatMap((c) => c.methods).filter((m) => m.testCase)).toEqual([]);
   });
 });
+
+describe("Kotest string specs: each registration is a method of the spec", () => {
+  const SPEC = `import io.kotest.core.spec.style.FunSpec
+class ClubSpec : FunSpec({
+  val squad = Squad()
+  beforeTest { coach.reset() }
+  test("signs a player") { squad.sign("Ann") }
+  context("outer") {
+    val kit = Kit()
+    test("releases") { squad.release(kit.pick()) }
+  }
+})
+class NameSpec : StringSpec({
+  "adds names" { Squad().sign("n") }
+})
+class DescSpec : DescribeSpec({
+  describe("club") { it("signs") { Squad().sign("d") } }
+})
+class BehSpec : BehaviorSpec({
+  given("a club") { \`when\`("signing") { then("it counts") { Squad().sign("b") } } }
+})
+class Classic : FunSpec() {
+  init { test("in init") { Squad().sign("i") } }
+}
+class Plain { fun run() { test("not a spec") { Squad().sign("x") } } }
+class Helper { fun test(name: String, block: () -> Unit) { block() } }
+`;
+  it("names each test by its title path with its own calls, hooks and suites marked", async () => {
+    const classes = await classesOf(SPEC, "kotlin");
+    const by = (n: string) => classes.find((c) => c.name === n)!;
+    const rows = (n: string) => by(n).methods.filter((m) => m.testCase).map((m) => [m.name, m.testCase!.kind, m.testCase!.path.join("/"), m.calls.map((c) => c.name).join(",")]);
+    expect(rows("ClubSpec")).toEqual([
+      ["beforeTest", "hook", "ClubSpec", "coach.reset"],
+      ["signs a player", "case", "ClubSpec", "squad.sign"],
+      ["outer", "suite", "ClubSpec", "Kit"],
+      ["outer › releases", "case", "ClubSpec/outer", "squad.release,kit.pick"],
+    ]);
+    // What the body does outside a registration is the constructor's; a suite's local types its tests' receivers.
+    expect(by("ClubSpec").methods.find((m) => m.name === "constructor")!.calls.map((c) => c.name)).toEqual(["new FunSpec", "Squad"]);
+    expect(by("ClubSpec").methods.find((m) => m.name === "outer › releases")!.localTypes!.map((l) => `${l.name}:${l.type}`)).toEqual(["kit:Kit", "squad:Squad"]);
+    expect(rows("NameSpec")).toEqual([["adds names", "case", "NameSpec", "Squad().sign,Squad"]]);
+    expect(rows("DescSpec").map((r) => r[0])).toEqual(["club", "club › signs"]);
+    expect(rows("BehSpec").map((r) => [r[0], r[1]])).toEqual([["a club", "suite"], ["a club › signing", "suite"], ["a club › signing › it counts", "case"]]);
+    expect(rows("Classic").map((r) => r[0])).toEqual(["in init"]);
+  });
+
+  it("leaves a test(…) { } call outside a spec alone", async () => {
+    const classes = await classesOf(SPEC, "kotlin");
+    for (const n of ["Plain", "Helper"]) expect(classes.find((c) => c.name === n)!.methods.some((m) => m.testCase)).toBe(false);
+    expect(classes.find((c) => c.name === "Plain")!.methods[0]!.calls.map((c) => c.name)).toContain("test");
+  });
+});
