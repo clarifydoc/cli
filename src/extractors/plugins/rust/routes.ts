@@ -82,7 +82,7 @@ const MERGE_RE = /\.\s*merge\s*\(\s*((?:\w+::)*\w+)\s*\(/;
  * line that opens with `league_core::clubs::routes()` followed by `.` (the chain on the same or the next line). A `let`, a
  * `return` or an argument never matches: the callee must open the body or the statement.
  */
-const WRAPPED_ROUTER_RE = /(?:^\s*(?:return\s+)?|\{\s*)((?:\w+::)+\w+)\s*\(\s*\)\s*(\.|$)/;
+const WRAPPED_ROUTER_RE = /(?:^\s*(return\s+)?|\{\s*)((?:\w+::)+\w+)\s*\(\s*\)\s*(\.|$)/;
 /**
  * Whether the expression starting at `from` is the value its block returns: the scan ends at an unmatched closer (a tail
  * expression, `{ a::routes().route(…) }`) rather than at a top-level `;` (a discarded statement), unless the statement is
@@ -355,11 +355,10 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     // A fn returning another module's router, extended: its routes are the callee's, so the callee is nested at no prefix.
     if (currentFn !== "" && here.length === 0 && !merge) {
       const w = WRAPPED_ROUTER_RE.exec(line);
-      if (w && !/^(?:self|Self)::/.test(w[1]!)) {
-        const calleeAt = lineStart[i]! + w.index + w[0].indexOf(w[1]!);
-        const isReturn = /\breturn\s+$/.test(w[0].slice(0, w[0].indexOf(w[1]!)));
-        const rest = !isReturnedValue(wholeText, calleeAt, isReturn) ? false : w[2] === "." ? true : /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? "");
-        if (rest) crossCalls.push({ prefix: withEnclosing(lineStart[i]! + w.index, ""), callee: w[1]!, owner: currentFn });
+      if (w && !/^(?:self|Self)::/.test(w[2]!)) {
+        const calleeAt = lineStart[i]! + w.index + w[0].indexOf(w[2]!);
+        const rest = isReturnedValue(wholeText, calleeAt, w[1] !== undefined) && (w[3] === "." || /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? ""));
+        if (rest) crossCalls.push({ prefix: withEnclosing(lineStart[i]! + w.index, ""), callee: w[2]!, owner: currentFn });
       }
     }
 

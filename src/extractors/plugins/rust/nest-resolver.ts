@@ -14,6 +14,11 @@ import { moduleOf, resolvePath } from "./rocket-mounts.js";
  * nested fn composes. Same-file callees were composed per file already.
  */
 /** A file under a crate's `examples/`, `benches/` or `tests/` is a program of its own: no nest names it by a module path. */
+/** The most full prefixes one fn's routes are stated under; a fn placed under more leaves them as written. */
+const MAX_PLACEMENTS = 8;
+/** The deepest chain of nests read; a deeper one is left as written. */
+const MAX_NEST_DEPTH = 8;
+
 const TARGET_DIR_RE = /(?:^|\/)(?:examples|benches|tests)\//;
 
 export const rustNestResolver: RouteResolver = {
@@ -149,16 +154,14 @@ export const rustNestResolver: RouteResolver = {
       }
     }
 
-    /** The most full prefixes one fn's routes are stated under; a fn placed under more leaves them as written. */
-    const MAX_PLACEMENTS = 8;
     /**
      * Every distinct full prefix a root fn is mounted at: each incoming nest composed with the prefixes its own fn is
-     * mounted at. A fn nothing nests has the one prefix "" (its routes stay as written); a chain deeper than 8 or one
+     * mounted at. A fn nothing nests has the one prefix "" (its routes stay as written); a chain deeper than `MAX_NEST_DEPTH` or one
      * placed at too many prefixes is left as written.
      */
     const totalsFor = (e: Entry, root: string, depth = 0): string[] => {
       const list = incoming.get(`${e.file.filePath}\0${root}`);
-      if (!list || depth > 8) return [""];
+      if (!list || depth > MAX_NEST_DEPTH) return [""];
       const out = new Set<string>();
       for (const n of list) {
         const up = rootOf(n.from, n.owner);
@@ -173,7 +176,6 @@ export const rustNestResolver: RouteResolver = {
         const owner = e.facts.owners[r.line ?? 0];
         if (owner === undefined || owner === "") return [r];
         const adds = totalsFor(e, rootOf(e, owner).root);
-        if (adds.length === 1 && adds[0] === "") return [r];
         return adds.map((add) => add === "" ? r : { ...r, path: `${add.replace(/\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/" });
       });
     }

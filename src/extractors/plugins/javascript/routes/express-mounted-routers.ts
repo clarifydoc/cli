@@ -83,6 +83,8 @@ interface MountSite {
 const ROUTER_DELEGATE = "express-router-delegate";
 const ROUTER_CALLBACK = "express-router-callback";
 const CALLBACK_CAP = 4;
+/** The facts only this pass reads: dropped from the summary once it ran. */
+const TRANSIENT = new Set([MOUNT_SITE, ROUTER_DELEGATE, ROUTER_CALLBACK]);
 const SITE_CAP = 120;
 // A fact needs a `.use` call, a quoted `express` (a helper call's file) or a `Router` (a factory call).
 const GATE = /['"]express['"]|Router|\.\s*use\b/;
@@ -217,8 +219,7 @@ function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>,
     const line = at.startPosition.row + 1;
     if (member === undefined && express && declared.has(c) && c !== name) sameFile.push({ d: { fn: name, call: c, sameFile: true }, line });
     else if (imported.has(head) && ((member ?? head) === name && paramNames(fnNode).length === 0 || (value?.type === "identifier" && routedOn.has(value.text) && express))) {
-      const callbacks: Array<{ index: number; name: string }> = [];
-      argsOf(call!).forEach((a, index) => { if (a.type === "identifier" && callbacks.length < CALLBACK_CAP) callbacks.push({ index, name: a.text }); });
+      const callbacks = argsOf(call!).flatMap((a, index) => (a.type === "identifier" ? [{ index, name: a.text }] : [])).slice(0, CALLBACK_CAP);
       found.push({ d: { fn: name, call: c, ...(callbacks.length > 0 ? { callbacks } : {}) }, line });
     }
   };
@@ -483,7 +484,6 @@ export const expressMountedRoutersResolver: RouteResolver = {
     const delegates: Array<{ a: FileAnalysis; fn: string; call: string; line: number; sameFile?: true; callbacks?: RouterDelegate["callbacks"] }> = [];
     const callbackParams = new Map<string, Set<number>>();
     const called = new Set<string>();
-    const factoryFiles: FileAnalysis[] = [];
     const siteFiles: Array<{ a: FileAnalysis; sites: Array<{ line: number; site: MountSite }> }> = [];
     for (const a of analyses) {
       const sites: Array<{ line: number; site: MountSite }> = [];
@@ -500,7 +500,6 @@ export const expressMountedRoutersResolver: RouteResolver = {
         else if (f.kind === ROUTER_CALLBACK) {
           const c = f.data as RouterCallback;
           (callbackParams.get(`${a.filePath}#${c.fn}`) ?? callbackParams.set(`${a.filePath}#${c.fn}`, new Set()).get(`${a.filePath}#${c.fn}`)!).add(c.param);
-          if (factoryFiles[factoryFiles.length - 1] !== a) factoryFiles.push(a);
         } else if (f.kind === ROUTER_CALL) called.add((f.data as RouterCall).callee.replace(/^.*\./, ""));
         else if (f.kind === MOUNT_SITE) sites.push({ line: f.line, site: f.data as MountSite });
       }
@@ -562,9 +561,7 @@ export const expressMountedRoutersResolver: RouteResolver = {
       }
     }
     // The facts served their pass: no later reader needs them, so the summary does not carry them.
-    for (const { a } of siteFiles) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== MOUNT_SITE);
-    for (const { a } of delegates) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== ROUTER_DELEGATE);
-    for (const a of factoryFiles) a.routeFacts = a.routeFacts!.filter((f) => f.kind !== ROUTER_CALLBACK);
+    for (const a of analyses) if (a.routeFacts?.some((f) => TRANSIENT.has(f.kind))) a.routeFacts = a.routeFacts.filter((f) => !TRANSIENT.has(f.kind));
     const queue = [...blocked];
     const seen = new Set(queue);
     while (queue.length > 0) {

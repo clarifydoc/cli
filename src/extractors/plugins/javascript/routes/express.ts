@@ -545,7 +545,15 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               const names = middlewareCalleeNames(middlewareArgNodes);
               if (names.length > 0) route.middlewareCalls = names;
               if (mountModule !== null) route.mountModule = mountModule;
-              routeMeta.set(route, { receiver, guards, params, ...(constant !== null || factoryHandler ? { needsRouter: true as const } : {}), ...(pathParam ? { pathParam } : {}), ...((constant !== null || factoryHandler) && receiverNode?.type === "identifier" && typedRouterParam(node, receiverNode.text) ? { typedRouter: true as const } : {}) });
+              const needsRouter = constant !== null || factoryHandler;
+              routeMeta.set(route, {
+                receiver,
+                guards,
+                params,
+                ...(needsRouter ? { needsRouter: true as const } : {}),
+                ...(pathParam ? { pathParam } : {}),
+                ...(needsRouter && receiverNode?.type === "identifier" && typedRouterParam(node, receiverNode.text) ? { typedRouter: true as const } : {}),
+              });
               routes.push(route);
             }
           }
@@ -668,17 +676,17 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
   }
 }
 
-/**
- * A route whose path is a constant (`router.get(ROUTES.CARS, h)`) or whose handler is a call has
- * the shape of a client request (`this.requests.put(routes.password, payload)`): it stays only on a receiver the file
- * shows is a router — one made by a router factory, or one registering a route by a literal path.
- */
 /** A parameter typed as a router (`function registerClubs(router: Router)`) is one, whoever hands it: read in the function the route sits in only. */
 function typedRouterParam(at: Node, name: string): boolean {
   const params = enclosingFunctionNode(at)?.childForFieldName("parameters");
   return !!params && params.namedChildren.some((p) => p.childForFieldName("pattern")?.text === name && /^\??\s*:\s*(?:express\.)?I?Router$/.test(p.childForFieldName("type")?.text ?? ""));
 }
 
+/**
+ * A route whose path is a constant (`router.get(ROUTES.CARS, h)`) or whose handler is a call has
+ * the shape of a client request (`this.requests.put(routes.password, payload)`): it stays only on a receiver the file
+ * shows is a router — one made by a router factory, or one registering a route by a literal path.
+ */
 function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): void {
   if (!routes.some((r) => routeMeta.get(r)?.needsRouter)) return;
   const routers = routerFactoryNames(sourceText);
