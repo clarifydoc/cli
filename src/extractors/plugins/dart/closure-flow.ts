@@ -77,3 +77,58 @@ function bareHandler(lines: readonly string[], closure: FunctionInfo): { call: s
   const bare = BARE_CALLBACK.exec((lines[closure.line - 1] ?? "").slice(call.column));
   return bare && bare[1] === call.name ? { call: call.name, member: bare[2]! } : null;
 }
+
+/** A pop that hands a value back: `Navigator.of(ctx).pop(true)`, `Navigator.pop(ctx, choice)`, `context.pop(choice)`. */
+const POP_WITH_VALUE = /\.of\([^()]*\)\s*\.pop\s*(?:<[^<>()]*>)?\(\s*[^\s)]|\bNavigator\.pop\s*(?:<[^<>()]*>)?\(\s*[^,()]+,\s*\S|\bcontext\.pop\s*(?:<[^<>()]*>)?\(\s*[^\s)]/;
+/** The statement that shows a dialog or sheet and waits for it: `final sure = await showAlertSheet<bool>(`, `await pushPage(`. */
+const AWAITED_SHOW = /\bawait\s+[\w.!]*(?:show|push|open)\w*\s*(?:<[^<>()]*>)?\(/;
+
+/**
+ * A closure that pops with a value, written inside the call a method awaits (`final sure = await showSheet(… onTap: () =>
+ * Navigator.of(context).pop(true) …)`), hands that value to the code after the call: a click on it goes on to what the
+ * method does with the answer (`if (sure) await api.sell()`). The closure gets a call to that method — read like any
+ * call of a closure to a method of its class, so reach walks from the click through the method's own calls. A pop with
+ * no value (the answer is null, the method ignores it), a sheet nobody awaits, and a closure whose innermost enclosing
+ * function is another closure or `build` (a widget's build never awaits) get none.
+ */
+export function dialogResultContinuations(lines: readonly string[], analysis: FileAnalysis): void {
+  const closures = analysis.functions.filter((f) => CLOSURE_NAME.test(f.name));
+  if (closures.length === 0) return;
+  const named: FunctionInfo[] = [];
+  for (const cls of analysis.classes) for (const m of cls.methods) named.push(m);
+  for (const fn of analysis.functions) if (!CLOSURE_NAME.test(fn.name) && fn.name !== "<setup>") named.push(fn);
+  const innermost = (line: number): FunctionInfo | null => {
+    let best: FunctionInfo | null = null;
+    for (const f of [...named, ...closures]) {
+      if (f.line > line || f.endLine < line) continue;
+      if (!best || f.endLine - f.line < best.endLine - best.line) best = f;
+    }
+    return best;
+  };
+  for (const closure of closures) {
+    const body = lines.slice(closure.line - 1, closure.endLine).join("\n");
+    if (!POP_WITH_VALUE.test(body)) continue;
+    // The innermost function that is not the closure itself.
+    let enclosing: FunctionInfo | null = null;
+    for (const f of [...named, ...closures]) {
+      if (f === closure || f.line > closure.line || f.endLine < closure.endLine) continue;
+      if (!enclosing || f.endLine - f.line < enclosing.endLine - enclosing.line) enclosing = f;
+    }
+    if (!enclosing || CLOSURE_NAME.test(enclosing.name) || enclosing.name === "build" || enclosing.name.includes(".")) continue;
+    // The awaited statement: the nearest earlier line opening one, still unfinished where the closure starts.
+    let awaitLine = -1;
+    for (let i = closure.line - 2; i >= Math.max(enclosing.line - 1, closure.line - 90); i--) {
+      const text = lines[i]!;
+      const indent = text.length - text.trimStart().length;
+      if (AWAITED_SHOW.test(text)) {
+        const ended = lines.slice(i, closure.line - 1).some((l) => l.trimEnd().endsWith(";") && l.length - l.trimStart().length <= indent);
+        if (!ended) awaitLine = i + 1;
+        break;
+      }
+    }
+    // Written in the method itself, not in another closure it holds.
+    if (awaitLine < 0 || innermost(awaitLine) !== enclosing) continue;
+    if (closure.calls.some((c) => c.name === enclosing.name)) continue;
+    closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED" });
+  }
+}

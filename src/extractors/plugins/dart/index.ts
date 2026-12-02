@@ -1,5 +1,5 @@
 import { addDartElementTypes, fieldCollections } from "./element-types.js";
-import { BARE_CALLBACK, FLUTTER_EVENTS, closureValueFlow } from "./closure-flow.js";
+import { BARE_CALLBACK, FLUTTER_EVENTS, closureValueFlow, dialogResultContinuations } from "./closure-flow.js";
 import { addGetterReads } from "./getter-reads.js";
 import type {
   RouteInfo,
@@ -1395,6 +1395,7 @@ export const dartSpec: RegexLangSpec = {
   },
   extractValueFlow: (lines, analysis) => {
     closureValueFlow(lines, analysis);
+    dialogResultContinuations(lines, analysis);
     addGetterReads(lines, analysis);
   },
   extractScreens: (lines, filePath, classes) => extractFlutterScreens(lines, filePath, classes),
