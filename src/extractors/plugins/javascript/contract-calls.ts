@@ -16,6 +16,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { ContractCallSite, FileAnalysis, Language, SymbolLink } from "../../../types/analysis.js";
 import type { DispatchResolver } from "../../dispatch/base.js";
+import { byOrdinal } from "../../../core/ordinal.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { innermostAt, spansOf, type SymbolSpan } from "./dispatch.js";
 
@@ -197,7 +198,7 @@ export function contractCalls(tree: Tree, sourceText: string): ContractCallSite[
       }
     }
   }
-  return out.sort((a, b) => a.line - b.line || a.functionName.localeCompare(b.functionName));
+  return out.sort((a, b) => a.line - b.line || byOrdinal(a.functionName, b.functionName));
 }
 
 /** A path whose contracts stand in for the real ones: tests, mocks, scripts, vendored libraries. */
