@@ -1,7 +1,7 @@
 import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractClassesWithSpec } from "../shared/regex-base.js";
-import { splitTopLevelCommas } from "../shared/text-scan.js";
+import { lineOfOffset, matchingParen, splitTopLevelCommas } from "../shared/text-scan.js";
 
 /**
  * Solidity regex spec. `contract`, `abstract contract`, `library` and `interface` are the class concept (`is A, B`
@@ -74,16 +74,6 @@ function memoOf(lines: readonly string[]): Memo {
   return memo;
 }
 
-function lineOfOffset(starts: readonly number[], offset: number): number {
-  let lo = 0;
-  let hi = starts.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (starts[mid]! <= offset) lo = mid; else hi = mid - 1;
-  }
-  return lo;
-}
-
 const FUNCTION = new RegExp(String.raw`^\s*function\s+(${IDENT})\s*\(`);
 const SPECIAL = /^\s*(constructor|receive|fallback)\s*\(/;
 const CONTRACT = new RegExp(String.raw`^\s*(?:abstract\s+)?contract\s+(${IDENT})\b`);
@@ -115,10 +105,10 @@ function blockEnds(lines: readonly string[]): ReadonlyMap<number, number> {
     if (!/\b(?:function|constructor|receive|fallback|contract|library|interface)\b/.test(l)) continue;
     if (!FUNCTION.test(l) && !SPECIAL.test(l) && !CONTRACT.test(l) && !LIBRARY.test(l) && !INTERFACE.test(l)) continue;
     const h = headerOf(lines, i);
-    if (h.terminator === ";") ends.set(i, lineOfOffset(memo.starts, h.end) + 1);
+    if (h.terminator === ";") ends.set(i, lineOfOffset(memo.starts, h.end));
     else if (h.terminator === "{") {
       const close = memo.partner.get(h.end);
-      ends.set(i, close === undefined ? lines.length : lineOfOffset(memo.starts, close) + 1);
+      ends.set(i, close === undefined ? lines.length : lineOfOffset(memo.starts, close));
     }
   }
   memo.ends = ends;
@@ -209,7 +199,7 @@ export function solidityImports(lines: readonly string[]): ImportInfo[] {
       specifiers.push(m[3]);
       isNamespace = true;
     }
-    const imp: ImportInfo = { source, specifiers, isDefault: false, isNamespace, isType: false, line: lineOfOffset(memo.starts, m.index + m[0].indexOf("import")) + 1 };
+    const imp: ImportInfo = { source, specifiers, isDefault: false, isNamespace, isType: false, line: lineOfOffset(memo.starts, m.index + m[0].indexOf("import")) };
     if (Object.keys(aliases).length > 0) imp.aliases = aliases;
     out.push(imp);
   }
@@ -230,13 +220,8 @@ const MUTABILITY = /\b(view|pure|payable)\b/g;
 function refineFunction(lines: readonly string[], fn: FunctionInfo, owner: ClassInfo | null): void {
   const header = headerOf(lines, fn.line - 1).text;
   // After the parameter list: `external view virtual override onlyOwner nonReentrant returns (address x)`.
-  let depth = 0;
-  let close = -1;
   const open = header.indexOf("(");
-  for (let k = open; k >= 0 && k < header.length; k++) {
-    if (header[k] === "(") depth++;
-    else if (header[k] === ")" && --depth === 0) { close = k; break; }
-  }
+  const close = open >= 0 ? matchingParen(header, open) : -1;
   const tail = close >= 0 ? header.slice(close + 1) : "";
   const ret = /\breturns\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)/.exec(tail);
   const attrs = ret ? tail.slice(0, ret.index) : tail;
@@ -297,13 +282,8 @@ function membersOf(lines: readonly string[], cls: ClassInfo): { properties: Prop
       let text = stmt;
       const mapAt = /^\s*mapping\s*\(/.exec(stmt);
       if (mapAt) {
-        let d = 0;
-        let e = mapAt[0].length - 1;
-        for (; e < stmt.length; e++) {
-          if (stmt[e] === "(") d++;
-          else if (stmt[e] === ")" && --d === 0) break;
-        }
-        if (e < stmt.length) {
+        const e = matchingParen(stmt, mapAt[0].length - 1);
+        if (e >= 0) {
           mapType = stmt.slice(mapAt[0].indexOf("mapping"), e + 1);
           text = "__MAP__" + stmt.slice(e + 1);
         }
@@ -311,7 +291,7 @@ function membersOf(lines: readonly string[], cls: ClassInfo): { properties: Prop
       const fm = FIELD.exec(text);
       if (!fm || NOT_A_TYPE.has(fm[1]!.split(/[\s(]/)[0]!) || /^\s*function\b/.test(stmt)) continue;
       const mods = fm[2] ?? "";
-      declLines.push(lineOfOffset(starts, stmtStart - stmt.length + (/^\s*/.exec(stmt)?.[0].length ?? 0)) + 1);
+      declLines.push(lineOfOffset(starts, stmtStart - stmt.length + (/^\s*/.exec(stmt)?.[0].length ?? 0)));
       properties.push({
         name: fm[3]!,
         type: (mapType ?? fm[1]!).replace(/\s+/g, " "),

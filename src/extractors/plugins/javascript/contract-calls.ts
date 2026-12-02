@@ -155,9 +155,8 @@ export function contractCalls(tree: Tree, sourceText: string): ContractCallSite[
       const argsValue = unwrap(argsPair?.childForFieldName("value") ?? null);
       const argCount = argsValue?.type === "array" && !argsValue.namedChildren.some((c) => c?.type === "spread_element") ? argsValue.namedChildren.filter((c) => c && c.type !== "comment").length : undefined;
       // An `abi` counts only as a name (an identifier or member); `abi: 1` or a literal array states none.
-      if (abi) add({ functionName, abi, via: "options", line, ...(argCount !== undefined ? { argCount } : {}) });
-      else if (callee && CONTRACT_CALLEE.test(callee)) add({ functionName, via: "options", line, ...(argCount !== undefined ? { argCount } : {}) });
-      else if (hasKey(obj, "args")) add({ functionName, via: "named", line, ...(argCount !== undefined ? { argCount } : {}) });
+      const via = abi || (callee && CONTRACT_CALLEE.test(callee)) ? "options" : hasKey(obj, "args") ? "named" : null;
+      if (via) add({ functionName, ...(abi ? { abi } : {}), via, line, ...(argCount !== undefined ? { argCount } : {}) });
     }
   }
 
@@ -262,6 +261,8 @@ export class JsContractCallResolver implements DispatchResolver {
     const links: SymbolLink[] = [];
     const seen = new Set<string>();
     const spanCache = new Map<FileAnalysis, SymbolSpan[]>();
+    /** The contracts an ABI stem may name, per stem and test flag: the same for every site. */
+    const namesCache = new Map<string, string[]>();
     for (const a of callers) {
       const test = isTestFile(a.filePath, a.language);
       const spans = spanCache.get(a) ?? spanCache.set(a, spansOf(a)).get(a)!;
@@ -276,7 +277,12 @@ export class JsContractCallResolver implements DispatchResolver {
           // The ABI names a contract: the one it spells, or none. An ABI of a contract outside the project (`erc20Abi`)
           // matches nothing and links nothing; a same-named function of a project contract is not what it calls.
           const stem = site.abi.replace(/(?:Abi|ABI|Contract|__factory)$/, "").replace(/^I(?=[A-Z])/, "").toLowerCase();
-          const names = stem ? [...classes.keys()].filter((n) => classes.get(n)!.some((c) => c.cls.kind !== "interface" && (test || !SUPPORT_PATH.test(c.file)))) : [];
+          const namesKey = `${test ? 1 : 0}\0${stem}`;
+          let names = namesCache.get(namesKey);
+          if (!names) {
+            names = stem ? [...classes.keys()].filter((n) => classes.get(n)!.some((c) => c.cls.kind !== "interface" && (test || !SUPPORT_PATH.test(c.file)))) : [];
+            namesCache.set(namesKey, names);
+          }
           let narrowed: Member[] = [];
           for (const tier of [(n: string) => n.toLowerCase() === stem, (n: string) => n.toLowerCase().endsWith(stem), (n: string) => n.toLowerCase().startsWith(stem)]) {
             const named = names.filter(tier).flatMap((n) => declaredIn(n, site.functionName)).filter((m) => test || !m.support);
@@ -291,8 +297,10 @@ export class JsContractCallResolver implements DispatchResolver {
         // Overloads of one contract's function: the call's argument count picks the declarations that take that many.
         if (site.argCount !== undefined) {
           const fit = candidates.filter((m) => m.paramCount === site.argCount);
-          const overloaded = candidates.some((m) => candidates.some((o) => o !== m && o.file === m.file && o.className === m.className));
-          if (overloaded && fit.length > 0) candidates = candidates.filter((m) => fit.includes(m) || !candidates.some((o) => o !== m && o.file === m.file && o.className === m.className));
+          const perContract = new Map<string, number>();
+          for (const m of candidates) perContract.set(`${m.file}\0${m.className}`, (perContract.get(`${m.file}\0${m.className}`) ?? 0) + 1);
+          const overloadedMember = (m: Member) => perContract.get(`${m.file}\0${m.className}`)! > 1;
+          if (fit.length > 0 && candidates.some(overloadedMember)) candidates = candidates.filter((m) => fit.includes(m) || !overloadedMember(m));
         }
         // Without an ABI (a project wrapper, a hook's options) the name alone decides: never more than AMBIGUOUS.
         for (const m of candidates.slice(0, 8)) {
