@@ -2675,7 +2675,10 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
               : value.type === "call_expression" ? handlerOf(value, true) : null;
             if (anonymous && !functions.some((f) => f.name === "default")) functions.push(this.parseJsArrowOrExpr("default", anonymous, true));
           }
-          if (value.type === "call_expression" || value.type === "new_expression") this.extractStoreCallActions(value, functions);
+          if (value.type === "call_expression" || value.type === "new_expression") {
+            this.extractStoreCallActions(value, functions);
+            this.extractCallArgumentMembers(value, null, functions);
+          }
         }
         // `export default function clubForm() { return { save() {…} } }` — a default export, as a module hands its component to the page script —: a component factory (Alpine's `Alpine.data("clubForm", clubForm)`
         // is written in another module) — its methods are the template's handlers, named `clubForm.save`.
@@ -2809,6 +2812,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
                   returnedMembers: actions.map((a) => ({ key: a.slice("actions.".length), local: a, kind: "function" as const })),
                 });
               }
+              this.extractCallArgumentMembers(value, name && /^[A-Za-z_$][\w$]*$/.test(name) ? name : null, functions);
             }
             // `const actions = { async refresh() {…}, rename: async () => {…} }` inside a factory: the object is
             // what the factory hands back, its members functions of their own (`actions.refresh`).
@@ -3219,6 +3223,53 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           functions.push(fn);
         }
       }
+    }
+  }
+
+  /**
+   * The methods of an object literal a module-level call is handed — `createModel()({ effects: (dispatch) => ({ async save() {…} }) })`,
+   * `create((set) => ({ async load() {…} }))`, `register({ handlers: { async kick() {…} } })` — each a function named by its
+   * binding and its key path within the argument (`clubs.effects.save`, `useClubs.load`; the key path alone for a default
+   * export), so two models' `effects.save` in one file are two symbols. The argument is the literal itself or what an arrow
+   * argument returns; an arrow or function-valued property is read too (its calls were `<setup>`'s). A hook call (`useX(…)`) is left to the library-callback pass. The `actions`/`mutations`
+   * sections are `extractStoreCallActions`'s, a Vue component or Pinia store is read by its own rule, and a literal with no
+   * function value yields nothing.
+   */
+  private extractCallArgumentMembers(call: Node, binding: string | null, functions: FunctionInfo[]): void {
+    const callee = (call.childForFieldName("function") ?? call.childForFieldName("constructor"))?.text ?? "";
+    if (/(?:^|\.)(?:defineStore|defineComponent|extend|defineNuxtComponent)$/.test(callee) || /^(?:new\s+)?Vue$/.test(callee)) return;
+    // A hook's option callbacks (`useMutation({ mutationFn })`, `useVueTable({ onPaginationChange })`) are the library-callback pass's pseudo-functions.
+    if (/(?:^|\.)use[A-Z]\w*$/.test(callee)) return;
+    // Framework macros and reactive helpers take options, not a model: `defineProps({ items: { default: () => [] } })`, `computed({ get, set })`.
+    if (/^\$/.test(callee)) return; // Svelte runes (`$derived({ … })`, `$state.raw(…)`): component state, not a model
+    if (/^(?:define[A-Z]\w*|withDefaults|computed|ref|shallowRef|reactive|toRef|customRef|watch\w*|provide|inject)$/.test(callee)) return;
+    const walk = (obj: Node, path: string, depth: number): void => {
+      if (isVueComponentOptions(obj)) return;
+      for (const member of obj.namedChildren) {
+        const key = member.type === "pair" ? objectKeyName(member.childForFieldName("key"))
+          : member.type === "method_definition" ? objectKeyName(member.childForFieldName("name")) : null;
+        if (!key) continue;
+        if (depth === 0 && (key === "actions" || key === "mutations")) continue;
+        const name = path ? `${path}.${key}` : key;
+        if (member.type === "method_definition") {
+          if (functions.some((f) => f.name === name)) continue;
+          const fn = this.parseJsFunction(member, false);
+          fn.name = name;
+          functions.push(fn);
+          continue;
+        }
+        const value = unwrapValue(member.childForFieldName("value"));
+        if (!value) continue;
+        if (value.type === "arrow_function" || value.type === "function_expression") {
+          const built = returnedObject(value);
+          if (built && depth < MAX_NAMESPACE_DEPTH) walk(built, name, depth + 1);
+          else if (!functions.some((f) => f.name === name)) functions.push(this.parseJsArrowOrExpr(name, value, false));
+        } else if (value.type === "object" && depth < MAX_NAMESPACE_DEPTH) walk(value, name, depth + 1);
+      }
+    };
+    for (const arg of call.childForFieldName("arguments")?.namedChildren ?? []) {
+      const obj = arg.type === "object" ? arg : returnedObject(arg);
+      if (obj) walk(obj, binding ?? "", 0);
     }
   }
 
