@@ -1,6 +1,6 @@
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
 import { routeSymbolName } from "./route-symbol.js";
-import { codeTwinsIndex, isJoinableRoute, type TwinRoute } from "./route-linker.js";
+import { codeTwinsIndex, isJoinableRoute, normalizeRoutePath, type TwinRoute } from "./route-linker.js";
 import {
   relationForStrategy,
   type ClassInfo,
@@ -1779,6 +1779,16 @@ const TEST_DOUBLE_PATH_RE = /(^|\/)(mocks?|fakes?|stubs?|__mocks__|testdata|test
  *  (e.g. Kotest `*Spec.kt`) — supplements `isTestFile` for spec-route joins. */
 const SPEC_JOIN_CLASS_SUFFIX_RE = /(Test|Tests|Spec|IT)\.\w+$/;
 
+/** Whether `def` (in `file`) makes an API call to `path` — the caller of an endpoint, never its handler. */
+function sendsRequestTo(file: string, def: SymbolDef, path: string, ctx: LinkContext): boolean {
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const rows = ctx.analysisByFile.get(file)?.dataSources;
+  if (!rows?.length) return false;
+  const key = normalizeRoutePath(path);
+  const end = def.endLine ?? def.line;
+  return rows.some((d) => d.kind === "api-call" && d.line >= def.line && d.line <= end && !!d.target && normalizeRoutePath(d.target) === key);
+}
+
 /**
  * Join a spec-file route to its implementing method BY NAME, verb-aware —
  * contract-first backends implement interfaces from an external artifact, so
@@ -1897,6 +1907,9 @@ function specRouteHandlerLink(
     if (codeTwin && files[0] !== codeTwin) continue;
     const def = ctx.symbolIndex.get(files[0]!)?.get(cand);
     if (!def) continue;
+    // A function that sends the operation's own request is its client (a frontend wrapper named after the
+    // operationId), not the code that serves it.
+    if (sendsRequestTo(files[0]!, def, route.path, ctx)) continue;
     return link(cand, files[0]!, def);
   }
   return null;

@@ -414,6 +414,16 @@ describe("linkApiCallsToRoutes — API version", () => {
     expect(multi).toMatchObject({ confidence: "AMBIGUOUS", matchedVia: "version-mismatch" });
   });
 
+  it("a route whose own path names the called version serves it, whatever version its document declares", () => {
+    // A contract stamps its document release (`info.version`) on every route; the path's `/v1/` is the API version.
+    const spec = versioned("league-openapi.yml", ["0.44.0-SNAPSHOT"], "/api/v1/open/clubs/{id}");
+    const [link] = linkApiCallsToRoutes([call("/api/v1/open/clubs/${id}")], [spec]);
+    expect(link).toMatchObject({ target: "league-openapi.yml", confidence: "EXTRACTED", matchedVia: "exact" });
+    // A path that names another version still mismatches.
+    const [other] = linkApiCallsToRoutes([call("/api/v2/open/clubs/${id}")], [spec]);
+    expect(other).toMatchObject({ confidence: "AMBIGUOUS", matchedVia: "version-mismatch" });
+  });
+
   it("prefers the called version's parameter route over the other version's literal twin", () => {
     const v1 = route("pkg/routes/routes.go", "GET", "/api/v1/migration/todoist/auth", "TodoistAuth");
     const v2 = route("pkg/routes/api/v2/migration_oauth.go", "GET", "/api/v2/migration/{name}/auth", "migrationAuth");
