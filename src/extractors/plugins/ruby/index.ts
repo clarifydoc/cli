@@ -368,10 +368,33 @@ function mentionsInstanceVariable(line: string, name: string): boolean {
 /** Class and Module methods every class answers: `self.class.name` is Ruby's, whatever a base declares as an instance method. */
 const EVERY_CLASS_ANSWERS = new Set(["name", "new", "to_s", "inspect", "hash", "class", "superclass", "ancestors", "instance_methods", "method_defined?", "const_get", "constants", "allocate", "instance_method", "public_send", "send"]);
 
-function addOwnClassCalls(lines: readonly string[], cls: ClassInfo, fn: FunctionInfo): void {
+/** What one class's method list says, read once per class and handed to the per-method passes (a class of thousands of methods read it per method otherwise). */
+interface ClassMethodNames {
+  classMethods: ReadonlySet<string>;
+  instanceMethods: ReadonlySet<string>;
+  /** Instance and class method names a bare name can be a call of (no `self.` spellings, no `initialize`). */
+  own: ReadonlySet<string>;
+  /** Readers the class declares or forwards (`attr_reader`, `attr_accessor`, `delegate`). */
+  declaredReaders: ReadonlySet<string>;
+}
+
+function classMethodNames(lines: readonly string[], cls: ClassInfo): ClassMethodNames {
+  const declaredReaders = new Set<string>();
+  for (let i = cls.line; i < Math.min(cls.endLine, lines.length); i++) {
+    const decl = /^\s*(?:attr_reader|attr_accessor|delegate)\b\s*\(?\s*(:[\w?!]+(?:\s*,\s*:[\w?!]+)*)/.exec(lines[i] ?? "");
+    if (decl) for (const n of decl[1]!.matchAll(/:([\w?!]+)/g)) declaredReaders.add(n[1]!);
+  }
+  return {
+    classMethods: new Set(cls.methods.filter((x) => x.classLevel).map((x) => x.name)),
+    instanceMethods: new Set(cls.methods.filter((x) => !x.classLevel).map((x) => x.name)),
+    own: new Set(cls.methods.map((m) => m.name).filter((n) => !/^self\./.test(n) && n !== "initialize")),
+    declaredReaders,
+  };
+}
+
+function addOwnClassCalls(lines: readonly string[], cls: ClassInfo, fn: FunctionInfo, names: ClassMethodNames): void {
   if (fn.classLevel || !/^\s*class\b/.test(lines[cls.line - 1] ?? "")) return;
-  const classMethods = new Set(cls.methods.filter((x) => x.classLevel).map((x) => x.name));
-  const instanceMethods = new Set(cls.methods.filter((x) => !x.classLevel).map((x) => x.name));
+  const { classMethods, instanceMethods } = names;
   const reachable = (name: string): boolean => classMethods.has(name) || (!instanceMethods.has(name) && !EVERY_CLASS_ANSWERS.has(name));
   const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
   const extra: CallInfo[] = [];
@@ -423,8 +446,7 @@ function addImplicitReceiverCalls(lines: readonly string[], fn: FunctionInfo, bo
  * is that evidence. A name the method binds as a local or parameter is the
  * local, and a `:name` symbol, `name:` key or `.name` member is no own call.
  */
-function addOwnMethodCalls(lines: readonly string[], cls: ClassInfo, fn: FunctionInfo, bound: ReadonlySet<string>): void {
-  const own = new Set(cls.methods.map((m) => m.name).filter((n) => !/^self\./.test(n) && n !== "initialize"));
+function addOwnMethodCalls(lines: readonly string[], fn: FunctionInfo, bound: ReadonlySet<string>, own: ReadonlySet<string>): void {
   if (own.size === 0) return;
   const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
   for (const [i, text] of bodyLines(lines, fn)) {
@@ -524,19 +546,15 @@ const BARE_STATEMENT_KEYWORDS = new Set([
  * covers the class's own methods; this one the rest, which another file
  * declares.
  */
-function addBareStatementCalls(lines: readonly string[], cls: ClassInfo, fn: FunctionInfo, locals: ReadonlySet<string>): void {
-  const bound = new Set(locals);
+function addBareStatementCalls(lines: readonly string[], fn: FunctionInfo, locals: ReadonlySet<string>, declaredReaders: ReadonlySet<string>): void {
   // A reader the class declares (`attr_reader :scope`) or forwards (`delegate :name, to: :club`) is no method of an ancestor.
-  for (let i = cls.line; i < Math.min(cls.endLine, lines.length); i++) {
-    const decl = /^\s*(?:attr_reader|attr_accessor|delegate)\b\s*\(?\s*(:[\w?!]+(?:\s*,\s*:[\w?!]+)*)/.exec(lines[i] ?? "");
-    if (decl) for (const n of decl[1]!.matchAll(/:([\w?!]+)/g)) bound.add(n[1]!);
-  }
+  const isBound = (n: string): boolean => locals.has(n) || declaredReaders.has(n);
   const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
   for (const [i, text] of bodyLines(lines, fn)) {
     const m = /^\s*([a-z_]\w*[?!]?)\s*(?:#.*)?$/.exec(text);
     if (!m) continue;
     const name = m[1]!;
-    if (bound.has(name) || BARE_STATEMENT_KEYWORDS.has(name) || have.has(`${name}@${i + 1}`)) continue;
+    if (isBound(name) || BARE_STATEMENT_KEYWORDS.has(name) || have.has(`${name}@${i + 1}`)) continue;
     have.add(`${name}@${i + 1}`);
     fn.calls.push({ name, kind: "internal", target: null, line: i + 1 });
   }
@@ -1567,9 +1585,10 @@ export const rubySpec: RegexLangSpec = {
       const readers = new Set(cls.methods.filter((m) => m.returnedFrom && !m.classLevel).map((m) => m.name));
       // A controller's or a module's (a concern's) methods may be `before_action` filters.
       const mayFilter = /Controller$/.test(cls.name) || /^\s*module\b/.test(lines[cls.line - 1] ?? "");
+      const names = classMethodNames(code, cls);
       for (const m of cls.methods) {
         const bound = boundOf.get(m)!;
-        addOwnClassCalls(code, cls, m);
+        addOwnClassCalls(code, cls, m, names);
         addImplicitReceiverCalls(code, m, bound);
         // `@club = Club.find(…)` types `@club.update_honours` in the method.
         // A filter whose body stops an unauthorized caller is a guard whatever its name.
@@ -1584,9 +1603,9 @@ export const rubySpec: RegexLangSpec = {
         rewriteConstantLocals(lines, m);
         addMemberChainCalls(code, m, associations, bound);
         addJobDispatchCalls(lines, m);
-        addOwnMethodCalls(code, cls, m, bound);
+        if (names.own.size > 0) addOwnMethodCalls(code, m, bound, names.own);
         addSymbolListDispatchCalls(lines, code, cls, m);
-        addBareStatementCalls(code, cls, m, bound);
+        addBareStatementCalls(code, m, bound, names.declaredReaders);
         addSuperCalls(code, m);
         const valueFlow = extractRubyValueFlow(code, m, cls, inlineBodyOf(code, m));
         if (valueFlow) m.valueFlow = valueFlow;

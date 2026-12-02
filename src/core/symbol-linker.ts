@@ -2500,6 +2500,8 @@ interface LinkMemos {
   typeRef?: Map<string, { typeName: string; typeFile: string } | null>;
   /** `scopedName` per (file, symbol, consumer, name, depth, whether branches are wanted): the point and the branches it pushed. */
   scopedName?: Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>;
+  /** A file's first class of each name with its methods by name (first of a name), for `findEnclosingCallable`. */
+  classMethodsByName?: Map<string, Map<string, Map<string, FunctionRow>>>;
   /** `directoryFunction` per (caller file, name); the answers are shared, so callers only read them. */
   directoryFunction?: Map<string, { file: string; def: SymbolDef } | null>;
   /** `ownerPathType` per (from file, sub-project, written path). */
@@ -7603,11 +7605,32 @@ function findEnclosingCallable(
   if (fn) return fn;
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
-    const cls = analysis.classes.find((c) => c.name === sourceSymbol.slice(0, dot));
-    const method = cls?.methods.find((m) => m.name === sourceSymbol.slice(dot + 1));
+    const method = classMethodsNamed(ctx, analysis).get(sourceSymbol.slice(0, dot))?.get(sourceSymbol.slice(dot + 1));
     if (method) return method;
   }
   return null;
+}
+
+/**
+ * The file's classes by name (the first of a name, as `classes.find` read it), each with its methods by name
+ * (the first of a name): one lookup per call instead of a scan of every method of the class — a class of
+ * thousands of methods made each call cost the class. Built on first use per file; the linker never edits
+ * `classes` or their methods.
+ */
+function classMethodsNamed(ctx: LinkContext, analysis: FileAnalysis): Map<string, Map<string, FunctionRow>> {
+  const memo = (ctx.memos.classMethodsByName ??= new Map());
+  let by = memo.get(analysis.filePath);
+  if (!by) {
+    by = new Map();
+    for (const c of analysis.classes) {
+      if (by.has(c.name)) continue;
+      const methods = new Map<string, FunctionRow>();
+      for (const m of c.methods) if (!methods.has(m.name)) methods.set(m.name, m);
+      by.set(c.name, methods);
+    }
+    memo.set(analysis.filePath, by);
+  }
+  return by;
 }
 
 /**
