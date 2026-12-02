@@ -24,6 +24,13 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * the repo. Fed into ALL_BUILTIN_MEMBERS (symbol-linker Strategy 7 veto).
  * Builder members cover Lombok/protobuf/immutables generated code.
  */
+/**
+ * Library members a plain receiver the project cannot type (`groupCaptor.capture`, `javaClass.getResourceAsStream`,
+ * `git.getRepository.resolve`) calls far more often than a project method that shares the name: Mockito's `ArgumentCaptor`, the class
+ * loader's resources, JGit's `resolve`. Never linked by name-uniqueness; a typed receiver is unaffected.
+ */
+const JVM_UNTYPED_RECEIVER_MEMBERS = ["capture", "getResource", "getResourceAsStream", "resolve"];
+
 const JVM_BUILTIN_MEMBERS = [
   // Collections / Map / Iterable / Deque
   "isEmpty", "size", "contains", "containsAll", "containsKey", "containsValue",
@@ -169,6 +176,7 @@ export const javaManifest: LanguagePluginManifest = {
   frameworkRules: javaKotlinFrameworkRules,
   activationFiles: ["pom.xml", "build.gradle", "build.gradle.kts"],
   builtinMembers: JVM_BUILTIN_MEMBERS,
+  untypedReceiverMembers: JVM_UNTYPED_RECEIVER_MEMBERS,
   // Kotlin's `object` (`INSTANCE`) and companion (`Companion`) as Java sees them.
   classMemberHolders: ["INSTANCE", "Companion"],
   // Files that mark a sub-project root (core's project detector); a lower `priority` wins a directory holding several kinds.
@@ -218,4 +226,5 @@ export const kotlinManifest: LanguagePluginManifest = {
   platformFunctionTypes: jvmPlatformFunctionTypes,
   frameworkImportHints: { "io.ktor.server.routing": "ktor", "org.springframework.web.bind.annotation": "spring-web", "org.hibernate": "hibernate", "javax.persistence": "hibernate", "jakarta.persistence": "hibernate", "org.eclipse.persistence": "eclipselink", "org.apache.openjpa": "openjpa", "org.springframework.data.jpa": "spring-data-jpa", "org.springframework.data.jdbc": "spring-data-jdbc", "org.springframework.data.relational": "spring-data-jdbc", "org.mybatis": "mybatis", "org.jooq": "jooq", "org.jetbrains.exposed": "exposed" },
   builtinMembers: JVM_BUILTIN_MEMBERS,
+  untypedReceiverMembers: JVM_UNTYPED_RECEIVER_MEMBERS,
 };

@@ -25,6 +25,8 @@ export const scalaManifest: LanguagePluginManifest = {
   importsNamePackages: true,
   // A value is named for its type more often than not (`gameRepo`, `api` of a `ClubApi`).
   typeNamedByReceiver: (receiver) => (/^[a-z][A-Za-z\d]+$/.test(receiver) ? receiver[0]!.toUpperCase() + receiver.slice(1) : null),
+  // Mockito's `groupCaptor.capture`, the class loader's resources and JGit's `resolve` on an untyped receiver are the library's, never a project method of that name.
+  untypedReceiverMembers: ["capture", "getResource", "getResourceAsStream", "resolve"],
   parsing: "regex",
   // Read by the `tree-sitter:scala` front end only (meta.treeSitter): the wasm `npm run setup` builds.
   grammar: { variants: { scala: { pkg: "tree-sitter-scala", wasm: "tree-sitter-scala.wasm" } } },

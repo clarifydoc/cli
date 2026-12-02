@@ -103,4 +103,24 @@ class Helper { fun test(name: String, block: () -> Unit) { block() } }
     for (const n of ["Plain", "Helper"]) expect(classes.find((c) => c.name === n)!.methods.some((m) => m.testCase)).toBe(false);
     expect(classes.find((c) => c.name === "Plain")!.methods[0]!.calls.map((c) => c.name)).toContain("test");
   });
+
+  it("suffixes a title the spec repeats with its line", async () => {
+    const [cls] = await classesOf(`import io.kotest.core.spec.style.FunSpec
+class DupSpec : FunSpec({
+  test("signs") { a() }
+  test("signs") { b() }
+})`, "kotlin");
+    expect(cls!.methods.filter((m) => m.testCase).map((m) => m.name)).toEqual(["signs", "signs at line 4"]);
+  });
+
+  it("keeps a spec of thousands of tests, each with a val, linear and each test with only the vals it names", async () => {
+    const n = 3000;
+    const body = Array.from({ length: n }, (_, i) => `  val club${i} = Club()\n  test("signs ${i}") { club${i}.sign() }`).join("\n");
+    const started = Date.now();
+    const [cls] = await classesOf(`import io.kotest.core.spec.style.FunSpec\nclass BigSpec : FunSpec({\n${body}\n})`, "kotlin");
+    expect(Date.now() - started).toBeLessThan(8000);
+    const cases = cls!.methods.filter((m) => m.testCase);
+    expect(cases).toHaveLength(n);
+    expect(cases[5]!.localTypes!.map((l) => l.name)).toEqual(["club5"]);
+  });
 });

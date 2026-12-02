@@ -283,10 +283,24 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     if (!bodies) return;
     const skip = (n: Node): boolean => kotestRegistration(n) !== null;
     const own = (root: Node): CallInfo[] => withCallNarrowing(undefined, () => extractCalls(root, "kotlin", skip));
-    // The statements a lambda or `init` block declares directly: what a registration below it reads as locals.
-    const declared = (root: Node): LocalType[] =>
-      root.children.find((c) => c.type === "statements")?.children.filter((c) => c.type === "property_declaration").flatMap((c) => extractLocalTypes(c, "kotlin")) ?? [];
+    // What a lambda or `init` block declares directly, by name with the offset it is declared at, read once per scope: a registration
+    // below it takes only the declarations (before it) of the names its own lambda writes, so a spec of thousands of tests stays linear.
+    const scopes = new Map<number, Map<string, Array<{ at: number; local: LocalType }>>>();
+    const declared = (root: Node): Map<string, Array<{ at: number; local: LocalType }>> => {
+      let known = scopes.get(root.id);
+      if (!known) {
+        known = new Map();
+        for (const c of root.children.find((x) => x.type === "statements")?.children ?? []) {
+          if (c.type !== "property_declaration") continue;
+          for (const local of extractLocalTypes(c, "kotlin")) (known.get(local.name) ?? known.set(local.name, []).get(local.name)!).push({ at: c.startIndex, local });
+        }
+        scopes.set(root.id, known);
+      }
+      return known;
+    };
     const setup = methods.find((m) => m.name === "constructor");
+    const used = new Set<string>();
+    const names = new Set<string>();
     for (const body of bodies) {
       const calls = own(body);
       if (setup && calls.length) setup.calls = [...setup.calls, ...calls];
@@ -294,12 +308,25 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         const titles = reg.suites.map((s) => s.title);
         const localTypes = extractLocalTypes(reg.lambda, "kotlin");
         const have = new Set(localTypes.map((l) => l.name));
-        for (const outer of [...reg.suites.map((s) => s.lambda).reverse(), body]) {
-          for (const l of declared(outer)) if (!have.has(l.name)) { have.add(l.name); localTypes.push(l); }
+        names.clear();
+        for (const id of reg.lambda.text.matchAll(/[A-Za-z_]\w*/g)) names.add(id[0]);
+        for (const outer of [...reg.suites.map((x) => x.lambda).reverse(), body]) {
+          const scope = declared(outer);
+          for (const name of names) {
+            if (have.has(name)) continue;
+            const before = scope.get(name)?.filter((d) => d.at < reg.node.startIndex);
+            if (!before?.length) continue;
+            have.add(name);
+            for (const d of before) localTypes.push(d.local);
+          }
         }
+        // A title a spec repeats names one symbol: the later ones carry their line.
+        let name = [...titles, reg.title].join(" › ").replace(/::/g, ":");
+        if (used.has(name)) name = `${name} at line ${reg.node.startPosition.row + 1}`;
+        used.add(name);
         methods.push({
           // `::` would read as the `file::symbol` separator; the title itself stays as written.
-          name: [...titles, reg.title].join(" › ").replace(/::/g, ":"),
+          name,
           params: [], returnType: null, isAsync: false, isExported: true, visibility: "public", decorators: [],
           calls: own(reg.lambda),
           line: reg.node.startPosition.row + 1,
