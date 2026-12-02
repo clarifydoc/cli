@@ -1,6 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { PathArgCall } from "../../../types/analysis.js";
-import { JS_BUILTIN_MEMBERS, JS_DOM_MEMBERS } from "./manifest.js";
+import { JS_BUILTIN_MEMBERS } from "./manifest.js";
 import { enclosingFunctionNode, FUNCTION_NODE, paramNames, stripQuotes } from "../../shared/node-helpers.js";
 
 /** Cheap gate: some call takes a string/template starting with `/` (or `./`, `api/`, `${BASE}/`…) as an argument. */
@@ -13,13 +13,15 @@ const PATH_SHAPED = /^(?:\/[\w-]|[.]?[\w-]+\/|\$\{[\w$.]+\}\/[\w-]|\$\{this\.[\w
 const BARE_WORD = /^[A-Za-z][\w-]*$/;
 
 /**
- * Callees beyond the builtin and DOM members (`JS_BUILTIN_MEMBERS`, `JS_DOM_MEMBERS`) whose string arguments are labels and keys, never paths:
+ * Callees beyond the builtin members (`JS_BUILTIN_MEMBERS`) whose string arguments are labels and keys, never paths:
  * translation, DOM, storage, events, test runners. Case-sensitive (`Info`, `T` are project names).
  */
 const LABEL_CALLEE = new Set([
   "t", "$t", "tc", "i18n", "translate", "trans", "gettext", "trace", "warning", "print", "println",
-  "emit", "on", "once", "off", "addListener", "getElementById", "getItem", "setItem", "removeItem",
-  "describe", "it", "expect", "use", "dispatch", "commit", "createElement", "toggle", "contains", "require", "import",
+  "emit", "on", "once", "off", "addListener", "addEventListener", "removeEventListener",
+  "getElementById", "querySelector", "querySelectorAll", "closest", "getItem", "setItem", "removeItem",
+  "describe", "it", "expect", "use", "dispatch", "commit", "getAttribute", "setAttribute",
+  "createElement", "toggle", "contains", "require", "import",
 ]);
 
 /** Names the module itself declares or imports: the objects a bare-word helper call can be made on. */
@@ -48,7 +50,7 @@ function moduleBindings(root: Node): Set<string> {
 /** Some call takes a bare-word string as an argument. */
 const BARE_ARGUMENT = /[(,]\s*['"`][A-Za-z][\w-]*['"`]\s*[,)]/;
 
-const BUILTIN_MEMBER = new Set([...JS_BUILTIN_MEMBERS, ...JS_DOM_MEMBERS]);
+const BUILTIN_MEMBER = new Set(JS_BUILTIN_MEMBERS);
 
 const VERB = /^(?:get|post|put|patch|delete|head|options)$/i;
 

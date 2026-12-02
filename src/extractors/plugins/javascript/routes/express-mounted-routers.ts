@@ -58,12 +58,10 @@ interface RouterDelegate {
   call: string;
   /** The callee is a function this file declares (`return initCategory("action")`), not an import. */
   sameFile?: true;
-  /**
-   * The functions written as arguments of the call, by position: a name (`init("kind", undefined, registerExtra)`), the
-   * functions a factory may hand its router to, then the functions written in place (`(r) => { r.get(…) }`) with the
-   * lines of the calls made on their own parameter.
-   */
-  callbacks?: Array<{ index: number; name?: string; lines?: number[] }>;
+  /** The names written as arguments of the call (`init("kind", undefined, registerExtra)`), by position: the functions a factory may hand its router to. */
+  callbacks?: Array<{ index: number; name: string }>;
+  /** The functions written in place as arguments of the call (`(r) => { r.get(…) }`), by position and the lines of the calls made on their own parameter. */
+  inline?: Array<{ index: number; lines: number[] }>;
 }
 
 /** A delegate fact with the file it was read in. */
@@ -223,8 +221,7 @@ function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>,
         return object?.type === "identifier" && a.childForFieldName("property")?.type === "property_identifier" ? [{ index, name: a.text }] : [];
       }).slice(0, CALLBACK_CAP);
       const inline = inlineCallbacks(args).slice(0, CALLBACK_CAP);
-      const all = [...callbacks, ...inline];
-      found.push({ d: { fn: name, call: c, ...(all.length > 0 ? { callbacks: all } : {}) }, line });
+      found.push({ d: { fn: name, call: c, ...(callbacks.length > 0 ? { callbacks } : {}), ...(inline.length > 0 ? { inline } : {}) }, line });
     }
   };
   for (const ret of root.descendantsOfType("return_statement")) {
@@ -610,7 +607,7 @@ function joinDelegates(delegates: Delegate[], st: MountState, addedBy: Map<strin
       d.a.routes.push(row);
       st.withRoutes.add(d.a.filePath);
       (addedBy.get(d.a.filePath) ?? addedBy.set(d.a.filePath, []).get(d.a.filePath)!).push({ row, target: target.file });
-      if (d.callbacks) addCallbackRoutes(d, d.callbacks, target.file, st, addedBy, drop);
+      if (d.callbacks || d.inline) addCallbackRoutes(d, target.file, st, addedBy, drop);
     });
     if (!progress) break;
   }
@@ -635,7 +632,6 @@ function ownedBy(st: MountState, a: FileAnalysis, fn: string): RouteInfo[] {
  */
 function addCallbackRoutes(
   d: Delegate,
-  callbacks: NonNullable<RouterDelegate["callbacks"]>,
   factoryFile: string,
   st: MountState,
   addedBy: Map<string, Added[]>,
@@ -644,7 +640,8 @@ function addCallbackRoutes(
   const { member } = splitCallee(d.call);
   const params = st.callbackParams.get(`${factoryFile}#${member ?? declaredName(d.a, d.call)}`);
   if (!params) return;
-  for (const { index, name, lines } of callbacks) {
+  // The in-place functions first: their lines are read before the named ones copy routes.
+  for (const { index, name, lines } of [...(d.inline ?? []), ...(d.callbacks ?? [])] as Array<{ index: number; name?: string; lines?: number[] }>) {
     if (!params.has(index)) continue;
     // A function written in place the factory runs on its router: its routes (the reader gave them no function) are the wrapper's.
     if (lines) {

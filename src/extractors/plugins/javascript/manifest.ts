@@ -50,7 +50,7 @@ export const JS_BUILTIN_MEMBERS = [...new Set([
  * name: an object type alias mirroring the DOM (`type Assignable = { getAttribute: (n: string) => string }`)
  * took every page's `el.getAttribute(...)` by name (real-repo FP). A receiver typed by such a type still links.
  */
-export const JS_DOM_MEMBERS = [
+const JS_DOM_MEMBERS = [
   "getAttribute", "setAttribute", "removeAttribute", "hasAttribute", "toggleAttribute",
   "querySelector", "querySelectorAll", "closest", "matches", "getBoundingClientRect",
   "appendChild", "removeChild", "insertBefore", "replaceWith", "replaceChildren", "cloneNode",
