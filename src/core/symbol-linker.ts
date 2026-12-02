@@ -11588,7 +11588,7 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
   const hits = entryPrograms(ctx, family).get(callablesFoldCase(analysis.language) ? name.toLowerCase() : name);
   if (!hits || hits.length !== 1) return null;
   const hit = hits[0]!;
-  return callLink(sourceFile, sourceSymbol, call, { file: hit.file, symbol: hit.name, line: hit.line }, confidence, "direct");
+  return { ...callLink(sourceFile, sourceSymbol, call, { file: hit.file, symbol: hit.name, line: hit.line }, confidence, "direct"), entry: true };
 }
 
 /**

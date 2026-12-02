@@ -1,11 +1,11 @@
 import type { ScreenInfo, SymbolLink } from "../types/analysis.js";
 
 /**
- * Who starts a screen: a symbol link that lands on the function the screen is declared as — the same file, the
+ * Who starts a screen: an `entry` link (`SymbolLink.entry`: a call that names a program or map by name) that lands on the function the screen is declared as — the same file, the
  * function named like the screen — from another file, with the call that makes it. A plugin that states a screen
  * and the function that stands for it with one name (a BMS map is both) gets the callers of that function as the
  * screen's `invokedBy`; a screen no function of its name stands for has none, and neither does one only its own
- * file calls. Navigational and non-call edges (an HTTP hop, an interface fan-out) are not an invocation.
+ * file calls. A plain call or a component rendering another is not an entry (the component graph holds those), nor is a navigational or non-call edge.
  *
  * Sets `ScreenInfo.invokedBy`, one row per caller symbol and call name, ordered by file and line, and returns how many
  * screens now have one. Language-agnostic: it reads only the file, the name and the link.
@@ -21,7 +21,7 @@ export function linkScreenCallers(screens: ScreenInfo[], symbolLinks: readonly S
   }
   const found = new Map<ScreenInfo, Map<string, NonNullable<ScreenInfo["invokedBy"]>[number]>>();
   for (const l of symbolLinks) {
-    if (l.navigational || (l.relation && l.relation !== "calls")) continue;
+    if (!l.entry || l.navigational || (l.relation && l.relation !== "calls")) continue;
     if (l.sourceFile === l.targetFile) continue;
     const hit = byTarget.get(`${l.targetFile}\0${l.targetSymbol}`);
     if (!hit) continue;

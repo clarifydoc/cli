@@ -7,7 +7,7 @@ const screen = (name: string, filePath: string): ScreenInfo => ({
 });
 const link = (over: Partial<SymbolLink>): SymbolLink => ({
   sourceFile: "src/Match.x", sourceSymbol: "kickoff", sourceLine: 4, callName: "Lineup",
-  targetFile: "ui/Lineup.x", targetSymbol: "Lineup", targetLine: 1, ...over,
+  targetFile: "ui/Lineup.x", targetSymbol: "Lineup", targetLine: 1, entry: true, ...over,
 });
 
 describe("linkScreenCallers", () => {
@@ -32,6 +32,8 @@ describe("linkScreenCallers", () => {
       link({ targetFile: "ui/Other.x" }),
       link({ navigational: true }),
       link({ relation: "http" }),
+      // A component rendered from another file is a plain call link, not an entry.
+      link({ entry: undefined }),
       link({ targetSymbol: "Bench" }),
     ]);
     expect(n).toBe(0);

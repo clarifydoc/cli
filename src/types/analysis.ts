@@ -4691,6 +4691,8 @@ export interface SymbolLink {
   strategy?: SymbolLinkStrategy;
   /** What kind of edge this is (call, instantiation, HTTP hop, …). */
   relation?: SymbolLinkRelation;
+  /** The call is an `entry` call (`CallInfo.entry`): it names a program or map in the family by name, not a symbol in scope. */
+  entry?: true;
   /** The call is a jump (`CallInfo.jump`: COBOL `GO TO`): control does not come back. The relation stays `calls`. */
   jump?: true;
   /**

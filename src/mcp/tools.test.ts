@@ -252,6 +252,22 @@ describe("clarifydoc MCP tools — react fixture", () => {
     expect(text).toContain(screen.filePath);
   });
 
+  it("screens lists the code that invokes a screen, and no line for one nothing invokes", async () => {
+    const screen = loaded.summary.screens[0];
+    const before = screen.invokedBy;
+    try {
+      screen.invokedBy = [{ filePath: "cbl/KICKOFF.cbl", symbol: "MAIN-PARA", line: 16, callName: screen.name }];
+      const shown = await call(server, "clarifydoc_screens", { query: screen.name });
+      expect(shown.text).toContain("invoked by: MAIN-PARA (cbl/KICKOFF.cbl:16)");
+      delete screen.invokedBy;
+      const plain = await call(server, "clarifydoc_screens", { query: screen.name });
+      expect(plain.text).not.toContain("invoked by:");
+    } finally {
+      if (before) screen.invokedBy = before;
+      else delete screen.invokedBy;
+    }
+  });
+
   it("file resolves a bare basename and reports its facts", async () => {
     const withFunctions = loaded.summary.complexity?.find((c) => c.functions.length > 0);
     expect(withFunctions, "fixture should have at least one file with functions").toBeDefined();
