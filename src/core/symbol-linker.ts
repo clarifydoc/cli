@@ -2785,6 +2785,8 @@ function definitionsBeside(
     if (ctx.projectOf.get(file) !== project || packageTest(ctx, file)) continue;
     const def = symbolIn(ctx, file, name);
     if (!def || def.name.includes(".")) continue;
+    // A stub that only extends a class declared elsewhere (an out-of-line constructor) defines no type: the header's class does.
+    if (ctx.classAt.get(memberKey(file, def.name))?.extension) continue;
     const fn = ctx.analysisByFile.get(file)?.functions.find((f) => f.name === def.name && f.line === def.line);
     if (fn?.isExported === false) continue;
     out.push({ file, def });

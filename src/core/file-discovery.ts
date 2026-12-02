@@ -4,8 +4,9 @@ import { basename, dirname, relative, resolve, sep } from "path";
 import { glob, LinkedFiles } from "./glob.js";
 import type { Language } from "../types/analysis.js";
 import { EXTENSION_TO_LANGUAGE, getLanguageForFile, getLanguageForShebang } from "../parsers/language-map.js";
-import { CODE_LANGUAGES, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PATH_SCOPED_EXTENSIONS, READMIT_FILES, SHEBANG_EXTRA_SCRIPT_DIRS, SHEBANG_INTERPRETERS, SOURCE_DIRS, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/registry.js";
+import { CODE_LANGUAGES, FRAGMENT_CLAIMS, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PATH_SCOPED_EXTENSIONS, READMIT_FILES, SHEBANG_EXTRA_SCRIPT_DIRS, SHEBANG_INTERPRETERS, SOURCE_DIRS, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/registry.js";
 import { loadIgnorePatterns, isIgnored, ignoredDirectories } from "./clarifydoc-ignore.js";
+import { claimedFragments, fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
 
 /**
  * Files that hold secrets by their kind — skipped silently and reported
@@ -229,6 +230,8 @@ export async function discoverFiles(
     // `.bashrc`). A leading-dot name is path-scoped: the pattern is `**/.bashrc`,
     // which beats glob's default `dot: false`, without admitting every hidden file.
     ...[...NAMED_FILE_LANGUAGE.keys()].map((name) => `**/${name}`),
+    // Fragments a plugin reads only where something includes them (`.def` tables): listed here, claimed after the walk.
+    ...[...FRAGMENT_CLAIMS.keys()].map((ext) => `**/*${ext}`),
     // Code no plugin reads: matched by the same walk, only to be counted.
     ...(UNCLAIMED_CODE_EXTENSIONS.size > 0 ? [`**/*{${[...UNCLAIMED_CODE_EXTENSIONS.keys()].join(",")}}`] : []),
   ];
@@ -360,6 +363,17 @@ export async function discoverFiles(
   let results: DiscoveredFile[] = [];
   const skippedSensitive: string[] = [];
   const unreadCode: string[] = [];
+  const fragments: Array<{ relativePath: string; absolutePath: string; language: Language | null }> = [];
+
+  const admit = (absolutePath: string, relativePath: string, language: Language): void => {
+    if (!pathScopedAdmitted(root, relativePath, language, packageTexts)) return;
+    if (isSensitive(relativePath, language)) {
+      skippedSensitive.push(relativePath);
+      return;
+    }
+    if (isIgnored(absolutePath, root, ignorePatterns)) return;
+    results.push({ absolutePath, relativePath, language });
+  };
 
   for (const relativePath of entries) {
     const absolutePath = resolve(root, relativePath);
@@ -372,24 +386,25 @@ export async function discoverFiles(
     }
 
     const language = getLanguageForFile(relativePath) ?? shebangLanguage.get(relativePath) ?? null;
+    // A fragment is read only when an includer names it: held back until the walk has found the includers.
+    if (isFragmentCandidate(relativePath)) {
+      fragments.push({ relativePath, absolutePath, language });
+      continue;
+    }
     if (!language) {
       if (UNCLAIMED_CODE_EXTENSIONS.has(getExtension(relativePath)) && !isIgnored(absolutePath, root, ignorePatterns)) unreadCode.push(relativePath);
       continue;
     }
-    if (!pathScopedAdmitted(root, relativePath, language, packageTexts)) continue;
-
-    if (isSensitive(relativePath, language)) {
-      skippedSensitive.push(relativePath);
-      continue;
+    admit(absolutePath, relativePath, language);
+  }
+  // The fragments an included-by rule claims are read as their plugin's language; the rest keep their extension's owner
+  // (an `.inc` that holds PHP) or are no code (a `.def` module definition, a make `.inc`).
+  if (fragments.length > 0) {
+    const claimed = claimedFragments(root, fragments.map((f) => f.relativePath), results);
+    for (const f of fragments) {
+      const language = claimed.has(f.relativePath) ? fragmentClaim(f.relativePath)!.language : f.language;
+      if (language) admit(f.absolutePath, f.relativePath, language);
     }
-
-    if (isIgnored(absolutePath, root, ignorePatterns)) continue;
-
-    results.push({
-      absolutePath,
-      relativePath,
-      language,
-    });
   }
 
   // Sort for deterministic output

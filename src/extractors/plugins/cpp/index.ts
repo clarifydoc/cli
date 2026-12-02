@@ -201,7 +201,7 @@ function parseCppReturnType(line: string): string | null {
 
 export const cppSpec: RegexLangSpec = {
   language: "cpp",
-  extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh"],
+  extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".ipp", ".tpp"],
   indentBased: false,
   lineCommentPrefixes: ["//"],
   conditionalBlocks: (lines) => conditionalBlocks(lines, true),

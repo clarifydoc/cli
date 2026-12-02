@@ -1746,6 +1746,20 @@ export interface LanguagePluginManifest {
    */
   adoptsSuffixes?: readonly string[];
   /**
+   * Fragment files this language reads only where a file of its own family includes them (C `#include "table.def"`):
+   * a `.def` X-macro table, an `.inc` body spliced into a function. An extension another plugin owns (`.inc`) stays
+   * that plugin's unless an includer names the file; one nobody owns (`.def`, which is as often a Windows module
+   * definition) is read only when one does. Discovery reads the includers of the family once, and only when such a
+   * file exists. `includes` returns every path the text writes in an include of that extension (written, not
+   * resolved: discovery matches it to a file); `dataOnly` lists the extensions whose files are tables of macro
+   * calls, never code (their calls are no function calls).
+   */
+  includedFragments?: {
+    extensions: readonly string[];
+    includes(text: string, extension: string): readonly string[];
+    dataOnly?: readonly string[];
+  };
+  /**
    * Language family: languages whose files resolve each other's bare-name
    * imports (`jvm` = Java/Kotlin/Scala, `dotnet` = C#/VB/XAML/Razor, `cfam` =
    * C/C++/Objective-C, `script` = JS/TS/Vue/Svelte). Bare-name resolution only

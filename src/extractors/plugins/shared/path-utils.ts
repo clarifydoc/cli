@@ -82,6 +82,18 @@ export function registerExtensionFamilies(families: ReadonlyMap<string, string>)
   EXT_FAMILY = families;
 }
 
+let FRAGMENT_EXTENSIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+/** Per language family, the extensions of fragment files its includes name (`includedFragments`): `.def`, `.inc`. */
+export function registerFragmentExtensions(byFamily: ReadonlyMap<string, ReadonlySet<string>>): void {
+  FRAGMENT_EXTENSIONS = byFamily;
+}
+
+/** Whether `ext` (with its dot) is a fragment extension an include of `family` may name. */
+export function isFragmentExtension(family: string | null, ext: string): boolean {
+  return !!family && !!ext && (FRAGMENT_EXTENSIONS.get(family)?.has(ext.toLowerCase()) ?? false);
+}
+
 /** Language family of a file by extension — bare-name import resolution only
  *  trusts candidates in the importer's own family (`uses X` never imports a
  *  .js file; a doc-generator TOC stub must not shadow a Pascal unit). */

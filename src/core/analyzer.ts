@@ -38,7 +38,7 @@ import { detectDeployment } from "./deployment.js";
 import { readInfraReferences, withReferenceEdges } from "./infra-references.js";
 import { procfileEntries, repoFiles } from "./dockerfiles.js";
 import { detectGitopsReleases } from "./gitops-releases.js";
-import { resolveViewBySuffix, pickByPathAffinity, extensionFamily, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
+import { resolveViewBySuffix, pickByPathAffinity, extensionFamily, isFragmentExtension, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { attachServerRedirects } from "./server-redirects.js";
 import { buildScreenFlow } from "./screen-flow.js";
 import { joinTestNavigations, pagePartsOf } from "./test-navigations.js";
@@ -4034,7 +4034,8 @@ export function buildComponentGraph(
     // Same language family only (a Pascal `uses` never targets a .js file).
     const family = extensionFamily(fromFile);
     if (family) {
-      others = others.filter((c) => extensionFamily(c) === family);
+      // A fragment the family's includes name (`#include "standings.def"`) is of the includer's family.
+      others = others.filter((c) => extensionFamily(c) === family || isFragmentExtension(family, c.slice(c.lastIndexOf("."))));
       if (others.length === 0) return null;
     }
     const srcProject = projectOf.get(fromFile);
@@ -4365,7 +4366,7 @@ export function buildComponentGraph(
       // the tree the include is external, and nothing below may guess.
       const includePath = imp.source.replace(/\\/g, "/");
       const fileName = includePath.split("/").pop() ?? "";
-      if (STRIP_SOURCE_EXTENSION_RE.test(fileName)) {
+      if (STRIP_SOURCE_EXTENSION_RE.test(fileName) || isFragmentExtension(manifestFor(a.language)?.family ?? extensionFamily(a.filePath), fileName.slice(fileName.lastIndexOf(".")))) {
         const named = fileNameToFiles.get(fileName.toLowerCase());
         const qualified = includePath.includes("/") && !includePath.startsWith("/");
         const suffix = "/" + includePath.toLowerCase();

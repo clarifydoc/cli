@@ -26,7 +26,7 @@ import { registerNestedTypePaths, registerOwnerPathTypes, registerTransparentTyp
 import { registerCallPatterns } from "./shared/call-patterns.js";
 import { registerCallExtraction } from "./shared/call-graph.js";
 import { registerLinkScoringData } from "./shared/link-scoring.js";
-import { registerExtensionFamilies } from "./plugins/shared/path-utils.js";
+import { registerExtensionFamilies, registerFragmentExtensions } from "./plugins/shared/path-utils.js";
 import { registerGrammar } from "../parsers/parser-manager.js";
 
 // The language plugin registry: the one place core asks about a language (core never names one).
@@ -395,6 +395,31 @@ export const NAMED_FILE_LANGUAGE: ReadonlyMap<string, Language> =
 
 const ADOPTER_BY_SUFFIX: ReadonlyMap<string, Language> = claimTable(ALL_MANIFESTS, (m) => m.adoptsSuffixes ?? [], "Adopted suffix");
 
+/**
+ * Fragment extensions (`includedFragments`) by extension: the language that reads such a file once a file of its family
+ * includes it, and how that family spells an include. One claim per extension (`claimTable` throws on a second).
+ */
+export const FRAGMENT_CLAIMS: ReadonlyMap<string, {
+  language: Language;
+  family: string;
+  includes(text: string, extension: string): readonly string[];
+  dataOnly: boolean;
+}> = (() => {
+  const owners = claimTable(ALL_MANIFESTS, (m) => m.includedFragments?.extensions ?? [], "Fragment extension");
+  const out = new Map<string, { language: Language; family: string; includes(text: string, extension: string): readonly string[]; dataOnly: boolean }>();
+  for (const manifest of ALL_MANIFESTS) {
+    const spec = manifest.includedFragments;
+    if (!spec) continue;
+    if (!manifest.family) throw new Error(`${manifest.language} declares includedFragments without a family`);
+    const dataOnly = new Set((spec.dataOnly ?? []).map((e) => e.toLowerCase()));
+    for (const ext of spec.extensions) {
+      const key = ext.toLowerCase();
+      if (owners.get(key) === manifest.language) out.set(key, { language: manifest.language, family: manifest.family, includes: spec.includes, dataOnly: dataOnly.has(key) });
+    }
+  }
+  return out;
+})();
+
 /** The language whose plugin may adopt a file by its path suffix (`.cls` → apex), when it is not that language's own file. */
 function adopterOf(relativePath: string, owner: Language): Language | undefined {
   const lower = relativePath.toLowerCase();
@@ -709,6 +734,16 @@ registerExtensionFamilies(
     ALL_MANIFESTS.flatMap((manifest) =>
       manifest.family ? manifest.extensions.map((ext) => [ext.slice(1).toLowerCase(), manifest.family!] as const) : [],
     ),
+  ),
+);
+
+// ...and the fragment extensions a family's includes name (`.def` is no family's file by extension).
+registerFragmentExtensions(
+  new Map(
+    [...new Set([...FRAGMENT_CLAIMS.values()].map((c) => c.family))].map((family) => [
+      family,
+      new Set([...FRAGMENT_CLAIMS].filter(([, c]) => c.family === family).map(([ext]) => ext)),
+    ]),
   ),
 );
 

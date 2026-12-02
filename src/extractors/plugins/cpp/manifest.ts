@@ -7,6 +7,7 @@ import { parseCompileCommands } from "../shared/compile-commands.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 import { cmakeProjectCommands, ctestCommand } from "../shared/cmake-commands.js";
 import { declaresCmakeProject } from "./project-markers.js";
+import { FRAGMENT_DATA_EXTENSIONS, FRAGMENT_EXTENSIONS, includedFragmentPaths } from "./fragment-includes.js";
 
 /**
  * Static tier of this plugin — the cheap pure data the registry aggregates
@@ -15,7 +16,7 @@ import { declaresCmakeProject } from "./project-markers.js";
  * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
  */
 /** The C++ source extensions: a project with one of these reads its `.h` as C++ first. `.mm` is Objective-C++. */
-const CPP_SOURCE_EXTENSIONS = [".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".mm"];
+const CPP_SOURCE_EXTENSIONS = [".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".ipp", ".tpp", ".mm"];
 
 /**
  * A `.h` belongs to this plugin whatever language includes it. In a sub-project that holds C sources and no C++ ones
@@ -63,11 +64,13 @@ export const cppManifest: LanguagePluginManifest = {
   projectCommands: cmakeProjectCommands,
   collectionElementOf: cppCollectionElement,
   family: "cfam",
+  // `#include "clubs.def"` (an X-macro table) and `#include "body.inc"`: read where a C-family file includes them, never else.
+  includedFragments: { extensions: FRAGMENT_EXTENSIONS, includes: includedFragmentPaths, dataOnly: FRAGMENT_DATA_EXTENSIONS },
   packageManagers: [vcpkgPackageManager, conanPackageManager],
   packageEcosystems: ["vcpkg", "conan"],
   parsing: "regex",
   // `.cu` / `.cuh`: CUDA — C++ plus kernel qualifiers and `<<<…>>>` launches (see index.ts).
-  extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh"],
+  extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".ipp", ".tpp"],
   vendoredBanners: C_FAMILY_LIBRARY_BANNERS,
   // `#include "helpers.h"` puts what the header declares in scope; `helpers.cc` holds the bodies.
   // `compile_commands.json`: per file the include directories an `#include` searches and the `-D` macros.

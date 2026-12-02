@@ -1,6 +1,6 @@
 import type { FileAnalysis, LinkInfo, LinkProximity, Confidence } from "../../types/analysis.js";
 import { posix } from "path";
-import { pickByPathAffinity, extensionFamily, relativeModulePath } from "../plugins/shared/path-utils.js";
+import { pickByPathAffinity, extensionFamily, isFragmentExtension, relativeModulePath } from "../plugins/shared/path-utils.js";
 import { bestConfidence } from "./confidence.js";
 // Registry-aggregated data, PUSHED here by the registry (same pattern as
 // call-patterns/parser-manager registration): this module is imported by
@@ -448,7 +448,7 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
   const ownExt = posix.extname(sourceFile);
   const importExt = posix.extname(importSource);
   const family = extensionFamily(sourceFile);
-  const ext = ownExt && (importSource.endsWith(ownExt) || (importExt && family !== null && extensionFamily(importSource) === family)) ? importExt : "";
+  const ext = ownExt && (importSource.endsWith(ownExt) || (importExt && family !== null && (extensionFamily(importSource) === family || isFragmentExtension(family, importExt)))) ? importExt : "";
   // A bare file name (`#include "helpers.h"`) is looked up the same way, before any file of that name elsewhere.
   if (ext) {
     const fromRoot = filePathMap.get(posix.normalize(importSource));
