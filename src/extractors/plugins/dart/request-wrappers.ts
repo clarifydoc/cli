@@ -180,6 +180,9 @@ export function dartUrlArg(lines: string[], row: number, fromIndex: number): str
   return rendered !== null && rendered !== `\${${first}}` ? rendered : null;
 }
 
+/** A file's code lines (strings blanked) joined once, for the helper lookups of all its request sites. */
+const codeJoined = new WeakMap<string[], string>();
+
 /**
  * `final uri = _buildUri(path);` — a local a helper of this file builds: the helper's one `Uri.parse(<template>)` /
  * string it returns (`Uri _buildUri(String path) { return Uri.parse('${Api.baseUrl}$path'); }`, or `=> …`) with the
@@ -191,12 +194,13 @@ function urlOfHelperCall(lines: string[], value: string): string | null {
   if (!call) return null;
   const name = call[1]!;
   const args = call[2]!.split(",").map((a) => a.trim()).filter(Boolean);
-  const text = lines.map(codeOf).join("\n");
+  let text = codeJoined.get(lines);
+  if (text === undefined) codeJoined.set(lines, (text = lines.map(codeOf).join("\n")));
   const decl = new RegExp(String.raw`(?:^|\n)[ \t]*(?:static\s+)?(?:Uri|String)\s+${name}\s*\(([^)]*)\)\s*(?:=>|\{)`, "g");
   const heads = [...text.matchAll(decl)];
   if (heads.length !== 1) return null;
   const head = heads[0]!;
-  const params = (head[1] ?? "").split(",").map((p) => p.trim().split(/\s+/).pop() ?? "").filter(Boolean);
+  const params = (head[1] ?? "").replace(/[{}[\]]/g, "").split(",").map((p) => p.trim().split(/\s+/).pop() ?? "").filter(Boolean);
   if (params.length !== args.length) return null;
   const rawText = lines.join("\n");
   const bodyStart = head.index! + head[0].length;

@@ -212,6 +212,11 @@ describe("Dart client wrapper that builds its URI in a helper (real-repo shape)"
     expect(dataSources(CLIENT).map((d) => [d.name, d.target])).toEqual([["_client.get", "${LeaguePaths.baseUrl}${path}"]]);
   });
 
+  it("reads a named `{required String path}` parameter as the hole too", () => {
+    const src = CLIENT.replace("Uri _buildUri(String path)", "Uri _buildUri({required String path})");
+    expect(dataSources(src).map((d) => d.target)).toEqual(["${LeaguePaths.baseUrl}${path}"]);
+  });
+
   it("records a verb called on a client-named receiver with a class constant as a wrapper call", () => {
     expect(extractDartPathArgCalls(lines(PAGE_CALLS))).toEqual([
       { callee: "get", args: ["${LeaguePaths.clubList}"], line: 4, receiverType: "LeagueClient", method: "GET" },
