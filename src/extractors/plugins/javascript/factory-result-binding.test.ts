@@ -25,6 +25,11 @@ export const warmup = makeWarmup({
 export async function kickOff() {
   await warmup();
 }
+const local = makeWarmup({ async run() { await loadClubs(); } });
+function scoped(role: string, handler: unknown) { return handler; }
+export function mount(router: { get(path: string, h: unknown): void }) {
+  router.get("/warm", scoped("read", local));
+}
 `,
 };
 
@@ -49,5 +54,10 @@ describe("a bound factory result with methods", () => {
     expect(rows()).toContain("kickOff -warmup-> src/warmup.ts#makeWarmup factory-via");
     expect(rows()).toContain("warmup.run -loadClubs-> src/clubs.ts#loadClubs direct");
     expect(rows().filter((r) => r.startsWith("kickOff -warmup->"))).toHaveLength(1);
+  });
+
+  it("keeps the factory link for the binding handed on as an argument, exported or not", () => {
+    expect(rows()).toContain("mount -local-> src/warmup.ts#makeWarmup factory-via");
+    expect(rows()).toContain("local.run -loadClubs-> src/clubs.ts#loadClubs direct");
   });
 });

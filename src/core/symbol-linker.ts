@@ -5501,7 +5501,20 @@ function resolvePassedName(
   depth = 0,
 ): SymbolLink | null {
   const { passed: _passed, returnedAs: _returnedAs, ...asCall } = call;
-  const link = resolveCallToDefinition(sourceFile, sourceSymbol, asCall, analysis, ctx);
+  let link = resolveCallToDefinition(sourceFile, sourceSymbol, asCall, analysis, ctx);
+  // A binding of an imported factory's result whose literal holds methods (`const warmup = makeWarmup({ async run() {…} })`,
+  // functions `warmup.run`): the name handed on is still the factory's result, as it is when the literal holds none.
+  if (!link && call.kind === "internal" && /^[A-Za-z_$][\w$]*$/.test(call.name) && !call.member
+    && analysis.functions.some((f) => f.name.startsWith(`${call.name}.`)) && !analysis.functions.some((f) => f.name === call.name)) {
+    const scopes = [analysis.functions.find((f) => f.name === sourceSymbol), analysis.functions.find((f) => f.name === "<setup>")];
+    const held = scopes.flatMap((f) => f?.localTypes ?? []).filter((l) => l.name === call.name && !l.type && l.from);
+    const factory = held.length === 1 ? /^([A-Za-z_$][\w$]*)\(/.exec(held[0]!.from!)?.[1] : undefined;
+    const imported = factory ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factory)) : undefined;
+    if (factory && imported) {
+      const viaFactory = resolveCallToDefinition(sourceFile, sourceSymbol, { ...asCall, kind: "cross-file", target: imported.source, via: factory }, analysis, ctx);
+      if (viaFactory?.strategy === "factory-via") link = viaFactory;
+    }
+  }
   if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
   const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
   if (link.strategy === "factory-via") {
