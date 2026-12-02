@@ -1352,6 +1352,11 @@ export interface CallInfo {
   column?: number;
   confidence?: Confidence;
   /**
+   * The call stands for the code that runs after a dialog the function awaits answers (a closure that pops a value gives
+   * the way on to the method awaiting it): the link is `INFERRED`, strategy `dialog-result`.
+   */
+  resumes?: boolean;
+  /**
    * One of several calls the source offers for the same place (a descriptor key two literals hold with
    * different values, so `task.api.subscribe()` runs either): every link it yields is AMBIGUOUS, whichever
    * strategy found the definition. Never read as the Python module-level AMBIGUOUS, which is a different fact.
@@ -4631,6 +4636,8 @@ export type SymbolLinkStrategy =
    * locals, parameters, fields, lists and returns, to the cell the call invokes. Never EXTRACTED.
    */
   | "value-flow"
+  /** A closure that pops a dialog's answer, linked to the method awaiting the dialog (`CallInfo.resumes`); INFERRED. */
+  | "dialog-result"
   // ── Outer pipeline (symbol-linker.ts `buildSymbolLinks`) ──
   /** Frontend route → the component file its handler names. */
   | "route-component"

@@ -1496,7 +1496,7 @@ const PATH_MAX_HOPS = 8;
 const PATH_MAX_LISTED = 5;
 
 /** Strategies that guess, weakest first: among edges of one confidence, the one found this way is the one to verify. */
-const WEAK_STRATEGIES = ["unique-global-blind", "unique-global", "value-flow", "type-argument", "interface-fanout", "reference", "lsp-reference"];
+const WEAK_STRATEGIES = ["unique-global-blind", "unique-global", "value-flow", "dialog-result", "type-argument", "interface-fanout", "reference", "lsp-reference"];
 const strategyWeakness = (s?: string): number => {
   if (!s) return WEAK_STRATEGIES.length + 1;
   if (s.startsWith("dispatch:")) return WEAK_STRATEGIES.indexOf("value-flow") + 0.5;

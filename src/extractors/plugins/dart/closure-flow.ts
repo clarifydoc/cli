@@ -78,8 +78,11 @@ function bareHandler(lines: readonly string[], closure: FunctionInfo): { call: s
   return bare && bare[1] === call.name ? { call: call.name, member: bare[2]! } : null;
 }
 
-/** A pop that hands a value back: `Navigator.of(ctx).pop(true)`, `Navigator.pop(ctx, choice)`, `context.pop(choice)`. */
-const POP_WITH_VALUE = /\.of\([^()]*\)\s*\.pop\s*(?:<[^<>()]*>)?\(\s*[^\s)]|\bNavigator\.pop\s*(?:<[^<>()]*>)?\(\s*[^,()]+,\s*\S|\bcontext\.pop\s*(?:<[^<>()]*>)?\(\s*[^\s)]/;
+/**
+ * A pop that hands a value back: `Navigator.of(ctx).pop(true)`, `Navigator.pop(ctx, choice)`, and a go_router-style
+ * `context.pop(choice)` on a context named `context`, `ctx` or ending in `Context` (`sheetContext`).
+ */
+export const POP_WITH_VALUE = /\.of\([^()]*\)\s*\.pop\s*(?:<[^<>()]*>)?\(\s*[^\s)]|\bNavigator\.pop\s*(?:<[^<>()]*>)?\(\s*[^,()]+,\s*\S|\b(?:ctx|\w*[cC]ontext)\.pop\s*(?:<[^<>()]*>)?\(\s*[^\s)]/;
 /** The statement that shows a dialog or sheet and waits for it: `final sure = await showAlertSheet<bool>(`, `await pushPage(`. */
 const AWAITED_SHOW = /\bawait\s+[\w.!]*(?:show|push|open)\w*\s*(?:<[^<>()]*>)?\(/;
 
@@ -129,6 +132,6 @@ export function dialogResultContinuations(lines: readonly string[], analysis: Fi
     // Written in the method itself, not in another closure it holds.
     if (awaitLine < 0 || innermost(awaitLine) !== enclosing) continue;
     if (closure.calls.some((c) => c.name === enclosing.name)) continue;
-    closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED" });
+    closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED", resumes: true });
   }
 }

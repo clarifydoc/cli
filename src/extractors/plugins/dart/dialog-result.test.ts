@@ -47,6 +47,18 @@ class _SquadPageState extends State<SquadPage> {
     }
   }
 
+  Future<void> _confirmTransfer() async {
+    final choice = await showAlertSheet<bool>(
+      context: context,
+      actions: [
+        ButtonComponent(onPressed: () => Navigator.pop(sheetContext, true)),
+        ButtonComponent(onTap: () => context.pop(false)),
+        ButtonComponent(onTap: () => ctx.pop(false)),
+      ],
+    );
+    if (choice == true) await _api.sellPlayer('6');
+  }
+
   Future<void> _justClose() async {
     await showAlertSheet<bool>(
       context: context,
@@ -104,6 +116,16 @@ describe("Dart dialog results resume the awaiting method", () => {
   it("links the closure that pops a value to the method awaiting the sheet", () => {
     const got = reaches(/_confirmSale\.<onTap@\d+>$/);
     expect(got, JSON.stringify(got)).toContain("_SquadPageState._confirmSale");
+  });
+
+  it("states the link as a guess of its own strategy, never a direct fact", () => {
+    const links = summary.symbolLinks.filter((l) => /_confirmSale\.<onTap@\d+>$/.test(l.sourceSymbol) && l.targetSymbol === "_SquadPageState._confirmSale");
+    expect(links.map((l) => `${l.confidence} ${l.strategy} ${l.relation}`)).toEqual(["INFERRED dialog-result calls"]);
+  });
+
+  it("reads the expression-bodied pops: Navigator.pop(ctx, v), context.pop(v), ctx.pop(v)", () => {
+    const got = reaches(/_confirmTransfer\.<on(?:Tap|Pressed)@\d+>$/);
+    expect(got.filter((t) => t === "_SquadPageState._confirmTransfer")).toHaveLength(3);
   });
 
   it("links no pop without a value, no sheet nobody awaits and nothing inside build", () => {

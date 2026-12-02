@@ -1,5 +1,5 @@
 import { addDartElementTypes, fieldCollections } from "./element-types.js";
-import { BARE_CALLBACK, FLUTTER_EVENTS, closureValueFlow, dialogResultContinuations } from "./closure-flow.js";
+import { BARE_CALLBACK, FLUTTER_EVENTS, POP_WITH_VALUE, closureValueFlow, dialogResultContinuations } from "./closure-flow.js";
 import { addGetterReads } from "./getter-reads.js";
 import type {
   RouteInfo,
@@ -822,7 +822,9 @@ function flutterClosureFunctions(lines: string[]): FunctionInfo[] {
     const calls = c.bare
       ? [{ name: c.bare, kind: "internal" as const, target: null, line: c.line, column: c.startCol, confidence: "EXTRACTED" as const }]
       : extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns);
-    if (calls.length === 0) continue;
+    // A closure that only pops with a value (`() => Navigator.pop(ctx, true)`) holds no call the reader keeps, yet it is the
+    // click's handler: its function stays, for `dialogResultContinuations` to give it the way on.
+    if (calls.length === 0 && !POP_WITH_VALUE.test(span.slice(c.start, c.end + 1).join("\n"))) continue;
     out.push({ name: c.name, params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls, line: c.line, endLine: c.end + 1 });
   }
   return out;

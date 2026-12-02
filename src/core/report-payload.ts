@@ -197,6 +197,7 @@ export const SYMBOL_LINK_STRATEGIES: readonly string[] = [
   "value-flow",
   "header-pair",
   "spec-join-loose",
+  "dialog-result",
 ];
 
 /** Wire alphabet for `SymbolLink.relation`, 1-based like the strategies. Append only. */

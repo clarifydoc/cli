@@ -328,7 +328,7 @@ export function buildSymbolLinks(
         if (!call.entry && textualInclude(analysis.language)) links.push(...includedByLinks(ctx, analysis, sourceSymbol, call));
         return;
       }
-      links.push(link);
+      links.push(call.resumes ? { ...link, confidence: "INFERRED", strategy: "dialog-result" } : link);
       macroBodyLinks(ctx, analysis, sourceFile, sourceSymbol, call, link, links);
     };
 
