@@ -1453,6 +1453,12 @@ export interface CallInfo {
    */
   jump?: true;
   /**
+   * The call hands control to the target program for good (CICS `XCTL`): the caller does not resume. Read by core's
+   * screen-callers pass, where a screen whose program transfers to a program that starts another screen navigates to it.
+   * Unlike a `LINK` or a `CALL`, which return. Not copied onto the link.
+   */
+  transfer?: true;
+  /**
    * The lines of the later sites of the same attribute assignment in the function (`club.status = 1 … club.status = 2`):
    * a syntax call is one row per name, so each further site is kept as a line, read only where the assignment turns out
    * to write a field (`joinAttributeWrites`); a setter method the receiver declares is one call whatever the sites.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { linkScreenCallers } from "./screen-callers.js";
+import { linkScreenCallers, linkScreenTransfers } from "./screen-callers.js";
 import type { ScreenInfo, SymbolLink } from "../types/analysis.js";
 
 const screen = (name: string, filePath: string): ScreenInfo => ({
@@ -38,5 +38,28 @@ describe("linkScreenCallers", () => {
     ]);
     expect(n).toBe(0);
     expect(lineup.invokedBy).toBeUndefined();
+  });
+});
+
+describe("linkScreenTransfers", () => {
+  const started = (s: ScreenInfo, file: string): ScreenInfo => ({ ...s, invokedBy: [{ filePath: file, symbol: "kickoff", line: 1, callName: s.name }] });
+  const hop = (over: Partial<SymbolLink>): SymbolLink =>
+    link({ sourceFile: "src/Match.x", targetFile: "src/Bench.x", targetSymbol: "BENCH", callName: "BENCH", sourceLine: 7, ...over });
+
+  it("leads a screen to the screens of the program its file transfers to, never to itself", () => {
+    const lineup = started(screen("Lineup", "ui/Lineup.x"), "src/Match.x");
+    const bench = started(screen("Bench", "ui/Bench.x"), "src/Bench.x");
+    expect(linkScreenTransfers([lineup, bench], [hop({})], () => true)).toBe(1);
+    expect(lineup.navigatesTo).toEqual(["Bench"]);
+    expect(bench.navigatesTo).toEqual([]);
+  });
+
+  it("adds nothing for a call that returns, a program that starts no screen, or a link in the same file", () => {
+    const lineup = started(screen("Lineup", "ui/Lineup.x"), "src/Match.x");
+    const bench = started(screen("Bench", "ui/Bench.x"), "src/Bench.x");
+    expect(linkScreenTransfers([lineup, bench], [hop({})], () => false)).toBe(0);
+    expect(linkScreenTransfers([lineup, bench], [hop({ targetFile: "src/Empty.x" })], () => true)).toBe(0);
+    expect(linkScreenTransfers([lineup, bench], [hop({ targetFile: "src/Match.x" })], () => true)).toBe(0);
+    expect(lineup.navigatesTo).toEqual([]);
   });
 });

@@ -12,7 +12,7 @@ const root = resolve(__dirname, "../../../../test-fixtures/sample-mainframe-leag
 describe("test-fixtures/sample-mainframe-league", () => {
   let dir = "";
   let rows: string[] = [];
-  let screens: Array<{ name: string; invokedBy?: Array<{ filePath: string; symbol: string; line: number }> }> = [];
+  let screens: Array<{ name: string; navigatesTo?: string[]; invokedBy?: Array<{ filePath: string; symbol: string; line: number }> }> = [];
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-mainframe-"));
@@ -59,7 +59,14 @@ describe("test-fixtures/sample-mainframe-league", () => {
     const by = (name: string) => screens.find((s) => s.name === name)?.invokedBy;
     expect(by("SQUADM/PITCH")).toEqual([expect.objectContaining({ filePath: "cbl/LEAGUE01.cbl", symbol: "MAIN-PARA", line: 16 })]);
     expect(by("RESERVE/PITCH")).toBeUndefined();
-    expect(by("RESERVE/BENCH")).toBeUndefined();
+    expect(by("RESERVE/BENCH")).toEqual([expect.objectContaining({ filePath: "cbl/SUBS01.cbl", symbol: "MAIN-PARA" })]);
+  });
+
+  it("makes a map navigate to the maps of the program its program XCTLs to, and only through an XCTL to a program that sends one", () => {
+    const pitch = screens.find((s) => s.name === "SQUADM/PITCH");
+    // XCTL SUBS01 sends RESERVE/BENCH; XCTL TABLE01 sends nothing; LINK PEEK01 sends RESERVE/LINEUP but returns.
+    expect(pitch?.navigatesTo).toEqual(["RESERVE/BENCH"]);
+    expect(screens.find((s) => s.name === "RESERVE/BENCH")?.navigatesTo ?? []).toEqual([]);
   });
 
   it("leaves the decoys unlinked", () => {
@@ -72,6 +79,6 @@ describe("test-fixtures/sample-mainframe-league", () => {
     expect(rows.filter((r) => r.startsWith("jcl/MATCHDAY.jcl#") && !/#STEP0[14] /.test(r.split(" -")[0]! + " "))).toEqual([]);
     expect(rows.filter((r) => r.includes("-SORT->") || (r.includes("-> cbl/TABLE01.cbl#TABLE01") && r.startsWith("jcl/")))).toEqual([]);
     // The map no mapset of the send holds (BENCH is in RESERVE only).
-    expect(rows.filter((r) => r.includes("-BENCH->"))).toEqual([]);
+    expect(rows.filter((r) => r.includes("-BENCH->") && r.startsWith("cbl/LEAGUE01.cbl"))).toEqual([]);
   });
 });

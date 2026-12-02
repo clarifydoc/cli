@@ -396,7 +396,7 @@ function cicsLink(toks: readonly Tok[], from: number, end: number, fn: FunctionI
     const operand = toks[i + 2];
     if (!operand || toks[i + 3]?.t !== ")") return;
     const entry = entryCall(operand, true);
-    if (entry) fn.calls.push(entry);
+    if (entry) fn.calls.push(isWord(verb, "XCTL") ? { ...entry, transfer: true } : entry);
     return;
   }
 }
