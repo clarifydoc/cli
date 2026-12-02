@@ -71,6 +71,35 @@ describe("attachTestReach", () => {
     });
   });
 
+  it("a hook the walk reaches names the cases it runs before, never itself", () => {
+    const rows = (kind: "case" | "hook", symbol: string, path: string[], line: number) => ({ symbol, line, kind, title: symbol, path });
+    const sum = {
+      fileLayerMap: {},
+      testFunctions: {
+        "t/ClubTest.java": [rows("hook", "ClubTest.setUp", ["ClubTest"], 3), rows("case", "ClubTest.ranks", ["ClubTest"], 6), rows("case", "ClubTest.names", ["ClubTest"], 9)],
+        "t/Other.java": [rows("case", "Other.runs", ["Other"], 4)],
+        "tests/PlayerTests.cs": [rows("case", "PlayerTest.scores", ["PlayerTest"], 6)],
+      },
+      // setUp builds the club; the cases only assert on a field. A constructor is the same setup. Another class's case is not named.
+      symbolLinks: [link("t/ClubTest.java::ClubTest.setUp", "src/Club.java::Club.build"), link("tests/PlayerTests.cs::PlayerTest.PlayerTest", "src/Player.cs::Player.make")],
+    };
+    const rs = [row("src/Club.java", []), row("src/Player.cs", [])];
+    attachTestReach(rs, sum as never, [file("src/Club.java", "Club.build"), file("src/Player.cs", "Player.make")]);
+    expect(rs[0]!.tests!.sample.map((t) => t.symbol)).toEqual(["ClubTest.names", "ClubTest.ranks"]);
+    expect(rs[1]!.tests!.sample.map((t) => t.symbol)).toEqual(["PlayerTest.scores"]);
+  });
+
+  it("a file with only hooks names nothing: its helper is no test, its suite-less hook stands for no case", () => {
+    const sum = {
+      fileLayerMap: {},
+      testFunctions: { "tests/conftest.py": [{ symbol: "club_fixture", line: 1, kind: "hook", title: "club_fixture", path: [] }] },
+      symbolLinks: [link("tests/conftest.py::seed_club", "src/club.py::build"), link("tests/conftest.py::club_fixture", "src/club.py::build")],
+    };
+    const rs = [row("src/club.py", [])];
+    attachTestReach(rs, sum as never, [file("src/club.py", "build")]);
+    expect(rs[0]!.tests).toBeUndefined();
+  });
+
   it("testReachWalker's countsAsTest turns a rejected test caller into a hop", () => {
     const sum = { fileLayerMap: {}, testFunctions: {}, symbolLinks: [link("a.test.ts::case one", "a.test.ts::setup"), link("a.test.ts::setup", "src/x.ts::f")] };
     const all = testReachWalker(sum as never)([{ file: "src/x.ts", symbol: "f" }]).get("src/x.ts::f");
