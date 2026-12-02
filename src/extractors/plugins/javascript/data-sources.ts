@@ -8,6 +8,7 @@
  */
 
 import { convexDbAccess, convexReference } from "./convex-data.js";
+import { VUE_MACROS } from "./vue-macros.js";
 import { namesConvex } from "./routes/convex.js";
 import { DYNAMO_FILE_RE, dynamoAccess } from "./dynamodb.js";
 import { responseReadsOf, type BodyStyle } from "./response-reads.js";
@@ -171,12 +172,6 @@ const VUE_LIFECYCLE = new Set([
   "onMounted", "onUpdated", "onUnmounted",
   "onBeforeMount", "onBeforeUpdate", "onBeforeUnmount",
   "onErrorCaptured", "onActivated", "onDeactivated", "onServerPrefetch",
-]);
-
-/** Vue <script setup> compiler macros */
-const VUE_MACROS = new Set([
-  "defineProps", "defineEmits", "defineExpose",
-  "defineOptions", "defineModel", "defineSlots", "withDefaults",
 ]);
 
 /**
@@ -2860,8 +2855,7 @@ function conditionalMethodParam(init: Node | undefined, call: Node): number {
   if (!condition.includes(name)) return -1;
   const fn = enclosingFunctionNode(call);
   const formal = fn?.childForFieldName("parameters")?.namedChildren.filter((p): p is Node => !!p && p.type !== "comment") ?? [];
-  const index = formal.findIndex((p) => (p.childForFieldName("pattern") ?? p).text === name && p.childForFieldName("value") === null);
-  return index;
+  return formal.findIndex((p) => (p.childForFieldName("pattern") ?? p).text === name && p.childForFieldName("value") === null);
 }
 
 /** An init object literal with no `method` and no spread that could bring one. */

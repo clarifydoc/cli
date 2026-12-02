@@ -14,15 +14,13 @@ import { recordIndexOrigin } from "./dispatch-maps.js";
 import { loadedMemberCall } from "./loaded-members.js";
 import { requiredSource } from "./imports-exports.js";
 import { arrayMapEntries, memberAssignment, namesFunction } from "./member-values.js";
+import { HOOK_NAME, VUE_MACROS } from "./vue-macros.js";
 import { heldFunction } from "./held-functions.js";
 import { contractFunction } from "./contract-handlers.js";
 import { derivedLocalsIn, derivedMemberKeys, libraryBindingCallee, libraryBoundName, libraryDestructuredMembers, libraryObjectAt, importsLibraryFactory, libraryObjectMembers, librarySubscriptionCallee } from "./library-callbacks.js";
 
-/** Vue 3 <script setup> compiler macros — auto-imported, not in imports array */
-const VUE_COMPILER_MACROS = new Set([
-  "defineProps", "defineEmits", "defineExpose", "defineOptions",
-  "defineModel", "defineSlots", "withDefaults", "emit",
-]);
+/** The compiler macros plus `emit` (a call of the component's emit function). */
+const VUE_COMPILER_MACROS = new Set([...VUE_MACROS, "emit"]);
 
 /** Shared by the typescript and javascript metas. */
 /** A plain or dotted name (`saveClub`, `clubs.loadLatest`, `this.save`), never `undefined`/`null`-like literals. */
@@ -426,9 +424,6 @@ function methodTarget(fn: Node): string {
   const callee = expr?.type === "call_expression" ? expr.childForFieldName("function") : null;
   return callee && /^[\w$]+(?:\.[\w$]+)*$/.test(callee.text) ? `=>${callee.text}` : "";
 }
-
-/** The name a hook is called by: `useX` (Vue composables, React hooks). */
-const HOOK_NAME = /^use[A-Z][\w$]*$/;
 
 /** `x => emit2(x)` / `() => save(club)`: `=>emit2` — a callback arrow whose body is one call of a plain name or member chain. */
 export function callbackTarget(arg: Node): string {

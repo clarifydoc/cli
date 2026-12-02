@@ -5493,12 +5493,44 @@ function judgePlatformFunctionType(ctx: LinkContext, file: FileAnalysis, name: s
  * made by and the module that factory is imported from. Null for any other name.
  */
 function localFactoryBinding(analysis: FileAnalysis, sourceSymbol: string, name: string): { factory: string; source: string } | null {
-  if (!/^[A-Za-z_$][\w$]*$/.test(name) || !analysis.functions.some((f) => f.name.startsWith(`${name}.`)) || analysis.functions.some((f) => f.name === name)) return null;
+  if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
+  const names = functionNameIndex(analysis);
+  if (!names.prefixes.has(name) || names.names.has(name)) return null;
   const scopes = [analysis.functions.find((f) => f.name === sourceSymbol), analysis.functions.find((f) => f.name === "<setup>")];
   const held = scopes.flatMap((f) => f?.localTypes ?? []).filter((l) => l.name === name && !l.type && l.from);
   const factory = held.length === 1 ? /^([A-Za-z_$][\w$]*)\(/.exec(held[0]!.from!)?.[1] : undefined;
-  const imported = factory ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factory)) : undefined;
-  return factory && imported ? { factory, source: imported.source } : null;
+  const source = factory ? importOfFactory(analysis, factory) : undefined;
+  return factory && source ? { factory, source } : null;
+}
+
+/** The module a factory function is imported from (a value import, not a type or a bare side-effect one), or undefined. */
+function importOfFactory(analysis: FileAnalysis, factory: string): string | undefined {
+  return analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factory))?.source;
+}
+
+const functionNameIndexes = new WeakMap<FileAnalysis, { count: number; names: Set<string>; prefixes: Set<string> }>();
+
+/** A file's function names, and the `<name>` of every dotted one (`warmup.run` → `warmup`), built once per analysis. */
+function functionNameIndex(analysis: FileAnalysis): { count: number; names: Set<string>; prefixes: Set<string> } {
+  let index = functionNameIndexes.get(analysis);
+  if (!index || index.count !== analysis.functions.length) {
+    index = { count: analysis.functions.length, names: new Set(), prefixes: new Set() };
+    for (const f of analysis.functions) {
+      index.names.add(f.name);
+      for (let dot = f.name.indexOf("."); dot >= 0; dot = f.name.indexOf(".", dot + 1)) index.prefixes.add(f.name.slice(0, dot));
+    }
+    functionNameIndexes.set(analysis, index);
+  }
+  return index;
+}
+
+/**
+ * The link of a call made as the factory's (`via`) rather than as written: a binding of an imported factory's result whose
+ * literal holds methods is the factory's result, not a function of its own. Null unless it resolves as `factory-via`.
+ */
+function viaFactoryLink(resolve: (call: CallInfo) => SymbolLink | null, call: CallInfo, factory: string, source: string): SymbolLink | null {
+  const link = resolve({ ...call, kind: "cross-file", target: source, via: factory });
+  return link?.strategy === "factory-via" ? link : null;
 }
 
 /**
@@ -5520,8 +5552,7 @@ function resolvePassedName(
   // functions `warmup.run`): the name handed on is still the factory's result, as it is when the literal holds none.
   const bound = !link && call.kind === "internal" && !call.member ? localFactoryBinding(analysis, sourceSymbol, call.name) : null;
   if (bound) {
-    const viaFactory = resolveCallToDefinition(sourceFile, sourceSymbol, { ...asCall, kind: "cross-file", target: bound.source, via: bound.factory }, analysis, ctx);
-    if (viaFactory?.strategy === "factory-via") link = viaFactory;
+    link = viaFactoryLink((c) => resolveCallToDefinition(sourceFile, sourceSymbol, c, analysis, ctx), asCall, bound.factory, bound.source) ?? link;
   }
   if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
   const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
@@ -7387,19 +7418,17 @@ function resolveCallToDefinitionBody(
   // the factory, as it does when the literal has no members.
   if (def && call.kind === "internal" && !reference && !call.name.includes(".") && targetFile === sourceFile && !call.via) {
     const factoryName = analysis.exports.find((e) => e.name === def!.name && e.factoryOf && e.line === def!.line)?.factoryOf;
-    const imported = factoryName ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factoryName)) : undefined;
-    if (imported && !analysis.functions.some((f) => f.name === def!.name) && !ctx.classAt.has(memberKey(sourceFile, def.name))) {
-      const viaFactory = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, kind: "cross-file", target: imported.source, via: factoryName }, analysis, ctx, reference);
-      if (viaFactory?.strategy === "factory-via") return viaFactory;
+    const source = factoryName ? importOfFactory(analysis, factoryName) : undefined;
+    if (factoryName && source && !functionNameIndex(analysis).names.has(def.name) && !ctx.classAt.has(memberKey(sourceFile, def.name))) {
+      const viaFactory = viaFactoryLink((c) => resolveCallToDefinitionBody(sourceFile, sourceSymbol, c, analysis, ctx, reference), call, factoryName, source);
+      if (viaFactory) return viaFactory;
     }
   }
   // The same for a binding the module does not export (`const warmup = makeWarmup({…}); … warmup()`).
   if (!def && call.kind === "internal" && !reference && !call.name.includes(".") && targetFile === sourceFile && !call.via && !call.member) {
     const bound = localFactoryBinding(analysis, sourceSymbol, call.name);
-    if (bound) {
-      const viaFactory = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, kind: "cross-file", target: bound.source, via: bound.factory }, analysis, ctx, reference);
-      if (viaFactory?.strategy === "factory-via") return viaFactory;
-    }
+    const viaFactory = bound && viaFactoryLink((c) => resolveCallToDefinitionBody(sourceFile, sourceSymbol, c, analysis, ctx, reference), call, bound.factory, bound.source);
+    if (viaFactory) return viaFactory;
   }
   if (!def) return null;
 

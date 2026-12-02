@@ -36,6 +36,7 @@ import { angularMember, injectedTypes, readAngularFacts } from "./angularjs.js";
 import { fieldValueFlow, valueFlowOf } from "./value-flow.js";
 import { memberEffectsOf, withJsDocThrows } from "./member-effects.js";
 import { contractHandlerObjects } from "./contract-handlers.js";
+import { HOOK_NAME, VUE_MACROS } from "./vue-macros.js";
 import { namesConvex } from "./routes/convex.js";
 import { foldValue, type ValueExpr } from "../../shared/value-resolver.js";
 import { astToValueExpr } from "./value-capture.js";
@@ -3240,19 +3241,27 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
    */
   private extractCallArgumentMembers(call: Node, binding: string | null, functions: FunctionInfo[]): void {
     if (!binding) return; // no name to prefix: a bare key would read as a top-level function
+    // Cheap gate first: only an object argument, or an arrow returning one, holds members.
+    const literals: Node[] = [];
+    for (const arg of call.childForFieldName("arguments")?.namedChildren ?? []) {
+      const obj = arg.type === "object" ? arg : returnedObject(arg);
+      if (obj) literals.push(obj);
+    }
+    if (literals.length === 0) return;
     // A Convex function (`export const sign = mutation({ args, handler })`) is a route its module names; its handler's calls are the route's.
+    // Kept as a file gate: the Convex reader works on text, not on the literal node, so it has no node to claim.
     if (this.convex) return;
     const callee = (call.childForFieldName("function") ?? call.childForFieldName("constructor"))?.text ?? "";
-    if (/(?:^|\.)(?:defineStore|defineComponent|extend|defineNuxtComponent)$/.test(callee) || /^(?:new\s+)?Vue$/.test(callee)) return;
+    if (CALL_ARGUMENT_FRAMEWORK_CALLEE.test(callee) || /^(?:new\s+)?Vue$/.test(callee)) return;
     // A hook's option callbacks (`useMutation({ mutationFn })`, `useVueTable({ onPaginationChange })`) are the library-callback pass's pseudo-functions.
-    if (/(?:^|\.)use[A-Z]\w*$/.test(callee)) return;
+    if (HOOK_NAME.test(callee.slice(callee.lastIndexOf(".") + 1))) return;
     // Framework macros and reactive helpers take options, not a model: `defineProps({ items: { default: () => [] } })`, `computed({ get, set })`.
     if (/^\$/.test(callee)) return; // Svelte runes (`$derived({ … })`, `$state.raw(…)`): component state, not a model
-    if (/^(?:define[A-Z]\w*|withDefaults|computed|ref|shallowRef|reactive|toRef|customRef|watch\w*|provide|inject)$/.test(callee)) return;
-    // An RPC service's handler object (`server.addService(Club.service, { … })`) is read as its own functions (`contractHandlerObjects`).
-    const rpc = contractHandlerObjects(call.tree);
+    if (VUE_MACROS.has(callee) || /^define[A-Z]\w*$/.test(callee) || REACTIVE_HELPER.test(callee)) return;
+    // A literal another rule already read — an RPC service's handler object (`server.addService(Club.service, { … })`), a Vue component's options — is that rule's.
+    const claimed = claimedLiterals(call.tree);
     const walk = (obj: Node, path: string, depth: number): void => {
-      if (isVueComponentOptions(obj) || rpc.some((o) => o.object.id === obj.id)) return;
+      if (claimed.has(obj.id) || isVueComponentOptions(obj)) return;
       for (const member of obj.namedChildren) {
         const key = member.type === "pair" ? objectKeyName(member.childForFieldName("key"))
           : member.type === "method_definition" ? objectKeyName(member.childForFieldName("name")) : null;
@@ -3275,10 +3284,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         } else if (value.type === "object" && depth < MAX_NAMESPACE_DEPTH) walk(value, name, depth + 1);
       }
     };
-    for (const arg of call.childForFieldName("arguments")?.namedChildren ?? []) {
-      const obj = arg.type === "object" ? arg : returnedObject(arg);
-      if (obj) walk(obj, binding, 0);
-    }
+    for (const obj of literals) walk(obj, binding, 0);
   }
 
   private extractObjectMembers(
@@ -4235,6 +4241,17 @@ export function objectAssignArgs(node: Node | null | undefined): Node[] {
   while (n?.type === "parenthesized_expression") n = n.namedChildren[0] ?? null;
   if (n?.type !== "call_expression" || n.childForFieldName("function")?.text !== "Object.assign") return [];
   return n.childForFieldName("arguments")?.namedChildren.filter((a): a is Node => !!a && a.type !== "comment") ?? [];
+}
+
+/** Callees whose object argument is a framework declaration, not a model: `defineStore`, `defineComponent`, `Vue.extend`, … */
+const CALL_ARGUMENT_FRAMEWORK_CALLEE = /(?:^|\.)(?:defineStore|defineComponent|extend|defineNuxtComponent)$/;
+
+/** Reactive helpers (`computed({ get, set })`, `watch…`, `provide`, `inject`) take options, not a model. */
+const REACTIVE_HELPER = /^(?:withDefaults|computed|ref|shallowRef|reactive|toRef|customRef|watch\w*|provide|inject)$/;
+
+/** The object literals a route or pseudo-function rule reads as functions of its own, by node id: today the RPC handler objects. */
+function claimedLiterals(tree: Tree): Set<number> {
+  return new Set(contractHandlerObjects(tree).map((o) => o.object.id));
 }
 
 function returnedObject(fn: Node): Node | null {
