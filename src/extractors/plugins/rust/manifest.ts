@@ -20,6 +20,7 @@ import { rustForeignBindings } from "./foreign-bindings.js";
 export const rustManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
   testDirectories: rustHarnessDirectories,
+  testFilePatterns: [/_test\.rs$/],
   migrationFiles: rustMigrationFiles,
   serviceConfig: rustServiceConfig,
   resolveImport: resolveRustImport,

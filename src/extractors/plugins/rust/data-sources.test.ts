@@ -204,4 +204,36 @@ describe("Rust ureq and surf calls", () => {
       "GET https://api.example.com/api/matches",
     ]);
   });
+  it("read a verb's own `format!` argument: the base a field holds stays a hole, the path a literal", () => {
+    const src = `impl HttpClubsClient {
+    async fn list(&self) -> Result<Vec<Club>, Error> {
+        let response = self
+            .client
+            .get(format!("{}/v1/clubs", self.league_service_url))
+            .send()
+            .await?;
+    }
+    async fn bench(&self, id: u32) -> Result<(), Error> {
+        self.client
+            .put(
+                format!(
+                    "{}/v1/clubs/{}/bench",
+                    self.league_service_url,
+                    id,
+                ),
+            )
+            .send()
+            .await?;
+        self.client.delete(&format!("{}/v1/players/{}", self.league_service_url, "retired")).send().await?;
+        self.client.get(format!("{}", self.league_service_url)).send().await?;
+    }
+}`;
+    const calls = extractRustDataSources(src.split("\n")).filter((d) => d.kind === "api-call");
+    expect(calls.map((c) => `${c.name} ${c.target}`)).toEqual([
+      "GET ${self.league_service_url}/v1/clubs",
+      "PUT ${self.league_service_url}/v1/clubs/${id}/bench",
+      "DELETE ${self.league_service_url}/v1/players/retired",
+      "GET null",
+    ]);
+  });
 });
