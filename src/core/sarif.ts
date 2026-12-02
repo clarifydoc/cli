@@ -171,7 +171,7 @@ export function structuralFindings(summary: {
     out.push({
       ruleId: `clarifydoc/route-${m.reason}`,
       title: ROUTE_MISS_TITLES[m.reason],
-      level: m.reason === "method-mismatch" ? "error" : m.reason === "ambiguous-suffix" ? "note" : "warning",
+      level: m.reason === "method-mismatch" ? "error" : m.reason === "ambiguous-suffix" || m.reason === "self-registration" ? "note" : "warning",
       message: `${call}: ${ROUTE_MISS_TITLES[m.reason].toLowerCase()}${served}`,
       file: m.file,
       line: m.line,
@@ -257,6 +257,7 @@ const ROUTE_MISS_TITLES: Record<NonNullable<ApiRouteLinkStats["misses"]>[number]
   "method-mismatch": "API call uses a method its route does not serve",
   "origin-mismatch": "API call's service has no such route",
   "ambiguous-suffix": "API call ends like several routes",
+  "self-registration": "API call is a route registration on its own line",
 };
 
 /** Results at or above a level: what `--fail-on <level>` counts. */

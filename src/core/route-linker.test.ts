@@ -1362,4 +1362,13 @@ describe("a registration read as a request", () => {
     const { links } = linkApiCallsToRoutesDetailed([call], [misread, real]);
     expect(links.map((l) => l.target)).toEqual(["Controllers/ChantController.cs"]);
   });
+
+  it("counts the call whose only route is its own line as a self-registration miss", () => {
+    const registered = route("api/clubs.ts", "GET", "/api/v2/clubs/bench", "benchHandler", 12);
+    const own = apiCall("api/clubs.ts", "r.get", "/api/v2/clubs/bench", 12);
+    const { links, stats } = linkApiCallsToRoutesDetailed([own], [registered]);
+    const misses = stats.misses;
+    expect(links).toEqual([]);
+    expect(misses).toEqual([expect.objectContaining({ file: "api/clubs.ts", line: 12, reason: "self-registration" })]);
+  });
 });

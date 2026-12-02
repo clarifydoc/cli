@@ -10,6 +10,7 @@
 import { convexDbAccess, convexReference } from "./convex-data.js";
 import { VUE_MACROS } from "./vue-macros.js";
 import { namesConvex } from "./routes/convex.js";
+import { isRouteRegistration } from "./routes/express.js";
 import { DYNAMO_FILE_RE, dynamoAccess } from "./dynamodb.js";
 import { responseReadsOf, type BodyStyle } from "./response-reads.js";
 import { expectedResponseFieldsOf } from "./expected-response.js";
@@ -1968,7 +1969,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
         // `app.get("/x", handler)` / `router.post(...)` are inbound route
         // definitions (already captured as routes), not outbound calls — exclude.
         // So is a route decorator: NestJS `@Get('public/:id')` is a call too.
-        if ((isRoot || isVerb) && fn && (!!jqueryVerb || (!isServerRouteDef(fn, node, this.serverRouterReceivers()) && !isPluginInstanceCall(fn, node))) && node.parent?.type !== "decorator") {
+        if ((isRoot || isVerb) && fn && (!!jqueryVerb || (!isServerRouteDef(fn, node, this.serverRouterReceivers()) && !isPluginInstanceCall(fn, node))) && node.parent?.type !== "decorator" && !isRouteRegistration(node)) {
           const args = node.childForFieldName("arguments");
           let firstArg = args && args.childCount > 1 ? args.child(1) : null;
           // Bare HTTP verbs (`get`/`post`/...) collide with `Map.get`,

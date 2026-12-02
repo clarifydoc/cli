@@ -273,6 +273,7 @@ const MISS_REASON: Record<ApiCallMiss["reason"], string> = {
   "method-mismatch": "the path exists, not for this method",
   "origin-mismatch": "the service it calls has no such route",
   "ambiguous-suffix": "several routes end with this path",
+  "self-registration": "the only route here is the registration on its own line",
 };
 
 /** "; served as PUT /api/x (api/x.py:12)" — the routes a miss was refused against. */
