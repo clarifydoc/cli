@@ -5488,6 +5488,20 @@ function judgePlatformFunctionType(ctx: LinkContext, file: FileAnalysis, name: s
 }
 
 /**
+ * A local of the file initialised by an imported factory's call (`const warmup = makeWarmup({ async run() {…} })`) whose
+ * literal holds methods — the file's functions `warmup.run` — and which has no function of its own: the factory it was
+ * made by and the module that factory is imported from. Null for any other name.
+ */
+function localFactoryBinding(analysis: FileAnalysis, sourceSymbol: string, name: string): { factory: string; source: string } | null {
+  if (!/^[A-Za-z_$][\w$]*$/.test(name) || !analysis.functions.some((f) => f.name.startsWith(`${name}.`)) || analysis.functions.some((f) => f.name === name)) return null;
+  const scopes = [analysis.functions.find((f) => f.name === sourceSymbol), analysis.functions.find((f) => f.name === "<setup>")];
+  const held = scopes.flatMap((f) => f?.localTypes ?? []).filter((l) => l.name === name && !l.type && l.from);
+  const factory = held.length === 1 ? /^([A-Za-z_$][\w$]*)\(/.exec(held[0]!.from!)?.[1] : undefined;
+  const imported = factory ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factory)) : undefined;
+  return factory && imported ? { factory, source: imported.source } : null;
+}
+
+/**
  * A name handed on (`register(onSave)`, `onClick={saveClub}`) links as `passes`, and only
  * when it resolved without guessing to something that can run: a function, a method or a
  * class (a component). A value — an imported constant array, a module object — is no edge.
@@ -5504,16 +5518,10 @@ function resolvePassedName(
   let link = resolveCallToDefinition(sourceFile, sourceSymbol, asCall, analysis, ctx);
   // A binding of an imported factory's result whose literal holds methods (`const warmup = makeWarmup({ async run() {…} })`,
   // functions `warmup.run`): the name handed on is still the factory's result, as it is when the literal holds none.
-  if (!link && call.kind === "internal" && /^[A-Za-z_$][\w$]*$/.test(call.name) && !call.member
-    && analysis.functions.some((f) => f.name.startsWith(`${call.name}.`)) && !analysis.functions.some((f) => f.name === call.name)) {
-    const scopes = [analysis.functions.find((f) => f.name === sourceSymbol), analysis.functions.find((f) => f.name === "<setup>")];
-    const held = scopes.flatMap((f) => f?.localTypes ?? []).filter((l) => l.name === call.name && !l.type && l.from);
-    const factory = held.length === 1 ? /^([A-Za-z_$][\w$]*)\(/.exec(held[0]!.from!)?.[1] : undefined;
-    const imported = factory ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factory)) : undefined;
-    if (factory && imported) {
-      const viaFactory = resolveCallToDefinition(sourceFile, sourceSymbol, { ...asCall, kind: "cross-file", target: imported.source, via: factory }, analysis, ctx);
-      if (viaFactory?.strategy === "factory-via") link = viaFactory;
-    }
+  const bound = !link && call.kind === "internal" && !call.member ? localFactoryBinding(analysis, sourceSymbol, call.name) : null;
+  if (bound) {
+    const viaFactory = resolveCallToDefinition(sourceFile, sourceSymbol, { ...asCall, kind: "cross-file", target: bound.source, via: bound.factory }, analysis, ctx);
+    if (viaFactory?.strategy === "factory-via") link = viaFactory;
   }
   if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
   const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
@@ -7382,6 +7390,14 @@ function resolveCallToDefinitionBody(
     const imported = factoryName ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factoryName)) : undefined;
     if (imported && !analysis.functions.some((f) => f.name === def!.name) && !ctx.classAt.has(memberKey(sourceFile, def.name))) {
       const viaFactory = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, kind: "cross-file", target: imported.source, via: factoryName }, analysis, ctx, reference);
+      if (viaFactory?.strategy === "factory-via") return viaFactory;
+    }
+  }
+  // The same for a binding the module does not export (`const warmup = makeWarmup({…}); … warmup()`).
+  if (!def && call.kind === "internal" && !reference && !call.name.includes(".") && targetFile === sourceFile && !call.via && !call.member) {
+    const bound = localFactoryBinding(analysis, sourceSymbol, call.name);
+    if (bound) {
+      const viaFactory = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, kind: "cross-file", target: bound.source, via: bound.factory }, analysis, ctx, reference);
       if (viaFactory?.strategy === "factory-via") return viaFactory;
     }
   }
