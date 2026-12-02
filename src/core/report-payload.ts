@@ -575,47 +575,28 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
     if (lsp.linkGraph) summary.linkGraph = lsp.linkGraph as ProjectAnalysis["linkGraph"];
     if (lsp.blastRadius) {
       // LSP enhancement replaces blastRadius wholesale, but it doesn't know
-      // about additive type-usage or cross-tier data. Preserve typeUsages and
-      // traceImpact from the base summary by matching on filePath so the Data
-      // Models view and cross-tier reach don't go blank whenever an LSP run
-      // is present. contextBurden is carried over only when the LSP row lacks
-      // it (an enhancement written before the field existed): a fresh LSP run
+      // about the fields only the base run computes: type usages, cross-tier
+      // reach (traceImpact), tests and untested dependents. Carry them over
+      // from the base row of the same filePath so the Data Models view and
+      // cross-tier reach don't go blank whenever an LSP run is present.
+      // contextBurden is carried over only when the LSP row lacks it (an
+      // enhancement written before the field existed): a fresh LSP run
       // recomputes it over the enriched graph, which is the better number.
-      const additiveByFile = new Map<
-        string,
-        {
-          typeUsages?: BlastRadiusInfo["typeUsages"];
-          traceImpact?: BlastRadiusInfo["traceImpact"];
-          contextBurden?: BlastRadiusInfo["contextBurden"];
-          tests?: BlastRadiusInfo["tests"];
-          untestedDependents?: number;
-        }
-      >();
       const baseBlast = (summary.blastRadius ?? []) as BlastRadiusInfo[];
-      for (const info of baseBlast) {
-        const hasTu = info.typeUsages && info.typeUsages.length > 0;
-        if (hasTu || info.traceImpact || info.contextBurden || info.tests || info.untestedDependents !== undefined) {
-          additiveByFile.set(info.filePath, {
-            typeUsages: hasTu ? info.typeUsages : undefined,
-            traceImpact: info.traceImpact,
-            contextBurden: info.contextBurden,
-            tests: info.tests,
-            untestedDependents: info.untestedDependents,
-          });
-        }
-      }
+      const baseByFile = new Map(baseBlast.map((b) => [b.filePath, b]));
       const lspBlast = (lsp.blastRadius as (BlastRadiusInfo | null)[]).filter(
         (b): b is BlastRadiusInfo => !!b && typeof b === "object" && typeof b.filePath === "string",
       );
       const lspFiles = new Set<string>();
       for (const info of lspBlast) {
         lspFiles.add(info.filePath);
-        const add = additiveByFile.get(info.filePath);
-        if (add?.typeUsages) info.typeUsages = add.typeUsages;
-        if (add?.traceImpact) info.traceImpact = add.traceImpact;
-        if (add?.contextBurden && !info.contextBurden) info.contextBurden = add.contextBurden;
-        if (add?.tests) info.tests = add.tests;
-        if (add?.untestedDependents !== undefined) info.untestedDependents = add.untestedDependents;
+        const base = baseByFile.get(info.filePath);
+        if (!base) continue;
+        if (base.typeUsages && base.typeUsages.length > 0) info.typeUsages = base.typeUsages;
+        if (base.traceImpact) info.traceImpact = base.traceImpact;
+        if (base.contextBurden && !info.contextBurden) info.contextBurden = base.contextBurden;
+        if (base.tests) info.tests = base.tests;
+        if (base.untestedDependents !== undefined) info.untestedDependents = base.untestedDependents;
       }
       // Synthetic zero-scored entries (cross-tier reach without import-graph
       // presence) exist only in the base blast — carry them over too.

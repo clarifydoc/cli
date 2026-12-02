@@ -158,7 +158,7 @@ export interface TestReach {
   /** Every test reaching it within the depth. */
   tests: number;
   /** Each of those tests with the calls it is away, nearest first (the walk is breadth first). */
-  found?: { file: string; symbol: string; depth: number }[];
+  found: { file: string; symbol: string; depth: number }[];
 }
 
 /**
@@ -529,7 +529,7 @@ export function attachTestReach(
       // The union over the file's functions: each test once, at the nearest depth any function of the file is from it.
       const nearest = new Map<string, { file: string; symbol: string; depth: number }>();
       for (const r of reach.values()) {
-        for (const t of r.found ?? [{ ...r.test, depth: r.depth }]) {
+        for (const t of r.found) {
           const id = `${t.file}::${t.symbol}`;
           const had = nearest.get(id);
           if (!had || t.depth < had.depth) nearest.set(id, { file: t.file, symbol: t.symbol, depth: t.depth });
@@ -539,12 +539,12 @@ export function attachTestReach(
       row.tests = { reaching: sorted.length, sample: sorted.slice(0, BLAST_TEST_SAMPLE_CAP) };
       named++;
     }
-    let judged = 0;
+    let judged = false;
     let untested = 0;
     for (const dep of row.affectedFiles) {
       const d = reachOf(dep);
       if (!d.functions) continue;
-      judged++;
+      judged = true;
       if (!d.reach.size) untested++;
     }
     if (judged) row.untestedDependents = untested;

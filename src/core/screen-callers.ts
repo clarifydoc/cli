@@ -1,4 +1,5 @@
 import type { ScreenInfo, SymbolLink } from "../types/analysis.js";
+import { byOrdinal } from "./ordinal.js";
 
 /**
  * Who starts a screen: an `entry` link (`SymbolLink.entry`: a call that names a program or map by name) that lands on the function the screen is declared as — the same file, the
@@ -33,9 +34,7 @@ export function linkScreenCallers(screens: ScreenInfo[], symbolLinks: readonly S
     }
   }
   for (const [s, rows] of found) {
-    s.invokedBy = [...rows.values()].sort(
-      (a, b) => (a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : a.line - b.line || (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0)),
-    );
+    s.invokedBy = [...rows.values()].sort((a, b) => byOrdinal(a.filePath, b.filePath) || a.line - b.line || byOrdinal(a.symbol, b.symbol));
   }
   return found.size;
 }
