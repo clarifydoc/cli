@@ -3,6 +3,7 @@ import { extendRegexControlFlow } from "../../shared/control-flow-defaults.js";
 import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
 import { rocketMountResolver } from "./rocket-mounts.js";
 import { rustNestResolver } from "./nest-resolver.js";
+import { rustTestModuleResolver } from "./test-modules.js";
 import { rustSpec } from "./index.js";
 import { cargoPackages } from "./packages.js";
 import { rustManifest } from "./manifest.js";
@@ -43,7 +44,7 @@ export const rustMeta: LanguagePluginMeta = {
   antlr: { grammar: "rust", load: () => import("./antlr.js").then((m) => m.readRust) },
   // Request input followed to a sink in an axum, actix-web or rocket handler, on a tree-sitter-rust parse of files that name the framework (taint.ts).
   regexTaint: { gate: /\b(?:axum|actix_web|rocket|poem)\b/, taint: rustTaint },
-  routeResolvers: [rocketMountResolver, rustNestResolver],
+  routeResolvers: [rustTestModuleResolver, rocketMountResolver, rustNestResolver],
   // Multi-line strings, and one-line strings declaring a Rust item, are blanked so
   // their code-shaped text is not read as functions; the data sources (SQL in
   // `r#"…"#`, URLs) come from the raw source.

@@ -55,7 +55,6 @@ describe("isTestFile — the original Cypress regression", () => {
 
 describe("isTestFile — per-language filename conventions", () => {
   it.each([
-    ["crates/club/src/league_client_test.rs", "rust"],
     ["main_test.go", "go"],
     ["handlers/server_test.go", "go"],
     ["tests_test.go", "go"],

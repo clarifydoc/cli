@@ -5,6 +5,7 @@ import type { FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { parseRustParam, stripRustTypeModifiers } from "./params.js";
 import { collectRocketFacts } from "./rocket-mounts.js";
+import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
 import { extractRustRoutes } from "./routes.js";
 import { extractRustDataSources } from "./data-sources.js";
 import { extractRustPathArgCalls } from "./request-wrappers.js";
@@ -210,7 +211,11 @@ export const rustSpec: RegexLangSpec = {
     const code = RUST_CODE.commentFreeLines(lines) as string[];
     // Rocket mounts, route functions and renames, joined across files by rocketMountResolver.
     collectRocketFacts(code, facts);
-    return extractRustRoutes(code, facts);
+    // A `#[cfg(test)]` module registers test stubs: none inside the file, and the file a declaration loads is the resolver's.
+    const tests = rustTestModules(code);
+    if (tests.declared.length > 0) facts?.push({ kind: RUST_TEST_MODS_FACT, line: 1, data: { declared: tests.declared } });
+    const routes = extractRustRoutes(code, facts);
+    return tests.spans.length === 0 ? routes : routes.filter((r) => !tests.spans.some(([from, to]) => r.line >= from && r.line <= to));
   },
   extractMessageHandlers: (lines) => extractEventRegistrations(lines),
   extractDataSources: (lines) => extractRustDataSources(lines),
