@@ -61,6 +61,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 | `sfmarkup/` | [Aura and Visualforce](sfmarkup/AGENTS.md) |
 | `shared/` | [Regex framework and shared plugin helpers](shared/AGENTS.md) |
 | `springxml/` | [Spring XML, MyBatis](springxml/AGENTS.md) |
+| `solidity/` | [Solidity](solidity/AGENTS.md) — contracts, libraries and interfaces as classes; a frontend's `functionName` call joins them (`javascript/contract-calls.ts`) |
 | `sql/` | [SQL](sql/AGENTS.md) |
 | `stylesheet/` | [SCSS, Sass, Less](stylesheet/AGENTS.md) |
 | `swift/` | [Swift](swift/AGENTS.md) — `storyboard/` and `coredata/` facts are in this file |

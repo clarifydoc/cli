@@ -50,6 +50,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   slotFunctions: "optional",
   templateLoops: "optional",
   busEvents: "optional",
+  contractCalls: "optional",
   subjectFlows: "optional",
   componentSubscriptions: "optional",
   reactiveCells: "optional",

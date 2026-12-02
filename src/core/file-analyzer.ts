@@ -877,6 +877,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (contextValues && contextValues.length > 0) analysis.contextValues = contextValues;
     const busEvents = hooks?.busEvents?.(tree, sourceText);
     if (busEvents && busEvents.length > 0) analysis.busEvents = busEvents;
+    const contractCalls = hooks?.contractCalls?.(tree, sourceText);
+    if (contractCalls && contractCalls.length > 0) analysis.contractCalls = contractCalls;
     for (const fn of hooks?.markupFunctions?.(analysis.interactiveElements, file.relativePath, declared) ?? []) {
       fn.calls = classifyCalls(fn.calls, analysis.imports, language, variableAliases, localSymbols);
       analysis.functions.push(fn);

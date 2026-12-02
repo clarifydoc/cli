@@ -6,7 +6,7 @@ export type Language =
   | "haskell" | "clojure" | "blazor" | "html" | "erb" | "heex" | "handlebars" | "liquid" | "velocity" | "razor" | "gotemplate" | "freemarker" | "ejs" | "qml" | "qtui" | "xaml" | "jsp" | "springxml" | "jsight"
   | "openapi" | "graphql" | "wsdl" | "groovy" | "powershell" | "bash" | "batch" | "fsharp" | "coffeescript" | "r" | "julia" | "crystal" | "zig" | "ocaml" | "raku" | "racket" | "scheme" | "commonlisp"
   | "nim" | "tcl" | "cobol" | "dlang" | "vlang" | "fortran" | "haxe" | "mojo" | "serverless" | "coredata" | "storyboard" | "terraform" | "protobuf" | "thrift"
-  | "nix" | "jcl" | "scss" | "sass" | "less" | "autohotkey" | "autoit" | "applescript" | "apex" | "sfmarkup" | "bms";
+  | "nix" | "solidity" | "jcl" | "scss" | "sass" | "less" | "autohotkey" | "autoit" | "applescript" | "apex" | "sfmarkup" | "bms";
 
 export interface ExtractorWarning {
   /** Dotted-path location, e.g. "functions[3].endLine" or "routes[0].kind". */
@@ -568,6 +568,12 @@ export interface FileAnalysis {
    * event on the same bus.
    */
   busEvents?: BusEventSite[];
+  /**
+   * Calls a frontend makes to an on-chain contract's function by name: wagmi/viem `{ abi, functionName: "mint" }`
+   * options and an ethers/viem contract instance's `contract.mint(…)`. The contract-call resolver joins each to the
+   * function of a Solidity contract it names.
+   */
+  contractCalls?: ContractCallSite[];
   /**
    * Observable subjects a service class holds and who feeds or listens to them across classes: the subjects a
    * class declares, each `.next` on one (its own, or one held by a service the class has injected), each
@@ -4145,6 +4151,22 @@ export interface SlotFunction {
   /** The component's function bound to it, as written (`saveAll`). */
   handler: string;
   line: number;
+}
+
+/**
+ * One call of a contract function by name (`FileAnalysis.contractCalls`). `abi` is the name the call hands as the
+ * contract's ABI (`clubAbi`, or the `abi` of the options a spread names), the only evidence of which contract
+ * it means; absent, the function name alone decides. `via` says how it was written: `options` (`functionName` beside an
+ * `abi` or in a contract hook's options), `instance` (a method of an object built from an ABI), `named` (a
+ * `functionName` and `args` pair with neither: a project wrapper's options).
+ */
+export interface ContractCallSite {
+  functionName: string;
+  abi?: string;
+  via: "options" | "instance" | "named";
+  line: number;
+  /** How many arguments the call passes where it states them (an `args: [a, b]` literal, an instance call's argument list): picks among overloads of one contract's function. */
+  argCount?: number;
 }
 
 /**

@@ -820,6 +820,8 @@ export interface AstExtractorHooks {
   propFlows?(tree: Tree, sourceText: string, rawSource: string, filePath: string, functions: ReadonlyArray<{ name: string; line: number; endLine: number }>): import("./analysis.js").PropFlows | null;
   /** Calls on an app-wide event bus, and calls of functions that may wrap a listener: `FileAnalysis.busEvents`. */
   busEvents?(tree: Tree, sourceText: string): import("./analysis.js").BusEventSite[];
+  /** Calls of an on-chain contract's function by name (wagmi/viem options, an ethers instance): `FileAnalysis.contractCalls`. */
+  contractCalls?(tree: Tree, sourceText: string): import("./analysis.js").ContractCallSite[];
   /** Subjects a service holds, their `.next` calls and the subscriptions on them: `FileAnalysis.subjectFlows`. */
   subjectFlows?(tree: Tree, sourceText: string, functions: ReadonlyArray<{ name: string; line: number; endLine: number }>): import("./analysis.js").SubjectFlows | null;
   /**

@@ -21,6 +21,7 @@ import { withSubjectTriggers } from "./rxjs-subjects.js";
 import { contextValues } from "./provide-inject.js";
 import { JsContextTypeResolver, JsParamTypeResolver, JsPropFlowResolver, propFlows } from "./prop-flows.js";
 import { busEvents, JsEventBusResolver } from "./bus-events.js";
+import { contractCalls, JsContractCallResolver } from "./contract-calls.js";
 import { subjectFlows, JsSubjectResolver } from "./subject-flows.js";
 import { extractCdkResources } from "./cdk-resources.js";
 import { cdkRouteResolver } from "./routes/cdk.js";
@@ -295,6 +296,7 @@ function astHooks(language: Language, manifest: LanguagePluginManifest): AstExtr
     contextValues,
     propFlows,
     busEvents,
+    contractCalls,
     subjectFlows,
     externalTemplate: (sourceText) => extractAngularTemplateUrl(sourceText),
     customElements: (sourceText) => extractCustomElements(sourceText),
@@ -339,7 +341,7 @@ const importsExports = new JavaScriptImportExportExtractor();
 const dataSources = new JavaScriptDataSourceExtractor();
 const dataMutations = new JavaScriptMutationExtractor();
 const entities = new JavaScriptEntityExtractor();
-const dispatchResolvers = ([new JsComponentEmitResolver(), new VuexDispatchResolver(), new VuexStateWatchResolver(), new JsPropCallbackResolver(), new JsComponentRenderResolver(), new JsComponentRenderResolver(true), new JsProvideInjectResolver(), new JsPropFlowResolver(), new JsStoreWatchResolver(), new JsContextTypeResolver(), new JsParamTypeResolver(), new JsSlotScopeResolver(), new JsLoopItemCallbackResolver(), new JsEventBusResolver(), new JsSubjectResolver(), new JsTemplateRefResolver(), new ScopedHandlerResolver(), new DomBindingResolver(), new JobEventResolver(), new LwcTemplateResolver()]).map(seeingNamespaceTags);
+const dispatchResolvers = ([new JsComponentEmitResolver(), new VuexDispatchResolver(), new VuexStateWatchResolver(), new JsPropCallbackResolver(), new JsComponentRenderResolver(), new JsComponentRenderResolver(true), new JsProvideInjectResolver(), new JsPropFlowResolver(), new JsStoreWatchResolver(), new JsContextTypeResolver(), new JsParamTypeResolver(), new JsSlotScopeResolver(), new JsLoopItemCallbackResolver(), new JsEventBusResolver(), new JsContractCallResolver(), new JsSubjectResolver(), new JsTemplateRefResolver(), new ScopedHandlerResolver(), new DomBindingResolver(), new JobEventResolver(), new LwcTemplateResolver()]).map(seeingNamespaceTags);
 // Before linking: routes generated from a page folder (unplugin-vue-router, vite-plugin-pages), then Angular
 // `templateUrl` templates read into their components.
 const projectPasses: readonly ProjectPass[] = [
