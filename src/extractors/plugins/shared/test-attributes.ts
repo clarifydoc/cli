@@ -31,7 +31,7 @@ export function markMarkedTests(methods: readonly FunctionInfo[], className: str
  * marks go; in a test file a nested class (`@Nested`, a C# nested fixture) takes its owners' names ahead of its own, found by
  * line containment, so an outer class's `setUp` stands for the inner cases.
  */
-export function scopeTestMarks(classes: readonly ClassInfo[], isTestFile: boolean): void {
+export function scopeTestMarks(_functions: readonly FunctionInfo[], classes: readonly ClassInfo[], isTestFile: boolean): void {
   for (const cls of classes) {
     if (!cls.methods.some((m) => m.testCase)) continue;
     if (!isTestFile) {

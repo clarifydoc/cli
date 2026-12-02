@@ -45,10 +45,10 @@ describe("test marks are scoped by core's test-file verdict", () => {
   @Before("execution(* *(..))") void before() { }
 }`, "java");
     const kept = classes.map((c) => ({ ...c, methods: c.methods.map((m) => ({ ...m, testCase: m.testCase && { ...m.testCase } })) }));
-    scopeTestMarks(kept, true);
+    scopeTestMarks([], kept, true);
     expect(kept.find((c) => c.name === "Late")!.methods[0]!.testCase!.path).toEqual(["Outer", "Late"]);
     expect(kept.find((c) => c.name === "Outer")!.methods[0]!.testCase!.path).toEqual(["Outer"]);
-    scopeTestMarks(classes, false);
+    scopeTestMarks([], classes, false);
     expect(classes.flatMap((c) => c.methods).filter((m) => m.testCase)).toEqual([]);
   });
 });

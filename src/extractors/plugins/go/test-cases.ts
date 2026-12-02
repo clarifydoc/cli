@@ -10,11 +10,9 @@ import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
  * a function of its own in this reading: its calls are its parent case's.
  */
 
-const PARAM: Readonly<Record<string, RegExp>> = {
-  Test: /^\(\s*(?:\w+\s+)?\*testing\.T\s*\)/,
-  Benchmark: /^\(\s*(?:\w+\s+)?\*testing\.B\s*\)/,
-  Fuzz: /^\(\s*(?:\w+\s+)?\*testing\.F\s*\)/,
-};
+const TESTING_PARAM = /^\(\s*(?:\w+\s+)?\*testing\.([TBF])\s*\)/;
+/** The `testing` type each prefix takes as its one parameter. */
+const PARAM_TYPE: Readonly<Record<string, string>> = { Test: "T", Benchmark: "B", Fuzz: "F" };
 const MAIN_PARAM = /^\(\s*(?:\w+\s+)?\*testing\.M\s*\)/;
 /** `// Output:` and `// Unordered output:` — what makes an `ExampleX()` a test `go test` checks. */
 const EXAMPLE_OUTPUT = /^\s*\/\/\s*(?:Unordered output|Output):/i;
@@ -30,12 +28,13 @@ function addSubtestCalls(lines: readonly string[], fn: FunctionInfo): void {
   const handle = /([A-Za-z_]\w*)\s+\*testing\.[TB]\b/.exec(head)?.[1];
   if (!handle || fn.endLine < fn.line) return;
   const body = lines.slice(fn.line - 1, fn.endLine);
+  let joined: string | undefined;
   const run = new RegExp(String.raw`(?<![\w.])${handle}\.Run\(\s*(?:"(?:[^"\\]|\\.)*"|[^,()]+)\s*,\s*([A-Za-z_]\w*)\s*\)`, "g");
   const known = new Set(fn.calls.map((c) => c.name));
   body.forEach((text, row) => {
     for (const m of text.matchAll(run)) {
       const name = m[1]!;
-      if (known.has(name) || fn.params.some((p) => p.name === name) || new RegExp(String.raw`\b${name}\s*(?:,\s*\w+\s*)*:=|\bvar\s+${name}\b`).test(body.join("\n"))) continue;
+      if (known.has(name) || fn.params.some((p) => p.name === name) || new RegExp(String.raw`\b${name}\s*(?:,\s*\w+\s*)*:=|\bvar\s+${name}\b`).test((joined ??= body.join("\n")))) continue;
       known.add(name);
       fn.calls.push({ name, kind: "internal", target: null, line: fn.line + row, column: m.index! + m[0].lastIndexOf(name) });
     }
@@ -57,7 +56,7 @@ export function markGoTests(lines: readonly string[], fns: FunctionInfo[]): Func
       fn.testCase = { title: fn.name, path: [], kind: "hook", scope: "folder" };
     } else if (prefix === "Example") {
       if (/^\(\s*\)/.test(rest) && lines.slice(fn.line, Math.max(fn.endLine, fn.line)).some((l) => EXAMPLE_OUTPUT.test(l))) fn.testCase = { title: fn.name, path: [], kind: "case" };
-    } else if (PARAM[prefix]!.test(rest)) {
+    } else if (TESTING_PARAM.exec(rest)?.[1] === PARAM_TYPE[prefix]) {
       fn.testCase = { title: fn.name, path: [], kind: "case" };
     }
   }
@@ -76,7 +75,7 @@ const SUITE_HOOKS: ReadonlySet<string> = new Set(["SetupSuite", "SetupTest", "Se
  * followed: a file states only what it holds. A `TestX()` method of a type that embeds no suite is no case.
  */
 export function markGoSuiteTests(lines: readonly string[], classes: readonly ClassInfo[]): void {
-  if (!lines.some((l) => TESTIFY_IMPORT.test(l))) return;
+  if (!classes.some((c) => c.embeds?.length) || !lines.some((l) => TESTIFY_IMPORT.test(l))) return;
   const suites = new Set<string>();
   for (let grew = true; grew;) {
     grew = false;

@@ -121,7 +121,7 @@ export const phpMeta: LanguagePluginMeta = {
     // Laravel and Symfony scheduled jobs: entry points a clock runs.
     entryPoints: (_tree, sourceText) => extractPhpScheduledJobs(sourceText),
     // PHPUnit marks are kept for test files only.
-    testCases: (_functions, classes, isTestFile) => scopeTestMarks(classes, isTestFile),
+    testCases: scopeTestMarks,
     // Request input followed to a dangerous call inside each request handler.
     taint: phpTaint,
     // `Rules::GOAL` (also in a property default): the class a constant is read through.

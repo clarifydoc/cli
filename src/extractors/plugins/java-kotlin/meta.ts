@@ -147,7 +147,7 @@ function jvmMeta(language: Language, opts: {
       // `package com.example.league;` — what an `import com.example.league.Club` names, whatever directory holds the file.
       packageName: (tree) => jvmPackageName(tree),
       // JUnit/TestNG marks are kept for test files only, nested classes under their owners (see ../shared/test-attributes.ts).
-      testCases: (_functions, classes, isTestFile) => scopeTestMarks(classes, isTestFile),
+      testCases: scopeTestMarks,
       filePathReads: (tree, sourceText) => extractJavaKotlinFilePathReads(tree, sourceText),
       // Spring / Guice / Dagger-Hilt / CDI / Koin registrations (see di-bindings.ts).
       diBindings: (tree, sourceText) => extractJvmDiBindings(tree, sourceText, language === "kotlin" ? "kotlin" : "java"),

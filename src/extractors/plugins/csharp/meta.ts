@@ -88,7 +88,7 @@ export const csharpMeta: LanguagePluginMeta = {
     // Request input followed to a dangerous call inside each request handler.
     taint: csharpTaint,
     // xUnit/NUnit/MSTest marks are kept for test files only, nested classes under their owners.
-    testCases: (_functions, classes, isTestFile) => scopeTestMarks(classes, isTestFile),
+    testCases: scopeTestMarks,
     typeReferences: extractCsharpTypeReferences,
     // WinForms wiring (`X.Click += Handler;`) — Designer files AND hand-wired
     // forms; the partial-class handler link is added by CsharpUiBridgeResolver.
