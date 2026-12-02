@@ -6188,6 +6188,16 @@ function resolveCallToDefinition(
   return method ? { ...link, targetLine: method.line } : null;
 }
 
+/** Whether a link's target is a function declared at global scope: in no class and in no namespace. */
+function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
+  if (link.targetSymbol.includes(".") || link.targetSymbol.includes("::")) return false;
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const target = ctx.analysisByFile.get(link.targetFile);
+  const fn = target?.functions.find((f) => f.line === link.targetLine && !f.name.includes("."));
+  if (!fn) return false;
+  return !(fn.namespace ?? target!.declaredNamespace);
+}
+
 function resolveCallUnscoped(
   sourceFile: string,
   sourceSymbol: string,
@@ -6204,6 +6214,8 @@ function resolveCallUnscoped(
     const asNew = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, name: `new ${call.name.replace(/::/g, ".")}` }, analysis, ctx, reference);
     link = asNew && asNew.strategy === "constructor" ? { ...asNew, callName: call.name } : null;
   }
+  // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
+  if (link && call.globalScope && !declaredGlobally(ctx, link)) link = null;
   if (link && call.jump) link = { ...link, jump: true };
   // One of several values a descriptor holds under a key (`CallInfo.alternative`): whichever strategy found it, never surer than a guess.
   return link && call.alternative && link.confidence !== "AMBIGUOUS" ? { ...link, confidence: "AMBIGUOUS" } : link;

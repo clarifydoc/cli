@@ -28,13 +28,25 @@ export function fragmentClaim(path: string): { language: Language; dataOnly: boo
   return claim ? { language: claim.language, dataOnly: claim.dataOnly } : undefined;
 }
 
-/** Whether an include written `spelled` from a file in `fromDir` can mean `candidate` (a path from the root). */
-function names(spelled: string, fromDir: string, candidate: string): boolean {
+/** An include as written, cleaned of separators and a leading `./`; null for a path no include may mean (absolute, drive, NUL). */
+function cleanSpelling(spelled: string): string | null {
   const cleaned = spelled.replace(/\\/g, "/").replace(/^\.\//, "");
-  if (!cleaned || cleaned.includes("\0") || /^[/]/.test(cleaned) || /^[A-Za-z]:/.test(cleaned)) return false;
-  if (posix.normalize(posix.join(fromDir, cleaned)) === candidate) return true;
-  // An include directory (`-I include`) completes the written path to the file's.
-  return !cleaned.startsWith("../") && (candidate === cleaned || candidate.endsWith(`/${cleaned}`));
+  return !cleaned || cleaned.includes("\0") || /^[/]/.test(cleaned) || /^[A-Za-z]:/.test(cleaned) ? null : cleaned;
+}
+
+/**
+ * The candidate an include written `spelled` from a file in `fromDir` means: the file at that path from the includer's
+ * directory; else, only when exactly one candidate's path ends with it, that file (an include directory completes the
+ * path). Two files ending alike name nothing.
+ */
+function named(spelled: string, fromDir: string, files: readonly string[]): string | undefined {
+  const cleaned = cleanSpelling(spelled);
+  if (!cleaned) return undefined;
+  const beside = posix.normalize(posix.join(fromDir, cleaned));
+  if (files.includes(beside)) return beside;
+  if (cleaned.startsWith("../")) return undefined;
+  const ends = files.filter((c) => c === cleaned || c.endsWith(`/${cleaned}`));
+  return ends.length === 1 ? ends[0] : undefined;
 }
 
 /**
@@ -71,9 +83,9 @@ export function claimedFragments(
       if (claim.family !== from.family) continue;
       const spellings = claim.includes(text, ext);
       if (spellings.length === 0) continue;
-      for (const file of files) {
-        if (claimed.has(file) || file === from.relativePath) continue;
-        if (!spellings.some((s) => names(s, dir, file))) continue;
+      for (const spelled of spellings) {
+        const file = named(spelled, dir, files);
+        if (!file || claimed.has(file) || file === from.relativePath) continue;
         claimed.add(file);
         queue.push({ relativePath: file, absolutePath: `${root}/${file}`, family: claim.family });
       }

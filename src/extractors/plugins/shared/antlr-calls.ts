@@ -35,6 +35,8 @@ export interface PatternCallName {
   keepNoise?: true;
   /** The name is handed on, not called here (`CallInfo.passed`): Qt's `&ClubWindow::saveClub` slot argument. */
   passed?: "argument";
+  /** A call written with a leading `::` (`CallInfo.globalScope`). */
+  globalScope?: true;
   /** The arguments the call passes, as the parse reads them; calls of one name differing in them are separate rows. */
   args?: CallArguments;
 }
@@ -141,13 +143,14 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.fallbackName || c.keepNoise
+    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.fallbackName || c.keepNoise || c.globalScope
       ? {
         ...(c.receiverType ? { receiverType: c.receiverType } : {}),
         ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
         ...(c.receiverCut ? { receiverCut: true } : {}),
         ...(c.fallbackName ? { fallbackName: c.fallbackName } : {}),
         ...(c.keepNoise ? { keepNoise: true } : {}),
+        ...(c.globalScope ? { globalScope: true } : {}),
       }
       : undefined;
     add(c.name, c.leafName, c.line, c.column, c.args ? { ...receiver, args: c.args } : receiver);

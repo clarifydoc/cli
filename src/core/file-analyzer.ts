@@ -30,6 +30,7 @@ import { isSuppressed } from "./security-rules.js";
 import { isGeneratedSource, vendoredLibraryOf } from "./generated-file-detector.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { enrichFileDataSources } from "./import-index.js";
+import { fragmentClaim } from "./fragment-files.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
 import { featureEnabled } from "./feature-flags.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, RouteFact } from "../types/analysis.js";
@@ -472,6 +473,11 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const read = await readWithParser(regexLanguage, regexSource, file.relativePath, generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
       const analysis = extractWithRegex(regexSource, file.relativePath, regexLanguage, regexLines, read?.parsed);
       if (read) analysis.frontEnd = read.frontEnd;
+      // A table of macro calls (`CLUB(Rovers, 1902)`) holds no function: nothing that parses out of it is one.
+      if (fragmentClaim(file.relativePath)?.dataOnly) {
+        analysis.functions = [];
+        analysis.classes = [];
+      }
       const caseInsensitive = pluginFor(analysis.language)?.caseInsensitiveNames === true;
       restoreTypedReceiverCalls(analysis, caseInsensitive);
       importedNameCalls(analysis);

@@ -1301,7 +1301,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; args?: CallArguments; fallbackName?: string; keepNoise?: boolean },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; args?: CallArguments; fallbackName?: string; keepNoise?: boolean; globalScope?: boolean },
 ) => void;
 
 /**
@@ -1336,7 +1336,9 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
     const spelledReceiver = stated ? name.replace(/(?:\.|::|->)[^.:>]*$/, "") : "";
     const spells = (r: string): boolean => r === stated || r.endsWith(`.${stated}`) || r.endsWith(`::${stated}`) || r.endsWith(`->${stated}`);
     const unspelled = stated && name !== stated && !(spelledReceiver !== name && spells(spelledReceiver)) ? stated : undefined;
-    const base = receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name;
+    const scoped = receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name;
+    // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
+    const base = receiver?.globalScope ? `${scoped}\0::` : scoped;
     const args = receiver?.args;
     const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}:${args.argKinds?.join(",") ?? ""})` : base;
     const withArgs = (call: CallInfo): CallInfo => {
@@ -1356,6 +1358,7 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
     const keep = (call: CallInfo): void => {
       if (receiver?.receiverCut) call.receiverCut = true;
       if (receiver?.fallbackName) call.fallbackName = receiver.fallbackName;
+      if (receiver?.globalScope) call.globalScope = true;
       kept.set(seenKey, call);
       calls.push(call);
     };

@@ -1346,6 +1346,8 @@ export interface EntryPart {
 
 export interface CallInfo {
   name: string;
+  /** C/C++ `::bind(…)`: the call names the global namespace's function; a class or namespace member of the name is never its target. */
+  globalScope?: true;
   kind: "cross-file" | "database" | "api-call" | "internal";
   target: string | null;
   line: number;

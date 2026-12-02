@@ -987,6 +987,8 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (advance) advanced = iteratorElement(lookupIn(scope!, advance), scope!);
       // `it->second.sign(` over a map's iterator: the value class's own call.
       if (named && scope && !typed) named = pairMemberCall(named, scope) ?? named;
+      // `::bind(…)`: the global namespace's function.
+      if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
       if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin)));
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {

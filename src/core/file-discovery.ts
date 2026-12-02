@@ -6,6 +6,7 @@ import type { Language } from "../types/analysis.js";
 import { EXTENSION_TO_LANGUAGE, getLanguageForFile, getLanguageForShebang } from "../parsers/language-map.js";
 import { CODE_LANGUAGES, FRAGMENT_CLAIMS, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PATH_SCOPED_EXTENSIONS, READMIT_FILES, SHEBANG_EXTRA_SCRIPT_DIRS, SHEBANG_INTERPRETERS, SOURCE_DIRS, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/registry.js";
 import { loadIgnorePatterns, isIgnored, ignoredDirectories } from "./clarifydoc-ignore.js";
+import { ensureLanguagesLoaded, preprocessFile } from "../extractors/registry.js";
 import { claimedFragments, fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
 
 /**
@@ -402,7 +403,9 @@ export async function discoverFiles(
   if (fragments.length > 0) {
     const claimed = claimedFragments(root, fragments.map((f) => f.relativePath), results);
     for (const f of fragments) {
-      const language = claimed.has(f.relativePath) ? fragmentClaim(f.relativePath)!.language : f.language;
+      // A fragment its owner reads (an `.inc` holding PHP) stays the owner's, whoever includes it.
+      const owned = claimed.has(f.relativePath) && f.language !== null && (await ownerReads(f.language, f.absolutePath, f.relativePath));
+      const language = claimed.has(f.relativePath) && !owned ? fragmentClaim(f.relativePath)!.language : f.language;
       if (language) admit(f.absolutePath, f.relativePath, language);
     }
   }
@@ -417,6 +420,15 @@ export async function discoverFiles(
   }
 
   return { files: results, skippedSensitive, skippedSymlinks, unreadCode: unreadCode.sort(byOrdinal) };
+}
+
+/** Whether the plugin that owns a file's extension reads it (its `preprocess` does not skip it). */
+async function ownerReads(language: Language, absolutePath: string, relativePath: string): Promise<boolean> {
+  const text = readText(absolutePath);
+  if (!text) return false;
+  await ensureLanguagesLoaded([language]);
+  const outcome = await preprocessFile(language, text, relativePath, { absolutePath, projectRoot: "" });
+  return !(outcome && "skip" in outcome);
 }
 
 /** Where an extension-less script is admitted: the root, the usual script directories and the ones a plugin names, at any depth. */

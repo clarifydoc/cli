@@ -73,6 +73,28 @@ EXPORTS
 `,
   "winlib/Makefile.inc": `CAR_SOURCES = car.c garage.c
 `,
+  // The same name twice: the C file's own `config.inc` beside it, and a PHP page's `config.inc` elsewhere.
+  "native/main.c": `#include "config.inc"
+int main(void) { return 0; }
+`,
+  "native/config.inc": `#define CLUB_NAME "Rovers"
+`,
+  "web/index.php": `<?php
+require 'config.inc';
+echo clubName();
+`,
+  "web/config.inc": `<?php
+function clubName() { return "Rovers"; }
+`,
+  // A global-scope call inside a namespace function of the same name is the global function's.
+  "pitch/global.hpp": `#pragma once
+inline int kickoff(int n) { return n; }
+`,
+  "pitch/league.cpp": `#include "global.hpp"
+namespace league {
+int kickoff(int n) { return ::kickoff(n); }
+}
+`,
   "delphi/switches.inc": `{$DEFINE LEAGUE_DEBUG}
 `,
   "delphi/Match.pas": `unit Match;
@@ -139,6 +161,18 @@ describe("fragment files (.ipp, .tpp, .inc, .def)", () => {
     expect(out).toEqual([]);
   });
 
+  it("keeps an .inc its owner reads (PHP) with the owner, though a C file includes an .inc of the same name", () => {
+    expect(files).toContain("native/config.inc");
+    expect(files).toContain("web/config.inc");
+    const link = (summary.symbolLinks ?? []).find((l) => l.sourceFile === "web/index.php" && l.targetSymbol === "clubName");
+    expect(link?.targetFile).toBe("web/config.inc");
+  });
+
+  it("reads `::kickoff(n)` as the global function, never the namespace function it stands in", () => {
+    const links = (summary.symbolLinks ?? []).filter((l) => l.sourceFile === "pitch/league.cpp" && l.callName === "kickoff");
+    expect(links.every((l) => l.targetFile !== "pitch/league.cpp")).toBe(true);
+  });
+
   it("leaves files nothing in C includes unread: a module definition, a make fragment, a Pascal switch file", () => {
     expect(files).not.toContain("winlib/garage.def");
     expect(files).not.toContain("winlib/Makefile.inc");
@@ -157,6 +191,14 @@ describe("claimedFragments", () => {
   it("claims what an includer names, through the include directory or beside it, and what a claimed fragment includes", () => {
     const claimed = claimedFragments("/r", ["a/tables/one.def", "a/tables/inner.def", "vendor/two.inc", "b/three.def", "a/other.def"], includers, read);
     expect([...claimed].sort()).toEqual(["a/tables/inner.def", "a/tables/one.def", "vendor/two.inc"]);
+  });
+
+  it("takes the file beside the includer before an include-directory match, and none of two that end alike", () => {
+    const here = [{ relativePath: "native/main.c", absolutePath: "/r/native/main.c", language: "c" as const }];
+    const r = (p: string): string | null => (p === "/r/native/main.c" ? `#include "config.inc"\n` : null);
+    expect([...claimedFragments("/r", ["native/config.inc", "web/config.inc"], here, r)]).toEqual(["native/config.inc"]);
+    expect(claimedFragments("/r", ["web/config.inc", "ops/config.inc"], here, r).size).toBe(0);
+    expect([...claimedFragments("/r", ["web/config.inc"], here, r)]).toEqual(["web/config.inc"]);
   });
 
   it("claims nothing when nothing of the family includes a candidate", () => {

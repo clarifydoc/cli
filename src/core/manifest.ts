@@ -4,6 +4,7 @@ import { readSourceText } from "./read-text-file.js";
 import { createHash } from "crypto";
 import { join, resolve, sep } from "path";
 import { getLanguageForFile } from "../parsers/language-map.js";
+import { isFragmentCandidate } from "./fragment-files.js";
 import { headCommit, listGitFiles } from "./source-revision.js";
 import { featureStamp } from "./feature-flags.js";
 import { byOrdinal } from "./ordinal.js";
@@ -309,10 +310,12 @@ export async function assessFreshness(
         if (manifest.entries[rel] || manifest.skipped?.[rel] || !dirs.has(rel.slice(0, rel.lastIndexOf("/") + 1))) continue;
         // No language by extension: an extension-less name may still be a script its `#!` line names.
         const language = getLanguageForFile(rel);
-        if (!language && rel.slice(rel.lastIndexOf("/") + 1).includes(".")) continue;
+        // A fragment (`.def`, `.inc`) is read when an includer names it, which an unchanged includer may already do: new is added.
+        const fragment = isFragmentCandidate(rel);
+        if (!language && !fragment && rel.slice(rel.lastIndexOf("/") + 1).includes(".")) continue;
         stats++;
         const m = await stat(join(resolve(projectRoot), rel)).then((x) => x.mtimeMs, () => 0);
-        if (m > written && (await reads(rel, language))) added.push(rel);
+        if (m > written && (fragment || (await reads(rel, language)))) added.push(rel);
       }
     }
   }
