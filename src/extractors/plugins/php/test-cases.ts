@@ -1,5 +1,5 @@
-import type { FunctionInfo } from "../../../types/analysis.js";
-import { markerName } from "../shared/test-attributes.js";
+import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
+import { markerName, scopeTestMarks } from "../shared/test-attributes.js";
 
 /** A class PHPUnit (or Pest's classic style, Laravel's and Symfony's bases) runs: it extends a `…Test` or `…TestCase`. */
 const TEST_BASE = /(?:^|\\)\w*Test(?:Case)?$/;
@@ -21,4 +21,14 @@ export function markPhpUnitTests(methods: ReadonlyArray<{ method: FunctionInfo; 
     const kind = runs && (annotated || (testClass && /^test/.test(fn.name))) ? "case" : testClass && HOOKS.has(fn.name) ? "hook" : null;
     if (kind) fn.testCase = { title: fn.name, path: [className], kind };
   }
+}
+
+/**
+ * The gate on a PHP file's marks, run by core with the test-file verdict: the class marks as everywhere, and in a production
+ * file the Pest registrations (functions that only carry a `testCase`) go — an `it()` helper a script declares is no test.
+ */
+export function scopePhpTestMarks(functions: FunctionInfo[], classes: ClassInfo[], isTestFile: boolean): void {
+  scopeTestMarks(functions, classes, isTestFile);
+  if (isTestFile) return;
+  for (let i = functions.length - 1; i >= 0; i--) if (functions[i]!.testCase) functions.splice(i, 1);
 }

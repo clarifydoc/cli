@@ -1,4 +1,5 @@
 import { constantString } from "./constant-expr.js";
+import { markJUnit3Tests } from "./junit3.js";
 import { markMarkedTests } from "../shared/test-attributes.js";
 import { kotestRegistration, kotestRegistrations, kotestSpecBodies } from "./kotest.js";
 import { jvmMemberEffects } from "./member-effects.js";
@@ -256,6 +257,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     // `companion object Factory { … }`: Java reaches its members as `Club.Factory.create()`, not `Club.Companion…`.
     const memberHolder = lang === "kotlin" ? body?.children.find((c) => c.type === "companion_object")?.children.find((c) => c.type === "type_identifier")?.text : undefined;
     markMarkedTests(methods, name, JUNIT_CASES, JUNIT_HOOKS);
+    markJUnit3Tests(methods, name, extendsName, () => node.tree.rootNode.text);
     return {
       name,
       ...(memberHolder ? { memberHolder } : {}),

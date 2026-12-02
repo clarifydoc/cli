@@ -124,3 +124,29 @@ class DupSpec : FunSpec({
     expect(cases[5]!.localTypes!.map((l) => l.name)).toEqual(["club5"]);
   });
 });
+
+describe("JUnit 3 test* methods", () => {
+  it("marks public void test* methods and setUp/tearDown of a TestCase subclass, directly or through a project base", async () => {
+    const [direct, viaBase, runner, plain] = await classesOf(`import junit.framework.TestCase;
+class ClubTest extends TestCase {
+  protected void setUp() { }
+  public void testRanks() { helper(); }
+  public void testWithArg(int n) { }
+  private void testHidden() { }
+  public void helper() { }
+}
+class MatchTest extends AbstractLeagueTestCase {
+  public void testScores() { }
+  protected void tearDown() { }
+}
+class GarageTest extends LeagueTest {
+  @Test public void works() { }
+  public void testNot() { }
+}
+class Car extends Vehicle { public void testDrive() { } }`, "java");
+    expect(marks(direct)).toEqual({ setUp: "hook", testRanks: "case", testWithArg: null, testHidden: null, helper: null });
+    expect(marks(viaBase)).toEqual({ testScores: "case", tearDown: "hook" });
+    expect(marks(runner)).toEqual({ works: "case", testNot: null });
+    expect(marks(plain)).toEqual({ testDrive: null });
+  });
+});

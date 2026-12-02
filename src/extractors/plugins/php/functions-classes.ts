@@ -1,3 +1,4 @@
+import { PEST_GATE, pestFunctions } from "./pest.js";
 import { markPhpUnitTests } from "./test-cases.js";
 import type { Node, Tree } from "web-tree-sitter";
 import { FunctionClassExtractor } from "../../functions-classes/base.js";
@@ -67,7 +68,10 @@ export class PhpExtractor extends FunctionClassExtractor {
     this.fileUsesRequest = /request/i.test(sourceText);
     this.fileMayRespond = /->\s*json\s*\(|JsonResponse|Resource\b|noContent/.test(sourceText);
     this.fileAliases = / as /.test(sourceText) ? useAliases(tree) : new Map();
-    return super.extractFunctions(tree, sourceText);
+    const functions = super.extractFunctions(tree, sourceText);
+    // Pest: a file of `it('…', fn)` registrations declares no functions of its own.
+    if (PEST_GATE.test(sourceText)) functions.push(...pestFunctions(tree.rootNode, (body) => extractLocalTypes(body, this.fileAliases)));
+    return functions;
   }
 
   override extractClasses(tree: Tree, sourceText: string): ClassInfo[] {
