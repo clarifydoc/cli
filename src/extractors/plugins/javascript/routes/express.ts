@@ -3,11 +3,12 @@ import type { RouteInfo, RouteFact, CallInfo, ParamInfo, RouteParamInfo, RouteRe
 import { collectRouterCalls } from "./express-router-functions.js";
 import { CONSTANT_REF, enclosingFunction, PATH_PARAM_ROUTE, routerFactoryNames, type PathParamRoute } from "./path-helpers.js";
 import { responsesOf } from "../responses.js";
-import { enclosingFunctionNode, stripQuotes } from "../../../shared/node-helpers.js";
+import { enclosingFunctionNode, paramNames, stripQuotes } from "../../../shared/node-helpers.js";
 import { applyRouteMeta, buildAuth, filterKind, pathParamNames, type GuardAttr } from "../../../shared/route-metadata.js";
 import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
 import { requiredSource } from "../imports-exports.js";
+import { relativeBindings } from "./express-mounted-routers.js";
 
 /**
  * Receivers whose `.get()/.post()/...` are NOT route definitions: HTTP clients
@@ -261,9 +262,13 @@ interface ExpressRouteMeta {
   needsRouter?: true;
   /** The receiver is a parameter of the function the route sits in, typed as a router (`router: Router`). */
   typedRouter?: true;
+  /** The receiver is a router a project function hands this one (`heldFromImportedCall`): the delegate facts state which. */
+  heldRouter?: true;
   /** The path is a parameter of the function registering it (`mountProgress(app, routePath)`): its calls bind it. */
   pathParam?: { fn: string; index: number; routerIsParam: boolean };
 }
+/** A file that names `express` or a `Router`: where a held receiver may be a router. */
+const EXPRESS_WORD = /['"]express['"]|\bRouter\b/;
 const routeMeta = new WeakMap<RouteInfo, ExpressRouteMeta>();
 
 /** A route another reader built (AdonisJS resources) takes part in the router-level guard pass like one read here. */
@@ -553,6 +558,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
                 ...(needsRouter ? { needsRouter: true as const } : {}),
                 ...(pathParam ? { pathParam } : {}),
                 ...(needsRouter && receiverNode?.type === "identifier" && typedRouterParam(node, receiverNode.text) ? { typedRouter: true as const } : {}),
+                ...(needsRouter && receiverNode?.type === "identifier" && heldFromImportedCall(node, receiverNode.text) ? { heldRouter: true as const } : {}),
               });
               routes.push(route);
             }
@@ -683,6 +689,38 @@ function typedRouterParam(at: Node, name: string): boolean {
 }
 
 /**
+ * A receiver a project function hands over: held in a variable the function returns, from a call on a relatively
+ * imported binding (`const router = kit.init("player"); router.post(…); return router`), or the parameter of a function
+ * written in place as an argument of such a call (`kit.init("x", undefined, (r) => r.get(…))`). Only the shape: the
+ * delegate pass (express-mounted-routers.ts) states what the callee returns, and a route on a receiver it names no
+ * router for keeps the path it was written with.
+ */
+const importedNames = new WeakMap<object, Set<string>>();
+function heldFromImportedCall(at: Node, name: string): boolean {
+  const fn = enclosingFunctionNode(at);
+  if (!fn) return false;
+  const importedCall = (call: Node | null | undefined): boolean => {
+    const callee = call?.type === "call_expression" ? call.childForFieldName("function") : null;
+    const head = callee?.type === "identifier" ? callee : callee?.type === "member_expression" ? callee.childForFieldName("object") : null;
+    if (head?.type !== "identifier") return false;
+    let names = importedNames.get(at.tree);
+    if (!names) importedNames.set(at.tree, (names = relativeBindings(at.tree.rootNode).names));
+    return names.has(head.text);
+  };
+  // `(r) => …` / `function (r) { … }` handed to a call: the receiver is its parameter.
+  const args = fn.parent;
+  if ((fn.type === "arrow_function" || fn.type === "function_expression" || fn.type === "function") && args?.type === "arguments") {
+    return paramNames(fn).includes(name) && importedCall(args.parent);
+  }
+  for (const d of fn.descendantsOfType("variable_declarator")) {
+    if (d?.childForFieldName("name")?.text !== name || enclosingFunctionNode(d)?.id !== fn.id) continue;
+    if (!importedCall(d.childForFieldName("value"))) continue;
+    return fn.descendantsOfType("return_statement").some((r) => r?.namedChildren[0]?.text === name && enclosingFunctionNode(r)?.id === fn.id);
+  }
+  return false;
+}
+
+/**
  * A route whose path is a constant (`router.get(ROUTES.CARS, h)`) or whose handler is a call has
  * the shape of a client request (`this.requests.put(routes.password, payload)`): it stays only on a receiver the file
  * shows is a router — one made by a router factory, or one registering a route by a literal path.
@@ -697,7 +735,7 @@ function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): vo
   const kept = routes.filter((r) => {
     const meta = routeMeta.get(r);
     // A helper handed its router too (`function mountProgress(app, routePath)`) registers on whatever router its caller has.
-    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.typedRouter || (meta.receiver && routers.has(meta.receiver))) return true;
+    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.typedRouter || (meta.heldRouter && EXPRESS_WORD.test(sourceText)) || (meta.receiver && routers.has(meta.receiver))) return true;
     routeMeta.delete(r);
     return false;
   });

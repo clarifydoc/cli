@@ -160,6 +160,145 @@ describe("Express router factory handing its router to a callback", () => {
   });
 });
 
+/**
+ * The wrapper's own routes on a router held from the factory call, a function written in place where the factory runs
+ * its parameter, and a member of an imported module handed there: all take the wrapper's mounts, with a handler that is
+ * a call (`scoped("read", fn)`) too, which the reader keeps only on a receiver it can prove a router.
+ */
+const HELD: Record<string, string> = {
+  "api/package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4.18.0" } }),
+  "api/kit.ts": `import express, { type Router } from "express";
+export function init(kind: string, filter?: unknown, extra?: (router: Router) => void) {
+  const router = express.Router();
+  extra?.(router);
+  router.get("/:club/:player", scoped("read", showPlayer));
+  return router;
+}
+`,
+  "api/bench.ts": `import type { Request, Response } from "express";
+import * as kit from "./kit.js";
+export function init() {
+  const router = kit.init("bench", undefined, (r) => {
+    r.get("/:club/:player/bench", guard, scoped("read", listBench));
+  });
+  router.post("/:club/:player", scoped("write", signPlayer));
+  return router;
+}
+`,
+  "api/drill.ts": `import type { Request, Response } from "express";
+import * as kit from "./kit.js";
+import * as drills from "./drills.js";
+export function init() {
+  return kit.init("drill", undefined, drills.registerDrills);
+}
+`,
+  "api/drills.ts": `import type { Router } from "express";
+export function registerDrills(router: Router) {
+  router.get("/:club/drills", scoped("read", listDrills));
+}
+`,
+  // A same-file wrapper with a parameter, an in-place callback and a held router, reached through a function of the file.
+  "api/cars.ts": `import type { Request, Response } from "express";
+import * as kit from "./kit.js";
+function initCategory(category: string) {
+  const router = kit.init("car", (c: string) => c === category, (r) => {
+    r.get("/:car/wheels", scoped("read", wheels));
+  });
+  router.post("/:car", scoped("write", buyCar));
+  return router;
+}
+export function initSports() {
+  return initCategory("sport");
+}
+`,
+  // Decoys: a function that returns no router, and an arrow handed to a function that never runs it on a router.
+  "api/garage.ts": `import type { Request, Response } from "express";
+import * as util from "./util.js";
+export function init() {
+  const router = util.makeThing("garage", (r: unknown) => {
+    r.get("/inline-decoy", scoped("read", listGarage));
+  });
+  router.get("/own-decoy", scoped("read", listGarage));
+  return router;
+}
+`,
+  "api/plain.ts": `import express from "express";
+export function init(kind: string, extra?: (r: unknown) => void) {
+  const router = express.Router();
+  router.get("/:club", scoped("read", showClub));
+  return router;
+}
+`,
+  "api/misc.ts": `import type { Request, Response } from "express";
+import * as plain from "./plain.js";
+export function init() {
+  const router = plain.init("misc", (r) => {
+    r.get("/never-run", scoped("read", listMisc));
+  });
+  return router;
+}
+`,
+  "api/util.ts": `export function makeThing(kind: string, setup: unknown) {
+  return { kind, setup };
+}
+`,
+  "api/app.ts": `import express from "express";
+import * as bench from "./bench.js";
+import * as drill from "./drill.js";
+import * as cars from "./cars.js";
+import * as garage from "./garage.js";
+import * as misc from "./misc.js";
+const app = express();
+app.use("/bench", bench.init());
+app.use("/drill", drill.init());
+app.use("/sports", cars.initSports());
+app.use("/garage", garage.init());
+app.use("/misc", misc.init());
+`,
+};
+
+describe("routes on a router held from a factory call, and callbacks written in place", () => {
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cd-express-held-"));
+    try {
+      for (const [rel, text] of Object.entries(HELD)) {
+        await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+        await writeFile(join(dir, "app", rel), text);
+      }
+      await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+      summary = await loadReportSummary(join(dir, "out"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+  const routes = (file: string) => summary.routeMap
+    .filter((r) => r.kind === "api" && r.filePath === file)
+    .map((r) => `${r.httpMethod ?? "ANY"} ${r.path}`)
+    .sort();
+
+  it("the wrapper's own route on the held router and its in-place callback take the mount", () => {
+    expect(routes("api/bench.ts")).toEqual(["GET /bench/:club/:player/bench", "POST /bench/:club/:player"]);
+  });
+
+  it("a member of an imported module handed to the factory takes the wrapper's mount", () => {
+    expect(routes("api/drills.ts")).toEqual(["GET /drill/:club/drills"]);
+  });
+
+  it("a wrapper with a parameter reached through a function of its file takes the mount of that function's callers", () => {
+    expect(routes("api/cars.ts")).toEqual(["GET /sports/:car/wheels", "POST /sports/:car"]);
+  });
+
+  it("the factory has one route per wrapper", () => {
+    expect(routes("api/kit.ts")).toEqual(["GET /bench/:club/:player", "GET /drill/:club/:player", "GET /sports/:club/:player"]);
+  });
+
+  it("a receiver from a function that returns no router, and a callback the factory never runs, get no prefix", () => {
+    expect(routes("api/garage.ts").every((r) => !r.includes("/garage/"))).toBe(true);
+    expect(routes("api/misc.ts").every((r) => !r.includes("/misc/never-run"))).toBe(true);
+  });
+});
+
 describe("a receiver typed as a router", () => {
   it("proves the router only inside the function whose parameter is typed", async () => {
     const { parseSource } = await import("../../../../parsers/parser-manager.js");
