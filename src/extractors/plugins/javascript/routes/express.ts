@@ -292,7 +292,7 @@ export function isRouteRegistration(call: Node): boolean {
 
 /** Package names that serve routes: a file importing one of them registers routes, a client wrapper of the project does not. */
 const SERVER_FRAMEWORK = /(?:^|[/@-])(?:express|fastify|koa|hono|hapi|restify|polka|h3|elysia|connect|itty-router|nestjs|adonisjs|sails|feathers|nitro|micro)(?:$|[/.-])/;
-interface ImportShape { projectNames: Set<string>; fnNames: Set<string>; server: boolean }
+interface ImportShape { projectNames: Set<string>; fnNames: Set<string>; valueNames: Set<string>; server: boolean }
 const importShapes = new WeakMap<object, ImportShape>();
 
 /** The names a file binds from modules of the project (relative or an `@/`, `~/`, `#` alias), and whether it imports a server framework. */
@@ -302,6 +302,8 @@ function importShape(root: Node): ImportShape {
   const projectNames = new Set<string>();
   /** Functions the file declares at its top level: a handler named by one is a handler, not a payload. */
   const fnNames = new Set<string>();
+  /** Values (not functions) the file declares at its top level: a payload when handed on. */
+  const valueNames = new Set<string>();
   let server = false;
   const isProject = (src: string) => src.startsWith(".") || /^(?:@|~|#)\//.test(src);
   const names = (n: Node | null) => { for (const c of n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) projectNames.add(c.text); };
@@ -313,6 +315,7 @@ function importShape(root: Node): ImportShape {
         const v = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
         const n = d.childForFieldName("name");
         if (v && n?.type === "identifier" && (v.type === "arrow_function" || v.type === "function_expression" || v.type === "function")) fnNames.add(n.text);
+        else if (n?.type === "identifier") valueNames.add(n.text);
       }
     }
     if (stmt.type === "import_statement") {
@@ -330,7 +333,7 @@ function importShape(root: Node): ImportShape {
       }
     }
   }
-  importShapes.set(root.tree, (found = { projectNames, fnNames, server }));
+  importShapes.set(root.tree, (found = { projectNames, fnNames, valueNames, server }));
   return found;
 }
 
@@ -357,12 +360,18 @@ function clientShapedReceiver(receiverNode: Node | null, at: Node): boolean {
   if (!last) return false;
   if (last.type === "arrow_function" || last.type === "function_expression" || last.type === "function") return false;
   // A wrapped handler: `asyncHandler(async (req, res) => …)`, `wrap(list)`.
+  // A name bound to a value here (a parameter, a local or top-level variable) is a payload; any other name is a function declared or imported elsewhere.
+  const payloadName = (name: string): boolean => {
+    if (shape.fnNames.has(name) || shape.projectNames.has(name)) return false;
+    const encl = enclosingFunctionNode(at);
+    return (encl ? paramNames(encl).includes(name) || encl.descendantsOfType("variable_declarator").some((d) => d?.childForFieldName("name")?.text === name) : false) || shape.valueNames.has(name);
+  };
+  if (last.type === "identifier") return payloadName(last.text);
   if (last.type === "call_expression") {
     // A plain callee only: `Object.keys(x).map((k) => …)` is a payload built by a chain.
     if (last.childForFieldName("function")?.type !== "identifier") return true;
-    return !(last.childForFieldName("arguments")?.namedChildren ?? []).some((a) => a.type === "arrow_function" || a.type === "function_expression" || a.type === "function" || (a.type === "identifier" && (shape.fnNames.has(a.text) || shape.projectNames.has(a.text))));
+    return !(last.childForFieldName("arguments")?.namedChildren ?? []).some((a) => a.type === "arrow_function" || a.type === "function_expression" || a.type === "function" || (a.type === "identifier" && !payloadName(a.text)));
   }
-  if (last.type === "identifier") return !(shape.fnNames.has(last.text) || shape.projectNames.has(last.text));
   if (last.type === "member_expression") {
     const obj = last.childForFieldName("object");
     return !(obj?.type === "identifier" && last.childForFieldName("property")?.text !== "value");

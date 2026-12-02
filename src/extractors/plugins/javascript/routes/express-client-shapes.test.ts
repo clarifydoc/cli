@@ -25,6 +25,7 @@ export const sign = (player) => http.create({ baseURL: "/x" }).post("/players/si
     expect((await read(`import garage from "@/http/garage"
 export const park = (car) => garage.post("/cars/park", car)`)).routes).toEqual([]);
     expect((await read(`const garage = require("../garage")
+const car = {}
 garage.put("/cars/park", car)`)).routes).toEqual([]);
   });
 
@@ -33,6 +34,9 @@ garage.put("/cars/park", car)`)).routes).toEqual([]);
     expect(await out(`import app from "../app"
 function list(req, res) {}
 app.get("/clubs", list)`)).toEqual(["GET /clubs"]);
+    expect(await out(`import { app } from "../app"
+app.get("/leagues", list)
+app.post("/leagues", create)`)).toEqual(["GET /leagues", "POST /leagues"]);
     expect(await out(`import app from "../app"
 app.get("/clubs", (req, res) => res.json([]))`)).toEqual(["GET /clubs"]);
     expect(await out(`const router = require("./router")
