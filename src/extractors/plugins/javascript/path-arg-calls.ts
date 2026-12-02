@@ -8,6 +8,15 @@ const PATH_ARGUMENT = /[(,]\s*(?:['"`](?:\/[\w-]|[.]?[\w-]+\/)|`\$\{[\w$.]+\}(?:
 /** `/tag`, `/system/status`, `api/v1/x`, `./x/y`, `${API_BASE}/x`, `${this.baseUrl}download/x` — a path, not a word. */
 const PATH_SHAPED = /^(?:\/[\w-]|[.]?[\w-]+\/|\$\{[\w$.]+\}\/[\w-]|\$\{this\.[\w$]+\}[\w-]+\/)/;
 
+/** A bare word handed as an argument (`send("players", "POST")`): a path only where the callee turns out to be a request factory. */
+const BARE_WORD = /^[A-Za-z][\w-]*$/;
+
+/** Callees whose string arguments are labels and keys, never paths: logging, translation, DOM, storage, events. */
+const LABEL_CALLEE = /^(?:t|\$t|tc|i18n|translate|trans|gettext|log|info|warn|warning|error|debug|trace|print|println|emit|on|once|off|addListener|addEventListener|removeEventListener|getElementById|querySelector|querySelectorAll|getItem|setItem|removeItem|describe|it|test|expect|import|use|set|has|add|push|includes|startsWith|endsWith|indexOf|split|join|replace|test|match|dispatch|commit|get|getAttribute|setAttribute|createElement|classList|toggle|contains|require)$/i;
+
+/** Some call takes a bare-word string as an argument. */
+const BARE_ARGUMENT = /[(,]\s*['"`][A-Za-z][\w-]*['"`]\s*[,)]/;
+
 const VERB = /^(?:get|post|put|patch|delete|head|options)$/i;
 
 /** A client-named method a project object may declare for itself (`signedUrlService.fetch(url)`). */
@@ -32,7 +41,7 @@ const NOT_A_FACTORY = new Set(["fetch", "axios", "get", "post", "put", "patch", 
  */
 export function extractPathArgCalls(tree: Tree, sourceText: string): PathArgCall[] {
   const urlObjects = moduleUrlObjects(tree.rootNode);
-  if (!PATH_ARGUMENT.test(sourceText) && !FORWARD_GATE.test(sourceText) && urlObjects.size === 0) return [];
+  if (!PATH_ARGUMENT.test(sourceText) && !BARE_ARGUMENT.test(sourceText) && !FORWARD_GATE.test(sourceText) && urlObjects.size === 0) return [];
   const out: PathArgCall[] = [];
   for (const call of tree.rootNode.descendantsOfType("call_expression")) {
     if (!call) continue;
@@ -52,7 +61,11 @@ export function extractPathArgCalls(tree: Tree, sourceText: string): PathArgCall
     const args = argNodes.map((a) =>
       literalArg(a) ?? (a.type === "identifier" ? (forwarded.has(a.text) ? `\${${a.text}}` : localUrl(call, a.text)) : urlMember(a, urlObjects)),
     );
-    if (!args.some((a) => a !== null && (PATH_SHAPED.test(a) || /^\$\{[\w$]+(?:\.[\w$]+)?\}$/.test(a)))) continue;
+    const pathShaped = args.some((a) => a !== null && (PATH_SHAPED.test(a) || /^\$\{[\w$]+(?:\.[\w$]+)?\}$/.test(a)));
+    // A bare word (`send("players", "POST")`) makes a site only for a callee that is no label function; core
+    // expands it against a request factory of that name and adds nothing for any other callee.
+    const bareOnly = !pathShaped && !LABEL_CALLEE.test(callee) && args.some((a) => a !== null && BARE_WORD.test(a) && !VERB.test(a));
+    if (!pathShaped && !bareOnly) continue;
     // `` `…/download/${endpoint}` `` where `const endpoint = a ? Kind.Club : 'player'`: one URL per value, the site's own choice.
     const argAlternatives = args.map((a, i) => (argNodes[i]?.type === "identifier" && a ? choiceUrls(call, a) : undefined));
     argAlternatives.forEach((alts, i) => {
@@ -62,7 +75,7 @@ export function extractPathArgCalls(tree: Tree, sourceText: string): PathArgCall
     const options = argNodes.find((a) => a.type === "object");
     const positional = args.find((a) => a !== null && VERB.test(a));
     const method = (options ? methodOf(options) : null) ?? (positional ? positional.toUpperCase() : null);
-    out.push({ callee, args, ...(argAlternatives.some((x) => x) ? { argAlternatives: argAlternatives.map((x) => x?.slice(1) ?? null) } : {}), line: call.startPosition.row + 1, ...(method ? { method } : {}), ...(ownMethod ? { receiver: object!.text } : {}) });
+    out.push({ callee, args, ...(argAlternatives.some((x) => x) ? { argAlternatives: argAlternatives.map((x) => x?.slice(1) ?? null) } : {}), line: call.startPosition.row + 1, ...(method ? { method } : {}), ...(ownMethod ? { receiver: object!.text } : {}), ...(bareOnly ? { bare: true as const } : {}) });
   }
   return out;
 }

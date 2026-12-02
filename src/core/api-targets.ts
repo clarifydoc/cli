@@ -6,6 +6,7 @@ import type { ClassIndex, ClassRef, ImportIndex, ProjectContext } from "../types
 import { buildModuleValueLookup } from "./module-values.js";
 import { buildImportDirectoryResolver } from "./import-directories.js";
 import { importsNameDirectories, manifestFor, pluginFor } from "../extractors/registry.js";
+import { isTestFile } from "./test-file-detector.js";
 import { buildWrapperIndex } from "./wrapper-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
@@ -531,6 +532,8 @@ function fieldClass(classes: ClassIndex, ref: ClassRef, field: string, namesakes
 
 /** The rows one call site of a factory adds: each factory row with the site's literals in its holes. */
 function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: string, site: PathArgCall, rows: FactoryRow[], known: ReadonlySet<string>, factoryState: ReadonlyMap<ApiCall, { filled: number }>): number {
+  // A bare word in a test names a fixture (`"container-1"`), not an endpoint's parameter.
+  if (site.bare && isTestFile(filePath)) return 0;
   let chosen = rows;
   let method: string | null = null;
   if (site.method && HTTP_VERBS.has(site.method)) {
@@ -549,7 +552,7 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
     let onward = false;
     const fill = (url: string, swap?: { index: number; value: string }): string | null => {
       let ok = true;
-      const out = url.replace(HOLE, (whole, js: string | undefined, php: string | undefined) => {
+      const out = url.replace(HOLE, (whole, js: string | undefined, php: string | undefined, at: number) => {
         const i = f.params.get((js ?? php)!);
         if (i === undefined) return whole;
         const arg = swap?.index === i ? swap.value : site.args[i];
@@ -562,7 +565,13 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
           ok = false;
           return whole;
         }
-        return arg;
+        // A bare word is a path segment, never a query value (`?q=${term}` handed `"term"`).
+        if (/^[A-Za-z][\w-]*$/.test(arg) && url.lastIndexOf("?", at) >= 0) {
+          ok = false;
+          return whole;
+        }
+        // `/api/` + `/players` is one slash at the join (never the `//` of a scheme: `https://` + `/x`).
+        return arg.startsWith("/") && url[at - 1] === "/" && url[at - 2] !== "/" && url[at - 2] !== ":" ? arg.slice(1) : arg;
       });
       return ok ? out : null;
     };

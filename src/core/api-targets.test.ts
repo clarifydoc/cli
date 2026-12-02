@@ -201,6 +201,43 @@ describe("expandRequestFactories", () => {
     ]);
   });
 
+  it("a bare-word argument fills the hole with its verb, and a slash on both sides of the join is one slash", () => {
+    const sendFile = analysis("client/league.ts", [fn("send", 2, 9, ["path", "method"])]);
+    const row = { kind: "api-call" as const, name: "fetch", target: "/api/${path}", methodParam: 1, line: 4, calls: [], filePath: "client/league.ts" };
+    const calls: Array<DataSourceInfo & { filePath: string }> = [row];
+    const site = analysis("client/kit.ts", [], [
+      { callee: "send", args: ["players", "POST"], method: "POST", bare: true, line: 3 },
+      { callee: "send", args: ["/clubs"], line: 4 },
+      { callee: "log", args: ["players"], line: 5 },
+    ]);
+    expandRequestFactories(calls, [sendFile, site], index({ send: "client/league.ts" }));
+    expect(calls.slice(1).map((c) => [c.target, c.name])).toEqual([["/api/players", "POST"], ["/api/clubs", "GET"]]);
+  });
+
+  it("a bare word is no query value", () => {
+    const searchFile = analysis("client/league.ts", [fn("search", 2, 9, ["term"])]);
+    const row = { kind: "api-call" as const, name: "get", target: "/api/clubs/search?q=${term}", line: 4, calls: [], filePath: "client/league.ts" };
+    const calls: Array<DataSourceInfo & { filePath: string }> = [row];
+    const site = analysis("client/kit.ts", [], [{ callee: "search", args: ["striker"], line: 3 }]);
+    expect(expandRequestFactories(calls, [searchFile, site], index({ search: "client/league.ts" }))).toBe(0);
+  });
+
+  it("a bare word in a test file adds no row", () => {
+    const sendFile = analysis("client/league.ts", [fn("send", 2, 9, ["path"])]);
+    const row = { kind: "api-call" as const, name: "get", target: "/api/${path}", line: 4, calls: [], filePath: "client/league.ts" };
+    const site = analysis("client/league.spec.ts", [], [{ callee: "send", args: ["club-1"], bare: true, line: 3 }]);
+    expect(expandRequestFactories([row], [sendFile, site], index({ send: "client/league.ts" }))).toBe(0);
+  });
+
+  it("keeps the two slashes of a scheme", () => {
+    const sendFile = analysis("client/league.ts", [fn("send", 2, 9, ["path"])]);
+    const row = { kind: "api-call" as const, name: "fetch", target: "https://${path}", line: 4, calls: [], filePath: "client/league.ts" };
+    const calls: Array<DataSourceInfo & { filePath: string }> = [row];
+    const site = analysis("client/kit.ts", [], [{ callee: "send", args: ["/club.example/x"], line: 3 }]);
+    expandRequestFactories(calls, [sendFile, site], index({ send: "client/league.ts" }));
+    expect(calls[1]!.target).toBe("https:///club.example/x");
+  });
+
   it("a site's URL that is one of several values becomes alternatives of one choice", () => {
     const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
     const site = analysis("Store/Actions/exportActions.js", [], [

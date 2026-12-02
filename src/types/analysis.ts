@@ -2949,6 +2949,8 @@ export interface PathArgCall {
    * `'GET'`): a wrapper that dispatches on it requests with that method.
    */
   method?: string;
+  /** The site was recorded for a bare-word literal alone (`send("players")`): a candidate core expands only against a request factory, and not from a test file. */
+  bare?: true;
 }
 
 /**

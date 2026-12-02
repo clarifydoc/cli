@@ -33,6 +33,15 @@ await sendRequest(\`\${API_BASE_URL}/clubs/all\`);`)).toEqual([
   });
 });
 
+describe("a bare word handed to a helper", () => {
+  it("records the site with its verb, and none for a label call", async () => {
+    expect(await sitesOf(`await send("players", "POST");
+logger.info("players"); t("players"); console.log("players");`)).toEqual([
+      { callee: "send", args: ["players", "POST"], line: 1, method: "POST", bare: true },
+    ]);
+  });
+});
+
 describe("URLs a module object holds", () => {
   it("records a member of an object of paths as a hole, and nothing else of it", async () => {
     const sites = await sitesOf(`const prefix = "/api";
