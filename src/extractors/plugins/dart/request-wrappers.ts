@@ -166,7 +166,7 @@ export function dartUrlArg(lines: string[], row: number, fromIndex: number): str
       const m = depth <= 0 ? decl.exec(code) : null;
       if (m) {
         const value = statementValue(lines, j, (lines[j] ?? "").slice(m.index + m[0].length - m[1]!.length));
-        const url = value === null ? null : dartUrlExpr(value.replace(/^Uri\.(?:parse|tryParse)\(([\s\S]*)\)$/, "$1"));
+        const url = value === null ? null : dartUrlExpr(value.replace(/^Uri\.(?:parse|tryParse)\(([\s\S]*)\)$/, "$1")) ?? urlOfHelperCall(lines, value);
         // `String url = '';` and the like is a placeholder some branch overwrites.
         return url ? url : `\${${ident}}`;
       }
@@ -178,6 +178,38 @@ export function dartUrlArg(lines: string[], row: number, fromIndex: number): str
   const rendered = dartUrlExpr(first);
   // A bare variable-less expression (`'$baseUrl/x'`) is a URL; `someCall()` alone is not.
   return rendered !== null && rendered !== `\${${first}}` ? rendered : null;
+}
+
+/**
+ * `final uri = _buildUri(path);` — a local a helper of this file builds: the helper's one `Uri.parse(<template>)` /
+ * string it returns (`Uri _buildUri(String path) { return Uri.parse('${Api.baseUrl}$path'); }`, or `=> …`) with the
+ * call's plain-name arguments put for its parameters. Null when the file declares the name twice, the body does more
+ * than return a URL, or an argument is no plain name.
+ */
+function urlOfHelperCall(lines: string[], value: string): string | null {
+  const call = /^(?:this\.)?([A-Za-z_]\w*)\(\s*([\w$]*(?:\s*,\s*[\w$]+)*)\s*\)$/.exec(value.trim());
+  if (!call) return null;
+  const name = call[1]!;
+  const args = call[2]!.split(",").map((a) => a.trim()).filter(Boolean);
+  const text = lines.map(codeOf).join("\n");
+  const decl = new RegExp(String.raw`(?:^|\n)[ \t]*(?:static\s+)?(?:Uri|String)\s+${name}\s*\(([^)]*)\)\s*(?:=>|\{)`, "g");
+  const heads = [...text.matchAll(decl)];
+  if (heads.length !== 1) return null;
+  const head = heads[0]!;
+  const params = (head[1] ?? "").split(",").map((p) => p.trim().split(/\s+/).pop() ?? "").filter(Boolean);
+  if (params.length !== args.length) return null;
+  const rawText = lines.join("\n");
+  const bodyStart = head.index! + head[0].length;
+  const body = head[0].endsWith("{")
+    ? (() => { const end = closeOf(text, bodyStart - 1); return end < 0 ? null : rawText.slice(bodyStart, end - 1).trim().replace(/^return\s+/, "").replace(/;\s*$/, ""); })()
+    : (() => { const end = text.indexOf(";", bodyStart); return end < 0 ? null : rawText.slice(bodyStart, end).trim(); })();
+  if (!body) return null;
+  const rendered = dartUrlExpr(body.replace(/^Uri\.(?:parse|tryParse)\(([\s\S]*)\)$/, "$1"));
+  if (rendered === null) return null;
+  return rendered.replace(/\$\{([A-Za-z_$][\w$]*)\}/g, (hole, v: string) => {
+    const at = params.indexOf(v);
+    return at < 0 ? hole : `\${${args[at]}}`;
+  });
 }
 
 /** The rest of an assignment from `head` on line `j` up to its `;` (a few lines at most), comments dropped. */
@@ -225,7 +257,7 @@ const CALL_HEAD_RE = /(?<![\w$.])(?:((?:this\s*\.\s*)?(?:new\s+)?[A-Za-z_$][\w$]
  */
 export function extractDartPathArgCalls(lines: string[]): PathArgCall[] {
   const raw = lines.join("\n");
-  if (!/['"][^'"\n]*\/|\.(?:GET|POST|PUT|PATCH|DELETE)\b/i.test(raw)) return [];
+  if (!/['"][^'"\n]*\/|\.(?:GET|POST|PUT|PATCH|DELETE)\b/i.test(raw) && !/\.[ \t]*(?:get|post|put|patch|delete)[ \t]*\([ \t]*[A-Z]\w*\.[a-z_]/.test(raw)) return [];
   const code = lines.map(codeOf).join("\n");
   const lineOf = lineIndex(raw);
   const out: PathArgCall[] = [];
@@ -255,11 +287,17 @@ export function extractDartPathArgCalls(lines: string[]): PathArgCall[] {
       }
       return /['"]/.test(p) ? dartUrlExpr(p) : null;
     });
-    const pathy = args.some((a) => a !== null && PATH_SHAPED.test(a));
+    // `_apiClient.post(ApiPaths.login, body: …)`: a project's own client wrapper handed a constant of a class.
+    const constant = receiver && isDartHttpReceiver(receiver) && /^(?:get|post|put|patch|delete)$/i.test(callee) && positional[0] !== undefined
+      ? /^([A-Z]\w*\.[a-z_]\w*)$/.exec(positional[0])?.[1] ?? null
+      : null;
+    if (constant) args[0] = `\${${constant}}`;
+    const pathy = args.some((a) => a !== null && PATH_SHAPED.test(a)) || constant !== null;
     if (!pathy && !(method && args.some((a) => a !== null))) continue;
     // A client's own request (`dio.get('/x')`) is a data source already.
-    if (receiver && isDartHttpReceiver(receiver) && !method) continue;
+    if (receiver && isDartHttpReceiver(receiver) && !method && !constant) continue;
     const site: PathArgCall = { callee, args, line: lineOf(m.index!) };
+    if (constant) method = callee.toUpperCase();
     const type = receiver ? receiverTypeOf(receiver, code) : undefined;
     if (type) site.receiverType = type;
     if (method) site.method = method;

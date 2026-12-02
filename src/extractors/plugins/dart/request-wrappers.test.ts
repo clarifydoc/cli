@@ -186,3 +186,35 @@ describe("Dart request wrapper — end to end", () => {
     expect(joined).toEqual(["GET /mobile/clubs/isTransferWindowOpen", "POST /mobile/players/:id/sign"]);
   });
 });
+
+describe("Dart client wrapper that builds its URI in a helper (real-repo shape)", () => {
+  const CLIENT = `class LeagueClient {
+  final http.Client _client;
+  Future<dynamic> get(String path) async {
+    final uri = _buildUri(path);
+    final response = await _client.get(uri);
+    return response;
+  }
+  Uri _buildUri(String path) {
+    return Uri.parse('\${LeaguePaths.baseUrl}$path');
+  }
+}`;
+  const PAGE_CALLS = `class ClubService {
+  final LeagueClient _apiClient;
+  Future<void> load() async {
+    final r = await _apiClient.get(LeaguePaths.clubList, requiresAuth: false);
+    final c = Colors.red;
+    foo.get(Other.thing);
+  }
+}`;
+
+  it("reads the helper's URL template into the wrapper's request, its parameter a hole", () => {
+    expect(dataSources(CLIENT).map((d) => [d.name, d.target])).toEqual([["_client.get", "${LeaguePaths.baseUrl}${path}"]]);
+  });
+
+  it("records a verb called on a client-named receiver with a class constant as a wrapper call", () => {
+    expect(extractDartPathArgCalls(lines(PAGE_CALLS))).toEqual([
+      { callee: "get", args: ["${LeaguePaths.clubList}"], line: 4, receiverType: "LeagueClient", method: "GET" },
+    ]);
+  });
+});
