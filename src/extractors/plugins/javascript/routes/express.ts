@@ -1,14 +1,13 @@
 import type { Node } from "web-tree-sitter";
 import type { RouteInfo, RouteFact, CallInfo, ParamInfo, RouteParamInfo, RouteResponseInfo } from "../../../../types/analysis.js";
 import { collectRouterCalls } from "./express-router-functions.js";
-import { CONSTANT_REF, enclosingFunction, PATH_PARAM_ROUTE, routerFactoryNames, type PathParamRoute } from "./path-helpers.js";
+import { CONSTANT_REF, enclosingFunction, PATH_PARAM_ROUTE, readsAsExpress, relativeBindings, routerFactoryNames, type PathParamRoute } from "./path-helpers.js";
 import { responsesOf } from "../responses.js";
 import { enclosingFunctionNode, paramNames, stripQuotes } from "../../../shared/node-helpers.js";
 import { applyRouteMeta, buildAuth, filterKind, pathParamNames, type GuardAttr } from "../../../shared/route-metadata.js";
 import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
 import { requiredSource } from "../imports-exports.js";
-import { relativeBindings } from "./express-mounted-routers.js";
 
 /**
  * Receivers whose `.get()/.post()/...` are NOT route definitions: HTTP clients
@@ -260,10 +259,11 @@ interface ExpressRouteMeta {
    * both shapes a client request shares.
    */
   needsRouter?: true;
-  /** The receiver is a parameter of the function the route sits in, typed as a router (`router: Router`). */
-  typedRouter?: true;
-  /** The receiver is a router a project function hands this one (`heldFromImportedCall`): the delegate facts state which. */
-  heldRouter?: true;
+  /**
+   * The receiver is a router: a parameter of the function the route sits in, typed as one (`router: Router`), or one a
+   * project function hands this one (`heldFromImportedCall`, the delegate facts state which).
+   */
+  routerKnown?: true;
   /** The path is a parameter of the function registering it (`mountProgress(app, routePath)`): its calls bind it. */
   pathParam?: { fn: string; index: number; routerIsParam: boolean };
 }
@@ -555,8 +555,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
                 params,
                 ...(needsRouter ? { needsRouter: true as const } : {}),
                 ...(pathParam ? { pathParam } : {}),
-                ...(needsRouter && receiverNode?.type === "identifier" && typedRouterParam(node, receiverNode.text) ? { typedRouter: true as const } : {}),
-                ...(needsRouter && receiverNode?.type === "identifier" && heldFromImportedCall(node, receiverNode.text) ? { heldRouter: true as const } : {}),
+                ...(needsRouter && receiverNode?.type === "identifier" && (typedRouterParam(node, receiverNode.text) || heldFromImportedCall(node, receiverNode.text)) ? { routerKnown: true as const } : {}),
               });
               routes.push(route);
             }
@@ -689,18 +688,6 @@ function typedRouterParam(at: Node, name: string): boolean {
 /** Per tree: the relative bindings, whether the file reads as Express, and per function the variables it holds from an imported call and returns. */
 interface HeldIndex { names: Set<string>; express: boolean; held: Map<number, Set<string>> }
 const heldIndexes = new WeakMap<object, HeldIndex>();
-const EXPRESS_SOURCE = /^express(?:-[\w-]+)?$/;
-
-/** The file imports or requires `express` (never a `Router` of vue-router, react-router or a local module). */
-function readsAsExpress(root: Node): boolean {
-  for (const stmt of root.namedChildren) {
-    if (stmt.type === "import_statement") {
-      if (EXPRESS_SOURCE.test(stmt.childForFieldName("source")?.text.slice(1, -1) ?? "")) return true;
-    } else if (stmt.text.includes("require") && /\brequire\(\s*['"]express(?:-[\w-]+)?['"]\s*\)/.test(stmt.text)) return true;
-  }
-  return false;
-}
-
 /**
  * A receiver a project function hands over: held in a variable the function returns, from a call on a relatively
  * imported binding (`const router = kit.init("player"); router.post(…); return router`), or the parameter of a function
@@ -714,7 +701,8 @@ function heldFromImportedCall(at: Node, name: string): boolean {
   let index = heldIndexes.get(at.tree);
   if (!index) {
     const root = at.tree.rootNode;
-    heldIndexes.set(at.tree, (index = { names: relativeBindings(root).names, express: readsAsExpress(root), held: new Map() }));
+    const express = readsAsExpress(root);
+    heldIndexes.set(at.tree, (index = { names: express ? relativeBindings(root).names : new Set(), express, held: new Map() }));
   }
   if (!index.express) return false;
   const { names } = index;
@@ -759,7 +747,7 @@ function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): vo
   const kept = routes.filter((r) => {
     const meta = routeMeta.get(r);
     // A helper handed its router too (`function mountProgress(app, routePath)`) registers on whatever router its caller has.
-    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.typedRouter || meta.heldRouter || (meta.receiver && routers.has(meta.receiver))) return true;
+    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.routerKnown || (meta.receiver && routers.has(meta.receiver))) return true;
     routeMeta.delete(r);
     return false;
   });

@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { FileAnalysis, RouteFact, RouteInfo } from "../../../../types/analysis.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
 import { enclosingFunctionNode, literalString, paramNames } from "../../../shared/node-helpers.js";
+import { requiredSource } from "../imports-exports.js";
 
 /**
  * A helper handed the router and the path, registering the route itself:
@@ -126,3 +127,60 @@ export const pathHelperResolver: RouteResolver = {
     }
   },
 };
+
+const EXPRESS_SOURCE = /^express(?:-[\w-]+)?$/;
+
+/** The file imports or requires `express` (never a `Router` of vue-router, react-router or a local module). */
+export function readsAsExpress(root: Node): boolean {
+  for (const stmt of root.namedChildren) {
+    if (stmt.type === "import_statement") {
+      if (EXPRESS_SOURCE.test(stmt.childForFieldName("source")?.text.slice(1, -1) ?? "")) return true;
+    } else if (stmt.text.includes("require") && /\brequire\(\s*['"]express(?:-[\w-]+)?['"]\s*\)/.test(stmt.text)) return true;
+  }
+  return false;
+}
+
+interface RelativeBindings { names: Set<string>; modules: Set<string> }
+const bindingsOf = new WeakMap<object, RelativeBindings>();
+
+/**
+ * The relative modules' local names (`names`): `import x`, `import * as x`, `import { a as x }`, `const x = require("./m")`,
+ * `const { x } = require("./m")`. `modules` is the part that names a whole module (a default or namespace import, a
+ * required one), the receiver of `modules.mountClubs(r)`; a named import is a function or value, never a receiver.
+ */
+function readRelativeBindings(root: Node): RelativeBindings {
+  const names = new Set<string>();
+  const modules = new Set<string>();
+  const patternNames = (p: Node | null) => {
+    for (const c of p?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) names.add(c.text);
+  };
+  for (const stmt of root.namedChildren) {
+    if (stmt.type === "import_statement") {
+      const src = stmt.childForFieldName("source")?.text.slice(1, -1);
+      if (!src?.startsWith(".")) continue;
+      const clause = stmt.namedChildren.find((c) => c.type === "import_clause") ?? null;
+      patternNames(clause);
+      for (const c of clause?.namedChildren ?? []) {
+        if (c.type === "identifier") modules.add(c.text);
+        else if (c.type === "namespace_import") for (const i of c.descendantsOfType("identifier")) if (i) modules.add(i.text);
+      }
+    } else if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") {
+      for (const d of stmt.namedChildren) {
+        const value = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
+        const src = value ? requiredSource(value) : null;
+        if (!src?.startsWith(".")) continue;
+        const name = d.childForFieldName("name");
+        patternNames(name);
+        if (name?.type === "identifier") modules.add(name.text);
+      }
+    }
+  }
+  return { names, modules };
+}
+
+/** `readRelativeBindings`, read once per tree: the Express reader and the delegate pass share it (neither changes the sets). */
+export function relativeBindings(root: Node): RelativeBindings {
+  let found = bindingsOf.get(root.tree);
+  if (!found) bindingsOf.set(root.tree, (found = readRelativeBindings(root)));
+  return found;
+}
