@@ -292,6 +292,19 @@ describe("element-registry codec — synthetic edge cases", () => {
     roundTrips(p);
   });
 
+  it("blastRadius tests and untestedDependents survive the codec", () => {
+    const p = baseProject();
+    p.blastRadius = [
+      {
+        filePath: "src/m.ts", directDependents: 1, transitiveDependents: 0, impactScore: 2, centrality: 3, level: "low",
+        affectedFiles: ["src/a.ts"], transitiveFiles: [], dependsOn: [], exportedSymbols: [], changeRisk: "safe", maxDepth: 1,
+        tests: { reaching: 2, sample: [{ file: "src/m.test.ts", symbol: "ranks cars", depth: 1 }, { file: "src/a.test.ts", symbol: "drives", depth: 2 }] },
+        untestedDependents: 0,
+      },
+    ];
+    roundTrips(p);
+  });
+
   it("entityGraph columns/edges tri-state optionals and null orm", () => {
     const p = baseProject();
     p.entityGraph = {

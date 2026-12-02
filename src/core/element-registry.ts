@@ -300,6 +300,10 @@ export interface NormBlastRadiusInfo {
   /** Risk verdict — carried VERBATIM. `behaviourAtRisk` holds names, never
    *  paths, precisely so there is nothing here to intern. */
   verdict?: RiskVerdict;
+  /** Tests reaching the file — the sample's `file` is an element index. */
+  tests?: { reaching: number; sample: { file: number; symbol: string; depth: number }[] };
+  /** Listed dependents no test reaches — a plain number. */
+  untestedDependents?: number;
 }
 
 // ── dataAccessGraph ──
@@ -777,6 +781,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
       es,
       callers: es.callers.map((c) => ({ c, ref: internFile(reg, c.file) })),
     })),
+    tests: b.tests?.sample.map((t) => ({ t, file: internFile(reg, t.file) })),
     typeUsages: b.typeUsages?.map((tu) => ({
       tu,
       // Type declaration: defined in this blast entry's filePath; line + isInterface live in the registry.
@@ -937,6 +942,8 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
       if (r.b.traceImpact) nb.traceImpact = r.b.traceImpact;
       if (r.b.contextBurden) nb.contextBurden = r.b.contextBurden;
       if (r.b.verdict) nb.verdict = r.b.verdict;
+      if (r.b.tests && r.tests) nb.tests = { reaching: r.b.tests.reaching, sample: r.tests.map(({ t, file }) => ({ file: remap[file], symbol: t.symbol, depth: t.depth })) };
+      if (r.b.untestedDependents !== undefined) nb.untestedDependents = r.b.untestedDependents;
       if (r.typeUsages) {
         nb.typeUsages = r.typeUsages.map(({ tu, type, usagesByFile }) => ({
           type: remap[type],
@@ -1158,6 +1165,8 @@ export function denormalizeProject(obj: unknown): ProjectAnalysis {
       if (nb.traceImpact) info.traceImpact = nb.traceImpact;
       if (nb.contextBurden) info.contextBurden = nb.contextBurden;
       if (nb.verdict) info.verdict = nb.verdict;
+      if (nb.tests) info.tests = { reaching: nb.tests.reaching, sample: nb.tests.sample.map((t) => ({ file: fileOf(elements, t.file), symbol: t.symbol, depth: t.depth })) };
+      if (nb.untestedDependents !== undefined) info.untestedDependents = nb.untestedDependents;
       if (nb.typeUsages) {
         info.typeUsages = nb.typeUsages.map((ntu): TypeUsageSummary => {
           const tEl = elements[ntu.type];
