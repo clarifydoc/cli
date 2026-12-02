@@ -243,8 +243,10 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
   }
 
   // ── High: Dangerous files without tests ──
-  if (input.blastRadius.length > 0) {
-    const dangerousUntested = input.blastRadius
+  // Only files the analysis reads as code: an infra file that names and is named by files (`fileReferences`) is no fragile node.
+  const codeBlast = input.blastRadius.filter((b) => byPath.has(b.filePath));
+  if (codeBlast.length > 0) {
+    const dangerousUntested = codeBlast
       .filter((b) => b.changeRisk === "dangerous")
       .filter((b) => !hasTests(b.filePath));
     for (const bf of dangerousUntested.slice(0, 3)) {
@@ -258,7 +260,7 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
     }
 
     // Fragile nodes: high inbound AND high outbound
-    const fragileNodes = input.blastRadius
+    const fragileNodes = codeBlast
       .filter((b) => b.directDependents >= 3 && b.dependsOn.length >= 3);
     for (const fn of fragileNodes.slice(0, 3)) {
       suggestions.push({
@@ -271,7 +273,7 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
     }
 
     // High-impact exported symbols
-    for (const br of input.blastRadius.slice(0, 5)) {
+    for (const br of codeBlast.slice(0, 5)) {
       for (const sym of br.exportedSymbols) {
         if (sym.usedByCount >= 5) {
           suggestions.push({

@@ -72,3 +72,19 @@ describe("generateSuggestions — missing tests", () => {
     ])).toEqual(["src/transfer.service.ts"]);
   });
 });
+
+describe("generateSuggestions — blast radius", () => {
+  const row = (filePath: string, extra: Record<string, unknown> = {}) =>
+    ({ filePath, directDependents: 4, transitiveDependents: 0, dependsOn: ["a", "b", "c"], changeRisk: "dangerous", exportedSymbols: [], ...extra }) as never;
+  const run = (analysed: string[], rows: never[]) =>
+    generateSuggestions({
+      analyses: analysed.map((filePath) => ({ filePath, language: "go", routes: [], functions: [] }) as never),
+      healthScore: { score: 100, grade: "A", penalties: [] } as never,
+      patterns: [], securityIssues: [], duplicates: [], complexity: [], layerViolations: [], blastRadius: rows,
+      componentGraph: {},
+    }).filter((s) => s.category === "Blast Radius").map((s) => s.filePath);
+
+  it("accuses only files the analysis reads as code, never an infra file that only references and is referenced", () => {
+    expect(run(["src/main.go"], [row("deploy/kustomization.yaml"), row("src/main.go")])).toEqual(["src/main.go", "src/main.go"]);
+  });
+});
