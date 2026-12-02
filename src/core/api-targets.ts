@@ -505,9 +505,10 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
       }
     });
     alternatives.push(...chosen.filter((u) => !alternatives.includes(u)));
+    const { factoryExpanded: _factory, ...base } = f.row;
     calls.push({
       row: {
-        ...f.row,
+        ...base,
         ...(chosen.length > 0 ? { targetChoice: true as const } : {}),
         // A row named by its verb is what the route linker reads the method from.
         ...(method ? { name: method } : {}),
@@ -519,6 +520,8 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
       },
       onward,
     });
+    // The factory's own row now has its callers' rows: its holes are parameters those callers fill, not a value to guess.
+    if (!f.row.factoryExpanded && [f.row.target!, ...(f.row.targetAlternatives ?? [])].every((u) => [...u.matchAll(HOLE)].every((m) => f.params.has((m[1] ?? m[2])!)))) f.row.factoryExpanded = true;
     added++;
   }
   return added;

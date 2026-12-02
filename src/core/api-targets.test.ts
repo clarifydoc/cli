@@ -144,6 +144,31 @@ describe("expandRequestFactories", () => {
     expect(calls[2]!.target).toBe("/health");
   });
 
+  it("marks the factory's own row once a call site filled its holes, and its sites' rows stay unmarked", () => {
+    const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
+    const site = analysis("Store/Actions/clubActions.js", [], [
+      { callee: "createFetchHandler", args: ["club.list", "/clubs"], line: 3 },
+      { callee: "createFetchHandler", args: ["club.form", "/forms"], line: 4 },
+    ]);
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
+    expect(calls[0]!.factoryExpanded).toBe(true);
+    expect(calls.slice(1).some((c) => c.factoryExpanded)).toBe(false);
+  });
+
+  it("leaves a factory no call site filled unmarked (decoy)", () => {
+    const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
+    const site = analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", null], line: 3 }]);
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
+    expect(calls[0]!.factoryExpanded).toBeUndefined();
+  });
+
+  it("leaves a row unmarked when one of its holes is not the function's parameter (decoy)", () => {
+    const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), target: "${url}/${stadium}", targetAlternatives: undefined }];
+    const site = analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", "/clubs"], line: 3 }]);
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
+    expect(calls[0]!.factoryExpanded).toBeUndefined();
+  });
+
   it("a site's URL that is one of several values becomes alternatives of one choice", () => {
     const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
     const site = analysis("Store/Actions/exportActions.js", [], [

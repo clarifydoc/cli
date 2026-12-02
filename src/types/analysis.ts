@@ -3539,6 +3539,12 @@ export interface DataSourceInfo {
    */
   targetChoice?: boolean;
   /**
+   * This row is a request factory's own request (`fetch(`/api/${path}`)`), and every hole of its URL is a
+   * parameter of the function that sends it, filled by call sites that each have a row of their own: the route
+   * linker gives it no link, since its hole is the callers' to fill, not a segment to guess.
+   */
+  factoryExpanded?: true;
+  /**
    * A hole of the URL reads `this` inside a plain `function` (not a method, not an arrow): its `this` is bound
    * by the caller, so core never types it as the enclosing class.
    */

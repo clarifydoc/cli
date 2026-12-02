@@ -612,6 +612,13 @@ describe("linkApiCallsToRoutes — method policy", () => {
     expect(stats).toMatchObject({ calls: 1, joinable: 1, linked: 0, refused: { methodMismatch: 1 } });
   });
 
+  it("gives an expanded request factory's own row no link, and an unmarked one keeps its guess", () => {
+    const catchAll = route("srv/app.ts", "GET", "/api/v1/{*path}", "proxy");
+    const own = apiCall("web/leagueClient.ts", "fetch", "/api/v1/clubs/${path}");
+    expect(linkApiCallsToRoutes([{ ...own, factoryExpanded: true }], [catchAll])).toEqual([]);
+    expect(linkApiCallsToRoutes([own], [catchAll])).toHaveLength(1);
+  });
+
   it("falls back to a route that takes any method, as INFERRED", () => {
     const anyRoute = { ...route("app.clj", "ANY", "/legacy", "legacy") };
     const links = linkApiCallsToRoutes([apiCall("web/a.js", "post", "/legacy")], [anyRoute]);
