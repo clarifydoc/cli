@@ -213,8 +213,9 @@ export function testReachWalker(
       let frontier = [start];
       let nearest: { key: string; link: SymbolLink; depth: number; as?: { file: string; symbol: string; line: number } } | null = null;
       let count = 0;
-      const counted = new Set<string>();
-      const bigSeen = new Set<unknown>();
+      // Allocated on first use: most targets reach no test.
+      let counted: Set<string> | undefined;
+      let bigSeen: Set<unknown> | undefined;
       const found: { file: string; symbol: string; depth: number }[] = [];
       /** Whether a file of the path from the target up to `key` is replaced by a double. */
       const chainMocked = (mocked: ReadonlySet<string>, key: string): boolean => {
@@ -242,22 +243,25 @@ export function testReachWalker(
               // A hook standing for thousands of cases is counted whole once (the memoised list is one array) and lists only its first
               // `STAND_IN_LISTED`: `tests` stays the count, the sample is the nearest few.
               const big = named.length > STAND_IN_LISTED;
+              let fresh = named;
               if (big) {
-                if (bigSeen.has(named)) { next.push(caller); continue; }
-                bigSeen.add(named);
-                count += named.length;
-                for (const n of named.slice(0, STAND_IN_LISTED)) found.push({ file: n.file, symbol: n.symbol, depth });
-                const n = named[0]!;
-                nearest ??= { key: caller, link: l, depth, as: n };
+                bigSeen ??= new Set();
+                if (bigSeen.has(named)) fresh = [];
+                else bigSeen.add(named);
               } else {
-                for (const n of named) {
+                counted ??= new Set();
+                fresh = named.filter((n) => {
                   const id = `${n.file}::${n.symbol}`;
-                  if (counted.has(id)) continue;
-                  counted.add(id);
-                  count++;
-                  found.push({ file: n.file, symbol: n.symbol, depth });
-                  nearest ??= { key: caller, link: l, depth, ...(n.symbol !== l.sourceSymbol || n.file !== l.sourceFile ? { as: n } : {}) };
-                }
+                  if (counted!.has(id)) return false;
+                  counted!.add(id);
+                  return true;
+                });
+              }
+              if (fresh.length > 0) {
+                count += fresh.length;
+                for (const n of fresh.slice(0, STAND_IN_LISTED)) found.push({ file: n.file, symbol: n.symbol, depth });
+                const n = fresh[0]!;
+                nearest ??= { key: caller, link: l, depth, ...(big || n.symbol !== l.sourceSymbol || n.file !== l.sourceFile ? { as: n } : {}) };
               }
             }
             next.push(caller);

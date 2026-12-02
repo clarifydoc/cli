@@ -27,7 +27,7 @@ function toRanges(lines: readonly number[]): string {
   return out.join(",");
 }
 import { isTestFile } from "./test-file-detector.js";
-import { importGraphRisk } from "./blast-radius.js";
+import { ratedChangeRisk } from "./blast-radius.js";
 import { mdCode, mdText } from "./markdown-escape.js";
 import { hubFollow, testCodeIndex, testFilterPath } from "./test-functions.js";
 
@@ -345,7 +345,7 @@ export function computeImpactDiff(
       continue;
     }
     // An infra row carries no rating of its own: what it is worth is how many files name it (a shared local action).
-    const risk = b.kind === "infra" ? importGraphRisk(b.directDependents, b.transitiveDependents, b.dependsOn.length) : b.changeRisk;
+    const risk = ratedChangeRisk(b);
     if (b.kind === "infra" && risk !== "safe") infraNote.set(file, `${file} is an infra file with ${b.directDependents} dependent(s)`);
     if (risk === "dangerous" && !dangerous) dangerous = file;
     if (risk === "moderate" && !moderate) moderate = file;
@@ -998,7 +998,7 @@ export function reviewPriorities(summary: ProjectAnalysis, r: ImpactDiffResult, 
       const b = blast.get(f);
       const callers = (b?.affectedFiles.length ?? 0) + (b?.transitiveFiles.length ?? 0);
       const tests = r.tests.filter((t) => b?.affectedFiles.includes(t) || b?.transitiveFiles.includes(t));
-      const rated = b?.kind === "infra" ? importGraphRisk(b.directDependents, b.transitiveDependents, b.dependsOn.length) : b?.changeRisk;
+      const rated = b && ratedChangeRisk(b);
       const risk: ReviewPriority["risk"] = rated === "dangerous" ? "high" : rated === "moderate" ? "moderate" : "low";
       out.push({ symbol: f, file: f, line: 0, risk, why: ["file only: the diff's lines were not read"], callers, routes: b?.traceImpact?.routeCount ?? 0, tests: tests.slice(0, 3).map((t) => ({ file: t, symbol: "", line: 0 })), testCount: tests.length, score: (risk === "high" ? 1000 : risk === "moderate" ? 500 : 0) + callers });
     }

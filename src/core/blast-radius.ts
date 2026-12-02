@@ -123,6 +123,19 @@ function contextBurdenFor(
   };
 }
 
+/** The import-graph change risk of a file from its dependents and dependencies (what an infra row no longer carries as `changeRisk`). */
+export function importGraphRisk(direct: number, transitive: number, dependsOn: number): BlastRadiusInfo["changeRisk"] {
+  const riskScore = (direct + transitive * 0.3) * 2 + dependsOn;
+  if (riskScore >= 15 || (direct >= 6 && dependsOn >= 3)) return "dangerous";
+  if (riskScore >= 5 || direct >= 3) return "moderate";
+  return "safe";
+}
+
+/** The change risk a reader judges a row by: an infra row carries none of its own, so what it is worth is the import-graph risk of how many files name it. */
+export function ratedChangeRisk(b: Pick<BlastRadiusInfo, "kind" | "changeRisk" | "directDependents" | "transitiveDependents" | "dependsOn">): BlastRadiusInfo["changeRisk"] {
+  return b.kind === "infra" ? importGraphRisk(b.directDependents, b.transitiveDependents, b.dependsOn.length) : b.changeRisk;
+}
+
 /**
  * Compute the blast radius of every file in the component graph.
  *
@@ -140,14 +153,6 @@ function contextBurdenFor(
  * @param options - Line counts for the context burden
  * @returns One entry per file, in file order
  */
-/** The import-graph change risk of a file from its dependents and dependencies (what an infra row no longer carries as `changeRisk`). */
-export function importGraphRisk(direct: number, transitive: number, dependsOn: number): BlastRadiusInfo["changeRisk"] {
-  const riskScore = (direct + transitive * 0.3) * 2 + dependsOn;
-  if (riskScore >= 15 || (direct >= 6 && dependsOn >= 3)) return "dangerous";
-  if (riskScore >= 5 || direct >= 3) return "moderate";
-  return "safe";
-}
-
 export function analyzeBlastRadius(
   componentGraph: Record<string, string[]>,
   symbolLinks: SymbolLink[],

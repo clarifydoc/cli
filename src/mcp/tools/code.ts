@@ -680,7 +680,7 @@ export function fileTool(ctx: ToolContext): McpTool {
         const lines = [
           ...(b.verdict ? [`${b.verdict.category} / ${b.verdict.level} — ${b.verdict.summary}`, ""] : []),
           facts([
-            ["risk", b.kind === "infra" ? "not rated (infra file, not read as code)" : `${b.changeRisk} (${b.level})`],
+            ["risk", b.kind === "infra" ? NOT_RATED : `${b.changeRisk} (${b.level})`],
             ["impact score", b.impactScore],
             ["direct dependents", b.directDependents],
             ["transitive dependents", b.transitiveDependents],
@@ -748,6 +748,8 @@ function directoryOf(loaded: LoadedAnalysis, arg: string): { dir: string; files:
 }
 
 /** Most files whose verdict one folder call reads (each reads its per-file analysis). */
+/** The risk a row of an infra file shows: it carries no judgement of how fragile it is. */
+const NOT_RATED = "not rated (infra file, not read as code)";
 const MAX_VERDICT_FILES = 500;
 
 /** The test verdict of every file under a folder — counts, then the untested files and the tested ones with their basis. */
@@ -1841,7 +1843,7 @@ export function blastRadiusTool(ctx: ToolContext): McpTool {
           ...(b.verdict ? [b.verdict.summary, ""] : []),
           facts([
             ["verdict", b.verdict ? `${b.verdict.category} (${b.verdict.level})` : undefined],
-            ["risk", b.kind === "infra" ? "not rated (infra file, not read as code)" : `${b.changeRisk} (${b.level})`],
+            ["risk", b.kind === "infra" ? NOT_RATED : `${b.changeRisk} (${b.level})`],
             ["impact score", b.impactScore],
             ["centrality", b.centrality],
             ["direct dependents", namingReasons ? `${direct.length} name ${members.join(", ")} (${b.directDependents} import the file)` : b.directDependents],

@@ -199,13 +199,7 @@ export function workflowUses(text: string): RawReference[] {
     if (m[2] === undefined) { if (/^(?:with|env|inputs|outputs|secrets|strategy|defaults|container|services|permissions)$/.test(m[1]!)) valueIndent = keyCol; continue; }
     valueIndent = keyCol;
     if (m[1] !== "uses") continue;
-    let v = m[2]!.trim();
-    const q = /^(["'])(.*?)\1/.exec(v);
-    if (q) v = q[2]!;
-    else {
-      // A trailing comment starts at a `#` after whitespace: one scan, no backtracking.
-      for (let k = 1; k < v.length; k++) if (v.charCodeAt(k) === 35 && (v[k - 1] === " " || v[k - 1] === "\t")) { v = v.slice(0, k).trimEnd(); break; }
-    }
+    const v = yamlScalar(m[2]!);
     // A local reference starts at `./` (or `../`, kept so insideRoot refuses it as written); a remote one never does.
     if (/^\.{1,2}(?:\/|$)/.test(v)) out.push({ construct: "uses", path: v, line: i + 1 });
   }
@@ -243,6 +237,12 @@ function runCommandPath(words: readonly string[]): string | undefined {
   }
   return undefined;
 }
+
+/** The job a key stack sits in (the key below `jobs`), "" outside any. */
+const jobOf = (stack: readonly { key: string }[]): string => {
+  const at = stack.findIndex((e) => e.key === "jobs");
+  return at >= 0 ? (stack[at + 1]?.key ?? "") : "";
+};
 
 /**
  * The repository files a workflow's (or composite action's) `run:` scripts start, with their 1-based lines: `./scripts/x.sh`,
@@ -307,31 +307,22 @@ export function workflowRuns(text: string): RunReference[] {
     while (stack.length > 0 && stack[stack.length - 1]!.col >= keyCol) stack.pop();
     const parent = stack[stack.length - 1];
     if (dash && parent?.key === "steps") {
-      const at = stack.findIndex((e) => e.key === "jobs");
-      step = { job: at >= 0 ? (stack[at + 1]?.key ?? "") : "", runs: [] };
+      step = { job: jobOf(stack), runs: [] };
       steps.push(step);
     }
     stack.push({ col: keyCol, key });
     let v = (m[2] ?? "").trim();
     if (key === "working-directory" && v !== "") {
-      const q = /^(["'])(.*?)\1/.exec(v);
-      if (q) v = q[2]!;
-      else { const c = v.search(/[ \t]#/); if (c >= 0) v = v.slice(0, c).trimEnd(); }
+      v = yamlScalar(v);
       if (parent?.key === "steps" && step) step.wd = v;
-      else if (parent?.key === "run" && stack[stack.length - 3]?.key === "defaults") {
-        const at = stack.findIndex((e) => e.key === "jobs");
-        defaults.set(at >= 0 ? (stack[at + 1]?.key ?? "") : "", v);
-      }
+      else if (parent?.key === "run" && stack[stack.length - 3]?.key === "defaults") defaults.set(jobOf(stack), v);
       continue;
     }
     if (key !== "run" || parent?.key !== "steps" || !step || v === "") continue;
     // The body is every line deeper than the `run` key's own column (after a `- ` marker that is not the dash's), so a
     // sibling key at the key's column (`working-directory:`) ends it.
     if (/^[|>][+-]?\d*[ \t]*(?:#.*)?$/.test(v)) { blockIndent = keyCol; blockStep = step; blockScript = []; blockFolded = v[0] === ">"; continue; }
-    const q = /^(["'])(.*)\1/.exec(v);
-    if (q) v = q[2]!;
-    else { const c = v.search(/[ \t]#/); if (c >= 0) v = v.slice(0, c).trimEnd(); }
-    scanScript([{ line: i + 1, text: v }], step);
+    scanScript([{ line: i + 1, text: yamlScalar(v) }], step);
   }
   flush();
   const out: RunReference[] = [];
