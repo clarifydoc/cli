@@ -6106,7 +6106,9 @@ function resolveCallToDefinition(
     link = resolveCallUnscoped(sourceFile, sourceSymbol, { ...rest, name: fallbackName }, analysis, ctx, reference);
     if (link) link = { ...link, callName: call.name };
   }
-  if (invoke === "same-file" && link && link.targetFile !== sourceFile) return null;
+  // A binding of a factory's result keeps its factory link: the function values its literal holds (`warmup.run`) are what
+  // the factory runs, not what a call of the binding invokes.
+  if (invoke === "same-file" && link && link.targetFile !== sourceFile && link.strategy !== "factory-via") return null;
   if (!link || link.targetFile !== sourceFile || !call.line || !pluginFor(analysis.language)?.lexicalCallScope) return link;
   const dot = link.targetSymbol.indexOf(".");
   if (dot <= 0) return link;
@@ -7359,6 +7361,17 @@ function resolveCallToDefinitionBody(
     }
   }
 
+  // A module's own binding of a factory's result (`export const warmup = makeWarmup({ async run() {…} })`), called by that
+  // name: the export is no function, and the `warmup.run` members of its literal do not make it one — the call reaches
+  // the factory, as it does when the literal has no members.
+  if (def && call.kind === "internal" && !reference && !call.name.includes(".") && targetFile === sourceFile && !call.via) {
+    const factoryName = analysis.exports.find((e) => e.name === def!.name && e.factoryOf && e.line === def!.line)?.factoryOf;
+    const imported = factoryName ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(factoryName)) : undefined;
+    if (imported && !analysis.functions.some((f) => f.name === def!.name) && !ctx.classAt.has(memberKey(sourceFile, def.name))) {
+      const viaFactory = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, kind: "cross-file", target: imported.source, via: factoryName }, analysis, ctx, reference);
+      if (viaFactory?.strategy === "factory-via") return viaFactory;
+    }
+  }
   if (!def) return null;
 
   // Default path: a definition matched by exact name in the resolved target file.
