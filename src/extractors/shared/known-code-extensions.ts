@@ -9,7 +9,6 @@ export const KNOWN_CODE_EXTENSIONS: Readonly<Record<string, string>> = {
   ".vy": "Vyper",
   ".move": "Move",
   ".cairo": "Cairo",
-  ".elm": "Elm",
   ".purs": "PureScript",
   ".rei": "Reason",
   ".tcl": "Tcl",

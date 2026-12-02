@@ -130,6 +130,7 @@ import { nimManifest } from "./plugins/nim/manifest.js";
 import { tclManifest } from "./plugins/tcl/manifest.js";
 import { nixManifest } from "./plugins/nix/manifest.js";
 import { solidityManifest } from "./plugins/solidity/manifest.js";
+import { elmManifest } from "./plugins/elm/manifest.js";
 import { cobolManifest } from "./plugins/cobol/manifest.js";
 import { jclManifest } from "./plugins/jcl/manifest.js";
 import { bmsManifest } from "./plugins/bms/manifest.js";
@@ -178,6 +179,7 @@ const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
   tclManifest,
   nixManifest,
   solidityManifest,
+  elmManifest,
   cobolManifest,
   jclManifest,
   bmsManifest,
@@ -276,6 +278,7 @@ const LOADERS: readonly PluginLoader[] = [
   { languages: ["tcl"], load: () => import("./plugins/tcl/meta.js").then((m) => [m.tclMeta]) },
   { languages: ["nix"], load: () => import("./plugins/nix/meta.js").then((m) => [m.nixMeta]) },
   { languages: ["solidity"], load: () => import("./plugins/solidity/meta.js").then((m) => [m.solidityMeta]) },
+  { languages: ["elm"], load: () => import("./plugins/elm/meta.js").then((m) => [m.elmMeta]) },
   { languages: ["cobol"], load: () => import("./plugins/cobol/meta.js").then((m) => [m.cobolMeta]) },
   { languages: ["jcl"], load: () => import("./plugins/jcl/meta.js").then((m) => [m.jclMeta]) },
   { languages: ["bms"], load: () => import("./plugins/bms/meta.js").then((m) => [m.bmsMeta]) },

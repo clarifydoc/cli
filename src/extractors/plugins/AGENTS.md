@@ -61,6 +61,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 | `sfmarkup/` | [Aura and Visualforce](sfmarkup/AGENTS.md) |
 | `shared/` | [Regex framework and shared plugin helpers](shared/AGENTS.md) |
 | `springxml/` | [Spring XML, MyBatis](springxml/AGENTS.md) |
+| `elm/` | [Elm](elm/AGENTS.md) — modules, functions, types as classes, qualified calls; an `Http` request record (or a helper that wraps it) is an api-call joined to the backend routes |
 | `solidity/` | [Solidity](solidity/AGENTS.md) — contracts, libraries and interfaces as classes; a frontend's `functionName` call joins them (`javascript/contract-calls.ts`) |
 | `sql/` | [SQL](sql/AGENTS.md) |
 | `stylesheet/` | [SCSS, Sass, Less](stylesheet/AGENTS.md) |

@@ -21,7 +21,7 @@ const PROBES = {
   tabs: `x = 1${"\t".repeat(RUN)}# c\n`,
 } as const;
 
-const LANGUAGES = [".rb", ".go", ".py", ".pl", ".razor", ".swift", ".v", ".fs", ".php", ".c", ".cpp", ".trigger", ".graphql", ".ahk", ".rs", ".scala", ".cs", ".java"];
+const LANGUAGES = [".rb", ".go", ".py", ".pl", ".razor", ".swift", ".v", ".fs", ".php", ".c", ".cpp", ".trigger", ".graphql", ".ahk", ".rs", ".scala", ".cs", ".java", ".elm"];
 
 describe("whitespace runs are read once", () => {
   let root: string;
