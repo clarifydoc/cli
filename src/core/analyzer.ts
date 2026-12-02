@@ -43,6 +43,7 @@ import { attachServerRedirects } from "./server-redirects.js";
 import { buildScreenFlow } from "./screen-flow.js";
 import { joinTestNavigations, pagePartsOf } from "./test-navigations.js";
 import { linkRenderedViews } from "./rendered-views.js";
+import { linkScreenCallers } from "./screen-callers.js";
 import { linkOwnViewPosts } from "./own-view-posts.js";
 import { runProjectPasses } from "../extractors/project-passes.js";
 import { resolveRouterMounts } from "../extractors/shared/router-mounts.js";
@@ -1694,6 +1695,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Server-rendered pages: the template a route's handler renders by name is the page it serves.
   const renderedViews = linkRenderedViews(allRoutes, allAnalyses, allScreens, symbolLinks, (f) => rawSources.get(f));
   if (renderedViews > 0) progress.detail(`  Routes rendering a template: ${renderedViews}`);
+  // The code that starts a screen: the callers of the function it is declared as.
+  const calledScreens = linkScreenCallers(allScreens, symbolLinks);
+  if (calledScreens > 0) progress.detail(`  Screens with callers: ${calledScreens}`);
   // A POST form with no action posts to the page's own URL: the route rendering the page.
   allApiCalls.push(...linkOwnViewPosts(allScreens, allAnalyses));
   // Copied after the own-page posts are stated on their elements, so the navigation map sees them.

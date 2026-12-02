@@ -4445,6 +4445,12 @@ export interface ScreenInfo {
   codeFiles?: string[];
   /** How the page is rendered (`RouteInfo.renderMode` of its route), when the framework's settings state it. */
   renderMode?: "ssr" | "ssg" | "isr" | "csr";
+  /**
+   * The code in other files that starts this screen: the symbols whose call links to the function the screen is
+   * declared as (a COBOL program's `SEND MAP` / `RECEIVE MAP` to a BMS map). One row per caller symbol and call name,
+   * `line` the call site. Set by core's screen-callers pass (`core/screen-callers.ts`).
+   */
+  invokedBy?: Array<{ filePath: string; symbol: string; line: number; callName: string }>;
 }
 
 /**

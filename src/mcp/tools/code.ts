@@ -415,6 +415,11 @@ export function screensTool(ctx: ToolContext): McpTool {
             ["navigates to", screen.navigatesTo.length ? screen.navigatesTo.slice(0, 6).join(", ") : undefined],
           ])}`,
         );
+        if (screen.invokedBy?.length) {
+          const by = screen.invokedBy.map((c) => `${c.symbol} (${c.filePath}:${c.line})`);
+          const { shown: bs, hidden: bh } = cap(by, 6);
+          extra.push(`    invoked by: ${bs.join(" · ")}${bh ? ` … +${bh}` : ""}`);
+        }
         if (f?.callsRoutes.length) {
           const calls = [...new Set(f.callsRoutes.map((l) =>
             `${routeLabel(l.method, l.routePath)} → ${l.target}${routeGuardNote(routeAt(summary, l.target, l.targetLine))}${versionNote(l)}`))];
