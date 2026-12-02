@@ -49,6 +49,15 @@ function named(spelled: string, fromDir: string, files: readonly string[]): stri
   return ends.length === 1 ? ends[0] : undefined;
 }
 
+/** A file's text, or null when it cannot be read. */
+function readOrNull(absolutePath: string): string | null {
+  try {
+    return readFileSync(absolutePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The candidates (paths from `root`) that a file of their family includes: `includers` are the discovered files, with
  * their language; each claimed fragment is read for includes in turn (a table including another). Reads only files of a
@@ -58,7 +67,7 @@ export function claimedFragments(
   root: string,
   candidates: readonly string[],
   includers: ReadonlyArray<{ relativePath: string; absolutePath: string; language: Language }>,
-  read: (absolutePath: string) => string | null = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } },
+  read: (absolutePath: string) => string | null = readOrNull,
 ): Set<string> {
   const claimed = new Set<string>();
   if (candidates.length === 0) return claimed;
