@@ -169,6 +169,23 @@ describe("expandRequestFactories", () => {
     expect(calls[0]!.factoryExpanded).toBeUndefined();
   });
 
+  it("a call site that omits the verb parameter of a conditional-method fetch requests GET, one that passes it keeps its verb", () => {
+    const sendFile = analysis("client/league.ts", [fn("send", 2, 9, ["path", "method"])]);
+    const row = { kind: "api-call" as const, name: "fetch", target: "/api/v1${path}", methodParam: 1, line: 4, calls: [], filePath: "client/league.ts" };
+    const calls: Array<DataSourceInfo & { filePath: string }> = [row];
+    const site = analysis("client/kit.ts", [], [
+      { callee: "send", args: ["/kit"], line: 3 },
+      { callee: "send", args: ["/kit/drop", "DELETE"], method: "DELETE", line: 4 },
+      { callee: "send", args: ["/kit/any", null], line: 5 },
+    ]);
+    expandRequestFactories(calls, [sendFile, site], index({ send: "client/league.ts" }));
+    expect(calls.slice(1).map((c) => [c.target, c.name, c.methodParam])).toEqual([
+      ["/api/v1/kit", "GET", undefined],
+      ["/api/v1/kit/drop", "DELETE", undefined],
+      ["/api/v1/kit/any", "fetch", undefined],
+    ]);
+  });
+
   it("a site's URL that is one of several values becomes alternatives of one choice", () => {
     const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
     const site = analysis("Store/Actions/exportActions.js", [], [

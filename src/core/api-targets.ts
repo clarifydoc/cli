@@ -505,13 +505,13 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
       }
     });
     alternatives.push(...chosen.filter((u) => !alternatives.includes(u)));
-    const { factoryExpanded: _factory, ...base } = f.row;
+    const { factoryExpanded: _factory, methodParam, ...base } = f.row;
     calls.push({
       row: {
         ...base,
         ...(chosen.length > 0 ? { targetChoice: true as const } : {}),
         // A row named by its verb is what the route linker reads the method from.
-        ...(method ? { name: method } : {}),
+        ...(method ? { name: method } : methodParam !== undefined && site.args.length <= methodParam ? { name: "GET" } : {}),
         filePath,
         line: site.line,
         target,

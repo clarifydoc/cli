@@ -858,6 +858,33 @@ describe("JS fetch-style calls carry their verb in the options", () => {
   });
 });
 
+describe("fetch inside a wrapper that spreads its method parameter conditionally", () => {
+  it("marks the parameter's position, and nothing when the method has a default, is another spread or is never conditional", async () => {
+    const calls = await apiCallsOf(`
+      export async function send(path: string, method?: string, body?: unknown) {
+        return fetch(\`/api/v1/league\${path}\`, { ...(method === undefined ? {} : { method }), credentials: 'include' });
+      }
+      export async function viaPair(path: string, verb?: string) {
+        return fetch(\`/api/v1/club\${path}\`, { ...(verb ? { method: verb } : {}) });
+      }
+      export async function withDefault(path: string, method = 'POST') {
+        return fetch(\`/api/v1/match\${path}\`, { ...(method === undefined ? {} : { method }) });
+      }
+      export async function openSpread(path: string, method?: string, extra?: object) {
+        return fetch(\`/api/v1/car\${path}\`, { ...extra, ...(method === undefined ? {} : { method }) });
+      }
+      export async function withBody(path: string, method?: string, body?: unknown) {
+        return fetch(\`/api/v1/pitch\${path}\`, { ...(method === undefined ? {} : { method }), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      }
+      export async function unrelated(path: string, method?: string) {
+        return fetch(\`/api/v1/garage\${path}\`, { ...(path === undefined ? {} : { method }) });
+      }`);
+    expect(calls.map((c) => [c.name, c.methodParam])).toEqual([
+      ["fetch", 1], ["fetch", 1], ["fetch", undefined], ["fetch", undefined], ["fetch", 1], ["fetch", undefined],
+    ]);
+  });
+});
+
 describe("fetch options held by a named const", () => {
   it("reads the method from a const object literal, never from a spread or a variable method", async () => {
     const calls = await apiCallsOf(`

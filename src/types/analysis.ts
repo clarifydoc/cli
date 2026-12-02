@@ -3545,6 +3545,12 @@ export interface DataSourceInfo {
    */
   factoryExpanded?: true;
   /**
+   * The request's verb is the enclosing function's parameter at this position, spread into the options only when
+   * given (`{ ...(method === undefined ? {} : { method }) }`): a call site that omits it requests GET (the Fetch
+   * default), and one that passes it states the verb. Read by `expandRequestFactories`, never on an expanded row.
+   */
+  methodParam?: number;
+  /**
    * A hole of the URL reads `this` inside a plain `function` (not a method, not an arrow): its `this` is bound
    * by the caller, so core never types it as the enclosing class.
    */

@@ -22,7 +22,7 @@ import { resolveUrlBuilders } from "./url-builders.js";
 import { dropCollectionLookups } from "./collection-lookups.js";
 import { confirmImportedClients } from "./imported-clients.js";
 import { extractCalls } from "../../shared/call-graph.js";
-import { literalString as sharedLiteralString, stripQuotes, unwrapExpression } from "../../shared/node-helpers.js";
+import { enclosingFunctionNode, literalString as sharedLiteralString, stripQuotes, unwrapExpression } from "../../shared/node-helpers.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { foldValue, toAppRelativeUrl } from "../../shared/value-resolver.js";
 import { astToValueExpr, buildScope } from "./value-capture.js";
@@ -2020,6 +2020,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
           }
           // `fetch(url, { method: "POST" })`, `oazapfts.fetchJson(url, oazapfts.json({ ...opts, method: "POST" }))`:
           // a client named for fetching carries its verb in the options.
+          let methodParam = -1;
           if (!HTTP_VERBS.has(callName.toLowerCase())) {
             const verb = optionsMethod(positional[1]);
             if (verb) callName = verb;
@@ -2029,6 +2030,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
             // A generated oazapfts SDK states every other verb (`oazapfts.json({ ...opts, method: "PUT" })`):
             // its `fetchJson(url, { ...opts })` / `fetchBlob` / `fetchText` with none is a GET.
             else if (recv === "oazapfts" && /^fetch(?:Json|Blob|Text)$/.test(fnName)) callName = "get";
+            else if (/^fetch$/i.test(fnName) && fn.type === "identifier") methodParam = conditionalMethodParam(positional[1], node);
           }
           // openapi-generator's wrappers end `.then((request) => request(this.axios, this.basePath))`:
           // the first argument is the HTTP client itself, not a URL — the request
@@ -2094,6 +2096,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
                 ? { targetConfidence: resolved.confidence }
                 : {}),
               ...(unconfirmed ? { clientUnconfirmed: true as const } : {}),
+              ...(methodParam >= 0 ? { methodParam } : {}),
               ...bodyOf(callName, positional, firstArg),
               ...readsFor(node, fnName),
               ...expectedFor(node, fnName),
@@ -2817,6 +2820,48 @@ function objectHandedTo(obj: Node): Node | null {
   };
   visit(scope);
   return found;
+}
+
+/**
+ * The position of the enclosing function's parameter an init literal spreads its method from only when the caller
+ * gave one (`{ ...(method === undefined ? {} : { method }), credentials }`), else -1. The literal states no other
+ * method and no other spread; a parameter with a default is never undefined, so it does not count. A caller
+ * that omits it makes the Fetch standard's request: a GET.
+ */
+function conditionalMethodParam(init: Node | undefined, call: Node): number {
+  if (init?.type !== "object" || hasProp(init, "method")) return -1;
+  const armsOf = (spread: Node): { ternary: Node; arms: Array<Node | null> } | null => {
+    const ternary = unwrapExpression(spread.namedChild(0));
+    if (ternary?.type !== "ternary_expression") return null;
+    const arms = [ternary.childForFieldName("consequence"), ternary.childForFieldName("alternative")].map((a) => unwrapExpression(a));
+    return arms.every((a) => a?.type === "object") ? { ternary, arms } : null;
+  };
+  let methodSpread: { ternary: Node; arms: Array<Node | null> } | null = null;
+  for (const spread of init.namedChildren.filter((c) => c.type === "spread_element")) {
+    const parts = armsOf(spread);
+    // Any other spread must be a conditional of objects too, none of them bringing a method.
+    if (!parts) return -1;
+    if (parts.arms.some((a) => a !== null && hasProp(a, "method"))) {
+      if (methodSpread) return -1;
+      methodSpread = parts;
+    }
+  }
+  if (!methodSpread) return -1;
+  const { ternary, arms } = methodSpread;
+  const empty = arms.filter((a) => a!.namedChildren.length === 0);
+  const stated = arms.filter((a) => a!.namedChildren.length === 1);
+  if (empty.length !== 1 || stated.length !== 1) return -1;
+  const member = stated[0]!.namedChildren[0]!;
+  const value = member.type === "shorthand_property_identifier" ? member : member.type === "pair" && member.childForFieldName("key")?.text === "method" ? member.childForFieldName("value") : null;
+  if (value?.type !== "identifier" && value?.type !== "shorthand_property_identifier") return -1;
+  if (member.type === "shorthand_property_identifier" && member.text !== "method") return -1;
+  const name = value.text;
+  const condition = ternary.childForFieldName("condition")?.text.replace(/\s+/g, "") ?? "";
+  if (!condition.includes(name)) return -1;
+  const fn = enclosingFunctionNode(call);
+  const formal = fn?.childForFieldName("parameters")?.namedChildren.filter((p): p is Node => !!p && p.type !== "comment") ?? [];
+  const index = formal.findIndex((p) => (p.childForFieldName("pattern") ?? p).text === name && p.childForFieldName("value") === null);
+  return index;
 }
 
 /** An init object literal with no `method` and no spread that could bring one. */

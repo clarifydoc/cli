@@ -94,6 +94,7 @@ Reads JS/TS (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`), the script and templ
 
 - Data-source reader: [data-sources.ts](data-sources.ts), [http-clients.ts](http-clients.ts), [imported-clients.ts](imported-clients.ts), [responses.ts](responses.ts), [response-reads.ts](response-reads.ts), [path-arg-calls.ts](path-arg-calls.ts) (request wrappers: a project method handing its path parameter to a client, joined by core's `expandRequestFactories` from each site's `FileAnalysis.pathArgCalls`).
 - Angular `httpResource` is an api-call (`httpResourceCall`); a `method` may be a file `const` (`heldLiteral`) ([data-sources.ts](data-sources.ts)).
+- A `fetch` whose init spreads its method only when a parameter is given (`...(method === undefined ? {} : { method })`) carries `methodParam` (that parameter's position; a default value, another spread or an unrelated condition give none): [data-sources.ts](data-sources.ts) `conditionalMethodParam`, read by core's `expandRequestFactories`.
 - Named fetch options and request descriptors (a `const` object literal, a conditional method per arm): [descriptor-values.ts](descriptor-values.ts), [request-options-local.test.ts](request-options-local.test.ts).
 - `expectedResponseFields` from a closed response type: [expected-response.ts](expected-response.ts).
 - A template literal nested in a `${}` hole is spliced into the outer URL ([url-expr.ts](url-expr.ts)).
