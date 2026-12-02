@@ -186,7 +186,11 @@ function urlOfInlineFormat(lines: string[], i: number, verbAt: number): string |
   const close = closingAt(text, head[0].length - 1);
   if (close < 0) return null;
   const fmt = /^\s*"([^"]*)"\s*,?([\s\S]*)$/.exec(text.slice(head[0].length, close));
-  return fmt ? renderFormat(fmt[1]!, splitRustArgs(fmt[2]!)) : null;
+  // `format!(…) + "/q"`, `format!(…).as_str()`: the verb's argument is more than the template.
+  if (!/^\s*[,)]/.test(text.slice(close + 1))) return null;
+  const url = fmt ? renderFormat(fmt[1]!, splitRustArgs(fmt[2]!)) : null;
+  // A cache key (`user:{}`) is no URL: it opens with a scheme, a slash or a base hole the path follows.
+  return url !== null && /^(?:[a-z][a-z0-9+.-]*:\/\/|\/|\$\{[^}]*\}\/)/i.test(url) ? url : null;
 }
 
 /** A file's lines joined once, for the helper lookups of all its request calls. */
@@ -264,16 +268,42 @@ export function closingAt(text: string, open: number): number {
   return -1;
 }
 
+/**
+ * A `format!` template with its arguments in place: a literal argument as written, any other a `${…}` hole. `{}` and
+ * `{:?}`/`{:>5}` take the next positional argument, `{0}` the one it names, `{name}` the variable it captures
+ * (`${name}`); `{{` and `}}` are the braces. Null when the template carries no literal at all, or a placeholder it
+ * cannot place (a `name = expr` argument another placeholder names, an index past the arguments).
+ */
 export function renderFormat(template: string, args: string[]): string | null {
   let n = 0;
-  let literal = /[^{}]/.test(template.replace(/\{[^}]*\}/g, ""));
-  const out = template.replace(/\{[^}]*\}/g, () => {
-    const a = (args[n++] ?? "").trim();
-    const lit = /^"([^"]*)"$/.exec(a);
+  let literal = false;
+  let ok = true;
+  const hole = (a: string): string => {
+    const t = a.trim();
+    const lit = /^"([^"]*)"$/.exec(t);
     if (lit) { literal = true; return lit[1]!; }
-    return `\${${a.replace(/\s+/g, "")}}`;
+    return `\${${t.replace(/\s+/g, "")}}`;
+  };
+  const out = template.replace(/\{\{|\}\}|\{([^{}]*)\}|[^{}]+/g, (m, spec: string | undefined) => {
+    if (m === "{{") { literal = true; return "{"; }
+    if (m === "}}") { literal = true; return "}"; }
+    if (spec === undefined) {
+      if (m.startsWith("{") || m.startsWith("}")) ok = false;
+      else literal = true;
+      return m;
+    }
+    const arg = spec.split(":")[0]!.trim();
+    if (arg === "") return hole(args[n++] ?? "");
+    if (/^\d+$/.test(arg)) {
+      const given = args[Number(arg)];
+      if (given === undefined) { ok = false; return m; }
+      return hole(given);
+    }
+    // `{name}`: the variable of that name, unless an argument `name = expr` binds it.
+    if (args.some((a) => new RegExp(`^\\s*${arg}\\s*=(?!=)`).test(a))) { ok = false; return m; }
+    return `\${${arg}}`;
   });
-  return literal ? out : null;
+  return ok && literal ? out : null;
 }
 
 /** Arguments split at top-level commas. */

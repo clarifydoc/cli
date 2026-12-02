@@ -236,4 +236,33 @@ describe("Rust ureq and surf calls", () => {
       "GET null",
     ]);
   });
+  it("places named captures, explicit indexes and brace escapes; refuses an operator after format! and a cache key", () => {
+    const src = `impl C {
+    async fn a(&self, id: u32, a: &str, b: &str) {
+        self.client.get(format!("{base}/clubs/{}", id)).send().await;
+        self.client.get(format!("{1}/clubs/{0}", id, self.base)).send().await;
+        self.client.get(format!("{:?}/clubs/{:>5}", self.base, id)).send().await;
+        self.client.get(format!("{}/y/{:>5}", self.base, id)).send().await;
+        self.redis_client.get(format!("{}:{}", a, b)).await;
+        self.redis_client.get(format!("user:{}", id)).await;
+        self.client.get(format!("{{}}/z/{}", id)).send().await;
+        self.client.get(format!("{}/w", id) + "/q").send().await;
+        self.client.get(format!("{}/v", self.base).as_str()).send().await;
+        self.client.get(format!("{base}/clubs/{id}", base = self.base)).send().await;
+    }
+}`;
+    const calls = extractRustDataSources(src.split("\n")).filter((d) => d.kind === "api-call");
+    expect(calls.map((c) => `${c.target}`)).toEqual([
+      "${base}/clubs/${id}",
+      "${self.base}/clubs/${id}",
+      "${self.base}/clubs/${id}",
+      "${self.base}/y/${id}",
+      "null",
+      "null",
+      "null",
+      "null",
+      "null",
+      "null",
+    ]);
+  });
 });
