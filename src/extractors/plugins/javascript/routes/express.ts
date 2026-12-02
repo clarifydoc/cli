@@ -315,7 +315,7 @@ function importShape(root: Node): ImportShape {
         const v = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
         const n = d.childForFieldName("name");
         if (v && n?.type === "identifier" && (v.type === "arrow_function" || v.type === "function_expression" || v.type === "function")) fnNames.add(n.text);
-        else if (n?.type === "identifier") valueNames.add(n.text);
+        else for (const i of n?.type === "identifier" ? [n] : n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (i) valueNames.add(i.text);
       }
     }
     if (stmt.type === "import_statement") {
@@ -363,8 +363,15 @@ function clientShapedReceiver(receiverNode: Node | null, at: Node): boolean {
   // A name bound to a value here (a parameter, a local or top-level variable) is a payload; any other name is a function declared or imported elsewhere.
   const payloadName = (name: string): boolean => {
     if (shape.fnNames.has(name) || shape.projectNames.has(name)) return false;
-    const encl = enclosingFunctionNode(at);
-    return (encl ? paramNames(encl).includes(name) || encl.descendantsOfType("variable_declarator").some((d) => d?.childForFieldName("name")?.text === name) : false) || shape.valueNames.has(name);
+    // Every function the call sits in: its parameters and the names its declarations bind (a destructured `[form, setForm] = useState()` too).
+    for (let encl = enclosingFunctionNode(at); encl; encl = enclosingFunctionNode(encl)) {
+      if (paramNames(encl).includes(name)) return true;
+      for (const d of encl.descendantsOfType("variable_declarator")) {
+        const target = d?.childForFieldName("name");
+        if (target?.type === "identifier" ? target.text === name : target?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]).some((i) => i?.text === name)) return true;
+      }
+    }
+    return shape.valueNames.has(name);
   };
   if (last.type === "identifier") return payloadName(last.text);
   if (last.type === "call_expression") {

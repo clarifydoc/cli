@@ -56,6 +56,11 @@ api.get("/matches", wrap(async (req, res) => res.json([])))`)).toEqual(["GET /ma
     expect(await out(`import api from "@/http"
 export const save = async (row) => api.post("/clubs/save", row)`)).toEqual([]);
     expect(await out(`import api from "@/http"
+export function Page() {
+  const [form, setForm] = useState({})
+  const submit = async () => { await api.post("/clubs/save", form) }
+}`)).toEqual([]);
+    expect(await out(`import api from "@/http"
 export const save = async (form) => api.post("/clubs/save", form.value)`)).toEqual([]);
     expect(await out(`import api from "@/http"
 export const save = async () => api.post("/clubs/save", { name: "x" })`)).toEqual([]);
