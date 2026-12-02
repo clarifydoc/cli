@@ -8,14 +8,16 @@ const PROCEDURE_FILE = /\.prc$/i;
 const ORDERED_SOURCE = /^([^()]+)\(([^()]+)\)$/;
 
 /**
- * How well a project directory stands for the library `lib` (`LEAGUE.PROD.PROCLIB`), upper-case as JCL names are: 2 when
- * its path, with `/` read as `.`, ends with the dataset name; 1 when only its last folder is the library's last
- * qualifier (a project that keeps `proclib/` under another tree); 0 otherwise.
+ * How well a project directory stands for the library `lib` (`LEAGUE.PROD.PROCLIB`), upper-case as JCL names are: the
+ * number of trailing folders that equal the trailing qualifiers (`league/prod/proclib` 3, `prod/proclib` 2, a bare
+ * `proclib` 1, `league/test/proclib` 1). Longer suffixes outrank shorter ones.
  */
-function libraryMatch(directory: string, lib: string): 0 | 1 | 2 {
-  const path = directory.toUpperCase().replace(/\//g, ".");
-  if (path === lib || path.endsWith(`.${lib}`)) return 2;
-  return path.slice(path.lastIndexOf(".") + 1) === lib.slice(lib.lastIndexOf(".") + 1) ? 1 : 0;
+function libraryMatch(directory: string, lib: string): number {
+  const folders = directory.toUpperCase().split("/").filter((f) => f !== "");
+  const qualifiers = lib.split(".");
+  let n = 0;
+  while (n < folders.length && n < qualifiers.length && folders[folders.length - 1 - n] === qualifiers[qualifiers.length - 1 - n]) n++;
+  return n;
 }
 
 /**
@@ -37,11 +39,18 @@ export function resolveProcedure(importingFile: string, source: string, files: R
     return uniqueOther(procedures.length > 0 ? procedures : candidates, importingFile);
   };
   if (ordered) {
-    for (const lib of ordered[1]!.split(",")) {
-      const rank = (f: string): number => libraryMatch(f.slice(0, Math.max(0, f.lastIndexOf("/"))), lib.trim().toUpperCase());
-      const best = Math.max(0, ...hits.map(rank));
-      // The whole dataset name wins over a last-qualifier match; both leave several candidates refused.
-      if (best > 0) return pick(hits.filter((f) => rank(f) === best));
+    const libs = ordered[1]!.split(",").map((l) => l.trim().toUpperCase());
+    const rank = (f: string, lib: string): number => libraryMatch(f.slice(0, Math.max(0, f.lastIndexOf("/"))), lib);
+    // A library whose whole name is the end of a folder path holds the member, in the order written; only when none does,
+    // the first library with a partial match (its last qualifiers) decides. Several candidates of the deciding rank are refused.
+    for (const whole of [true, false]) {
+      for (const lib of libs) {
+        const need = whole ? lib.split(".").length : 1;
+        const held = hits.filter((f) => rank(f, lib) >= need);
+        if (held.length === 0) continue;
+        const best = Math.max(...held.map((f) => rank(f, lib)));
+        return pick(held.filter((f) => rank(f, lib) === best));
+      }
     }
   }
   return pick(hits);

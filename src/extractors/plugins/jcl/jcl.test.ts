@@ -279,6 +279,12 @@ describe("JCL procedures", () => {
     const files = new Set(["jcl/MATCHDAY.jcl", "league/prod/proclib/KIT.prc", "league/test/proclib/KIT.prc", "other/TWIN.prc", "more/TWIN.prc"]);
     expect(resolveProcedure("jcl/MATCHDAY.jcl", "LEAGUE.TEST.PROCLIB,LEAGUE.PROD.PROCLIB(KIT)", files)).toBe("league/test/proclib/KIT.prc");
     expect(resolveProcedure("jcl/MATCHDAY.jcl", "LEAGUE.PROD.PROCLIB,LEAGUE.TEST.PROCLIB(KIT)", files)).toBe("league/prod/proclib/KIT.prc");
+    // A library whose whole name is a folder path outranks another that matches only by its last qualifier.
+    const twoProclibs = new Set(["jcl/DAY.jcl", "other/proclib/LINEUP.prc", "league/prod/proclib/LINEUP.prc"]);
+    expect(resolveProcedure("jcl/DAY.jcl", "LEAGUE.TEST.PROCLIB,LEAGUE.PROD.PROCLIB(LINEUP)", twoProclibs)).toBe("league/prod/proclib/LINEUP.prc");
+    expect(resolveProcedure("jcl/DAY.jcl", "LEAGUE.PROD.PROCLIB(LINEUP)", twoProclibs)).toBe("league/prod/proclib/LINEUP.prc");
+    // Only a last-qualifier match left, in two folders: refused.
+    expect(resolveProcedure("jcl/DAY.jcl", "LEAGUE.TEST.PROCLIB(LINEUP)", twoProclibs)).toBeNull();
     // Neither library is a folder holding it: the plain rule, which refuses two candidates and takes a single one.
     expect(resolveProcedure("jcl/MATCHDAY.jcl", "SYS1.PROCLIB(KIT)", files)).toBeNull();
     expect(resolveProcedure("jcl/MATCHDAY.jcl", "SYS1.PROCLIB(TWIN)", files)).toBeNull();
