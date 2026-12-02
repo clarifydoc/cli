@@ -9490,10 +9490,12 @@ function genericResult(
   const name = qualified ? `${chain[0]!.name}.${chain[1]!.name}` : chain[0]!.name;
   let def: SymbolDef | undefined;
   let file = sourceFile;
+  let calleeFile = sourceFile;
   if (qualified) {
     const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, name);
     def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
     if (!link || def?.name !== chain[1]!.name) return null;
+    calleeFile = link.targetFile;
   } else {
     def = symbolIn(ctx, sourceFile, name);
     if (def?.name !== name) {
@@ -9543,6 +9545,9 @@ function genericResult(
     else spelled.add(writtenIn.get(word)!);
     return type ?? word;
   });
+  // A result naming only types of the callee's own package (`[]*Player`, `Roster`) is read in the callee's file, as
+  // written: no type parameter's spelling in it is the caller's. A mix of the two spellings is no one file's text.
+  if (foreign && complete && spelled.size === 0) return { type: result, file: calleeFile };
   if (!complete || foreign || result === written || spelled.size > 1) return null;
   const spelledIn = [...spelled][0]!;
   return { type: result, file: spelledIn === sourceFile ? file : spelledIn };
@@ -9638,6 +9643,13 @@ function chainDeclaredType(
     owner = ownClass;
   } else {
     owner = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, prefix, depth + 1, false);
+    // `squad.Roster()`: a function an imported package declares, its result as that package's file writes it.
+    if (!owner?.typeFile && last.call && prefix.length === 1 && !prefix[0]!.call && typesSpanFiles(analysis.language)) {
+      const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, `${prefix[0]!.name}.${last.name}`);
+      const def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+      const written = def?.name === last.name ? def.declaredReturn ?? def.returnType : undefined;
+      return link && written ? { type: written, file: link.targetFile } : null;
+    }
   }
   if (!owner?.typeFile) return null;
   return last.call ? methodDeclaredReturn(ctx, owner, last.name) : fieldDeclaredType(ctx, owner, last.name);
