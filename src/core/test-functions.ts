@@ -182,6 +182,8 @@ export function testReachWalker(
   summary: ReachSummary,
   maxDepth = 6,
   testCode: TestCodeIndex = testCodeIndex(summary),
+  /** When given, only a caller it accepts is counted as a test (a helper in a test file is a hop on the way up). */
+  countsAsTest: (file: string, symbol: string) => boolean = () => true,
 ): (targets: ReadonlyArray<{ file: string; symbol: string }>) => Map<string, TestReach> {
   const links = summary.symbolLinks ?? [];
   const follow = hubFollow(links, testCode);
@@ -225,7 +227,7 @@ export function testReachWalker(
             if (mocked && (mocked.has(l.targetFile) || chainMocked(mocked, key)) && testCode.isTest(l.sourceFile, l.sourceSymbol)) continue;
             seen.add(caller);
             parent.set(caller, { from: key, link: l });
-            if (testCode.isTest(l.sourceFile, l.sourceSymbol)) {
+            if (testCode.isTest(l.sourceFile, l.sourceSymbol) && countsAsTest(l.sourceFile, l.sourceSymbol)) {
               count++;
               nearest ??= { key: caller, link: l, depth };
             }
@@ -478,7 +480,9 @@ export function attachTestReach(
   analyses: ReadonlyArray<Pick<FileAnalysis, "filePath" | "functions" | "classes"> & Partial<Pick<FileAnalysis, "excludedFromDefaultBuild">>>,
 ): number {
   const testCode = testCodeIndex(summary);
-  const walker = testReachWalker(summary, 6, testCode);
+  // A file whose test cases the extractor marked: only a case counts, a helper in it is a hop. Files with no marked rows keep every function.
+  const marked = new Set(Object.entries(summary.testFunctions ?? {}).filter(([, rows]) => rows.some((r) => r.kind === "case")).map(([f]) => f));
+  const walker = testReachWalker(summary, 6, testCode, (file, symbol) => !marked.has(file) || testCode.testOf(file, symbol)?.kind === "case");
   const byFile = new Map(analyses.map((a) => [a.filePath, a]));
   const memo = new Map<string, { functions: number; reach: Map<string, TestReach> }>();
   const reachOf = (path: string) => {

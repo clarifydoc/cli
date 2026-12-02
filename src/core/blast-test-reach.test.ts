@@ -38,6 +38,20 @@ describe("attachTestReach", () => {
     expect(rows[1]!.tests).toBeUndefined();
   });
 
+  it("names the test case, never a helper in the test file that calls the function", () => {
+    const sum = {
+      fileLayerMap: {},
+      testFunctions: { "src/table.test.ts": [{ symbol: "ranks clubs", line: 1, kind: "case", title: "ranks clubs" }] },
+      symbolLinks: [
+        link("src/table.test.ts::ranks clubs", "src/table.test.ts::seedClubs"),
+        link("src/table.test.ts::seedClubs", "src/table.ts::rank"),
+      ],
+    };
+    const rows = [row("src/table.ts", [])];
+    attachTestReach(rows, sum as never, [file("src/table.ts", "rank")]);
+    expect(rows[0]!.tests).toEqual({ reaching: 1, sample: [{ file: "src/table.test.ts", symbol: "ranks clubs", depth: 2 }] });
+  });
+
   it("writes the sample's paths as payload indexes", () => {
     const rows = [row("src/table.ts", ["src/helpers.ts"])];
     attachTestReach(rows, summary, analyses);
