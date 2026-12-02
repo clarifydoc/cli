@@ -475,6 +475,9 @@ export const SHEBANG_INTERPRETERS: ReadonlyArray<{ language: Language; pattern: 
   claimShebangInterpreters(ALL_MANIFESTS);
 
 /** The folders, besides the usual script ones, where an extension-less script is read (`shebangScriptDirs`). */
+/** Languages that run only in a client and serve no endpoint (`clientOnly`). */
+export const CLIENT_ONLY_LANGUAGES: ReadonlySet<Language> = new Set(ALL_MANIFESTS.filter((m) => m.clientOnly).map((m) => m.language));
+
 export const SHEBANG_EXTRA_SCRIPT_DIRS: readonly string[] = [...new Set(ALL_MANIFESTS.flatMap((m) => m.shebangScriptDirs ?? []))].sort();
 
 /**

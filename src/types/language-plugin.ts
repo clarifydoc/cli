@@ -2353,6 +2353,11 @@ export interface LanguagePluginManifest {
    */
   shebangScriptDirs?: readonly string[];
   /**
+   * The language runs only in a client (a browser), so none of its files serves an HTTP endpoint: a contract
+   * row's join by operation name never picks one of its functions as the handler (an Elm `getPlayer` is a request).
+   */
+  clientOnly?: boolean;
+  /**
    * Files a default ignore skips that are this ecosystem's SOURCE where a
    * marker says so: below each `marker` file whose text `markerIs` accepts,
    * the files matching `pattern` — which must be the very default ignore the

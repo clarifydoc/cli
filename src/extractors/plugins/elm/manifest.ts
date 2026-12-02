@@ -9,6 +9,8 @@ import { DASH_DOCS } from "../../shared/doc-comment-specs.js";
 export const elmManifest: LanguagePluginManifest = {
   docComments: DASH_DOCS,
   language: "elm",
+  // Elm runs in the browser: none of its functions serves an endpoint.
+  clientOnly: true,
   family: "elm",
   parsing: "regex",
   // No project marker: `elm.json` sits beside the source folders it names, and a web client is usually a folder of

@@ -36,7 +36,7 @@ import { isTestFile } from "./test-file-detector.js";
 import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
 import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testFilePatternsFor } from "../extractors/registry.js";
+import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -277,8 +277,9 @@ export function buildSymbolLinks(
   let specTestFiles: Set<string> | null = null;
   const isSpecJoinExcluded = (filePath: string): boolean => {
     if (SPEC_JOIN_CLASS_SUFFIX_RE.test(filePath)) return true;
+    // A test file, or a file of a language that serves no endpoint (`clientOnly`), never implements a contract row.
     specTestFiles ??= new Set(
-      analyses.filter((a) => isTestFile(a.filePath, a.language)).map((a) => a.filePath),
+      analyses.filter((a) => isTestFile(a.filePath, a.language) || CLIENT_ONLY_LANGUAGES.has(a.language)).map((a) => a.filePath),
     );
     return specTestFiles.has(filePath);
   };
