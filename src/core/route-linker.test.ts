@@ -1354,4 +1354,12 @@ describe("a registration read as a request", () => {
     const { links } = linkApiCallsToRoutesDetailed([own, other, sameLineProxy], [registered]);
     expect(links.map((l) => `${l.source}:${l.sourceLine}`).sort()).toEqual(["api/clubs.ts:12", "web/clubs.ts:3"]);
   });
+
+  it("still links the call to another route at that path in another file", () => {
+    const misread = route("web/post.js", "POST", "/chant/submit", "submit", 27);
+    const real = route("Controllers/ChantController.cs", "POST", "/Chant/Submit", "Submit", 34);
+    const call = apiCall("web/post.js", "$.post", "/chant/submit", 27);
+    const { links } = linkApiCallsToRoutesDetailed([call], [misread, real]);
+    expect(links.map((l) => l.target)).toEqual(["Controllers/ChantController.cs"]);
+  });
 });
