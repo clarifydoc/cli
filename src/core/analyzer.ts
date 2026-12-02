@@ -1834,6 +1834,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     // A vendored copy of a contract (a client's own `.proto`) yields to the copy its service implements.
     implementedContracts: implementedContractRows,
   });
+  // `factoryExpanded` is the hand-off from request-factory expansion to the linker above, not a fact to keep.
+  for (const call of allApiCalls) delete call.factoryExpanded;
   if (apiRouteLinks.length > 0) {
     progress.detail(`  API↔route links: ${apiRouteLinks.length}`);
   }

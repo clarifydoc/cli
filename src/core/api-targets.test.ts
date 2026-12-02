@@ -155,6 +155,17 @@ describe("expandRequestFactories", () => {
     expect(calls.slice(1).some((c) => c.factoryExpanded)).toBe(false);
   });
 
+  it("leaves a factory unmarked when one of its callers hands a variable and adds no row (decoy)", () => {
+    const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
+    const site = {
+      ...analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", "/clubs"], line: 3 }]),
+      functions: [{ ...fn("list", 2, 4, []), calls: [{ name: "createFetchHandler", kind: "cross-file", target: null, line: 3 }] }, { ...fn("any", 6, 8, ["v"]), calls: [{ name: "createFetchHandler", kind: "cross-file", target: null, line: 7 }] }],
+    } as unknown as FileAnalysis;
+    expandRequestFactories(calls, [factoryFile, site], index({ createFetchHandler: factoryFile.filePath }));
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.factoryExpanded).toBeUndefined();
+  });
+
   it("leaves a factory no call site filled unmarked (decoy)", () => {
     const calls: Array<DataSourceInfo & { filePath: string }> = [{ ...factoryRow(), targetAlternatives: undefined }];
     const site = analysis("Store/Actions/clubActions.js", [], [{ callee: "createFetchHandler", args: ["club.list", null], line: 3 }]);

@@ -164,6 +164,8 @@ interface FactoryRow {
   params: Map<string, number>;
   /** The line the factory function is declared on: which of a file's same-named methods it is. */
   ownerLine: number;
+  /** The factory function's name. */
+  owner: string;
 }
 
 // `${url}`, or PHP's `{$url}`.
@@ -227,6 +229,9 @@ export function expandRequestFactories(
     return fns;
   };
   /** Factory rows per (file, function name): the rows whose URL holes are their function's parameters. */
+  const everFactory: FactoryRow[] = [];
+  /** Per factory row: the call sites that filled it. */
+  const filled = new Map<ApiCall, number>();
   const factoriesOf = (rows: readonly ApiCall[]): Map<string, FactoryRow[]> => {
   const factories = new Map<string, FactoryRow[]>();
   for (const row of rows) {
@@ -244,8 +249,9 @@ export function expandRequestFactories(
       const list = factories.get(key) ?? [];
       let entry = list.find((e) => e.row === row);
       if (!entry) {
-        entry = { row, params: new Map(), ownerLine: owner.line };
+        entry = { row, params: new Map(), ownerLine: owner.line, owner: owner.name };
         list.push(entry);
+        everFactory.push(entry);
       }
       entry.params.set(name, owner.params.findIndex((p) => p.name === name));
       factories.set(key, list);
@@ -333,7 +339,7 @@ export function expandRequestFactories(
             const impls = classes.descendants(receiver).filter((d) => factories.has(`${d.filePath}::${site.callee}`));
             if (impls.length === 1) rows = factories.get(`${impls[0]!.filePath}::${site.callee}`);
           }
-          if (rows) expandSite(produced, a.filePath, site, rows, known);
+          if (rows) expandSite(produced, a.filePath, site, rows, known, filled);
         }
         continue;
       }
@@ -356,7 +362,7 @@ export function expandRequestFactories(
       }
       // A site naming its object joins that object's method only, never a same-named function elsewhere.
       if (site.receiver) {
-        if (objectRows) expandSite(produced, a.filePath, site, objectRows, known);
+        if (objectRows) expandSite(produced, a.filePath, site, objectRows, known, filled);
         continue;
       }
       const bound = wrappers.importedFrom(a.filePath, site.callee);
@@ -398,7 +404,7 @@ export function expandRequestFactories(
         const fnName = def ? functionsIn(source).find((f) => f.line === def.line)?.name : undefined;
         if (fnName) rows = factories.get(`${source}::${fnName}`);
       }
-      if (rows) expandSite(produced, a.filePath, site, rows, known);
+      if (rows) expandSite(produced, a.filePath, site, rows, known, filled);
     }
   }
   // A site whose literal itself names its own function's parameter (`fmt.Sprintf("hook/%s", hookName)`
@@ -420,7 +426,41 @@ export function expandRequestFactories(
   }
   factories = factoriesOf(onward);
   }
+  markExpandedFactories(everFactory, filled, analyses, importIndex);
   return added;
+}
+
+/**
+ * Marks a factory row `factoryExpanded` (the route linker then gives it no link) when every hole of its URL is
+ * a parameter of the sending function and EVERY call of that function in the project was expanded. A call that
+ * hands a variable, spreads its arguments or forwards through a wrapper adds no row and may reach any route, so
+ * a factory that has one keeps its row as it was. Calls are counted by name in the factory's file and the files
+ * importing it: a namesake there only keeps a row unmarked.
+ */
+function markExpandedFactories(factories: readonly FactoryRow[], filled: ReadonlyMap<ApiCall, number>, analyses: readonly FileAnalysis[], importIndex: ImportIndex): void {
+  const callsTo = new Map<string, number>();
+  const callsOf = (file: string, owner: string): number => {
+    const key = `${file}::${owner}`;
+    let n = callsTo.get(key);
+    if (n !== undefined) return n;
+    n = 0;
+    for (const a of analyses) {
+      // Only the factory's own file and the files that import it can call it.
+      const reaches = a.filePath === file || importIndex.localFor(a.filePath, owner) === file ||
+        (a.imports ?? []).some((i) => (importIndex.fileForSource?.(a.filePath, i.source) ?? null) === file);
+      if (!reaches) continue;
+      const calls = [...a.functions.flatMap((fn) => fn.calls), ...a.classes.flatMap((c) => c.methods.flatMap((m) => m.calls))];
+      for (const c of calls) if (c.name.split(/\.|->|::/).includes(owner)) n++;
+    }
+    callsTo.set(key, n);
+    return n;
+  };
+  for (const f of factories) {
+    const sites = filled.get(f.row);
+    if (!sites || f.row.factoryExpanded) continue;
+    if (![f.row.target!, ...(f.row.targetAlternatives ?? [])].every((u) => [...u.matchAll(HOLE)].every((m) => f.params.has((m[1] ?? m[2])!)))) continue;
+    if (callsOf(f.row.filePath, f.owner) <= sites) f.row.factoryExpanded = true;
+  }
 }
 
 /**
@@ -450,7 +490,7 @@ function fieldClass(classes: ClassIndex, ref: ClassRef, field: string, namesakes
 }
 
 /** The rows one call site of a factory adds: each factory row with the site's literals in its holes. */
-function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: string, site: PathArgCall, rows: FactoryRow[], known: ReadonlySet<string>): number {
+function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: string, site: PathArgCall, rows: FactoryRow[], known: ReadonlySet<string>, filled: Map<ApiCall, number>): number {
   let chosen = rows;
   let method: string | null = null;
   if (site.method && HTTP_VERBS.has(site.method)) {
@@ -520,8 +560,7 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
       },
       onward,
     });
-    // The factory's own row now has its callers' rows: its holes are parameters those callers fill, not a value to guess.
-    if (!f.row.factoryExpanded && [f.row.target!, ...(f.row.targetAlternatives ?? [])].every((u) => [...u.matchAll(HOLE)].every((m) => f.params.has((m[1] ?? m[2])!)))) f.row.factoryExpanded = true;
+    filled.set(f.row, (filled.get(f.row) ?? 0) + 1);
     added++;
   }
   return added;
