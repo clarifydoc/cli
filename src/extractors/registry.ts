@@ -516,6 +516,21 @@ export function requiresServiceTie(language: string): boolean {
   return SERVICE_TIE_LANGUAGES.has(language);
 }
 
+const GENERATED_CLIENT_ROLE: RegExp | null = (() => {
+  const words = [...new Set(ALL_MANIFESTS.flatMap((m) => m.generatedClientRoleWords ?? []))];
+  return words.length > 0 ? new RegExp(`(?:${words.join("|")})$`) : null;
+})();
+
+/**
+ * A class name as a contract format's generators spell it (`LanguagePluginManifest.generatedClientRoleWords`):
+ * whether it ends in a role word, and its stem — the name without that word, letters and digits only, lower-cased
+ * (`PlayerService` → `player`), which is the tag a spec row declares.
+ */
+export function generatedClientName(name: string): { hasRole: boolean; stem: string } {
+  const bare = GENERATED_CLIENT_ROLE ? name.replace(GENERATED_CLIENT_ROLE, "") : name;
+  return { hasRole: bare !== name, stem: bare.replace(/[^A-Za-z0-9]/g, "").toLowerCase() };
+}
+
 export function isApiContractLanguage(language: string): boolean {
   return API_CONTRACT_LANGUAGES.has(language);
 }

@@ -11,5 +11,6 @@ export const openapiManifest: LanguagePluginManifest = {
   parsing: "regex",
   extensions: [".yaml", ".yml", ".json"],
   apiContract: true,
+  generatedClientRoleWords: ["Service", "Api", "Client"],
   importTarget: false,
 };

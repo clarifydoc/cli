@@ -2383,6 +2383,13 @@ export interface LanguagePluginManifest {
    */
   apiContract?: boolean;
   /**
+   * The role words the code generators of this contract format append to the class they write for a tag or
+   * service (`PlayerService`, `PlayerApi`, `PlayerClient`: openapi-generator, hey-api, NSwag). Core reads a
+   * generated class's stem — the name without its role word — to join an imported class to the contract
+   * rows of the tag it is generated from; it names no word itself (`generatedClientName`, registry).
+   */
+  generatedClientRoleWords?: readonly string[];
+  /**
    * The contract's operations are served only by a class tied to the service they belong to (gRPC: a class
    * extending or implementing protoc's generated base, or registered with it — see `grpcServiceOf`). A class
    * that merely has a method of the rpc's name is not a handler, so the cross-tier linkers never join the row to

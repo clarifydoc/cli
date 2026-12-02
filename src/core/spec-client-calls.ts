@@ -1,13 +1,12 @@
 import type { DataSourceInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
-import { isApiContractLanguage } from "../extractors/registry.js";
+import { generatedClientName, isApiContractLanguage } from "../extractors/registry.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 
-/** The service a generated class is named for, without its role word: `PlayerService` → `player`. */
-const ROLE_SUFFIX = /(?:Service|Api|Client)$/;
 /** A source file's script extension, which an import leaves out. */
 const SCRIPT_EXT = /\.(?:[cm]?[jt]sx?|svelte|vue)$/;
-const stemOf = (name: string): string => name.replace(ROLE_SUFFIX, "").replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+/** The service a generated class is named for, without its role word (the plugins state the words): `PlayerService` → `player`. */
+const stemOf = (name: string): string => generatedClientName(name).stem;
 
 /**
  * Whether an import source names a folder the tree lacks: a relative path, a project path the import index already
@@ -52,7 +51,7 @@ function absentFolder(file: string, source: string, present: ReadonlySet<string>
  * resolves to no file and its calls stay plain cross-file calls. What the code does state is the name, imported from
  * nowhere in the project, and the method: the spec row declares `PlayerApi#listPlayers` (its tag and operationId).
  * A name is a generated class when the file imports it from a folder the tree lacks (not a package), it ends in a
- * role word (`Service`, `Api`, `Client`), it is no class the project declares, and its stem is a spec tag's.
+ * role word a contract plugin states, it is no class the project declares, and its stem is a spec tag's.
  */
 export interface SpecClients {
   /** Whether `name`, as `file` imports it, is a generated class of one of the spec's tags. */
@@ -108,7 +107,7 @@ export function specClients(
     const known = classes.get(key);
     if (known !== undefined) return known;
     let ops: Map<string, Set<string>> | null = null;
-    const source = ROLE_SUFFIX.test(name) && !localFor(file, name) ? sourceFor(file, name) : null;
+    const source = generatedClientName(name).hasRole && !localFor(file, name) ? sourceFor(file, name) : null;
     if (source !== null && absentFolder(file, source, present)) ops = declared.get(stemOf(name)) ?? null;
     classes.set(key, ops);
     return ops;
