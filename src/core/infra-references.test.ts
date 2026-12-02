@@ -9,6 +9,7 @@ import { boundReaders } from "./changed-symbols.js";
 import { workflowRuns, composeNames, dockerfileSources, infraReferences, kustomizationNames, readInfraReferences, referenceEdges } from "./infra-references.js";
 import { parseSimpleYaml } from "./deployment.js";
 import { ansibleNames, isPlaybook, isRoleTaskFile } from "./ansible-references.js";
+import { makeNames } from "./make-references.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 /**
@@ -927,5 +928,139 @@ describe("Ansible review defects", () => {
     });
     expect(r["playbooks/site.yml"]!.map((x) => `${x.construct}:${x.to}:${x.resolved}`)).toEqual(["role:roles/striker/tasks/main.yml:true", "ansible-src:../../../etc/passwd:false"]);
     expect(asked.some((f) => f.startsWith(".."))).toBe(false);
+  });
+});
+
+describe("the files a makefile names", () => {
+  const mk = [
+    "CC := gcc",
+    "SCRIPTS := tools",
+    "KIT = kits",
+    "KIT += extra",
+    "TWICE := a",
+    "TWICE := b",
+    "FROM_OTHER := $(SCRIPTS)/x",
+    "include config.mk",
+    "-include $(SCRIPTS)/local.mk",
+    "sinclude missing.mk",
+    ".PHONY: build all",
+    "garage.o: garage.c garage.h | build-dir",
+    "\t$(CC) -c garage.c",
+    "build: $(SCRIPTS)/paint.sh clean",
+    "\t@./scripts/build-car.sh --fast",
+    "\t-bash $(SCRIPTS)/wax.sh && python3 tools/tune.py",
+    "\t$(KIT)/shirt.sh",
+    "\t$(TWICE)/x.sh",
+    "\t$(FROM_OTHER).sh",
+    "\t@echo ./scripts/comment-only.sh",
+    "\tnpm test",
+    "\tcd pitch && ./scripts/after-cd.sh",
+    "\t./scripts/with-var.sh $$HOME",
+    "\t./scripts/$@.sh",
+    "\t$(MAKE) -C engine",
+    "\tmake -C engine -f race.mk all",
+    "\t./scripts/long.sh \\",
+    "\t   ./scripts/continued.sh",
+    "clean:",
+    "\trm -f garage.o",
+    "%.o: %.c",
+    "\t./scripts/pattern.sh",
+    "define kit",
+    "\t./scripts/inside-define.sh",
+    "endef",
+    "fast: ; ./scripts/inline.sh",
+    "\t@sed -e 's|@PATH@|x|' tools/paint.sh | wc -l",
+    "\techo \"a; ./scripts/quoted.sh\" ; ./scripts/after-quote.sh",
+    "tag: VERSION = 2",
+    "# ./scripts/comment.sh",
+  ].join("\n");
+
+  it("reads recipe scripts, includes and prerequisites, expanding only simple variables", () => {
+    expect(makeNames(mk).map((r) => `${r.construct}:${r.path}@${r.line}${r.folder ? "/" : ""}`)).toEqual([
+      "include:config.mk@8", "include:tools/local.mk@9", "include:missing.mk@10",
+      "prerequisite:garage.c@12", "prerequisite:garage.h@12",
+      "prerequisite:tools/paint.sh@14", "prerequisite:clean@14",
+      "run:./scripts/build-car.sh@15", "run:tools/wax.sh@16", "run:tools/tune.py@16",
+      // The caller drops a `$` path (`./scripts/$@.sh`) and a script that does not exist; a pattern rule's recipe runs its script too.
+      "run:./scripts/with-var.sh@23", "run:./scripts/$@.sh@24", "run:engine@25/", "run:engine/race.mk@26",
+      "run:./scripts/long.sh@27", "run:./scripts/pattern.sh@32", "run:./scripts/inline.sh@36", "run:./scripts/after-quote.sh@38",
+    ]);
+  });
+
+  const present = new Set(["Makefile", "config.mk", "tools/local.mk", "garage.c", "garage.h", "tools/paint.sh", "scripts/build-car.sh", "tools/wax.sh", "tools/tune.py", "engine/GNUmakefile", "engine/race.mk", "scripts/long.sh", "scripts/inline.sh", "outside.sh"]);
+  const resolve = (text: string, file = "Makefile") => infraReferences({ composeFiles: [], dockerfiles: [], files: ["garage.c"], makeFiles: [file], read: () => text, exists: async (f) => present.has(f) });
+
+  it("keeps a row only for an existing file: a target, a phony name and a missing include are no edge", async () => {
+    const r = await resolve(mk);
+    expect(r["Makefile"]!.map((x) => `${x.construct}:${x.to}@${x.line}:${x.resolved}`)).toEqual([
+      "include:config.mk@8:true", "include:tools/local.mk@9:true",
+      "prerequisite:garage.c@12:true", "prerequisite:garage.h@12:true", "prerequisite:tools/paint.sh@14:true",
+      "run:scripts/build-car.sh@15:true", "run:tools/wax.sh@16:true", "run:tools/tune.py@16:true",
+      "run:engine/GNUmakefile@25:true", "run:engine/race.mk@26:true",
+      "run:scripts/long.sh@27:true", "run:scripts/inline.sh@36:true",
+    ]);
+  });
+
+  it("resolves from the makefile's own folder", async () => {
+    const r = await infraReferences({ composeFiles: [], dockerfiles: [], files: [], makeFiles: ["engine/Makefile"], read: () => "all: part.c\n\t./run.sh\n", exists: async (f) => f === "engine/part.c" || f === "engine/run.sh" });
+    expect(r["engine/Makefile"]!.map((x) => `${x.construct}:${x.to}`)).toEqual(["prerequisite:engine/part.c", "run:engine/run.sh"]);
+  });
+
+  it("never asks the filesystem about a path outside the root or a variable one", async () => {
+    const asked: string[] = [];
+    await infraReferences({
+      composeFiles: [], dockerfiles: [], files: [], makeFiles: ["Makefile"],
+      read: () => "all: ../outside.c $(UNKNOWN)/a.c /etc/hosts\n\t../escape.sh\n\tbash ./a/../../y.sh\n\t$(UNKNOWN)/b.sh\ninclude ../outside.mk\n",
+      exists: async (f) => { asked.push(f); return false; },
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("reads a long makefile in linear time", () => {
+    const text = `all: ${"a.c ".repeat(50000)}\n\t${" ".repeat(160000)}./x.sh\n${"\t".repeat(100000)}\n`;
+    const t = Date.now();
+    makeNames(text);
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+});
+
+describe("a makefile in an analysis", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-make-refs-"));
+    const root = join(dir, "garage");
+    const files: Record<string, string> = {
+      "Makefile": "SCRIPTS := tools\ninclude rules.mk\ngarage.o: garage.c garage.h\n\t$(CC) -c garage.c\nbuild: garage.o\n\t@$(SCRIPTS)/build-car.sh\n\tpython3 tools/tune.py\n\tnpm test\n",
+      "rules.mk": "paint:\n\t./tools/paint.sh\n",
+      "garage.c": "int main(void) { return 0; }\n",
+      "garage.h": "int tune(void);\n",
+      "tools/build-car.sh": "#!/bin/sh\necho build\n",
+      "tools/paint.sh": "#!/bin/sh\necho paint\n",
+      "tools/tune.py": "print('tune')\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+    const out = join(dir, "out");
+    await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false, stableOutput: true });
+    summary = await loadReportSummary(out);
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("states the include, the prerequisite files and the recipe scripts, and nothing for a target or a system tool", () => {
+    const refs = summary.fileReferences!;
+    expect(refs["Makefile"]!.map((r) => `${r.construct}:${r.to}`)).toEqual([
+      "include:rules.mk", "prerequisite:garage.c", "prerequisite:garage.h", "run:tools/build-car.sh", "run:tools/tune.py",
+    ]);
+    expect(refs["rules.mk"]!.map((r) => `${r.construct}:${r.to}`)).toEqual(["run:tools/paint.sh"]);
+  });
+
+  it("makes impact on a recipe script name the makefile", () => {
+    expect(JSON.stringify(computeImpactDiff(summary, ["tools/build-car.sh"]))).toContain("Makefile");
+    expect(JSON.stringify(computeImpactDiff(summary, ["tools/paint.sh"]))).toContain("rules.mk");
   });
 });

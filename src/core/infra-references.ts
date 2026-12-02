@@ -10,7 +10,9 @@ import { DOT_SEARCH, findInfraFiles, parseInlineArray, parseSimpleYaml, type Yam
 import { diskFileExists } from "./config-files.js";
 import { readTextFile, readTextFileSync } from "./read-text-file.js";
 import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
+import { makeNames } from "./make-references.js";
 import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
+import { runCommandPath } from "./script-commands.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -218,32 +220,6 @@ export function workflowUses(text: string): RawReference[] {
 export interface RunReference extends RawReference {
   /** The step's, else its job's, else the workflow's `defaults.run.working-directory`, as written; undefined when none is set. */
   workingDirectory?: string;
-}
-
-/** Interpreters whose first non-flag word is a script file (`-c`, `-e` and `-m` name code or a module, not a file). */
-const SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "source", ".", "node", "nodejs", "deno", "bun", "python", "python2", "python3", "ruby", "perl", "php", "pwsh", "powershell"]);
-const COMMAND_PREFIXES = new Set(["sudo", "exec", "time", "nohup", "command", "then", "do", "else", "!", "env", "if", "while", "until"]);
-const CODE_FLAGS = new Set(["-c", "-e", "-m", "-p", "-r", "--eval", "--print", "-Command", "-EncodedCommand"]);
-
-/** Interpreter flags that take the next word as their value (`node --require ./pre.js app.js`): that word is not the script. Any other flag is read as taking none. */
-const VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "-W", "-X", "-o", "-O", "--rcfile", "--init-file", "-I", "-C", "-i"]);
-
-/** The repository file one command of a `run:` script starts: `./x.sh`, or the script after an interpreter. */
-function runCommandPath(words: readonly string[]): string | undefined {
-  let i = 0;
-  while (i < words.length && (COMMAND_PREFIXES.has(words[i]!) || /^[A-Za-z_]\w*=/.test(words[i]!))) i++;
-  const w = words[i]?.replace(/^(["'])(.*)\1$/, "$2");
-  if (w === undefined) return undefined;
-  if (/^\.{1,2}\//.test(w)) return w;
-  if (!SCRIPT_RUNNERS.has(w)) return undefined;
-  for (let k = i + 1; k < words.length; k++) {
-    const a = words[k]!;
-    if (CODE_FLAGS.has(a)) return undefined;
-    if (a.startsWith("-")) { if (VALUE_FLAGS.has(a)) k++; continue; }
-    const f = a.replace(/^(["'])(.*)\1$/, "$2");
-    return /^[\w@.+-][\w@.+/-]*$/.test(f) && (f.includes("/") || /\.\w+$/.test(f)) ? f : undefined;
-  }
-  return undefined;
 }
 
 /** The job a key stack sits in (the key below `jobs`), "" outside any. */
@@ -560,6 +536,8 @@ export interface InfraReferenceInput {
   kustomizationFiles?: readonly string[];
   /** Repo-relative paths of the Ansible playbooks and role task files (`findAnsibleFiles`). */
   ansibleFiles?: readonly string[];
+  /** Repo-relative paths of the makefiles (`Makefile`, `GNUmakefile`, `makefile`, `*.mk`). */
+  makeFiles?: readonly string[];
   /** Every file the analysis holds (a glob expands against these only). */
   files: Iterable<string>;
   /** The file's text, undefined when it cannot be read. */
@@ -753,7 +731,46 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     }
   }
   await ansibleResolve(input.ansibleFiles ?? [], { input, known, joined, add });
+  await makeResolve(input.makeFiles ?? [], { input, known, joined, add });
   return out;
+}
+
+const MAKEFILE_NAMES = ["Makefile", "GNUmakefile", "makefile"] as const;
+const MAKE_FILE_BYTES = 1_000_000;
+
+/**
+ * The files each makefile names, from the makefile's own folder: a recipe script (`run`), an `include` and a prerequisite that is a file.
+ * Only an existing file inside the root makes a row — a prerequisite is mostly a target (`garage.o`) or a phony name, so no unresolved rows;
+ * the answer for a path is asked once per run.
+ */
+async function makeResolve(files: readonly string[], c: AnsibleCtx): Promise<void> {
+  if (files.length === 0) return;
+  const { input, known, joined, add } = c;
+  const found = new Map<string, boolean>();
+  const hasFile = async (p: string): Promise<boolean> => {
+    if (known.has(p)) return true;
+    let has = found.get(p);
+    if (has === undefined) { has = await input.exists(p); found.set(p, has); }
+    return has;
+  };
+  for (const file of files) {
+    const text = input.read(file);
+    if (text === undefined || text.length > MAKE_FILE_BYTES) continue;
+    const dir = folderOf(file);
+    for (const raw of makeNames(text)) {
+      if (skipPath(raw.path)) continue;
+      const target = joined(dir, raw.path);
+      if (!target.inside || target.path === "." || target.path === "" || GLOB_CHARS.test(target.path)) continue;
+      let to: string | undefined;
+      if (raw.folder) {
+        for (const name of MAKEFILE_NAMES) {
+          const cand = posix.join(target.path, name);
+          if (await hasFile(cand)) { to = cand; break; }
+        }
+      } else if (await hasFile(target.path)) to = target.path;
+      if (to !== undefined && to !== file) add(file, { to, construct: raw.construct, resolved: true, line: raw.line });
+    }
+  }
 }
 
 /** The pieces of `infraReferences` the Ansible pass shares. */
@@ -899,17 +916,25 @@ export async function findAnsibleFiles(absRoot: string, skip: ReadonlySet<string
   return out;
 }
 
+/** The makefiles (`Makefile`, `GNUmakefile`, `makefile`, `*.mk`) under `absRoot`, repo-relative, capped. */
+export async function findMakeFiles(absRoot: string): Promise<string[]> {
+  const found = await glob(["**/{Makefile,GNUmakefile,makefile}", "**/*.mk"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 });
+  return capFound(found);
+}
+
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
 export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
   const [{ composeFiles, dockerfiles }, workflowFiles, kustomizationFiles] = await Promise.all([findInfraFiles(projectRoot), findWorkflowFiles(projectRoot), findKustomizationFiles(projectRoot)]);
   const ansibleFiles = await findAnsibleFiles(projectRoot, new Set([...composeFiles, ...workflowFiles, ...kustomizationFiles]));
-  if ([composeFiles, dockerfiles, workflowFiles, kustomizationFiles, ansibleFiles].every((l) => l.length === 0) && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
+  const makeFiles = await findMakeFiles(projectRoot);
+  if ([composeFiles, dockerfiles, workflowFiles, kustomizationFiles, ansibleFiles, makeFiles].every((l) => l.length === 0) && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
   return infraReferences({
     composeFiles,
     dockerfiles,
     workflowFiles,
     kustomizationFiles,
     ansibleFiles,
+    makeFiles,
     files: analyses.map((a) => a.filePath),
     read: (rel) => {
       try {
