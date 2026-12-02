@@ -149,22 +149,32 @@ export const rustNestResolver: RouteResolver = {
       }
     }
 
-    const totalFor = (e: Entry, root: string, depth = 0): string => {
-      if (depth > 8) return "";
+    /** The most full prefixes one fn's routes are stated under; a fn placed under more leaves them as written. */
+    const MAX_PLACEMENTS = 8;
+    /**
+     * Every distinct full prefix a root fn is mounted at: each incoming nest composed with the prefixes its own fn is
+     * mounted at. A fn nothing nests has the one prefix "" (its routes stay as written); a chain deeper than 8 or one
+     * placed at too many prefixes is left as written.
+     */
+    const totalsFor = (e: Entry, root: string, depth = 0): string[] => {
       const list = incoming.get(`${e.file.filePath}\0${root}`);
-      if (!list || new Set(list.map((l) => l.prefix + "\0" + l.from.file.filePath + l.owner)).size > 1) return "";
-      const n = list[0]!;
-      const up = rootOf(n.from, n.owner);
-      return totalFor(n.from, up.root, depth + 1) + up.prefix + n.prefix;
+      if (!list || depth > 8) return [""];
+      const out = new Set<string>();
+      for (const n of list) {
+        const up = rootOf(n.from, n.owner);
+        for (const above of totalsFor(n.from, up.root, depth + 1)) out.add(above + up.prefix + n.prefix);
+        if (out.size > MAX_PLACEMENTS) return [""];
+      }
+      return [...out];
     };
 
     for (const e of entries) {
-      e.file.routes = e.file.routes.map((r) => {
+      e.file.routes = e.file.routes.flatMap((r) => {
         const owner = e.facts.owners[r.line ?? 0];
-        if (owner === undefined || owner === "") return r;
-        const add = totalFor(e, rootOf(e, owner).root);
-        if (!add) return r;
-        return { ...r, path: `${add.replace(/\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/" };
+        if (owner === undefined || owner === "") return [r];
+        const adds = totalsFor(e, rootOf(e, owner).root);
+        if (adds.length === 1 && adds[0] === "") return [r];
+        return adds.map((add) => add === "" ? r : { ...r, path: `${add.replace(/\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/" });
       });
     }
   },

@@ -82,7 +82,24 @@ const MERGE_RE = /\.\s*merge\s*\(\s*((?:\w+::)*\w+)\s*\(/;
  * line that opens with `league_core::clubs::routes()` followed by `.` (the chain on the same or the next line). A `let`, a
  * `return` or an argument never matches: the callee must open the body or the statement.
  */
-const WRAPPED_ROUTER_RE = /(?:^\s*|\{\s*)((?:\w+::)+\w+)\s*\(\s*\)\s*(\.|$)/;
+const WRAPPED_ROUTER_RE = /(?:^\s*(?:return\s+)?|\{\s*)((?:\w+::)+\w+)\s*\(\s*\)\s*(\.|$)/;
+/**
+ * Whether the expression starting at `from` is the value its block returns: the scan ends at an unmatched closer (a tail
+ * expression, `{ a::routes().route(…) }`) rather than at a top-level `;` (a discarded statement), unless the statement is
+ * `return …;`. Strings are skipped; the scan is one pass over the statement.
+ */
+function isReturnedValue(text: string, from: number, isReturn: boolean): boolean {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+    } else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") { if (--depth < 0) return true; }
+    else if (c === ";" && depth === 0) return isReturn;
+  }
+  return true;
+}
 /** `.layer(X)` / `.route_layer(X)` — axum tower layers. */
 const LAYER_RE = /\.\s*(?:route_layer|layer)\s*\(/g;
 /** `Router::new()` / `Router::<S>::new()` opens a chain statement. */
@@ -339,7 +356,9 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     if (currentFn !== "" && here.length === 0 && !merge) {
       const w = WRAPPED_ROUTER_RE.exec(line);
       if (w && !/^(?:self|Self)::/.test(w[1]!)) {
-        const rest = w[2] === "." ? true : /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? "");
+        const calleeAt = lineStart[i]! + w.index + w[0].indexOf(w[1]!);
+        const isReturn = /\breturn\s+$/.test(w[0].slice(0, w[0].indexOf(w[1]!)));
+        const rest = !isReturnedValue(wholeText, calleeAt, isReturn) ? false : w[2] === "." ? true : /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? "");
         if (rest) crossCalls.push({ prefix: withEnclosing(lineStart[i]! + w.index, ""), callee: w[1]!, owner: currentFn });
       }
     }
