@@ -233,6 +233,23 @@ describe("discoverFiles — secret-looking names and skipped source directories"
     }
   });
 
+  it("admits an extension-less script in libexec, and not in a folder no plugin names", async () => {
+    write("libexec/car-park", "#!/usr/bin/env bash\necho parked\n");
+    write("libexec/car-notes", "Car notes\n");
+    write("etc/car-wash", "#!/usr/bin/env bash\necho washed\n");
+    write("libexec/car-tune", "#!/usr/bin/env python3\nprint(1)\n");
+    write("libexec/car-sync", "#!/usr/bin/env ruby\nputs 1\n");
+    write("node_modules/car-kit/libexec/car-lift", "#!/usr/bin/env bash\necho lifted\n");
+    const lang = Object.fromEntries((await discoverFiles(root)).files.map((f) => [f.relativePath, f.language]));
+    // The folder is a place for scripts of any language the `#!` line names, and a vendored one stays out.
+    expect(lang["libexec/car-tune"]).toBe("python");
+    expect(lang["libexec/car-sync"]).toBe("ruby");
+    expect(lang["node_modules/car-kit/libexec/car-lift"]).toBeUndefined();
+    expect(lang["libexec/car-park"]).toBe("bash");
+    expect(lang["libexec/car-notes"]).toBeUndefined();
+    expect(lang["etc/car-wash"]).toBeUndefined();
+  });
+
   it("does not read a linked script, and records the refusal", async () => {
     write("elsewhere/club", "#!/usr/bin/env ruby\nputs 1\n");
     write("elsewhere/notes", "Club notes\n");

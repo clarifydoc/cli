@@ -514,7 +514,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     let postExtract: ((analysis: FileAnalysis, raw: string) => void) | undefined;
     let embedded = false;
     let lineSource = rawSource;
-    const pre = filePlugin?.preprocess?.(rawSource, file.relativePath);
+    const pre = filePlugin?.preprocess?.(rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: task.projectRoot });
     if (pre) {
       if ("skip" in pre) {
         if (verbose) console.log(`    Skipping ${file.relativePath}: ${pre.skip}`);

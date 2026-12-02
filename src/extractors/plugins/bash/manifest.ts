@@ -12,6 +12,8 @@ export const bashManifest: LanguagePluginManifest = {
   language: "bash",
   shebangInterpreter: /^(?:bash|sh|dash)$/,
   shebangInterpreterNames: ["bash", "sh", "dash"],
+  // A command-per-file tool keeps the programs its `bin/` dispatches to in `libexec/`; a bats test finds them through PATH. The folder is a script place for every language: discovery names the language by the `#!` line.
+  shebangScriptDirs: ["libexec"],
   family: "shell",
   parsing: "tree-sitter",
   extensions: [".sh", ".bash", ".bats"],
@@ -19,7 +21,7 @@ export const bashManifest: LanguagePluginManifest = {
   // admits them (glob `dot: false` still matches an explicit `**/.bashrc`) without
   // opening every hidden file: only those basenames are admitted. `resolveTarget` / `resolveImportSource` match such a
   // path as written before the leading-dot relative-module rewrite. Extension-less scripts are admitted by their first
-  // line: a regular, unlinked, non-dotfile in the root or a `bin/`, `script/` or `scripts/` directory at any depth whose
+  // line: a regular, unlinked, non-dotfile in the root or a `bin/`, `libexec/`, `script/` or `scripts/` directory at any depth whose
   // `#!` line names one of the interpreters above (read through `env` and its flags).
   namedFiles: [".bashrc", ".zshrc", ".profile", ".bash_profile"],
   grammar: { variants: { bash: { pkg: "tree-sitter-bash", wasm: "tree-sitter-bash.wasm" } } },

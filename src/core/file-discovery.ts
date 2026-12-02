@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve, sep } from "path";
 import { glob, LinkedFiles } from "./glob.js";
 import type { Language } from "../types/analysis.js";
 import { EXTENSION_TO_LANGUAGE, getLanguageForFile, getLanguageForShebang } from "../parsers/language-map.js";
-import { CODE_LANGUAGES, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PATH_SCOPED_EXTENSIONS, READMIT_FILES, SHEBANG_INTERPRETERS, SOURCE_DIRS, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/registry.js";
+import { CODE_LANGUAGES, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PATH_SCOPED_EXTENSIONS, READMIT_FILES, SHEBANG_EXTRA_SCRIPT_DIRS, SHEBANG_INTERPRETERS, SOURCE_DIRS, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/registry.js";
 import { loadIgnorePatterns, isIgnored, ignoredDirectories } from "./clarifydoc-ignore.js";
 
 /**
@@ -404,8 +404,8 @@ export async function discoverFiles(
   return { files: results, skippedSensitive, skippedSymlinks, unreadCode: unreadCode.sort(byOrdinal) };
 }
 
-/** Where an extension-less script is admitted: the root and the usual script directories at any depth. */
-const SHEBANG_SCRIPT_DIRS: ReadonlySet<string> = new Set(["bin", "script", "scripts"]);
+/** Where an extension-less script is admitted: the root, the usual script directories and the ones a plugin names, at any depth. */
+const SHEBANG_SCRIPT_DIRS: ReadonlySet<string> = new Set(["bin", "script", "scripts", ...SHEBANG_EXTRA_SCRIPT_DIRS]);
 const SHEBANG_SCRIPT_GLOBS = SHEBANG_INTERPRETERS.length > 0 ? ["*", ...[...SHEBANG_SCRIPT_DIRS].map((d) => `**/${d}/*`)] : [];
 
 /**

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { analyzeFile } from "../../../core/file-analyzer.js";
+import { batsSource } from "./bats.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -88,3 +89,149 @@ describe("bats tests as functions", () => {
     expect(a.imports).toEqual([]);
   });
 });
+
+/** A project on disk: every file written, the first one analyzed (a bats file reads its helper and `PATH` folders). */
+async function analyzeIn(files: Record<string, string>, rel: string): Promise<FileAnalysis> {
+  const root = await mkdtemp(join(tmpdir(), "bats-path-"));
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(join(root, dirname(path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  const out = await mkdtemp(join(tmpdir(), "bats-path-out-"));
+  const result = await analyzeFile({
+    file: { absolutePath: join(root, rel), relativePath: rel, language: "bash" },
+    frameworkIds: [],
+    projectId: "root",
+    outputOpts: { outputDir: out, pretty: false },
+    verbose: false,
+    projectRoot: root,
+    tsconfigAliases: new Map(),
+  } as never);
+  return result!.analysis;
+}
+
+describe("a bats command found through PATH", () => {
+  const SCRIPT = "#!/usr/bin/env bash\necho parked\n";
+  const HELPER = 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n  export PATH\n}\nref_whistle() { :; }\n';
+  const TEST = [
+    "load helper",
+    "",
+    '@test "parks the car" {',
+    "  run car-park --all",
+    "  car-wash",
+    "  run git status",
+    "  run ls",
+    "  run ref_whistle",
+    "}",
+  ].join("\n");
+  const FILES = {
+    "test/club.bats": TEST,
+    "test/helper.bash": HELPER,
+    "libexec/car-park": SCRIPT,
+    "libexec/car-wash": SCRIPT,
+    "libexec/git": SCRIPT.replace("parked", "shadow"),
+    "libexec/ref_whistle": SCRIPT,
+  };
+
+  it("is an executes import of the script in a folder the loaded helper puts on the PATH", async () => {
+    const a = await analyzeIn(FILES, "test/club.bats");
+    const runs = a.imports.filter((i) => i.executes).map((i) => [i.source, i.line]);
+    expect(runs).toContainEqual(["libexec/car-park", 4]);
+    expect(runs).toContainEqual(["libexec/car-wash", 5]);
+    // the call stays a call of the test as well
+    expect(a.functions[0]!.calls.map((c) => c.name)).toContain("car-park");
+  });
+
+  it("leaves a function the test defines alone, and a name no PATH folder holds", async () => {
+    const a = await analyzeIn({ ...FILES, "test/club.bats": `${TEST}\nref_whistle() { :; }\n`, "test/helper.bash": HELPER }, "test/club.bats");
+    const sources = a.imports.filter((i) => i.executes).map((i) => i.source);
+    expect(sources).not.toContain("libexec/ref_whistle");
+    expect(sources).not.toContain("libexec/ls");
+  });
+
+  it("reads nothing when no folder is stated, a folder spelled through another variable or one outside the root", async () => {
+    const bare = await analyzeIn({ ...FILES, "test/helper.bash": "setup() { :; }\n" }, "test/club.bats");
+    expect(bare.imports.some((i) => i.executes)).toBe(false);
+    const other = await analyzeIn({ ...FILES, "test/helper.bash": 'setup() {\n  PATH="${CAR_DIR}/libexec:$PATH"\n}\n' }, "test/club.bats");
+    expect(other.imports.some((i) => i.executes)).toBe(false);
+    const out = await analyzeIn({ ...FILES, "test/helper.bash": 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../../../libexec:$PATH"\n}\n' }, "test/club.bats");
+    expect(out.imports.some((i) => i.executes)).toBe(false);
+  });
+
+  it("starts again at a PATH that drops the old value, and puts a later folder first", async () => {
+    const reset = await analyzeIn({ ...FILES, "test/helper.bash": 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n  PATH=/usr/bin:/bin\n}\n' }, "test/club.bats");
+    expect(reset.imports.some((i) => i.executes)).toBe(false);
+    const first = await analyzeIn(
+      { ...FILES, "test/helper.bash": 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n  PATH="${BATS_TEST_DIRNAME}/libexec:$PATH"\n}\n', "test/libexec/car-park": SCRIPT },
+      "test/club.bats",
+    );
+    expect(first.imports.filter((i) => i.executes).map((i) => i.source)).toContain("test/libexec/car-park");
+  });
+});
+
+describe("a PATH written inside one test", () => {
+  it("is that test's own and leaves the folders of the file alone", async () => {
+    const own = ["load helper", "", '@test "parks" {', '  export PATH="/usr/bin:/bin"', "  run car-park", "}", "", '@test "washes" {', "  run car-wash", "}"].join("\n");
+    const a = await analyzeIn(
+      {
+        "test/club.bats": own,
+        "test/helper.bash": 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n}\n',
+        "libexec/car-park": "#!/usr/bin/env bash\n:\n",
+        "libexec/car-wash": "#!/usr/bin/env bash\n:\n",
+      },
+      "test/club.bats",
+    );
+    expect(a.imports.filter((i) => i.executes).map((i) => i.source)).toEqual(["libexec/car-park", "libexec/car-wash"]);
+  });
+});
+
+describe("a run with the environment set in front", () => {
+  it("is the command, with the script it finds through PATH", async () => {
+    const a = await analyzeIn(
+      {
+        "test/club.bats": 'load helper\n\n@test "parks" {\n  CAR_COLOUR=red CAR_NAME="old car" run car-park now\n}\n',
+        "test/helper.bash": 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n}\n',
+        "libexec/car-park": "#!/usr/bin/env bash\n:\n",
+      },
+      "test/club.bats",
+    );
+    expect(a.imports.filter((i) => i.executes).map((i) => [i.source, i.line])).toEqual([["libexec/car-park", 4]]);
+    expect(a.functions[0]!.calls.map((c) => [c.name, c.line])).toEqual([["car-park", 4]]);
+  });
+});
+
+describe("long lines are read once", () => {
+  it("a whitespace run, a long list of assignments or many lines before a run cost no more than a line each", () => {
+    const spaces = " ".repeat(100_000);
+    const lines = [`${spaces}x`, `${spaces}run`, `${"A=1 ".repeat(25_000)}x`, `${"\t".repeat(100_000)}run car`, ...Array.from({ length: 20_000 }, () => "  A=1 run car-park")];
+    const start = Date.now();
+    batsSource(lines.join("\n"));
+    expect(Date.now() - start).toBeLessThan(1500);
+  });
+});
+
+describe("a PATH folder's files that are not analyzed scripts", () => {
+  const HELPER = 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n}\n';
+  const TEST = 'load helper\n\n@test "parks" {\n  run car-notes\n  run car-park\n  run car-wash\n}\n';
+  it("link no import to a data file, and leave an alias alone", async () => {
+    const a = await analyzeIn(
+      {
+        "test/club.bats": `alias car-wash=true\n${TEST}`,
+        "test/helper.bash": HELPER,
+        "libexec/car-notes": "just data\n",
+        "libexec/car-park": "#!/usr/bin/env bash\n:\n",
+        "libexec/car-wash": "#!/usr/bin/env bash\n:\n",
+      },
+      "test/club.bats",
+    );
+    expect(a.imports.filter((i) => i.executes).map((i) => i.source)).toEqual(["libexec/car-park"]);
+  });
+  it("link a script of another language that discovery reads", async () => {
+    const a = await analyzeIn(
+      { "test/club.bats": TEST, "test/helper.bash": HELPER, "libexec/car-park": "#!/usr/bin/env python3\nprint(1)\n" },
+      "test/club.bats",
+    );
+    expect(a.imports.filter((i) => i.executes).map((i) => i.source)).toEqual(["libexec/car-park"]);
+  });
+});
+

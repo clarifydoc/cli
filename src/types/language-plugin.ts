@@ -2333,6 +2333,12 @@ export interface LanguagePluginManifest {
    */
   shebangInterpreterNames?: readonly string[];
   /**
+   * Directory names, besides the root, `bin`, `script` and `scripts`, in which discovery also reads an
+   * extension-less script by its `#!` line (`libexec`, where a command-per-file tool keeps the programs its
+   * `bin/` dispatches to). The language is still the interpreter's, whichever plugin names the folder.
+   */
+  shebangScriptDirs?: readonly string[];
+  /**
    * Files a default ignore skips that are this ecosystem's SOURCE where a
    * marker says so: below each `marker` file whose text `markerIs` accepts,
    * the files matching `pattern` — which must be the very default ignore the

@@ -446,6 +446,9 @@ export function claimShebangInterpreters(
 export const SHEBANG_INTERPRETERS: ReadonlyArray<{ language: Language; pattern: RegExp }> =
   claimShebangInterpreters(ALL_MANIFESTS);
 
+/** The folders, besides the usual script ones, where an extension-less script is read (`shebangScriptDirs`). */
+export const SHEBANG_EXTRA_SCRIPT_DIRS: readonly string[] = [...new Set(ALL_MANIFESTS.flatMap((m) => m.shebangScriptDirs ?? []))].sort();
+
 /**
  * Path-scoped extension claims (`pathScopedExtensions`): glob patterns for
  * discovery and a matcher for `getLanguageForFile`. Keys are unique per
