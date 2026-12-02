@@ -2677,7 +2677,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           }
           if (value.type === "call_expression" || value.type === "new_expression") {
             this.extractStoreCallActions(value, functions);
-            this.extractCallArgumentMembers(value, null, functions);
+            this.extractCallArgumentMembers(value, "default", functions);
           }
         }
         // `export default function clubForm() { return { save() {…} } }` — a default export, as a module hands its component to the page script —: a component factory (Alpine's `Alpine.data("clubForm", clubForm)`
@@ -3229,13 +3229,14 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
   /**
    * The methods of an object literal a module-level call is handed — `createModel()({ effects: (dispatch) => ({ async save() {…} }) })`,
    * `create((set) => ({ async load() {…} }))`, `register({ handlers: { async kick() {…} } })` — each a function named by its
-   * binding and its key path within the argument (`clubs.effects.save`, `useClubs.load`; the key path alone for a default
+   * binding and its key path within the argument (`clubs.effects.save`, `useClubs.load`; `default.<key path>` for a default
    * export), so two models' `effects.save` in one file are two symbols. The argument is the literal itself or what an arrow
    * argument returns; an arrow or function-valued property is read too (its calls were `<setup>`'s). A hook call (`useX(…)`) is left to the library-callback pass. The `actions`/`mutations`
    * sections are `extractStoreCallActions`'s, a Vue component or Pinia store is read by its own rule, and a literal with no
    * function value yields nothing.
    */
   private extractCallArgumentMembers(call: Node, binding: string | null, functions: FunctionInfo[]): void {
+    if (!binding) return; // no name to prefix: a bare key would read as a top-level function
     const callee = (call.childForFieldName("function") ?? call.childForFieldName("constructor"))?.text ?? "";
     if (/(?:^|\.)(?:defineStore|defineComponent|extend|defineNuxtComponent)$/.test(callee) || /^(?:new\s+)?Vue$/.test(callee)) return;
     // A hook's option callbacks (`useMutation({ mutationFn })`, `useVueTable({ onPaginationChange })`) are the library-callback pass's pseudo-functions.
@@ -3269,7 +3270,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     };
     for (const arg of call.childForFieldName("arguments")?.namedChildren ?? []) {
       const obj = arg.type === "object" ? arg : returnedObject(arg);
-      if (obj) walk(obj, binding ?? "", 0);
+      if (obj) walk(obj, binding, 0);
     }
   }
 

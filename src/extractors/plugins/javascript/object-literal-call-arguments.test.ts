@@ -41,9 +41,13 @@ export const i = register({ async direct() { await loadPlayers(); } });
     expect(setup?.calls.map((c) => c.name) ?? []).not.toContain("loadClubs");
   });
 
-  it("names a default export's members by key path alone", async () => {
-    const out = await fns(`export default register({ handlers: { async kick() { await kickOff(); } } });`);
-    expect(callsOf(out, "handlers.kick")).toEqual(["kickOff"]);
+  it("names a default export's members default.<key path>, beside a real function of the same name", async () => {
+    const out = await fns(`export default register({ handlers: { async kick() { await kickOff(); } }, load() { loadClubs(); } });
+export function load() { return 1; }`);
+    expect(callsOf(out, "default.handlers.kick")).toEqual(["kickOff"]);
+    expect(callsOf(out, "default.load")).toEqual(["loadClubs"]);
+    expect(out.filter((f) => f.name === "load")).toHaveLength(1);
+    expect(callsOf(out, "load")).toEqual([]);
   });
 
   it("leaves the decoys alone", async () => {
