@@ -267,8 +267,6 @@ interface ExpressRouteMeta {
   /** The path is a parameter of the function registering it (`mountProgress(app, routePath)`): its calls bind it. */
   pathParam?: { fn: string; index: number; routerIsParam: boolean };
 }
-/** A file that names `express` or a `Router`: where a held receiver may be a router. */
-const EXPRESS_WORD = /['"]express['"]|\bRouter\b/;
 const routeMeta = new WeakMap<RouteInfo, ExpressRouteMeta>();
 
 /** A route another reader built (AdonisJS resources) takes part in the router-level guard pass like one read here. */
@@ -688,36 +686,62 @@ function typedRouterParam(at: Node, name: string): boolean {
   return !!params && params.namedChildren.some((p) => p.childForFieldName("pattern")?.text === name && /^\??\s*:\s*(?:express\.)?I?Router$/.test(p.childForFieldName("type")?.text ?? ""));
 }
 
+/** Per tree: the relative bindings, whether the file reads as Express, and per function the variables it holds from an imported call and returns. */
+interface HeldIndex { names: Set<string>; express: boolean; held: Map<number, Set<string>> }
+const heldIndexes = new WeakMap<object, HeldIndex>();
+const EXPRESS_SOURCE = /^express(?:-[\w-]+)?$/;
+
+/** The file imports or requires `express` (never a `Router` of vue-router, react-router or a local module). */
+function readsAsExpress(root: Node): boolean {
+  for (const stmt of root.namedChildren) {
+    if (stmt.type === "import_statement") {
+      if (EXPRESS_SOURCE.test(stmt.childForFieldName("source")?.text.slice(1, -1) ?? "")) return true;
+    } else if (stmt.text.includes("require") && /\brequire\(\s*['"]express(?:-[\w-]+)?['"]\s*\)/.test(stmt.text)) return true;
+  }
+  return false;
+}
+
 /**
  * A receiver a project function hands over: held in a variable the function returns, from a call on a relatively
  * imported binding (`const router = kit.init("player"); router.post(…); return router`), or the parameter of a function
- * written in place as an argument of such a call (`kit.init("x", undefined, (r) => r.get(…))`). Only the shape: the
+ * written in place as an argument of such a call (`kit.init("x", undefined, (r) => r.get(…))`), in a file that imports or requires `express`. Only the shape: the
  * delegate pass (express-mounted-routers.ts) states what the callee returns, and a route on a receiver it names no
  * router for keeps the path it was written with.
  */
-const importedNames = new WeakMap<object, Set<string>>();
 function heldFromImportedCall(at: Node, name: string): boolean {
   const fn = enclosingFunctionNode(at);
   if (!fn) return false;
+  let index = heldIndexes.get(at.tree);
+  if (!index) {
+    const root = at.tree.rootNode;
+    heldIndexes.set(at.tree, (index = { names: relativeBindings(root).names, express: readsAsExpress(root), held: new Map() }));
+  }
+  if (!index.express) return false;
+  const { names } = index;
   const importedCall = (call: Node | null | undefined): boolean => {
     const callee = call?.type === "call_expression" ? call.childForFieldName("function") : null;
     const head = callee?.type === "identifier" ? callee : callee?.type === "member_expression" ? callee.childForFieldName("object") : null;
-    if (head?.type !== "identifier") return false;
-    let names = importedNames.get(at.tree);
-    if (!names) importedNames.set(at.tree, (names = relativeBindings(at.tree.rootNode).names));
-    return names.has(head.text);
+    return head?.type === "identifier" && names.has(head.text);
   };
   // `(r) => …` / `function (r) { … }` handed to a call: the receiver is its parameter.
   const args = fn.parent;
   if ((fn.type === "arrow_function" || fn.type === "function_expression" || fn.type === "function") && args?.type === "arguments") {
     return paramNames(fn).includes(name) && importedCall(args.parent);
   }
-  for (const d of fn.descendantsOfType("variable_declarator")) {
-    if (d?.childForFieldName("name")?.text !== name || enclosingFunctionNode(d)?.id !== fn.id) continue;
-    if (!importedCall(d.childForFieldName("value"))) continue;
-    return fn.descendantsOfType("return_statement").some((r) => r?.namedChildren[0]?.text === name && enclosingFunctionNode(r)?.id === fn.id);
+  let held = index.held.get(fn.id);
+  if (!held) {
+    held = new Set();
+    index.held.set(fn.id, held);
+    const returned = new Set<string>();
+    for (const r of fn.descendantsOfType("return_statement")) if (r && r.namedChildren[0]?.type === "identifier" && enclosingFunctionNode(r)?.id === fn.id) returned.add(r.namedChildren[0].text);
+    if (returned.size > 0) {
+      for (const d of fn.descendantsOfType("variable_declarator")) {
+        const n = d?.childForFieldName("name")?.text;
+        if (d && n && returned.has(n) && enclosingFunctionNode(d)?.id === fn.id && importedCall(d.childForFieldName("value"))) held.add(n);
+      }
+    }
   }
-  return false;
+  return held.has(name);
 }
 
 /**
@@ -735,7 +759,7 @@ function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): vo
   const kept = routes.filter((r) => {
     const meta = routeMeta.get(r);
     // A helper handed its router too (`function mountProgress(app, routePath)`) registers on whatever router its caller has.
-    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.typedRouter || (meta.heldRouter && EXPRESS_WORD.test(sourceText)) || (meta.receiver && routers.has(meta.receiver))) return true;
+    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.typedRouter || meta.heldRouter || (meta.receiver && routers.has(meta.receiver))) return true;
     routeMeta.delete(r);
     return false;
   });

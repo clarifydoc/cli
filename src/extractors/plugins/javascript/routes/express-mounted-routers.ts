@@ -60,8 +60,8 @@ interface RouterDelegate {
   sameFile?: true;
   /** The names written as arguments of the call (`init("kind", undefined, registerExtra)`), by position: the functions a factory may hand its router to. */
   callbacks?: Array<{ index: number; name: string }>;
-  /** The functions written in place as arguments of the call (`(r) => { r.get(…) }`), by position and the lines they span. */
-  inline?: Array<{ index: number; from: number; to: number }>;
+  /** The functions written in place as arguments of the call (`(r) => { r.get(…) }`), by position and the lines of the calls made on their own parameter. */
+  inline?: Array<{ index: number; lines: number[] }>;
 }
 
 /** A function that hands the router it makes to a function it is given (`extra?.(router)`): which parameter runs on it. */
@@ -195,6 +195,30 @@ function splitCallee(text: string): { head: string; member?: string } {
 const argsOf = (call: Node): Node[] => call.childForFieldName("arguments")?.namedChildren ?? [];
 
 /**
+ * The functions written in place among a call's arguments, with the lines of the calls each makes on its own first
+ * parameter (a call on another router, or inside a function nested in it, is not the callback's). A line two such
+ * functions share is left out: which of them registered there is not told by a line.
+ */
+function inlineCallbacks(args: Node[]): Array<{ index: number; lines: number[] }> {
+  const out: Array<{ index: number; lines: Set<number> }> = [];
+  const seen = new Map<number, number>();
+  args.forEach((a, index) => {
+    if (!/^(?:arrow_function|function_expression|function)$/.test(a.type)) return;
+    const param = paramNames(a)[0];
+    if (!param) return;
+    const lines = new Set<number>();
+    for (const call of a.descendantsOfType("call_expression")) {
+      const fn = call?.childForFieldName("function");
+      const object = fn?.type === "member_expression" ? fn.childForFieldName("object") : null;
+      if (call && object?.type === "identifier" && object.text === param && enclosingFunctionNode(call)?.id === a.id) lines.add(call.startPosition.row + 1);
+    }
+    for (const l of lines) seen.set(l, (seen.get(l) ?? 0) + 1);
+    out.push({ index, lines });
+  });
+  return out.map(({ index, lines }) => ({ index, lines: [...lines].filter((l) => seen.get(l) === 1) })).filter((o) => o.lines.length > 0);
+}
+
+/**
  * Functions that return what an imported function returns: the wrapper spelling `init` → `component.init("kind")` (the
  * function and the callee share a name and it takes no parameter), or, in a file that reads as
  * Express, a call held in a variable the file registers routes on and returns. A function of the same file that returns what such a wrapper returns
@@ -228,7 +252,7 @@ function collectDelegates(root: Node, facts: RouteFact[], imported: Set<string>,
         const object = a.type === "member_expression" ? a.childForFieldName("object") : null;
         return object?.type === "identifier" && a.childForFieldName("property")?.type === "property_identifier" ? [{ index, name: a.text }] : [];
       }).slice(0, CALLBACK_CAP);
-      const inline = args.flatMap((a, index) => (/^(?:arrow_function|function_expression|function)$/.test(a.type) ? [{ index, from: a.startPosition.row + 1, to: a.endPosition.row + 1 }] : [])).slice(0, CALLBACK_CAP);
+      const inline = inlineCallbacks(args).slice(0, CALLBACK_CAP);
       found.push({ d: { fn: name, call: c, ...(callbacks.length > 0 ? { callbacks } : {}), ...(inline.length > 0 ? { inline } : {}) }, line });
     }
   };
@@ -651,9 +675,10 @@ function addCallbackRoutes(
   const params = st.callbackParams.get(`${factoryFile}#${member ?? declaredName(d.a, d.call)}`);
   if (!params) return;
   // A function written in place the factory runs on its router: its routes (the reader gave them no function) are the wrapper's.
-  for (const { index, from, to } of inline) {
+  for (const { index, lines } of inline) {
     if (!params.has(index)) continue;
-    for (const r of d.a.routes) if (r.kind === "api" && !r.mount && r.declaredIn === undefined && r.line >= from && r.line <= to) r.declaredIn = d.fn;
+    const at = new Set(lines);
+    for (const r of d.a.routes) if (r.kind === "api" && !r.mount && r.declaredIn === undefined && at.has(r.line)) r.declaredIn = d.fn;
     st.plainRoutes.delete(d.a.filePath);
   }
   for (const { index, name } of callbacks) {

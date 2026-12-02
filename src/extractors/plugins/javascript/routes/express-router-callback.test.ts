@@ -238,7 +238,43 @@ export function init() {
   return router;
 }
 `,
-  "api/util.ts": `export function makeThing(kind: string, setup: unknown) {
+  // Decoys: a `Router` that is no Express one, a router of another name inside the callback, two callbacks on one line.
+  "api/client.ts": `import { Router } from "vue-router";
+import { makeClient, PATHS } from "./util.js";
+export function buildApi() {
+  const api = makeClient("x");
+  api.get(PATHS.CLUBS, scoped("read", loadClubs));
+  return api;
+}
+export function wire() {
+  makeClient("y", undefined, (c: any) => c.get(PATHS.MATCHES, scoped("read", loadMatches)));
+}
+`,
+  "api/client2.ts": `import { Router } from "react-router";
+import { makeClient, PATHS } from "./util.js";
+export function wire() {
+  makeClient("z", undefined, (c: any) => c.get(PATHS.PLAYERS, scoped("read", loadPlayers)));
+}
+`,
+  "api/foreign.ts": `import express from "express";
+import * as kit from "./kit.js";
+const outer = express.Router();
+export function init() {
+  return kit.init("foreign", undefined, (r) => {
+    outer.get("/outer", scoped("read", listOuter));
+    r.get("/mine", scoped("read", listMine));
+  });
+}
+`,
+  "api/pair.ts": `import type { Request } from "express";
+import * as kit from "./kit.js";
+export function init() {
+  return kit.init("pair", (q) => q.get("/unrun", scoped("read", u)), (r) => r.get("/run", scoped("read", v)));
+}
+`,
+  "api/util.ts": `export const PATHS = { CLUBS: "/clubs", MATCHES: "/matches", PLAYERS: "/players" };
+export function makeClient(kind: string, a?: unknown, b?: unknown) { return { get(..._x: unknown[]) {} }; }
+export function makeThing(kind: string, setup: unknown) {
   return { kind, setup };
 }
 `,
@@ -248,12 +284,16 @@ import * as drill from "./drill.js";
 import * as cars from "./cars.js";
 import * as garage from "./garage.js";
 import * as misc from "./misc.js";
+import * as foreign from "./foreign.js";
+import * as pair from "./pair.js";
 const app = express();
 app.use("/bench", bench.init());
 app.use("/drill", drill.init());
 app.use("/sports", cars.initSports());
 app.use("/garage", garage.init());
 app.use("/misc", misc.init());
+app.use("/foreign", foreign.init());
+app.use("/pair", pair.init());
 `,
 };
 
@@ -296,6 +336,17 @@ describe("routes on a router held from a factory call, and callbacks written in 
   it("a receiver from a function that returns no router, and a callback the factory never runs, get no prefix", () => {
     expect(routes("api/garage.ts").every((r) => !r.includes("/garage/"))).toBe(true);
     expect(routes("api/misc.ts").every((r) => !r.includes("/misc/never-run"))).toBe(true);
+  });
+
+  it("a Router of a client-side package proves nothing: a client held in a variable or an argument is no router", () => {
+    expect(routes("api/client.ts")).toEqual([]);
+    expect(routes("api/client2.ts")).toEqual([]);
+  });
+
+  it("only the calls on the callback's own parameter take the mount, and not when two callbacks share the line", () => {
+    // The other router's route is no wrapper route, so the file's mount is not read at all: nothing gets a prefix it may not have.
+    expect(routes("api/foreign.ts")).not.toContain("GET /foreign/outer");
+    expect(routes("api/pair.ts").some((r) => r.includes("/pair/unrun"))).toBe(false);
   });
 });
 

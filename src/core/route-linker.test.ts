@@ -1344,3 +1344,14 @@ describe("linkApiCallsToRoutes — a namesake router mounted in two services", (
     expect(linkApiCallsToRoutes([apiCall("web/clubs.ts", "get", "/clubs")], [a, b])).toHaveLength(0);
   });
 });
+
+describe("a registration read as a request", () => {
+  it("never links to the route declared by that very line", () => {
+    const registered = { ...route("api/clubs.ts", "GET", "/api/v2/clubs/:id/bench", "benchHandler", 12), localPath: "/:id/bench" };
+    const own = apiCall("api/clubs.ts", "r.get", "/:id/bench", 12);
+    const other = apiCall("web/clubs.ts", "fetch", "/api/v2/clubs/7/bench", 3);
+    const sameLineProxy = apiCall("api/clubs.ts", "axios.get", "/api/v2/clubs/7/bench", 12);
+    const { links } = linkApiCallsToRoutesDetailed([own, other, sameLineProxy], [registered]);
+    expect(links.map((l) => `${l.source}:${l.sourceLine}`).sort()).toEqual(["api/clubs.ts:12", "web/clubs.ts:3"]);
+  });
+});
