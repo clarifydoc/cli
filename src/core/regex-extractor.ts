@@ -65,7 +65,7 @@ export function extractWithRegex(
   analysis.dataSources = spec.extractDataSources?.(lines, analysis.classes) ?? [];
 
   if (spec.postProcessFunctions) {
-    analysis.functions = spec.postProcessFunctions(lines, analysis.functions);
+    analysis.functions = spec.postProcessFunctions(lines, analysis.functions, filePath);
   }
   if (spec.postProcessClasses) {
     analysis.classes = spec.postProcessClasses(lines, analysis.classes, filePath, parsed);
@@ -189,7 +189,7 @@ export function regexStructure(sourceText: string, filePath: string, language: L
   const lines = splitLines(sourceText);
   let { functions, classes } = readStructure(lines, spec);
   if (spec.postProcessKeepsStructure) return { functions, classes };
-  if (spec.postProcessFunctions) functions = spec.postProcessFunctions(lines, functions);
+  if (spec.postProcessFunctions) functions = spec.postProcessFunctions(lines, functions, filePath);
   if (spec.postProcessClasses) classes = spec.postProcessClasses(lines, classes, filePath);
   return { functions, classes };
 }

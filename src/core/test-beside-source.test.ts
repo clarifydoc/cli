@@ -55,6 +55,8 @@ const files: Record<string, string> = {
   "tree.h": "int tree_grow(int rings);\n",
   "tree.c": '#include "tree.h"\nint tree_grow(int rings) { return rings + 1; }\n',
   "tree_test.c": '#include "tree.h"\nint main(void) { return tree_grow(3) == 4 ? 0 : 1; }\n',
+  // A production function that happens to share a macro's name and shape is no test.
+  "league/queue.cc": "int TEST(Suite one, Name two) { return 1; }\n",
   "league/club.h": "class Club { public: int park(int bay); int scrap(int bay); };\n",
   "league/club.cc": '#include "club.h"\nint Club::park(int bay) { return bay + 1; }\nint Club::scrap(int bay) { return 0; }\n',
   "league/club_test.cc": [
@@ -92,6 +94,10 @@ const files: Record<string, string> = {
     "end program test_club",
     "",
   ].join("\n"),
+  // A header's definition lives only in a test body under `tests/`: production code must not link into it.
+  "include/kick.h": "int kick(int x);\n",
+  "src/main.c": '#include "../include/kick.h"\nint main(void) { return kick(2); }\n',
+  "tests/kick.c": '#include "../include/kick.h"\nint kick(int x) { return x + 1; }\n',
   "lua/club.lua": "local M = {}\nfunction M.park(bay) return bay + 1 end\nfunction M.scrap(bay) return 0 end\nreturn M\n",
   "lua/club_spec.lua": [
     "local club = require('club')",
@@ -166,5 +172,18 @@ describe("a Fortran test program that `use`s a module", () => {
     expect(links.map((l) => `${l.targetFile}::${l.targetSymbol}`)).toEqual(["pitch/club.f90::park"]);
     const club = summary.blastRadius?.find((b) => b.filePath === "pitch/club.f90");
     expect(club?.tests?.sample.map((t) => t.file)).toContain("pitch/test_club.f90");
+  });
+});
+
+describe("a plugin's test file names do not replace the test folders", () => {
+  it("never links production code into a body under tests/", async () => {
+    const { summary } = await verdicts();
+    const links = (summary.symbolLinks ?? []).filter((l) => l.sourceFile === "src/main.c" && l.targetFile === "tests/kick.c");
+    expect(links).toEqual([]);
+  });
+
+  it("marks a test macro only in a test file", async () => {
+    const { summary } = await verdicts();
+    expect(Object.keys(summary.testFunctions ?? {}).filter((f) => f.endsWith(".cc"))).toEqual(["league/club_test.cc"]);
   });
 });

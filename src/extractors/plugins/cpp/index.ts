@@ -16,6 +16,7 @@ import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { CPP_CODE, definitionAt } from "../shared/c-family-code.js";
 import { callChainPatterns } from "../shared/call-chains.js";
+import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
 
 /**
@@ -375,9 +376,9 @@ export const cppSpec: RegexLangSpec = {
     return classes;
   },
   // Writes through typed parameters and locals, and the types a free function throws.
-  postProcessFunctions: (lines, fns) => {
+  postProcessFunctions: (lines, fns, filePath) => {
     for (const fn of fns) applyEffects(fn, cppMemberEffects(lines, fn, false, false));
-    markCppTests(fns);
+    if (filePath && isTestFile(filePath, "cpp")) markCppTests(fns);
     return fns;
   },
   markLocalCalls: (code, fns) => {

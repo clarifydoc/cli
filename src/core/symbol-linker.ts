@@ -2734,7 +2734,9 @@ function packageScoped(language: string): boolean {
 function packageTest(ctx: LinkContext, file: string): boolean {
   const language = (ctx.languageOf.get(file) ?? "") as Language;
   const own = testFilePatternsFor(language);
-  return own.length > 0 ? own.some((re) => re.test(file)) : isTestFile(file, language);
+  // A package-scoped language (Go) keeps its own rule; elsewhere a `tests/` folder is a test as well as the plugin's file names.
+  if (own.length > 0 && packageScoped(language)) return own.some((re) => re.test(file));
+  return own.some((re) => re.test(file)) || isTestFile(file, language);
 }
 
 /**

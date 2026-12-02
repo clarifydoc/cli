@@ -4,8 +4,8 @@ import type { FunctionInfo } from "../../../types/analysis.js";
  * A C++ test is a macro the framework turns into a function: `TEST(ClubTest, Parks) { … }` (googletest) reads as a
  * free function named `TEST` whose two parameters are the suite and the test, `TEST_CASE("parks the car")`
  * (Catch2, doctest) as one whose parameter is the title. The reader makes the function, so the plugin states what it
- * is: a case, titled by the test or the string, in the suite the macro names — whatever folder the file is in
- * (`club_test.cc` beside `club.cc`).
+ * is: a case, titled by the test or the string, in the suite the macro names. Only in a file the path rules call a
+ * test file (`club_test.cc` beside `club.cc`, a `test/` folder).
  */
 
 /** googletest: `(Suite, Test)`; a typed or fixture test names its suite the same way. */
