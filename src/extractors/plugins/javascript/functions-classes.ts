@@ -36,6 +36,7 @@ import { angularMember, injectedTypes, readAngularFacts } from "./angularjs.js";
 import { fieldValueFlow, valueFlowOf } from "./value-flow.js";
 import { memberEffectsOf, withJsDocThrows } from "./member-effects.js";
 import { contractHandlerObjects } from "./contract-handlers.js";
+import { namesConvex } from "./routes/convex.js";
 import { foldValue, type ValueExpr } from "../../shared/value-resolver.js";
 import { astToValueExpr } from "./value-capture.js";
 import {
@@ -2176,6 +2177,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
   private ctxTree: Tree | null = null;
   /** Whether the file defines a Pinia store (a substring gate, see `piniaStoreOf`). */
   private pinia = false;
+  private convex = false;
   /** The file registers Alpine.js components (`Alpine.data(…)`): a factory's returned methods are the template's handlers. */
   private alpine = false;
   /** The file assigns to a prototype (a substring gate, see `prototypeClasses`). */
@@ -2609,6 +2611,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     this.ctxTree = tree;
     readAngularFacts(tree, sourceText);
     this.pinia = sourceText.includes("defineStore");
+    this.convex = (sourceText.includes("onvex") || sourceText.includes("_generated")) && namesConvex(sourceText);
     this.alpine = sourceText.includes("Alpine.data(");
     this.prototypes = sourceText.includes(".prototype") || sourceText.includes("['prototype']")
       || sourceText.includes('["prototype"]') || sourceText.includes("defineProperty") || sourceText.includes("inherits(");
@@ -3237,6 +3240,8 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
    */
   private extractCallArgumentMembers(call: Node, binding: string | null, functions: FunctionInfo[]): void {
     if (!binding) return; // no name to prefix: a bare key would read as a top-level function
+    // A Convex function (`export const sign = mutation({ args, handler })`) is a route its module names; its handler's calls are the route's.
+    if (this.convex) return;
     const callee = (call.childForFieldName("function") ?? call.childForFieldName("constructor"))?.text ?? "";
     if (/(?:^|\.)(?:defineStore|defineComponent|extend|defineNuxtComponent)$/.test(callee) || /^(?:new\s+)?Vue$/.test(callee)) return;
     // A hook's option callbacks (`useMutation({ mutationFn })`, `useVueTable({ onPaginationChange })`) are the library-callback pass's pseudo-functions.
@@ -3244,8 +3249,10 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     // Framework macros and reactive helpers take options, not a model: `defineProps({ items: { default: () => [] } })`, `computed({ get, set })`.
     if (/^\$/.test(callee)) return; // Svelte runes (`$derived({ … })`, `$state.raw(…)`): component state, not a model
     if (/^(?:define[A-Z]\w*|withDefaults|computed|ref|shallowRef|reactive|toRef|customRef|watch\w*|provide|inject)$/.test(callee)) return;
+    // An RPC service's handler object (`server.addService(Club.service, { … })`) is read as its own functions (`contractHandlerObjects`).
+    const rpc = contractHandlerObjects(call.tree);
     const walk = (obj: Node, path: string, depth: number): void => {
-      if (isVueComponentOptions(obj)) return;
+      if (isVueComponentOptions(obj) || rpc.some((o) => o.object.id === obj.id)) return;
       for (const member of obj.namedChildren) {
         const key = member.type === "pair" ? objectKeyName(member.childForFieldName("key"))
           : member.type === "method_definition" ? objectKeyName(member.childForFieldName("name")) : null;

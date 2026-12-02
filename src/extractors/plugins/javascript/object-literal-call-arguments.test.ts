@@ -69,4 +69,13 @@ export const store = createStore({ actions: { async sync() { await syncCars(); }
     expect(names.filter((n) => n === "actions.sync")).toHaveLength(1);
     expect(names.filter((n) => n.startsWith("store.") && n !== "store.sync")).toEqual([]);
   });
+
+  it("leaves a Convex function's handler and an RPC service's handlers to their own rules", async () => {
+    const convex = await fns(`import { mutation } from "./_generated/server";
+export const sign = mutation({ args: {}, handler: async (ctx, a) => { await ctx.db.insert("clubs", a); } });`);
+    expect(convex.map((f) => f.name).filter((n) => n.startsWith("sign."))).toEqual([]);
+    const rpc = await fns(`const server = new grpc.Server();
+export const service = server.addService(Club.service, { async list(call) { await loadClubs(); } });`);
+    expect(rpc.map((f) => f.name).filter((n) => n.startsWith("service."))).toEqual([]);
+  });
 });
