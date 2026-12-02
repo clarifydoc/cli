@@ -77,6 +77,12 @@ export interface RustNestFacts {
 }
 /** `.merge(user_routes())` — a nest with no prefix. */
 const MERGE_RE = /\.\s*merge\s*\(\s*((?:\w+::)*\w+)\s*\(/;
+/**
+ * A fn whose returned router is another module's, extended: `{ league_core::clubs::routes().route(…) }` on the fn line, or a
+ * line that opens with `league_core::clubs::routes()` followed by `.` (the chain on the same or the next line). A `let`, a
+ * `return` or an argument never matches: the callee must open the body or the statement.
+ */
+const WRAPPED_ROUTER_RE = /(?:^\s*|\{\s*)((?:\w+::)+\w+)\s*\(\s*\)\s*(\.|$)/;
 /** `.layer(X)` / `.route_layer(X)` — axum tower layers. */
 const LAYER_RE = /\.\s*(?:route_layer|layer)\s*\(/g;
 /** `Router::new()` / `Router::<S>::new()` opens a chain statement. */
@@ -326,6 +332,15 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
         if (!nests.has(nestedFn)) nests.set(nestedFn, { prefix: nestPrefix, owner: currentFn });
         if (!chain) chain = { routes: [], nested: [] };
         chain.nested.push(nestedFn);
+      }
+    }
+
+    // A fn returning another module's router, extended: its routes are the callee's, so the callee is nested at no prefix.
+    if (currentFn !== "" && here.length === 0 && !merge) {
+      const w = WRAPPED_ROUTER_RE.exec(line);
+      if (w && !/^(?:self|Self)::/.test(w[1]!)) {
+        const rest = w[2] === "." ? true : /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? "");
+        if (rest) crossCalls.push({ prefix: withEnclosing(lineStart[i]! + w.index, ""), callee: w[1]!, owner: currentFn });
       }
     }
 
