@@ -10,6 +10,7 @@ import { DOT_SEARCH, findInfraFiles, parseInlineArray, parseSimpleYaml, type Yam
 import { diskFileExists } from "./config-files.js";
 import { readTextFile, readTextFileSync } from "./read-text-file.js";
 import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
+import { vendoredRoots } from "./dead-code.js";
 import { makeNames } from "./make-references.js";
 import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
 import { runCommandPath } from "./script-commands.js";
@@ -851,11 +852,14 @@ async function ansibleResolve(roots: readonly string[], c: AnsibleCtx): Promise<
   }
 }
 
-/** The resolved references as edges: source → targets in the order stated. */
+/**
+ * The resolved references as edges: source → targets in the order stated. A makefile's `prerequisite` is a fact in `fileReferences`
+ * but no edge: a build rule's source list does not make every `.c` file a dependent of the makefile (a `run` or an `include` does).
+ */
 export function referenceEdges(refs: Record<string, readonly FileReference[]> | undefined): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [from, list] of Object.entries(refs ?? {})) {
-    const targets = [...new Set(list.filter((r) => r.resolved).map((r) => r.to))];
+    const targets = [...new Set(list.filter((r) => r.resolved && r.construct !== "prerequisite").map((r) => r.to))];
     if (targets.length) out[from] = targets;
   }
   return out;
@@ -918,12 +922,36 @@ export async function findAnsibleFiles(absRoot: string, skip: ReadonlySet<string
 
 /** The makefiles (`Makefile`, `GNUmakefile`, `makefile`, `*.mk`) under `absRoot`, repo-relative, capped. */
 export async function findMakeFiles(absRoot: string): Promise<string[]> {
-  const found = await glob(["**/{Makefile,GNUmakefile,makefile}", "**/*.mk"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 });
-  return capFound(found);
+  const found = capFound(await glob(["**/{Makefile,GNUmakefile,makefile}", "**/*.mk"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 }));
+  // GNU make reads `GNUmakefile`, else `makefile`, else `Makefile` of a folder: only that one (a `*.mk` is read wherever an include may name it).
+  const rank = (f: string): number => ["GNUmakefile", "makefile", "Makefile"].indexOf(posix.basename(f));
+  const best = new Map<string, number>();
+  for (const f of found) { const r = rank(f); if (r >= 0 && r < (best.get(posix.dirname(f)) ?? 9)) best.set(posix.dirname(f), r); }
+  return found.filter((f) => { const r = rank(f); return r < 0 || r === best.get(posix.dirname(f)); });
 }
 
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
-export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
+export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[], vendored?: ReadonlySet<string>): Promise<Record<string, FileReference[]>> {
+  const refs = await readAllInfraReferences(projectRoot, analyses);
+  if (!vendored) return refs;
+  // Vendored code contributes no facts: an infra file a library ships (its Makefile, Dockerfile, workflow) states no reference.
+  const isVendored = vendoredInfra(analyses, vendored);
+  const out: Record<string, FileReference[]> = {};
+  for (const [from, list] of Object.entries(refs)) if (!isVendored(from)) out[from] = list;
+  return out;
+}
+
+/**
+ * Whether an infra file belongs to vendored code: it is in the vendored set (`dropVendoredFacts`), or it sits under a vendored root
+ * (`third_party/`, `node_modules/`, …). An infra file is no analyzed file, so the root is the one signal it can carry; a folder whose
+ * few analyzed files are vendored (a lone `gradlew.bat` beside the project's own Makefile) says nothing about it.
+ */
+function vendoredInfra(analyses: readonly { filePath: string }[], vendored: ReadonlySet<string>): (file: string) => boolean {
+  const roots = vendoredRoots(analyses.map((a) => a.filePath));
+  return (file) => vendored.has(file) || roots.some((r) => file.startsWith(`${r}/`));
+}
+
+async function readAllInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
   const [{ composeFiles, dockerfiles }, workflowFiles, kustomizationFiles] = await Promise.all([findInfraFiles(projectRoot), findWorkflowFiles(projectRoot), findKustomizationFiles(projectRoot)]);
   const ansibleFiles = await findAnsibleFiles(projectRoot, new Set([...composeFiles, ...workflowFiles, ...kustomizationFiles]));
   const makeFiles = await findMakeFiles(projectRoot);

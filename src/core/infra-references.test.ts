@@ -10,6 +10,7 @@ import { workflowRuns, composeNames, dockerfileSources, infraReferences, kustomi
 import { parseSimpleYaml } from "./deployment.js";
 import { ansibleNames, isPlaybook, isRoleTaskFile } from "./ansible-references.js";
 import { makeNames } from "./make-references.js";
+import { findMakeFiles } from "./infra-references.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 /**
@@ -1038,6 +1039,9 @@ describe("a makefile in an analysis", () => {
       "tools/build-car.sh": "#!/bin/sh\necho build\n",
       "tools/paint.sh": "#!/bin/sh\necho paint\n",
       "tools/tune.py": "print('tune')\n",
+      "third_party/kit/Makefile": "all: kit.c\n\t./run.sh\n",
+      "third_party/kit/kit.c": "int kit(void) { return 1; }\n",
+      "third_party/kit/run.sh": "#!/bin/sh\n",
     };
     for (const [path, text] of Object.entries(files)) {
       await mkdir(dirname(join(root, path)), { recursive: true });
@@ -1059,8 +1063,35 @@ describe("a makefile in an analysis", () => {
     expect(refs["rules.mk"]!.map((r) => `${r.construct}:${r.to}`)).toEqual(["run:tools/paint.sh"]);
   });
 
+  it("reads no reference from a vendored library's makefile", () => {
+    expect(summary.fileReferences!["third_party/kit/Makefile"]).toBeUndefined();
+  });
+
+  it("keeps a prerequisite as a fact but not as a dependent edge: a build source list charges no .c file", () => {
+    const refs = summary.fileReferences!["Makefile"]!;
+    expect(refs.some((r) => r.construct === "prerequisite" && r.to === "garage.c")).toBe(true);
+    expect(referenceEdges(summary.fileReferences)["Makefile"]).not.toContain("garage.c");
+    expect(referenceEdges(summary.fileReferences)["Makefile"]).toEqual(expect.arrayContaining(["rules.mk", "tools/build-car.sh"]));
+    expect(JSON.stringify(computeImpactDiff(summary, ["garage.c"]).dependents)).not.toContain("Makefile");
+  });
+
   it("makes impact on a recipe script name the makefile", () => {
     expect(JSON.stringify(computeImpactDiff(summary, ["tools/build-car.sh"]))).toContain("Makefile");
     expect(JSON.stringify(computeImpactDiff(summary, ["tools/paint.sh"]))).toContain("rules.mk");
+  });
+});
+
+describe("which makefile of a folder is read", () => {
+  it("takes GNUmakefile, else makefile, else Makefile, and every *.mk", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-make-names-"));
+    try {
+      for (const f of ["a/GNUmakefile", "a/Makefile", "a/rules.mk", "b/makefile", "b/Makefile", "c/Makefile"]) {
+        await mkdir(dirname(join(dir, f)), { recursive: true });
+        await writeFile(join(dir, f), "all:\n");
+      }
+      expect(await findMakeFiles(dir)).toEqual(["a/GNUmakefile", "a/rules.mk", "b/makefile", "c/Makefile"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

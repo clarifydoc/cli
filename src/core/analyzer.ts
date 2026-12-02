@@ -1541,7 +1541,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
 
   // The files a Dockerfile or compose file names: never in `componentGraph` (every cycle, community and god-node
   // reader would take them for imports); blast radius and `impact` read them beside it (`withReferenceEdges`).
-  const fileReferences = await readInfraReferences(projectRoot, allAnalyses);
+  const fileReferences = await readInfraReferences(projectRoot, allAnalyses, vendoredPaths);
 
   // Collapse the same endpoint declared twice (Rails: `routes.rb` expansion +
   // controller-action convention) into one richest entry, so the route map and
