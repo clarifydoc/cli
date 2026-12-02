@@ -70,7 +70,7 @@ describe("test-fixtures/sample-mainframe-league", () => {
     expect(rows.filter((r) => r.startsWith("cbl/DUAL01.cbl#") && r.includes("-CLEAR-PITCH->"))).toEqual([]);
     // A step named like a program, or running a utility, starts no program of that name.
     expect(rows.filter((r) => r.startsWith("jcl/MATCHDAY.jcl#") && !/#STEP0[14] /.test(r.split(" -")[0]! + " "))).toEqual([]);
-    expect(rows.filter((r) => r.includes("-SORT->") || r.includes("-> cbl/TABLE01.cbl#TABLE01") && r.startsWith("jcl/"))).toEqual([]);
+    expect(rows.filter((r) => r.includes("-SORT->") || (r.includes("-> cbl/TABLE01.cbl#TABLE01") && r.startsWith("jcl/")))).toEqual([]);
     // The map no mapset of the send holds (BENCH is in RESERVE only).
     expect(rows.filter((r) => r.includes("-BENCH->"))).toEqual([]);
   });
