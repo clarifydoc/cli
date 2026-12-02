@@ -16,6 +16,7 @@ import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { CPP_CODE, definitionAt } from "../shared/c-family-code.js";
 import { callChainPatterns } from "../shared/call-chains.js";
+import { markCppTests } from "./test-macros.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -376,6 +377,7 @@ export const cppSpec: RegexLangSpec = {
   // Writes through typed parameters and locals, and the types a free function throws.
   postProcessFunctions: (lines, fns) => {
     for (const fn of fns) applyEffects(fn, cppMemberEffects(lines, fn, false, false));
+    markCppTests(fns);
     return fns;
   },
   markLocalCalls: (code, fns) => {

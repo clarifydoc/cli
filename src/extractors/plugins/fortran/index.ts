@@ -194,6 +194,8 @@ interface Declarations {
   /** Every name declared in any way (types, `common`, `dimension`, …). */
   declared: Set<string>;
   statementFunctions: Set<string>;
+  /** Names a `use m, only: a, b` imports as written (a renamed `x => y` and an `operator(+)` are left out). */
+  importedNames: Set<string>;
   usesModules: boolean;
   includes: boolean;
 }
@@ -212,7 +214,12 @@ function ownLines(f: Frame): number[] {
 /** `real(8), intent(in) :: a(n), b` / `integer i, j(10)` → the entities with what they are. */
 function declare(text: string, d: Declarations): void {
   const lower = text.toLowerCase();
-  if (/^\s*use\b/.test(lower)) { d.usesModules = true; return; }
+  if (/^\s*use\b/.test(lower)) {
+    d.usesModules = true;
+    const only = /^\s*use\b(?:\s*,\s*(?:non_intrinsic|intrinsic)\s*::|\s*::)?\s*[a-z]\w*\s*,\s*only\s*:(.*)$/i.exec(text);
+    if (only) for (const e of splitBracketedArgs(only[1]!)) if (/^\s*[a-z]\w*\s*$/i.test(e)) d.importedNames.add(e.trim().toLowerCase());
+    return;
+  }
   if (/^\s*include\b/.test(lower)) { d.includes = true; return; }
   const list = (s: string) => splitBracketedArgs(s).map((e) => e.trim()).filter(Boolean);
   const nameOf = (e: string) => /^([a-z]\w*)/i.exec(e)?.[1]?.toLowerCase();
@@ -265,7 +272,7 @@ function declare(text: string, d: Declarations): void {
 function declarationsOf(lines: string[], f: Frame): Declarations {
   const d: Declarations = {
     types: new Map(), arrays: new Set(), characters: new Set(), parameters: new Set(), externals: new Set(),
-    intrinsics: new Set(), declared: new Set(), statementFunctions: new Set(), usesModules: false, includes: false,
+    intrinsics: new Set(), declared: new Set(), statementFunctions: new Set(), importedNames: new Set(), usesModules: false, includes: false,
   };
   for (const i of ownLines(f)) {
     const text = unlabeled(lines[i]!);
@@ -288,14 +295,14 @@ function declarationsOf(lines: string[], f: Frame): Declarations {
  * `call obj%method(…)` (recorded `obj.method`), and the function references
  * `provable` says are calls.
  */
-function unitCalls(lines: string[], f: Frame, provable: (name: string) => boolean): CallInfo[] {
+function unitCalls(lines: string[], f: Frame, provable: (name: string) => boolean, imported: (name: string) => boolean): CallInfo[] {
   const calls: CallInfo[] = [];
   const seen = new Set<string>();
-  const add = (name: string, line: number, column: number) => {
+  const add = (name: string, line: number, column: number, mayBeElement = false) => {
     const key = name.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    calls.push({ name, kind: "internal", target: null, line: line + 1, column });
+    calls.push({ name, kind: "internal", target: null, line: line + 1, column, ...(mayBeElement ? { mayBeElement: true as const } : {}) });
   };
   for (const i of ownLines(f)) {
     const text = blankStringLiterals(unlabeled(lines[i]!));
@@ -313,6 +320,8 @@ function unitCalls(lines: string[], f: Frame, provable: (name: string) => boolea
       const key = name.toLowerCase();
       if (key === f.name.toLowerCase() && !f.recursive) continue;
       if (provable(key)) add(name, i, m.index!);
+      // A name `use m, only: name` imports may be a function of the module or one of its arrays: the linker decides.
+      else if (imported(key)) add(name, i, m.index!, true);
     }
   }
   return calls;
@@ -391,6 +400,9 @@ export function fortranUnits(lines: string[]): FortranUnits {
       if (scopes.some((s) => s.types.has(name))) return true; // a declared scalar cannot be subscripted
       return selfContained && !scopes.some((s) => s.declared.has(name));
     };
+    // Imported by name, and no scope of the unit declares it itself (a declared array or scalar is no module routine).
+    const imported = (name: string): boolean =>
+      scopes.some((s) => s.importedNames.has(name)) && !scopes.some((s) => s.arrays.has(name) || s.characters.has(name) || s.parameters.has(name) || s.intrinsics.has(name) || s.declared.has(name));
     const host = f.parent;
     const exported =
       f.kind === "program" ? false
@@ -404,7 +416,7 @@ export function fortranUnits(lines: string[]): FortranUnits {
       isAsync: false,
       isExported: exported,
       decorators: decoratorsOf(lines[f.start]!),
-      calls: unitCalls(lines, f, provable),
+      calls: unitCalls(lines, f, provable, imported),
       line: f.start + 1,
       endLine: f.end + 1,
     };

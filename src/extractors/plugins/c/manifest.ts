@@ -25,4 +25,7 @@ export const cManifest: LanguagePluginManifest = {
   compilationDatabase: { files: ["compile_commands.json", "build/compile_commands.json"], parse: parseCompileCommands },
   importsShareScope: true,
   declarationExtensions: [".h"],
+  // `list_test.c` beside `list.c`, in a folder of its own. A name at the repository's top, with no folder, is not read as a
+  // test: a production `tree_test.c` there is a program of the library (a path is all the verdict has). Never `test_*.c`.
+  testFilePatterns: [/\/[^/]*_(?:test|unittest)\.c$/],
 };

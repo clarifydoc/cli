@@ -189,6 +189,7 @@ interface SymbolDef {
  * value, `passes` when a procedure) or a construction; a field, variable or class read draws no edge.
  * `PropertyInfo.readAccessor` answers in the symbol index with its method. Schema classes
  * (`declaresSchemaTypes`) are no strategy's target and stay out of the symbol index.
+ * A name a `use` imports and parentheses follow (`CallInfo.mayBeElement`, Fortran) links only to a function or subroutine the importer's module defines, never by a guess; an array of that name draws no edge.
  *
  * Heuristic-tier guards: same sub-project, never into test-fixture paths, the registry's `builtinMembers`
  * stoplist, the caller's language's `untypedReceiverMembers`. A `FunctionInfo.explicitInterface` member never
@@ -6251,6 +6252,12 @@ function resolveCallToDefinitionBody(
     const { mapMember: _mapMember, ...plain } = call;
     const link = resolveCallToDefinition(sourceFile, sourceSymbol, plain, analysis, ctx, reference);
     return link && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy)) ? link : null;
+  }
+  // A name a `use` imports, called or subscripted alike (`CallInfo.mayBeElement`): a routine the importer's module defines, never a guess by name.
+  if (call.mayBeElement) {
+    const { mayBeElement: _mayBeElement, ...plain } = call;
+    const link = resolveCallToDefinition(sourceFile, sourceSymbol, plain, analysis, ctx, reference);
+    return link && link.relation === "calls" && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy)) ? link : null;
   }
   // An operator, an index or an attribute assignment (`CallInfo.syntax`): a member the receiver's own type gives, never a guess by name.
   if (call.syntax) {

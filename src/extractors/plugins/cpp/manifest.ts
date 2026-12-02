@@ -104,6 +104,9 @@ export const cppManifest: LanguagePluginManifest = {
   frameworkRules: cppFrameworkRules,
   activationFiles: ["CMakeLists.txt", "conanfile.txt", "vcpkg.json"],
   readingVariant: cppReadingVariant,
+  // gtest's `club_test.cc` / `club_unittest.cc` beside `club.cc`, in a folder of its own (a name at the repository's top
+  // is no test: see the C plugin's `testFilePatterns`).
+  testFilePatterns: [/\/[^/]*_(?:test|unittest)\.(?:cc|cpp|cxx|cu)$/],
   // Files that mark a sub-project root (core's project detector); a lower `priority` wins a directory holding several kinds.
   projectMarkers: [
     { pattern: "**/CMakeLists.txt", kind: "cmake", priority: 110, isProjectRoot: declaresCmakeProject },

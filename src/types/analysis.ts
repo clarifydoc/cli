@@ -1424,6 +1424,12 @@ export interface CallInfo {
    */
   read?: true | "getter";
   /**
+   * The name followed by parentheses may be an element of an array the `use`d module declares (Fortran `use club, only: park`
+   * … `park(2)`): the syntax of a call and of a subscript is the same. The linker keeps it only when it resolves, without
+   * guessing, to a function or subroutine; a variable or an array of that name draws no edge.
+   */
+  mayBeElement?: true;
+  /**
    * The call is one the syntax makes without naming it: an attribute assignment (`club.name = x` calls `name=`), an
    * operator (`club + other`, `club == other`) or an index (`club[1]`, `club[1] = x`), written `recv.name=`, `recv.+`,
    * `recv.[]` and `recv.[]=`. Whatever the receiver is — a number, a string, a hash — reads the same, so the linker keeps one
