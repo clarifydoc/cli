@@ -159,3 +159,22 @@ describe("Express router factory handing its router to a callback", () => {
     expect(routes("api/staff.js")).toEqual(["GET /own/coaches", "GET /staff/coaches"]);
   });
 });
+
+describe("a receiver typed as a router", () => {
+  it("proves the router only inside the function whose parameter is typed", async () => {
+    const { parseSource } = await import("../../../../parsers/parser-manager.js");
+    const { extractExpressRoutes } = await import("./express.js");
+    const src = `import type { Router } from "express";
+export function registerClubs(router: Router) {
+  router.get("/clubs", scoped("read", listClubs));
+}
+export function loadStandings(router: Fetcher) {
+  router.get(STANDINGS_URL, scoped("read", payload));
+}
+`;
+    const tree = await parseSource(src, "typescript" as any, "clubs.ts");
+    const routes: Array<{ path: string; declaredIn?: string }> = [];
+    extractExpressRoutes(tree.rootNode, routes as never);
+    expect(routes.map((r) => `${r.declaredIn} ${r.path}`)).toEqual(["registerClubs /clubs"]);
+  });
+});

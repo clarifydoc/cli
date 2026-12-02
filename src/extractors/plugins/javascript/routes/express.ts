@@ -3,7 +3,7 @@ import type { RouteInfo, RouteFact, CallInfo, ParamInfo, RouteParamInfo, RouteRe
 import { collectRouterCalls } from "./express-router-functions.js";
 import { CONSTANT_REF, enclosingFunction, PATH_PARAM_ROUTE, routerFactoryNames, type PathParamRoute } from "./path-helpers.js";
 import { responsesOf } from "../responses.js";
-import { stripQuotes } from "../../../shared/node-helpers.js";
+import { enclosingFunctionNode, stripQuotes } from "../../../shared/node-helpers.js";
 import { applyRouteMeta, buildAuth, filterKind, pathParamNames, type GuardAttr } from "../../../shared/route-metadata.js";
 import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
@@ -259,6 +259,8 @@ interface ExpressRouteMeta {
    * both shapes a client request shares.
    */
   needsRouter?: true;
+  /** The receiver is a parameter of the function the route sits in, typed as a router (`router: Router`). */
+  typedRouter?: true;
   /** The path is a parameter of the function registering it (`mountProgress(app, routePath)`): its calls bind it. */
   pathParam?: { fn: string; index: number; routerIsParam: boolean };
 }
@@ -543,7 +545,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               const names = middlewareCalleeNames(middlewareArgNodes);
               if (names.length > 0) route.middlewareCalls = names;
               if (mountModule !== null) route.mountModule = mountModule;
-              routeMeta.set(route, { receiver, guards, params, ...(constant !== null || factoryHandler ? { needsRouter: true as const } : {}), ...(pathParam ? { pathParam } : {}) });
+              routeMeta.set(route, { receiver, guards, params, ...(constant !== null || factoryHandler ? { needsRouter: true as const } : {}), ...(pathParam ? { pathParam } : {}), ...((constant !== null || factoryHandler) && receiverNode?.type === "identifier" && typedRouterParam(node, receiverNode.text) ? { typedRouter: true as const } : {}) });
               routes.push(route);
             }
           }
@@ -671,13 +673,15 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
  * the shape of a client request (`this.requests.put(routes.password, payload)`): it stays only on a receiver the file
  * shows is a router — one made by a router factory, or one registering a route by a literal path.
  */
-const ROUTER_TYPED_NAME = /(?<![\w$])([\w$]+)\??\s*:\s*(?:express\.)?I?Router\b/g;
+/** A parameter typed as a router (`function registerClubs(router: Router)`) is one, whoever hands it: read in the function the route sits in only. */
+function typedRouterParam(at: Node, name: string): boolean {
+  const params = enclosingFunctionNode(at)?.childForFieldName("parameters");
+  return !!params && params.namedChildren.some((p) => p.childForFieldName("pattern")?.text === name && /^\??\s*:\s*(?:express\.)?I?Router$/.test(p.childForFieldName("type")?.text ?? ""));
+}
 
 function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): void {
   if (!routes.some((r) => routeMeta.get(r)?.needsRouter)) return;
   const routers = routerFactoryNames(sourceText);
-  // A parameter typed as a router (`function registerClubs(router: Router)`) is one, whoever hands it.
-  for (const m of sourceText.matchAll(ROUTER_TYPED_NAME)) routers.add(m[1]!.toLowerCase());
   for (const r of routes) {
     const meta = routeMeta.get(r);
     if (meta?.receiver && !meta.needsRouter) routers.add(meta.receiver);
@@ -685,7 +689,7 @@ function dropUnprovenConstantRoutes(routes: RouteInfo[], sourceText: string): vo
   const kept = routes.filter((r) => {
     const meta = routeMeta.get(r);
     // A helper handed its router too (`function mountProgress(app, routePath)`) registers on whatever router its caller has.
-    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || (meta.receiver && routers.has(meta.receiver))) return true;
+    if (!meta?.needsRouter || meta.pathParam?.routerIsParam || meta.typedRouter || (meta.receiver && routers.has(meta.receiver))) return true;
     routeMeta.delete(r);
     return false;
   });
