@@ -313,6 +313,24 @@ describe("COBOL entry calls", () => {
     expect(a.functions.filter((f) => f.name === "SCORE").map((f) => f.line)).toEqual([12, 7]);
   });
 
+  it.each([["GOBACK."], ["STOP RUN."], ["EXIT PROGRAM."], ["GO TO TAIL-PARA."]])("does not fall through into an ENTRY after %s", async (last) => {
+    const a = await analyze(fixed(
+      "PROGRAM-ID. MATCH.", "PROCEDURE DIVISION.", "MAIN-PARA.", "    PERFORM WORK-PARA.", `    ${last}`, "    ENTRY 'ALT'.", "    PERFORM WORK-PARA.", "WORK-PARA.", "    EXIT.", "TAIL-PARA.", "    EXIT.",
+    ));
+    expect(calls(a, "MAIN-PARA")).not.toContain("ALT");
+    expect(fn(a, "ALT")).toBeDefined();
+  });
+
+  it("falls through into an ENTRY after an empty paragraph, an IF that ends and a GO TO DEPENDING", async () => {
+    const a = await analyze(fixed(
+      "PROGRAM-ID. MATCH.", "PROCEDURE DIVISION.", "FIRST-PARA.", "    ENTRY 'ONE'.", "    EXIT.", "SECOND-PARA.", "    IF X GOBACK END-IF.", "    ENTRY 'TWO'.", "    EXIT.",
+      "THIRD-PARA.", "    GO TO A B DEPENDING ON X.", "    ENTRY 'THREE'.",
+    ));
+    expect(calls(a, "FIRST-PARA")).toEqual(["ONE"]);
+    expect(calls(a, "SECOND-PARA")).toEqual(["TWO"]);
+    expect(calls(a, "THIRD-PARA")).toEqual(["A", "B", "THREE"]);
+  });
+
   it("states no ENTRY for a statement that names no literal", async () => {
     const a = await analyze(fixed("PROGRAM-ID. MATCH.", "PROCEDURE DIVISION.", "MAIN-PARA.", "    ENTRY WS-NAME.", "    EXIT."));
     expect(a.functions.map((f) => f.name)).toEqual(["MATCH", "MAIN-PARA"]);

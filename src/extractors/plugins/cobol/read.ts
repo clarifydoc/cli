@@ -172,6 +172,8 @@ function readNormalized(lines: readonly string[]): CobolRead {
   let mode = !hasDivision && holdsStatement(toks);
   let current: FunctionInfo | undefined;
   let atStart = true;
+  /** The last statement read ends the unit's flow (`GOBACK`, `STOP RUN`, `EXIT PROGRAM`, `GO TO` without `DEPENDING`): nothing falls through. */
+  let ended = false;
 
   const addUnit = (fn: FunctionInfo, kind: Unit["kind"]): void => {
     // A `PERFORM a THRU z` range runs paragraphs and sections: a program or entry of that name is not an end of it.
@@ -249,6 +251,9 @@ function readNormalized(lines: readonly string[]): CobolRead {
       continue;
     }
     if (!mode) continue;
+    if (u !== "ENTRY" && (VERBS.has(u) || u.startsWith("END-") || u === "ELSE" || u === "WHEN")) {
+      ended = u === "GOBACK" || (u === "STOP" && isWord(toks[i + 1], "RUN")) || (u === "EXIT" && isWord(toks[i + 1], "PROGRAM"));
+    }
 
     // A paragraph or section header opens a sentence of the procedure division.
     if (startsSentence && !notParagraph(u)) {
@@ -256,6 +261,7 @@ function readNormalized(lines: readonly string[]): CobolRead {
         const fn = newFunction(u, tok.line, false);
         addUnit(fn, "paragraph");
         current = fn;
+        ended = false;
         i++;
         atStart = true;
         continue;
@@ -264,6 +270,7 @@ function readNormalized(lines: readonly string[]): CobolRead {
         const fn = newFunction(u, tok.line, false);
         addUnit(fn, "section");
         current = fn;
+        ended = false;
         i = skipSentence(toks, i);
         atStart = true;
         continue;
@@ -276,9 +283,10 @@ function readNormalized(lines: readonly string[]): CobolRead {
       const end = skipSentence(toks, i);
       const entry = newFunction(toks[i + 1]!.t.trim().toUpperCase(), tok.line, true);
       entry.params = usingParams(toks, i + 2, end);
-      if (current && current.name !== entry.name) current.calls.push({ name: entry.name, kind: "internal", target: null, line: tok.line, column: tok.col });
+      if (current && !ended && current.name !== entry.name) current.calls.push({ name: entry.name, kind: "internal", target: null, line: tok.line, column: tok.col });
       addUnit(entry, "entry");
       current = entry;
+      ended = false;
       i = end;
       atStart = true;
       continue;
@@ -287,6 +295,10 @@ function readNormalized(lines: readonly string[]): CobolRead {
     if (u === "PERFORM") {
       i = readPerform(toks, i, hold(), ranges);
     } else if (u === "GO") {
+      // A `GO TO` with no `DEPENDING ON` always leaves; inside an `IF` it may not, so only a bare one in its own sentence counts.
+      let k = i + 1;
+      while (k < toks.length && !isPeriod(toks[k]) && !isWord(toks[k], "DEPENDING") && !endsOperands(toks[k]!.t)) k++;
+      ended = startsSentence && !isWord(toks[k], "DEPENDING") && (k >= toks.length || isPeriod(toks[k]));
       i = readGoTo(toks, i, hold());
     } else if (u === "CALL") {
       i = readCall(toks, i, hold());
