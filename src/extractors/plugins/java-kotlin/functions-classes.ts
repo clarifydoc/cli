@@ -1,4 +1,5 @@
 import { constantString } from "./constant-expr.js";
+import { markMarkedTests } from "../shared/test-attributes.js";
 import { jvmMemberEffects } from "./member-effects.js";
 import type { ModuleBindingInfo } from "../../../types/analysis.js";
 import type { Node } from "web-tree-sitter";
@@ -26,6 +27,10 @@ import { synthesizeEnumMembers, synthesizeGeneratedValueClasses, synthesizeJavaM
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
 
 type JkLang = "java" | "kotlin";
+
+/** JUnit 4/5 and TestNG: the annotations that make a method a test the runner calls, and the ones that run around them. */
+const JUNIT_CASES: ReadonlySet<string> = new Set(["Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate"]);
+const JUNIT_HOOKS: ReadonlySet<string> = new Set(["BeforeEach", "AfterEach", "BeforeAll", "AfterAll", "Before", "After", "BeforeClass", "AfterClass"]);
 
 export class JavaKotlinExtractor extends FunctionClassExtractor {
   readonly languages: Language[] = ["java", "kotlin"];
@@ -248,6 +253,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     const strings = body ? stringConstants(body) : null;
     // `companion object Factory { … }`: Java reaches its members as `Club.Factory.create()`, not `Club.Companion…`.
     const memberHolder = lang === "kotlin" ? body?.children.find((c) => c.type === "companion_object")?.children.find((c) => c.type === "type_identifier")?.text : undefined;
+    markMarkedTests(methods, name, JUNIT_CASES, JUNIT_HOOKS);
     return {
       name,
       ...(memberHolder ? { memberHolder } : {}),

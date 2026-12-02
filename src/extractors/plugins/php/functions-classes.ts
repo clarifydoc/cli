@@ -1,3 +1,4 @@
+import { markPhpUnitTests } from "./test-cases.js";
 import type { Node, Tree } from "web-tree-sitter";
 import { FunctionClassExtractor } from "../../functions-classes/base.js";
 import type { FunctionInfo, ClassInfo, ParamInfo, PropertyInfo, Language } from "../../functions-classes/base.js";
@@ -222,6 +223,7 @@ export class PhpExtractor extends FunctionClassExtractor {
 
     const body = node.childForFieldName("body") ?? this.findChildByType(node, "declaration_list");
     const methods: FunctionInfo[] = [];
+    const methodDocs: Array<string | null> = [];
     const properties: PropertyInfo[] = [];
 
     let ctorNode: Node | null = null;
@@ -230,6 +232,7 @@ export class PhpExtractor extends FunctionClassExtractor {
         if (member.type === "method_declaration") {
           const method = this.parseMethod(member);
           methods.push(method);
+          methodDocs.push(docblockAbove(member));
           if (method.name === "__construct") {
             this.collectPromotedProperties(member, properties);
             ctorNode = member;
@@ -261,6 +264,7 @@ export class PhpExtractor extends FunctionClassExtractor {
     const ctor = methods.find((m) => m.name === "__construct");
     if (ctor && ctorNode) this.collectConstructorAssignments(ctorNode, ctor, properties);
     markContainerInjectedParams(name, extendsName, methods);
+    markPhpUnitTests(methods, methodDocs, name, extendsName);
 
     // CodeIgniter loads models/libraries dynamically (`$this->load->model('x')`),
     // so `$this->x` has no declared type and the call linker can't follow

@@ -14,6 +14,7 @@ Intelephense. Linking mechanisms shared with other languages stay in [../AGENTS.
 - [path-arg-calls.ts](path-arg-calls.ts) — request wrappers joined by core's `expandRequestFactories`; [service-config.ts](service-config.ts) — `config/*.php`, `env()`, Guzzle `base_uri`.
 - [routes/](routes/) — Laravel, Symfony, CodeIgniter route readers and resolvers; `laravel-*`, [entities.ts](entities.ts), [data-sources.ts](data-sources.ts), [data-mutations.ts](data-mutations.ts) — Eloquent, migrations, SQL.
 - [package-manifests.ts](package-manifests.ts), [packages.ts](packages.ts) — Composer (its autoload map is `installedOwners`); [reachability.ts](reachability.ts) — dead code by name.
+- [test-cases.ts](test-cases.ts) — PHPUnit: a public `test*` method of a class extending `…Test`/`…TestCase`, and any public method with `@test` in its docblock or `#[Test]`, is a `case`; `setUp`/`tearDown`/`setUpBeforeClass`/`tearDownAfterClass` of such a class are `hook`s; `testHelper` in another class is a helper. A class that extends a base not named like a test (`extends BaseSuite`) is read only through `@test`/`#[Test]`.
 
 ## Rules
 

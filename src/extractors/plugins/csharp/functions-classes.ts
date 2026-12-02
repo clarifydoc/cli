@@ -1,3 +1,4 @@
+import { markMarkedTests } from "../shared/test-attributes.js";
 import { boundedType, typeParameterBounds } from "./type-bounds.js";
 import { constantString } from "./constant-expr.js";
 import { attachCommandHandlers } from "./command-handlers.js";
@@ -25,6 +26,10 @@ import {
   PARAM_KEY_ATTRIBUTES,
   PROPERTY_KEY_ATTRIBUTES,
 } from "./local-types.js";
+
+/** xUnit, NUnit and MSTest: the attributes that make a method a test, and the ones that run around them. */
+const CSHARP_CASES: ReadonlySet<string> = new Set(["Fact", "Theory", "SkippableFact", "SkippableTheory", "Test", "TestCase", "TestCaseSource", "TestMethod", "DataTestMethod"]);
+const CSHARP_HOOKS: ReadonlySet<string> = new Set(["SetUp", "TearDown", "OneTimeSetUp", "OneTimeTearDown", "TestInitialize", "TestCleanup", "ClassInitialize", "ClassCleanup", "AssemblyInitialize", "AssemblyCleanup"]);
 
 export class CSharpExtractor extends FunctionClassExtractor {
   readonly languages: Language[] = ["csharp"];
@@ -267,6 +272,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
       .map((c) => (c.childForFieldName("name") ?? c.namedChildren.find((n) => n.type === "identifier"))?.text ?? "")
       .filter(Boolean);
 
+    markMarkedTests(methods, name, CSHARP_CASES, CSHARP_HOOKS);
     return {
       name,
       extends: extendsName,
