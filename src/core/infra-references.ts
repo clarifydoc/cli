@@ -33,6 +33,12 @@ import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
  *                `${path.root}` / `${path.cwd}` (the root module's folder is not a per-file fact), `fileset()`, a registry,
  *                git or http source. core reads `.tf` here the way `deployment-terraform.ts` already does.
  *
+ *   kustomization: `resources` / `bases` / `components` (a file, or a folder: its `kustomization.yaml`, `.yml` or `Kustomization`), `crds`,
+ *                `patchesStrategicMerge` items, the `path:` of `patches` / `patchesJson6902`, and the `files` (`key=path`) and `envs` / `env`
+ *                of `configMapGenerator` / `secretGenerator`: constructs `resource`, `component`, `crd`, `patch`, `generator`, read from the
+ *                kustomization's folder (`../base` is fine while it stays inside the root). Not an edge: a remote resource (a URL,
+ *                `github.com/org/repo`, `?ref=`), `literals`, an inline `patch: |-` body, a path that does not exist (kept as written).
+ *
  * Not an edge: `uses: owner/repo@ref`, `docker://image`, an expression (`${{ … }}`), a `..` path, `COPY --from=<stage>`, a URL, a heredoc, a path holding a `${variable}` or `$VAR`, an absolute or
  * home-relative path, a named volume (`data:/var/lib`), a directory (a folder reference would name every file in it).
  * Every path the corpus wrote becomes a filesystem lookup only through `insideRoot`; a path that leaves the root or is
@@ -302,6 +308,95 @@ export function terraformNames(text: string): RawReference[] {
   return out;
 }
 
+/** What a kustomization names, by the section that names it. */
+const KUSTOMIZE_LISTS: Record<string, FileReference["construct"]> = {
+  resources: "resource", bases: "resource", components: "component", crds: "crd", patchesStrategicMerge: "patch",
+};
+const KUSTOMIZE_PATH_KEYS = new Set(["patches", "patchesJson6902"]);
+const KUSTOMIZE_GENERATORS = new Set(["configMapGenerator", "secretGenerator"]);
+const KEY_RE = /^([A-Za-z_][\w.-]*):(?:[ \t]+(.*))?$/;
+const BLOCK_MARK_RE = /^[|>][+-]?\d*$/;
+
+/** A scalar as written on its line: quotes dropped, a trailing ` #` comment cut by one forward scan. */
+function yamlScalar(raw: string): string {
+  const v = raw.trim();
+  const q = v[0];
+  if (q === '"' || q === "'") {
+    const close = v.indexOf(q, 1);
+    return close > 0 ? v.slice(1, close) : v;
+  }
+  for (let k = v.indexOf("#"); k > 0; k = v.indexOf("#", k + 1)) if (v[k - 1] === " " || v[k - 1] === "\t") return v.slice(0, k).trimEnd();
+  return v;
+}
+
+/** The items of a value after `key:` or `- `: a flow list `[a, b]` or one scalar; inline YAML (a map, a block, `k: v`) is no path. */
+function yamlItems(raw: string): string[] {
+  const v = yamlScalar(raw);
+  if (v.startsWith("[") && v.endsWith("]")) return v.slice(1, -1).split(",").map(yamlScalar).filter(Boolean);
+  if (!v || v.startsWith("{") || v.startsWith("[") || BLOCK_MARK_RE.test(v) || v.includes(": ") || v.endsWith(":")) return [];
+  return [v];
+}
+
+/**
+ * The files one kustomization names, as written, with 1-based lines: `resources` (and the old `bases`), `components`, `crds`,
+ * `patchesStrategicMerge` items; the `path:` of a `patches` / `patchesJson6902` entry (an inline `patch: |-` body is not read);
+ * `files` (`key=path` reads the path) and `envs` / `env` of a `configMapGenerator` / `secretGenerator` (`literals` are values,
+ * not files). One forward pass over the lines; a block scalar's body is skipped by its indent.
+ */
+export function kustomizationNames(text: string): RawReference[] {
+  const out: RawReference[] = [];
+  const lines = text.split(/\r?\n/);
+  let section: string | undefined;
+  let sub: { key: string; col: number } | undefined;
+  let block = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const indent = line.length - line.trimStart().length;
+    if (indent === line.length) continue;
+    if (block >= 0) { if (indent > block) continue; block = -1; }
+    if (line.charCodeAt(indent) === 35) continue;
+    const dash = line.charCodeAt(indent) === 45 && (line.length === indent + 1 || line[indent + 1] === " " || line[indent + 1] === "\t");
+    let keyCol = indent;
+    if (dash) { keyCol = indent + 1; while (keyCol < line.length && (line[keyCol] === " " || line[keyCol] === "\t")) keyCol++; }
+    const content = line.slice(keyCol).trimEnd();
+    const key = KEY_RE.exec(content);
+    if (key && BLOCK_MARK_RE.test(yamlScalar(key[2] ?? ""))) block = keyCol;
+    if (indent === 0 && !dash) {
+      section = key ? key[1] : undefined;
+      sub = undefined;
+      const list = key && KUSTOMIZE_LISTS[key[1]!];
+      if (list && key![2] !== undefined) for (const p of yamlItems(key![2])) out.push({ construct: list, path: p, line: i + 1 });
+      continue;
+    }
+    if (section === undefined) continue;
+    const list = KUSTOMIZE_LISTS[section];
+    if (list) {
+      if (dash && !key) for (const p of yamlItems(content)) out.push({ construct: list, path: p, line: i + 1 });
+    } else if (KUSTOMIZE_PATH_KEYS.has(section)) {
+      if (key && key[1] === "path" && key[2] !== undefined) for (const p of yamlItems(key[2])) out.push({ construct: "patch", path: p, line: i + 1 });
+    } else if (KUSTOMIZE_GENERATORS.has(section)) {
+      if (key) {
+        sub = { key: key[1]!, col: keyCol };
+        if (key[2] !== undefined && (sub.key === "files" || sub.key === "envs" || sub.key === "env")) {
+          for (const p of yamlItems(key[2])) { const path = sub.key === "files" ? afterEquals(p) : p; if (path) out.push({ construct: "generator", path, line: i + 1 }); }
+        }
+      } else if (dash && sub && indent >= sub.col && (sub.key === "files" || sub.key === "envs")) {
+        for (const p of yamlItems(content)) { const path = sub.key === "files" ? afterEquals(p) : p; if (path) out.push({ construct: "generator", path, line: i + 1 }); }
+      }
+    }
+  }
+  return out;
+}
+
+/** A generator `files` item: `key=path` names the path after the first `=`. */
+const afterEquals = (item: string): string => { const at = item.indexOf("="); return at < 0 ? item : item.slice(at + 1); };
+
+/** A path that names a remote kustomization or resource (a URL, `github.com/org/repo`, `?ref=`), never a file here. */
+const remoteResource = (p: string): boolean => /^(?:github\.com|gitlab\.com|bitbucket\.org)\//i.test(p) || p.includes("?") || /\.git(?:\/|$)/.test(p);
+
+/** The file names kustomize reads in a folder, in its order. */
+const KUSTOMIZATION_NAMES = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
+
 /** The index of the quote closing the string that opens at `at`. */
 function skipString(t: string, at: number): number {
   let depth = 0;
@@ -321,6 +416,8 @@ export interface InfraReferenceInput {
   dockerfiles: readonly string[];
   /** Repo-relative paths of the GitHub workflows and the local composite actions (`action.yml`). */
   workflowFiles?: readonly string[];
+  /** Repo-relative paths of the kustomization files (`kustomization.yaml`, `.yml`, `Kustomization`). */
+  kustomizationFiles?: readonly string[];
   /** Every file the analysis holds (a glob expands against these only). */
   files: Iterable<string>;
   /** The file's text, undefined when it cannot be read. */
@@ -482,6 +579,26 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
       }
     }
   }
+  // Kustomizations: every path is read from the kustomization's own folder; a folder resource is its kustomization file.
+  for (const file of input.kustomizationFiles ?? []) {
+    const text = input.read(file);
+    if (text === undefined || text.length > 1_000_000) continue;
+    const dir = dirOf(file);
+    for (const raw of kustomizationNames(text)) {
+      if (skipPath(raw.path) || remoteResource(raw.path)) continue;
+      const target = joined(dir, raw.path);
+      if (target.inside && target.path !== "." && target.path !== "" && !GLOB_CHARS.test(target.path) && !(known.has(target.path) || (raw.construct !== "component" && await input.exists(target.path)))) {
+        // A folder (a component is always one): the kustomization file kustomize reads there.
+        let hit: string | undefined;
+        for (const name of KUSTOMIZATION_NAMES) {
+          const cand = posix.join(target.path, name);
+          if (known.has(cand) || (await input.exists(cand))) { hit = cand; break; }
+        }
+        if (hit) { await resolve(file, "", { ...raw, path: hit }); continue; }
+      }
+      await resolve(file, dir, raw);
+    }
+  }
   return out;
 }
 
@@ -510,15 +627,23 @@ export async function findWorkflowFiles(absRoot: string): Promise<string[]> {
   return [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 500);
 }
 
+/** The kustomization files (`kustomization.yaml`, `.yml`, `Kustomization`) under `absRoot`, repo-relative, capped. */
+export async function findKustomizationFiles(absRoot: string): Promise<string[]> {
+  const found = await glob(["**/kustomization.{yaml,yml}", "**/Kustomization"], { cwd: absRoot, ...DOT_SEARCH, absolute: false, deep: 12 });
+  return [...new Set(found.map((f) => f.split("\\").join("/")))].sort(byOrdinal).slice(0, 500);
+}
+
 /** `infraReferences` over the repository on disk: its compose files and Dockerfiles, against the files the analysis holds. */
 export async function readInfraReferences(projectRoot: string, analyses: readonly { filePath: string }[]): Promise<Record<string, FileReference[]>> {
   const { composeFiles, dockerfiles } = await findInfraFiles(projectRoot);
   const workflowFiles = await findWorkflowFiles(projectRoot);
-  if (composeFiles.length === 0 && dockerfiles.length === 0 && workflowFiles.length === 0 && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
+  const kustomizationFiles = await findKustomizationFiles(projectRoot);
+  if (composeFiles.length === 0 && dockerfiles.length === 0 && workflowFiles.length === 0 && kustomizationFiles.length === 0 && !analyses.some((a) => a.filePath.endsWith(".tf"))) return {};
   return infraReferences({
     composeFiles,
     dockerfiles,
     workflowFiles,
+    kustomizationFiles,
     files: analyses.map((a) => a.filePath),
     read: (rel) => {
       try {

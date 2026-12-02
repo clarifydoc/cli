@@ -6,7 +6,7 @@ import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { computeImpactDiff } from "./impact-diff.js";
 import { boundReaders } from "./changed-symbols.js";
-import { composeNames, dockerfileSources, infraReferences, readInfraReferences, referenceEdges } from "./infra-references.js";
+import { composeNames, dockerfileSources, infraReferences, kustomizationNames, readInfraReferences, referenceEdges } from "./infra-references.js";
 import { parseSimpleYaml } from "./deployment.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
@@ -481,5 +481,168 @@ describe("review fixes", () => {
     // Intended by E-380: impact on a file an infra file names lists that infra file, whatever the file's kind.
     const summary = { files: ["a.ts"], componentGraph: {}, fileReferences: { Dockerfile: [{ to: ".env", construct: "copy", resolved: true }] } } as unknown as ProjectAnalysis;
     expect(computeImpactDiff(summary, [".env"]).unknownFiles).toEqual([]);
+  });
+});
+
+describe("kustomize references", () => {
+  const texts: Record<string, string> = {
+    "deploy/overlays/home/kustomization.yaml": `apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - stadium.yaml
+  - "club-ingress.yaml" # the gate
+  - github.com/example/league//base?ref=v1
+  - https://example.com/league/pitch.yaml
+  - ../../../../elsewhere
+  - /etc/pitch.yaml
+  - missing.yaml
+components:
+  - ../../components/floodlights
+configMapGenerator:
+  - name: squad
+    files:
+      - line-up.txt
+      - roster=players/roster.json
+    envs:
+      - club.env
+    literals:
+      - captain=nine
+  - name: bench
+    files: [bench.txt]
+secretGenerator:
+- name: keys
+  files:
+  - keys/gate.key
+patchesStrategicMerge:
+  - tune.yaml
+  - |-
+    apiVersion: v1
+    kind: Pod
+patches:
+  - path: engine.patch.yaml
+    target:
+      kind: Car
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Car
+patchesJson6902:
+  - target:
+      kind: Car
+    path: json-patch.yaml
+crds:
+  - crds/car.yaml
+images:
+  - name: engine
+    newTag: v2
+`,
+    "deploy/base/kustomization.yml": "resources:\n- engine.yaml\n",
+    "deploy/components/floodlights/kustomization.yaml": "kind: Component\nresources:\n  - lamp.yaml\n",
+  };
+  const present = new Set([
+    "deploy/base/kustomization.yml", "deploy/base/engine.yaml", "deploy/components/floodlights/kustomization.yaml", "deploy/components/floodlights/lamp.yaml",
+    "deploy/overlays/home/stadium.yaml", "deploy/overlays/home/club-ingress.yaml", "deploy/overlays/home/line-up.txt", "deploy/overlays/home/players/roster.json",
+    "deploy/overlays/home/club.env", "deploy/overlays/home/bench.txt", "deploy/overlays/home/keys/gate.key", "deploy/overlays/home/tune.yaml",
+    "deploy/overlays/home/engine.patch.yaml", "deploy/overlays/home/json-patch.yaml", "deploy/overlays/home/crds/car.yaml",
+  ]);
+  const files = Object.keys(texts);
+  const run = (kustomizationFiles = files, exists = async (f: string) => present.has(f)) =>
+    infraReferences({ composeFiles: [], dockerfiles: [], kustomizationFiles, files: [], read: (f) => texts[f], exists });
+
+  it("reads every construct with its line and none of the decoys", () => {
+    const names = kustomizationNames(texts["deploy/overlays/home/kustomization.yaml"]!);
+    expect(names.map((n) => `${n.construct}:${n.path}@${n.line}`)).toEqual([
+      "resource:../../base@4", "resource:stadium.yaml@5", "resource:club-ingress.yaml@6", "resource:github.com/example/league//base?ref=v1@7",
+      "resource:https://example.com/league/pitch.yaml@8", "resource:../../../../elsewhere@9", "resource:/etc/pitch.yaml@10", "resource:missing.yaml@11",
+      "component:../../components/floodlights@13",
+      "generator:line-up.txt@17", "generator:players/roster.json@18", "generator:club.env@20", "generator:bench.txt@24", "generator:keys/gate.key@28",
+      "patch:tune.yaml@30", "patch:engine.patch.yaml@35", "patch:json-patch.yaml@47", "crd:crds/car.yaml@49",
+    ]);
+  });
+
+  it("resolves files, folders to their kustomization file and components, and keeps the decoys out", async () => {
+    const r = (await run())["deploy/overlays/home/kustomization.yaml"]!;
+    expect(r.filter((x) => x.resolved).map((x) => `${x.construct}:${x.to}@${x.line}`)).toEqual([
+      "resource:deploy/base/kustomization.yml@4",
+      "resource:deploy/overlays/home/stadium.yaml@5",
+      "resource:deploy/overlays/home/club-ingress.yaml@6",
+      "component:deploy/components/floodlights/kustomization.yaml@13",
+      "generator:deploy/overlays/home/line-up.txt@17",
+      "generator:deploy/overlays/home/players/roster.json@18",
+      "generator:deploy/overlays/home/club.env@20",
+      "generator:deploy/overlays/home/bench.txt@24",
+      "generator:deploy/overlays/home/keys/gate.key@28",
+      "patch:deploy/overlays/home/tune.yaml@30",
+      "patch:deploy/overlays/home/engine.patch.yaml@35",
+      "patch:deploy/overlays/home/json-patch.yaml@47",
+      "crd:deploy/overlays/home/crds/car.yaml@49",
+    ]);
+    const open = r.filter((x) => !x.resolved).map((x) => x.to);
+    expect(open).toContain("deploy/overlays/home/missing.yaml");
+    expect(open.some((p) => p.includes("elsewhere"))).toBe(true);
+    expect(r.some((x) => /github|example\.com|pitch\.yaml|captain|replicas/.test(x.to))).toBe(false);
+    expect((await run())["deploy/base/kustomization.yml"]).toEqual([{ to: "deploy/base/engine.yaml", construct: "resource", line: 2, resolved: true }]);
+  });
+
+  it("never asks the filesystem about a path outside the root", async () => {
+    const asked: string[] = [];
+    await infraReferences({
+      composeFiles: [], dockerfiles: [], files: [], kustomizationFiles: ["kustomization.yaml"],
+      read: () => "resources:\n  - ../x\n  - ./../x\n  - a/../../x\n  - ..\\x\n  - /abs\n  - C:/x\npatches:\n  - path: ../../p.yaml\nconfigMapGenerator:\n  - name: a\n    files:\n      - k=../../f\n",
+      exists: async (f) => { asked.push(f); return false; },
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("reads a long file in linear time", async () => {
+    const t = Date.now();
+    await infraReferences({
+      composeFiles: [], dockerfiles: [], files: [], kustomizationFiles: ["kustomization.yaml"],
+      read: () => " ".repeat(300000) + "\nresources:\n" + "  - a.yaml # c\n".repeat(20000) + "  " + " #".repeat(100000) + "\nconfigMapGenerator:\n- name: x\n  files:\n" + "  - k=v#".repeat(20000),
+      exists: async () => false,
+    });
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+});
+
+describe("a kustomization in an analysis", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-kustomize-refs-"));
+    const root = join(dir, "app");
+    const files: Record<string, string> = {
+      "deploy/base/kustomization.yaml": "resources:\n  - stadium.yaml\nconfigMapGenerator:\n  - name: squad\n    files:\n      - line-up.txt\n",
+      "deploy/base/stadium.yaml": "kind: Deployment\n",
+      "deploy/base/line-up.txt": "nine\n",
+      "deploy/overlays/home/kustomization.yaml": "resources:\n  - ../../base\n",
+      "src/club.ts": "export const club = 1;\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+    const out = join(dir, "out");
+    await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false, stableOutput: true });
+    summary = await loadReportSummary(out);
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("states the edges, keeps them out of componentGraph, and impact on a named file lists the kustomization", () => {
+    expect(summary.fileReferences!["deploy/overlays/home/kustomization.yaml"]).toEqual([
+      { to: "deploy/base/kustomization.yaml", construct: "resource", line: 2, resolved: true },
+    ]);
+    expect(summary.fileReferences!["deploy/base/kustomization.yaml"]!.map((r) => `${r.construct}:${r.to}`)).toEqual([
+      "resource:deploy/base/stadium.yaml", "generator:deploy/base/line-up.txt",
+    ]);
+    expect(summary.componentGraph["deploy/base/kustomization.yaml"] ?? []).not.toContain("deploy/base/line-up.txt");
+    const impact = JSON.stringify(computeImpactDiff(summary, ["deploy/base/line-up.txt"]));
+    expect(impact).toContain("deploy/base/kustomization.yaml");
+    expect(impact).toContain("deploy/overlays/home/kustomization.yaml");
   });
 });
