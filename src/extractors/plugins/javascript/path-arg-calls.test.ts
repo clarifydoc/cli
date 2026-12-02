@@ -35,9 +35,23 @@ await sendRequest(\`\${API_BASE_URL}/clubs/all\`);`)).toEqual([
 
 describe("a bare word handed to a helper", () => {
   it("records the site with its verb, and none for a label call", async () => {
-    expect(await sitesOf(`await send("players", "POST");
-logger.info("players"); t("players"); console.log("players");`)).toEqual([
-      { callee: "send", args: ["players", "POST"], line: 1, method: "POST", bare: true },
+    expect(await sitesOf(`import { Info } from "./log";
+import { ref } from "vue";
+function submit() {}
+await submit("players", "POST");
+logger.info("players"); t("players"); console.log("players"); Info("players"); ref("players"); other("players");`)).toEqual([
+      { callee: "submit", args: ["players", "POST"], line: 4, method: "POST", bare: true },
+      { callee: "Info", args: ["players"], line: 5, bare: true },
+    ]);
+  });
+
+  it("records a method of this or of a module binding, not of an unknown receiver or a builtin member", async () => {
+    expect(await sitesOf(`import clubs from "./clubs";
+import pkg from "pkg";
+const cache = new Map();
+class Squad { load() { this.stats("overview"); clubs.fetchStats("form"); cache.get("k"); el.closest("li"); other.stats("x"); pkg.stats("y"); } }`)).toEqual([
+      { callee: "stats", args: ["overview"], line: 4, bare: true },
+      { callee: "fetchStats", args: ["form"], line: 4, bare: true },
     ]);
   });
 });

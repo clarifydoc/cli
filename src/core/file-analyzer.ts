@@ -806,7 +806,9 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     }
     const filePathReads = hooks?.filePathReads?.(tree, sourceText);
     if (filePathReads && filePathReads.length > 0) analysis.filePathReads = filePathReads;
-    const pathArgCalls = hooks?.pathArgCalls?.(tree, sourceText);
+    // A bare-word site (`send("club-1")`) in a test names a fixture, never an endpoint's parameter: not kept.
+    const testFile = isTestFile(analysis.filePath, analysis.language);
+    const pathArgCalls = hooks?.pathArgCalls?.(tree, sourceText)?.filter((site) => !(site.bare && testFile));
     if (pathArgCalls && pathArgCalls.length > 0) analysis.pathArgCalls = pathArgCalls;
     const domBindings = hooks?.domBindings?.(tree, sourceText);
     if (domBindings && domBindings.length > 0) analysis.domBindings = domBindings;

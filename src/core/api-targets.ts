@@ -532,7 +532,7 @@ function fieldClass(classes: ClassIndex, ref: ClassRef, field: string, namesakes
 
 /** The rows one call site of a factory adds: each factory row with the site's literals in its holes. */
 function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: string, site: PathArgCall, rows: FactoryRow[], known: ReadonlySet<string>, factoryState: ReadonlyMap<ApiCall, { filled: number }>): number {
-  // A bare word in a test names a fixture (`"container-1"`), not an endpoint's parameter.
+  // A bare word in a test names a fixture (`"club-1"`), not an endpoint's parameter.
   if (site.bare && isTestFile(filePath)) return 0;
   let chosen = rows;
   let method: string | null = null;

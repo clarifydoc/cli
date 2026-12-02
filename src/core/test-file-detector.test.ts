@@ -59,6 +59,8 @@ describe("isTestFile — per-language filename conventions", () => {
     ["handlers/server_test.go", "go"],
     ["tests_test.go", "go"],
     ["pkg/foo.cy.ts", "typescript"],
+    ["src/club.typecheck.ts", "typescript"],
+    ["src/club.test-d.ts", "typescript"],
     ["src/login-spec.tsx", "typescript"],
     ["src/login_spec.js", "javascript"],
     ["src/components/ClubCard.story.vue", "typescript"],

@@ -19,7 +19,7 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * shared NOISE_CALLS set (extraction-side noise filter) — both lists describe
  * the same "ubiquitous JS member names" domain and must not drift apart.
  */
-const JS_BUILTIN_MEMBERS = [...new Set([
+export const JS_BUILTIN_MEMBERS = [...new Set([
   ...NOISE_CALLS,
   // Set/Map/collections
   "add", "delete", "has", "get", "set", "clear",
@@ -72,6 +72,7 @@ const JS_TEST_PATTERNS: readonly RegExp[] = [
   /[._-]spec\.[cm]?[jt]sx?$/i,
   /[._-]test\.[cm]?[jt]sx?$/i,
   /\.cy\.[cm]?[jt]sx?$/i,
+  /\.(?:typecheck|test-d)\.[cm]?[jt]sx?$/i,
   STORY_FILE,
 ];
 

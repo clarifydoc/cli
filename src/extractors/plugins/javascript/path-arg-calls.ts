@@ -1,5 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { PathArgCall } from "../../../types/analysis.js";
+import { JS_BUILTIN_MEMBERS } from "./manifest.js";
 import { enclosingFunctionNode, FUNCTION_NODE, paramNames, stripQuotes } from "../../shared/node-helpers.js";
 
 /** Cheap gate: some call takes a string/template starting with `/` (or `./`, `api/`, `${BASE}/`…) as an argument. */
@@ -11,11 +12,45 @@ const PATH_SHAPED = /^(?:\/[\w-]|[.]?[\w-]+\/|\$\{[\w$.]+\}\/[\w-]|\$\{this\.[\w
 /** A bare word handed as an argument (`send("players", "POST")`): a path only where the callee turns out to be a request factory. */
 const BARE_WORD = /^[A-Za-z][\w-]*$/;
 
-/** Callees whose string arguments are labels and keys, never paths: logging, translation, DOM, storage, events. */
-const LABEL_CALLEE = /^(?:t|\$t|tc|i18n|translate|trans|gettext|log|info|warn|warning|error|debug|trace|print|println|emit|on|once|off|addListener|addEventListener|removeEventListener|getElementById|querySelector|querySelectorAll|getItem|setItem|removeItem|describe|it|test|expect|import|use|set|has|add|push|includes|startsWith|endsWith|indexOf|split|join|replace|test|match|dispatch|commit|get|getAttribute|setAttribute|createElement|classList|toggle|contains|require)$/i;
+/**
+ * Callees beyond the builtin members (`JS_BUILTIN_MEMBERS`) whose string arguments are labels and keys, never paths:
+ * translation, DOM, storage, events, test runners. Case-sensitive (`Info`, `T` are project names).
+ */
+const LABEL_CALLEE = new Set([
+  "t", "$t", "tc", "i18n", "translate", "trans", "gettext", "trace", "warning", "print", "println",
+  "emit", "on", "once", "off", "addListener", "addEventListener", "removeEventListener",
+  "getElementById", "querySelector", "querySelectorAll", "closest", "getItem", "setItem", "removeItem",
+  "describe", "it", "test", "expect", "use", "dispatch", "commit", "getAttribute", "setAttribute",
+  "createElement", "toggle", "contains", "require", "import",
+]);
+
+/** Names the module itself declares or imports: the objects a bare-word helper call can be made on. */
+function moduleBindings(root: Node): Set<string> {
+  const names = new Set<string>();
+  const addPattern = (n: Node | null): void => {
+    if (!n) return;
+    if (n.type === "identifier") names.add(n.text);
+    else for (const c of n.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"])) if (c) names.add(c.text);
+  };
+  for (const st of root.namedChildren) {
+    const decl = st.type === "export_statement" ? (st.childForFieldName("declaration") ?? st) : st;
+    if (decl.type === "import_statement") {
+      // Only the project's own modules (relative, `@/`, `~/`, `#alias`): a package's functions are no project factory.
+      const source = decl.childForFieldName("source")?.text.slice(1, -1) ?? "";
+      if (/^(?:\.|@\/|~|#|src\/)/.test(source)) for (const c of decl.namedChildren) if (c.type === "import_clause") addPattern(c);
+    } else if (decl.type === "lexical_declaration" || decl.type === "variable_declaration") {
+      for (const d of decl.namedChildren) if (d.type === "variable_declarator") addPattern(d.childForFieldName("name"));
+    } else if (/^(?:class|function|generator_function|abstract_class)_declaration$/.test(decl.type)) {
+      addPattern(decl.childForFieldName("name"));
+    }
+  }
+  return names;
+}
 
 /** Some call takes a bare-word string as an argument. */
 const BARE_ARGUMENT = /[(,]\s*['"`][A-Za-z][\w-]*['"`]\s*[,)]/;
+
+const BUILTIN_MEMBER = new Set(JS_BUILTIN_MEMBERS);
 
 const VERB = /^(?:get|post|put|patch|delete|head|options)$/i;
 
@@ -43,6 +78,7 @@ export function extractPathArgCalls(tree: Tree, sourceText: string): PathArgCall
   const urlObjects = moduleUrlObjects(tree.rootNode);
   if (!PATH_ARGUMENT.test(sourceText) && !BARE_ARGUMENT.test(sourceText) && !FORWARD_GATE.test(sourceText) && urlObjects.size === 0) return [];
   const out: PathArgCall[] = [];
+  let bindings: Set<string> | null = null;
   for (const call of tree.rootNode.descendantsOfType("call_expression")) {
     if (!call) continue;
     const fn = call.childForFieldName("function");
@@ -64,7 +100,7 @@ export function extractPathArgCalls(tree: Tree, sourceText: string): PathArgCall
     const pathShaped = args.some((a) => a !== null && (PATH_SHAPED.test(a) || /^\$\{[\w$]+(?:\.[\w$]+)?\}$/.test(a)));
     // A bare word (`send("players", "POST")`) makes a site only for a callee that is no label function; core
     // expands it against a request factory of that name and adds nothing for any other callee.
-    const bareOnly = !pathShaped && !LABEL_CALLEE.test(callee) && args.some((a) => a !== null && BARE_WORD.test(a) && !VERB.test(a));
+    const bareOnly = !pathShaped && bareCallee(fn!, callee, (bindings ??= moduleBindings(tree.rootNode))) && args.some((a) => a !== null && BARE_WORD.test(a) && !VERB.test(a));
     if (!pathShaped && !bareOnly) continue;
     // `` `…/download/${endpoint}` `` where `const endpoint = a ? Kind.Club : 'player'`: one URL per value, the site's own choice.
     const argAlternatives = args.map((a, i) => (argNodes[i]?.type === "identifier" && a ? choiceUrls(call, a) : undefined));
@@ -78,6 +114,17 @@ export function extractPathArgCalls(tree: Tree, sourceText: string): PathArgCall
     out.push({ callee, args, ...(argAlternatives.some((x) => x) ? { argAlternatives: argAlternatives.map((x) => x?.slice(1) ?? null) } : {}), line: call.startPosition.row + 1, ...(method ? { method } : {}), ...(ownMethod ? { receiver: object!.text } : {}), ...(bareOnly ? { bare: true as const } : {}) });
   }
   return out;
+}
+
+/**
+ * A bare-word site only for a function, or a method of `this` or of an object, that the module declares or imports from the project (not a label
+ * function, not a builtin member): `el.closest("x")` and `map.get("k")` hand a word, not a path.
+ */
+function bareCallee(fn: Node, callee: string, bindings: ReadonlySet<string>): boolean {
+  if (LABEL_CALLEE.has(callee) || BUILTIN_MEMBER.has(callee)) return false;
+  if (fn.type === "identifier") return bindings.has(callee);
+  const object = fn.childForFieldName("object");
+  return object?.type === "this" || (object?.type === "identifier" && bindings.has(object.text));
 }
 
 /**
