@@ -60,7 +60,7 @@ export function withDescribedClass(line: string, fn: FunctionInfo): string {
  * `described_class` is the described constant itself, so a call through it is read as a call on
  * that constant (`described_class.new(…)` → `League::Club.new`) at the column it is written.
  */
-function callsOver(code: readonly string[], from: number, to: number, owned: ReadonlySet<number>, prefixes: string[], patterns: CallPattern[], subject: string | undefined): CallInfo[] {
+export function callsOver(code: readonly string[], from: number, to: number, owned: ReadonlySet<number>, prefixes: string[], patterns: CallPattern[], subject: string | undefined): CallInfo[] {
   const shifts = new Map<number, number[]>();
   // Only the block's own range is read; the scan sees an array as long as the file's up to `to`.
   const body: string[] = new Array<string>(to + 1);

@@ -7,9 +7,9 @@ import { conventionReachability } from "../shared/reachability-kit.js";
  * through it.
  */
 export const bashReachability = conventionReachability({
-  extensions: [".sh", ".bash"],
+  extensions: [".sh", ".bash", ".bats"],
   // `source ./.bashrc` is recorded as `.bashrc` (leading-dot basename, no slash).
   importPath: (source) => (/^\.{0,2}\/|^\.[^/]+$|\.(?:sh|bash)$/.test(source) ? source : null),
   names: { functions: true, stem: true },
-  passiveFiles: [[/\.(?:sh|bash)$|^\.(?:bashrc|zshrc|profile|bash_profile)$/, "shell script"]],
+  passiveFiles: [[/\.(?:sh|bash|bats)$|^\.(?:bashrc|zshrc|profile|bash_profile)$/, "shell script"]],
 });

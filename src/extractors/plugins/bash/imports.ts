@@ -4,7 +4,7 @@ import type { ImportInfo, ExportInfo, Language } from "../../../types/analysis.j
 import { commandArgs, commandName, operandText } from "./commands.js";
 
 /** The script's own directory, as scripts spell it: `$(dirname "$0")`, `${BASH_SOURCE%/*}`, … */
-const SCRIPT_DIR_RE = /^(?:\$\(\s*dirname\s+["']?\$(?:0|\{?BASH_SOURCE(?:\[0\])?\}?)["']?\s*\)|\$\{BASH_SOURCE(?:\[0\])?%\/\*\}|\$\(\s*cd\s+["']?\$\(\s*dirname\s+[^)]*\)["']?\s*(?:&&|;)\s*pwd\s*\))/;
+const SCRIPT_DIR_RE = /^(?:\$\{?BATS_TEST_DIRNAME\}?|\$\(\s*dirname\s+["']?\$(?:0|\{?BASH_SOURCE(?:\[0\])?\}?)["']?\s*\)|\$\{BASH_SOURCE(?:\[0\])?%\/\*\}|\$\(\s*cd\s+["']?\$\(\s*dirname\s+[^)]*\)["']?\s*(?:&&|;)\s*pwd\s*\))/;
 
 /**
  * Shell imports:

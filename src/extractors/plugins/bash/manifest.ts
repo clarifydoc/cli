@@ -14,7 +14,7 @@ export const bashManifest: LanguagePluginManifest = {
   shebangInterpreterNames: ["bash", "sh", "dash"],
   family: "shell",
   parsing: "tree-sitter",
-  extensions: [".sh", ".bash"],
+  extensions: [".sh", ".bash", ".bats"],
   // Shell rc files sourced as `source ./.bashrc` — claimed by basename so discovery
   // admits them (glob `dot: false` still matches an explicit `**/.bashrc`) without
   // opening every hidden file: only those basenames are admitted. `resolveTarget` / `resolveImportSource` match such a
@@ -26,5 +26,5 @@ export const bashManifest: LanguagePluginManifest = {
   // `source lib.sh` puts lib.sh's functions in scope by name: a bare call the file does not define links to the ONE
   // sourced file that does (`import-file`). A script run by path is an import with `executes: true` and shares nothing.
   importsShareScope: true,
-  testFilePatterns: [/(?:^|\/)tests?\/.*\.(?:sh|bash)$/, /_test\.(?:sh|bash)$/],
+  testFilePatterns: [/(?:^|\/)tests?\/.*\.(?:sh|bash)$/, /_test\.(?:sh|bash)$/, /\.bats$/],
 };

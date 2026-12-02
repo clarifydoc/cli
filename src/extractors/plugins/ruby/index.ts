@@ -1,5 +1,6 @@
 import { rubyBaseRefOf } from "./service-config.js";
 import { rspecFunctions, withDescribedClass } from "./rspec.js";
+import { attachMinitestBlocks } from "./minitest-blocks.js";
 import { rubyBlockEndsOf, rubyCallLinesOf, rubyCodeLinesOf } from "./blocks.js";
 import { extractRubyScheduledJobs } from "./scheduled-jobs.js";
 import { addJobDispatchCalls, extractJobQueueSources } from "./active-job.js";
@@ -1695,7 +1696,8 @@ export const rubySpec: RegexLangSpec = {
     return rows;
   },
   // Where each call's arguments come from (a request value, a parameter), for `paramColumns`.
-  postProcessClasses: (lines, classes) => {
+  postProcessClasses: (lines, classes, filePath) => {
+    attachMinitestBlocks(lines, classes, filePath ?? "", rubySpec.callPatterns ?? []);
     withRubyArgOriginsInClasses(lines, classes);
     statePathIds(classes);
     return classes;

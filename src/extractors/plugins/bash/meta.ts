@@ -5,11 +5,14 @@ import { BashFunctionExtractor } from "./functions.js";
 import { BashImportExtractor } from "./imports.js";
 import { BashDataSourceExtractor } from "./data-sources.js";
 import { bashReachability } from "./reachability.js";
+import { batsSource, isBatsFile } from "./bats.js";
 
 export const bashMeta: LanguagePluginMeta = {
   // Dead-code reachability (see reachability.ts).
   reachability: bashReachability,
   ...bashManifest,
+  // bats test files: `@test` blocks as test functions (see bats.ts).
+  preprocess: (raw, relativePath) => (isBatsFile(relativePath) ? batsSource(raw) : null),
   functionsClasses: new BashFunctionExtractor(),
   importsExports: new BashImportExtractor(),
   dataSources: new BashDataSourceExtractor(),
