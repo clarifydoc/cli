@@ -43,6 +43,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 | `nim/` | [Nim](nim/AGENTS.md) |
 | `nix/` | [Nix](nix/AGENTS.md) |
 | `gdscript/` | [GDScript](gdscript/AGENTS.md) |
+| `robot/` | [Robot Framework](robot/AGENTS.md) |
 | `objc/` | [Objective-C](objc/AGENTS.md) |
 | `ocaml/` | [OCaml](ocaml/AGENTS.md) |
 | `openapi/` | [OpenAPI and AsyncAPI](openapi/AGENTS.md) — `jsight/` and `wsdl/` have no file |
