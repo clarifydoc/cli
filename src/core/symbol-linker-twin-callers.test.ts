@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { buildSymbolLinks } from "./symbol-linker.js";
-import { dedupSymbolLinks } from "./symbol-dedup.js";
+import { dedupSymbolLinks, dedupSymbolLinksAppend, markTwinCaller } from "./symbol-dedup.js";
+import { deduplicateLinks } from "../lsp/lsp-enhancer.js";
+import type { SymbolLink } from "../types/analysis.js";
 import { qualifyNestedSymbols } from "./owner-paths.js";
 import type { CallInfo, FileAnalysis, FunctionInfo, ProjectAnalysis } from "../types/analysis.js";
 
@@ -67,5 +69,36 @@ describe("two nested functions of one name calling one callee", () => {
   it("one function redefined at top level stays one link", () => {
     const f = file("a.py", "python", [fn("kickoff", 1, 1), fn("run", 3, 3, [call("kickoff", 3)]), fn("run", 5, 5, [call("kickoff", 5)])]);
     expect(rows([f]).filter((r) => r.endsWith("-> kickoff"))).toHaveLength(1);
+  });
+});
+
+describe("twin callers through the later dedupes", () => {
+  const twin = (id: string, line: number, extra: Partial<SymbolLink> = {}): SymbolLink => {
+    const l = { sourceFile: "forms.jsx", sourceSymbol: "handleSave", sourceLine: line, callName: "saveClub", targetFile: "api.js", targetSymbol: "saveClub", targetLine: 1, confidence: "EXTRACTED", ...extra } as SymbolLink;
+    markTwinCaller(l, id);
+    return l;
+  };
+
+  it("dedupSymbolLinksAppend keeps both twins, also through the from-scratch fallback", () => {
+    const first = dedupSymbolLinks([twin("ClubForm.handleSave", 3), twin("PlayerForm.handleSave", 7)]);
+    expect(first).toHaveLength(2);
+    // A copy of the array has no memo: the fallback re-dedupes every link from scratch.
+    expect(dedupSymbolLinksAppend([...first], [twin("PlayerForm.handleSave", 7)])).toHaveLength(2);
+    expect(dedupSymbolLinksAppend(first, [twin("ClubForm.handleSave", 3)])).toHaveLength(2);
+  });
+
+  it("a twin whose link merged viaUsage keeps its mark for a later re-dedupe", () => {
+    const usage = (line: number) => [{ file: "forms.jsx", line }];
+    const merged = dedupSymbolLinks([
+      twin("ClubForm.handleSave", 3, { viaUsage: usage(1) }), twin("ClubForm.handleSave", 3, { viaUsage: usage(2) }),
+      twin("PlayerForm.handleSave", 7, { viaUsage: usage(5) }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]!.viaUsage).toHaveLength(2);
+    expect(dedupSymbolLinks([...merged])).toHaveLength(2);
+  });
+
+  it("the LSP enhancer's dedupe keeps both twins", () => {
+    expect(deduplicateLinks([twin("ClubForm.handleSave", 3), twin("PlayerForm.handleSave", 7)])).toHaveLength(2);
   });
 });

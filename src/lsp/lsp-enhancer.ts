@@ -14,6 +14,7 @@ import type {
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import type { DiscoveredFile } from "../core/file-discovery.js";
 import { LspManager } from "./lsp-manager.js";
+import { symbolLinkKey } from "../core/symbol-dedup.js";
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
 import { buildInterfaceImplMap, closestByDir, type InterfaceImplInfo } from "../core/symbol-linker.js";
 
@@ -764,14 +765,14 @@ function shouldSkipCall(
   return resolvedSet.has(key);
 }
 
-function deduplicateLinks(links: SymbolLink[]): SymbolLink[] {
+export function deduplicateLinks(links: SymbolLink[]): SymbolLink[] {
   // Keep the highest-confidence entry per key so an AST-EXTRACTED link is never
   // silently overwritten by an LSP-INFERRED duplicate that happened to arrive later.
   const seen = new Map<string, number>();
   const deduped: SymbolLink[] = [];
 
   for (const link of links) {
-    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}`;
+    const key = symbolLinkKey(link);
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);

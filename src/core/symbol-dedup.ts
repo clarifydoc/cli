@@ -172,6 +172,32 @@ export function dedupSymbolLinksAppend(deduped: SymbolLink[], extra: readonly Sy
   return dedupInto(deduped.slice(), new Map(memo.seen), extra);
 }
 
+/**
+ * The dedupe key of a link: caller, target, normalized call name, and the marks that keep two calls apart (the
+ * overload reached, the twin caller, the inherited class). The one key every dedupe of finished links uses.
+ */
+export function symbolLinkKey(link: SymbolLink): string {
+  return [
+    link.sourceFile,
+    link.sourceSymbol,
+    link.targetFile,
+    link.targetSymbol,
+    normalize(link.callName),
+    OVERLOAD_LINKS.has(link) ? link.targetLine : "",
+    TWIN_CALLERS.get(link) ?? "",
+    // An inherited method reached on two classes is two calls, each moved onto its class's member later.
+    link.viaType ? `${link.viaTypeFile ?? ""}:${link.viaType}` : "",
+  ].join("::");
+}
+
+/** `copy` stands for `from`: it carries the marks the dedupe keys read, which a spread drops. */
+export function carryDedupeMarks(from: SymbolLink, copy: SymbolLink): SymbolLink {
+  if (OVERLOAD_LINKS.has(from)) OVERLOAD_LINKS.add(copy);
+  const twin = TWIN_CALLERS.get(from);
+  if (twin !== undefined) TWIN_CALLERS.set(copy, twin);
+  return copy;
+}
+
 function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: readonly SymbolLink[]): SymbolLink[] {
   for (const link of links) {
     // Include sourceSymbol so distinct callers (e.g. route handler vs.
@@ -179,17 +205,7 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
     // The normalization on callName is the only loosening over the upstream
     // dedup — it catches case/punctuation variants pointing at the same
     // target symbol from the same caller.
-    const key = [
-      link.sourceFile,
-      link.sourceSymbol,
-      link.targetFile,
-      link.targetSymbol,
-      normalize(link.callName),
-      OVERLOAD_LINKS.has(link) ? link.targetLine : "",
-      TWIN_CALLERS.get(link) ?? "",
-      // An inherited method reached on two classes is two calls, each moved onto its class's member later.
-      link.viaType ? `${link.viaTypeFile ?? ""}:${link.viaType}` : "",
-    ].join("::");
+    const key = symbolLinkKey(link);
 
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
@@ -214,7 +230,7 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
     if (existing.viaUsage || link.viaUsage) {
       const viaUsage = existing.viaUsage && link.viaUsage ? mergeUsages(existing.viaUsage, link.viaUsage) : undefined;
       const { viaUsage: _drop, ...rest } = kept;
-      kept = viaUsage ? { ...rest, viaUsage } : rest;
+      kept = carryDedupeMarks(kept, viaUsage ? { ...rest, viaUsage } : rest);
     }
     result[existingIdx] = kept;
   }
