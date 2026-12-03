@@ -605,6 +605,14 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
   };
 }
 
+/** A file's functions by the names its links carry before owner paths are applied: the function's name, a method's `Class.method`. */
+function writtenIds(file: Pick<FileAnalysis, "functions" | "classes">): ReturnType<typeof functionIds> {
+  return [
+    ...file.functions.map((fn) => ({ symbol: fn.name, fn })),
+    ...file.classes.flatMap((c) => c.methods.map((fn) => ({ symbol: `${c.name}.${fn.name}`, fn, owner: c }))),
+  ];
+}
+
 /** Tests named per blast row: each test reaching any function of the file once, nearest first, capped. */
 export const BLAST_TEST_SAMPLE_CAP = 10;
 
@@ -620,6 +628,8 @@ export function attachTestReach(
   blastRadius: BlastRadiusInfo[],
   summary: ReachSummary,
   analyses: ReadonlyArray<Pick<FileAnalysis, "filePath" | "functions" | "classes"> & Partial<Pick<FileAnalysis, "excludedFromDefaultBuild">>>,
+  /** The links name symbols as the files write them (`Rooms::ClubsController.show`), not by owner-path ids: the run, before `qualifyNestedSymbols`. */
+  writtenNames = false,
 ): number {
   const testCode = testCodeIndex(summary);
   const walker = testReachWalker(summary, 6, testCode, testCaseRule(summary, testCode), testStandIn(summary, testCode));
@@ -633,7 +643,7 @@ export function attachTestReach(
     const targets =
       !file || file.excludedFromDefaultBuild || testCode.isTestFile(path)
         ? []
-        : functionIds(file)
+        : (writtenNames ? writtenIds(file) : functionIds(file))
             .filter(({ symbol, fn, owner }) => !fn.synthetic && (owner || fn.name !== "<setup>") && !declared.has(symbol))
             .map(({ symbol }) => ({ file: path, symbol }));
     hit = { functions: targets.length, reach: targets.length ? walker(targets) : new Map() };

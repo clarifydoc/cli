@@ -456,7 +456,7 @@ export interface QualifyCounts {
  * section states. A `symbolReach` row states no line, so a name that stands for two declarations stays as written.
  *
  * Sections rewritten here (the registry): `symbolLinks`, `complexity`, `symbolDataAccess`, `symbolReach` (+ effects),
- * `dataFlows` hops, member effects, `symbolSignatures`, profile `topSymbols`, `blastRadius` exported symbols /
+ * `dataFlows` hops, member effects, `symbolSignatures`, `testFunctions` rows, profile `topSymbols`, `blastRadius` exported symbols /
  * type-usage sites, `entryPoints[].handler`, same-file `routeMap[].handler`, `deadCode.exports`.
  */
 export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonly FileAnalysis[], rowLines?: RowLines): QualifyCounts {
@@ -528,6 +528,12 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     const line = rowLines?.get(g);
     const q = line === undefined ? undefined : indexes.get(g.file)?.functionSymbol(g.symbol, line);
     if (q !== undefined) g.symbol = q;
+  }
+  // A test function row names its function like a link does (`Rooms.ClubsControllerTest.lists`), so a reader of the finished summary finds a link's caller among the rows.
+  for (const [file, rows] of Object.entries(project.testFunctions ?? {})) {
+    const ix = indexes.get(file);
+    if (!ix) continue;
+    for (const t of rows) t.symbol = ix.functionSymbol(t.symbol, t.line);
   }
   const top = (file: string, rows: Array<{ symbol: string; line: number }>): void => {
     const ix = indexes.get(file);

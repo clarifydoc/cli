@@ -45,6 +45,7 @@ import { joinTestNavigations, pagePartsOf } from "./test-navigations.js";
 import { linkRenderedViews } from "./rendered-views.js";
 import { linkScreenCallers, linkScreenTransfers } from "./screen-callers.js";
 import { linkOwnViewPosts } from "./own-view-posts.js";
+import { resolveRouteNameRequests } from "./route-name-requests.js";
 import { runProjectPasses } from "../extractors/project-passes.js";
 import { resolveRouterMounts } from "../extractors/shared/router-mounts.js";
 import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
@@ -1643,6 +1644,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // (`${this.baseUrl}series/1`) is split off into `baseExpr`, so the linker
   // treats it as an unknown prefix instead of a path segment.
   finalizeApiTargets(allApiCalls);
+  // A test request that names its route by URL helper (`get club_url`) takes the path of the route of that name.
+  resolveRouteNameRequests(allApiCalls, allRoutes, (f) => analysisByPath.get(f)?.projectId);
   // A call through a client instance requests the client's base + its path.
   applyHttpClientBases(allApiCalls, allAnalyses, importIndex);
   // Where each call goes: its base followed through the client it is made
@@ -2442,7 +2445,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   }
   // Tests reaching each file, and the dependents no test reaches (one walker for the run).
   const testReachStart = performance.now();
-  const testReachRows = attachTestReach(blastRadius, { symbolLinks, fileLayerMap, testFunctions, fileProjects, routeMap: allRoutes, mockedModules, classGraph }, allAnalyses);
+  const testReachRows = attachTestReach(blastRadius, { symbolLinks, fileLayerMap, testFunctions, fileProjects, routeMap: allRoutes, mockedModules, classGraph }, allAnalyses, true);
   if (testReachRows > 0) progress.detail(`  Tests reaching files: ${testReachRows} of ${blastRadius.length} file(s) (${Math.round(performance.now() - testReachStart)} ms)`);
   const verdictCount = attachRiskVerdicts(blastRadius, {
     analyses: allAnalyses,

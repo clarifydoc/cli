@@ -3320,6 +3320,13 @@ export interface DataSourceInfo {
    */
   httpMethod?: string;
   /**
+   * An api-call that names its route by the URL helper the framework derives from the route's name
+   * (a Rails test's `get room_messages_url(room)` → `room_messages`) and states no path: core joins
+   * it to the one route of that name in the caller's sub-project (`resolveRouteNameRequests`), which
+   * sets `target`. Unresolved, the row stays without a target and links to nothing.
+   */
+  routeName?: string;
+  /**
    * For queue kinds: the broker destination — exchange (RabbitMQ publish),
    * queue (consume / sendToQueue), or topic (Kafka). May be a non-literal
    * expression's source text (`_eventConsumerConfiguration.Queue`) when the
