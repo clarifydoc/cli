@@ -134,6 +134,18 @@ export function markOverloadLink(link: SymbolLink): void {
 }
 
 /**
+ * The id a link's caller gets in the last pass where its file declares that name twice (two nested `handleSave`s,
+ * one per component): both twins reaching one callee are two edges. A link stays unmarked, and keys as before, when
+ * its caller's name is declared once.
+ */
+const TWIN_CALLERS = new WeakMap<SymbolLink, string>();
+
+/** Mark a link whose caller is one of several same-named functions of its file; `id` is the caller's final id. */
+export function markTwinCaller(link: SymbolLink, id: string): void {
+  TWIN_CALLERS.set(link, id);
+}
+
+/**
  * Collapse duplicate symbol links: the same caller, target symbol and
  * (normalized) call name keep one edge (one per overload reached). The higher-confidence duplicate wins;
  * on a tie a row whose line spells the call beats one a macro's body makes (`viaMacro`), then the earliest
@@ -174,6 +186,7 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
       link.targetSymbol,
       normalize(link.callName),
       OVERLOAD_LINKS.has(link) ? link.targetLine : "",
+      TWIN_CALLERS.get(link) ?? "",
       // An inherited method reached on two classes is two calls, each moved onto its class's member later.
       link.viaType ? `${link.viaTypeFile ?? ""}:${link.viaType}` : "",
     ].join("::");

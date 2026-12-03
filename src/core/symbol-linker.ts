@@ -42,7 +42,8 @@ import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameT
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { bestOverload, type TypeHierarchy } from "./overload-args.js";
-import { markOverloadLink } from "./symbol-dedup.js";
+import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
+import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -720,10 +721,27 @@ export function buildSymbolLinks(
   // over a fallback heuristic that happened to fire first.
   const seen = new Map<string, number>();
   const deduped: SymbolLink[] = [];
+  const twinCallers = new Map<string, OwnerIndex | null>();
+  /** Two functions of one file spelling one name (nested `handleSave`s) are told apart by the id they get last. */
+  const callerTwin = (link: SymbolLink): string => {
+    let ix = twinCallers.get(link.sourceFile);
+    if (ix === undefined) {
+      const a = (ctx.analysisAt ??= new Map(ctx.analyses.map((x) => [x.filePath, x]))).get(link.sourceFile);
+      const declared = new Set<string>();
+      let twins = false;
+      for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
+      ix = a && twins ? ownerIndex(a) : null;
+      twinCallers.set(link.sourceFile, ix);
+    }
+    if (!ix) return "";
+    const q = ix.functionContaining(link.sourceSymbol, link.sourceLine);
+    return q === link.sourceSymbol ? "" : q;
+  };
   for (const link of links) {
     // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
-    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${overloaded.has(link) ? `@${link.targetLine}` : ""}${via}`;
+    const twin = callerTwin(link);
+    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${overloaded.has(link) ? `@${link.targetLine}` : ""}${via}${twin && `^${twin}`}`;
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);
@@ -744,6 +762,11 @@ export function buildSymbolLinks(
     }
   }
 
+  // The analyzer dedupes again after later passes: the links carry their twin caller to those keys.
+  for (let i = 0; i < deduped.length; i++) {
+    const twin = callerTwin(deduped[i]!);
+    if (twin) markTwinCaller(deduped[i]!, twin);
+  }
   annotateTypeArguments(deduped, ctx);
   return deduped;
 }
