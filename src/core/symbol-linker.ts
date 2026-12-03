@@ -92,6 +92,22 @@ interface SymbolDef {
 }
 
 /**
+ * What the project-wide catalogs are built from: the files that declare types (`typeDecls`) and the symbol index
+ * without the files that keep their definitions to themselves (`sharedSymbols`). Design files (a Delphi `.dfm`) name
+ * the class their code unit declares, so only the declarations are seen or every form is ambiguous; a schema's
+ * classes (an OpenAPI fragment, a proto message, a SQL table) are data shapes, never a type a call constructs; a
+ * file stating `FileAnalysis.localDefinitions` (a notebook) is no type or name any other file means. The one place
+ * that marker is read: a file's own calls still reach its own definitions through `symbolIndex`.
+ */
+function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<typeof buildSymbolIndex>) {
+  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language) && !a.localDefinitions);
+  const hasLocal = analyses.some((a) => a.localDefinitions);
+  const localFiles = hasLocal ? new Set(analyses.filter((a) => a.localDefinitions).map((a) => a.filePath)) : null;
+  const sharedSymbols = localFiles ? new Map([...symbolIndex].filter(([file]) => !localFiles.has(file))) : symbolIndex;
+  return { typeDecls, sharedSymbols };
+}
+
+/**
  * Build a cross-file symbol link table that maps every resolvable call
  * to the function/method definition it targets.
  *
@@ -216,16 +232,9 @@ export function buildSymbolLinks(
     : [...input].sort(byOrdinalKey((a) => a.filePath));
   placeNamespacedParts(analyses);
   const symbolIndex = buildSymbolIndex(analyses);
-  const analysisOfPath = new Map(analyses.map((a) => [a.filePath, a]));
   const projectOf = new Map(analyses.map((a) => [a.filePath, a.projectId]));
   const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));
-  // Design files (a Delphi `.dfm`) name the class their code unit declares;
-  // the type catalogs see only the declarations, or every form is ambiguous.
-  // A schema's classes (an OpenAPI fragment, a proto message, a SQL table) are
-  // data shapes, never a type a call constructs: they stay out as well.
-  // A file whose definitions are its own (`FileAnalysis.localDefinitions`, a notebook) is no type or name any other file means.
-  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language) && !a.localDefinitions);
-  const sharedSymbols = analyses.some((a) => a.localDefinitions) ? new Map([...symbolIndex].filter(([file]) => !analysisOfPath.get(file)?.localDefinitions)) : symbolIndex;
+  const { typeDecls, sharedSymbols } = sharedCatalogInputs(analyses, symbolIndex);
   const filePathMap = buildFilePathMap(analyses);
   const typeAliases = buildTypeAliasIndex(analyses, filePathMap);
   const packageDirectory = importDirectory ?? buildImportDirectoryResolver(analyses, subProjects);

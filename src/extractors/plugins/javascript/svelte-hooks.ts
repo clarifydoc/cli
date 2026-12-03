@@ -6,7 +6,7 @@ import {
 } from "../../../parsers/svelte-sfc.js";
 import { extractScriptBlocks } from "../../../parsers/template-tree.js";
 import { destructuredProps } from "../../shared/destructuring.js";
-import { importedBindings } from "./dispatch-map-props.js";
+import { writtenImportedBindings } from "./dispatch-map-props.js";
 import { routeFromSegments } from "./routes/file-routes.js";
 import { withMarkupExpressions } from "./markup-expressions.js";
 import { blankExceptScripts } from "../../../parsers/vue-sfc.js";
@@ -56,7 +56,7 @@ export function sveltePreprocess(
       if (Object.keys(taken.locals).length > 0) analysis.propLocals = taken.locals;
       if (sfc.template && /<[A-Z]|<[a-z]\w*\./.test(sfc.template)) {
         const own = new Set(analysis.functions.filter((f) => f.name !== "<setup>" && !f.name.includes(".")).map((f) => f.name));
-        const imported = importedBindings(analysis.imports);
+        const imported = writtenImportedBindings(analysis.imports);
         const handed = extractSvelteFunctionProps(sfc.template, (name) => own.has(name) || imported.has(name));
         if (handed.length > 0) analysis.functionProps = [...(analysis.functionProps ?? []), ...handed];
       }

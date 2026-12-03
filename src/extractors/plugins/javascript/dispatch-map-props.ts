@@ -36,29 +36,42 @@ function importOfName(imports: readonly ImportInfo[], name: string): { source: s
 export const PROJECT_SOURCE = /^(?:\.{1,2}(?:\/|$)|\/|@\/|~\/?|#)/;
 
 /**
- * Whether an import names a module of the project: written relative or rooted, or marked `rewritten` (the alias rewrite
- * changed the spelling: `@/api/clubs` → `src/api/clubs`, which no pattern tells from a package's subpath). A package name
- * never is. Every reader asks this, none keeps a pattern of its own. `isProjectFile` is the file set where the reader has
- * it (the resolver): a rewritten source must then be the exact path of an analyzed file. An extraction-time reader has none,
- * and the resolver's file-set check still guards what it hands on.
+ * Whether an import names a module of the project, from its spelling alone: written relative or rooted, or marked
+ * `rewritten` (the alias rewrite changed the spelling: `@/api/clubs` → `src/api/clubs`, which no pattern tells from a
+ * package's subpath). A package name never is. The answer of an extraction-time reader, which has no file set; the
+ * resolver's file-set check still guards what it hands on. A reader that knows the files asks `isResolvedProjectImport`.
  */
-export function isProjectImport(imp: ImportInfo, isProjectFile?: (source: string) => boolean): boolean {
-  return PROJECT_SOURCE.test(imp.source) || (imp.rewritten === true && (isProjectFile?.(imp.source) ?? true));
+export function isWrittenProjectImport(imp: ImportInfo): boolean {
+  return PROJECT_SOURCE.test(imp.source) || imp.rewritten === true;
 }
 
-/** The import binding `local`, when it names a module of the project (`isProjectImport`). */
+/** `isWrittenProjectImport`, and a rewritten source must also be the exact path of an analyzed file (`isProjectFile`). */
+export function isResolvedProjectImport(imp: ImportInfo, isProjectFile: (source: string) => boolean): boolean {
+  return PROJECT_SOURCE.test(imp.source) || (imp.rewritten === true && isProjectFile(imp.source));
+}
+
+/** The import binding `local`, when its spelling names a module of the project (`isWrittenProjectImport`). */
 export function projectImportOf(imports: readonly ImportInfo[], local: string): ImportInfo | undefined {
-  return imports.find((imp) => imp.specifiers.includes(local) && !imp.isType && !imp.executes && isProjectImport(imp));
+  return imports.find((imp) => imp.specifiers.includes(local) && !imp.isType && !imp.executes && isWrittenProjectImport(imp));
 }
 
-/** The names a file imports by name from a project module (`import { clubActions } from './actions'`), local → where from; type-only and run imports out. */
-export function importedBindings(imports: readonly ImportInfo[], isProjectFile?: (source: string) => boolean): Map<string, { source: string; name: string }> {
+function bindingsWhere(imports: readonly ImportInfo[], isProject: (imp: ImportInfo) => boolean): Map<string, { source: string; name: string }> {
   const out = new Map<string, { source: string; name: string }>();
   for (const imp of imports) {
-    if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !isProjectImport(imp, isProjectFile)) continue;
+    if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !isProject(imp)) continue;
     for (const local of imp.specifiers) if (!out.has(local)) out.set(local, { source: imp.source, name: imp.aliases?.[local] ?? local });
   }
   return out;
+}
+
+/** The names a file imports by name from a project module (`import { clubActions } from './actions'`), local → where from; type-only and run imports out. Spelling only: the extraction hooks. */
+export function writtenImportedBindings(imports: readonly ImportInfo[]): Map<string, { source: string; name: string }> {
+  return bindingsWhere(imports, isWrittenProjectImport);
+}
+
+/** `writtenImportedBindings` for the resolver: a rewritten source must be an analyzed file's path. */
+export function importedBindings(imports: readonly ImportInfo[], isProjectFile: (source: string) => boolean): Map<string, { source: string; name: string }> {
+  return bindingsWhere(imports, (imp) => isResolvedProjectImport(imp, isProjectFile));
 }
 
 /** A name a template hands a child that the file imports: a dispatch map there, for the resolver to read (`FunctionPropBinding.mapImport`). */

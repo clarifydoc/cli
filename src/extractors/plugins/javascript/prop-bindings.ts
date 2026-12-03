@@ -133,7 +133,7 @@ export function jsxFunctionProps(tree: Tree, sourceText: string, declared: Reado
       }
       // `<ClubTable actions={clubActions} />` with `clubActions` imported: a dispatch map there, which the resolver reads (`export default { … }` is the holder `default`).
       const imported = expr?.type === "identifier" && !declared.has(expr.text) ? importedBinding(expr.tree, expr.text) ?? (() => { const source = defaultImportSource(expr.tree, expr.text); return source ? { imported: "default", source } : null; })() : null;
-      // Whether the import names a project module is the alias rewrite's answer (`isProjectImport`); without the file's imports, the written form's.
+      // Whether the import names a project module is the alias rewrite's answer (`isWrittenProjectImport`); without the file's imports, the written form's.
       const project = imported && imports ? projectImportOf(imports, expr!.text) : undefined;
       if (imported && (imports ? project : PROJECT_SOURCE.test(imported.source))) out.push({ component: tag, prop: name.text, handler: expr!.text, line: attr.startPosition.row + 1, mapImport: { source: project?.source ?? imported.source, name: imported.imported } });
       // `order={orderKit}`, `order={this.orderKit}`, or an arrow passing it on: `order={(size) => orderKit(size)}`.

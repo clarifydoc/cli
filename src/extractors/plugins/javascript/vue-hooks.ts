@@ -13,7 +13,7 @@ import { addDynamicComponents } from "./dynamic-components.js";
 import { readVueDeclarations } from "./vue-declarations.js";
 import { extractOptionCallbacks } from "./option-callbacks.js";
 import { addDerivedLibraryMembers, derivedTemplateLocals, libraryHoldersOf, libraryObjectProps } from "./library-callbacks.js";
-import { dispatchMapHoldersOf, dispatchMapProps, importedBindings, importedMapProps } from "./dispatch-map-props.js";
+import { dispatchMapHoldersOf, dispatchMapProps, importedMapProps, writtenImportedBindings } from "./dispatch-map-props.js";
 import { keepPropLoops, vueArrayFunctionProps, vuePassedFunctionProps } from "./prop-bindings.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
@@ -110,7 +110,7 @@ export function vuePreprocess(
         }
         // `<ClubTable :actions="clubActions" />` with `clubActions` imported: a dispatch map there, which the resolver reads.
         if (analysis.imports.length > 0) {
-          const imported = importedBindings(analysis.imports);
+          const imported = writtenImportedBindings(analysis.imports);
           const handed = importedMapProps(extractVueFunctionProps(sfc.template, raw, (name) => imported.has(name) && !own.has(name) && !maps.has(name)), imported);
           if (handed.length > 0) analysis.functionProps = [...(analysis.functionProps ?? []), ...handed];
         }

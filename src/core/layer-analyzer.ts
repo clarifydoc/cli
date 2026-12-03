@@ -108,6 +108,8 @@ const TEST_SEGMENT_RE = /(?:^|[/\\])(?:[^/\\]*Tests?|Test[A-Z_0-9][^/\\]*)(?=$|[
 
 /** A folder of the repository (not a package segment below a source root) or the file itself named like test scaffolding. */
 function isTestScaffolding(path: string, language: Language | undefined): boolean {
+  // Every shape of the pattern holds the text `Test`, and the prefix is a part of the path: a path without it needs no prefix.
+  if (!path.includes("Test")) return false;
   return TEST_SEGMENT_RE.test(folderRolePrefix(path, language)) || TEST_SEGMENT_RE.test(path.slice(path.lastIndexOf("/") + 1));
 }
 

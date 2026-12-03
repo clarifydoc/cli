@@ -564,7 +564,13 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
       const dir = file.slice(0, file.lastIndexOf("/") + 1);
       if (row.under?.length) {
         const roots = row.under.map((u) => joinPosix(dir, u));
-        return [...casesOf].filter(([f]) => roots.some((r) => r === "" || f.startsWith(r))).flatMap(([f, rows]) => rows.map((c) => ({ file: f, symbol: c.symbol, line: c.line })));
+        const everywhere = roots.includes("");
+        const named: { file: string; symbol: string; line: number }[] = [];
+        for (const [f, rows] of casesOf) {
+          if (!everywhere && !roots.some((r) => f.startsWith(r))) continue;
+          for (const c of rows) named.push({ file: f, symbol: c.symbol, line: c.line });
+        }
+        return named;
       }
       return (byFolder.get(dir) ?? []).flatMap((f) => casesOf.get(f)!.map((c) => ({ file: f, symbol: c.symbol, line: c.line })));
     }

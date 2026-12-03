@@ -399,7 +399,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     }
     items.forEach((imp, i) => {
       // Only the spelling, from the file's bytes and the configuration: whether the path is a module of the project depends on
-      // other files, so the readers that know the file set ask it (`isProjectImport`).
+      // other files, so the readers that know the file set ask `isResolvedProjectImport`.
       if (imp.source !== written[i]) imp.rewritten = true;
     });
   };
