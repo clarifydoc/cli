@@ -71,6 +71,11 @@ describe("a member of an object of handlers handed on whole", () => {
     expect(links).toContain("<template> -actions.sellCar-> src/Showroom.tsx:Showroom.handleSell");
     expect(links).toContain("<template> -props.actions.parkCar-> src/Garage.tsx:Garage.handlePark");
   });
+  it("keeps each parent's object to its own page", () => {
+    const own = summary.symbolLinks.filter((l) => l.sourceFile === "src/CarTable.tsx" && l.callName === "actions.sellCar");
+    // Each target is reached only through the page that binds its object.
+    expect(own.map((l) => [l.targetFile, l.viaUsage?.map((u) => u.file)]).sort()).toEqual([["src/Garage.tsx", ["src/Garage.tsx"]], ["src/Showroom.tsx", ["src/Showroom.tsx"]]]);
+  });
   it("links no member the object does not hold", () => {
     expect(from("src/CarTable.tsx").some((l) => l.includes("washCar"))).toBe(false);
   });

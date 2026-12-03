@@ -56,7 +56,10 @@ export function Garage({ onDone }) {
   const cleanCar = guard(async () => { await wash(2); });
   const pending = guard(async () => { await parkCar(3); });
   const rows = useMemo(() => listCars(), []);
-  return <div><button onClick={sellCar}>sell</button><button onClick={() => cleanCar()}>wash</button><button onClick={sellCar}>sell again</button><Table rows={rows} /></div>;
+  const pick = useSelector((s) => s.picker);
+  const total = compute(() => removeCar(id));
+  const guarded = withGuard(async () => { await parkCar(4); });
+  return <div><button onClick={sellCar}>sell</button><button onClick={() => cleanCar()}>wash</button><button onClick={sellCar}>sell again</button><Table rows={rows} /><button onClick={pick}>p</button><button onClick={total}>t</button><button onClick={guarded}>g</button></div>;
 }`;
   it("names the binding's function when the name is handed to the markup,", async () => {
     const tree = await parseSource(SRC_TSX, "typescript" as never, "Garage.tsx");
@@ -67,5 +70,8 @@ export function Garage({ onDone }) {
     expect(fns.map((f) => f.name)).not.toContain("pending");
     // …and a hook that makes a value is no wrapper, though its name is handed to the markup.
     expect(fns.map((f) => f.name)).not.toContain("rows");
+    // …nor a hook or helper that hands back a value, whatever the markup does with its name; an imported wrapper spelled as one is.
+    for (const value of ["pick", "total"]) expect(fns.map((f) => f.name)).not.toContain(value);
+    expect(fns.find((f) => f.name === "guarded")!.calls.map((c) => c.name)).toEqual(["parkCar"]);
   });
 });

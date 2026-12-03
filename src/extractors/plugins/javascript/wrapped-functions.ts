@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { escapeRegex } from "../shared/path-utils.js";
 
 /** Function expressions — anonymous ones run on the enclosing function's behalf. */
 export const FUNCTION_EXPRESSIONS: ReadonlySet<string> = new Set(["arrow_function", "function_expression"]);
@@ -137,43 +138,103 @@ export function boundHandler(fn: Node): boolean {
   return handlerOf(call, exported)?.id === fn.id;
 }
 
+const FUNCTION_NODES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "function_declaration", "generator_function", "method_definition"]);
+
 /**
- * The names a component's markup hands on whole — `onClick={sellCar}`, `<Row onRemove={drop} />`: each identifier that
- * is a JSX expression container's only content, by the function holding the markup. Computed once per function and
- * tree (a component with many bindings is read once).
+ * Whether the markup of `scope` hands `name` on whole (`onClick={sellCar}`, `<Row onRemove={sellCar} />`). A nested
+ * function that takes `name` as a parameter is another binding and is not read. No memo: plugins keep no module state,
+ * and the caller only asks for a binding whose callee already proved a function wrapper.
  */
-const markupNames = new WeakMap<object, Map<number, Set<string>>>();
-function handedToMarkup(scope: Node): Set<string> {
-  let perTree = markupNames.get(scope.tree);
-  if (!perTree) markupNames.set(scope.tree, (perTree = new Map()));
-  let names = perTree.get(scope.id);
-  if (!names) {
-    perTree.set(scope.id, (names = new Set()));
-    for (const c of scope.descendantsOfType("jsx_expression")) {
-      const only = c.namedChildren.length === 1 ? c.namedChildren[0] : null;
-      if (only?.type === "identifier") names.add(only.text);
+function handedToMarkup(scope: Node, name: string): boolean {
+  const own = new RegExp(String.raw`(?<![\w$])${escapeRegex(name)}(?![\w$])`);
+  const stack: Node[] = [...scope.namedChildren];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (FUNCTION_NODES.has(n.type) && n.id !== scope.id) {
+      const params = n.childForFieldName("parameters") ?? n.childForFieldName("parameter");
+      if (params && own.test(params.text)) continue;
     }
+    if (n.type === "jsx_expression") {
+      const only = n.namedChildren.length === 1 ? n.namedChildren[0] : null;
+      if (only?.type === "identifier" && only.text === name) return true;
+    }
+    for (const c of n.namedChildren) stack.push(c);
   }
-  return names;
+  return false;
 }
 
-/** Hooks that make a value from a callback: no wrapper of a function. */
-const VALUE_HOOKS: ReadonlySet<string> = new Set(["useMemo", "useState", "useReducer", "useRef", "useEffect", "useLayoutEffect", "useInsertionEffect", "useImperativeHandle", "useSyncExternalStore", "useDeferredValue", "useTransition", "useQuery", "useMutation", "useSWR", "useAsyncData", "computed"]);
+/** The statement lists enclosing `at`, innermost first: the blocks and the program a name may be declared in. */
+function* enclosingScopes(at: Node): Generator<Node> {
+  for (let p = at.parent; p; p = p.parent) if (p.type === "statement_block" || p.type === "program") yield p;
+}
+
+/** The function a name declares in the file's scopes enclosing `site`: `function wrap(f) {…}`, `const wrap = (f) => …`, `const wrap = useCallback((f) => …, [])`. */
+function declaredFunction(site: Node, name: string): Node | null {
+  for (const scope of enclosingScopes(site)) {
+    for (const stmt of scope.namedChildren) {
+      const decl = stmt.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
+      if (!decl) continue;
+      if (decl.type === "function_declaration" && decl.childForFieldName("name")?.text === name) return decl;
+      if (decl.type !== "lexical_declaration" && decl.type !== "variable_declaration") continue;
+      for (const d of decl.namedChildren) {
+        if (d.type !== "variable_declarator" || d.childForFieldName("name")?.text !== name) continue;
+        const value = d.childForFieldName("value");
+        if (!value) return null;
+        return FUNCTION_EXPRESSIONS.has(value.type) ? value : wrappedFunction(value);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a function hands back a function: its expression body is one, or a `return` of its own (not a nested
+ * function's) returns a function written in place or one of its own parameters (`return f`).
+ */
+function returnsFunction(fn: Node): boolean {
+  const body = fn.childForFieldName("body");
+  if (!body) return false;
+  if (FUNCTION_EXPRESSIONS.has(body.type)) return true;
+  if (body.type !== "statement_block") return false;
+  const params = fn.childForFieldName("parameters")?.text ?? fn.childForFieldName("parameter")?.text ?? "";
+  const stack: Node[] = [...body.namedChildren];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (FUNCTION_NODES.has(n.type)) continue;
+    if (n.type === "return_statement") {
+      const v = n.namedChildren[0];
+      if (v && (FUNCTION_EXPRESSIONS.has(v.type) || (v.type === "identifier" && new RegExp(String.raw`(?<![\w$])${escapeRegex(v.text)}(?![\w$])`).test(params)))) return true;
+      continue;
+    }
+    for (const c of n.namedChildren) stack.push(c);
+  }
+  return false;
+}
+
+/**
+ * A project wrapper another module declares, by the name it is imported under: `useWrapAsyncOperation`, `withGuard`,
+ * `wrapAction`. The extraction sees one file, so this is the spelling alone (a hook that makes a value — `useSelector`,
+ * `useStore`, `useAtomValue`, `useQuery`, `compute`, `createSelector` — is none of these).
+ */
+const IMPORTED_WRAPPER = /^(?:use)?(?:[Ww]rap|[Ww]ith|[Gg]uard)(?:[A-Z]\w*)?$/;
 
 /**
  * The function a binding INSIDE a function made by handing it to a wrapper of the project runs —
  * `const sellCar = wrap(async () => { await removeCar(id); })` in a component whose markup passes
- * `onClick={sellCar}`. What the wrapper returns is the handler, so the binding names that function. Only a bare
- * callee and a function argument, and only a name the markup hands on whole: without that, `const run = retry(async
- * () => …)` could as well hold a promise, and its calls are the enclosing function's. A hook that makes a value
- * (`useMemo(() => rows)`, `useState(() => …)`) is no wrapper: its callback computes what the binding holds.
+ * `onClick={sellCar}`. What the wrapper returns is the handler, so the binding names that function. Only a callee
+ * known to return a function counts: one this file declares whose body returns its function argument or a function
+ * (`const wrap = (run) => async () => { try { await run(); } catch {} }`), or an imported one spelled as a wrapper
+ * (`IMPORTED_WRAPPER`); `useSelector(...)`, `compute(...)`, `useStore(...)` hand back values. And only a name the
+ * markup hands on whole: without that the call could hold a promise.
  */
 export function nestedHandlerOf(value: Node, name: string | undefined): Node | null {
   const callee = value.childForFieldName("function");
-  if (!name || value.type !== "call_expression" || callee?.type !== "identifier" || VALUE_HOOKS.has(callee.text)) return null;
+  if (!name || value.type !== "call_expression" || callee?.type !== "identifier") return null;
   const first = value.childForFieldName("arguments")?.namedChildren[0];
   if (!first || !FUNCTION_EXPRESSIONS.has(first.type)) return null;
+  const declared = declaredFunction(value, callee.text);
+  if (declared ? !returnsFunction(declared) : !IMPORTED_WRAPPER.test(callee.text)) return null;
   let scope: Node | null = value.parent;
   while (scope && !FUNCTION_EXPRESSIONS.has(scope.type) && scope.type !== "function_declaration" && scope.type !== "program") scope = scope.parent;
-  return scope && scope.type !== "program" && handedToMarkup(scope).has(name) ? first : null;
+  return scope && scope.type !== "program" && handedToMarkup(scope, name) ? first : null;
 }
