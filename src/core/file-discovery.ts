@@ -90,7 +90,7 @@ function holdsManifest(dir: string): boolean {
  * manifest — unless it is a project itself (a NUKE / Cake build project with
  * its own `.csproj`). A `build` package deep in a source tree is source.
  */
-function buildOutput(root: string, dir: string): boolean {
+export function buildOutput(root: string, dir: string): boolean {
   if (basename(dir).toLowerCase() !== "build") return false;
   if (holdsManifest(dir)) return false;
   const parent = dirname(dir);

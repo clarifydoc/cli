@@ -93,3 +93,11 @@ describe("the bare-name guard on an imported head", () => {
     expect(await targetsOf({ "garage.py": one, "use.py": use }, "club.relegated")).toEqual(["Garage.relegated"]);
   });
 });
+
+describe("the bare-name guard when the head is one of the declaring classes", () => {
+  it("links the head class's member, not the first declarer's", async () => {
+    const use = ["from garage import Garage", "", "def use():", "    Garage.instance().park()", ""].join("\n");
+    const got = await targetsOf({ "garage.py": DEPOT_FIRST, "use.py": use }, "Garage.instance().park");
+    expect(got.filter((t) => t.endsWith(".park"))).toEqual(["Garage.park"]);
+  });
+});

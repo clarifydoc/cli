@@ -6896,7 +6896,15 @@ function resolveCallToDefinitionBody(
         // A member found through the file's bare-name entry (the whole suffix is the leaf, or no entry spells the suffix and
         // the leaf stood in) is the FIRST declaring class's. Strategy 2 has already had its say, so no type states the
         // receiver here: where a second class of the file declares the name, which one the call means is not known.
-        if (suffixDef && suffixDef.name.includes(".") && (suffix === leafName || !bySuffix) && bareMemberOfSeveralClasses(ctx, targetFile, leafName)) break;
+        if (suffixDef && suffixDef.name.includes(".") && (suffix === leafName || !bySuffix) && bareMemberOfSeveralClasses(ctx, targetFile, leafName)) {
+          // The head names one of those classes (`Garage.instance().park()`): that class's member, as written.
+          const own = parts.length > 2 && ctx.classAt.has(memberKey(targetFile, parts[0]!)) ? targetSymbols.get(`${parts[0]}.${leafName}`) : undefined;
+          if (own) {
+            def = own;
+            defStrategy = "deep-qualified";
+          }
+          break;
+        }
         if (suffixDef) {
           // A name the file only imports and passes on (`from .staleness import compute_staleness`): its definition.
           const fwd = suffixDef.reexport && suffixDef.name === leafName ? forwardedDefinition(ctx, targetFile, leafName, 0, new Set()) : null;

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { loadIgnorePatterns, isIgnored, fnmatch, ignoredDirectories } from "./clarifydoc-ignore.js";
@@ -372,6 +372,44 @@ describe("a nested ignore file", () => {
     put("vendor/.clarifydocignore", "!*.ts\n");
     put("vendor/a.ts");
     expect(ignored("vendor/a.ts")).toBe(true);
+  });
+
+  it("is not read in a folder discovery never enters", () => {
+    put("dist/.clarifydocignore", "keep.ts\n");
+    put("vendor/.clarifydocignore", "keep.ts\n");
+    put("package.json", "{}");
+    put("build/.clarifydocignore", "keep.ts\n");
+    put("lib/build/.clarifydocignore", "keep.ts\n");
+    const nested = loadIgnorePatterns(root).filter((p) => p.scoped).map((p) => p.anchor.slice(root.length));
+    expect(nested.some((a) => /dist|vendor|^[\\/]build$/.test(a))).toBe(false);
+    expect(nested.some((a) => /lib[\\/]build$/.test(a))).toBe(true);
+  });
+
+  it("keeps pruning a folder after a nested negation elsewhere", () => {
+    put(".clarifydocignore", "/clones/\n");
+    put("a/.clarifydocignore", "!keep.txt\n");
+    put("clones/x/.clarifydocignore", "never.ts\n");
+    put("z/.clarifydocignore", "z.ts\n");
+    const anchors = loadIgnorePatterns(root).filter((p) => p.scoped).map((p) => p.anchor.slice(root.length + 1));
+    expect(anchors).toContain("z");
+    expect(anchors.some((a) => a.startsWith("clones"))).toBe(false);
+  });
+
+  it("lets a nested negation lift pruning inside its own folder only", () => {
+    put(".clarifydocignore", "gen/\n");
+    put("a/.clarifydocignore", "!gen/\n");
+    put("a/gen/.clarifydocignore", "inner.ts\n");
+    put("b/gen/.clarifydocignore", "inner.ts\n");
+    const anchors = loadIgnorePatterns(root).filter((p) => p.scoped).map((p) => p.anchor.slice(root.length + 1));
+    expect(anchors).toContain("a/gen");
+    expect(anchors).not.toContain("b/gen");
+  });
+
+  it("does not read an ignore file that is a link", () => {
+    put("outside.txt", "secret.ts\n");
+    mkdirSync(join(root, "src"), { recursive: true });
+    symlinkSync(join(root, "outside.txt"), join(root, "src", ".clarifydocignore"));
+    expect(loadIgnorePatterns(root).some((p) => p.scoped)).toBe(false);
   });
 
   it("changes nothing for a tree without one", () => {

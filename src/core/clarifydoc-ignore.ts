@@ -3,6 +3,7 @@ import { sep, posix, resolve, dirname } from "path";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { glob, type GlobOptions } from "./glob.js";
 import { perRunAnswer, listEntries } from "../extractors/shared/dir-listings.js";
+import { DEFAULT_IGNORE, buildOutput } from "./file-discovery.js";
 
 /**
  * Full gitignore-semantics ignore-file support for ClarifyDoc.
@@ -129,15 +130,26 @@ function readIgnorePatterns(root: string, scanRoot: string): IgnorePattern[] {
 /** Folders no nested ignore file is looked for in (the same ones every walk skips by name). */
 const NESTED_SKIP = new Set([".git", ".hg", ".svn", "_darcs", ".fossil", "node_modules"]);
 
+/** The folder names discovery's default ignores skip (`**\/dist/**`), lower-cased; `build` is decided per folder by `buildOutput`. */
+function defaultIgnoredNames(): ReadonlySet<string> {
+  return perRunAnswer("ignore-default-names", () => new Set(
+    DEFAULT_IGNORE.flatMap((p) => {
+      const m = /^\*\*\/([^*/]+)\/\*\*$/.exec(p);
+      return m && m[1] !== "build" ? [m[1]!.toLowerCase()] : [];
+    })));
+}
+
 /**
  * The patterns of every `.clarifydocignore` and `.clarifydoc/ignore` below `root`, outer folder first so an inner file
- * wins on an equal match. A folder the patterns read so far ignore (and no later `!` re-includes anything from) is not
- * entered, so its inner file is never read. Each pattern is `scoped` to the folder of its file.
+ * wins on an equal match. Folders discovery never enters (its default ignores, a build tool's `build/`) and a folder the
+ * patterns read so far ignore (and no later `!` re-includes anything from) are not entered, so no file in them is read.
+ * Each pattern is `scoped` to the folder of its file, and so is its effect on pruning: a nested `!` lifts the pruning
+ * of the folders below its own folder only. Only a regular file counts, never a link that may point outside the scan.
  */
 function readNestedPatterns(root: string, inherited: readonly IgnorePattern[]): IgnorePattern[] {
   const nested: IgnorePattern[] = [];
-  let pruned = ignoredDirectories(root, inherited);
-  const visit = (dir: string): void => {
+  const skipped = defaultIgnoredNames();
+  const visit = (dir: string, pruned: ReturnType<typeof ignoredDirectories>): void => {
     let entries;
     try {
       entries = listEntries(dir);
@@ -147,20 +159,26 @@ function readNestedPatterns(root: string, inherited: readonly IgnorePattern[]): 
     if (dir !== root) {
       const before = nested.length;
       const p = toPosix(dir);
-      if (entries.some((e) => e.name === IGNORE_FILENAME && !e.isDirectory())) readInto(nested, posix.join(p, IGNORE_FILENAME), dir, true);
+      if (entries.some((e) => e.name === IGNORE_FILENAME && e.isFile())) readInto(nested, posix.join(p, IGNORE_FILENAME), dir, true);
       if (entries.some((e) => e.name === OUTPUT_DIR && e.isDirectory())) readInto(nested, posix.join(p, OUTPUT_DIR, OUTPUT_IGNORE_FILENAME), dir, true);
-      if (nested.length > before) pruned = ignoredDirectories(root, [...inherited, ...nested]);
+      // This folder's patterns prune its own subtree only; siblings keep the pruning they had.
+      if (nested.length > before) pruned = ignoredDirectories(root, [...inherited, ...ancestorPatterns(nested, p)]);
     }
     for (const e of entries) {
       // Linked folders are not followed: a link back up the tree would never end.
-      if (!e.isDirectory() || NESTED_SKIP.has(e.name) || e.name === OUTPUT_DIR) continue;
+      if (!e.isDirectory() || NESTED_SKIP.has(e.name) || e.name === OUTPUT_DIR || skipped.has(e.name.toLowerCase())) continue;
       const sub = posix.join(toPosix(dir), e.name);
-      if (pruned?.(sub)) continue;
-      visit(sub);
+      if (pruned?.(sub) || buildOutput(root, sub)) continue;
+      visit(sub, pruned);
     }
   };
-  visit(root);
+  visit(root, ignoredDirectories(root, inherited));
   return nested;
+}
+
+/** The nested patterns whose folder is `dir` or one of its ancestors. */
+function ancestorPatterns(nested: readonly IgnorePattern[], dir: string): IgnorePattern[] {
+  return nested.filter((n) => relativeBelow(dir, toPosix(n.anchor)) !== null);
 }
 
 /** Append every pattern in `file` (if it exists), anchored at `anchor`. */
