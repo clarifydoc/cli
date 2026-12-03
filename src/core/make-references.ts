@@ -69,8 +69,9 @@ function simpleVariables(lines: readonly Logical[]): Map<string, string> {
 }
 
 /** A recipe line cut into commands at `&&` `||` `;` `|` outside quotes (a `sed 's|a|b|'` expression is one word). One pass. */
-function splitCommands(t: string): string[] {
-  const out: string[] = [];
+function splitCommands(t: string): { text: string; sep?: string }[] {
+  const out: { text: string; sep?: string }[] = [];
+  let sep: string | undefined;
   let quote = 0;
   let from = 0;
   for (let i = 0; i < t.length; i++) {
@@ -79,13 +80,15 @@ function splitCommands(t: string): string[] {
     if (c === 34 || c === 39) quote = c;
     else if (c === 92) i++;
     else if (c === 59 || c === 124 || c === 38) {
-      out.push(t.slice(from, i));
+      out.push({ text: t.slice(from, i), ...(sep !== undefined ? { sep } : {}) });
       // `&&` and `||` are one separator; a lone `&` (background) too.
+      const at = i;
       while (i + 1 < t.length && (t.charCodeAt(i + 1) === c)) i++;
+      sep = t.slice(at, i + 1);
       from = i + 1;
     }
   }
-  out.push(t.slice(from));
+  out.push({ text: t.slice(from), ...(sep !== undefined ? { sep } : {}) });
   return out;
 }
 
@@ -129,7 +132,7 @@ export function makeNames(text: string): MakeReference[] {
       if (p !== undefined) put("run", p);
     };
     for (const seg of splitCommands(t)) {
-      const sub = cwd.open(seg.trim().split(/[ \t]+/));
+      const sub = cwd.open(seg.text.trim().split(/[ \t]+/), seg.sep);
       handle(sub.words);
       sub.close();
     }

@@ -386,6 +386,10 @@ jobs:
     const runs = (script: string) => workflowRuns(`jobs:\n  a:\n    steps:\n      - run: |\n${script.split("\n").map((l) => "          " + l).join("\n")}\n`).map((r) => `${r.path}@${r.line}`);
     expect(runs("cd tools && ./kick.sh\n./next.sh\ncd ../academy\nbash train.sh\npushd pitch\n./in.sh\npopd\n./out.sh")).toEqual(["tools/kick.sh@5", "tools/next.sh@6", "academy/train.sh@8", "academy/pitch/in.sh@10", "academy/out.sh@12"]);
     expect(runs("cd \"$HOME\" && ./a.sh\n./b.sh")).toEqual([]);
+    // Which of two cds ran is not known: nothing after `cd a || cd b` is placed; a cd after then/if/do is read.
+    expect(runs("cd a || cd b\n./x.sh\ncd c && ./y.sh || ./z.sh")).toEqual([]);
+    expect(runs("[ -d t ] || mkdir t && cd t && ./k.sh\ncd u; ./l.sh")).toEqual([]);
+    expect(runs("if cd tools; then ./m.sh; fi\nfor i in 1; do cd kit; ./n.sh; done")).toEqual(["tools/m.sh@5", "tools/kit/n.sh@6"]);
     expect(runs("cd /srv\n./c.sh")).toEqual([]);
     // A subshell keeps its own folder: the `cd` inside it does not reach the next command.
     expect(runs("(cd tools && ./sub.sh)\n./top.sh")).toEqual(["tools/sub.sh@5", "./top.sh@6"]);
@@ -1031,6 +1035,11 @@ describe("the files a makefile names", () => {
       "a:", "\tcd pitch && ./kick.sh", "\t./plain.sh", "\tcd pitch; cd ../academy && bash train.sh && make -C sub", "\tcd $(DIR) && ./var.sh", "\tcd /srv && ./abs.sh",
       "\tpushd tools && ./one.sh && popd && ./two.sh", "\tcd .. && ./up.sh",
     ].join("\n"))).toEqual(["run:pitch/kick.sh@2", "run:./plain.sh@3", "run:academy/train.sh@4", "run:academy/sub@4/", "run:tools/one.sh@7", "run:./two.sh@7", "run:../up.sh@8"]);
+  });
+
+  it("does not place a command after a cd that may not have run", () => {
+    const rows = (text: string) => makeNames(text).map((r) => `${r.path}@${r.line}`);
+    expect(rows("a:\n\tcd pitch || cd bench && ./kick.sh\n\tcd pitch && ./kick.sh || ./fallback.sh\n")).toEqual(["pitch/kick.sh@3", "pitch/fallback.sh@3"]);
   });
 
   it("keeps a subshell's folder to the subshell", () => {

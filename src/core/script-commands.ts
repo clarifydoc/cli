@@ -39,6 +39,7 @@ export function runCommandPath(words: readonly string[], options: { absolute?: b
 export class ShellCwd {
   private dir: string | undefined;
   private saved: (string | undefined)[] = [];
+  private orSeen = false;
   private frames: { dir: string | undefined; saved: (string | undefined)[] }[] = [];
 
   constructor(start: string | undefined = "", private readonly absolute = false) {
@@ -49,7 +50,10 @@ export class ShellCwd {
    * The words of one command with the subshell parentheses taken off, and what to call once the command has been handled. A `(` before the
    * first word opens a frame; a `)` after the last one closes one only if one is open, so `$(…)` and a `)` in a path are left alone.
    */
-  open(words: readonly string[]): { words: string[]; close: () => void } {
+  open(words: readonly string[], sep?: string): { words: string[]; close: () => void } {
+    // A `||` makes what follows it conditional until the next `;` or line: a `cd` there may or may not have run.
+    if (sep === "||") this.orSeen = true;
+    else if (sep === undefined || sep === ";") this.orSeen = false;
     const w = [...words];
     while (w[0] !== undefined && w[0]!.startsWith("(")) {
       this.frames.push({ dir: this.dir, saved: [...this.saved] });
@@ -75,10 +79,22 @@ export class ShellCwd {
   }
 
   /** Takes the command's words when it is `cd`, `pushd` or `popd`; false for any other command. */
-  apply(words: readonly string[]): boolean {
+  apply(all: readonly string[]): boolean {
+    // `then cd x`, `if cd x`, `do cd x` run the cd; `else cd x` is the other branch of something unseen.
+    let at = 0;
+    let other = false;
+    while (all[at] === "then" || all[at] === "if" || all[at] === "do" || all[at] === "else" || all[at] === "!") { if (all[at] === "else") other = true; at++; }
+    const words = at === 0 ? all : all.slice(at);
     const cmd = words[0];
+    if (cmd !== "popd" && cmd !== "cd" && cmd !== "pushd") return false;
+    if (this.orSeen || other) {
+      // Which of the branches ran is not known: the folder is not either of them.
+      if (cmd === "pushd") this.saved.push(this.dir);
+      else if (cmd === "popd") this.saved.pop();
+      this.dir = undefined;
+      return true;
+    }
     if (cmd === "popd") { this.dir = this.saved.length > 0 ? this.saved.pop() : undefined; return true; }
-    if (cmd !== "cd" && cmd !== "pushd") return false;
     let arg = words[1];
     // `cd -- dir`, `cd -P dir`, `cd -L dir`: the options come first.
     let k = 1;
@@ -98,4 +114,12 @@ export class ShellCwd {
     if (this.dir === undefined) return undefined;
     return this.dir === "" ? path : posix.normalize(posix.join(this.dir, path));
   }
+}
+
+/** A script line cut into commands at `&&` `||` `;` `|`, each with the separator before it (undefined for the first). */
+export function shellSegments(t: string): { text: string; sep?: string }[] {
+  const parts = t.split(/(&&|\|\||[;|])/);
+  const out: { text: string; sep?: string }[] = [{ text: parts[0]! }];
+  for (let k = 1; k < parts.length; k += 2) out.push({ text: parts[k + 1] ?? "", sep: parts[k]! });
+  return out;
 }
