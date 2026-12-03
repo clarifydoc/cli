@@ -102,3 +102,16 @@ describe("twin callers through the later dedupes", () => {
     expect(deduplicateLinks([twin("ClubForm.handleSave", 3), twin("PlayerForm.handleSave", 7)])).toHaveLength(2);
   });
 });
+
+describe("the twin rides on the link as a field", () => {
+  it("a twin link copied by a bare spread in a dedupe path keeps its twin", () => {
+    const base = { sourceFile: "forms.jsx", sourceSymbol: "handleSave", sourceLine: 3, callName: "saveClub", targetFile: "api.js", targetSymbol: "saveClub", targetLine: 1, confidence: "EXTRACTED" } as SymbolLink;
+    const a = { ...base };
+    markTwinCaller(a, "ClubForm.handleSave");
+    const b = { ...base, sourceLine: 7 };
+    markTwinCaller(b, "PlayerForm.handleSave");
+    // Copies made by a spread, as any later pass may do.
+    expect(dedupSymbolLinks([{ ...a }, { ...b }, { ...a, sourceLine: 9 }])).toHaveLength(2);
+    expect(a.twin).toBe("ClubForm.handleSave");
+  });
+});

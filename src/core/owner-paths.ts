@@ -469,6 +469,11 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     counts.overloadGroups = (counts.overloadGroups ?? 0) + ix.overloadGroups;
     counts.unsplitOverloadGroups = (counts.unsplitOverloadGroups ?? 0) + ix.unsplitOverloadGroups;
   }
+  // The dedupe identity fields end here: a link now carries its qualified `sourceSymbol`, and none of them is output.
+  for (const l of project.symbolLinks ?? []) {
+    delete l.twin;
+    delete l.overload;
+  }
   if (indexes.size === 0) return counts;
 
   for (const l of project.symbolLinks ?? []) {

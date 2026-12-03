@@ -4803,6 +4803,14 @@ export interface SymbolLink {
   viaType?: string;
   viaTypeFile?: string;
   /**
+   * Dedupe identity only, never output: the caller's final id (`ClubForm.handleSave`) when its file declares that
+   * name twice, so two twins reaching one callee stay two links. Read by `symbolLinkKey`; `qualifyNestedSymbols`
+   * deletes it when the link gets its qualified `sourceSymbol`.
+   */
+  twin?: string;
+  /** Dedupe identity only, never output: `targetLine` tells which overload of the target the call reaches (deleted at qualification). */
+  overload?: true;
+  /**
    * When the target is a method of a generic class: what the caller closes the
    * class's type parameters over, in order (`_clubs.All()` on an
    * `IRepository<Club>` reaching `Repository<TModel>.All` → `["Club"]`; null

@@ -121,27 +121,18 @@ function bareTypeName(type: string): string {
   return t.trim();
 }
 
-/**
- * The marks the dedupe keys read, kept off the link so a spread copy can carry them (`carryDedupeMarks`):
- * `overload` — the link's target is one overload among several (the linker picked it by the call's arguments,
- * `targetLine`): two calls from one caller reaching two overloads of one name stay two edges; `twin` — the id the
- * link's caller gets in the last pass where its file declares that name twice (two nested `handleSave`s, one per
- * component): both twins reaching one callee are two edges. An unmarked link keys as before.
- */
-const MARKS = new WeakMap<SymbolLink, { overload?: true; twin?: string }>();
-
-/** Mark a link whose `targetLine` tells which overload of its target it reaches. */
+/** Mark a link whose `targetLine` tells which overload of its target it reaches: two calls from one caller reaching two overloads stay two edges. */
 export function markOverloadLink(link: SymbolLink): void {
-  const m = MARKS.get(link);
-  if (m) m.overload = true;
-  else MARKS.set(link, { overload: true });
+  link.overload = true;
 }
 
-/** Mark a link whose caller is one of several same-named functions of its file; `id` is the caller's final id. */
+/**
+ * Mark a link whose caller is one of several same-named functions of its file; `id` is the caller's final id
+ * (the id it gets in the last pass): both twins reaching one callee are two edges. The mark is a field, so a copy
+ * made by a spread carries it; `qualifyNestedSymbols` deletes it.
+ */
 export function markTwinCaller(link: SymbolLink, id: string): void {
-  const m = MARKS.get(link);
-  if (m) m.twin = id;
-  else MARKS.set(link, { twin: id });
+  link.twin = id;
 }
 
 /**
@@ -182,18 +173,11 @@ export function symbolLinkKey(link: SymbolLink): string {
     link.targetFile,
     link.targetSymbol,
     normalize(link.callName),
-    MARKS.get(link)?.overload ? link.targetLine : "",
-    MARKS.get(link)?.twin ?? "",
+    link.overload ? link.targetLine : "",
+    link.twin ?? "",
     // An inherited method reached on two classes is two calls, each moved onto its class's member later.
     link.viaType ? `${link.viaTypeFile ?? ""}:${link.viaType}` : "",
   ].join("::");
-}
-
-/** `copy` stands for `from`: it carries the marks the dedupe keys read, which a spread drops. */
-function carryDedupeMarks(from: SymbolLink, copy: SymbolLink): SymbolLink {
-  const m = MARKS.get(from);
-  if (m) MARKS.set(copy, { ...m });
-  return copy;
 }
 
 function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: readonly SymbolLink[]): SymbolLink[] {
@@ -228,7 +212,7 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
     if (existing.viaUsage || link.viaUsage) {
       const viaUsage = existing.viaUsage && link.viaUsage ? mergeUsages(existing.viaUsage, link.viaUsage) : undefined;
       const { viaUsage: _drop, ...rest } = kept;
-      kept = carryDedupeMarks(kept, viaUsage ? { ...rest, viaUsage } : rest);
+      kept = viaUsage ? { ...rest, viaUsage } : rest;
     }
     result[existingIdx] = kept;
   }
