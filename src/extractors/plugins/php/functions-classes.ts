@@ -10,7 +10,7 @@ import { phpMemberEffects } from "./member-effects.js";
 import { docblockAbove, parseDocblock, phpLocatorType, useAliases, type DocTypes } from "./di.js";
 import { extractPhpResponses } from "./responses.js";
 import { phpCollectionElement } from "./collection-element.js";
-import { extractPhpValueFlow } from "./value-flow.js";
+import { extractPhpValueFlow, type ClassPropertyLists } from "./value-flow.js";
 import { facadeProxyOf, proxyConstantValues } from "./facades.js";
 
 /** A parameter that can receive a function value: untyped, or typed (also in a union) as one a callable travels as. */
@@ -63,11 +63,14 @@ export class PhpExtractor extends FunctionClassExtractor {
   private fileMayRespond = false;
   /** Set per file: `use X as Y` aliases, so `Y::class` in a container lookup names X. */
   private fileAliases: ReadonlyMap<string, string> = new Map();
+  /** Set per file: each class's literal property lists, scanned once for all its methods' value flow. */
+  private fileClassLists: ClassPropertyLists = new Map();
 
   override extractFunctions(tree: Tree, sourceText: string): FunctionInfo[] {
     this.fileUsesRequest = /request/i.test(sourceText);
     this.fileMayRespond = /->\s*json\s*\(|JsonResponse|Resource\b|noContent/.test(sourceText);
     this.fileAliases = / as /.test(sourceText) ? useAliases(tree) : new Map();
+    this.fileClassLists = new Map();
     const functions = super.extractFunctions(tree, sourceText);
     // Pest: a file of `it('…', fn)` registrations declares no functions of its own.
     if (PEST_GATE.test(sourceText)) functions.push(...pestFunctions(tree.rootNode, (body) => extractLocalTypes(body, this.fileAliases)));
@@ -80,6 +83,7 @@ export class PhpExtractor extends FunctionClassExtractor {
     this.fileUsesRequest = /request/i.test(sourceText);
     this.fileMayRespond = /->\s*json\s*\(|JsonResponse|Resource\b|noContent/.test(sourceText);
     this.fileAliases = / as /.test(sourceText) ? useAliases(tree) : new Map();
+    this.fileClassLists = new Map();
     return super.extractClasses(tree, sourceText);
   }
 
@@ -186,7 +190,7 @@ export class PhpExtractor extends FunctionClassExtractor {
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
     };
-    const valueFlow = extractPhpValueFlow(body, params.filter(mayHoldCallable).map((p) => p.name));
+    const valueFlow = extractPhpValueFlow(body, params.filter(mayHoldCallable).map((p) => p.name), this.fileClassLists);
     if (valueFlow) fn.valueFlow = valueFlow;
     this.attachRequestAccess(fn, body);
     const effects = phpMemberEffects(body, params, (fn.localTypes ?? []).filter((l) => l.type).map((l) => l.name), docblockAbove(node), name, fn.line);
@@ -325,7 +329,7 @@ export class PhpExtractor extends FunctionClassExtractor {
       endLine: node.endPosition.row + 1,
     };
     if (!body && node.children.some((c) => c.type === "abstract_modifier")) fn.abstract = true;
-    const valueFlow = extractPhpValueFlow(body, params.filter(mayHoldCallable).map((p) => p.name));
+    const valueFlow = extractPhpValueFlow(body, params.filter(mayHoldCallable).map((p) => p.name), this.fileClassLists);
     if (valueFlow) fn.valueFlow = valueFlow;
     this.attachRequestAccess(fn, body);
     const effects = phpMemberEffects(body, params, (fn.localTypes ?? []).filter((l) => l.type).map((l) => l.name), docblockAbove(node), name, fn.line);

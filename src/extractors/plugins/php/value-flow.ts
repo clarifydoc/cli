@@ -110,6 +110,9 @@ const argsOf = (call: Node): Node[] => {
 /** The expression an argument passes (a named argument `cb: $f` passes `$f`). */
 const argValue = (arg: Node): Node | null => arg.namedChildren[arg.namedChildren.length - 1] ?? null;
 
+/** A class's literal property lists by the class node's id: one scan of the class per file, not one per method. */
+export type ClassPropertyLists = Map<number, Map<string, string[]>>;
+
 /** The extractor for one function body. */
 class Reader {
   facts: ValueFlowFact[] = [];
@@ -123,7 +126,7 @@ class Reader {
   /** Property names of that class written a literal list of names, memoized once a method asks (null: not scanned yet). */
   private propertyLists: Map<string, string[]> | null = null;
 
-  constructor(private readonly params: readonly string[], body: Node | null = null) {
+  constructor(private readonly params: readonly string[], body: Node | null = null, private readonly classLists?: ClassPropertyLists) {
     for (let p = body?.parent; p; p = p.parent) {
       if (p.type === "class_declaration" || p.type === "trait_declaration") { this.classNode = p; break; }
       if (p.type === "function_definition" || p.type === "anonymous_class") break;
@@ -136,6 +139,7 @@ class Reader {
    */
   private propertyNames(prop: string): string[] {
     if (!this.classNode) return [];
+    this.propertyLists ??= this.classLists?.get(this.classNode.id) ?? null;
     if (!this.propertyLists) {
       const lists = new Map<string, string[]>();
       const written = new Set<string>();
@@ -163,6 +167,7 @@ class Reader {
       visit(this.classNode, true);
       for (const w of written) lists.delete(w);
       this.propertyLists = lists;
+      this.classLists?.set(this.classNode.id, lists);
     }
     return this.propertyLists.get(prop) ?? [];
   }
@@ -559,9 +564,9 @@ function elementOf(cell: ValueCell, key?: string): ValueCell {
 }
 
 /** The value-flow facts of one function or method body, or undefined when it states none. */
-export function extractPhpValueFlow(body: Node | null, params: readonly string[]): ValueFlowFact[] | undefined {
+export function extractPhpValueFlow(body: Node | null, params: readonly string[], classLists?: ClassPropertyLists): ValueFlowFact[] | undefined {
   if (!body) return undefined;
-  const reader = new Reader(params, body);
+  const reader = new Reader(params, body, classLists);
   reader.walk(body);
   const facts = liveValueFlow(reader.facts, params, { bindBases: true });
   return facts.length > 0 ? facts : undefined;
