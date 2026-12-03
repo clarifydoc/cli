@@ -1768,6 +1768,12 @@ export interface FunctionInfo {
   /** How function values travel inside this function (see `ValueFlowFact`). Omitted when it states none. */
   valueFlow?: ValueFlowFact[];
   /**
+   * The lines of the block a `let`/`const` function value is bound in, when that block is not the body of the function
+   * holding it (`if (ok) { const kickoff = () => … }`): the name is read only from inside those lines, so a closure
+   * written after the block calls another `kickoff`. Omitted for a function the whole body (or file) sees.
+   */
+  blockScope?: { line: number; endLine: number };
+  /**
    * Takes further arguments `params` does not list (Python `*args` /
    * `**kwargs`, which are no parameters a caller names). Omitted otherwise.
    */

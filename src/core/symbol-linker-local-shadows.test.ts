@@ -173,6 +173,26 @@ export function viaNested() {
 export function plain() {
   return kickoff();
 }
+
+export function extraTime(flag: boolean) {
+  if (flag) {
+    const kickoff = () => 4;
+    kickoff();
+  }
+  function outside() {
+    return kickoff();
+  }
+  return outside();
+}
+
+export function sameBlock(flag: boolean) {
+  if (flag) {
+    const kickoff = () => 5;
+    const inside = () => kickoff();
+    return inside();
+  }
+  return 0;
+}
 `,
   },
   wrapped: {
@@ -321,6 +341,14 @@ describe("symbol-linker — a local binding shadows a same-file function of its 
       expect(linksOf("typescript", "viaArrow")[0]).toMatchObject({ targetLine: 36 });
       expect(linksOf("typescript", "viaNested")[0]).toMatchObject({ targetLine: 41 });
       expect(linksOf("typescript", "plain")[0]).toMatchObject({ targetLine: 1 });
+    });
+
+    it("scopes a let/const arrow to its block: a closure outside the block reaches the module function", () => {
+      // `kickoff` is bound by the `if` block only; `outside` is written after it.
+      expect(linksOf("typescript", "extraTime.outside")).toMatchObject([{ targetSymbol: "kickoff", targetLine: 1 }]);
+      expect(linksOf("typescript", "extraTime").filter((l) => l.sourceSymbol === "extraTime")[0]).toMatchObject({ targetSymbol: "extraTime.kickoff", targetLine: 51 });
+      // A closure inside the same block still reaches the block's arrow.
+      expect(linksOf("typescript", "sameBlock.inside")[0]).toMatchObject({ targetSymbol: "sameBlock.kickoff", targetLine: 62 });
     });
   });
 

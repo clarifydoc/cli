@@ -1319,6 +1319,16 @@ function conditionalLocals(children: readonly Node[], name: string, choice: numb
  * Vue `<script setup>`), for the file's `<setup>` — what every function in the
  * file sees when its own scope does not bind the name.
  */
+/** Where a function nested in a statement block (`if`, `for`, a bare block) types `blockScope`: the block's lines for a `let`/`const`, never a hoisted `var`. */
+function blockScopeOf(declaration: Node): { line: number; endLine: number } | null {
+  if (declaration.type !== "lexical_declaration") return null;
+  const block = declaration.parent;
+  if (block?.type !== "statement_block" || !block.parent || BLOCK_OWNERS.has(block.parent.type)) return null;
+  return { line: block.startPosition.row + 1, endLine: block.endPosition.row + 1 };
+}
+/** A block directly under one of these is a function's (or a class's) own body, not a block scope of its own. */
+const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
+
 export function topLevelLocalTypes(tree: Tree, sourceText: string): LocalType[] {
   const ctx: ScanContext = { jsdoc: JSDOC_TAG_RE.test(sourceText), tokenTypes: collectInjectionTokenTypes(tree.rootNode, sourceText), dispatchProps: new Map(), dispatchMappers: new Set(), moduleStrings: new Map(), localClasses: new Map() };
   const locals = scanBody(tree.rootNode, new Set(), ctx).localTypes;
@@ -2832,7 +2842,10 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
                 value.type === "function_expression" ||
                 value.type === "generator_function")
             ) {
-              functions.push(this.parseJsArrowOrExpr(name, value, isExported));
+              const held = this.parseJsArrowOrExpr(name, value, isExported);
+              const scope = blockScopeOf(child);
+              if (scope) held.blockScope = scope;
+              functions.push(held);
               // An Alpine component factory, `let show = function () { return { init() {…}, save() {…} } }`
               // registered through `Alpine.data(name, …)`: the template's `@click="save"` calls its members.
               const built = moduleLevel && this.alpine ? factoryObject(value) : null;

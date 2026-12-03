@@ -4159,8 +4159,14 @@ function nestedDefinition(
   call: CallInfo,
 ): { node: ScopeNode; confidence: Confidence } | null | undefined {
   const scopes = nestedScopesOf(ctx, analysis);
-  const candidates = scopes?.functionsByName.get(call.name);
-  if (!scopes || !candidates?.some((c) => c.parent)) return undefined;
+  // A function value bound by a block (`FunctionInfo.blockScope`) is read only from inside that block.
+  const named = scopes?.functionsByName.get(call.name);
+  const candidates = named?.filter((c) => !c.fn.blockScope || (c.fn.blockScope.line <= call.line && call.line <= c.fn.blockScope.endLine));
+  if (!scopes || !candidates?.some((c) => c.parent)) {
+    // Every nested one is a block's, out of reach of this site: the top-level function of the name is what it calls.
+    const top = named && candidates && candidates.length < named.length && call.kind !== "cross-file" && !call.boundLocally ? candidates.filter((c) => !c.parent) : [];
+    return top.length > 0 ? { node: top[top.length - 1]!, confidence: "EXTRACTED" } : undefined;
+  }
   // The caller: the callable of that symbol whose span holds the call, innermost first — or, for
   // a callback that is no symbol of its own (`useEffect(() => …)`), the innermost callable holding it.
   let caller: ScopeNode | null = null;
