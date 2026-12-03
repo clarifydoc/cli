@@ -51,6 +51,28 @@ describe("check-regex-safety", () => {
       expect(check(`const SHAPE = ${shape};`).status, shape).toBe(0);
   });
 
+  it("fails on a repeated group whose optional separator lets two runs share the text between items", () => {
+    for (const shape of [
+      "/^import\\s+((?:\\s*,?\\s*\\w+::\\*)+)\\s*;/m",
+      "/^(?:\\w+\\s*(?:,\\s*)?)+;/",
+      "/^(?:[A-Za-z_]\\w*\\s*(?:<[^<>]*>)?\\s*::\\s*)+x/",
+    ]) {
+      const run = check(`const IMPORT = ${shape};`);
+      expect(run.status, shape).toBe(1);
+      expect(run.report).toContain("separator");
+    }
+  });
+
+  it("passes a separator read one item at a time, a mandatory separator and a group at the end of a pattern", () => {
+    for (const shape of [
+      "/^import\\s+(\\w+::\\*(?:\\s*,\\s*\\w+::\\*)*)\\s*;/m",
+      "/^(?:\\w+\\s*,\\s*)+;/",
+      "/^(?:[A-Za-z_]\\w*\\s*(?:<[^<>]*>\\s*)?::\\s*)+x/",
+      "/^\\[x\\]\\n(?:[^\\n]*\\n?)*/",
+    ])
+      expect(check(`const SHAPE = ${shape};`).status, shape).toBe(0);
+  });
+
   it("fails on an HTML comment end written as `-->` only, and leaves Mermaid arrows and `--!?>` alone", () => {
     expect(check("const end = /\\*\\/|-->\\s*$/;").report).toContain("comment");
     expect(check("const strip = /<!--[\\s\\S]*?-->/g;").status).toBe(1);

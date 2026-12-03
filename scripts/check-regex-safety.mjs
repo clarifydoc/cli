@@ -8,7 +8,11 @@
 //               by what follows it (`(?:\s+as\s+[^()]+?)*`, `(?:…|\.x\([\s\S]*\))*`, `(\w+\s?)*`; not `(?:"[^"]*"|x)*`,
 //               whose run ends at a quote): two ways to split the same text, so a failing match backtracks exponentially. Make the inner run stop at a character the group needs
 //               (`[^,]+` before a `,`), or take the repeated part out of the group.
-//  3. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
+//  3. separator — a repeated group holding two unbounded runs of the same characters with an optional part between
+//               them, or across the join of two iterations (`(?:\s*,?\s*\w+::\*)+`): the run between two items can be
+//               split between the two runs at every position, so a failing match is polynomial in the run. Read the
+//               items one at a time, or make the separator not optional.
+//  4. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
 //               also ends at `--!>`, so write `--!?>`.
 //
 // Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates (a `${…}` reads
@@ -198,6 +202,39 @@ function nestedRepetition(tree) {
   return visit(tree.alts, []);
 }
 
+/** Whether a repeated group's iteration holds two runs of shared characters with only optional parts between them. */
+function ambiguousSeparator(tree) {
+  const optional = (n) => n.min === 0 || n.kind === "assert";
+  // Only a group something after it can still reject: at the very end of a pattern the first way through succeeds.
+  const canFail = (tail) => tail.some((n) => n.min > 0 && (n.kind !== "group" || n.alts.every((a) => canFail(a))));
+  const visit = (alts, outerTail) => {
+    for (const alt of alts)
+      for (let k = 0; k < alt.length; k++) {
+        const n = alt[k];
+        if (n.kind !== "group") continue;
+        const after = [...alt.slice(k + 1), ...outerTail];
+        if (n.max === Infinity && canFail(after)) {
+          for (const a of n.alts) {
+            const seq = [...a, ...a]; // the end of one iteration runs into the start of the next
+            for (let i = 0; i < a.length; i++) {
+              const x = seq[i];
+              if (x.kind !== "set" || x.max !== Infinity) continue;
+              for (let j = i + 1; j < seq.length; j++) {
+                const y = seq[j];
+                // Directly adjacent runs are the nested rule's business; an optional part between them is the separator.
+                if (j > i + 1 && y.kind === "set" && y.max === Infinity && [...y.set].some((c) => x.set.has(c))) return true;
+                if (!optional(y)) break;
+              }
+            }
+          }
+        }
+        if (visit(n.alts, after)) return true;
+      }
+    return false;
+  };
+  return visit(tree.alts, []);
+}
+
 // ── Reading the sources ──
 
 const grammar = createRequire(import.meta.url).resolve("tree-sitter-typescript/tree-sitter-typescript.wasm");
@@ -272,6 +309,7 @@ function check(file, text) {
     let parsed;
     try { parsed = parseRegex(source, flags); } catch { return; }
     if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });
+    if (ambiguousSeparator(parsed)) found.push({ line, rule: "separator", pattern: source });
   };
   const stack = [tree.rootNode];
   while (stack.length) {
@@ -313,6 +351,7 @@ for (const srcDir of srcDirs)
 const ADVICE = {
   escape: "a hand-rolled escape leaves other metacharacters (a backslash first): use escapeRegex (plugins/shared/path-utils.ts)",
   nested: "a repeated group holds a run that can swallow a whole iteration: exponential backtracking on a failing match",
+  separator: "two runs of the same characters with only optional parts between them (across iterations too): the run between two items splits at every position, polynomial on a failing match",
   comment: "an HTML comment also ends at `--!>`: write `--!?>`",
 };
 if (problems.length) {
