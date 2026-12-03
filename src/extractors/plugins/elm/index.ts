@@ -1,7 +1,7 @@
 import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
-import { escapeRegex } from "../shared/path-utils.js";
-import { matchingBracket } from "../shared/text-scan.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
+import { lineIndex, matchingBracket } from "../shared/text-scan.js";
 import { extractElmHttpCalls } from "./http.js";
 
 /**
@@ -135,27 +135,17 @@ function splitArguments(text: string): string[] {
   return out;
 }
 
+const SIGNATURE_COLON = /^\s*:(?!:)/;
+
 /** The types of the `name : A -> B -> C` signature above the declaration at line `i`, split at depth-0 arrows. */
 function signatureTypes(code: readonly string[], i: number, name: string): string[] | null {
   let k = i - 1;
   while (k >= 0 && !COLUMN_ZERO.test(code[k]!)) k--;
-  const head = k >= 0 ? new RegExp(String.raw`^${escapeRegex(name)}\s*:(?!:)`).exec(code[k]!) : null;
-  if (!head) return null;
-  const text = [code[k]!.slice(head[0].length), ...code.slice(k + 1, i)].join(" ");
-  const out: string[] = [];
-  let depth = 0;
-  let from = 0;
-  for (let p = 0; p < text.length; p++) {
-    const c = text[p]!;
-    if ("([{".includes(c)) depth++;
-    else if (")]}".includes(c)) depth--;
-    else if (c === "-" && text[p + 1] === ">" && depth === 0) {
-      out.push(text.slice(from, p).trim().replace(/\s+/g, " "));
-      from = p + 2;
-    }
-  }
-  out.push(text.slice(from).trim().replace(/\s+/g, " "));
-  return out;
+  const first = k >= 0 ? code[k]! : "";
+  const colon = k >= 0 && first.startsWith(name) ? SIGNATURE_COLON.exec(first.slice(name.length)) : null;
+  if (!colon) return null;
+  const text = [first.slice(name.length + colon[0].length), ...code.slice(k + 1, i)].join(" ");
+  return splitTopLevel(text, { sep: "->", quotes: "", tail: "keep", trim: true }).map((t) => t.replace(/\s+/g, " "));
 }
 
 function paramsOf(lines: readonly string[], i: number, name: string): ParamInfo[] {
@@ -185,7 +175,7 @@ const IMPORT = /^import[ \t]+([A-Z][\w.]*)(?:[ \t\n]+as[ \t]+([A-Z]\w*))?(?:[ \t
 export function elmImports(lines: readonly string[]): ImportInfo[] {
   const text = codeLines(lines).join("\n");
   const out: ImportInfo[] = [];
-  const lineOf = lineStartsOf(text);
+  const lineOf = lineIndex(text);
   for (const m of text.matchAll(IMPORT)) {
     const line = lineOf(m.index!);
     out.push({ source: m[1]!, specifiers: [m[2] ?? m[1]!], isDefault: false, isNamespace: true, isType: false, line });
@@ -203,22 +193,6 @@ export function elmImports(lines: readonly string[]): ImportInfo[] {
     if (names.length) out.push({ source: m[1]!, specifiers: names, isDefault: false, isNamespace: false, isType: false, line });
   }
   return out;
-}
-
-/** The 1-based line of an offset, from the offsets of the line starts (binary search). */
-function lineStartsOf(text: string): (offset: number) => number {
-  const starts = [0];
-  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
-  return (offset) => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid]! <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo + 1;
-  };
 }
 
 /** The modules the compiler's own packages (core, http, json, url, browser, html, svg, time, file, bytes, parser, random, regex) ship: a call into one is no call of the project's. */

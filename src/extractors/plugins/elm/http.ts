@@ -1,4 +1,5 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
+import { lineOfOffset, lineStarts as lineStartsOf, matchingBracket } from "../shared/text-scan.js";
 
 /**
  * The HTTP requests an Elm file makes. A request is a record with a `url` field and an `expect` (or `resolver`) field,
@@ -55,8 +56,8 @@ interface Source {
   shape: string;
   /** The names bound in the declaration holding the request, with the offsets of what each holds. */
   bindings: ReadonlyMap<string, [number, number]>;
-  /** The file's functions by name: parameters' names and the expression they return, for a URL helper. */
-  helpers: ReadonlyMap<string, { params: string[]; body: [number, number] }>;
+  /** The file's functions by name: the expression they return, for a URL helper. */
+  helpers: ReadonlyMap<string, { body: [number, number] }>;
   /** The aliases `Url.Builder` is imported under, and whether `absolute` is imported bare. */
   builder: ReadonlySet<string>;
   builderBare: boolean;
@@ -158,15 +159,8 @@ function builderPath(src: Source, from: number, to: number): string | null {
 }
 
 function bracketItems(shape: string, open: number): Array<[number, number]> | null {
-  let depth = 0;
-  for (let i = open; i < shape.length; i++) {
-    const c = shape[i]!;
-    if (c === "[" || c === "(" || c === "{") depth++;
-    else if (c === "]" || c === ")" || c === "}") {
-      if (--depth === 0) return splitAt(shape, open + 1, i, ",");
-    }
-  }
-  return null;
+  const close = matchingBracket(shape, open);
+  return close < 0 ? null : splitAt(shape, open + 1, close, ",");
 }
 
 /**
@@ -193,19 +187,8 @@ export function extractElmHttpCalls(codeLines: readonly string[]): DataSourceInf
   const code = codeLines.join("\n");
   if (!/\burl\s*=/.test(code)) return [];
   const shape = shapeOf(code);
-  const lineStarts: number[] = [];
-  let off = 0;
-  for (const l of codeLines) { lineStarts.push(off); off += l.length + 1; }
-  const lineOf = (at: number): number => {
-    let lo = 0;
-    let hi = lineStarts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (lineStarts[mid]! <= at) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  };
+  const lineStarts = lineStartsOf(code);
+  const lineOf = (at: number): number => lineOfOffset(lineStarts, at) - 1;
 
   // A declaration is a column-0 line and the lines under it: its first line and the next column-0 line, per line.
   const n = codeLines.length;
@@ -223,11 +206,11 @@ export function extractElmHttpCalls(codeLines: readonly string[]): DataSourceInf
   };
 
   // The file's functions: what a URL helper returns, by name.
-  const helpers = new Map<string, { params: string[]; body: [number, number] }>();
+  const helpers = new Map<string, { body: [number, number] }>();
   codeLines.forEach((line, i) => {
-    const m = /^([a-z][\w']*)(?=[\s=])([^=:\n]*)=(?![=>])/.exec(line);
+    const m = /^([a-z][\w']*)(?=[\s=])[^=:\n]*=(?![=>])/.exec(line);
     if (!m) return;
-    helpers.set(m[1]!, { params: m[2]!.trim().split(/\s+/).filter(Boolean), body: [lineStarts[i]! + m[0].length, declEnd(i)] });
+    helpers.set(m[1]!, { body: [lineStarts[i]! + m[0].length, declEnd(i)] });
   });
   const aliases = new Set<string>();
   for (const m of code.matchAll(/^import[ \t]+Url\.Builder(?:[ \t]+as[ \t]+([A-Z]\w*))?/gm)) { aliases.add("Url.Builder"); if (m[1]) aliases.add(m[1]); }

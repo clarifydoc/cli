@@ -9,6 +9,24 @@ export const FLUTTER_EVENTS = "onPressed|onTap|onLongPress|onDoubleTap|onChanged
 /** A closure handler's pseudo-name: `<onPressed@218>`. */
 const CLOSURE_NAME = /^<on\w+@\d+>$/;
 
+/** The functions a closure can sit in: every class method, then the file's own functions (no closure, no `<setup>`), each with its class. */
+function namedFunctions(analysis: FileAnalysis): Array<{ fn: FunctionInfo; cls: ClassInfo | null }> {
+  const out: Array<{ fn: FunctionInfo; cls: ClassInfo | null }> = [];
+  for (const cls of analysis.classes) for (const m of cls.methods) out.push({ fn: m, cls });
+  for (const fn of analysis.functions) if (!CLOSURE_NAME.test(fn.name) && fn.name !== "<setup>") out.push({ fn, cls: null });
+  return out;
+}
+
+/** The narrowest of `fns` that spans lines `from`..`to` (the first of equals), leaving out `exclude`. */
+function smallestContaining(fns: readonly FunctionInfo[], from: number, to: number, exclude?: FunctionInfo): FunctionInfo | null {
+  let best: FunctionInfo | null = null;
+  for (const f of fns) {
+    if (f === exclude || f.line > from || f.endLine < to) continue;
+    if (!best || f.endLine - f.line < best.endLine - best.line) best = f;
+  }
+  return best;
+}
+
 /**
  * A closure handed to a widget event (`onPressed: () { onSave(club); }`, `onTap: () => widget.onSelect?.call(club)`,
  * `onLongPress: () => onLongPress!(club)`) is a pseudo-function of its own holding its calls — and so the parser's
@@ -27,9 +45,7 @@ const CLOSURE_NAME = /^<on\w+@\d+>$/;
 export function closureValueFlow(lines: readonly string[], analysis: FileAnalysis): void {
   const closures = analysis.functions.filter((f) => CLOSURE_NAME.test(f.name) && f.calls.length > 0);
   if (closures.length === 0) return;
-  const candidates: Array<{ fn: FunctionInfo; cls: ClassInfo | null }> = [];
-  for (const cls of analysis.classes) for (const m of cls.methods) candidates.push({ fn: m, cls });
-  for (const fn of analysis.functions) if (!CLOSURE_NAME.test(fn.name) && fn.name !== "<setup>") candidates.push({ fn, cls: null });
+  const candidates = namedFunctions(analysis);
   for (const closure of closures) {
     let owner: { fn: FunctionInfo; cls: ClassInfo | null } | null = null;
     for (const c of candidates) {
@@ -97,26 +113,14 @@ const AWAITED_SHOW = /\bawait\s+[\w.!]*(?:show|push|open)\w*\s*(?:<[^<>()]*>)?\(
 export function dialogResultContinuations(lines: readonly string[], analysis: FileAnalysis): void {
   const closures = analysis.functions.filter((f) => CLOSURE_NAME.test(f.name));
   if (closures.length === 0) return;
-  const named: FunctionInfo[] = [];
-  for (const cls of analysis.classes) for (const m of cls.methods) named.push(m);
-  for (const fn of analysis.functions) if (!CLOSURE_NAME.test(fn.name) && fn.name !== "<setup>") named.push(fn);
-  const innermost = (line: number): FunctionInfo | null => {
-    let best: FunctionInfo | null = null;
-    for (const f of [...named, ...closures]) {
-      if (f.line > line || f.endLine < line) continue;
-      if (!best || f.endLine - f.line < best.endLine - best.line) best = f;
-    }
-    return best;
-  };
+  // A pop with a value is written with `.pop`: a file without one has no continuation to give.
+  if (!lines.some((l) => l.includes(".pop"))) return;
+  const all = [...namedFunctions(analysis).map((c) => c.fn), ...closures];
   for (const closure of closures) {
     const body = lines.slice(closure.line - 1, closure.endLine).join("\n");
     if (!POP_WITH_VALUE.test(body)) continue;
     // The innermost function that is not the closure itself.
-    let enclosing: FunctionInfo | null = null;
-    for (const f of [...named, ...closures]) {
-      if (f === closure || f.line > closure.line || f.endLine < closure.endLine) continue;
-      if (!enclosing || f.endLine - f.line < enclosing.endLine - enclosing.line) enclosing = f;
-    }
+    const enclosing = smallestContaining(all, closure.line, closure.endLine, closure);
     if (!enclosing || CLOSURE_NAME.test(enclosing.name) || enclosing.name === "build" || enclosing.name.includes(".")) continue;
     // The awaited statement: the nearest earlier line opening one, still unfinished where the closure starts.
     let awaitLine = -1;
@@ -130,7 +134,7 @@ export function dialogResultContinuations(lines: readonly string[], analysis: Fi
       }
     }
     // Written in the method itself, not in another closure it holds.
-    if (awaitLine < 0 || innermost(awaitLine) !== enclosing) continue;
+    if (awaitLine < 0 || smallestContaining(all, awaitLine, awaitLine) !== enclosing) continue;
     if (closure.calls.some((c) => c.name === enclosing.name)) continue;
     closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED", resumes: true });
   }

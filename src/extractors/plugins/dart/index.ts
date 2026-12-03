@@ -812,6 +812,8 @@ function closureEnd(lines: string[], line: number, col: number): { line: number;
 function flutterClosureFunctions(lines: string[]): FunctionInfo[] {
   if (!lines.some((l) => FLUTTER_EVENT_HINT.test(l))) return [];
   const out: FunctionInfo[] = [];
+  // Every pop that hands a value back is written with `.pop`.
+  const mayPop = lines.some((l) => l.includes(".pop"));
   for (const c of flutterClosureHandlers(lines)) {
     const span = lines.map((text, i) => {
       if (i < c.start || i > c.end) return "";
@@ -824,7 +826,7 @@ function flutterClosureFunctions(lines: string[]): FunctionInfo[] {
       : extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns);
     // A closure that only pops with a value (`() => Navigator.pop(ctx, true)`) holds no call the reader keeps, yet it is the
     // click's handler: its function stays, for `dialogResultContinuations` to give it the way on.
-    if (calls.length === 0 && !POP_WITH_VALUE.test(span.slice(c.start, c.end + 1).join("\n"))) continue;
+    if (calls.length === 0 && !(mayPop && POP_WITH_VALUE.test(span.slice(c.start, c.end + 1).join("\n")))) continue;
     out.push({ name: c.name, params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls, line: c.line, endLine: c.end + 1 });
   }
   return out;
