@@ -767,7 +767,9 @@ const TEAR_OFF = /^((?!(?:widget|context|this|super|ctx)\.)_?[a-z]\w*\.[a-z_]\w*
 
 function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
   const out: FlutterClosure[] = [];
-  let callbacks: Set<string> | undefined;
+  let names: Set<string> | undefined;
+  /** The callback names the file is handed, read on first use. */
+  const callbacks = (): Set<string> => (names ??= dartCallbackNames(lines));
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (!line.includes("on")) continue;
@@ -784,16 +786,17 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
         const bare = BARE_CALLBACK.exec(head);
         // `onTap: onTap⏎ ? () { … }⏎ : null`: the value goes on over lines as a conditional, which the element expands.
         const continued = bare && head.length === bare[0].length && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
-        if (bare && !continued && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
+        if (bare && !continued && callbacks().has(bare[2]!)) {
           out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt, end: i, endCol: headAt + bare[1]!.length, bare: bare[1]! });
           continue;
         }
         // `onTap: enabled ? onTap : null`, `onTap: disabled ? null : onTap`: the click runs the callback inside the condition.
-        const at = bare && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!) ? -1 : wrappedCallbackAt(head);
+        const bareIsCallback = !!bare && callbacks().has(bare[2]!);
+        const at = bareIsCallback ? -1 : wrappedCallbackAt(head);
         const inner = at >= 0 ? BARE_CALLBACK.exec(head.slice(at)) : null;
         // A condition that goes on over lines (`enabled ? onTap⏎ : () { … }`) is the element's own expansion.
-        const wrapContinued = inner && head.slice(at + inner[1]!.length).trim() === "" && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
-        if (inner && !wrapContinued && (callbacks ??= dartCallbackNames(lines)).has(inner[2]!)) {
+        const wrapContinued = () => head.slice(at + inner![1]!.length).trim() === "" && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
+        if (inner && !wrapContinued() && callbacks().has(inner[2]!)) {
           out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt + at, end: i, endCol: headAt + at + inner[1]!.length, bare: inner[1]! });
           continue;
         }
@@ -809,7 +812,7 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
         const body = line.slice(headAt + closure[0].length, span.col).trim();
         // A callback the widget is handed is no function to name: the closure is the handler, and holds the call.
         const forwarded = /^(?:await\s+)?(_?[a-z]\w*)\s*\([^()]*\)$/.exec(body);
-        if (forwarded && !/^(?:unawaited|setState|print)\b/.test(body) && !(callbacks ??= dartCallbackNames(lines)).has(forwarded[1]!)) continue;
+        if (forwarded && !/^(?:unawaited|setState|print)\b/.test(body) && !callbacks().has(forwarded[1]!)) continue;
       }
       out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: valueAt, end: span.line, endCol: span.col });
     }

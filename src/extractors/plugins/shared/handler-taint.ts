@@ -151,16 +151,11 @@ type Step = { line: number; note: string };
 export type { TaintFacts } from "../../../types/analysis.js";
 /** `pathSafe`: a file-name sanitizer on the way made this value safe for path-traversal sinks. */
 type Taint = { line: number; path: Step[]; pathSafe?: true; hostFixed?: true };
+/** The guards of a node that scope no branch (shared, never written to). */
+const NO_SCOPED: Array<{ node: Node; names: string[]; reads: string[] }> = [];
 /** How deep calls into the file's own functions are followed. */
 const MAX_DEPTH = 2;
 
-/**
- * A condition that checks a value before use: `safe_for_redirect(url)`,
- * `resolved.startsWith(root)`, `is_valid(x)`, `x in ALLOWED`, `commonpath`,
- * `IsPathWithinDirectory(root, name)`, `Regex.IsMatch(ext, pattern)`.
- * A tainted name such a condition mentions counts as checked from there on —
- * whether the `if` wraps the sink or exits early when the check fails.
- */
 /** A negation in a condition (`!valid(x)`, `not valid(x)`, `x not in ALLOWED`), not `!=`. */
 const NEGATION_RE = /(?:^|[\s(&|])(?:!(?!=)|not\s)/;
 /** A statement that leaves the function or the iteration: the branch of a failed check ends there (a spec's `exit` adds its own). */
@@ -202,7 +197,7 @@ function negatedAt(cond: string, m: RegExpExecArray): boolean {
 /**
  * Whether the guard in `cond` that checks `name` is negated (`!valid(x)`, `not valid(x)`, `valid(x) === false`). The call
  * whose receiver or arguments mention `name` decides, else the first guard call; a guard no shared shape names (a spec's
- * own) reads a negation anywhere.
+ * own) reads a negation anywhere. Exported for the whitespace timing test.
  */
 export function negatedGuard(cond: string, own: RegExp | undefined, name?: string): boolean {
   const first = GUARD_RE.exec(cond);
@@ -226,6 +221,13 @@ function exits(n: Node, extra?: RegExp): boolean {
   return BLOCK_RE.test(n.type) && n.namedChildren.some((c) => !IF_TYPE_RE.test(c.type) && exits(c, extra));
 }
 
+/**
+ * A condition that checks a value before use: `safe_for_redirect(url)`,
+ * `resolved.startsWith(root)`, `is_valid(x)`, `x in ALLOWED`, `commonpath`,
+ * `IsPathWithinDirectory(root, name)`, `Regex.IsMatch(ext, pattern)`.
+ * A tainted name such a condition mentions counts as checked from there on —
+ * whether the `if` wraps the sink or exits early when the check fails.
+ */
 const GUARD_RE = /\b(?:\w*safe\w*|\w*[Vv]alid\w*|\w*[Aa]llowed\w*|\w*whitelist\w*|\w*[Ww]ithin\w*|\w*[Ii]nside\w*|startswith|startsWith|StartsWith|endswith|endsWith|EndsWith|commonpath|is_relative_to|isAbsolute|realpath|IsMatch|matches|preg_match)\s*\(|\bin\s+[A-Z_]{3,}\b|\.includes\s*\(/;
 /** The same, global: `matchAll` clones it, so no state is shared. */
 const GUARD_RE_ALL = new RegExp(GUARD_RE.source, "g");
@@ -374,6 +376,16 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
   const guardedReads = new Set<string>();
   /** The names a guard cleared (a sink on one is "guarded", not merely untainted), see `guarded`. */
   const clearedByGuard = new Set<string>();
+  /** A guard checked `name`: it is no longer tainted, and a sink on it counts as guarded. */
+  const clear = (name: string): void => {
+    tainted.delete(name);
+    clearedByGuard.add(name);
+  };
+  /** Whether a name a guard cleared appears in `text`. */
+  const anyCleared = (text: string): boolean => {
+    for (const n of clearedByGuard) if (mentions(text, n)) return true;
+    return false;
+  };
   /** Whether every request input in `raw` is a read a condition checked, so no other source is left. */
   const checkedOnly = (raw: string): boolean => {
     if (!guardedReads.size || !spec.sourceReads) return false;
@@ -515,7 +527,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     }
     // A guard clears what it checks: for the rest of the body when it is a negated check whose failing branch leaves,
     // otherwise only inside the branch the check holds in (`scoped`, cleared around that child's walk below).
-    const scoped: Array<{ node: Node; names: string[]; reads: string[] }> = [];
+    let scoped: Array<{ node: Node; names: string[]; reads: string[] }> = NO_SCOPED;
     if (spec.ifTypes.has(node.type)) {
       const cond = (spec.condition ? spec.condition(node) : node.childForFieldName("condition")?.text) ?? "";
       if (GUARD_RE.test(cond) || spec.guard?.test(cond)) {
@@ -523,23 +535,22 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
         const then = node.childForFieldName("consequence") ?? node.childForFieldName("body");
         const unless = /unless/.test(node.type);
         const names = [...tainted.keys()].filter((name) => mentions(cond, name));
+        const polarity = new Map(names.map((n) => [n, unless || negatedGuard(cond, spec.guard, n)] as const));
         const reads = spec.sourceReads ? (cond.match(spec.sourceReads) ?? []).map(readKey) : [];
         const readsNegated = unless || negatedGuard(cond, spec.guard);
         // Each name takes the polarity of the guard that checks it.
         for (const negated of [true, false]) {
-          const group = names.filter((n) => (unless || negatedGuard(cond, spec.guard, n)) === negated);
+          const group = names.filter((n) => polarity.get(n) === negated);
           const groupReads = readsNegated === negated ? reads : [];
           if (!group.length && !groupReads.length) continue;
           // No branch to read (a grammar without the field) keeps the whole body; a positive check never leaves it cleared.
           const restOfBody = !then || (negated && exits(then, spec.exit));
           const holds = restOfBody ? null : negated ? node.childForFieldName("alternative") : then;
           if (restOfBody) {
-            for (const name of group) {
-              tainted.delete(name);
-              clearedByGuard.add(name);
-            }
+            for (const name of group) clear(name);
             for (const k of groupReads) guardedReads.add(k);
           } else if (holds) {
+            if (scoped === NO_SCOPED) scoped = [];
             scoped.push({ node: holds, names: group, reads: groupReads.filter((k) => !guardedReads.has(k)) });
           }
         }
@@ -574,7 +585,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
         const direct = through(isTainted(codeText(arg), arg.text), arg);
         const from = direct && fixesHost(arg) ? { ...direct, hostFixed: true as const } : direct;
         // A guard cleared what this sink takes: the pattern rule on the same line defers to that.
-        if (from === null && ctx.facts && depth === 0 && [...clearedByGuard].some((n) => mentions(arg.text, n))) {
+        if (from === null && ctx.facts && depth === 0 && anyCleared(arg.text)) {
           (ctx.facts.guarded ??= []).push({ line: node.startPosition.row + 1, category: sink.category });
         }
         if (from === null || (from.pathSafe && sink.category === "path-traversal")) continue;
@@ -613,7 +624,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
       }
     }
     for (const child of node.namedChildren) {
-      const own = scoped.filter((sc) => sc.node.id === child.id);
+      const own = scoped.length ? scoped.filter((sc) => sc.node.id === child.id) : scoped;
       if (!own.length) {
         walk(child);
         continue;
@@ -625,8 +636,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
           const t = tainted.get(name);
           if (!t) continue;
           saved.set(name, t);
-          tainted.delete(name);
-          clearedByGuard.add(name);
+          clear(name);
         }
         for (const k of sc.reads) guardedReads.add(k);
       }
