@@ -1458,7 +1458,7 @@ function buildSymbolIndex(
 }
 
 /**
- * Whether two or more classes of `file` declare a method called `name` (a constructor aside): the file's bare-name
+ * Whether two or more differently named classes of `file` declare a method called `name` (a constructor aside; a partial class or a merged declaration counts once): the file's bare-name
  * entry for it (`buildSymbolIndex`) is then the first declarer's, a pick by definition order.
  */
 function bareMemberOfSeveralClasses(ctx: LinkContext, file: string, name: string): boolean {
@@ -1467,7 +1467,7 @@ function bareMemberOfSeveralClasses(ctx: LinkContext, file: string, name: string
   let several = memo.get(key);
   if (several === undefined) {
     const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
-    several = (analysis?.classes.filter((c) => c.methods.some((m) => m.name === name && !m.isConstructor)).length ?? 0) > 1;
+    several = new Set(analysis?.classes.filter((c) => c.methods.some((m) => m.name === name && !m.isConstructor)).map((c) => c.name)).size > 1;
     memo.set(key, several);
   }
   return several;
@@ -6893,9 +6893,10 @@ function resolveCallToDefinitionBody(
           (headGuessed && (!bySuffix || i === parts.length - 1)) ||
           receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: suffixDef.name })
         )) break;
-        // A member the file's bare-name entry holds for the FIRST class that declares it: with a second class declaring
-        // the same name and no type stating the receiver, which one the call means is not known.
-        if (suffixDef && suffixDef.name.includes(".") && suffix === leafName && bareMemberOfSeveralClasses(ctx, targetFile, leafName)) break;
+        // A member found through the file's bare-name entry (the whole suffix is the leaf, or no entry spells the suffix and
+        // the leaf stood in) is the FIRST declaring class's. Strategy 2 has already had its say, so no type states the
+        // receiver here: where a second class of the file declares the name, which one the call means is not known.
+        if (suffixDef && suffixDef.name.includes(".") && (suffix === leafName || !bySuffix) && bareMemberOfSeveralClasses(ctx, targetFile, leafName)) break;
         if (suffixDef) {
           // A name the file only imports and passes on (`from .staleness import compute_staleness`): its definition.
           const fwd = suffixDef.reexport && suffixDef.name === leafName ? forwardedDefinition(ctx, targetFile, leafName, 0, new Set()) : null;
