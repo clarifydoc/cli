@@ -32,7 +32,8 @@ import { splitPyTypeArgs } from "./request-schema.js";
  * types a call on a name the function rebinds (`FunctionInfo.boundNames`, `rebindingNamesOf`, `moduleLocalsInScope`:
  * assignment, loop or `with … as` target, walrus, import, nested `def`/class, `global`/`nonlocal`, `match` capture,
  * `del`; `scopedName` skips the module's `<setup>` local for it). A module variable a function declares `global` and
- * assigns is a second initializer, so its `<setup>` type is dropped unless the module statement annotates it. A
+ * assigns is a second initializer: its `<setup>` type is dropped unless the module statement annotates it or every
+ * initializer states the same plain type (`x = None` at module level, `x = Club()` under `global`: that type). A
  * class-body construction (`car = Car()`) is a typed static property only when a method calls through it
  * (`self.car.x()`), no method assigns it on the instance, and the call is no ORM column or pydantic `Field`.
  *
@@ -1068,21 +1069,54 @@ export function pythonTopLevelLocalTypes(root: Node, sourceText: string): LocalT
   if (!sourceText.includes("global")) return types;
   // A function that declares the name `global` and assigns it is a second initializer: what the module's own
   // statement constructs is one of several. An annotation (`ticket: Ticket = …`) states the name's type outright.
-  const rebound = new Set<string>();
+  // Every initializer that states a plain type (the module's own, each function's `global` assignment) counts: one
+  // type the same everywhere is the name's type, even where the module statement is `= None`; two types, or an
+  // assignment that states none, leave the name untyped.
+  const rebound = new Map<string, LocalType[]>();
+  const unstated = new Set<string>();
+  const typeComments = /#\s*type:/.test(sourceText);
   for (const g of root.descendantsOfType("global_statement")) {
     let scope: Node | null = g.parent;
     while (scope && scope.type !== "function_definition") scope = scope.parent;
-    const writes = new Set<string>();
-    for (const a of scope?.descendantsOfType(["assignment", "augmented_assignment"]) ?? []) writes.add(a.childForFieldName("left")?.text ?? "");
-    for (const id of g.namedChildren) if (id.type === "identifier" && writes.has(id.text)) rebound.add(id.text);
+    const body = scope?.childForFieldName("body");
+    if (!scope || !body) continue;
+    const params = scope.childForFieldName("parameters")?.namedChildren.map((p) => (p.type === "identifier" ? p : p.childForFieldName("name") ?? p).text) ?? [];
+    const writes = new Map<string, number>();
+    for (const a of scope.descendantsOfType(["assignment", "augmented_assignment"])) {
+      const left = a.childForFieldName("left")?.text ?? "";
+      const right = a.childForFieldName("right");
+      if (a.type === "assignment" && right?.type === "none") continue;
+      writes.set(left, (writes.get(left) ?? 0) + 1);
+    }
+    const inFunction = collectLocalTypes(body, params.map((name) => ({ name }) as ParamInfo), typeComments);
+    for (const id of g.namedChildren) {
+      if (id.type !== "identifier") continue;
+      const own = inFunction.filter((l) => l.name === id.text);
+      const stated = own.filter((l) => l.type && !l.from && !l.aliasOf && !l.choice && !l.qualifier);
+      if (!writes.has(id.text) && own.length === 0) continue;
+      (rebound.get(id.text) ?? rebound.set(id.text, []).get(id.text)!).push(...stated);
+      // A write that states no plain type (a call whose type is unread, a computed value) leaves the name unstated.
+      if (own.length !== stated.length || stated.length === 0 || (writes.get(id.text) ?? 0) > stated.length) unstated.add(id.text);
+    }
   }
   if (rebound.size === 0) return types;
   const annotated = new Set<string>();
   for (const stmt of root.namedChildren) {
     const a = stmt.type === "expression_statement" ? stmt.namedChild(0) : null;
-    if (a?.type === "assignment" && a.childForFieldName("type")) annotated.add(a.childForFieldName("left")?.text ?? "");
+    if (a?.type !== "assignment") continue;
+    const left = a.childForFieldName("left")?.text ?? "";
+    if (a.childForFieldName("type")) annotated.add(left);
+    // The module's own value states no type (`= load()`, `= 3`): one more initializer nothing reads.
+    else if (a.childForFieldName("right")?.type !== "none" && !types.some((l) => l.name === left && l.type && !l.from)) unstated.add(left);
   }
-  return types.filter((l) => annotated.has(l.name) || !rebound.has(l.name));
+  const out = types.filter((l) => annotated.has(l.name) || !rebound.has(l.name));
+  for (const [name, fromFunctions] of rebound) {
+    if (annotated.has(name) || unstated.has(name)) continue;
+    const all = [...types.filter((l) => l.name === name), ...fromFunctions];
+    const first = all[0];
+    if (first && all.every((l) => l.type === first.type && l.typePath === first.typePath)) out.push(first);
+  }
+  return out;
 }
 
 /** Builtins whose result the project never declares — no point carrying them as initializers. */

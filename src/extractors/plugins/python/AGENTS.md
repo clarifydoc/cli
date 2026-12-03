@@ -36,6 +36,7 @@ Packages, reachability, tests
 
 ## How core passes read it
 
+- A module variable a function assigns under `global` is typed by what every initializer states (`pythonTopLevelLocalTypes`): the module's own statement, an annotation, and each `global` assignment's plain type; one type everywhere (`_garage = None` at module level, `_garage = Garage()` in `init`) is the name's type, two types or one assignment that states none leave it untyped.
 - A loop over a literal or module-level constant of classes is a row per listed class; `model_count(model=Club)` is reported as `model=Club` after the positional arguments.
 - Layers: `routers/api.py` mounting `routers/clubs/` is the routers folder using its parts.
 - `FileAnalysis.moduleNames` lets `impact` charge only the importers that read an edited constant; a `from .x import *` forwarder is charged only when the change takes a name away.

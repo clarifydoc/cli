@@ -1458,6 +1458,23 @@ function buildSymbolIndex(
 }
 
 /**
+ * Whether two or more classes of `file` declare a method called `name` (a constructor aside): the file's bare-name
+ * entry for it (`buildSymbolIndex`) is then the first declarer's, a pick by definition order.
+ */
+function bareMemberOfSeveralClasses(ctx: LinkContext, file: string, name: string): boolean {
+  const memo = SEVERAL_OWNERS.get(ctx) ?? SEVERAL_OWNERS.set(ctx, new Map()).get(ctx)!;
+  const key = `${file}\0${name}`;
+  let several = memo.get(key);
+  if (several === undefined) {
+    const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
+    several = (analysis?.classes.filter((c) => c.methods.some((m) => m.name === name && !m.isConstructor)).length ?? 0) > 1;
+    memo.set(key, several);
+  }
+  return several;
+}
+const SEVERAL_OWNERS = new WeakMap<LinkContext, Map<string, boolean>>();
+
+/**
  * Point each link to an overloaded method at the overload the call can mean.
  * The symbol index keys `Class.method` once, so every overload's call landed
  * on the last one declared: with `save(Order)` and `save(Order, boolean)`,
@@ -6876,6 +6893,9 @@ function resolveCallToDefinitionBody(
           (headGuessed && (!bySuffix || i === parts.length - 1)) ||
           receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: suffixDef.name })
         )) break;
+        // A member the file's bare-name entry holds for the FIRST class that declares it: with a second class declaring
+        // the same name and no type stating the receiver, which one the call means is not known.
+        if (suffixDef && suffixDef.name.includes(".") && suffix === leafName && bareMemberOfSeveralClasses(ctx, targetFile, leafName)) break;
         if (suffixDef) {
           // A name the file only imports and passes on (`from .staleness import compute_staleness`): its definition.
           const fwd = suffixDef.reexport && suffixDef.name === leafName ? forwardedDefinition(ctx, targetFile, leafName, 0, new Set()) : null;
