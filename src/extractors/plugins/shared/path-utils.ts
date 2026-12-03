@@ -5,6 +5,16 @@
  * artifacts (classes, views) exist across vendored copies or sibling webapps.
  */
 
+/** A `::` path of two or more names (`league::Player`, no leading `::`, no spaces): a namespace path to a type. */
+export function isNamespacePath(text: string): boolean {
+  return /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(text);
+}
+
+/** A path through a standard library's namespace (`std::`, `boost::`): never a project class. */
+export function inStandardNamespace(path: string): boolean {
+  return /^(?:std|boost)::/.test(path);
+}
+
 export function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

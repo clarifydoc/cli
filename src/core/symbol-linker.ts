@@ -30,7 +30,7 @@ import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
-import { commonPrefixLength, extensionFamily, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
+import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
 import { receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
@@ -1462,17 +1462,22 @@ function buildSymbolIndex(
  * entry for it (`buildSymbolIndex`) is then the first declarer's, a pick by definition order.
  */
 function bareMemberOfSeveralClasses(ctx: LinkContext, file: string, name: string): boolean {
-  const memo = SEVERAL_OWNERS.get(ctx) ?? SEVERAL_OWNERS.set(ctx, new Map()).get(ctx)!;
-  const key = `${file}\0${name}`;
-  let several = memo.get(key);
-  if (several === undefined) {
+  const memo = (ctx.memos.memberOwners ??= new Map());
+  let owners = memo.get(file);
+  if (!owners) {
+    owners = new Map();
     const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
-    several = new Set(analysis?.classes.filter((c) => c.methods.some((m) => m.name === name && !m.isConstructor)).map((c) => c.name)).size > 1;
-    memo.set(key, several);
+    for (const c of analysis?.classes ?? []) {
+      for (const m of c.methods) {
+        if (m.isConstructor) continue;
+        const named = owners.get(m.name);
+        if (named) named.add(c.name); else owners.set(m.name, new Set([c.name]));
+      }
+    }
+    memo.set(file, owners);
   }
-  return several;
+  return (owners.get(name)?.size ?? 0) > 1;
 }
-const SEVERAL_OWNERS = new WeakMap<LinkContext, Map<string, boolean>>();
 
 /**
  * Point each link to an overloaded method at the overload the call can mean.
@@ -2545,6 +2550,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 interface LinkMemos {
   /** Classes named by their namespace path (`club::Player`), by last name: built on first use. */
   namespacedByLeaf?: Map<string, string[]>;
+  /** Per file, the names of the classes declaring a method of each name (a constructor aside): built per file on first ask. */
+  memberOwners?: Map<string, Map<string, Set<string>>>;
   projectStatic: Map<string, string[]>;
   inScopeBinding: Map<string, Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }>>;
   moduleStem: Map<string, Set<string>>;
@@ -7077,7 +7084,7 @@ function resolveCallToDefinitionBody(
   // is that namespace's class, never a namesake's the bare name would find; a path no declaration bears out is nobody's.
   if (!def && !isQualified && call.receiverType && !call.receiverQualifier) {
     const written = call.receiverType.trim().replace(/^::/, "");
-    if (/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written) && written.split("::").pop() === call.name) {
+    if (isNamespacePath(written) && written.split("::").pop() === call.name) {
       const ref = namespacedTypeRef(ctx, written, sourceFile, () => namespaceScope(ctx, analysis, sourceSymbol));
       if (ref === null) {
         // No declaration at that path is nobody's; one that exists but is split over files (a header and its body file) is read as before.
@@ -8725,13 +8732,13 @@ function resolveThroughDeclaredType(
     const written = call.receiverType?.trim().replace(/^::/, "");
     // A type written through its namespace (`league::Table`) is the declaration in that namespace, whichever
     // namesake (`rally::Table`) the bare name could also reach; a path no declaration bears out falls back to the name.
-    const throughNamespace = !direct && typeName && written && written !== typeName && /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written)
+    const throughNamespace = !direct && typeName && written && written !== typeName && isNamespacePath(written)
       ? namespacedTypeRef(ctx, written, sourceFile, undefined) : undefined;
     let typeFile = direct ? direct.typeFile : (throughNamespace ? throughNamespace.typeFile : typeName ? typeFileFor(ctx, typeName, sourceFile, analysis.projectId) : null);
     if (throughNamespace === null) return null;
     // A language that names a class by its qualified path (`Billing::InvoiceService`)
     // declares it under that name, which the bare name does not find.
-    if (typeName && !typeFile && written && written !== typeName && /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written)) {
+    if (typeName && !typeFile && written && written !== typeName && isNamespacePath(written)) {
       const qualified = typeFileFor(ctx, written, sourceFile, analysis.projectId);
       if (qualified) { typeName = written; typeFile = qualified; }
     }

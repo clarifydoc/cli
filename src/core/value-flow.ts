@@ -355,20 +355,30 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   }
   /** What tells overloads apart: their parameter types, in order; null when a parameter is untyped (nothing then says two definitions agree). */
   const signatureOf = (g: Scope): string | null => (g.fn!.params.some((p) => !p.type) ? null : g.fn!.params.map((p) => p.type).join("\u0001"));
+  /** A callee: `file\0symbol`, with the `line` of the overload the linker chose; one object per pair, so a Set holds each once. */
+  interface Callee { key: string; line?: number }
+  const calleeObjects = new Map<string, Map<number | undefined, Callee>>();
+  const calleeOf = (key: string, line?: number): Callee => {
+    let byLine = calleeObjects.get(key);
+    if (!byLine) calleeObjects.set(key, (byLine = new Map()));
+    let callee = byLine.get(line);
+    if (!callee) byLine.set(line, (callee = line === undefined ? { key } : { key, line }));
+    return callee;
+  };
   /**
-   * `file\0symbol` with `\0#line` appended when the symbol has several definitions and one starts at `line` (a link the
+   * The callee of `file\0symbol` with the `line` of one overload attached when the symbol has several definitions and one starts at `line` (a link the
    * linker picked an overload for, or a function value that is that definition): the call binds that one only; with no
    * line it binds each. Definitions that cannot be overloads of each other — the same parameter types, as the twins of
    * one name under `#ifdef` — are one function to a caller, so are a picked bodyless declaration (a protocol requirement
    * the extension's definitions implement): those bind each too (`addCallee` also reads each when a labelled argument has
    * no parameter in the picked one).
    */
-  const calleeAt = (key: string, line: number | undefined): string => {
+  const calleeAt = (key: string, line: number | undefined): Callee => {
     const group = line === undefined ? undefined : overloadGroups.get(key);
     const picked = group?.find((g) => g.fn!.line === line);
-    if (!group || !picked) return key;
-    if (picked.cls?.kind === "interface" || (signatureOf(picked) !== null && group.some((o) => o !== picked && signatureOf(o) === signatureOf(picked)))) return key;
-    return `${key}\0#${line}`;
+    if (!group || !picked) return calleeOf(key);
+    if (picked.cls?.kind === "interface" || (signatureOf(picked) !== null && group.some((o) => o !== picked && signatureOf(o) === signatureOf(picked)))) return calleeOf(key);
+    return calleeOf(key, line);
   };
 
   // ── Cells ────────────────────────────────────────────────────────────────
@@ -642,8 +652,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const resultCellOf = (file: string, symbol: string): number => cellOfKey(`R\0${file}\0${symbol}`);
 
   // ── Static call-site knowledge ───────────────────────────────────────────
-  const staticCallees = new Map<string, Set<string>>();
-  const staticCalleesByName = new Map<string, Set<string>>();
+  const staticCallees = new Map<string, Set<Callee>>();
+  const staticCalleesByName = new Map<string, Set<Callee>>();
   for (const l of host.links) {
     if (l.relation !== "calls" && l.relation !== "instantiates" && l.relation !== "dispatch") continue;
     if (l.navigational) continue;
@@ -669,7 +679,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const invokesAt = new Map<number, InvokeSite[]>();
   const argsOfSite = new Map<string, ArgUse[]>();
   const resultsOfSite = new Map<string, number[]>();
-  const calleesOfSite = new Map<string, Set<string>>();
+  const calleesOfSite = new Map<string, Set<Callee>>();
   const queue: number[] = [];
   const queued = new Set<number>();
   let head = 0;
@@ -756,7 +766,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     return [{ scope: s, offset: offsetOf(s) }];
   };
 
-  const addCallee = (site: string, callee: string, argumentsOnly = false): void => {
+  const addCallee = (site: string, callee: Callee, argumentsOnly = false): void => {
     let set = calleesOfSite.get(site);
     if (!set) calleesOfSite.set(site, (set = new Set()));
     if (set.has(callee)) return;
@@ -764,17 +774,15 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     const args = argsOfSite.get(site);
     const results = argumentsOnly ? undefined : resultsOfSite.get(site);
     if (!args && !results) return;
-    // `file\0symbol`, plus `\0#line` when the linker chose one overload of it.
-    const chosenLine = /\0#(\d+)$/.exec(callee);
-    const bare = chosenLine ? callee.slice(0, chosenLine.index) : callee;
-    let targets = calleeScope(bare, chosenLine ? Number(chosenLine[1]) : undefined);
+    const { key: bare, line: chosenLine } = callee;
+    let targets = calleeScope(bare, chosenLine);
     // A labelled argument the picked definition has no parameter for: that pick was no fit, so each definition is read.
-    if (chosenLine && targets.length === 1 && (args ?? []).some((a) => a.name !== undefined && !targets[0]!.scope.fn!.params.some((x) => (x.argumentLabel ?? x.name) === a.name))) targets = calleeScope(bare);
+    if (chosenLine !== undefined && targets.length === 1 && (args ?? []).some((a) => a.name !== undefined && !targets[0]!.scope.fn!.params.some((x) => (x.argumentLabel ?? x.name) === a.name))) targets = calleeScope(bare);
     if (targets.length === 0) {
       // A class with no initializer of its own (a Swift struct's memberwise one): a labelled argument is the property of that name.
-      const at = callee.indexOf("\0");
-      const file = callee.slice(0, at);
-      const owner = analysisAt.get(file)?.classes.find((c) => c.name === callee.slice(at + 1));
+      const at = bare.indexOf("\0");
+      const file = bare.slice(0, at);
+      const owner = analysisAt.get(file)?.classes.find((c) => c.name === bare.slice(at + 1));
       if (!owner || owner.extension) return;
       for (const a of args ?? []) {
         if (a.name !== undefined && owner.properties.some((p) => p.name === a.name && !p.isStatic)) addEdge(a.cell, fieldCell(file, owner.name, a.name));
@@ -782,21 +790,21 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       return;
     }
     for (const { scope, offset } of targets) {
-    for (const a of args ?? []) {
-      const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
-      // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
-      if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${cellSymOf(scope)}\0${BLOCK_ARG}`)); continue; }
-      if (!formal || formal.variadic) continue;
-      const formalKey = `L\0${scope.file}\0${cellSymOf(scope)}\0${formal.name}`;
-      addEdge(a.cell, cellOfKey(formalKey));
-      // A list or map handed over (a local or parameter of the caller): the formal's elements are the argument's.
-      if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`));
-      // An object handed to a formal declared as a class or interface: its members are the members of that type, for every reader of it.
-      const members = membersOfBase.get(cellKeys[a.cell] ?? "");
-      const owner = members && formal.type ? host.classOfType(scope.file, formal.type) : null;
-      if (owner) for (const m of members!) addEdge(m.cell, memberCell(owner, m.member));
-    }
-    for (const r of results ?? []) addEdge(resultCellOf(scope.file, cellSymOf(scope)), r);
+      for (const a of args ?? []) {
+        const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
+        // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
+        if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${cellSymOf(scope)}\0${BLOCK_ARG}`)); continue; }
+        if (!formal || formal.variadic) continue;
+        const formalKey = `L\0${scope.file}\0${cellSymOf(scope)}\0${formal.name}`;
+        addEdge(a.cell, cellOfKey(formalKey));
+        // A list or map handed over (a local or parameter of the caller): the formal's elements are the argument's.
+        if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`));
+        // An object handed to a formal declared as a class or interface: its members are the members of that type, for every reader of it.
+        const members = membersOfBase.get(cellKeys[a.cell] ?? "");
+        const owner = members && formal.type ? host.classOfType(scope.file, formal.type) : null;
+        if (owner) for (const m of members!) addEdge(m.cell, memberCell(owner, m.member));
+      }
+      for (const r of results ?? []) addEdge(resultCellOf(scope.file, cellSymOf(scope)), r);
     }
   };
 
@@ -895,9 +903,9 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   /** The callee base names of each file with more than one function or method of that name, per file, built once. */
   const overloadedNames = new Map<string, Set<string>>();
   /** Whether the callee shares its name with another function or method of its file: a later call may select another one. */
-  const overloaded = (callee: string): boolean => {
-    const at = callee.indexOf("\0");
-    const file = callee.slice(0, at);
+  const overloaded = ({ key }: Callee): boolean => {
+    const at = key.indexOf("\0");
+    const file = key.slice(0, at);
     let names = overloadedNames.get(file);
     if (!names) {
       names = new Set();
@@ -913,7 +921,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       }
       overloadedNames.set(file, names);
     }
-    return names.has(callee.slice(at + 1).replace(/\0#\d+$/, "").replace(/\(.*$/s, ""));
+    return names.has(key.slice(at + 1).replace(/\(.*$/s, ""));
   };
   // A call whose arguments are stated at a line of its own that carries no link (a repeated call of one callee in a function)
   // binds the formals of the callee the function's call of that name resolved to.

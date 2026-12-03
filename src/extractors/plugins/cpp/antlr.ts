@@ -51,7 +51,7 @@ import { namesTemplateParameter } from "./classes.js";
 import { cppOverloadTypeKey } from "./arg-kinds.js";
 import { ITERATOR_INIT } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppCollectionElementOf, cppMapTypes } from "./collection-element.js";
-import { escapeRegex, stripTypeArguments } from "../shared/path-utils.js";
+import { escapeRegex, inStandardNamespace, isNamespacePath, stripTypeArguments } from "../shared/path-utils.js";
 
 /** How many calls deep a chain is named. */
 const CHAIN_DEPTH = 8;
@@ -1134,7 +1134,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   if (!named) return;
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
   const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
-  const qualified = /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written) && !/^(?:std|boost)::/.test(written) && named.name === name.text && named.receiverType === undefined;
+  const qualified = isNamespacePath(written) && !inStandardNamespace(written) && named.name === name.text && named.receiverType === undefined;
   calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream)));
 }
 

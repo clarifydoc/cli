@@ -1,3 +1,4 @@
+import { inStandardNamespace } from "../shared/path-utils.js";
 import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cppMemberEffects } from "./member-effects.js";
@@ -243,7 +244,7 @@ export const cppSpec: RegexLangSpec = {
       pattern: /(?<![\w:])new\s+(?:::\s*)?((?:[a-z_]\w*\s*::\s*)+)([A-Z]\w*)\s*\(/g,
       buildName: (m) => {
         const path = m[1]!.replace(/\s+/g, "");
-        return /^(?:std|boost)::/.test(path) ? { name: m[2]!, leafName: m[2]! } : { name: m[2]!, leafName: m[2]!, receiverType: path + m[2]! };
+        return inStandardNamespace(path) ? { name: m[2]!, leafName: m[2]! } : { name: m[2]!, leafName: m[2]!, receiverType: path + m[2]! };
       },
     },
     DIRECT_INIT_CALL,
