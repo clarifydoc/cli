@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "path";
 import { WORKFLOW_PROMPTS } from "../mcp/prompts.js";
 import { AGENT_GUIDANCE } from "../mcp/guidance.js";
 import { GIT_SAFE_CONFIG } from "../core/git-safe.js";
-import { atomicWriteSync } from "../core/output-writer.js";
+import { atomicWriteSync } from "../core/atomic-write.js";
 import { TOOL_VERSION } from "../core/version.js";
 import { parseJsonc, upsertJsoncMember } from "./jsonc.js";
 

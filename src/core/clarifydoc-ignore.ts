@@ -3,7 +3,7 @@ import { sep, posix, resolve, dirname } from "path";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { glob, type GlobOptions } from "./glob.js";
 import { perRunAnswer, listEntries } from "../extractors/shared/dir-listings.js";
-import { DEFAULT_IGNORE, buildOutput } from "./file-discovery.js";
+import { DEFAULT_IGNORE, buildOutput } from "./build-output.js";
 
 /**
  * Full gitignore-semantics ignore-file support for ClarifyDoc.

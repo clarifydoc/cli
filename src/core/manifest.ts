@@ -1,6 +1,6 @@
 import { readFile, writeFile, stat, mkdir, unlink } from "fs/promises";
 import { createReadStream, existsSync } from "fs";
-import { atomicWrite } from "./output-writer.js";
+import { atomicWrite } from "./atomic-write.js";
 import { readSourceText } from "./read-text-file.js";
 import { createHash } from "crypto";
 import { join, resolve, sep } from "path";
