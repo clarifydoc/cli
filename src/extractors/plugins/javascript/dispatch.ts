@@ -875,7 +875,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
               targetSymbol: t.span.symbol,
               targetLine: t.span.line,
               confidence: "INFERRED",
-              viaUsage: t.usage,
+              viaUsage: t.usage.filter((u, i) => t.usage.findIndex((x) => x.file === u.file && x.line === u.line) === i),
             });
           }
         }

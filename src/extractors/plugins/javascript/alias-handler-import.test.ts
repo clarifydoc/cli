@@ -13,7 +13,15 @@ import type { ProjectAnalysis } from "../../../types/analysis.js";
  * is no project file and links nothing.
  */
 const FILES: Record<string, string> = {
-  "package.json": JSON.stringify({ name: "league-web", dependencies: { react: "^18.2.0", lodash: "^4.17.0" } }),
+  "package.json": JSON.stringify({ name: "league-web", dependencies: { react: "^18.2.0", lodash: "^4.17.0", utils: "^1.0.0" } }),
+  // A root file named like a dependency: `import { pump } from "utils"` is the package, never this file.
+  "utils.ts": "export function pump() { return 1; }\n",
+  "src/components/Pumped.tsx": `import { Field } from "@/components/Field";
+import { pump } from "utils";
+export function Pumped() {
+  return <Field onChange={pump} onBlur={pump} />;
+}
+`,
   "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
   "src/api/clubs.ts": "export async function saveClub(name: string) { return name; }\nexport async function removeClub(id: string) { return id; }\n",
   "src/api/players.ts": "export async function signPlayer(name: string) { return name; }\nexport async function releasePlayer(id: string) { return id; }\n",
@@ -86,6 +94,18 @@ describe("a handler imported through a tsconfig alias", () => {
   it("links each call of the list to the import of the page that binds it", () => {
     expect(reached("MasterList.handleSubmit")).toEqual(["saveClub@ClubList.tsx", "signPlayer@PlayerList.tsx"]);
     expect(reached("MasterList")).toEqual(expect.arrayContaining(["removeClub@ClubList.tsx", "releasePlayer@PlayerList.tsx"]));
+  });
+
+  it("links nothing for a package named like a root file", () => {
+    const toUtils = (summary.symbolLinks ?? []).filter((l) => l.strategy === "dispatch:prop-callback" && l.targetFile === "utils.ts");
+    expect(toUtils).toEqual([]);
+  });
+
+  it("lists a binding site once in a link's viaUsage", () => {
+    for (const l of (summary.symbolLinks ?? []).filter((l) => l.strategy === "dispatch:prop-callback")) {
+      const files = (l.viaUsage ?? []).map((u) => `${u.file}:${u.line}`);
+      expect(new Set(files).size).toBe(files.length);
+    }
   });
 
   it("links nothing for a package subpath", () => {

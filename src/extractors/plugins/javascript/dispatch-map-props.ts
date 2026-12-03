@@ -38,12 +38,12 @@ export const PROJECT_SOURCE = /^(?:\.{1,2}(?:\/|$)|\/|@\/|~\/?|#)/;
 /**
  * The names a file imports by name from a project module (`import { clubActions } from './actions'`), local → where from; type-only and run imports out.
  * A tsconfig alias is already rewritten to the path from the project root (`@/api/clubs` → `src/api/clubs`), which no pattern tells from a
- * package's subpath: `isProjectFile` says whether a source is the exact path of an analyzed file.
+ * package's subpath, so only an import marked `rewritten` (the alias rewrite produced the source) counts, and `isProjectFile` says whether that source is the exact path of an analyzed file.
  */
 export function importedBindings(imports: readonly ImportInfo[], isProjectFile?: (source: string) => boolean): Map<string, { source: string; name: string }> {
   const out = new Map<string, { source: string; name: string }>();
   for (const imp of imports) {
-    if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !(PROJECT_SOURCE.test(imp.source) || isProjectFile?.(imp.source))) continue;
+    if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !(PROJECT_SOURCE.test(imp.source) || (imp.rewritten && isProjectFile?.(imp.source)))) continue;
     for (const local of imp.specifiers) if (!out.has(local)) out.set(local, { source: imp.source, name: imp.aliases?.[local] ?? local });
   }
   return out;

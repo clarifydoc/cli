@@ -1012,6 +1012,11 @@ export interface ImportInfo {
    */
   commonJs?: true;
   /**
+   * The source was rewritten from what the file writes (a tsconfig `paths` alias, a `baseUrl` or source-root path, a workspace
+   * package's name) to the path from the project root: the one thing that tells such a path from a package's name.
+   */
+  rewritten?: true;
+  /**
    * Loaded on demand (`import("./x")`, usually lazy loading), not when the
    * importer loads: a cycle it closes has no load-order consequence.
    * Absent for a static import.

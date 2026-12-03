@@ -370,7 +370,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
   };
 
   /** Module specifiers as the importing file writes them → as the project's aliases and packages name them. */
-  const rewriteModuleSources = (items: Array<{ source: string; commonJs?: boolean }>, language: string): void => {
+  const rewriteModuleSources = (items: Array<{ source: string; commonJs?: boolean; rewritten?: true }>, language: string): void => {
+    const written = items.map((imp) => imp.source);
     // Nearest tsconfig wins (the compiler's own rule): monorepo sub-projects
     // define their own `paths` and the repo root often has NO tsconfig, so
     // the task-level root map alone left whole SPAs' aliased imports — and
@@ -396,6 +397,9 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (extensionFamily(file.relativePath) === "script") {
       for (const imp of items) imp.source = applySourceRoot(imp.source, file.absolutePath, projectRoot);
     }
+    items.forEach((imp, i) => {
+      if (imp.source !== written[i]) imp.rewritten = true;
+    });
   };
 
   /** A route's lazily imported component (`() => import('@/views/Home.vue')`), written as a module path: rewritten like an import. */
