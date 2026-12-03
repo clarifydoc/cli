@@ -155,10 +155,14 @@ function fieldInvokes(facts: readonly ValueFlowFact[], fn: FunctionInfo | null, 
   let out = facts;
   for (const c of fn.calls) {
     if (c.boundLocally || c.passed || c.read) continue;
+    // `x.m()`, and `x.m.call()` / `x.m?.call()` (a call spelled through the function's own `call`).
     const dot = c.name.indexOf(".");
-    if (dot <= 0 || c.name.indexOf(".", dot + 1) >= 0) continue;
+    if (dot <= 0) continue;
+    const rest = c.name.slice(dot + 1);
+    const through = rest.endsWith(".call") ? rest.slice(0, -5) : rest;
+    if (through.includes(".") || through === "") continue;
     const receiver = c.name.slice(0, dot);
-    const member = c.name.slice(dot + 1);
+    const member = through;
     if (!names.has(member) || !/^\w+$/.test(receiver)) continue;
     if (out.some((f) => f.kind === "invoke" && f.call === c.name && f.line === c.line)) continue;
     if (!ask.isCallableMember({ ...scope, receiver, member })) continue;
@@ -681,7 +685,17 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     const results = resultsOfSite.get(site);
     if (!args && !results) return;
     const target = calleeScope(callee);
-    if (!target) return;
+    if (!target) {
+      // A class with no initializer of its own (a Swift struct's memberwise one): a labelled argument is the property of that name.
+      const at = callee.indexOf("\0");
+      const file = callee.slice(0, at);
+      const owner = analysisAt.get(file)?.classes.find((c) => c.name === callee.slice(at + 1));
+      if (!owner || owner.extension) return;
+      for (const a of args ?? []) {
+        if (a.name !== undefined && owner.properties.some((p) => p.name === a.name && !p.isStatic)) addEdge(a.cell, fieldCell(file, owner.name, a.name));
+      }
+      return;
+    }
     const { scope, offset } = target;
     for (const a of args ?? []) {
       const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];

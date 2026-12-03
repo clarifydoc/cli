@@ -35,6 +35,7 @@ import { dartFieldValues, dartUrlArg, dartVerbArg, extractDartPathArgCalls, isDa
 import { balancedArgs, blankStringAwareComments, matchingBracket } from "../shared/text-scan.js";
 import { dartMemberEffects } from "./member-effects.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
+import { FUNCTION_TYPE } from "./value-flow.js";
 
 /**
  * Dart (and therefore Flutter) regex extraction.
@@ -579,6 +580,33 @@ function declarationText(lines: string[], startIdx: number): string {
  * also triggers `regex-extractor.ts`'s method de-duplication, so a class method
  * isn't double-listed as a top-level function.
  */
+/**
+ * A field a class declares with a function type (`final void Function() onEnter;`, `final VoidCallback? onTap;`) is a
+ * callable property: `x.onEnter()` through a parameter typed by the class, in any file, runs what the project stored in
+ * it (core asks `PropertyInfo.callable`; a method is no property). Only a line at the class body's own depth is read.
+ */
+function callableFieldProperties(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  const FIELD = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?(?:late\s+)?(?:final\s+)?(?:const\s+)?([^=;(){},]*?(?:Function\s*(?:<[^>]*>)?\s*\([^()]*\)|\w+)\??)\s+([A-Za-z_$][\w$]*)\s*(?:[;=]|$)/;
+  for (const cls of classes) {
+    let depth = 0;
+    let opened = false;
+    for (let i = cls.line - 1; i < Math.min(cls.endLine, lines.length); i++) {
+      const line = lines[i]!.replace(/\/\/.*$/, "");
+      if (opened && depth === 1) {
+        const m = FIELD.exec(line);
+        const type = m?.[1]?.trim();
+        if (m && type && FUNCTION_TYPE.test(type) && !/^(?:return|await|throw|yield)\b/.test(type) && !cls.properties.some((p) => p.name === m[2])) {
+          cls.properties.push({ name: m[2]!, type, visibility: m[2]!.startsWith("_") ? "private" : "public", isStatic: /\bstatic\b/.test(line), isReadonly: /\bfinal\b/.test(line), callable: true });
+        }
+      }
+      for (const ch of line) {
+        if (ch === "{") { depth++; opened = true; }
+        else if (ch === "}") depth--;
+      }
+    }
+  }
+}
+
 function extractDartClasses(lines: string[], fns: FunctionInfo[]): ClassInfo[] {
   const classes = extractClassesWithSpec(lines, dartSpec);
   for (const cls of classes) {
@@ -1410,6 +1438,7 @@ export const dartSpec: RegexLangSpec = {
     return classes;
   },
   extractValueFlow: (lines, analysis) => {
+    callableFieldProperties(lines, analysis.classes);
     closureValueFlow(lines, analysis);
     receiverTearOffs(lines, analysis);
     dialogResultContinuations(lines, analysis);

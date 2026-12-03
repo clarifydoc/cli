@@ -413,3 +413,88 @@ func keep(_ row: Row) {
     expect(links.filter((l) => l.startsWith("keep:"))).toEqual([]);
   });
 });
+
+describe("Swift value flow: a function-typed property run through a parameter typed by a struct of another file", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "Sources/Clock.swift": `func startClock() {}
+func stopClock() {}
+`,
+      "Sources/Row.swift": `struct Row {
+    let action: () -> Void
+    let onStop: (() -> Void)?
+    init(action: @escaping () -> Void, onStop: (() -> Void)?) {
+        self.action = action
+        self.onStop = onStop
+    }
+    func whistle() {}
+}
+struct Whistle {
+    func action() {}
+}
+`,
+      "Sources/League.swift": `func render(_ row: Row) {
+    row.action()
+    row.onStop?()
+    row.whistle()
+}
+
+func blow(_ w: Whistle) {
+    w.action()
+}
+
+func wire() {
+    render(Row(action: startClock, onStop: stopClock))
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("runs the property the struct's initializer was given, through ?() too", () => {
+    expect(links).toContain("render: row.action -> Sources/Clock.swift::startClock");
+    expect(links).toContain("render: row.onStop -> Sources/Clock.swift::stopClock");
+    expect(links).not.toContain("render: row.action -> Sources/Clock.swift::stopClock");
+  });
+
+  it("a method of the struct and a namesake method of another type link nothing", () => {
+    expect(links.filter((l) => l.startsWith("render: row.whistle") || l.startsWith("blow:"))).toEqual([]);
+  });
+});
+
+describe("Swift value flow: a memberwise initializer binds a labelled argument to the property", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "Sources/Clock.swift": `func startClock() {}
+func stopClock() {}
+`,
+      "Sources/Kit.swift": `struct Kit {
+    let onKick: () -> Void
+    var label: String
+}
+struct Spare {
+    let onKick: () -> Void
+}
+func kickOff(_ kit: Kit) {
+    kit.onKick()
+}
+func sparePlay(_ spare: Spare) {
+    spare.onKick()
+}
+func wire() {
+    kickOff(Kit(onKick: startClock, label: "home"))
+    sparePlay(Spare(onKick: stopClock))
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("runs the closure a labelled argument gave the property, and not the other struct's", () => {
+    expect(links).toContain("kickOff: kit.onKick -> Sources/Clock.swift::startClock");
+    expect(links).not.toContain("kickOff: kit.onKick -> Sources/Clock.swift::stopClock");
+    expect(links).toContain("sparePlay: spare.onKick -> Sources/Clock.swift::stopClock");
+  });
+});

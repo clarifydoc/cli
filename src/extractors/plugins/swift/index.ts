@@ -325,6 +325,9 @@ export const swiftSpec: RegexLangSpec = {
   // A method's loops and narrowings over the typed members of its own class (`for p in self.players`).
   postProcessClasses: (lines, classes) => {
     for (const cls of classes) for (const m of cls.methods) addMemberFlowLocals(lines, cls.properties, m);
+    // A property declared with a function type written out (`let action: () -> Void`, `(Int) -> Void`, an optional of
+    // one) is a callable member: a call through it, from any file, runs what the project stored in it.
+    for (const cls of classes) for (const p of cls.properties) if (p.type?.includes("->")) p.callable = true;
     // Writes and throws of a method, with the members its type's body declares (an extension's are the type's, elsewhere).
     for (const cls of classes) {
       const members = cls.extension ? null : swiftDeclaredMembers(lines, cls, classes);

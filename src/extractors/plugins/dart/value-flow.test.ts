@@ -558,3 +558,63 @@ enum Bracket {
     ]);
   });
 });
+
+describe("Dart value flow: a function-typed field run through a parameter typed by a class of another file", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "lib/clock.dart": `void startClock() {}
+void pauseClock() {}
+`,
+      "lib/phase.dart": `class MatchPhase {
+  const MatchPhase(this.onEnter, {required this.onExit});
+  final void Function() onEnter;
+  final void Function() onExit;
+  void reset() {}
+  int minutes() => 90;
+}
+class Whistle {
+  void onEnter() {}
+}
+`,
+      "lib/league.dart": `import 'clock.dart';
+import 'phase.dart';
+
+void enterPhase(MatchPhase phase) {
+  phase.onEnter();
+  phase.reset();
+  phase.minutes();
+}
+
+void leavePhase(MatchPhase phase) {
+  phase.onExit?.call();
+}
+
+void blow(Whistle w) {
+  w.onEnter();
+}
+
+void run() {
+  final phase = MatchPhase(startClock, onExit: pauseClock);
+  enterPhase(phase);
+  leavePhase(phase);
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("runs what the class's constructor was given", () => {
+    expect(links).toContain("enterPhase: phase.onEnter -> lib/clock.dart::startClock");
+  });
+
+  it("runs it through `?.call()` too", () => {
+    expect(links).toContain("leavePhase: phase.onExit.call -> lib/clock.dart::pauseClock");
+    expect(links).not.toContain("leavePhase: phase.onExit.call -> lib/clock.dart::startClock");
+  });
+
+  it("a method of the class, and a namesake method on another class, link nothing", () => {
+    expect(links.filter((l) => l.startsWith("enterPhase: phase.reset") || l.startsWith("enterPhase: phase.minutes"))).toEqual([]);
+    expect(links.filter((l) => l.startsWith("blow:"))).toEqual([]);
+  });
+});
