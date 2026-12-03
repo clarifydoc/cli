@@ -80,3 +80,42 @@ end
     expect(a.classes[0]!.methods.map((m) => m.name)).toEqual(["dup", "dup at line 6"]);
   });
 });
+
+describe("Rails test blocks: what setup assigns types the cases", () => {
+  const typed = `
+class ClubTest < LeagueTestCase
+  setup do
+    @club = Club.create(name: "x")
+    @garage = garages(:main)
+    @kickoff = kickoffs(:first)
+  end
+
+  test "signs" do
+    @club.sign("a")
+    player = players(:ann)
+    player.sell
+    @kickoff = Kickoff.new
+  end
+end
+`;
+  it("hands the instance variables of a setup block to each case that does not assign them, and reads a fixture accessor as a find", () => {
+    const cls = analyze(typed).classes[0]!;
+    const by = (n: string) => cls.methods.find((m) => m.name === n)!;
+    const types = (n: string) => by(n).localTypes!.map((l) => `${l.name}:${l.field ? "@" : ""}${l.from ?? l.type}`);
+    expect(types("setup")).toEqual(["club:@Club.create()", "garage:@Garage.find()", "kickoff:@Kickoff.find()"]);
+    expect(types("signs")).toEqual(["player:Player.find()", "kickoff:@Kickoff", "club:@Club.create()", "garage:@Garage.find()"]);
+  });
+
+  it("reads no fixture accessor that is not a whole assignment with one symbol, or one that is no plural", () => {
+    const cls = analyze(`
+class ClubTest < LeagueTestCase
+  test "x" do
+    a = clubs(:one).name
+    b = staff(:one)
+    c = clubs(:one, :two)
+  end
+end
+`).classes[0]!;
+    expect(cls.methods[0]!.localTypes ?? []).toEqual([]);
+  });
+});

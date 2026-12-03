@@ -2,6 +2,8 @@ import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import type { CallPattern } from "../shared/regex-base.js";
 import { rubyBlockEndsOf, rubyCallLinesOf, rubyCodeLinesOf } from "./blocks.js";
 import { callsOver } from "./rspec.js";
+import { assignedFieldTypes, extractRubyLocalTypes } from "./di.js";
+import { singularize } from "../shared/inflection.js";
 
 /**
  * Rails' and Minitest's block tests as functions of their test class (`FunctionInfo.testCase`, the shape of RSpec's and
@@ -111,5 +113,43 @@ export function attachMinitestBlocks(lines: readonly string[], classes: ClassInf
     if (list) list.push(fn);
     else added.set(owner, [fn]);
   }
-  for (const [cls, fns] of added) cls.methods.push(...fns);
+  let typedLines: string[] | undefined;
+  for (const [cls, fns] of added) {
+    typeBlocks((typedLines ??= fixtureLines(lines)), fns);
+    cls.methods.push(...fns);
+  }
+}
+
+/**
+ * A fixture accessor read as a find: `@club = clubs(:arsenal)` / `club = clubs(:arsenal)` becomes `… = Club.find(0)` in a copy of
+ * the source, so the assignment readers type the variable by the model the accessor is named after. Only a whole-statement
+ * assignment of an accessor with one symbol argument; the calls themselves are read from the original lines.
+ */
+const FIXTURE_ASSIGN = /^(\s*@?[a-z_]\w*\s*=\s*)([a-z]\w*)\(\s*:\w+\s*\)\s*$/;
+function fixtureLines(lines: readonly string[]): string[] {
+  return lines.map((line) => {
+    const m = line.includes("(:") ? FIXTURE_ASSIGN.exec(line) : null;
+    const single = m ? singularize(m[2]!) : "";
+    return m && single !== m[2] ? `${m[1]}${single.split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("")}.find(0)` : line;
+  });
+}
+
+/**
+ * The types a block states: its locals (`club = Club.new`) and the instance variables it assigns, plus those a `setup` block of the
+ * class assigns (a hook runs before each case), unless the case assigns the variable itself.
+ */
+function typeBlocks(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  const none: ReadonlySet<string> = new Set();
+  const setup: NonNullable<FunctionInfo["localTypes"]> = [];
+  for (const fn of fns) {
+    if (fn.testCase?.kind !== "hook" || !fn.name.startsWith("setup")) continue;
+    setup.push(...assignedFieldTypes(lines, fn, none));
+  }
+  for (const fn of fns) {
+    const body = lines.slice(fn.line, Math.max(fn.line, fn.endLine - 1));
+    const own = [...extractRubyLocalTypes(body, fn), ...assignedFieldTypes(lines, fn, none)];
+    const inherited = fn.testCase?.kind === "case" ? setup.filter((t) => !own.some((o) => o.name === t.name)) : [];
+    const all = [...own, ...inherited];
+    if (all.length) fn.localTypes = all;
+  }
 }
