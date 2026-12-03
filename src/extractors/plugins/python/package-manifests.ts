@@ -1,7 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared, tomlSectionValue } from "../shared/declared-package.js";
-import { escapeRegex } from "../shared/path-utils.js";
+import { matchesWorkspace } from "../../shared/workspace-packages.js";
 import { parsePipfileLock, parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
 /**
@@ -100,19 +100,12 @@ function uvWorkspaceGlobs(text: string, key: "members" | "exclude"): string[] {
   return at ? tomlStringArray(body, at.index + at[0].length - 1).items : [];
 }
 
-/** Whether the workspace glob `glob` names the directory `dir` (`*` one segment, `**` any depth). */
-function uvGlobCovers(glob: string, dir: string): boolean {
-  const g = glob.replace(/^\.\//, "").replace(/\/+$/, "");
-  const re = g.split("**").map((part) => part.split("*").map(escapeRegex).join("[^/]*")).join(".*");
-  return new RegExp(`^${re}$`).test(dir);
-}
-
 /** The `uv.lock` of the workspace whose members cover the manifest's directory, or null. */
 async function workspaceLock(file: { ancestors?: ManifestFileContext["ancestors"] }): Promise<string | null> {
   for (const above of file.ancestors?.() ?? []) {
     const root = await above.read("pyproject.toml");
     if (!root || !/^\[tool\.uv\.workspace\]/m.test(root)) continue;
-    const covered = uvWorkspaceGlobs(root, "members").some((g) => uvGlobCovers(g, above.below)) && !uvWorkspaceGlobs(root, "exclude").some((g) => uvGlobCovers(g, above.below));
+    const covered = matchesWorkspace(above.below, [...uvWorkspaceGlobs(root, "members"), ...uvWorkspaceGlobs(root, "exclude").map((g) => `!${g}`)]);
     // The nearest workspace root decides: a member outside it is not in an outer one either.
     return covered ? above.read("uv.lock") : null;
   }

@@ -118,7 +118,7 @@ export function namesWorkspacePackage(projectRoot: string, importSource: string)
 }
 
 /** A root `package.json`'s `workspaces`: an array of globs, or `{ packages: [...] }` (Yarn). */
-function workspaceGlobs(pkg: PackageJson | null): string[] {
+export function workspaceGlobs(pkg: PackageJson | null): string[] {
   const ws = pkg?.workspaces;
   const list = Array.isArray(ws) ? ws : ws && typeof ws === "object" ? (ws as { packages?: unknown }).packages : undefined;
   return Array.isArray(list) ? list.filter((g): g is string => typeof g === "string") : [];
@@ -126,12 +126,15 @@ function workspaceGlobs(pkg: PackageJson | null): string[] {
 
 /** `pnpm-workspace.yaml`'s `packages:` list — the one key read, so a line scan, not a YAML parser. */
 function pnpmWorkspaceGlobs(path: string): string[] {
-  let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    return pnpmWorkspaceGlobsOf(readFileSync(path, "utf8"));
   } catch {
     return [];
   }
+}
+
+/** The `packages:` globs of a `pnpm-workspace.yaml`'s text. */
+export function pnpmWorkspaceGlobsOf(text: string): string[] {
   const out: string[] = [];
   let inside = false;
   for (const raw of text.split(/\r?\n/)) {
@@ -150,7 +153,7 @@ function pnpmWorkspaceGlobs(path: string): string[] {
 }
 
 /** A directory (relative to the workspace root) one of the globs includes and no `!` glob excludes. */
-function matchesWorkspace(rel: string, globs: readonly string[]): boolean {
+export function matchesWorkspace(rel: string, globs: readonly string[]): boolean {
   let member = false;
   for (const g of globs) {
     const negated = g.startsWith("!");
