@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { analyze as analyzeProject } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
+import { systemverilogImports } from "./index.js";
 import { resolveSystemVerilogImport } from "./resolve.js";
 
 function analyze(src: string, path = "rtl/door.sv"): FileAnalysis {
@@ -92,6 +93,16 @@ describe("SystemVerilog units, functions, instantiations and imports", () => {
     expect(a.imports.map((i) => [i.source, i.specifiers, i.isNamespace])).toEqual([
       ["door/types.svh", [], false], ["door_pkg", [], true], ["other_pkg", ["open_t", "close_t"], false],
     ]);
+  });
+
+  it("reads a long import list in linear time, even one that never ends in a semicolon", () => {
+    const list = Array.from({ length: 20000 }, () => "Garage::*").join(", ");
+    for (const text of [`import ${list};`, `import ${list}`]) {
+      const t0 = Date.now();
+      const imports = systemverilogImports(text.split("\n"));
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(imports.length).toBe(text.endsWith(";") ? 1 : 0);
+    }
   });
 
   it("owns .sv and .svh but not .v", () => {

@@ -156,16 +156,41 @@ function instantiations(code: readonly string[], from: number, to: number, skip:
   return out;
 }
 
+const IMPORT_HEAD = /^\s*import\s+/y;
+const IMPORT_ITEM = /([A-Za-z_]\w*)::(\*|[A-Za-z_]\w*)/y;
+const IMPORT_SEP = /\s*,?\s*/y;
+
+/**
+ * The `pkg::item` pairs of an `import a::*, b::c;` line, `null` when the line is not one: items are read one at a time
+ * (no repeated group, so a long list never backtracks), each followed by an optional comma, the list ending in `;`.
+ */
+function importItems(line: string): RegExpExecArray[] | null {
+  IMPORT_HEAD.lastIndex = 0;
+  if (!IMPORT_HEAD.test(line)) return null;
+  const items: RegExpExecArray[] = [];
+  let pos = IMPORT_HEAD.lastIndex;
+  for (;;) {
+    IMPORT_ITEM.lastIndex = pos;
+    const m = IMPORT_ITEM.exec(line);
+    if (!m) break;
+    items.push(m);
+    IMPORT_SEP.lastIndex = IMPORT_ITEM.lastIndex;
+    IMPORT_SEP.test(line);
+    pos = IMPORT_SEP.lastIndex;
+  }
+  return items.length > 0 && line[pos] === ";" ? items : null;
+}
+
 export function systemverilogImports(lines: readonly string[]): ImportInfo[] {
   const out: ImportInfo[] = [];
   const raw = lines;
   codeLines(lines).forEach((line, i) => {
     const inc = /^\s*`include\b/.test(raw[i] ?? "") ? /`include\s+"([^"]+)"/.exec(raw[i]!) : null;
     if (inc) out.push({ source: inc[1]!, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: i + 1 });
-    const imp = /^\s*import\s+((?:[A-Za-z_]\w*::(?:\*|[A-Za-z_]\w*)\s*,?\s*)+);/.exec(line);
-    if (!imp) return;
+    const items = importItems(line);
+    if (!items) return;
     const byPackage = new Map<string, string[]>();
-    for (const m of imp[1]!.matchAll(/([A-Za-z_]\w*)::(\*|[A-Za-z_]\w*)/g)) {
+    for (const m of items) {
       const names = byPackage.get(m[1]!) ?? [];
       if (m[2] !== "*") names.push(m[2]!);
       byPackage.set(m[1]!, names);
