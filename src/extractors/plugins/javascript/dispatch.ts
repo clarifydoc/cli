@@ -858,12 +858,17 @@ export class JsPropCallbackResolver implements DispatchResolver {
           if (childFile.endsWith(".svelte")) return handler === (child.propLocals?.[prop] ?? prop);
           // `x.run()` in a loop `v-for="x in extra"` over the prop: its `extra.run`.
           if (member && el.scope?.some((sc) => sc.fromProp === head && el.handler!.replace(/\(.*$/s, "").trim() === `${sc.name}${member}`)) return true;
+          // `onClick={actions.sellCar}`: a member of an object prop handed on whole, the prop's `actions.sellCar` as a call of it is.
+          if (member && el.handlerObject) {
+            const full = `${el.handlerObject}.${handler}`;
+            if (full === `props.${prop}` || full === `this.props.${prop}` || callsProp(full, el.line)) return true;
+          }
           const local = propLocalOf(child, head, el.line);
           if (local !== undefined) return !member && handler === local;
           // Markup names a prop of a component taking its props whole by the prop's name (`onClick={props.order}`).
           return handler === prop && (freeName || !destructuresProps(child, el.line));
         });
-        if (callers.length === 0 && inMarkup) callers.push({ symbol: "<template>", line: inMarkup.line, callName: cleanHandler(inMarkup.handler!) ?? prop });
+        if (callers.length === 0 && inMarkup) callers.push({ symbol: "<template>", line: inMarkup.line, callName: member && inMarkup.handlerObject ? `${inMarkup.handlerObject}.${cleanHandler(inMarkup.handler!)}` : cleanHandler(inMarkup.handler!) ?? prop });
         // Each target's usage sites, once per `file:line` (one list per target, not one scan per link).
         const usageOf = new Map(targets.map((t) => {
           const seenAt = new Set<string>();

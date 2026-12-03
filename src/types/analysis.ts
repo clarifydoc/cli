@@ -4309,6 +4309,12 @@ export interface InteractiveElementInfo {
   event: string;
   handler: string | null;
   /**
+   * The object a member handler is read from, when the markup hands that member on whole (`onClick={actions.sellCar}`
+   * → `handler` `sellCar`, `handlerObject` `actions`; `props.actions.parkCar` → `props.actions`). Never a `this` chain.
+   * The prop-callback resolver reads it as the child taking `actions.sellCar` from its parent's object of handlers.
+   */
+  handlerObject?: string;
+  /**
    * The further functions a compound handler calls, when `handler` names the
    * first (`(click)="page.set($event); reloadClubs()"` → `page.set` +
    * `["reloadClubs"]`), each spelled as `handler` is.

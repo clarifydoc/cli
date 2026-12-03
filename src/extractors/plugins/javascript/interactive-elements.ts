@@ -47,6 +47,7 @@ function walkForInteractive(node: Node, elements: InteractiveElementInfo[]) {
           element,
           event: ev.event,
           handler: ev.handler,
+          ...(ev.handlerObject ? { handlerObject: ev.handlerObject } : {}),
           line: node.startPosition.row + 1,
           ...(element === "custom" ? { component: tagName } : {}),
         });
@@ -60,20 +61,30 @@ function walkForInteractive(node: Node, elements: InteractiveElementInfo[]) {
 }
 
 /** Extract event handler props from a JSX element (onClick, onChange, etc.) */
-function extractEventProps(node: Node): { event: string; handler: string | null }[] {
-  const events: { event: string; handler: string | null }[] = [];
+function extractEventProps(node: Node): { event: string; handler: string | null; handlerObject?: string }[] {
+  const events: { event: string; handler: string | null; handlerObject?: string }[] = [];
 
   for (const child of node.children) {
     if (child.type === "jsx_attribute") {
       const attrName = child.childForFieldName("name")?.text ?? child.child(0)?.text;
       if (attrName && isEventProp(attrName)) {
         const handler = extractHandlerName(child);
-        events.push({ event: attrName, handler });
+        const handlerObject = memberHandlerObject(child);
+        events.push({ event: attrName, handler, ...(handlerObject ? { handlerObject } : {}) });
       }
     }
   }
 
   return events;
+}
+
+/** The object of `onClick={actions.sellCar}` (`actions`, `props.actions`): a plain name chain that is no `this`. */
+function memberHandlerObject(attrNode: Node): string | undefined {
+  const value = attrNode.children.find((c) => c.type === "jsx_expression");
+  const member = value?.namedChildren.length === 1 ? value.namedChildren[0] : null;
+  if (member?.type !== "member_expression") return undefined;
+  const object = member.childForFieldName("object")?.text;
+  return object && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(object) && !/^this(?:\.|$)/.test(object) ? object : undefined;
 }
 
 /** Check if a JSX prop name is an event handler (starts with on + uppercase) */
