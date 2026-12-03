@@ -20,8 +20,9 @@ import { phpCallHooks } from "./call-hooks.js";
  *
  * `$this->$m()` runs the methods of its own class that `$m` is written as in the same function: a literal string, a
  * literal list of strings (`$tasks = ['sign', 'book']; foreach ($tasks as $m) { $this->$m(); }`, or the literal in the
- * `foreach`), through `?:` and a copy. The names are read as `this.<name>` seeds; a name built at run time
- * (`"install_$x"`), a parameter and a property state nothing, and no name fans out to every method.
+ * `foreach`), through `?:` and a copy; a property the class starts with a literal list of strings and writes nowhere
+ * (`protected $tasks = array('sign', 'book');`, read as `$this->tasks`) is the same list. The names are read as `this.<name>` seeds; a name built at run time
+ * (`"install_$x"`), a parameter and a property written in the class state nothing, and no name fans out to every method.
  *
  * PHP 8 named arguments (`schedule(callback: $this->f(...))`) are an `arg` with `name` (index -1); core binds the
  * formal whose `ParamInfo.argumentLabel ?? name` is that name, and an unknown name binds nothing. Top-level
@@ -117,7 +118,54 @@ class Reader {
   /** The method names a local variable is written as, from literal strings (`$m = 'sign'`, `$tasks = ['sign', 'book']`). */
   private readonly names = new Map<string, Set<string>>();
 
-  constructor(private readonly params: readonly string[]) {}
+  /** The class a method body sits in, whose property initializers `$this->prop` may be read from. */
+  private classNode: Node | null = null;
+  /** Property names of that class written a literal list of names, memoized once a method asks (null: not scanned yet). */
+  private propertyLists: Map<string, string[]> | null = null;
+
+  constructor(private readonly params: readonly string[], body: Node | null = null) {
+    for (let p = body?.parent; p; p = p.parent) {
+      if (p.type === "class_declaration" || p.type === "trait_declaration") { this.classNode = p; break; }
+      if (p.type === "function_definition" || p.type === "anonymous_class") break;
+    }
+  }
+
+  /**
+   * The literal lists of method names the class's properties start as (`protected $tasks = array('sign', 'book');`):
+   * a property written anywhere in the class (`$this->tasks = …`, `$this->tasks[] = …`) states nothing.
+   */
+  private propertyNames(prop: string): string[] {
+    if (!this.classNode) return [];
+    if (!this.propertyLists) {
+      const lists = new Map<string, string[]>();
+      const written = new Set<string>();
+      const visit = (c: Node, top: boolean): void => {
+        if (!top && DECLARATIONS.has(c.type) && c.type !== "method_declaration") return;
+        if (c.type === "property_declaration") {
+          for (const el of c.namedChildren) {
+            if (el.type !== "property_element") continue;
+            const name = el.namedChildren.find((x) => x.type === "variable_name")?.text.replace(/^\$/, "");
+            const init = el.namedChildren.find((x) => x.type === "array_creation_expression");
+            if (name && init) lists.set(name, this.literalNames(init));
+          }
+          return;
+        }
+        if (c.type === "assignment_expression" || c.type === "augmented_assignment_expression") {
+          let left: Node | null | undefined = c.childForFieldName("left") ?? c.namedChildren[0];
+          while (left?.type === "subscript_expression") left = left.namedChildren[0];
+          if (left?.type === "member_access_expression" && left.childForFieldName("object")?.text === "$this") {
+            const n = left.childForFieldName("name")?.text;
+            if (n) written.add(n);
+          }
+        }
+        for (const k of c.namedChildren) visit(k, false);
+      };
+      visit(this.classNode, true);
+      for (const w of written) lists.delete(w);
+      this.propertyLists = lists;
+    }
+    return this.propertyLists.get(prop) ?? [];
+  }
 
   private shadowed(name: string): boolean {
     return this.shadow.some((s) => s.has(name));
@@ -368,6 +416,11 @@ class Reader {
         return n.namedChildren.flatMap((item) => (item.type === "array_element_initializer" && item.namedChildren.length > 0 ? this.literalNames(item.namedChildren[item.namedChildren.length - 1]!, depth + 1) : []));
       case "variable_name":
         return [...(this.names.get(n.text.replace(/^\$/, "")) ?? [])];
+      case "member_access_expression": {
+        // `$this->tasks`: the list the class's own property starts as, when nothing in the class writes it.
+        const prop = n.childForFieldName("name");
+        return n.childForFieldName("object")?.text === "$this" && prop?.type === "name" ? this.propertyNames(prop.text) : [];
+      }
       default:
         return [];
     }
@@ -508,7 +561,7 @@ function elementOf(cell: ValueCell, key?: string): ValueCell {
 /** The value-flow facts of one function or method body, or undefined when it states none. */
 export function extractPhpValueFlow(body: Node | null, params: readonly string[]): ValueFlowFact[] | undefined {
   if (!body) return undefined;
-  const reader = new Reader(params);
+  const reader = new Reader(params, body);
   reader.walk(body);
   const facts = liveValueFlow(reader.facts, params, { bindBases: true });
   return facts.length > 0 ? facts : undefined;

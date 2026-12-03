@@ -476,3 +476,59 @@ describe("PHP value flow: $this->$m() follows the last straight-line write", () 
     ]);
   });
 });
+
+describe("PHP value flow: $this->$m() over a list the class holds in a property", () => {
+  const rival = ["<?php", "class Rival {", "    public function sign() {}", "    public function audit() {}", "}", ""].join("\n");
+
+  it("a property initialised with a literal list of names, read through $this", async () => {
+    const links = await flow({
+      "src/Rival.php": rival,
+      "src/Club.php": [
+        "<?php", "class Club {",
+        "    protected $tasks = array('sign', 'book');",
+        "    public $stages = ['audit'];",
+        "    public function sign() {}",
+        "    public function book() {}",
+        "    public function audit() {}",
+        "    public function run() {",
+        "        foreach ($this->tasks as $task) {", "            $this->$task();", "        }",
+        "    }",
+        "    public function stage() {",
+        "        $list = $this->stages;",
+        "        foreach ($list as $s) $this->$s();",
+        "    }",
+        "}", "",
+      ].join("\n"),
+    });
+    expect(links).toEqual([
+      "Club.run@10 this.$task -> src/Club.php::Club.book",
+      "Club.run@10 this.$task -> src/Club.php::Club.sign",
+      "Club.stage@15 this.$s -> src/Club.php::Club.audit",
+    ]);
+  });
+
+  it("a property another class holds, a computed initializer or a property the method reassigns reach nothing", async () => {
+    const links = await flow({
+      "src/Rival.php": rival,
+      "src/Club.php": [
+        "<?php", "class Club {",
+        "    public $built;", "    public $reset = ['sign'];",
+        "    public function __construct(public Rival $rival) { $this->built = ['sign']; }",
+        "    public function sign() {}",
+        "    public function audit() {}",
+        "    public function other() {",
+        "        foreach ($this->rival->tasks as $t) $this->$t();",
+        "    }",
+        "    public function built() {",
+        "        foreach ($this->built as $t) $this->$t();",
+        "    }",
+        "    public function reset() {",
+        "        $this->reset = $this->load();",
+        "        foreach ($this->reset as $t) $this->$t();",
+        "    }",
+        "}", "",
+      ].join("\n"),
+    });
+    expect(links).toEqual([]);
+  });
+});
