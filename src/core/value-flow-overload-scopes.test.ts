@@ -12,6 +12,8 @@ const fn = (name: string, line: number, endLine: number, params: string[], value
 const file = (filePath: string, functions: unknown[]): FileAnalysis =>
   ({ filePath, language: "typescript", projectId: "root", imports: [], exports: [], functions, classes: [], routes: [], dataSources: [] }) as unknown as FileAnalysis;
 
+const typed = <T extends { params: Array<{ type: string | null }> }>(f: T): T => ({ ...f, params: f.params.map((p) => ({ ...p, type: "void *(*)(void *)" })) });
+
 function host(analyses: FileAnalysis[], links: SymbolLink[], seeds: Record<string, number>): ValueFlowHost {
   return {
     analyses, links, isTest: () => false,
@@ -58,5 +60,55 @@ describe("value-flow: same-named functions of one file", () => {
     const out = solveValueFlow(host([a], [], { handle: 10 }));
     // The one the value is (line 10): its body's call (line 12), never the namesake's (line 2).
     expect(out.filter((l) => l.callName === "cb").map((l) => l.sourceLine)).toEqual([12]);
+  });
+
+  it("a call that picks the twin of another platform's definition still reaches the twin that runs the value", () => {
+    // `#ifdef WIN: int start(t, fn) { t->fn = fn }` and `#else: int start(t, fn) { … }`: the same parameter types, one function to a caller.
+    const a = file("a.c", [
+      typed(fn("start", 10, 14, ["fn"], [{ kind: "invoke", cell: { name: "fn" }, call: "fn", line: 12 }])),
+      typed(fn("start", 30, 34, ["fn"], [])),
+      fn("kickoff", 50, 51, [], []),
+      fn("main", 60, 65, [], [
+        { kind: "seed", to: { name: "<arg@61#0>" }, fn: "kickoff", line: 61 },
+        { kind: "arg", call: "start", line: 61, index: 0, from: { name: "<arg@61#0>" } },
+      ]),
+    ]);
+    const out = solveValueFlow(host([a], [link({ sourceFile: "a.c", sourceSymbol: "main", sourceLine: 61, callName: "start", targetFile: "a.c", targetSymbol: "start", targetLine: 30, overload: true } as Partial<SymbolLink>)], {}));
+    expect(show(out)).toEqual(["start@12 fn -> kickoff@50"]);
+  });
+
+  it("a call that picks a protocol requirement reaches the extension definition that runs the block", () => {
+    const method = (line: number, type: string, valueFlow: ValueFlowFact[]) => ({ ...fn("perform", line, line + (valueFlow.length > 0 ? 5 : 0), ["block"], valueFlow), params: [{ name: "block", type: type, defaultValue: null }] });
+    const swift = { ...file("Garage.swift", []), language: "swift" } as unknown as FileAnalysis;
+    const cls = (kind: string, methods: unknown[]) => ({ name: "GarageStack", kind, extends: null, implements: [], decorators: [], methods, properties: [], line: 1, endLine: 40 });
+    (swift as unknown as { classes: unknown[] }).classes = [
+      cls("interface", [method(3, "(Car) -> Void", [])]),
+      cls("class", [method(10, "(Car) throws -> T", [{ kind: "invoke", cell: { name: "block" }, call: "block", line: 12 }])]),
+    ];
+    (swift as unknown as { functions: unknown[] }).functions = [
+      fn("whistle", 50, 51, [], []),
+      fn("main", 60, 65, [], [
+        { kind: "seed", to: { name: "<arg@61#0>" }, fn: "whistle", line: 61 },
+        { kind: "arg", call: "perform", line: 61, index: 0, from: { name: "<arg@61#0>" } },
+      ]),
+    ];
+    const out = solveValueFlow(host([swift], [link({ sourceFile: "Garage.swift", sourceSymbol: "main", sourceLine: 61, callName: "perform", targetFile: "Garage.swift", targetSymbol: "GarageStack.perform", targetLine: 3, overload: true } as Partial<SymbolLink>)], {}));
+    expect(show(out)).toEqual(["GarageStack.perform@12 block -> whistle@50"]);
+  });
+
+  it("a pick that has no parameter for a labelled argument is no fit: each definition is read", () => {
+    const typedAs = (f: ReturnType<typeof fn>, types: string[]) => ({ ...f, params: f.params.map((p, i) => ({ ...p, type: types[i]! })) });
+    const a = file("a.ts", [
+      typedAs(fn("perform", 10, 12, ["block"], []), ["(Car) -> Void"]),
+      typedAs(fn("perform", 20, 25, ["block", "completion"], [{ kind: "invoke", cell: { name: "block" }, call: "block", line: 22 }]), ["(Car) throws -> T", "(Result) -> Void"]),
+      fn("whistle", 50, 51, [], []),
+      fn("main", 60, 65, ["done"], [
+        { kind: "seed", to: { name: "<arg@61#0>" }, fn: "whistle", line: 61 },
+        { kind: "arg", call: "perform", line: 61, index: 0, from: { name: "<arg@61#0>" } },
+        { kind: "arg", call: "perform", line: 61, index: -1, name: "completion", from: { name: "done" } },
+      ]),
+    ]);
+    const out = solveValueFlow(host([a], [link({ sourceFile: "a.ts", sourceSymbol: "main", sourceLine: 61, callName: "perform", targetFile: "a.ts", targetSymbol: "perform", targetLine: 10, overload: true } as Partial<SymbolLink>)], {}));
+    expect(show(out)).toEqual(["perform@22 block -> whistle@50"]);
   });
 });
