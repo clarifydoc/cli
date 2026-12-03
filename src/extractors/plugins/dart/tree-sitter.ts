@@ -5,7 +5,7 @@ import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.
 import { callStep, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { dartDiCallPatterns } from "./di.js";
-import { fieldInitFacts, fileScopeOf, functionFacts, moduleFacts, type CallRefs, type ClassScope, type FileScope } from "./value-flow.js";
+import { CLASS_LIKE, fieldInitFacts, fileScopeOf, nameNodeOf, functionFacts, moduleFacts, type CallRefs, type ClassScope, type FileScope } from "./value-flow.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 import { idStep } from "../shared/callee-names.js";
 
@@ -63,7 +63,7 @@ export function readDartTree(root: TSNode, text: string): ParsedStructure {
   visit(root, topLevel, walk, null);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   const classNodes = new Map<string, TSNode>();
-  for (const c of namedChildren(root)) if (c.type === "class_definition" || c.type === "mixin_declaration" || c.type === "enum_declaration") classNodes.set((c.childForFieldName("name") ?? namedChildren(c).find((k) => k.type === "identifier"))?.text ?? "", c);
+  for (const c of namedChildren(root)) if (CLASS_LIKE.has(c.type)) classNodes.set(nameNodeOf(c)?.text ?? "", c);
   // A field's initializer (`late final cb = () => save();`) belongs to no function: its facts go on the class's
   // constructor, else its first member (the solver reads facts regardless of order).
   const initOwner = new Map<ClassScope, Walk["functions"][number]>();
@@ -153,8 +153,8 @@ function visit(node: TSNode, owner: PatternCallName[] | null, walk: Walk, cls: C
       continue;
     }
     if (TYPES.has(child.type)) {
-      const name = child.childForFieldName("name") ?? namedChildren(child).find((c) => c.type === "identifier");
-      visit(child, owner === walk.topLevel ? null : owner, walk, (name && (child.type === "class_definition" || child.type === "mixin_declaration" || child.type === "enum_declaration") ? walk.file.classes.get(name.text) : null) ?? null);
+      const name = nameNodeOf(child);
+      visit(child, owner === walk.topLevel ? null : owner, walk, (name && CLASS_LIKE.has(child.type) ? walk.file.classes.get(name.text) : null) ?? null);
       continue;
     }
     if (!isSelector(child) && children[i + 1] && isSelector(children[i + 1]!)) {

@@ -53,7 +53,7 @@ const isBuiltinFunction = (name: string): boolean => {
 };
 
 /** `lambda` names the held closure each seed (`s<index>`) and cell (`c<index>`) came from, for core's cap. */
-const MAX_CLOSURE_NAMES = 16;
+import { MAX_CLOSURE_NAMES } from "../shared/value-flow-live.js";
 interface Values { cells: ValueCell[]; seeds: string[]; results: Array<{ call: string; line: number }>; lambda?: Map<string, string> }
 
 const plainString = (n: Node): string | null => {

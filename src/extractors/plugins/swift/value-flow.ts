@@ -7,7 +7,7 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { namedChildren, descendants } from "../shared/ts-nodes.js";
-import { namedType } from "../shared/value-flow-live.js";
+import { namedType, isFunctionHeldField, plainTypeName, readClosureStatements } from "../shared/value-flow-live.js";
 
 export type CallRefs = Map<number, { name: string; line: number }>;
 
@@ -32,8 +32,6 @@ export interface FileScope {
   src: string;
 }
 
-/** The most call statements one closure states: only bounds the output, core counts the project functions among them. */
-const CLOSURE_NAMES = 16;
 
 const PRIMITIVES = /^(?:Int|Int\d+|UInt\d*|Double|Float|CGFloat|String|Bool|Date|URL|Data|UUID|Character|Void|Any|AnyObject|View|Color|Text|Image|Error|Result|Array|Dictionary|Set|Optional)\b/;
 
@@ -205,8 +203,8 @@ class FactReader {
 
   declare(name: string, kind: Kind, typeText?: string): void {
     this.scopes[this.scopes.length - 1]!.set(name, kind);
-    const type = typeText?.replace(/[?!<].*$/s, "").trim();
-    if (type && /^[A-Za-z_]\w*$/.test(type)) this.declared.set(name, type);
+    const type = plainTypeName(typeText, /[?!<].*$/s);
+    if (type) this.declared.set(name, type);
     else this.declared.delete(name);
   }
 
@@ -220,10 +218,11 @@ class FactReader {
   private heldTyped(name: string, member: string): boolean {
     if (this.local(name) !== "other") return false;
     const type = this.declared.get(name);
+    if (type === undefined) return false;
     for (const t of this.file.types.values()) {
       if (t.name !== type) continue;
       const f = t.fields.get(member);
-      return f !== undefined && f !== "other" && f !== "may" && f !== "coll" && f !== "named" && !t.methods.has(member);
+      return isFunctionHeldField(f) && !t.methods.has(member);
     }
     return false;
   }
@@ -362,18 +361,7 @@ class FactReader {
     const stmts = statements ? namedChildren(statements) : [];
     if (stmts.length === 1) return this.closureCall(dest, stmts[0]!, params);
     if (stmts.length < 2) return;
-    const before = this.facts.length;
-    let names = 0;
-    for (const st of stmts) {
-      const had = this.facts.length;
-      this.closureCall(dest, st, params);
-      if (this.facts.length > had && ++names > CLOSURE_NAMES) { this.facts.length = before; return; }
-    }
-    const id = `${lambda.startPosition.row + 1}:${lambda.startPosition.column + 1}`;
-    for (let i = before; i < this.facts.length; i++) {
-      const f = this.facts[i]!;
-      if (f.kind === "seed" || f.kind === "copy") this.facts[i] = { ...f, lambda: id };
-    }
+    readClosureStatements(this.facts, stmts, `${lambda.startPosition.row + 1}:${lambda.startPosition.column + 1}`, (st) => this.closureCall(dest, st, params));
   }
 
   /** One statement of a closure: when it is a call, what its callee names or holds goes into `dest`. */

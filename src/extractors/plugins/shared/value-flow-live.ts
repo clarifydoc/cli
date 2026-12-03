@@ -7,6 +7,36 @@ import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
  */
 export const namedType = (kind: string | undefined): string | undefined => (kind?.startsWith("named:") ? kind.slice(6) : undefined);
 
+/** The most call statements one closure states: only bounds the output, core counts the project functions among them. */
+export const MAX_CLOSURE_NAMES = 16;
+
+/** Whether a field or property of this kind holds a function: one that exists and is no plain value, collection or unknown. */
+export const isFunctionHeldField = (kind: string | undefined): boolean => kind !== undefined && kind !== "other" && kind !== "may" && kind !== "coll" && kind !== "named";
+
+/** The plain type name a declaration's type text states: `cut` ends it (`[<?]`, `[?!<]`); null when it is no single name. */
+export function plainTypeName(typeText: string | undefined, cut: RegExp): string | null {
+  const type = typeText?.replace(cut, "").trim();
+  return type && /^[A-Za-z_]\w*$/.test(type) ? type : null;
+}
+
+/**
+ * The calls a closure of several statements makes, each read by `one` (which appends facts), under one `lambda` id: past
+ * `MAX_CLOSURE_NAMES` statements that added a fact the whole closure is dropped; else each seed or copy it stated carries `lambda`.
+ */
+export function readClosureStatements<T>(facts: ValueFlowFact[], statements: readonly T[], lambda: string, one: (statement: T) => void): void {
+  const before = facts.length;
+  let names = 0;
+  for (const st of statements) {
+    const had = facts.length;
+    one(st);
+    if (facts.length > had && ++names > MAX_CLOSURE_NAMES) { facts.length = before; return; }
+  }
+  for (let i = before; i < facts.length; i++) {
+    const f = facts[i]!;
+    if (f.kind === "seed" || f.kind === "copy") facts[i] = { ...f, lambda };
+  }
+}
+
 const keyOf = (c: ValueCell): string => `${c.name}\0${c.member ?? ""}`;
 const elementOf = (c: ValueCell): ValueCell => ({ name: c.name, member: "[]" });
 const RECEIVERS = new Set(["this", "self"]);
