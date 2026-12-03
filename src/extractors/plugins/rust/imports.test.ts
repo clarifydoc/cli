@@ -2,6 +2,11 @@ import { describe, it, expect } from "vitest";
 import { extractRustImports } from "./imports.js";
 
 describe("Rust use declarations", () => {
+  it("marks a wildcard of a module as a glob, never a module alias or the parent's own scope", () => {
+    const imports = extractRustImports(["use crate::garage::*;", "use crate::depot as shop;", "use league;", "use super::*;", "use self::*;", "use super::super::*;", "use super::parts::*;"]);
+    expect(imports.map((i) => `${i.source}${i.glob ? " glob" : ""}`)).toEqual(["crate::garage glob", "crate", "league", "super", "self", "super::super", "super::parts glob"]);
+  });
+
   it("expands multi-line, nested and aliased uses into one import per parent path", () => {
     const imports = extractRustImports(`use activitypub_federation::config::Data;
 use league_db_schema::{

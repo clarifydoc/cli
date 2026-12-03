@@ -38,6 +38,7 @@ export function extractRustImports(lines: string[]): ImportInfo[] {
     const body = m[1]!.replace(/\/\/[^\n]*/g, "").replace(/\s+as\s+/g, "@as@").replace(/\s+/g, "");
     const bySource = new Map<string, string[]>();
     const aliasesBySource = new Map<string, Record<string, string>>();
+    const globSources = new Set<string>();
     for (const leaf of expand(body)) {
       const alias = /^(.*)@as@(\w+)$/.exec(leaf);
       const path = (alias ? alias[1]! : leaf).replace(/::$/, "");
@@ -45,6 +46,8 @@ export function extractRustImports(lines: string[]): ImportInfo[] {
       if (path.endsWith("*")) {
         const source = path.replace(/::\*$/, "");
         if (!bySource.has(source)) bySource.set(source, []);
+        // `use super::*` / `use self::*` is the surrounding module's own scope, not a module's re-exports.
+        if (!/^(?:self|super(?:::super)*)$/.test(source)) globSources.add(source);
         continue;
       }
       const cut = path.lastIndexOf("::");
@@ -60,7 +63,7 @@ export function extractRustImports(lines: string[]): ImportInfo[] {
     }
     for (const [source, specifiers] of bySource) {
       const aliases = aliasesBySource.get(source);
-      out.push({ source, specifiers, isDefault: false, isNamespace: specifiers.length === 0, isType: false, line, ...(aliases ? { aliases } : {}) });
+      out.push({ source, specifiers, isDefault: false, isNamespace: specifiers.length === 0, isType: false, line, ...(aliases ? { aliases } : {}), ...(globSources.has(source) ? { glob: true as const } : {}) });
     }
   }
   return out;

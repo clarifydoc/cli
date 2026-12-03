@@ -1001,6 +1001,11 @@ export interface ImportInfo {
    */
   includeStem?: string;
   /**
+   * The import is a wildcard of the module `source` (Rust `use crate::garage::*;`), stated where a plain module import
+   * (`use motor_sys as sys;`, `use league;`) also has no specifier: only a glob brings the module's names into scope.
+   */
+  glob?: true;
+  /**
    * The lines of the function whose body holds the import (Python `def f(): from x import y`, decorators
    * included): the name binds there and in the functions nested in it, not in the rest of the file. Absent for
    * an import at the module's or a class body's level.

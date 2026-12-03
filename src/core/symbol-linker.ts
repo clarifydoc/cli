@@ -11492,6 +11492,20 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
       const f = importPath(ctx, imp.source, sourceFile);
       if (f && f !== sourceFile && declOf(f, typeName)) return f;
     }
+    // A glob (`use crate::garage::*`) brings what its module re-exports (`pub use self::engine::Engine`): the language's own
+    // resolver follows the re-export to the declaring file, which the module's path alone does not name. The file's own
+    // declaration comes first; globs reaching different declarations of the name settle nothing (the later tiers decide).
+    const resolveImport = pluginFor(source.language as Language)?.resolveImport;
+    const own = declOf(sourceFile, typeName);
+    if (resolveImport && !(own && !own.extension)) {
+      const reached = new Set<string>();
+      for (const imp of source.imports) {
+        if (!imp.glob) continue;
+        const f = resolveImport(sourceFile, imp.source, typeName, importResolveContext(ctx));
+        if (f && f !== sourceFile && ctx.filePathMap.get(f) === f && declOf(f, typeName)) reached.add(f);
+      }
+      if (reached.size === 1) return [...reached][0]!;
+    }
   }
   const languageOf = (f: string) => ctx.languageOf.get(f);
   // The source file's own class of that name is the one the name means there:
