@@ -318,10 +318,33 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   /** `file\0symbol` → its scope, for formals and returns. */
   const scopeAt = new Map<string, Scope>();
   for (const s of scopes) scopeAt.set(`${s.file}\0${s.symbol}`, s);
+  // Functions and methods without facts own formals and returns too.
+  const allScopes: Scope[] = [...scopes];
+  const hasScope = new Set<FunctionInfo>();
+  for (const s of scopes) if (s.fn) hasScope.add(s.fn);
+  for (const a of analyses) {
+    for (const c of a.classes) for (const m of c.methods) {
+      if (hasScope.has(m)) continue;
+      const own: Scope = { file: a.filePath, symbol: `${c.name}.${m.name}`, analysis: a, fn: m, cls: c, facts: [] };
+      allScopes.push(own);
+      const key = `${a.filePath}\0${own.symbol}`;
+      if (!scopeAt.has(key)) scopeAt.set(key, own);
+    }
+    for (const f of a.functions) {
+      if (hasScope.has(f)) continue;
+      const own: Scope = { file: a.filePath, symbol: f.name, analysis: a, fn: f, cls: closureClassOf(a, f), facts: [] };
+      allScopes.push(own);
+      const key = `${a.filePath}\0${f.name}`;
+      if (!scopeAt.has(key)) scopeAt.set(key, own);
+    }
+  }
   // Overloads of one name in one file share a symbol; each keeps cells of its own, told apart by its line.
   const overloadGroups = new Map<string, Scope[]>();
-  for (const s of scopes) {
+  /** The scope of one function itself, never a same-named sibling's. */
+  const scopeOfFn = new Map<FunctionInfo, Scope>();
+  for (const s of allScopes) {
     if (!s.fn) continue;
+    scopeOfFn.set(s.fn, s);
     const key = `${s.file}\0${s.symbol}`;
     const group = overloadGroups.get(key);
     if (group) group.push(s); else overloadGroups.set(key, [s]);
@@ -330,17 +353,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     if (group.length < 2) { overloadGroups.delete(key); continue; }
     for (const s of group) s.cellSym = `${s.symbol}#${s.fn!.line}`;
   }
-  // Functions and methods without facts own formals and returns too.
-  for (const a of analyses) {
-    for (const c of a.classes) for (const m of c.methods) {
-      const key = `${a.filePath}\0${c.name}.${m.name}`;
-      if (!scopeAt.has(key)) scopeAt.set(key, { file: a.filePath, symbol: `${c.name}.${m.name}`, analysis: a, fn: m, cls: c, facts: [] });
-    }
-    for (const f of a.functions) {
-      const key = `${a.filePath}\0${f.name}`;
-      if (!scopeAt.has(key)) scopeAt.set(key, { file: a.filePath, symbol: f.name, analysis: a, fn: f, cls: closureClassOf(a, f), facts: [] });
-    }
-  }
+  /** `file\0symbol` with `\0#line` appended when the symbol has several definitions and one starts at `line` (a link the linker picked an overload for, or a function value that is that definition): the call binds that one only; with no line it binds each. */
+  const calleeAt = (key: string, line: number | undefined): string => (line !== undefined && overloadGroups.get(key)?.some((g) => g.fn!.line === line) ? `${key}\0#${line}` : key);
 
   // ── Cells ────────────────────────────────────────────────────────────────
   const cellIds = new Map<string, number>();
@@ -404,7 +418,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     let best: Scope | null = null;
     const consider = (g: FunctionInfo, symbol: string): void => {
       if (g === s.fn || g.name === "<setup>" || g.line > s.fn!.line || g.endLine < s.fn!.endLine) return;
-      const gs = scopeAt.get(`${s.file}\0${symbol}`);
+      const gs = scopeOfFn.get(g) ?? scopeAt.get(`${s.file}\0${symbol}`);
       if (!gs || !boundNames(gs).has(name)) return;
       if (!best || g.endLine - g.line < best.fn!.endLine - best.fn!.line) best = gs;
     };
@@ -622,12 +636,12 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     let set = staticCallees.get(key);
     if (!set) staticCallees.set(key, (set = new Set()));
     // A call whose overload the linker told carries that overload's line, so its arguments bind that overload's formals only.
-    set.add(`${l.targetFile}\0${l.targetSymbol}${l.overload === true && l.overloadsFit === undefined && l.targetLine ? `\0#${l.targetLine}` : ""}`);
+    set.add(calleeAt(`${l.targetFile}\0${l.targetSymbol}`, l.overload === true && l.overloadsFit === undefined ? l.targetLine : undefined));
     // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
     const byName = `${l.sourceFile}\0${l.sourceSymbol}\0${l.callName}`;
     let named = staticCalleesByName.get(byName);
     if (!named) staticCalleesByName.set(byName, (named = new Set()));
-    named.add(`${l.targetFile}\0${l.targetSymbol}${l.overload === true && l.overloadsFit === undefined && l.targetLine ? `\0#${l.targetLine}` : ""}`);
+    named.add(calleeAt(`${l.targetFile}\0${l.targetSymbol}`, l.overload === true && l.overloadsFit === undefined ? l.targetLine : undefined));
   }
 
   // ── Graph state ──────────────────────────────────────────────────────────
@@ -918,7 +932,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     for (const inv of invokesAt.get(c) ?? []) {
       for (const t of held) {
         const target = targets[t]!;
-        addCallee(inv.key, `${target.file}\0${target.symbol}`);
+        addCallee(inv.key, calleeAt(`${target.file}\0${target.symbol}`, target.line));
       }
     }
     if (head > 4096 && head * 2 > queue.length) { queue.splice(0, head); head = 0; }

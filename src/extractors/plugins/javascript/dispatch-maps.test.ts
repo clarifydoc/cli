@@ -65,6 +65,12 @@ export function runArray(i) {
     ]);
   });
 
+  it("reads a map written as a type assertion (`<Handlers>{ … }`) as the map it holds", async () => {
+    const typed = `function saveClub(c) { return c; }\nconst TYPED = <Handlers>{ save: saveClub };`;
+    const tree = await parseSource(typed, "typescript" as never, "typed.ts");
+    expect(shown(extractTopLevelCalls(tree, "typescript" as never))).toEqual(["saveClub[property:TYPED.save]"]);
+  });
+
   it("names a call through a map, and hands on a function-scoped map's values but not its parameters", async () => {
     const tree = await parseSource(src, "typescript" as never, "actions.ts");
     const fns = new JavaScriptExtractor().extractFunctions(tree, src);
