@@ -385,3 +385,53 @@ describe("C++ member calls: of two out-of-line parts, the one that includes the 
     expect(found).toEqual(["c.drive -> car.cpp::Car.drive"]);
   });
 });
+
+// A member function pointer handed to a parameter and run as `(this->*run)(…)`; a function pointer parameter named in its own declarator.
+describe("C++ member function pointers", () => {
+  const leagueCpp = `#include <vector>
+struct Player;
+struct Club;
+class Referee {
+public:
+    int whistle(int i, Player* p);
+    int caution(int i, Club* c);
+    int visitAll(const std::vector<Player*>& items, int (Referee::*run)(int, Player*));
+    int play(std::vector<Player*>& players);
+    int hold(Referee* other, int (Referee::*run)(int, Player*), Player* p);
+};
+int Referee::whistle(int i, Player* p) { return 1; }
+int Referee::caution(int i, Club* c) { return 2; }
+int Referee::visitAll(const std::vector<Player*>& items, int (Referee::*run)(int, Player*)) {
+    for (int i = 0; i < 3; ++i) {
+        (this->*run)(i, items[i]);
+    }
+    return 0;
+}
+int Referee::hold(Referee* other, int (Referee::*run)(int, Player*), Player* p) {
+    return (other->*run)(0, p);
+}
+int Referee::play(std::vector<Player*>& players) {
+    return visitAll(players, &Referee::whistle);
+}
+class Coach {
+public:
+    int whistle(int i, Player* p);
+};
+int Coach::whistle(int i, Player* p) { return 0; }
+void rally(Referee& ref, Referee* far, Player* p) {
+    ref.hold(far, &Referee::whistle, p);
+}
+`;
+  const found = buildSymbolLinks([read(leagueCpp, "league.cpp")]).map((l) => `${l.strategy} ${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`);
+  it("the pointer parameter is named by its declarator", () => {
+    const visit = read(leagueCpp, "league.cpp").classes.flatMap((c) => c.methods).find((m) => m.name === "visitAll");
+    expect(visit?.params.map((p) => p.name)).toEqual(["items", "run"]);
+  });
+  it("(this->*run)(…) runs the member the caller handed on", () => {
+    expect(found).toContain("value-flow Referee.visitAll run -> Referee.whistle");
+  });
+  it("(other->*run)(…) runs it too, and the namesake and the unhanded member run from nowhere", () => {
+    expect(found).toContain("value-flow Referee.hold run -> Referee.whistle");
+    expect(found.filter((l) => l.startsWith("value-flow") && (l.includes("Coach.") || l.includes("caution")))).toEqual([]);
+  });
+});

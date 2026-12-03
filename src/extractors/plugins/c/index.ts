@@ -12,7 +12,7 @@ import type { RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppStringConstants } from "../cpp/index.js";
-import { C_CODE, definitionAt } from "../shared/c-family-code.js";
+import { C_CODE, definitionAt, functionPointerParamName } from "../shared/c-family-code.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
 import { extractCFamilyLocalTypes } from "../shared/c-family-locals.js";
@@ -36,7 +36,7 @@ function parseCParam(paramText: string): ParamInfo | null {
   const arrayStripped = trimmed.replace(/\s*\[[^\]]*\]\s*$/, "");
   const m = arrayStripped.match(/^(.+?)([*&\s])\s*([a-zA-Z_]\w*)\s*$/);
   if (!m) {
-    return { name: "_", type: stripCType(arrayStripped), defaultValue: null };
+    return { name: functionPointerParamName(arrayStripped) ?? "_", type: stripCType(arrayStripped), defaultValue: null };
   }
   const typePart = (m[1] + m[2]).trim();
   return { name: m[3]!, type: stripCType(typePart), defaultValue: null };

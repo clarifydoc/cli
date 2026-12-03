@@ -82,3 +82,11 @@ export function definitionAt(hooks: BraceCodeHooks): (lines: readonly string[], 
     return bodyFollowsSignature(code, i);
   };
 }
+
+/** A function-pointer declarator: `(*cb)(`, `(Referee::*run)(`, `(^block)(`: group 1 is the name it declares. */
+const FUNCTION_POINTER_HEAD = /\(\s*(?:[A-Za-z_]\w*\s*::\s*)*[*^&]\s*(?:const\s+)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\)\s*\(/;
+
+/** The name a parameter written as a function pointer declares (`void (*cb)(int)`, `int (Referee::*run)(int)`), or null. */
+export function functionPointerParamName(param: string): string | null {
+  return FUNCTION_POINTER_HEAD.exec(param)?.[1] ?? null;
+}

@@ -14,7 +14,7 @@ import { extractCFamilyLocalTypes, keepTypeScopes } from "../shared/c-family-loc
 import { cppCollectionElement, cppRangeBindings } from "./collection-element.js";
 import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
-import { CPP_CODE, definitionAt } from "../shared/c-family-code.js";
+import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-family-code.js";
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
@@ -166,7 +166,7 @@ function parseCppParam(paramText: string): ParamInfo | null {
     const stripped = stripCppType(arrayStripped);
     const written = rawCppParamType(arrayStripped);
     return {
-      name: "_",
+      name: functionPointerParamName(arrayStripped) ?? "_",
       type: stripped,
       defaultValue,
       ...(written && written !== stripped ? { typeAsWritten: written } : {}),

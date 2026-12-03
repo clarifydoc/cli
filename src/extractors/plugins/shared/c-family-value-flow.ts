@@ -583,7 +583,8 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
           if (/[\w*&>]/.test(before) && word !== "return") continue;
         }
         const inner = text.slice(open + 1, p);
-        const m = /^\s*\*\s*(.+?)\s*$/.exec(inner);
+        // `(*cb)(…)`, and a member function pointer: `(this->*run)(…)`, `(club.*run)(…)`.
+        const m = /^\s*\*\s*(.+?)\s*$/.exec(inner) ?? /^\s*[^()]+?\s*(?:->|\.)\s*\*\s*([A-Za-z_]\w*)\s*$/.exec(inner);
         const segs = m ? chainOf(m[1]!) : null;
         if (!segs) continue;
         const leafAt = text.lastIndexOf(segs[segs.length - 1]!, p);
@@ -825,7 +826,7 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
       fn,
       cls,
       declared: new Map(),
-      params: new Map(fn.params.map((p) => [p.name, { type: p.type ?? "", fp: /\(\s*[*^]/.test(p.type ?? "") }])),
+      params: new Map(fn.params.map((p) => [p.name, { type: p.type ?? "", fp: /\(\s*(?:[A-Za-z_]\w*\s*::\s*)*[*^]/.test(p.type ?? "") }])),
       out: [],
       calls: new Map(),
       leafCalls: new Map(),
