@@ -9,7 +9,7 @@ import { EXTENSION_TO_LANGUAGE, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/
 describe("code no plugin reads", () => {
   it("is never an extension a plugin claims", () => {
     for (const ext of UNCLAIMED_CODE_EXTENSIONS.keys()) expect(EXTENSION_TO_LANGUAGE[ext]).toBeUndefined();
-    expect(UNCLAIMED_CODE_EXTENSIONS.get(".gd")).toBe("GDScript");
+    expect(UNCLAIMED_CODE_EXTENSIONS.get(".vala")).toBe("Vala");
     expect(UNCLAIMED_CODE_EXTENSIONS.has(".ts")).toBe(false);
   });
 
@@ -17,14 +17,14 @@ describe("code no plugin reads", () => {
     const root = await mkdtemp(join(tmpdir(), "cd-unread-"));
     try {
       const files: Record<string, string> = {
-        "contracts/Match.gd": "class_name Match",
-        "contracts/Club.gd": "class_name Club",
+        "contracts/Match.vala": "class Match {}",
+        "contracts/Club.vala": "class Club {}",
         "contracts/Match.ts": "export const match = 1;",
         "ui/Player.purs": "module Player where",
-        "third_party/lib/Engine.gd": "class_name Engine",
+        "third_party/lib/Engine.vala": "class Engine {}",
         "node_modules/pkg/Car.ada": "procedure Car is begin null; end Car;",
         "garage/car.ada": "procedure Car is begin null; end Car;",
-        "ignored/Referee.gd": "class_name Referee",
+        "ignored/Referee.vala": "class Referee {}",
         "data/readme.txt": "{}",
         ".clarifydocignore": "ignored/\n",
       };
@@ -35,9 +35,9 @@ describe("code no plugin reads", () => {
       const found = await discoverFiles(root);
       expect(found.files.map((f) => f.relativePath)).toEqual(["contracts/Match.ts"]);
       const unread = summarizeUnreadCode(found.unreadCode);
-      expect(unread.map((u) => `${u.extension}:${u.files}`)).toEqual([".gd:2", ".ada:1", ".purs:1"]);
-      expect(unread[0]!.examples).toEqual(["contracts/Club.gd", "contracts/Match.gd"]);
-      expect(unreadCodeLine(unread)).toBe("4 code files no plugin reads, so they are not in the map: 2 GDScript (.gd), 1 Ada (.ada), 1 PureScript (.purs)");
+      expect(unread.map((u) => `${u.extension}:${u.files}`)).toEqual([".vala:2", ".ada:1", ".purs:1"]);
+      expect(unread[0]!.examples).toEqual(["contracts/Club.vala", "contracts/Match.vala"]);
+      expect(unreadCodeLine(unread)).toBe("4 code files no plugin reads, so they are not in the map: 2 Vala (.vala), 1 Ada (.ada), 1 PureScript (.purs)");
       expect(unreadCodeLine([])).toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
