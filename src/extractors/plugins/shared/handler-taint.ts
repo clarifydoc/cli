@@ -161,26 +161,47 @@ const MAX_DEPTH = 2;
  */
 /** A negation in a condition (`!valid(x)`, `not valid(x)`, `x not in ALLOWED`), not `!=`. */
 const NEGATION_RE = /(?:^|[\s(&|])(?:!(?!=)|not\s)/;
-/** A statement that leaves the function or the iteration: the branch of a failed check ends there. */
-const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
+/** A statement that leaves the function or the iteration, or answers the request (Rails `redirect_to`/`render`/`head` end it, a second answer raises): the branch of a failed check ends there. */
+const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|redirect_to|render|head|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
 const BLOCK_RE = /block|suite|body|then|compound|statements|clause/;
 
 /** `if`, `elif`, `else if` node types (not `identifier` or `modifier`). */
 const IF_TYPE_RE = /^(?:elif|else_if|if)(?:_|$)/;
 
-/**
- * Whether the guard call in `cond` is negated: the `!` or `not` just before it (through its receiver), unless the
- * call is compared with `false`. A guard no shared shape names (a spec's own) reads a negation anywhere.
- */
-function negatedGuard(cond: string, own: RegExp | undefined): boolean {
-  const m = GUARD_RE.exec(cond);
-  if (!m) return NEGATION_RE.test(cond) && !!own?.test(cond);
+/** `text` up to `end` without its trailing whitespace and `(` (one backwards pass: a run is read once). */
+function trimEndBefore(text: string, end: number): string {
+  let i = end;
+  while (i > 0 && (text.charCodeAt(i - 1) === 40 || text.charCodeAt(i - 1) <= 32)) i--;
+  return text.slice(0, i);
+}
+
+/** Whether the guard call matched at `m` in `cond` is negated: `!` or `not` just before it (through its receiver), unless compared with `false`. */
+function negatedAt(cond: string, m: RegExpExecArray): boolean {
   let at = m.index;
   while (at > 0 && /[\w$.]/.test(cond[at - 1]!)) at--;
-  const before = cond.slice(0, at).replace(/[\s(]+$/, "");
+  const before = trimEndBefore(cond, at);
   const flipped = /^\)?\s*(?:===?|is)\s*(?:false|False)\b/.test(cond.slice(m.index + m[0].length).replace(/^[^)]*\)/, ")"));
   const not = /(?:^|[^!])!$/.test(before) || /(?:^|[\s(&|])not$/.test(before);
   return not !== flipped;
+}
+
+/**
+ * Whether the guard in `cond` that checks `name` is negated (`!valid(x)`, `not valid(x)`, `valid(x) === false`). The call
+ * whose receiver or arguments mention `name` decides, else the first guard call; a guard no shared shape names (a spec's
+ * own) reads a negation anywhere.
+ */
+export function negatedGuard(cond: string, own: RegExp | undefined, name?: string): boolean {
+  const first = GUARD_RE.exec(cond);
+  if (!first) return NEGATION_RE.test(cond) && !!own?.test(cond);
+  if (name) {
+    for (const m of cond.matchAll(GUARD_RE_ALL)) {
+      let at = m.index;
+      while (at > 0 && /[\w$.]/.test(cond[at - 1]!)) at--;
+      const close = cond.indexOf(")", m.index + m[0].length);
+      if (mentions(cond.slice(at, close < 0 ? cond.length : close), name)) return negatedAt(cond, m);
+    }
+  }
+  return negatedAt(cond, first);
 }
 
 /** Whether the branch `n` leaves on its own (a statement of it, not of an `if` inside it, ends it). */
@@ -190,6 +211,8 @@ function exits(n: Node): boolean {
 }
 
 const GUARD_RE = /\b(?:\w*safe\w*|\w*[Vv]alid\w*|\w*[Aa]llowed\w*|\w*whitelist\w*|\w*[Ww]ithin\w*|\w*[Ii]nside\w*|startswith|startsWith|StartsWith|endswith|endsWith|EndsWith|commonpath|is_relative_to|isAbsolute|realpath|IsMatch|matches|preg_match)\s*\(|\bin\s+[A-Z_]{3,}\b|\.includes\s*\(/;
+/** The same, global: `matchAll` clones it, so no state is shared. */
+const GUARD_RE_ALL = new RegExp(GUARD_RE.source, "g");
 
 /** Sinks that send the request to a host (redirect, outbound URL): a value whose host the code fixed (`TaintSpec.leadingOperand`) does not reach them. */
 const HOST_CATEGORIES: ReadonlySet<SecurityCategory> = new Set<SecurityCategory>(["open-redirect", "ssrf"]);
@@ -476,30 +499,32 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     }
     // A guard clears what it checks: for the rest of the body when it is a negated check whose failing branch leaves,
     // otherwise only inside the branch the check holds in (`scoped`, cleared around that child's walk below).
-    let scoped: Node | null = null;
-    let scopedNames: string[] = [];
-    let scopedReads: string[] = [];
+    const scoped: Array<{ node: Node; names: string[]; reads: string[] }> = [];
     if (spec.ifTypes.has(node.type)) {
       const cond = (spec.condition ? spec.condition(node) : node.childForFieldName("condition")?.text) ?? "";
       if (GUARD_RE.test(cond) || spec.guard?.test(cond)) {
-        const then = node.childForFieldName("consequence");
-        const negated = /unless/.test(node.type) || negatedGuard(cond, spec.guard);
-        // No branch to read (a modifier form, a grammar without the field) keeps the whole body; a positive check never leaves it cleared.
-        const restOfBody = !then || (negated && exits(then));
-        const holds = restOfBody ? null : negated ? node.childForFieldName("alternative") : then;
-        if (restOfBody || holds) {
-          const names = [...tainted.keys()].filter((name) => mentions(cond, name));
-          const reads = spec.sourceReads ? (cond.match(spec.sourceReads) ?? []).map(readKey) : [];
+        // A modifier form (`return if valid?(x)`) has the statement as `body`: `if` is positive, `unless` negated.
+        const then = node.childForFieldName("consequence") ?? node.childForFieldName("body");
+        const unless = /unless/.test(node.type);
+        const names = [...tainted.keys()].filter((name) => mentions(cond, name));
+        const reads = spec.sourceReads ? (cond.match(spec.sourceReads) ?? []).map(readKey) : [];
+        const readsNegated = unless || negatedGuard(cond, spec.guard);
+        // Each name takes the polarity of the guard that checks it.
+        for (const negated of [true, false]) {
+          const group = names.filter((n) => (unless || negatedGuard(cond, spec.guard, n)) === negated);
+          const groupReads = readsNegated === negated ? reads : [];
+          if (!group.length && !groupReads.length) continue;
+          // No branch to read (a grammar without the field) keeps the whole body; a positive check never leaves it cleared.
+          const restOfBody = !then || (negated && exits(then));
+          const holds = restOfBody ? null : negated ? node.childForFieldName("alternative") : then;
           if (restOfBody) {
-            for (const name of names) {
+            for (const name of group) {
               tainted.delete(name);
               clearedByGuard.add(name);
             }
-            for (const k of reads) guardedReads.add(k);
-          } else {
-            scoped = holds;
-            scopedNames = names;
-            scopedReads = reads.filter((k) => !guardedReads.has(k));
+            for (const k of groupReads) guardedReads.add(k);
+          } else if (holds) {
+            scoped.push({ node: holds, names: group, reads: groupReads.filter((k) => !guardedReads.has(k)) });
           }
         }
       }
@@ -572,26 +597,29 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
       }
     }
     for (const child of node.namedChildren) {
-      if (child.id !== scoped?.id) {
+      const own = scoped.filter((sc) => sc.node.id === child.id);
+      if (!own.length) {
         walk(child);
         continue;
       }
       // The check holds inside this branch only: cleared just around its walk, tainted again after unless the branch rebound the name.
       const saved = new Map<string, Taint>();
-      for (const name of scopedNames) {
-        const t = tainted.get(name);
-        if (!t) continue;
-        saved.set(name, t);
-        tainted.delete(name);
-        clearedByGuard.add(name);
+      for (const sc of own) {
+        for (const name of sc.names) {
+          const t = tainted.get(name);
+          if (!t) continue;
+          saved.set(name, t);
+          tainted.delete(name);
+          clearedByGuard.add(name);
+        }
+        for (const k of sc.reads) guardedReads.add(k);
       }
-      for (const k of scopedReads) guardedReads.add(k);
       walk(child);
       for (const [name, t] of saved) {
         clearedByGuard.delete(name);
         if (!tainted.has(name)) tainted.set(name, t);
       }
-      for (const k of scopedReads) guardedReads.delete(k);
+      for (const sc of own) for (const k of sc.reads) guardedReads.delete(k);
     }
   };
   walk(body);

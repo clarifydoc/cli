@@ -196,4 +196,18 @@ end
 end
 `)).toEqual(["3 sql-injection", "9 sql-injection"]);
   });
+
+  it("clears a name for the rest of the body only when a negated modifier check leaves", async () => {
+    const one = (guard: string) => findings(`class ClubsController < ApplicationController
+  def export
+    club = params[:club]
+    ${guard}
+    system "export --club #{club}"
+  end
+end
+`);
+    expect(await one("return unless valid_club?(club)")).toEqual([]);
+    expect(await one("return if valid_club?(club)")).toEqual(["5 command-injection"]);
+    expect(await one("log_bad(club) unless valid_club?(club)")).toEqual(["5 command-injection"]);
+  });
 });

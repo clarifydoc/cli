@@ -141,6 +141,7 @@ ${guard}
       ["positive check compared with false", `  if (isValidClubId(id) === false) return res.status(400).end();`, 0],
       ["positive check and another flag", `  if (isValidClubId(id) && !flag) return res.send(1);`, 1],
       ["negated check with an else keeps its own branch tainted", `  if (!isValidClubId(id)) {\n    db.query("SELECT 0 WHERE id = " + id);\n  } else {\n    ok();\n  }`, 2],
+      ["each name reads its own guard", `  const other = req.params.other;\n  if (isValidClubId(id) && !isValidClubId(other)) return;\n  db.query("SELECT * FROM clubs WHERE id = " + other);`, 1],
       ["positive guard around the sink", `  if (isValidClubId(id)) {\n    db.query("SELECT * FROM clubs WHERE id = " + id);\n  }`, 1],
     ];
     for (const [name, guard, count] of cases) {
