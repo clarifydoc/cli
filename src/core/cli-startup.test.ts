@@ -19,7 +19,7 @@ const BUILT = existsSync(CLI);
 
 /** What no start-up path may load (a resolved URL matching). */
 const NEVER = [/\/node_modules\/antlr4ng\//, /\.wasm$/, /report-template/, /\/html-report/, /\/(file-)?analyzer-[\w-]+\.js$/];
-/** What `--version` and `hook` may not load either: the plugin registry (its plugins' metas) and the tree-sitter runtime. `mcp` serves from the registry. */
+/** What `--version`, `hook` and `mcp` up to `initialize` may not load either: the plugin registry (its plugins' metas) and the tree-sitter runtime. */
 const NOT_LIGHT = [/\/node_modules\/web-tree-sitter\//, /\/registry-[\w-]+\.js$/, /\/meta-[\w-]+\.js$/];
 
 const INITIALIZE = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "gate", version: "1" } } });
@@ -84,10 +84,10 @@ describe.skipIf(!BUILT)("start-up imports of the built CLI", () => {
     expect(offenders(urls, [...NEVER, ...NOT_LIGHT])).toEqual([]);
   }, 90_000);
 
-  it("mcp up to its initialize answer loads no analyzer, grammar, ANTLR runtime or report viewer", async () => {
+  it("mcp up to its initialize answer loads no analyzer, grammar, ANTLR runtime, report viewer, plugin registry or tree-sitter", async () => {
     const urls = await loaded(["mcp", dir, "--no-cold-start"], INITIALIZE + "\n", (out) => out.includes('"serverInfo"'));
     expect(urls.some((u) => u.endsWith("/dist/cli.js"))).toBe(true);
-    expect(urls.some((u) => /\/mcp-?[\w-]*\.js$|\/server-[\w-]+\.js$/.test(u))).toBe(true);
-    expect(offenders(urls, NEVER)).toEqual([]);
+    expect(urls.some((u) => /\/(mcp-?[\w-]*|serve-[\w-]+|server-[\w-]+)\.js$/.test(u))).toBe(true);
+    expect(offenders(urls, [...NEVER, ...NOT_LIGHT])).toEqual([]);
   }, 90_000);
 });

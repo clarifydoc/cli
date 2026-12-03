@@ -11,8 +11,7 @@
 import { controlFlowTool } from "./tools/flow.js";
 import { architectureTool } from "./tools/architecture.js";
 import { resolve } from "path";
-import { appendFileSync } from "fs";
-import { McpServer, serveStdio, type McpResource, type McpResourceTemplate, type McpTool } from "./protocol.js";
+import { McpServer, type McpResource, type McpResourceTemplate, type McpTool } from "./protocol.js";
 import { TOOL_VERSION } from "../core/version.js";
 import { AnalysisStore, type AnalyzeSettings } from "./store.js";
 import { freshnessBanner, statusReport, type ToolContext } from "./tools/context.js";
@@ -23,7 +22,7 @@ import { extractTool } from "./tools/extract.js";
 import { dataFlowsTool, dataModelTool } from "./tools/data.js";
 import { INSTRUCTIONS } from "./guidance.js";
 import { revisionOf } from "./paging.js";
-import { renderUsage, usageLine } from "./usage.js";
+import { renderUsage } from "./usage.js";
 import { WORKFLOW_PROMPTS } from "./prompts.js";
 import { explainTool } from "./tools/explain.js";
 import { contextDocsTool } from "./tools/decisions.js";
@@ -31,7 +30,8 @@ import { diffTool, exportTool, factsTool, sequenceTool } from "./tools/commands.
 import { detectProject } from "../core/detect-project.js";
 import { hiddenToolNames, rewriteHiddenTools } from "./hidden-tools.js";
 
-export const MCP_SERVER_NAME = "clarifydoc";
+import { MCP_SERVER_NAME } from "./serve.js";
+export { MCP_SERVER_NAME } from "./serve.js";
 
 export interface McpServerConfig {
   /** Project to serve. Defaults to the process cwd. */
@@ -250,111 +250,4 @@ export function buildMcpServer(config: McpServerConfig = {}): BuiltMcpServer {
   });
 
   return { server, store, tools: listed };
-}
-
-/**
- * Serve MCP on stdio until the client disconnects, or over HTTP until stopped.
- *
- * The analyzer and its plugins log freely, and stdout is the protocol wire, so
- * `console.log`/`info` are pinned to stderr for the whole session (the store
- * does the same around an analysis run, which also catches library writes).
- */
-export async function startMcpServer(config: McpServerConfig = {}): Promise<void> {
-  const stderrLog = (message: string) => {
-    process.stderr.write(`[clarifydoc-mcp] ${message}\n`);
-  };
-  const log = config.log ?? stderrLog;
-
-  const { server, store } = buildMcpServer({ ...config, log });
-
-  // Take the only handle on the real stdout, then divert the descriptor for the
-  // rest of the session: anything that writes to it by habit (console, the
-  // analyzer's progress line, a chatty plugin) becomes a stderr diagnostic
-  // instead of a byte in the middle of a JSON-RPC frame.
-  const stdoutWrite = process.stdout.write.bind(process.stdout);
-  const toStderr =
-    (level: string) =>
-    (...args: unknown[]) =>
-      log(`[${level}] ${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}`);
-  console.log = toStderr("log");
-  console.info = toStderr("info");
-  console.debug = toStderr("debug");
-  process.stdout.write = ((
-    chunk: unknown,
-    encoding?: unknown,
-    callback?: unknown,
-  ): boolean => {
-    const text = typeof chunk === "string" ? chunk : String(chunk);
-    const cleaned = text.replace(/[\r\n]+/g, " ").trim();
-    if (cleaned) log(`[stdout] ${cleaned}`);
-    const done = typeof encoding === "function" ? encoding : callback;
-    if (typeof done === "function") (done as () => void)();
-    return true;
-  }) as typeof process.stdout.write;
-
-  log(`serving ${store.projectRoot}`);
-  log(`analysis dir ${store.analysisDir}${store.allowAnalyze ? "" : " (read-only)"}`);
-  if (!(await store.exists())) {
-    log(
-      store.allowAnalyze
-        ? "no analysis yet — the first tool call will run one"
-        : "no analysis yet and analysis is disabled — tools will report that",
-    );
-  }
-
-  if (config.http) {
-    const { serveHttp } = await import("./http.js");
-    const handle = await serveHttp(server, { ...config.http, log });
-    // A refreshed analysis changes what the lists answer: tell every open stream.
-    const pushChanged = () => {
-      for (const method of ["notifications/tools/list_changed", "notifications/resources/list_changed"]) handle.broadcast({ method });
-    };
-    // The summary also changes when another process (the editor, the CLI) re-analyzes.
-    let seen = (await statSummary(store.summaryPath))?.mtimeMs;
-    store.onAnalysisChanged(() => {
-      void statSummary(store.summaryPath).then((info) => {
-        if (info) seen = info.mtimeMs;
-        pushChanged();
-      });
-    });
-    const watcher = setInterval(() => {
-      void statSummary(store.summaryPath).then((info) => {
-        if (info && seen !== undefined && info.mtimeMs !== seen) pushChanged();
-        if (info) seen = info.mtimeMs;
-      });
-    }, 5000);
-    watcher.unref();
-    log(`listening on ${handle.url}${config.http.token ? " (bearer token required)" : ""}`);
-    await new Promise<void>((resolve) => {
-      const stop = () => void handle.close().then(() => (clearInterval(watcher), resolve()));
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
-    });
-    return;
-  }
-
-  await serveStdio(server, {
-    writeLine: (line) => void stdoutWrite(line),
-    onClose: () => {
-      const session = usageLine([...server.usage()]);
-      log(`client disconnected — session: ${session}`);
-      const file = process.env.CLARIFYDOC_MCP_LOG;
-      if (file) {
-        try {
-          appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), session }) + "\n");
-        } catch {
-          // Logging must never fail the shutdown.
-        }
-      }
-    },
-  });
-}
-
-
-async function statSummary(path: string): Promise<{ mtimeMs: number } | null> {
-  try {
-    return await (await import("node:fs/promises")).stat(path);
-  } catch {
-    return null;
-  }
 }

@@ -1153,7 +1153,7 @@ program
     if (options.printConfig) {
       const { CLIENTS, mcpSnippet, selfCommand, versionPinnedLauncher } = await import("./agents/install.js");
       const self = options.pin ? versionPinnedLauncher() : selfCommand();
-      const { locateProjectRoot: locate } = await import("./mcp/server.js");
+      const { locateProjectRoot: locate } = await import("./mcp/project-root.js");
       const root = path ? resolve(path) : locate(process.cwd()).root;
       const wanted = options.printConfig === "all" ? [...CLIENTS] : [options.printConfig];
       const unknown = wanted.filter((c) => !(CLIENTS as readonly string[]).includes(c));
@@ -1187,7 +1187,8 @@ program
       }
     }
     // Nothing may write to stdout from here on — it is the JSON-RPC wire.
-    const { startMcpServer, locateProjectRoot } = await import("./mcp/server.js");
+    const { startMcpServer } = await import("./mcp/serve.js");
+    const { locateProjectRoot } = await import("./mcp/project-root.js");
     // With no path given, serve the project the working directory sits in, so
     // an argument-free client config works from anywhere inside it. With no
     // project around it either, serve the directory but never scan it unasked.

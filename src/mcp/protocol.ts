@@ -138,6 +138,103 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
 
+/** What an `initialize` answer is built from: the server's identity and which lists it will serve. */
+export interface InitializeInfo {
+  name: string;
+  version: string;
+  instructions?: string;
+  listChanged: boolean;
+  /** Whether `resources/*` has anything to serve. */
+  resources: boolean;
+  /** Whether `prompts/*` has anything to serve. */
+  prompts: boolean;
+  log: (message: string) => void;
+}
+
+/** The `initialize` answer and the protocol revision negotiated; shared by {@link McpServer} and {@link LazyMcpServer}, so the two cannot differ. */
+export function initializeReply(params: Record<string, unknown>, info: InitializeInfo): { result: unknown; version: string } {
+  const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : undefined;
+  // Echo the client's revision when we speak it; otherwise offer our newest
+  // and let the client decide whether to continue (per the spec).
+  const version =
+    requested && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
+      ? requested
+      : LATEST_PROTOCOL_VERSION;
+  const client = params.clientInfo as { name?: string; version?: string } | undefined;
+  info.log(
+    `initialize from ${client?.name ?? "unknown client"} ${client?.version ?? ""}`.trim() +
+      ` (protocol ${requested ?? "unspecified"} -> ${version})`,
+  );
+  return {
+    version,
+    result: {
+      protocolVersion: version,
+      capabilities: {
+        tools: { listChanged: info.listChanged },
+        ...(info.resources ? { resources: { listChanged: info.listChanged, subscribe: false } } : {}),
+        ...(info.prompts ? { prompts: { listChanged: false } } : {}),
+      },
+      serverInfo: { name: info.name, version: info.version },
+      ...(info.instructions ? { instructions: info.instructions } : {}),
+    },
+  };
+}
+
+/** What a transport drives: {@link McpServer}, or {@link LazyMcpServer} until the first request that needs the tools. */
+export type McpSession = Pick<McpServer, "handleMessage" | "setNotifier" | "usage">;
+
+/**
+ * A stdio session that answers `initialize`, `ping` and notifications itself and builds the real server (its tools, the store, the
+ * analyzer behind them) on the first other request — so a host that starts the server and never asks a question loads none of it.
+ * Every other message goes to the real server unchanged, so no answer differs; the `initialize` answer comes from the same
+ * {@link initializeReply}.
+ */
+export class LazyMcpServer implements McpSession {
+  private real: Promise<McpServer> | null = null;
+  private notifier: ((message: Record<string, unknown>) => void) | null = null;
+  private loaded: McpServer | null = null;
+
+  constructor(
+    private readonly info: InitializeInfo,
+    private readonly load: () => Promise<McpServer>,
+  ) {}
+
+  usage(): readonly ToolCallRecord[] {
+    return this.loaded?.usage() ?? [];
+  }
+
+  setNotifier(notify: ((message: Record<string, unknown>) => void) | null): void {
+    this.notifier = notify;
+    this.loaded?.setNotifier(notify);
+  }
+
+  async handleMessage(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
+    const id = message.id === undefined || message.id === null ? null : (message.id as string | number);
+    if (id !== null && message.method === "initialize") {
+      const { result } = initializeReply((message.params ?? {}) as Record<string, unknown>, this.info);
+      return { jsonrpc: "2.0", id, result };
+    }
+    if (id !== null && message.method === "ping") return { jsonrpc: "2.0", id, result: {} };
+    if (id === null && !this.loaded && typeof message.method === "string") {
+      this.info.log(`notification: ${message.method}`);
+      return null;
+    }
+    try {
+      this.real ??= this.load().then((server) => {
+        this.loaded = server;
+        server.setNotifier(this.notifier);
+        return server;
+      });
+      return await (await this.real).handleMessage(message);
+    } catch (e) {
+      this.real = null;
+      const msg = e instanceof Error ? e.message : String(e);
+      this.info.log(`error handling ${String(message.method)}: ${msg}`);
+      return id === null ? null : rpcFailure(id, INTERNAL_ERROR, msg);
+    }
+  }
+}
+
 export class McpServer {
   private readonly tools = new Map<string, McpTool>();
   private readonly resources = new Map<string, McpResource>();
@@ -252,29 +349,17 @@ export class McpServer {
   }
 
   private initialize(params: Record<string, unknown>): unknown {
-    const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : undefined;
-    // Echo the client's revision when we speak it; otherwise offer our newest
-    // and let the client decide whether to continue (per the spec).
-    const version =
-      requested && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
-        ? requested
-        : LATEST_PROTOCOL_VERSION;
+    const { result, version } = initializeReply(params, {
+      name: this.options.name,
+      version: this.options.version,
+      instructions: this.options.instructions,
+      listChanged: this.options.listChanged === true,
+      resources: this.resources.size > 0 || this.templates.length > 0,
+      prompts: this.prompts.size > 0,
+      log: this.log,
+    });
     this.negotiatedVersion = version;
-    const client = params.clientInfo as { name?: string; version?: string } | undefined;
-    this.log(
-      `initialize from ${client?.name ?? "unknown client"} ${client?.version ?? ""}`.trim() +
-        ` (protocol ${requested ?? "unspecified"} -> ${version})`,
-    );
-    return {
-      protocolVersion: version,
-      capabilities: {
-        tools: { listChanged: this.options.listChanged === true },
-        ...(this.resources.size > 0 || this.templates.length > 0 ? { resources: { listChanged: this.options.listChanged === true, subscribe: false } } : {}),
-        ...(this.prompts.size > 0 ? { prompts: { listChanged: false } } : {}),
-      },
-      serverInfo: { name: this.options.name, version: this.options.version },
-      ...(this.options.instructions ? { instructions: this.options.instructions } : {}),
-    };
+    return result;
   }
 
   private async callTool(params: Record<string, unknown>): Promise<unknown> {
@@ -615,7 +700,7 @@ export function encodeFrame(message: unknown, framed: boolean): string {
  * (an analysis run) never blocks a `ping`; each response is written in one
  * piece, which keeps interleaving safe.
  */
-export function serveStdio(server: McpServer, options: StdioOptions = {}): Promise<void> {
+export function serveStdio(server: McpSession, options: StdioOptions = {}): Promise<void> {
   // Annotated (not inferred): process.stdin's concrete type unions its `on`
   // overloads with the interface's, which TypeScript then refuses to call.
   const input: NodeJS.ReadableStream = options.input ?? process.stdin;

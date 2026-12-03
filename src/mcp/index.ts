@@ -1,11 +1,10 @@
 export {
   buildMcpServer,
-  startMcpServer,
   defaultAnalysisDir,
-  MCP_SERVER_NAME,
   type BuiltMcpServer,
   type McpServerConfig,
 } from "./server.js";
+export { startMcpServer, MCP_SERVER_NAME } from "./serve.js";
 export {
   McpServer,
   serveStdio,
