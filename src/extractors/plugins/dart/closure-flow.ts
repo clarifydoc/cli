@@ -139,3 +139,30 @@ export function dialogResultContinuations(lines: readonly string[], analysis: Fi
     closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED", resumes: true });
   }
 }
+
+/**
+ * A click handed a method of a typed receiver (`onPressed: controller.sellCar`) is a pseudo-function holding that one
+ * call, and the call is the receiver's only where the receiver is typed: the pseudo-function takes the parameters and
+ * typed locals of the method around it, and its class (a field's type), so the linker resolves `controller.sellCar`
+ * as it does the same call written in the method. An untyped receiver stays as the name tiers read it.
+ */
+export function receiverTearOffs(lines: readonly string[], analysis: FileAnalysis): void {
+  const closures = analysis.functions.filter((f) => CLOSURE_NAME.test(f.name) && f.calls.length === 1 && f.endLine === f.line);
+  if (closures.length === 0) return;
+  const candidates = namedFunctions(analysis);
+  for (const closure of closures) {
+    const call = closure.calls[0]!;
+    if (call.column === undefined || !TEAR_OFF_CALL.test(call.name) || !(lines[closure.line - 1] ?? "").slice(call.column).startsWith(call.name)) continue;
+    let owner: { fn: FunctionInfo; cls: ClassInfo | null } | null = null;
+    for (const c of candidates) {
+      if (c.fn.line > closure.line || c.fn.endLine < closure.endLine) continue;
+      if (!owner || c.fn.endLine - c.fn.line < owner.fn.endLine - owner.fn.line) owner = c;
+    }
+    if (!owner) continue;
+    if (owner.fn.params.length > 0) closure.params = owner.fn.params;
+    if (owner.fn.localTypes?.length) closure.localTypes = owner.fn.localTypes;
+    if (owner.cls) closure.enclosingClass = owner.cls.name;
+  }
+}
+
+const TEAR_OFF_CALL = /^_?[a-z]\w*\.[a-z_]\w*$/;

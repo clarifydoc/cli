@@ -1,5 +1,5 @@
 import { addDartElementTypes, fieldCollections } from "./element-types.js";
-import { BARE_CALLBACK, FLUTTER_EVENTS, POP_WITH_VALUE, closureValueFlow, dialogResultContinuations } from "./closure-flow.js";
+import { BARE_CALLBACK, FLUTTER_EVENTS, POP_WITH_VALUE, closureValueFlow, dialogResultContinuations, receiverTearOffs } from "./closure-flow.js";
 import { addGetterReads } from "./getter-reads.js";
 import type {
   RouteInfo,
@@ -707,6 +707,11 @@ interface FlutterClosure {
    * `closureValueFlow` the `invoke`). Unset for a closure written out.
    */
   bare?: string;
+  /**
+   * A method of a typed receiver handed on whole (`onPressed: controller.sellCar`, `onTap: _model.clear`): the function
+   * stands for running it, with the receiver's typing copied from the method around it (`receiverTearOffs`).
+   */
+  tearOff?: string;
   /** 0-based [start, end] line span of the closure, and the columns it starts and ends at. */
   start: number;
   startCol: number;
@@ -729,6 +734,9 @@ function nextCodeLine(lines: readonly string[], from: number): string {
   return "";
 }
 
+/** A value that is only `receiver.member` of a lowercase receiver (a parameter, local or field; never a widget, a context or a type). */
+const TEAR_OFF = /^((?!(?:widget|context|this|super|ctx)\.)_?[a-z]\w*\.[a-z_]\w*)!?\s*(?:,|\)|$)/;
+
 function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
   const out: FlutterClosure[] = [];
   let callbacks: Set<string> | undefined;
@@ -750,7 +758,11 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
         const continued = bare && head.length === bare[0].length && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
         if (bare && !continued && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
           out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt, end: i, endCol: headAt + bare[1]!.length, bare: bare[1]! });
+          continue;
         }
+        // `onPressed: controller.sellCar`: a method of a receiver the file types, handed on whole.
+        const tear = TEAR_OFF.exec(head);
+        if (tear && !continued) out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt, end: i, endCol: headAt + tear[1]!.length, tearOff: tear[1]! });
         continue;
       }
       const span = closureEnd(lines, i, headAt);
@@ -821,8 +833,8 @@ function flutterClosureFunctions(lines: string[]): FunctionInfo[] {
       const to = i === c.end ? c.endCol : text.length;
       return " ".repeat(from) + text.slice(from, to);
     });
-    const calls = c.bare
-      ? [{ name: c.bare, kind: "internal" as const, target: null, line: c.line, column: c.startCol, confidence: "EXTRACTED" as const }]
+    const calls = c.bare || c.tearOff
+      ? [{ name: (c.bare ?? c.tearOff)!, kind: "internal" as const, target: null, line: c.line, column: c.startCol, confidence: "EXTRACTED" as const }]
       : extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns);
     // A closure that only pops with a value (`() => Navigator.pop(ctx, true)`) holds no call the reader keeps, yet it is the
     // click's handler: its function stays, for `dialogResultContinuations` to give it the way on.
@@ -1399,6 +1411,7 @@ export const dartSpec: RegexLangSpec = {
   },
   extractValueFlow: (lines, analysis) => {
     closureValueFlow(lines, analysis);
+    receiverTearOffs(lines, analysis);
     dialogResultContinuations(lines, analysis);
     addGetterReads(lines, analysis);
   },
