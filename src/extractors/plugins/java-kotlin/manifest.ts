@@ -161,7 +161,9 @@ export const javaManifest: LanguagePluginManifest = {
   grammar: { variants: { java: { pkg: "tree-sitter-java", wasm: "tree-sitter-java.wasm" } } },
   // The name suffix outside Maven/Gradle's `src/main/java/`, which holds production
   // code only (a `@RestController` named `AuthCheckTest` there is served).
-  testFilePatterns: [/^(?!(?:.*[\\/])?src[\\/]main[\\/]java[\\/]).*(Test|Tests|IT|ITCase)\.java$/],
+  testFilePatterns: [/^(?!(?:.*[\\/])?src[\\/]main[\\/]java[\\/]).*(Test|Tests|IT|ITCase)\.java$/,
+    // A Gradle or Maven integration source set (`src/integrationTest/java/`, `src/functionalTest/`, `src/testIntegration/`, `src/it/`): its helpers and scenarios are not named like a test, and no folder role sees the folder.
+    /(?:^|[\\/])src[\\/](?:[a-z][A-Za-z]*Test|testIntegration|it)[\\/]java[\\/]/],
   testSubjectAffixes: { suffixes: ["ITCase", "Tests", "Test", "IT"] },
   externalModulePrefixes: ["java.", "javax.", "jakarta.", "org.springframework.", "org.apache.", "org.hibernate.", "org.junit.", "io.ktor.", "io.netty.", "com.google.", "com.fasterxml.", "com.amazonaws."],
   externalNamespaceRoots: ["java", "javax", "jakarta", "org", "com", "io"],

@@ -168,3 +168,22 @@ describe("isTestFile — Kotlin Gradle test source sets", () => {
     expect(isTestFile("shared/src/testFixtures/kotlin/league/Club.kt", "kotlin")).toBe(false);
   });
 });
+
+describe("isTestFile — Java Gradle and Maven integration source sets", () => {
+  it.each([
+    "league-api/src/integrationTest/java/com/example/league/KickoffHelper.java",
+    "league-api/src/functionalTest/java/com/example/league/Scenarios.java",
+    "league-api/src/testIntegration/java/com/example/league/MatchDatabase.java",
+    "league-api/src/it/java/com/example/league/ClubFixtures.java",
+  ])("flags %s", (p) => {
+    expect(isTestFile(p, "java")).toBe(true);
+  });
+
+  it("leaves the production source set, a package named like the folder and the fixtures library alone", () => {
+    expect(isTestFile("league-api/src/main/java/com/example/league/Kickoff.java", "java")).toBe(false);
+    expect(isTestFile("league-api/src/main/java/com/example/it/Kickoff.java", "java")).toBe(false);
+    expect(isTestFile("league-api/src/main/java/com/example/integrationTest/Kickoff.java", "java")).toBe(false);
+    expect(isTestFile("league-api/src/testFixtures/java/com/example/league/Club.java", "java")).toBe(false);
+    expect(isTestFile("league-api/src/integrationTest/resources/club.json", "java")).toBe(false);
+  });
+});
