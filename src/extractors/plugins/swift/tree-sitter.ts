@@ -231,7 +231,13 @@ function stepsOf(node: TSNode): CalleeStep[] {
     case "call_expression": {
       const suffix = suffixOf(node);
       const callee = node.namedChild(0);
-      if (!suffix || !callee || suffix.subscript) return [{ kind: "other", bare: false }];
+      if (!suffix || !callee) return [{ kind: "other", bare: false }];
+      if (suffix.subscript) {
+        // `cars[0]`, `byName["a"]`: one element read, spelled `cars[]`, which the body's element locals type.
+        const held = stepsOf(callee);
+        const last = held.at(-1);
+        return held.length >= 1 && last?.kind === "id" && /^[a-z_]/.test(last.name) ? [...held.slice(0, -1), { ...last, name: `${last.name}[]` }] : [{ kind: "other", bare: false }];
+      }
       const inner = stepsOf(callee);
       return [...inner, callStep(inner)];
     }

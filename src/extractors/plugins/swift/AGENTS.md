@@ -56,3 +56,4 @@ A Core Data model is the XML file `contents` inside `<Model>.xcdatamodel/` (itse
 ## How core passes read it
 
 - The impact report's test command reads SwiftPM targets from `.testTarget(path:)` through `TestCommandContext.testTargets`.
+- An element read of a declared collection is typed as its element: `cars[0]` (the call scan spells it `cars[]`), `.first`, `.last`, `.randomElement()`, `.popLast()`, `.removeFirst()`, `.removeLast()` over `[Car]` / `Array<Car>`, and a `[String: Car]` subscript as `Car` (a dictionary's `first` is an entry, so no element). It is the manifest's `valueOut` hook (`swiftValueOut` in [collection-types.ts](collection-types.ts)); core reads it only where the segment before the hop declares the type.

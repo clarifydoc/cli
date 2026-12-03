@@ -1,7 +1,7 @@
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 import { swiftFrameworkRules } from "./frameworks.js";
 import { swiftpmPackageManager, cocoapodsPackageManager } from "./package-manifests.js";
-import { elementType } from "./collection-types.js";
+import { elementType, swiftValueOut } from "./collection-types.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 import { swiftTestCommand } from "./test-command.js";
 import { swiftProjectCommands } from "./project-commands.js";
@@ -42,6 +42,8 @@ export const swiftManifest: LanguagePluginManifest = {
   constructorNames: ["init"],
   // `for p in squad.list()` over a declared `-> [Player]`.
   collectionElementOf: elementType,
+  // `cars[0].start()`, `cars.first?.start()`, `byPlate["a"]?.start()` over a declared `[Car]` / `[String: Car]`.
+  valueOut: swiftValueOut,
   frameworkRules: swiftFrameworkRules,
   activationFiles: ["Package.swift"],
   // Files that mark a sub-project root (core's project detector); a lower `priority` wins a directory holding several kinds.

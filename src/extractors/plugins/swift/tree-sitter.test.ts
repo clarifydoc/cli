@@ -69,9 +69,10 @@ describe("Swift through tree-sitter", () => {
     expect(park.calls.find((c) => c.name === "Club.squad")).toMatchObject({ receiverType: "Club" });
   });
 
-  it("names no subscript, macro, case pattern or construction by trailing closure (real-repo FP)", () => {
+  it("names no macro, case pattern or construction by trailing closure (real-repo FP)", () => {
     const calls = (body: string) => readSwift(`func f() {\n${body}\n}\n`).functions[0]!.calls.map((c) => c.name);
-    expect(calls("let x = items[0].name()")).toEqual([]);
+    // An element read is spelled `items[]`; the linker links it only where `items` declares a collection.
+    expect(calls("let x = items[0].name()")).toEqual(["items[].name"]);
     // The grammar puts a prefix operator inside the callee.
     expect(calls("if !isOffside(player), !self.rules.allows(pass) { whistle() }")).toEqual(["isOffside", "rules.allows", "whistle"]);
     expect(calls("#expect(club.isActive())")).toEqual(["club.isActive"]);
