@@ -302,7 +302,14 @@ function computeImportRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "
  * before) silences is dropped, and the regex finding of the same kind on the same line it replaces is dropped too
  * (a silenced one must not come back as the regex finding); the rest replace the regex findings they cover.
  */
-function mergeTaint(raw: SecurityIssue[], sourceText: string, issues: SecurityIssue[]): SecurityIssue[] {
+function mergeTaint(raw: SecurityIssue[], sourceText: string, issues: SecurityIssue[], facts?: TaintFacts): SecurityIssue[] {
+  // A sink the flow analysis found guarded has no flow finding, and its regex finding of that kind goes too.
+  const guarded = facts?.guarded;
+  if (facts) delete facts.guarded;
+  if (guarded?.length) {
+    const cleared = new Set(guarded.map((g) => `${g.line}\u0000${g.category}`));
+    issues = issues.filter((i) => !cleared.has(`${i.line}\u0000${i.category}`));
+  }
   if (raw.length === 0) return issues;
   const sourceLines = sourceText.split(/\r?\n/);
   const key = (i: SecurityIssue) => `${i.line}\u0000${i.category}`;
@@ -504,7 +511,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       let fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
       const regexTaint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => generated || minified || isTestFile(file.relativePath, regexLanguage));
       if (regexTaint) {
-        fileSecurityIssues = mergeTaint(regexTaint.issues, regexSource, fileSecurityIssues);
+        fileSecurityIssues = mergeTaint(regexTaint.issues, regexSource, fileSecurityIssues, regexTaint.facts);
         if (regexTaint.facts.summaries.length || regexTaint.facts.calls.length) analysis.taintFacts = regexTaint.facts;
       }
       if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
@@ -947,8 +954,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const taintFacts: TaintFacts = { summaries: [], calls: [] };
     const rawTainted = isTest || isMinifiedSource(sourceText) ? [] : hooks?.taint?.(tree, sourceText, file.relativePath, taintFacts) ?? [];
     // What another file's handler may pass request input into, and what this file's handlers pass on.
+    fileSecurityIssues = mergeTaint(rawTainted, sourceText, fileSecurityIssues, taintFacts);
     if (taintFacts.summaries.length || taintFacts.calls.length) analysis.taintFacts = taintFacts;
-    fileSecurityIssues = mergeTaint(rawTainted, sourceText, fileSecurityIssues);
 
     // Attach to the analysis itself so an incremental run can read both back
     // from disk and reconstruct the project-level aggregates without re-parsing.

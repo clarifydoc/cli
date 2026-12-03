@@ -159,6 +159,18 @@ const MAX_DEPTH = 2;
  * A tainted name such a condition mentions counts as checked from there on —
  * whether the `if` wraps the sink or exits early when the check fails.
  */
+/** A negation in a condition (`!valid(x)`, `not valid(x)`, `x not in ALLOWED`), not `!=`. */
+const NEGATION_RE = /(?:^|[\s(&|])(?:!(?!=)|not\s)/;
+/** A statement that leaves the function or the iteration: the branch of a failed check ends there. */
+const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
+const BLOCK_RE = /block|suite|body|then|compound|statements|clause/;
+
+/** Whether the branch `n` leaves on its own (a statement of it, not of an `if` inside it, ends it). */
+function exits(n: Node): boolean {
+  if (EXIT_RE.test(n.text.trimStart()) && !BLOCK_RE.test(n.type)) return true;
+  return BLOCK_RE.test(n.type) && n.namedChildren.some((c) => !c.type.includes("if") && exits(c));
+}
+
 const GUARD_RE = /\b(?:\w*safe\w*|\w*[Vv]alid\w*|\w*[Aa]llowed\w*|\w*whitelist\w*|\w*[Ww]ithin\w*|\w*[Ii]nside\w*|startswith|startsWith|StartsWith|endswith|endsWith|EndsWith|commonpath|is_relative_to|isAbsolute|realpath|IsMatch|matches|preg_match)\s*\(|\bin\s+[A-Z_]{3,}\b|\.includes\s*\(/;
 
 /** Sinks that send the request to a host (redirect, outbound URL): a value whose host the code fixed (`TaintSpec.leadingOperand`) does not reach them. */
@@ -303,6 +315,8 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
   let sourceLine = 0;
   /** The request reads a condition checked (`spec.sourceReads`), keyed by `readKey`. */
   const guardedReads = new Set<string>();
+  /** The names a guard cleared (a sink on one is "guarded", not merely untainted), see `guarded`. */
+  const clearedByGuard = new Set<string>();
   /** Whether every request input in `raw` is a read a condition checked, so no other source is left. */
   const checkedOnly = (raw: string): boolean => {
     if (!guardedReads.size || !spec.sourceReads) return false;
@@ -442,13 +456,33 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
       const line = node.startPosition.row + 1;
       for (const n of bound) tainted.set(n, { line, path: [{ line, note: `request body bound into ${n}` }] });
     }
+    // A guard clears what it checks: for the rest of the body when the failing branch leaves, otherwise only inside the
+    // branch the check holds in (`scoped`).
+    let scoped: Node | null = null;
+    const scopedTaint = new Map<string, Taint>();
+    let scopedReads: string[] = [];
     if (spec.ifTypes.has(node.type)) {
       const cond = (spec.condition ? spec.condition(node) : node.childForFieldName("condition")?.text) ?? "";
       if (GUARD_RE.test(cond) || spec.guard?.test(cond)) {
-        for (const name of [...tainted.keys()]) {
-          if (mentions(cond, name)) tainted.delete(name);
+        const then = node.childForFieldName("consequence");
+        const negated = /unless/.test(node.type) || NEGATION_RE.test(cond);
+        // No branch to read (a modifier form, a grammar without the field) or a failing branch that leaves: the rest of the body.
+        const restOfBody = !then || exits(then);
+        const holds = restOfBody ? null : negated ? node.childForFieldName("alternative") : then;
+        if (restOfBody || holds) {
+          const reads = spec.sourceReads ? (cond.match(spec.sourceReads) ?? []).map(readKey).filter((k) => restOfBody || !guardedReads.has(k)) : [];
+          for (const name of [...tainted.keys()]) {
+            if (!mentions(cond, name)) continue;
+            if (!restOfBody) scopedTaint.set(name, tainted.get(name)!);
+            tainted.delete(name);
+            clearedByGuard.add(name);
+          }
+          for (const k of reads) guardedReads.add(k);
+          if (holds) {
+            scoped = holds;
+            scopedReads = reads;
+          }
         }
-        if (spec.sourceReads) for (const read of cond.match(spec.sourceReads) ?? []) guardedReads.add(readKey(read));
       }
     }
     const a = spec.assignment(node);
@@ -479,6 +513,10 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
         if (!arg || spec.sanitizer.test(arg.text) || (sink.when && !sink.when(c.args))) continue;
         const direct = through(isTainted(codeText(arg), arg.text), arg);
         const from = direct && fixesHost(arg) ? { ...direct, hostFixed: true as const } : direct;
+        // A guard cleared what this sink takes: the pattern rule on the same line defers to that.
+        if (from === null && ctx.facts && depth === 0 && [...clearedByGuard].some((n) => mentions(arg.text, n))) {
+          (ctx.facts.guarded ??= []).push({ line: node.startPosition.row + 1, category: sink.category });
+        }
         if (from === null || (from.pathSafe && sink.category === "path-traversal")) continue;
         if (from.hostFixed && HOST_CATEGORIES.has(sink.category)) continue;
         const line = node.startPosition.row + 1;
@@ -514,7 +552,19 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
         }
       }
     }
-    for (const child of node.namedChildren) walk(child);
+    for (const child of node.namedChildren) {
+      if (child.id !== scoped?.id) {
+        walk(child);
+        continue;
+      }
+      // The check holds inside this branch only; afterwards what it cleared is tainted again, unless the branch rebound it.
+      walk(child);
+      for (const [name, t] of scopedTaint) {
+        clearedByGuard.delete(name);
+        if (!tainted.has(name)) tainted.set(name, t);
+      }
+      for (const k of scopedReads) guardedReads.delete(k);
+    }
   };
   walk(body);
   return issues;

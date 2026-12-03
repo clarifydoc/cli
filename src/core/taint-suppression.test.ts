@@ -39,3 +39,24 @@ describe("suppressions on taint findings", () => {
     expect(got.filter(([c]) => c === "eval-exec").map(([, l]) => l)).toEqual([3, 6]);
   });
 });
+
+/** A sink the flow analysis found guarded has no flow finding, and the pattern rule on its line defers. */
+describe("a guarded sink and the pattern rule", () => {
+  it("drops the pattern finding behind an exiting check and keeps it behind a log-only check", async () => {
+    const got = await findings(
+      `app.get("/clubs/:id", (req, res) => {
+  const id = req.params.id;
+  if (!isValidClubId(id)) return res.status(400).end();
+  db.query("SELECT * FROM clubs WHERE id = " + id);
+});
+app.get("/players/:id", (req, res) => {
+  const id = req.params.id;
+  if (!isValidPlayerId(id)) { log("bad"); }
+  db.query("SELECT * FROM players WHERE id = " + id);
+});
+`,
+      "src/app.js",
+    );
+    expect(got.filter(([c]) => c === "sql-injection")).toEqual([["sql-injection", 9]]);
+  });
+});

@@ -119,4 +119,47 @@ router.get("/n", (req, res) => {
 });
 `)).toEqual([]);
   });
+
+  it("clears a validated name only when the failing branch leaves", async () => {
+    const handler = (guard: string) => `
+app.get("/clubs/:id", (req, res) => {
+  const id = req.params.id;
+${guard}
+  db.query("SELECT * FROM clubs WHERE id = " + id);
+});
+`;
+    const cases: Array<[string, string, number]> = [
+      ["return", `  if (!isValidClubId(id)) return res.status(400).end();`, 0],
+      ["block with return", `  if (!isValidClubId(id)) {\n    log("bad");\n    return res.status(400).end();\n  }`, 0],
+      ["throw", `  if (!isValidClubId(id)) throw new Error("bad");`, 0],
+      ["next(err)", `  if (!isValidClubId(id)) { next(new Error("bad")); }`, 0],
+      ["log only", `  if (!isValidClubId(id)) {\n    log("bad");\n  }`, 1],
+      ["response without return", `  if (!isValidClubId(id)) {\n    res.status(400).send("bad");\n  }`, 1],
+      ["return only in a nested if", `  if (!isValidClubId(id)) {\n    if (debug) return;\n  }`, 1],
+      ["guard on another name", `  if (!isValidClubId(other)) return;`, 1],
+      ["positive guard around the sink", `  if (isValidClubId(id)) {\n    db.query("SELECT * FROM clubs WHERE id = " + id);\n  }`, 1],
+    ];
+    for (const [name, guard, count] of cases) {
+      const got = (await js(handler(guard))).filter(([c]) => c === "sql-injection");
+      // The positive case holds its own sink inside the branch (one finding at the trailing query, none inside).
+      expect([name, got.length]).toEqual([name, count]);
+    }
+  });
+
+  it("clears a positive guard inside its own block and an else of a failed check", async () => {
+    expect(await js(`
+app.get("/a/:id", (req, res) => {
+  const id = req.params.id;
+  if (isValidClubId(id)) {
+    db.query("SELECT 1 WHERE id = " + id);
+  }
+  if (!isValidClubId(id)) {
+    log("bad");
+  } else {
+    db.query("SELECT 2 WHERE id = " + id);
+  }
+  db.query("SELECT 3 WHERE id = " + id);
+});
+`)).toEqual([["sql-injection", 12]]);
+  });
 });
