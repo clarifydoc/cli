@@ -35,6 +35,9 @@ type Kind = "fn" | "coll" | "other" | "may" | "call" | "named" | `named:${string
 const PRIMITIVES = /^(?:int|double|num|String|bool|BigInt|DateTime|Duration|Uri|Object|void|BuildContext|Widget|Key|Color|Text|Icon|Future|Stream|Iterable|List|Map|Set|Type|RegExp|Offset|Size|Rect|Locale|TextStyle|EdgeInsets|Navigator|Exception|Error)\b/;
 const FUNCTION_TYPE = /\bFunction\b|(?:Callback|Handler|Listener|Builder|Action|Fn|Func|Predicate|Comparator|Setter|Getter|Validator)(?:<.*)?\??$|^Value(?:Changed|Setter|Getter)\b/;
 
+/** The most call statements one closure states: only bounds the output, core counts the project functions among them. */
+const CLOSURE_NAMES = 16;
+
 const isSelector = (node: TSNode): boolean =>
   node.type === "selector" || node.type === "unconditional_assignable_selector" || node.type === "conditional_assignable_selector";
 
@@ -137,7 +140,7 @@ export function classScopeOf(cls: TSNode, file: { classes: ReadonlySet<string>; 
     const arg = namedChildren(superclass).find((c) => c.type === "type_arguments")?.namedChild(0);
     if (type && /^(?:Consumer)?State$/.test(type.text) && arg) scope.stateOf = arg.text.replace(/<.*$/s, "");
   }
-  const body = namedChildren(cls).find((c) => c.type === "class_body");
+  const body = namedChildren(cls).find((c) => c.type === "class_body" || c.type === "enum_body");
   if (!body) return scope;
   for (const member of namedChildren(body)) {
     if (member.type === "method_signature") {
@@ -211,9 +214,15 @@ class FactReader {
   constructor(private readonly file: FileScope, private readonly cls: ClassScope | null, private readonly calls: CallRefs) {}
 
   // ── Scope ──────────────────────────────────────────────────────────────────
-  declare(name: string, kind: Kind): void {
+  declare(name: string, kind: Kind, typeText?: string): void {
     this.scopes[this.scopes.length - 1]!.set(name, kind);
+    const type = typeText?.replace(/[<?].*$/s, "").trim();
+    if (type && /^[A-Za-z_]\w*$/.test(type)) this.declared.set(name, type);
+    else this.declared.delete(name);
   }
+
+  /** The declared class name of each local or parameter that states one (the last declaration of a name wins). */
+  private readonly declared = new Map<string, string>();
 
   /** The kind of a name that is a local, a parameter, a field or a module variable; null when it is none. */
   private kindOf(name: string): { kind: Kind; where: "local" | "field" | "module" } | null {
@@ -342,7 +351,10 @@ class FactReader {
     if (/^[A-Z]/.test(name)) this.facts.push({ kind: "seed", to: dest, fn: `${name}.${member}`, line });
   }
 
-  /** `() => save(ctx)` holds `save`; `() => onDone()` what `onDone` holds. A body doing more states nothing. */
+  /**
+   * `() => save(ctx)` holds `save`; `() => onDone()` what `onDone` holds. A block body of several statements holds what
+   * each call statement names (at most 16 names; core counts the project functions among them and drops the group above four).
+   */
   private closureInto(dest: ValueCell, fe: TSNode): void {
     const params = new Set<string>();
     for (const p of descendants(namedChildren(fe).find((c) => c.type === "formal_parameter_list") ?? fe, "formal_parameter")) {
@@ -354,12 +366,36 @@ class FactReader {
     let kids = namedChildren(body);
     if (kids.length === 1 && kids[0]!.type === "block") {
       const statements = namedChildren(kids[0]!);
+      if (statements.length > 1) return this.closureCalls(dest, fe, statements, params);
       if (statements.length !== 1 || statements[0]!.type !== "expression_statement") return;
       kids = namedChildren(statements[0]!);
     }
     const runs = runsOf(kids);
     if (runs.length !== 1) return;
-    const run = runs[0]!.filter((n) => !isBang(n));
+    this.closureCall(dest, runs[0]!, params);
+  }
+
+  /** The calls a closure of several statements makes, each as the one-call body states it, under one lambda id. */
+  private closureCalls(dest: ValueCell, fe: TSNode, statements: readonly TSNode[], params: ReadonlySet<string>): void {
+    const before = this.facts.length;
+    let names = 0;
+    for (const st of statements) {
+      if (st.type !== "expression_statement") continue;
+      const runs = runsOf(namedChildren(st));
+      if (runs.length !== 1) continue;
+      if (++names > CLOSURE_NAMES) { this.facts.length = before; return; }
+      this.closureCall(dest, runs[0]!, params);
+    }
+    const lambda = `${fe.startPosition.row + 1}:${fe.startPosition.column + 1}`;
+    for (let i = before; i < this.facts.length; i++) {
+      const f = this.facts[i]!;
+      if (f.kind === "seed" || f.kind === "copy") this.facts[i] = { ...f, lambda };
+    }
+  }
+
+  /** One call a closure makes: what its callee names or holds goes into `dest`. */
+  private closureCall(dest: ValueCell, run0: Seq, params: ReadonlySet<string>): void {
+    const run = run0.filter((n) => !isBang(n));
     const call = run[run.length - 1];
     if (!call || run.length < 2 || !argumentsOf(call)) return;
     const callee = run.slice(0, -1);
@@ -448,7 +484,7 @@ class FactReader {
     const value = kids.slice(at + 1);
     const typeText = typeTextBefore(kids, this.file.src, at);
     const kind = typeText ? kindOfType(typeText, new Set(this.file.classes.keys()), this.file.typedefs) : value.length ? kindOfInit(value) : "may";
-    this.declare(name, kind === "other" && value.length && kindOfInit(value) === "may" && !typeText ? "may" : kind);
+    this.declare(name, kind === "other" && value.length && kindOfInit(value) === "may" && !typeText ? "may" : kind, typeText);
     if (value.length === 0 || kind === "other") return;
     const dest = { name };
     for (const run of runsOf(value)) this.valueInto(dest, run, node);
@@ -569,7 +605,7 @@ class FactReader {
         // A closure written out for an event (`onTap: () => _api.sign('9')`, a block body) is a held function itself:
         // the pseudo-function the plugin wrote for it (`<onTap@14>`, E-436) — unless the closure only forwards to a
         // named function, which `closureInto` already seeded.
-        if (kids.length === 2 && kids[1]!.type === "function_expression" && !this.facts.slice(before).some((f) => f.kind === "seed") && this.hasPseudoFunction(kids[0]!, label)) {
+        if (kids.length === 2 && kids[1]!.type === "function_expression" && !this.facts.slice(before).some((f) => f.kind === "seed" && f.lambda === undefined) && this.hasPseudoFunction(kids[0]!, label)) {
           cell ??= this.temp(arg);
           const row = kids[0]!.startPosition.row + 1;
           this.facts.push({ kind: "seed", to: cell, fn: `<${label}@${row}>`, line: row });
@@ -596,6 +632,17 @@ class FactReader {
   private argumentCell(kids: TSNode[], at: TSNode): ValueCell | null {
     const runs = runsOf(kids);
     return runs.length === 1 ? this.cellOfValue(runs[0]!, at) : null;
+  }
+
+  /**
+   * Whether `name.member` is a field holding a function: the name is a local or parameter declared as a class of this
+   * file, and that class declares `member` as a function-typed field (never a method). A class of another file states nothing.
+   */
+  private heldTyped(name: string, member: string): boolean {
+    if (this.local(name) !== "other") return false;
+    const cls = this.file.classes.get(this.declared.get(name) ?? "");
+    const field = cls?.fields.get(member);
+    return field !== undefined && field !== "other" && field !== "may" && field !== "coll" && field !== "named" && !cls!.methods.has(member);
   }
 
   /** Whether `x.call()` / `x()` on this name runs a held function. */
@@ -639,7 +686,16 @@ class FactReader {
           invoke({ name: "widget", member, field: true }, namedType(field));
         }
       }
+      // `phase.onEnter()`: a function-typed field of a class of this file that a local or parameter is declared as
+      // (core finds the field through the local's type); a class of another file, or a method, states nothing.
+      if (member && this.heldTyped(head.text, member)) invoke({ name: head.text, member });
       if (member) return;
+    }
+    // `row.action?.call(row)`: the same through `call`.
+    if (callee.length === 3 && head.type === "identifier" && memberOf(callee[2]!) === "call") {
+      const member = memberOf(callee[1]!);
+      if (member && this.heldTyped(head.text, member)) invoke({ name: head.text, member });
+      return;
     }
     if (callee.length === 2 && head.type === "this") {
       const member = memberOf(callee[1]!);
@@ -691,7 +747,7 @@ function declareParams(reader: FactReader, sig: TSNode, file: FileScope): void {
     if (!idNode) continue;
     const at = kids.indexOf(idNode);
     const typeText = ctor ? "" : typeTextBefore(kids, file.src, at < 0 ? kids.length : at);
-    reader.declare(idNode.text, typeText ? kindOfType(typeText, classes, file.typedefs) : "may");
+    reader.declare(idNode.text, typeText ? kindOfType(typeText, classes, file.typedefs) : "may", typeText);
   }
 }
 
@@ -734,8 +790,9 @@ export function functionFacts(input: FunctionInput, file: FileScope, calls: Call
 /** Facts of a class field's initializer (`late final cb = () => save();`), stated by the class's constructors. */
 export function fieldInitFacts(cls: ClassScope, classNode: TSNode, file: FileScope, calls: CallRefs): ValueFlowFact[] {
   const out: ValueFlowFact[] = [];
-  const body = namedChildren(classNode).find((c) => c.type === "class_body");
+  const body = namedChildren(classNode).find((c) => c.type === "class_body" || c.type === "enum_body");
   if (!body) return out;
+  if (body.type === "enum_body") out.push(...enumConstantFacts(cls, body, file, calls));
   for (const member of namedChildren(body)) {
     if (member.type !== "declaration") continue;
     const kids = namedChildren(member);
@@ -750,6 +807,52 @@ export function fieldInitFacts(cls: ClassScope, classNode: TSNode, file: FileSco
       for (const run of runsOf(value)) reader.valueInto({ name: "this", member: id.text }, run, item);
       out.push(...reader.facts);
     }
+  }
+  return out;
+}
+
+/**
+ * What each constant of an enum hands its constructor (`kickoff(startClock)`): the argument written at a position is
+ * what the field the constructor's `this.field` parameter there stands for holds, a named argument the one of that
+ * name. The constants merge: the solver reads one field cell for every value of the enum.
+ */
+function enumConstantFacts(cls: ClassScope, body: TSNode, file: FileScope, calls: CallRefs): ValueFlowFact[] {
+  const members = namedChildren(body);
+  const ctor = members
+    .filter((m) => m.type === "declaration")
+    .map((m) => namedChildren(m).find((c) => c.type === "constant_constructor_signature" || c.type === "constructor_signature"))
+    .find((c): c is TSNode => c !== undefined && namedChildren(c).filter((k) => k.type === "identifier")[0]?.text === cls.name);
+  if (!ctor) return [];
+  const formals: Array<string | null> = [];
+  const named = new Map<string, string>();
+  for (const p of descendants(ctor, "formal_parameter")) {
+    const field = descendants(p, "constructor_param")[0];
+    const id = field ? namedChildren(field).filter((c) => c.type === "identifier").at(-1)?.text ?? null : null;
+    if (id !== null && cls.fields.get(id) === "other") { formals.push(null); continue; }
+    formals.push(id);
+  }
+  for (const p of descendants(ctor, "optional_formal_parameters")) {
+    for (const f of descendants(p, "formal_parameter")) {
+      const field = descendants(f, "constructor_param")[0];
+      const id = field ? namedChildren(field).filter((c) => c.type === "identifier").at(-1)?.text : undefined;
+      if (id !== undefined && cls.fields.get(id) !== "other") named.set(id, id);
+    }
+  }
+  const out: ValueFlowFact[] = [];
+  for (const constant of members.filter((m) => m.type === "enum_constant")) {
+    const args = descendants(constant, "arguments")[0];
+    if (!args) continue;
+    const reader = new FactReader(file, cls, calls);
+    let index = 0;
+    for (const arg of namedChildren(args).filter((a) => a.type === "argument" || a.type === "named_argument")) {
+      const kids = namedChildren(arg);
+      const label = kids.find((k) => k.type === "label");
+      const field = label ? named.get(label.text.replace(/:$/, "")) : formals[index++];
+      if (!field) continue;
+      const value = label ? kids.filter((k) => k !== label) : kids;
+      for (const run of runsOf(value)) reader.valueInto({ name: "this", member: field }, run, arg);
+    }
+    out.push(...reader.facts);
   }
   return out;
 }
@@ -805,7 +908,7 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
       const fnName = functionTypedefName(n.text);
       if (fnName) functionTypedefs.push(fnName);
     }
-    if (n.type === "class_definition" || n.type === "mixin_declaration") {
+    if (n.type === "class_definition" || n.type === "mixin_declaration" || n.type === "enum_declaration") {
       const id = n.childForFieldName("name") ?? namedChildren(n).find((c) => c.type === "identifier");
       if (id) classNames.add(id.text);
     }
@@ -828,7 +931,7 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
     }
   }
   for (const n of nodes) {
-    if (n.type !== "class_definition" && n.type !== "mixin_declaration") continue;
+    if (n.type !== "class_definition" && n.type !== "mixin_declaration" && n.type !== "enum_declaration") continue;
     const scope = classScopeOf(n, { classes: classNames, typedefs, src });
     if (scope.name) classes.set(scope.name, scope);
   }

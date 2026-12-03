@@ -392,3 +392,94 @@ class Pause { const Pause(this.n); final int n; }
     expect(methods.find((f) => f.name === "play")?.calls?.map((c) => c.name)).toContain("Pause");
   });
 });
+
+describe("Dart value flow: closures of several calls, mixins, enum fields, typed receivers", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "lib/clock.dart": `void startClock() {}
+void pauseClock() {}
+void logGoal(int n) {}
+void notifyFans(int n) {}
+void sellTickets(int n) {}
+void a1() {}
+void a2() {}
+void a3() {}
+void a4() {}
+void a5() {}
+`,
+      "lib/other.dart": `void startClock() {}
+void logGoal(int n) {}
+void sellTickets(int n) {}
+`,
+      "lib/league.dart": `import 'clock.dart';
+
+typedef ScoreSink = void Function(int n);
+
+class Ticker {
+  final ScoreSink sink;
+  Ticker(this.sink);
+  void tick() { sink(1); }
+}
+
+class Crowd {
+  final ScoreSink sink;
+  Crowd(this.sink);
+  void tick() { sink(1); }
+}
+
+void wire() {
+  Ticker((n) { logGoal(n); notifyFans(n); }).tick();
+  Crowd((n) { a1(); a2(); a3(); a4(); a5(); }).tick();
+}
+
+mixin Tracking {
+  final void Function() onTrack = () { startClock(); };
+  void fire() { onTrack(); }
+}
+
+enum MatchPhase {
+  kickoff(startClock),
+  halfTime(pauseClock);
+
+  const MatchPhase(this.onEnter);
+
+  final void Function() onEnter;
+}
+
+void enterPhase(MatchPhase phase) {
+  phase.onEnter();
+}
+
+class Whistle {
+  void onEnter() {}
+}
+
+void blow(Whistle w) {
+  w.onEnter();
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("holds every call of a closure of two or three project calls, and drops one of five", () => {
+    expect(links).toContain("Ticker.tick: sink -> lib/clock.dart::logGoal");
+    expect(links).toContain("Ticker.tick: sink -> lib/clock.dart::notifyFans");
+    expect(links.filter((l) => l.startsWith("Crowd.tick"))).toEqual([]);
+  });
+
+  it("runs a field initializer of a mixin, to the file's own function and not its namesake", () => {
+    expect(links).toContain("Tracking.fire: onTrack -> lib/clock.dart::startClock");
+    expect(links.filter((l) => l.includes("other.dart"))).toEqual([]);
+  });
+
+  it("follows an enum's constructor argument into the field a typed parameter runs", () => {
+    expect(links).toContain("enterPhase: phase.onEnter -> lib/clock.dart::startClock");
+    expect(links).toContain("enterPhase: phase.onEnter -> lib/clock.dart::pauseClock");
+  });
+
+  it("leaves a method of the same name on another class to the name tiers", () => {
+    expect(links.filter((l) => l.startsWith("blow:"))).toEqual([]);
+  });
+});
