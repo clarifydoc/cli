@@ -1,6 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
-import type { DeclaredPackage, PackageManagerSpec, ProjectReference } from "../../../types/language-plugin.js";
+import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec, ProjectReference } from "../../../types/language-plugin.js";
 import { declared, jsonObject } from "../shared/declared-package.js";
+import { matchesWorkspace, pnpmWorkspaceGlobsOf, workspaceGlobs } from "../../shared/workspace-packages.js";
 import { npmInstalledApi } from "./installed-api.js";
 import { packageLockLicenses, parsePackageLock, parsePnpmLock, parseYarnLock, withLicenses, withLocked } from "../shared/lockfiles.js";
 
@@ -165,6 +166,15 @@ export function npmProjectReferences(text: string): ProjectReference[] {
   return out;
 }
 
+/** The nearest directory above the manifest that declares a workspace (`workspaces`, `pnpm-workspace.yaml`) covering it, or null. */
+async function workspaceRoot(file: ManifestFileContext): Promise<{ below: string; read(name: string): Promise<string | null> } | null> {
+  for (const above of file.ancestors?.() ?? []) {
+    const globs = [...workspaceGlobs(jsonObject((await above.read("package.json")) ?? "")), ...pnpmWorkspaceGlobsOf((await above.read("pnpm-workspace.yaml")) ?? "")];
+    if (globs.length) return matchesWorkspace(above.below, globs) ? above : null;
+  }
+  return null;
+}
+
 export const npmPackageManager: PackageManagerSpec = {
   ecosystem: "npm",
   manifests: [{
@@ -173,12 +183,16 @@ export const npmPackageManager: PackageManagerSpec = {
       const pkgs = parseNpm(text, file.declaredIn);
       const json = jsonObject(text);
       if (json) await markToolUsage(pkgs, json, (n) => file.readSibling(n));
-      const npmLock = await file.readSibling("package-lock.json");
-      if (npmLock) return withLicenses(withLocked(pkgs, parsePackageLock(npmLock)), packageLockLicenses(npmLock));
-      const yarn = await file.readSibling("yarn.lock");
+      // No lock beside it: the one a workspace root above keeps for its members.
+      const root = (await file.readSibling("package-lock.json")) === null && (await file.readSibling("yarn.lock")) === null && (await file.readSibling("pnpm-lock.yaml")) === null ? await workspaceRoot(file) : null;
+      const read = (name: string) => (root ? root.read(name) : file.readSibling(name));
+      const member = root?.below;
+      const npmLock = await read("package-lock.json");
+      if (npmLock) return withLicenses(withLocked(pkgs, parsePackageLock(npmLock, member)), packageLockLicenses(npmLock));
+      const yarn = await read("yarn.lock");
       if (yarn) return withLocked(pkgs, parseYarnLock(yarn));
-      const pnpm = await file.readSibling("pnpm-lock.yaml");
-      return pnpm ? withLocked(pkgs, parsePnpmLock(pnpm)) : pkgs;
+      const pnpm = await read("pnpm-lock.yaml");
+      return pnpm ? withLocked(pkgs, parsePnpmLock(pnpm, member ?? ".")) : pkgs;
     },
     selfName: (text) => { const name = jsonObject(text)?.name; return typeof name === "string" && name ? name : null; },
     projectReferences: npmProjectReferences,

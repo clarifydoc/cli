@@ -75,8 +75,8 @@ export function parseTomlPackageLock(text: string): Map<string, string> {
   return out;
 }
 
-/** npm `package-lock.json` (lockfile v1, v2, v3): the top-level installs only. */
-export function parsePackageLock(text: string): Map<string, string> {
+/** npm `package-lock.json` (lockfile v1, v2, v3): the top-level installs, and a workspace `member`'s own nested ones over them. */
+export function parsePackageLock(text: string, member?: string): Map<string, string> {
   const out = new Map<string, string>();
   let json: unknown;
   try {
@@ -90,6 +90,13 @@ export function parsePackageLock(text: string): Map<string, string> {
       // `node_modules/a`, not `node_modules/a/node_modules/b` (a nested copy).
       const m = /^node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path);
       if (m && typeof entry?.version === "string") out.set(m[1]!.toLowerCase(), entry.version);
+    }
+    if (member) {
+      const prefix = `${member}/node_modules/`;
+      for (const [path, entry] of Object.entries(lock.packages)) {
+        const name = path.startsWith(prefix) ? path.slice(prefix.length) : "";
+        if (/^(?:@[^/]+\/)?[^/]+$/.test(name) && typeof entry?.version === "string") out.set(name.toLowerCase(), entry.version);
+      }
     }
   } else if (lock.dependencies) {
     for (const [name, entry] of Object.entries(lock.dependencies)) {
@@ -152,12 +159,12 @@ export function parsePipfileLock(text: string): Map<string, string> {
 }
 
 /**
- * pnpm `pnpm-lock.yaml`: the root importer's direct dependencies — lockfile
+ * pnpm `pnpm-lock.yaml`: one importer's (default the root's, `importer` a workspace member's directory) direct dependencies — lockfile
  * v6/v9 (`importers: .: dependencies: name: { specifier, version }`) and v5
  * (top-level `dependencies: name: version`). A version's peer suffix
  * (`1.2.3(react@18.2.0)`) is dropped.
  */
-export function parsePnpmLock(text: string): Map<string, string> {
+export function parsePnpmLock(text: string, importer = "."): Map<string, string> {
   const out = new Map<string, string>();
   const lines = text.split(/\r?\n/);
   let inRoot = false;
@@ -170,7 +177,7 @@ export function parsePnpmLock(text: string): Map<string, string> {
     if (!t || t.startsWith("#")) continue;
     if (importers) {
       if (indent === 0) { inRoot = false; inDeps = false; continue; }
-      if (indent === 2) { inRoot = t === ".:" || t === "'.':"; inDeps = false; continue; }
+      if (indent === 2) { inRoot = t.replace(/^['"]|['"]:$|:$/g, "") === importer; inDeps = false; continue; }
       if (!inRoot) continue;
       if (indent === 4) { inDeps = /^(?:dependencies|devDependencies|optionalDependencies):$/.test(t); continue; }
       if (!inDeps) continue;
