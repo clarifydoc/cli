@@ -298,6 +298,8 @@ describe("a default export wrapped by a component wrapper names the component", 
     ["export default compose(a, b)(Scoreboard);"],
     ["export default inject('store')(observer(Scoreboard));"],
     ["export default connect(m, d)(withRouter(Scoreboard));"],
+    ["export default <Fc>Scoreboard;"],
+    ["export default <Fc>memo(Scoreboard);"],
     ["export default Scoreboard as unknown as Fc;"],
     ["const Wrapped = memo(Scoreboard); export default Wrapped;"],
     ["const Wrapped = memo(Scoreboard); export { Wrapped as default };"],
@@ -311,6 +313,13 @@ describe("a default export wrapped by a component wrapper names the component", 
     expect(await defaultOf("export default createRenderer(Scoreboard);")).toBeUndefined();
     expect(await defaultOf("export default withdraw(Scoreboard);")).toBeUndefined();
     expect(await defaultOf("export default styled(Scoreboard)`x`;")).toBeUndefined();
+    // A factory never applied, and an operand that is no component.
+    expect(await defaultOf("export default connect(mapState, mapDispatch);")).toBeUndefined();
+    expect(await defaultOf("export default compose(withA, withB);")).toBeUndefined();
+    expect(await defaultOf("export default inject('store');")).toBeUndefined();
+    expect(await defaultOf("export default withStyles(styles);")).toBeUndefined();
+    expect(await defaultOf("export default connect(mapState)(fetchClubs);")).toBeUndefined();
+    expect(await defaultOf("export default compose(a)(fetchClubs);")).toBeUndefined();
     expect(await defaultOf("let Wrapped = memo(Scoreboard); Wrapped = other(Scoreboard); export default Wrapped;")).toBe("Wrapped");
   });
 });

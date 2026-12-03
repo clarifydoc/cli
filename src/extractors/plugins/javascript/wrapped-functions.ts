@@ -74,18 +74,28 @@ export function wrappedFunction(value: Node, depth = 0): Node | null {
 /** Wrappers of a component whose default export still names that component: HOCs (`withRouter`, `withStyles(…)`), react-redux's `connect`, redux's `compose`, mobx-react's `inject`, plus the identity wrappers. */
 const COMPONENT_WRAPPER = /^(?:with[A-Z]\w*|connect|compose|inject)$/;
 
-/** The component a wrapper call is handed — the call's first argument, whether the callee is the wrapper (`withRouter(S)`) or a call of it (`connect(map)(S)`). */
+/**
+ * The component a wrapper call is handed — its first argument. `connect`, `compose` and `inject` are factories
+ * until applied (`connect(map)(S)`), so they count only as the callee of a call; `memo`, `forwardRef`,
+ * `observer` and `with*` wrap a component directly (`withRouter(S)`).
+ */
 function wrapperOperand(call: Node): Node | null {
   const callee = call.childForFieldName("function");
-  const name = callee?.type === "call_expression" ? wrapperName(callee) : wrapperName(call);
-  if (!name || !(IDENTITY_WRAPPERS.has(name) || COMPONENT_WRAPPER.test(name))) return null;
-  return call.childForFieldName("arguments")?.namedChildren[0] ?? null;
+  const curried = callee?.type === "call_expression";
+  const name = curried ? wrapperName(callee) : wrapperName(call);
+  if (!name) return null;
+  const known = curried ? IDENTITY_WRAPPERS.has(name) || COMPONENT_WRAPPER.test(name) : IDENTITY_WRAPPERS.has(name) || WITH_WRAPPER.test(name);
+  return known ? call.childForFieldName("arguments")?.namedChildren[0] ?? null : null;
 }
+
+/** A direct HOC call: `withRouter(S)`, `withStyles(styles)` (whose operand the capital letter tells from a style object). */
+const WITH_WRAPPER = /^with[A-Z]\w*$/;
 
 /** `(S)`, `S as T`, `S satisfies T`, `S!`: what a value holds once only parenthesized or typed. */
 export function peelTypes(value: Node): Node {
   let inner = value;
-  while (TYPE_WRAPPERS.has(inner.type) && inner.namedChildren[0]) inner = inner.namedChildren[0];
+  // `<Fc>Club` holds its type first and the expression last.
+  while (TYPE_WRAPPERS.has(inner.type) && inner.namedChildren.length > 0) inner = inner.type === "type_assertion" ? inner.namedChildren[inner.namedChildren.length - 1]! : inner.namedChildren[0]!;
   return inner;
 }
 
@@ -108,7 +118,9 @@ export function wrappedDefaultName(value: Node, aliasOf?: (name: string) => Node
   const operand = peelTypes(first);
   if (operand.type === "identifier") {
     const held = depth < 3 ? aliasOf?.(operand.text) : null;
-    return (held ? wrappedDefaultName(held, aliasOf, depth + 1) : null) ?? operand.text;
+    const through = held ? wrappedDefaultName(held, aliasOf, depth + 1) : null;
+    // A lower-case name is a map, a style object or an action creator, not a component, unless an alias led to one.
+    return through ?? (/^[A-Z]/.test(operand.text) ? operand.text : null);
   }
   if (operand.type === "function_expression") return operand.childForFieldName("name")?.text ?? null;
   return operand.type === "call_expression" && depth < 3 ? wrappedDefaultName(operand, aliasOf, depth + 1) : null;
