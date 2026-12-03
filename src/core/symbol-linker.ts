@@ -5365,9 +5365,32 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     if (target) return { file: target, name: whole };
     return located ? { file: located, name } : null;
   };
+  // The overload each call means is picked later, on the finished links; the solver binds a call's arguments to the
+  // formals of that overload only, so it reads copies on which the pick has been made.
+  // Only the calls into a name the file declares more than once are copied and picked; the rest are read as they are.
+  const overloadedTargets = new Set<string>();
+  if (hasValueFlowFacts(ctx.analyses)) {
+    for (const a of ctx.analyses) {
+      const seen = new Set<string>();
+      const note = (symbol: string): void => { if (seen.has(symbol)) overloadedTargets.add(`${a.filePath}\0${symbol}`); else seen.add(symbol); };
+      for (const f of a.functions) note(f.name);
+      for (const c of a.classes) for (const m of c.methods) note(`${c.name}.${m.name}`);
+    }
+  }
+  let picked: readonly SymbolLink[] = links;
+  if (overloadedTargets.size > 0) {
+    const copies: SymbolLink[] = [];
+    picked = links.map((l) => {
+      if (!overloadedTargets.has(`${l.targetFile}\0${l.targetSymbol}`)) return l;
+      const copy = { ...l };
+      copies.push(copy);
+      return copy;
+    });
+    for (const l of pickOverloads(copies, ctx.analyses, analysisAt)) markOverloadLink(l);
+  }
   return solveValueFlow({
     analyses: ctx.analyses,
-    links,
+    links: picked,
     resolveSeed(file, symbol, name, line) {
       const analysis = analysisAt.get(file);
       if (!analysis) return null;

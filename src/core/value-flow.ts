@@ -126,7 +126,12 @@ interface Scope {
   fn: FunctionInfo | null;
   cls: ClassInfo | null;
   facts: readonly ValueFlowFact[];
+  /** `symbol#line` when the file holds more than one function of this symbol (overloads): their formals, locals and returns are each their own. */
+  cellSym?: string;
 }
+
+/** The symbol a scope's cells are keyed by. */
+const cellSymOf = (s: Scope): string => s.cellSym ?? s.symbol;
 
 /** The class a closure's pseudo-function is written in (`FunctionInfo.enclosingClass`), else null. */
 function closureClassOf(analysis: FileAnalysis, fn: FunctionInfo): ClassInfo | null {
@@ -313,6 +318,18 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   /** `file\0symbol` → its scope, for formals and returns. */
   const scopeAt = new Map<string, Scope>();
   for (const s of scopes) scopeAt.set(`${s.file}\0${s.symbol}`, s);
+  // Overloads of one name in one file share a symbol; each keeps cells of its own, told apart by its line.
+  const overloadGroups = new Map<string, Scope[]>();
+  for (const s of scopes) {
+    if (!s.fn) continue;
+    const key = `${s.file}\0${s.symbol}`;
+    const group = overloadGroups.get(key);
+    if (group) group.push(s); else overloadGroups.set(key, [s]);
+  }
+  for (const [key, group] of overloadGroups) {
+    if (group.length < 2) { overloadGroups.delete(key); continue; }
+    for (const s of group) s.cellSym = `${s.symbol}#${s.fn!.line}`;
+  }
   // Functions and methods without facts own formals and returns too.
   for (const a of analyses) {
     for (const c of a.classes) for (const m of c.methods) {
@@ -454,9 +471,9 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   /** The base a name stands for: a local/param, a module name, or an imported one. */
   type Base = { kind: "local"; key: string } | { kind: "module"; file: string; name: string; namespace?: boolean };
   const baseOf = (s: Scope, name: string): Base | null => {
-    if (boundNames(s).has(name)) return { kind: "local", key: `L\0${s.file}\0${s.symbol}\0${name}` };
+    if (boundNames(s).has(name)) return { kind: "local", key: `L\0${s.file}\0${cellSymOf(s)}\0${name}` };
     const outer = enclosingBinder(s, name);
-    if (outer) return { kind: "local", key: `L\0${outer.file}\0${outer.symbol}\0${name}` };
+    if (outer) return { kind: "local", key: `L\0${outer.file}\0${cellSymOf(outer)}\0${name}` };
     const imported = host.importedBinding(s.file, name);
     // A name the file imports is the exporting file's when this file's module facts only store functions into it
     // (a static set from another module); one it gives a value of its own (`handler = wrap(handler)`) is rebound here.
@@ -561,7 +578,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         const declaring = s.cls.extension ? host.classOfType(s.file, s.cls.name) : null;
         return fieldCell(declaring?.file ?? s.file, declaring?.name ?? s.cls.name, member);
       }
-      return cellOfKey(`L\0${s.file}\0${s.symbol}\0${name}.${member}`);
+      return cellOfKey(`L\0${s.file}\0${cellSymOf(s)}\0${name}.${member}`);
     }
     // A field path (`c.ops` + member `sign`): each step is the declared type of the property before it.
     if (name.includes(".")) {
@@ -604,12 +621,13 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     const key = callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName);
     let set = staticCallees.get(key);
     if (!set) staticCallees.set(key, (set = new Set()));
-    set.add(`${l.targetFile}\0${l.targetSymbol}`);
+    // A call whose overload the linker told carries that overload's line, so its arguments bind that overload's formals only.
+    set.add(`${l.targetFile}\0${l.targetSymbol}${l.overload === true && l.overloadsFit === undefined && l.targetLine ? `\0#${l.targetLine}` : ""}`);
     // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
     const byName = `${l.sourceFile}\0${l.sourceSymbol}\0${l.callName}`;
     let named = staticCalleesByName.get(byName);
     if (!named) staticCalleesByName.set(byName, (named = new Set()));
-    named.add(`${l.targetFile}\0${l.targetSymbol}`);
+    named.add(`${l.targetFile}\0${l.targetSymbol}${l.overload === true && l.overloadsFit === undefined && l.targetLine ? `\0#${l.targetLine}` : ""}`);
   }
 
   // ── Graph state ──────────────────────────────────────────────────────────
@@ -683,7 +701,17 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   };
 
   /** The function a callee symbol means (a class symbol stands for its constructor). */
-  const calleeScope = (key: string): { scope: Scope; offset: number } | null => {
+  const calleeScope = (key: string, line?: number): Array<{ scope: Scope; offset: number }> => {
+    const offsetOf = (s: Scope): number => {
+      const first = s.fn!.params[0];
+      return s.cls && first && (RECEIVER_NAMES.has(first.name) || first.name === "cls" || first.isReceiver) ? 1 : 0;
+    };
+    // Overloads: the one the linker chose, or — when it could not tell — each of them, the reading that merges their formals.
+    const group = overloadGroups.get(key);
+    if (group) {
+      const chosen = line === undefined ? group : group.filter((g) => g.fn!.line === line);
+      return (chosen.length > 0 ? chosen : group).map((scope) => ({ scope, offset: offsetOf(scope) }));
+    }
     let s = scopeAt.get(key);
     if (!s) {
       const at = key.indexOf("\0");
@@ -691,13 +719,11 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       const symbol = key.slice(at + 1);
       const cls = analysisAt.get(file)?.classes.find((c) => c.name === symbol);
       const ctor = cls?.methods.find((m) => CONSTRUCTOR_NAMES.includes(m.name) || m.name === cls.name);
-      if (!cls || !ctor) return null;
+      if (!cls || !ctor) return [];
       s = scopeAt.get(`${file}\0${cls.name}.${ctor.name}`);
     }
-    if (!s?.fn) return null;
-    const first = s.fn.params[0];
-    const offset = s.cls && first && (RECEIVER_NAMES.has(first.name) || first.name === "cls" || first.isReceiver) ? 1 : 0;
-    return { scope: s, offset };
+    if (!s?.fn) return [];
+    return [{ scope: s, offset: offsetOf(s) }];
   };
 
   const addCallee = (site: string, callee: string, argumentsOnly = false): void => {
@@ -708,8 +734,10 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     const args = argsOfSite.get(site);
     const results = argumentsOnly ? undefined : resultsOfSite.get(site);
     if (!args && !results) return;
-    const target = calleeScope(callee);
-    if (!target) {
+    // `file\0symbol`, plus `\0#line` when the linker chose one overload of it.
+    const chosenLine = /\0#(\d+)$/.exec(callee);
+    const targets = calleeScope(chosenLine ? callee.slice(0, chosenLine.index) : callee, chosenLine ? Number(chosenLine[1]) : undefined);
+    if (targets.length === 0) {
       // A class with no initializer of its own (a Swift struct's memberwise one): a labelled argument is the property of that name.
       const at = callee.indexOf("\0");
       const file = callee.slice(0, at);
@@ -720,13 +748,13 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       }
       return;
     }
-    const { scope, offset } = target;
+    for (const { scope, offset } of targets) {
     for (const a of args ?? []) {
       const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
       // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
-      if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${scope.symbol}\0${BLOCK_ARG}`)); continue; }
+      if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${cellSymOf(scope)}\0${BLOCK_ARG}`)); continue; }
       if (!formal || formal.variadic) continue;
-      const formalKey = `L\0${scope.file}\0${scope.symbol}\0${formal.name}`;
+      const formalKey = `L\0${scope.file}\0${cellSymOf(scope)}\0${formal.name}`;
       addEdge(a.cell, cellOfKey(formalKey));
       // A list or map handed over (a local or parameter of the caller): the formal's elements are the argument's.
       if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`));
@@ -735,7 +763,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       const owner = members && formal.type ? host.classOfType(scope.file, formal.type) : null;
       if (owner) for (const m of members!) addEdge(m.cell, memberCell(owner, m.member));
     }
-    for (const r of results ?? []) addEdge(resultCellOf(scope.file, scope.symbol), r);
+    for (const r of results ?? []) addEdge(resultCellOf(scope.file, cellSymOf(scope)), r);
+    }
   };
 
   const targetId = (t: Target): number => {
@@ -810,7 +839,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         }
         case "return": {
           const from = cellOf(s, f.from);
-          if (from !== null) addEdge(from, resultCellOf(s.file, s.symbol));
+          if (from !== null) addEdge(from, resultCellOf(s.file, cellSymOf(s)));
           break;
         }
         case "invoke": {
@@ -851,7 +880,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       }
       overloadedNames.set(file, names);
     }
-    return names.has(callee.slice(at + 1).replace(/\(.*$/s, ""));
+    return names.has(callee.slice(at + 1).replace(/\0#\d+$/, "").replace(/\(.*$/s, ""));
   };
   // A call whose arguments are stated at a line of its own that carries no link (a repeated call of one callee in a function)
   // binds the formals of the callee the function's call of that name resolved to.
