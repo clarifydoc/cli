@@ -14,6 +14,7 @@ import { vendoredRoots } from "./dead-code.js";
 import { makeNames } from "./make-references.js";
 import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
 import { ShellCwd, runCommandPath } from "./script-commands.js";
+import { composeStartPaths, dockerInstructions, dockerfileReads, mappedPaths, type ComposeStart, type ContainerCopy } from "./docker-references.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -90,29 +91,7 @@ function githubRootOf(file: string): string | undefined {
 /** `COPY` / `ADD` sources of one Dockerfile (flags, stages, URLs, variables and heredocs left out), with their lines. */
 export function dockerfileSources(text: string): RawReference[] {
   const out: RawReference[] = [];
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const start = i;
-    // A continuation joins the next lines (comment lines inside it are skipped, as Docker does): parts joined once.
-    const parts: string[] = [];
-    let cur = lines[i]!;
-    for (;;) {
-      const t = cur.trimEnd();
-      if (!t.endsWith("\\") || i + 1 >= lines.length) { parts.push(cur); break; }
-      parts.push(t.slice(0, -1) + " ");
-      i++;
-      cur = lines[i]!;
-      while (/^\s*#/.test(cur) && i + 1 < lines.length) cur = lines[++i]!;
-    }
-    const line = parts.join("");
-    // A heredoc (`RUN <<EOT`, `COPY <<-'EOT'`): its body is not instructions, up to the delimiter line.
-    const h = /<<-?\s*(["']?)([A-Za-z_][\w.-]*)\1/.exec(line);
-    if (h) {
-      const end = h[2]!;
-      while (i + 1 < lines.length && lines[i + 1]!.trim() !== end) i++;
-      i++;
-      continue;
-    }
+  for (const { line: start, text: line } of dockerInstructions(text)) {
     const m = /^\s*(COPY|ADD)\s+([\s\S]*)$/i.exec(line);
     if (!m) continue;
     const words = commandWords(m[2]!);
@@ -126,7 +105,7 @@ export function dockerfileSources(text: string): RawReference[] {
       operands.push(w);
     }
     if (fromStage || operands.length < 2) continue;
-    for (const src of operands.slice(0, -1)) out.push({ construct: "copy", path: src, line: start + 1 });
+    for (const src of operands.slice(0, -1)) out.push({ construct: "copy", path: src, line: start });
   }
   return out;
 }
@@ -149,12 +128,27 @@ interface ComposeNames {
   refs: RawReference[];
   /** Each built service's context and Dockerfile, both relative to the compose file's folder. */
   builds: Array<{ context: string; dockerfile: string }>;
+  /** What each service starts and what maps a container path to the repository. */
+  services: ComposeServiceReads[];
+}
+
+/** One service's `command:` / `entrypoint:` and the mounts and build that tell where a script in it comes from. */
+export interface ComposeServiceReads {
+  /** Its build, as in {@link ComposeNames.builds}. */
+  build?: { context: string; dockerfile: string };
+  /** `working_dir:` as written. */
+  workingDir?: string;
+  /** Bind mounts: the host path (from the compose file's folder) and the container path. */
+  binds: Array<{ src: string; dest: string }>;
+  /** What it starts: `entrypoint:`, else `command:` (with an entrypoint the command is only its arguments). */
+  starts: ComposeStart[];
 }
 
 /** The references of one compose document (the YAML subset `parseSimpleYaml` reads). */
 export function composeNames(doc: YamlMap): ComposeNames {
   const refs: RawReference[] = [];
   const builds: ComposeNames["builds"] = [];
+  const serviceReads: ComposeServiceReads[] = [];
   const services = isMap(doc.services) ? doc.services : {};
   for (const body of Object.values(services)) {
     if (!isMap(body)) continue;
@@ -162,15 +156,23 @@ export function composeNames(doc: YamlMap): ComposeNames {
       const p = str(e) ?? (isMap(e) ? str(e.path) : undefined);
       if (p !== undefined) refs.push({ construct: "env_file", path: p });
     }
+    const binds: ComposeServiceReads["binds"] = [];
     for (const v of asList(body.volumes)) {
       const p = typeof v === "string" ? bindSource(str(v)!) : isMap(v) && str(v.type) === "bind" ? str(v.source) : undefined;
       if (p !== undefined) refs.push({ construct: "volume", path: p });
+      const dest = typeof v === "string" ? str(v)!.split(":")[1] : isMap(v) ? str(v.target) : undefined;
+      if (p !== undefined && dest !== undefined && dest.startsWith("/")) binds.push({ src: p, dest });
     }
     const b = body.build;
     const context = typeof b === "string" ? str(b) : isMap(b) ? str(b.context) ?? "." : undefined;
+    let build: ComposeServiceReads["build"];
     if (context !== undefined && !unreadable(context)) {
-      builds.push({ context, dockerfile: (isMap(b) ? str(b.dockerfile) : undefined) ?? "Dockerfile" });
+      build = { context, dockerfile: (isMap(b) ? str(b.dockerfile) : undefined) ?? "Dockerfile" };
+      builds.push(build);
     }
+    const startOf = (v: YamlValue | undefined): ComposeStart[] =>
+      Array.isArray(v) ? [{ words: v.map((x) => str(x) ?? "") }] : typeof v === "string" ? [{ text: str(v)! }] : [];
+    serviceReads.push({ ...(build ? { build } : {}), ...(str(body.working_dir) !== undefined ? { workingDir: str(body.working_dir)! } : {}), binds, starts: body.entrypoint !== undefined ? startOf(body.entrypoint) : startOf(body.command) });
   }
   for (const section of [doc.configs, doc.secrets]) {
     if (!isMap(section)) continue;
@@ -179,7 +181,7 @@ export function composeNames(doc: YamlMap): ComposeNames {
       if (p !== undefined) refs.push({ construct: "config", path: p });
     }
   }
-  return { refs, builds };
+  return { refs, builds, services: serviceReads };
 }
 
 /** `uses:` values of one workflow or composite action, with their 1-based lines; a block scalar's body (`run: |`) is not read. */
@@ -267,11 +269,13 @@ export function workflowRuns(text: string): RunReference[] {
       const hd = t.includes("((") ? null : /(?<!<)<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/.exec(t);
       if (hd) heredoc = hd[2];
       for (const seg of t.split(/&&|\|\||[;|]/)) {
-        const words = seg.trim().split(/[ \t]+/);
-        if (cwd.apply(words)) continue;
-        const p = runCommandPath(words);
-        const at = p === undefined ? undefined : cwd.resolve(p);
-        if (at !== undefined) into.runs.push({ construct: "run", path: at, line });
+        const sub = cwd.open(seg.trim().split(/[ \t]+/));
+        if (!cwd.apply(sub.words)) {
+          const p = runCommandPath(sub.words);
+          const at = p === undefined ? undefined : cwd.resolve(p);
+          if (at !== undefined) into.runs.push({ construct: "run", path: at, line });
+        }
+        sub.close();
       }
     }
   };
@@ -613,11 +617,12 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
   // Which contexts build each Dockerfile: the compose services that name it, else its own folder.
   const contexts = new Map<string, Set<string>>();
   const dockerfileSet = new Set(input.dockerfiles);
+  const composeServices: { file: string; dir: string; services: ComposeServiceReads[] }[] = [];
   for (const file of input.composeFiles) {
     const text = input.read(file);
     if (text === undefined || text.length > 1_000_000) continue;
     const dir = folderOf(file);
-    const { refs, builds } = composeNames(parseSimpleYaml(text));
+    const { refs, builds, services } = composeNames(parseSimpleYaml(text));
     for (const raw of refs) await resolve(file, dir, raw);
     for (const b of builds) {
       const ctx = joined(dir, b.context);
@@ -628,6 +633,46 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
       await resolve(file, "", { construct: "build.dockerfile", path: df.path });
       if (df.inside && dockerfileSet.has(df.path)) (contexts.get(df.path) ?? contexts.set(df.path, new Set()).get(df.path)!).add(ctxPath);
     }
+    composeServices.push({ file, dir, services });
+  }
+  /** A script a container starts, as a `run` row when a copy or mount maps its path to an existing repository file; later maps win. */
+  const startRow = async (from: string, containerPath: string, line: number | undefined, maps: readonly { base: string; copy: ContainerCopy }[]): Promise<void> => {
+    for (let k = maps.length - 1; k >= 0; k--) {
+      const { base, copy } = maps[k]!;
+      for (const cand of mappedPaths(containerPath, copy)) {
+        if (skipPath(cand) || GLOB_CHARS.test(cand)) continue;
+        const t = joined(base, cand);
+        if (!t.inside || t.path === from || t.path === "." || t.path === "") continue;
+        if (known.has(t.path) || (await input.exists(t.path))) {
+          add(from, { to: t.path, construct: "run", resolved: true, ...(line !== undefined ? { line } : {}) });
+          return;
+        }
+      }
+    }
+  };
+  for (const { file, dir, services } of composeServices) {
+    for (const svc of services) {
+      if (svc.starts.length === 0) continue;
+      const maps: { base: string; copy: ContainerCopy }[] = [];
+      let workdir: string | undefined;
+      if (svc.build) {
+        const ctx = joined(dir, svc.build.context);
+        const df = ctx.inside ? joined(ctx.path === "." ? "" : ctx.path, svc.build.dockerfile) : undefined;
+        const dfText = df?.inside && dockerfileSet.has(df.path) ? input.read(df.path) : undefined;
+        if (dfText !== undefined && dfText.length <= 1_000_000) {
+          const reads = dockerfileReads(dfText);
+          for (const copy of reads.copies.slice(reads.finalFrom)) maps.push({ base: ctx.path === "." ? "" : ctx.path, copy });
+          workdir = reads.workdir;
+        }
+      }
+      if (svc.workingDir?.startsWith("/") && !/[$`]/.test(svc.workingDir)) workdir = posix.normalize(svc.workingDir);
+      for (const b of svc.binds) {
+        const src = posix.normalize(b.src).replace(/\/$/, "") || ".";
+        maps.push({ base: dir, copy: { src, dest: posix.normalize(b.dest).replace(/(.)\/$/, "$1"), intoDir: false } });
+      }
+      if (maps.length === 0) continue;
+      for (const start of svc.starts) for (const cpath of composeStartPaths(start, workdir)) await startRow(file, cpath, undefined, maps);
+    }
   }
   for (const df of input.dockerfiles) {
     const text = input.read(df);
@@ -635,6 +680,10 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     const own = folderOf(df);
     const sources = dockerfileSources(text);
     for (const ctx of contexts.get(df) ?? [own]) for (const raw of sources) await resolve(df, ctx, raw, true);
+    const reads = dockerfileReads(text);
+    for (const ctx of contexts.get(df) ?? [own]) {
+      for (const start of reads.starts) await startRow(df, start.path, start.line, reads.copies.slice(start.from, start.to).map((copy) => ({ base: ctx, copy })));
+    }
   }
   // Workflows and local actions: paths are read from the repository root (the folder holding `.github`).
   const wf = input.workflowFiles ?? [];

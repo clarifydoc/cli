@@ -387,8 +387,9 @@ jobs:
     expect(runs("cd tools && ./kick.sh\n./next.sh\ncd ../academy\nbash train.sh\npushd pitch\n./in.sh\npopd\n./out.sh")).toEqual(["tools/kick.sh@5", "tools/next.sh@6", "academy/train.sh@8", "academy/pitch/in.sh@10", "academy/out.sh@12"]);
     expect(runs("cd \"$HOME\" && ./a.sh\n./b.sh")).toEqual([]);
     expect(runs("cd /srv\n./c.sh")).toEqual([]);
-    // A subshell's cd does not move the script: its words start with `(cd`, not `cd`.
-    expect(runs("(cd tools && ./sub.sh)\n./top.sh").filter((r) => r.startsWith("./top"))).toEqual(["./top.sh@6"]);
+    // A subshell keeps its own folder: the `cd` inside it does not reach the next command.
+    expect(runs("(cd tools && ./sub.sh)\n./top.sh")).toEqual(["tools/sub.sh@5", "./top.sh@6"]);
+    expect(runs("cd academy\n( cd ../tools; ./sub.sh ); ./after.sh\n(pushd pitch && ./deep.sh) && ./last.sh")).toEqual(["tools/sub.sh@6", "academy/after.sh@6", "academy/pitch/deep.sh@7", "academy/last.sh@7"]);
     // Another step starts in its own folder.
     expect(workflowRuns("jobs:\n  a:\n    steps:\n      - run: cd tools && ./a.sh\n      - run: ./b.sh\n").map((r) => r.path)).toEqual(["tools/a.sh", "./b.sh"]);
   });
@@ -1030,6 +1031,11 @@ describe("the files a makefile names", () => {
       "a:", "\tcd pitch && ./kick.sh", "\t./plain.sh", "\tcd pitch; cd ../academy && bash train.sh && make -C sub", "\tcd $(DIR) && ./var.sh", "\tcd /srv && ./abs.sh",
       "\tpushd tools && ./one.sh && popd && ./two.sh", "\tcd .. && ./up.sh",
     ].join("\n"))).toEqual(["run:pitch/kick.sh@2", "run:./plain.sh@3", "run:academy/train.sh@4", "run:academy/sub@4/", "run:tools/one.sh@7", "run:./two.sh@7", "run:../up.sh@8"]);
+  });
+
+  it("keeps a subshell's folder to the subshell", () => {
+    const rows = (text: string) => makeNames(text).map((r) => `${r.path}@${r.line}`);
+    expect(rows("a:\n\t(cd pitch && ./kick.sh) && ./top.sh\n\t$(shell ls) ./plain.sh\n")).toEqual(["pitch/kick.sh@2", "./top.sh@2"]);
   });
 
   it("resolves from the makefile's own folder", async () => {

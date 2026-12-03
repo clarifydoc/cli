@@ -101,13 +101,12 @@ export function makeNames(text: string): MakeReference[] {
     if (t === "" || t.charCodeAt(0) === 35) return;
     // Each recipe line is a shell of its own: a `cd` moves only the commands after it on the same line.
     const cwd = new ShellCwd();
-    for (const seg of splitCommands(t)) {
-      const words = seg.trim().split(/[ \t]+/);
-      if (cwd.apply(words)) continue;
-      const put = (construct: "run", path: string, extra: { folder?: boolean } = {}): void => {
-        const at = cwd.resolve(path);
-        if (at !== undefined) out.push({ construct, path: at, line, ...extra });
-      };
+    const put = (construct: "run", path: string, extra: { folder?: boolean } = {}): void => {
+      const at = cwd.resolve(path);
+      if (at !== undefined) out.push({ construct, path: at, line, ...extra });
+    };
+    const handle = (words: string[]): void => {
+      if (words.length === 0 || cwd.apply(words)) return;
       if (words[0] === "make" || words[0] === "gmake") {
         let dir: string | undefined;
         let file: string | undefined;
@@ -122,12 +121,17 @@ export function makeNames(text: string): MakeReference[] {
         const unq = (s: string): string => s.replace(/^(["'])(.*)\1$/, "$2");
         if (file !== undefined) put("run", dir !== undefined ? `${unq(dir)}/${unq(file)}` : unq(file));
         else if (dir !== undefined) put("run", unq(dir), { folder: true });
-        continue;
+        return;
       }
       // A command word with a slash and no variable is a relative path the shell runs as written (`tools/build-car.sh`).
       const first = words[0]!.replace(/^(["'])(.*)\1$/, "$2");
       const p = runCommandPath(words) ?? (/^[\w.@+-][\w.@+/-]*\/[\w.@+-]+$/.test(first) ? first : undefined);
       if (p !== undefined) put("run", p);
+    };
+    for (const seg of splitCommands(t)) {
+      const sub = cwd.open(seg.trim().split(/[ \t]+/));
+      handle(sub.words);
+      sub.close();
     }
   };
   for (const { text: raw, line } of lines) {
