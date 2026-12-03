@@ -367,6 +367,11 @@ function isModuleAt(abs: string): boolean {
   return MODULE_EXTENSIONS.some((ext) => isFile(join(abs, "index" + ext)));
 }
 
+/** Whether a module of the project resolves at `rel` (posix, from the project root): what makes an alias rewrite's output a project import. */
+export function projectModuleExists(projectRoot: string, rel: string): boolean {
+  return isModuleAt(resolve(projectRoot, rel));
+}
+
 /**
  * Whether `p` is a file. An alias target is tried under a dozen extensions and again as a directory's
  * index, for every import of every file, and nearly all of those paths do not exist: a path whose

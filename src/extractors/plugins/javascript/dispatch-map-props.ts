@@ -36,14 +36,24 @@ function importOfName(imports: readonly ImportInfo[], name: string): { source: s
 export const PROJECT_SOURCE = /^(?:\.{1,2}(?:\/|$)|\/|@\/|~\/?|#)/;
 
 /**
- * The names a file imports by name from a project module (`import { clubActions } from './actions'`), local → where from; type-only and run imports out.
- * A tsconfig alias is already rewritten to the path from the project root (`@/api/clubs` → `src/api/clubs`), which no pattern tells from a
- * package's subpath, so only an import marked `rewritten` (the alias rewrite produced the source) counts, and `isProjectFile` says whether that source is the exact path of an analyzed file.
+ * Whether an import names a module of the project: written relative or rooted, or marked `rewritten` (the alias rewrite
+ * produced a path to a module the project holds: `@/api/clubs` → `src/api/clubs`, which no pattern tells from a package's
+ * subpath). A package name never is. Every reader asks this, none keeps a pattern of its own.
  */
-export function importedBindings(imports: readonly ImportInfo[], isProjectFile?: (source: string) => boolean): Map<string, { source: string; name: string }> {
+export function isProjectImport(imp: ImportInfo): boolean {
+  return imp.rewritten === true || PROJECT_SOURCE.test(imp.source);
+}
+
+/** The import binding `local`, when it names a module of the project (`isProjectImport`). */
+export function projectImportOf(imports: readonly ImportInfo[], local: string): ImportInfo | undefined {
+  return imports.find((imp) => imp.specifiers.includes(local) && !imp.isType && !imp.executes && isProjectImport(imp));
+}
+
+/** The names a file imports by name from a project module (`import { clubActions } from './actions'`), local → where from; type-only and run imports out. */
+export function importedBindings(imports: readonly ImportInfo[]): Map<string, { source: string; name: string }> {
   const out = new Map<string, { source: string; name: string }>();
   for (const imp of imports) {
-    if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !(PROJECT_SOURCE.test(imp.source) || (imp.rewritten && isProjectFile?.(imp.source)))) continue;
+    if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !isProjectImport(imp)) continue;
     for (const local of imp.specifiers) if (!out.has(local)) out.set(local, { source: imp.source, name: imp.aliases?.[local] ?? local });
   }
   return out;

@@ -19,7 +19,7 @@ import { classifyCalls, extractTopLevelCalls } from "../extractors/shared/call-g
 import { hasDbRootTypes } from "../extractors/shared/call-patterns.js";
 import { patternBindings } from "../extractors/shared/destructuring.js";
 import { dirname, relative } from "path";
-import { applyAliases, type AliasMap, applyPackageImports, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
+import { applyAliases, type AliasMap, applyPackageImports, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, projectModuleExists, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
 import { applyWorkspacePackages, loadWorkspacePackages, type WorkspacePackage } from "../extractors/shared/workspace-packages.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { pluginFor, preprocessFile, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor, regexSpecFor } from "../extractors/registry.js";
@@ -398,7 +398,9 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       for (const imp of items) imp.source = applySourceRoot(imp.source, file.absolutePath, projectRoot);
     }
     items.forEach((imp, i) => {
-      if (imp.source !== written[i]) imp.rewritten = true;
+      // Only a rewrite that lands on a module the project holds names a project module; one that finds none (a `paths` target
+      // written as is) stays as written, and no reader takes it for a project import.
+      if (imp.source !== written[i] && projectModuleExists(projectRoot, imp.source)) imp.rewritten = true;
     });
   };
 
@@ -879,7 +881,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (unreadBindings && unreadBindings.length > 0) analysis.unreadPropBindings = unreadBindings;
     const propElements = hooks?.propElements?.(tree, sourceText);
     if (propElements && propElements.length > 0) analysis.propElements = propElements;
-    const functionProps = hooks?.functionProps?.(tree, sourceText, declared);
+    const functionProps = hooks?.functionProps?.(tree, sourceText, declared, analysis.imports);
     if (functionProps && functionProps.length > 0) analysis.functionProps = [...(analysis.functionProps ?? []), ...functionProps];
     const subscriptions = hooks?.componentSubscriptions?.(tree, sourceText);
     if (subscriptions && subscriptions.length > 0) analysis.componentSubscriptions = subscriptions;

@@ -1,8 +1,8 @@
 import type { Node, Tree } from "web-tree-sitter";
-import type { CallInfo, FileAnalysis, FunctionPropBinding, InteractiveElementInfo, PropBinding } from "../../../types/analysis.js";
+import type { CallInfo, FileAnalysis, FunctionPropBinding, ImportInfo, InteractiveElementInfo, PropBinding } from "../../../types/analysis.js";
 import { expressionOrigin, templateValueOrigin } from "./arg-origins.js";
 import { ITERATORS, defaultImportSource, derivedMemberKeys, derivedObjectAt, importedBinding, libraryObjectAt } from "./library-callbacks.js";
-import { dispatchMapAt, PROJECT_SOURCE } from "./dispatch-map-props.js";
+import { dispatchMapAt, PROJECT_SOURCE, projectImportOf } from "./dispatch-map-props.js";
 import { heldFunction } from "./held-functions.js";
 import { namesFunction } from "./member-values.js";
 import { inlineCallbacksOf, literalCallbacksOf } from "./interactive-elements.js";
@@ -86,7 +86,7 @@ export function unreadPropBindings(tree: Tree): Unread[] {
  * `<SquadDialog handleRelease={this.releasePlayer} />`): the child runs it when it calls the prop. An `on…` prop is an
  * interactive element already; a value that is no function the file declares (a state variable, a constant) is data.
  */
-export function jsxFunctionProps(tree: Tree, sourceText: string, declared: ReadonlySet<string>): FunctionPropBinding[] {
+export function jsxFunctionProps(tree: Tree, sourceText: string, declared: ReadonlySet<string>, imports?: readonly ImportInfo[]): FunctionPropBinding[] {
   if (!/<[A-Z][\w.]*[\s/>]/.test(sourceText)) return [];
   const out: FunctionPropBinding[] = [];
   for (const n of tree.rootNode.descendantsOfType(["jsx_opening_element", "jsx_self_closing_element"])) {
@@ -133,7 +133,9 @@ export function jsxFunctionProps(tree: Tree, sourceText: string, declared: Reado
       }
       // `<ClubTable actions={clubActions} />` with `clubActions` imported: a dispatch map there, which the resolver reads (`export default { … }` is the holder `default`).
       const imported = expr?.type === "identifier" && !declared.has(expr.text) ? importedBinding(expr.tree, expr.text) ?? (() => { const source = defaultImportSource(expr.tree, expr.text); return source ? { imported: "default", source } : null; })() : null;
-      if (imported && PROJECT_SOURCE.test(imported.source)) out.push({ component: tag, prop: name.text, handler: expr!.text, line: attr.startPosition.row + 1, mapImport: { source: imported.source, name: imported.imported } });
+      // Whether the import names a project module is the alias rewrite's answer (`isProjectImport`); without the file's imports, the written form's.
+      const project = imported && imports ? projectImportOf(imports, expr!.text) : undefined;
+      if (imported && (imports ? project : PROJECT_SOURCE.test(imported.source))) out.push({ component: tag, prop: name.text, handler: expr!.text, line: attr.startPosition.row + 1, mapImport: { source: project?.source ?? imported.source, name: imported.imported } });
       // `order={orderKit}`, `order={this.orderKit}`, or an arrow passing it on: `order={(size) => orderKit(size)}`.
       const handler = expr ? handedFunction(expr.type === "arrow_function" || expr.type === "function_expression" ? firstCallee(expr) : expr) : null;
       if (handler && declared.has(handler.replace(/^this\./, ""))) out.push({ component: tag, prop: name.text, handler, line: attr.startPosition.row + 1 });
