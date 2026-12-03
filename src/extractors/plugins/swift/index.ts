@@ -1,3 +1,4 @@
+import { applySwiftTypeParameters } from "./type-parameters.js";
 import { isSwiftExtension, swiftDeclaredMembers, swiftMemberEffects } from "./member-effects.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { statePathIds } from "../shared/path-utils.js";
@@ -334,12 +335,14 @@ export const swiftSpec: RegexLangSpec = {
       for (const m of cls.methods) applyEffects(m, swiftMemberEffects(lines, m, { members }));
     }
     statePathIds(classes);
+    applySwiftTypeParameters(lines, classes, []);
     return classes;
   },
 
   // Writes through typed parameters and locals, and the types a free function throws.
   postProcessFunctions: (lines, fns) => {
     for (const fn of fns) applyEffects(fn, swiftMemberEffects(lines, fn, null));
+    applySwiftTypeParameters(lines, [], fns);
     return fns;
   },
 

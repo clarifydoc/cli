@@ -91,6 +91,18 @@ pub struct Garage { cars: Vec<Car> }
 
 pub fn real(p: Player) -> Car { todo!() }
 `,
+  "Models.swift": `class Player { var name = "" }
+class Car { var wheels = 4 }
+`,
+  "Generic.swift": `func pick<Player>(_ p: Player) -> Player { return p }
+
+struct Squad<Car> {
+  var items: [Car] = []
+  func add(_ c: Car) {}
+}
+
+func real(_ p: Player) -> Car { return Car() }
+`,
   "Player.cs": `class Player { }
 `,
   "Car.cs": `class Car { }
@@ -159,4 +171,7 @@ describe("generic type parameters are not type references", () => {
     expect(edges("generic.rs")).toEqual(["Garage->Car", "generic.rs->Car", "generic.rs->Player"]);
   });
 
+  it("Swift: skips a generic function's and type's placeholders", () => {
+    expect(edges("Generic.swift")).toEqual(["Generic.swift->Car", "Generic.swift->Player"]);
+  });
 });
