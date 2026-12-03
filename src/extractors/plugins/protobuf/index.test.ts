@@ -17,6 +17,16 @@ service Catalog {
       body: "item"
     };
   }
+  rpc GetClub (GetItemRequest) returns (Item) {
+    option (google.api.http) = {
+      get: "/v1/clubs/{club_id}"
+      additional_bindings { post: "/v1/leagues/{league_id}/clubs" body: "*" }
+      additional_bindings { get: "/v1/clubs:make" }
+    };
+  }
+  rpc Kickoff (GetItemRequest) returns (Item) {
+    option (google.api.http) = { custom { kind: "HEAD" path: "/v1/kickoff" } };
+  }
 }
 
 message ListItemsRequest { int32 page_size = 1; string page_token = 2; }
@@ -42,7 +52,13 @@ describe("protobuf services", () => {
       "POST /shop.v1.Catalog/GetItem GetItem shop.v1.Catalog GetItemRequest @7",
       "GET /v1/{name} GetItem shop.v1.Catalog - @8",
       "POST /shop.v1.Catalog/UpdateItem UpdateItem shop.v1.Catalog UpdateItemRequest @10",
-      "PATCH /v1/items/{item.id} UpdateItem shop.v1.Catalog UpdateItemRequest @11",
+      "PATCH /v1/items/{item.id} UpdateItem shop.v1.Catalog UpdateItemRequest @12",
+      "POST /shop.v1.Catalog/GetClub GetClub shop.v1.Catalog GetItemRequest @16",
+      "GET /v1/clubs/{club_id} GetClub shop.v1.Catalog - @18",
+      "POST /v1/leagues/{league_id}/clubs GetClub shop.v1.Catalog GetItemRequest @19",
+      "GET /v1/clubs:make GetClub shop.v1.Catalog - @20",
+      "POST /shop.v1.Catalog/Kickoff Kickoff shop.v1.Catalog GetItemRequest @23",
+      "HEAD /v1/kickoff Kickoff shop.v1.Catalog - @24",
     ]);
   });
 });

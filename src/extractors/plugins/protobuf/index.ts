@@ -17,8 +17,9 @@ import { blankCComments, preparedLines } from "../shared/text-scan.js";
  * qualified service and the method — handled by the rpc's name, which is how
  * the generated server base is implemented in every language (`SayHello` in
  * Go and C#, `sayHello` in Java and Node), and carrying the service as its
- * `contract`. A grpc-gateway `google.api.http` binding is a second row at
- * its REST path, the one a browser calls. The request message is the
+ * `contract`. A grpc-gateway `google.api.http` binding — the option's own verb, each
+ * `additional_bindings` block and a `custom` verb — is one more row at its
+ * REST path, the one a browser calls. The request message is the
  * body-bound parameter, so the request-schema pass flattens it; messages are
  * classes (nested ones by their own name), not entities: they are what goes
  * over the wire, not what is stored.
@@ -72,6 +73,52 @@ const packageOf = (text: string): string => /^[^\S\r\n\u2028\u2029]*package\s+([
 /** REST path template → route path: `{name=shelves/*}` reads as `{name}`. */
 const restPath = (template: string): string => template.replace(/\{([\w.]+)=[^}]*\}/g, "{$1}");
 
+interface HttpBinding {
+  method: string;
+  path: string;
+  hasBody: boolean;
+  /** Offset of the binding's verb in the rpc body. */
+  at: number;
+}
+
+/**
+ * The bindings in the text of a `google.api.http` option: its own verb, each
+ * `additional_bindings { … }` block, and a `custom { kind: "X" path: "/p" }`
+ * verb. `base` is the offset of `inner` in the rpc body.
+ */
+function httpBindings(inner: string, base: number): HttpBinding[] {
+  const out: HttpBinding[] = [];
+  const extra: { txt: string; at: number }[] = [];
+  const read = (txt: string, at: number): void => {
+    const verb = /\b(get|post|put|patch|delete)\s*:\s*"([^"]+)"/.exec(txt);
+    const custom = verb ? null : /\bcustom\s*:?\s*\{([^}]*)\}/.exec(txt);
+    const kind = custom ? /\bkind\s*:\s*"([^"]+)"/.exec(custom[1]!)?.[1] : undefined;
+    const cpath = custom ? /\bpath\s*:\s*"([^"]+)"/.exec(custom[1]!)?.[1] : undefined;
+    const method = verb ? verb[1]!.toUpperCase() : kind?.toUpperCase();
+    const path = verb ? verb[2]! : cpath;
+    if (!method || !path) return;
+    const bodyField = /\bbody\s*:\s*"([^"]*)"/.exec(txt)?.[1];
+    out.push({ method, path, hasBody: !!bodyField, at: at + (verb ?? custom!).index });
+  };
+  // The option's own statements: each additional_bindings block cut out, read on its own.
+  let own = "";
+  let at = 0;
+  const re = /\badditional_bindings\s*:?\s*\{/g;
+  for (let m = re.exec(inner); m; m = re.exec(inner)) {
+    const open = m.index + m[0].length - 1;
+    const close = blockEnd(inner, open);
+    if (close < 0) break;
+    own += inner.slice(at, m.index) + " ".repeat(close + 1 - m.index);
+    extra.push({ txt: inner.slice(open + 1, close), at: open + 1 });
+    at = close + 1;
+    re.lastIndex = close + 1;
+  }
+  own += inner.slice(at);
+  read(own, base);
+  for (const e of extra) read(e.txt, base + e.at);
+  return out;
+}
+
 export function extractProtoRoutes(lines: string[]): RouteInfo[] {
   const { text, lineAt } = prepared(lines);
   const pkg = packageOf(text);
@@ -89,21 +136,26 @@ export function extractProtoRoutes(lines: string[]): RouteInfo[] {
       if (m[6] !== "{") continue;
       const close = blockEnd(text, m.index + m[0].length - 1);
       const body = close > 0 ? text.slice(m.index + m[0].length, close) : "";
-      const http = /option\s*\(\s*google\.api\.http\s*\)\s*=\s*\{([\s\S]*?)\}\s*;/.exec(body);
-      const binding = http ? /\b(get|post|put|patch|delete)\s*:\s*"([^"]+)"/.exec(http[1]!) : null;
-      if (binding) {
-        const bodyField = /\bbody\s*:\s*"([^"]*)"/.exec(http![1]!)?.[1];
-        routes.push({
-          path: restPath(binding[2]!),
-          httpMethod: binding[1]!.toUpperCase(),
-          kind: "api",
-          handler: name!,
-          contract,
-          calls: [],
-          middleware: [],
-          line: lineAt(m.index + m[0].length + http!.index),
-          ...(bodyField ? { params } : {}),
-        });
+      const opt = /option\s*\(\s*google\.api\.http\s*\)\s*=\s*\{/.exec(body);
+      if (opt) {
+        const optOpen = opt.index + opt[0].length - 1;
+        const optClose = blockEnd(body, optOpen);
+        const bodyStart = m.index + m[0].length;
+        if (optClose > 0) {
+          for (const b of httpBindings(body.slice(optOpen + 1, optClose), optOpen + 1)) {
+            routes.push({
+              path: restPath(b.path),
+              httpMethod: b.method,
+              kind: "api",
+              handler: name!,
+              contract,
+              calls: [],
+              middleware: [],
+              line: lineAt(bodyStart + b.at),
+              ...(b.hasBody ? { params } : {}),
+            });
+          }
+        }
       }
       if (close > 0) rpcRe.lastIndex = close + 1;
     }
