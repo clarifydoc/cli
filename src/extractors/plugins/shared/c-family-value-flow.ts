@@ -566,6 +566,23 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
     return found ? { name: found.name, line: lineOf(starts, site.leaf) } : null;
   };
 
+  /**
+   * Whether an operand can be a function value: a lambda or a bind, an address (`&Referee::whistle`), a
+   * local, parameter or module binding, or a bare name this file defines as a function or method. A bare name nothing
+   * says is a function (a constant, a field, a name of another file) is not.
+   */
+  const mayBeFunction = (s: Scope, operand: string): boolean => {
+    const e = operand.trim();
+    if (e === "" || LITERALS.has(e) || /^[\d"'.-]/.test(e)) return false;
+    if (LAMBDA.test(e) || e.startsWith("&") || /^(?:std\s*::\s*)?(?:bind|mem_fn|function)\b/.test(e)) return true;
+    const segs = chainOf(e);
+    if (!segs) return false;
+    // `Club::kick`, `club.hook`: the last name must be a function or method this file defines, or a field that holds one.
+    if (segs.length > 1) return definedNames.has(segs[segs.length - 1]!) || methodNames.has(segs[segs.length - 1]!) || callableField(segs[segs.length - 1]!);
+    const kind = kindOf(s, segs[0]!);
+    return kind === "local" || kind === "param" || kind === "module" || definedNames.has(segs[0]!) || methodNames.has(segs[0]!);
+  };
+
   /** The calls written in `text[from, to)`. */
   const scanCalls = (from: number, to: number): Site[] => {
     const sites: Site[] = [];
@@ -986,7 +1003,10 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
         const argText = text.slice(site.open + 1, site.close);
         const parts = topLevelCommas(argText);
         for (const [index, [pa, pb]] of parts.entries()) {
-          const cell = operandCell(scope, argText.slice(pa, pb), site.open + 1 + pa);
+          const operand = argText.slice(pa, pb);
+          // A later call (no row of its own) states only an argument that can be a function value: a bound one costs a fact per site.
+          if (!call && !mayBeFunction(scope, operand)) continue;
+          const cell = operandCell(scope, operand, site.open + 1 + pa);
           if (cell) scope.out.push({ kind: "arg", call: argCall.name, line: argCall.line, index, from: cell });
         }
       }
