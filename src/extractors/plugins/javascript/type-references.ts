@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { Language, TypeReference } from "../../../types/analysis.js";
-import { dropShadowed, emitParsed, findChildByType, lineOf, stripLeadingColon, withTypeParameters } from "../../shared/type-ref-helpers.js";
+import { typeBinderNames } from "./type-binders.js";
+import { dropShadowed, emitParsed, findChildByType, lineOf, stripLeadingColon, withNames, withTypeParameters } from "../../shared/type-ref-helpers.js";
 
 /**
  * AST-level type-reference walker for TypeScript / JavaScript. Finds
@@ -31,6 +32,10 @@ function walkTsLike(
 ): void {
   const t = node.type;
   if (GENERIC_SCOPES.has(t)) shadowed = withTypeParameters(shadowed, node);
+  // `infer X` and a mapped type's key bind inside the annotation that writes them.
+  if (t === "variable_declarator" || t === "as_expression" || t === "type_assertion" || t === "satisfies_expression") {
+    shadowed = withNames(shadowed, typeBinderNames(node.childForFieldName("type") ?? findChildByType(node, "type_annotation")));
+  }
   const mark = out.length;
 
   let here = enclosing;
@@ -90,7 +95,7 @@ function walkTsLike(
 const GENERIC_SCOPES: ReadonlySet<string> = new Set([
   "function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function",
   "method_definition", "class_declaration", "abstract_class_declaration", "class", "interface_declaration",
-  "type_alias_declaration", "method_signature", "abstract_method_signature",
+  "type_alias_declaration", "method_signature", "abstract_method_signature", "function_type", "call_signature", "construct_signature",
 ]);
 
 function extractTsFnTypes(

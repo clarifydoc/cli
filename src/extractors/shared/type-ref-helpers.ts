@@ -60,3 +60,8 @@ export function withTypeParameters(shadow: ReadonlySet<string> | undefined, decl
   const names = typeParameterNamesOf(decl);
   return names ? new Set([...(shadow ?? []), ...names]) : shadow;
 }
+
+/** `shadow` plus `names` (the same set when there are none). */
+export function withNames(shadow: ReadonlySet<string> | undefined, names: readonly string[]): ReadonlySet<string> | undefined {
+  return names.length > 0 ? new Set([...(shadow ?? []), ...names]) : shadow;
+}

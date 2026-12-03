@@ -23,6 +23,12 @@ export class Squad<Car> {
   find<Player>(p: Player): Player { const q: Player = p; return q; }
 }
 export function real(p: Player): Car { return new Car(); }
+export class Roster<Player> { static make(p: Player): void {} }
+export type Unwrap<T> = T extends (infer Car)[] ? Car : never;
+export type Keyed<T> = { [Player in keyof T]: Player };
+export interface Maker { make: <Car>(c: Car) => Car; build<Player>(p: Player): Player; new <Car>(c: Car): Maker; <Player>(p: Player): Player }
+export const onPlayer: <Car>(c: Car) => Car = (c) => c;
+export function pull<T>(x: T extends (infer Player)[] ? Player : never): void {}
 `,
   "models.py": `class Player:
     name: str = ""
@@ -55,6 +61,7 @@ public class Generic<Car> {
   private List<Car> items;
   public <Player> Player pick(Player p) { Player q = p; return q; }
   public Player real(Player p) { return p; }
+  public class Inner { private Car held; }
 }
 `,
   "models.go": `package league
@@ -142,7 +149,7 @@ describe("generic type parameters are not type references", () => {
 
   it("TypeScript: skips a placeholder named like a class, keeps the real use", () => {
     // `real` alone reaches the classes (its parameter, return and `new`); `pick`, `Squad` and `find` reach none.
-    expect(edges("generic.ts")).toEqual(["generic.ts->Car", "generic.ts->Player"]);
+    expect(edges("generic.ts")).toEqual(["Roster->Player", "generic.ts->Car", "generic.ts->Player"]);
   });
 
   it("Python: skips a PEP 695 placeholder, keeps the real use and one row per field", () => {

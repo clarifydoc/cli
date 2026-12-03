@@ -59,6 +59,7 @@ import { awaitedCall } from "./node-utils.js";
 import { callbackTarget } from "./call-hooks.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
 import { typeParameterNamesOf } from "../shared/type-parameter-bounds.js";
+import { aliasTypeNames, functionTypeNames } from "./type-binders.js";
 
 /** A local variable whose type the body states (see `FunctionInfo.localTypes`). */
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -2163,7 +2164,7 @@ function functionTypeOf(member: Node): Node | null {
  * consumers expect, and the rest ride along in `implements` so the impl map can match on either.
  */
 function interfaceInfo(name: string, bases: string[], methods: FunctionInfo[], properties: PropertyInfo[], isExported: boolean, node: Node): ClassInfo {
-  const typeParameterNames = typeParameterNamesOf(node);
+  const typeParameterNames = node.type === "type_alias_declaration" ? aliasTypeNames(node) : typeParameterNamesOf(node);
   return {
     name,
     extends: bases[0] ?? null,
@@ -2937,7 +2938,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const getter = composableGetterOf(body);
     const effects = withJsDocThrows(memberEffectsOf(body, params, typedLocalNames(localTypes)), doc, node.startPosition.row + 1);
     const accessor = accessorOf(node);
-    const typeParameterNames = typeParameterNamesOf(node);
+    const typeParameterNames = functionTypeNames(node);
     return {
       name,
       params,
@@ -3013,7 +3014,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const derivedLocals = composableLocals(funcNode, returnedMembers);
     const getter = skip ? undefined : composableGetterOf(body);
     const effects = withJsDocThrows(memberEffectsOf(body, params, typedLocalNames(localTypes), { skip }), doc, funcNode.startPosition.row + 1);
-    const typeParameterNames = typeParameterNamesOf(funcNode);
+    const typeParameterNames = functionTypeNames(funcNode);
     return {
       name,
       params,
@@ -3524,7 +3525,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
 
   /** A bodiless function, as an interface or an object type alias states one. */
   private signatureFn(name: string, params: Node | null, returnType: string | null, at: Node): FunctionInfo {
-    const typeParameterNames = typeParameterNamesOf(at);
+    const typeParameterNames = functionTypeNames(at);
     return {
       ...(typeParameterNames ? { typeParameterNames } : {}),
       name,
@@ -3716,7 +3717,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           if (segment) templates.push(segment);
           const { calls, localTypes, returnedSpreads, returnedFrom, valueFlow } = finishBody(extractCalls(methodBody, "typescript"), methodBody, paramNames, this.ctx, params);
           const effects = withJsDocThrows(memberEffectsOf(methodBody, params, typedLocalNames(localTypes), { initializer: methodName === "constructor" }), memberDoc, member.startPosition.row + 1);
-          const typeParameterNames = typeParameterNamesOf(member);
+          const typeParameterNames = functionTypeNames(member);
           methods.push({
             name: methodName,
             params,
@@ -3752,7 +3753,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           // subclass implements. Kept (without calls) so a call through an
           // abstract-class-typed dependency has a declaration to land on.
           abstractMembers++;
-          const abstractTypeParameters = typeParameterNamesOf(member);
+          const abstractTypeParameters = functionTypeNames(member);
           methods.push({
             name: member.childForFieldName("name")?.text ?? "anonymous",
             params: this.extractJsParams(member.childForFieldName("parameters")),

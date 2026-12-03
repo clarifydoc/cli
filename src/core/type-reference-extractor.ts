@@ -41,7 +41,7 @@ export function extractTypeReferences(a: FileAnalysis, language: Language): Type
   const refs: TypeReference[] = [];
 
   for (const cls of a.classes) {
-    emitClassRefs(cls, a, language, refs);
+    emitClassRefs(cls, a, language, refs, outerShadow(cls, a.classes));
     // Class-method calls inside this class body: `User.find(id)`, `Foo.new(x)`.
     // The leading PascalCase identifier is the class being used.
     for (const method of cls.methods ?? []) {
@@ -63,11 +63,12 @@ export function extractTypeReferences(a: FileAnalysis, language: Language): Type
  * property types, the entities an ORM model relates to and, through
  * `emitFunctionRefs`, each method's signature.
  */
-function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs: TypeReference[]): void {
+function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs: TypeReference[], outer: ReadonlySet<string> | undefined): void {
   const filePath = a.filePath;
   const classSymbol = cls.name;
   const baseCtx: TypeRefContext = { filePath, language, line: cls.line, sourceSymbol: classSymbol, sourceClass: cls.name };
-  const shadow = boundNames(cls);
+  const own = boundNames(cls);
+  const shadow = own && outer ? new Set([...own, ...outer]) : own ?? outer;
   const start = refs.length;
 
   // Only what the class declares is a supertype; an entity extractor's relation
@@ -90,6 +91,16 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
   for (const method of cls.methods ?? []) {
     emitFunctionRefs(method, filePath, language, `${classSymbol}.${method.name}`, cls.name, refs, shadow);
   }
+}
+
+/** The type parameters of the classes a class is declared inside (a Java inner class reads its outer class's). */
+function outerShadow(cls: ClassInfo, classes: readonly ClassInfo[]): ReadonlySet<string> | undefined {
+  let out: Set<string> | undefined;
+  for (const o of classes) {
+    if (o === cls || o.line > cls.line || o.endLine < cls.endLine || (o.line === cls.line && o.endLine === cls.endLine)) continue;
+    for (const n of boundNames(o) ?? []) (out ??= new Set()).add(n);
+  }
+  return out;
 }
 
 /** The names a class's or function's own type-parameter list binds. */
@@ -119,7 +130,9 @@ function emitFunctionRefs(
   }
   if (fn.returnType) emitTypeRefs(fn.returnType, "return", ctx, refs);
   // `pick<Player>(p: Player): Player`: the name is the function's placeholder, whatever class of that name the project has.
-  dropShadowed(refs, start, own && classShadow ? new Set([...own, ...classShadow]) : own ?? classShadow);
+  // A static member never sees its class's type parameters (`class Squad<Player> { static make(p: Player) }`).
+  const outer = fn.isStatic ? undefined : classShadow;
+  dropShadowed(refs, start, own && outer ? new Set([...own, ...outer]) : own ?? outer);
   // A test suite describing a type (`RSpec.describe Club do`) exercises it.
   if (fn.testCase?.subject) emitTypeRefs(fn.testCase.subject, "variable", ctx, refs);
 }
