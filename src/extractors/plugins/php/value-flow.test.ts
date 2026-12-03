@@ -442,3 +442,37 @@ describe("PHP value flow: $this->$m() runs the methods the name is written as", 
     expect(links).toEqual([]);
   });
 });
+
+describe("PHP value flow: $this->$m() follows the last straight-line write", () => {
+  it("a later non-literal write clears the names and a later literal replaces them; a branch unions", async () => {
+    const links = await flow({
+      "src/Club.php": [
+        "<?php", "class Club {",
+        "    public function sign() {}",
+        "    public function book() {}",
+        "    public function audit() {}",
+        "    public function cleared() {",
+        "        $m = 'sign';",
+        "        $m = $this->pick();",
+        "        $this->$m();",
+        "    }",
+        "    public function replaced() {",
+        "        $m = 'sign';",
+        "        $m = 'book';",
+        "        $this->$m();",
+        "    }",
+        "    public function branched($x) {",
+        "        $m = 'audit';",
+        "        if ($x) { $m = 'sign'; }",
+        "        $this->$m();",
+        "    }",
+        "}", "",
+      ].join("\n"),
+    });
+    expect(links).toEqual([
+      "Club.branched@19 this.$m -> src/Club.php::Club.audit",
+      "Club.branched@19 this.$m -> src/Club.php::Club.sign",
+      "Club.replaced@14 this.$m -> src/Club.php::Club.book",
+    ]);
+  });
+});

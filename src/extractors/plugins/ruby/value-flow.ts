@@ -434,7 +434,7 @@ class Reader {
     if (!head) return;
     const name = head[1]!;
     const base = name.slice(name.lastIndexOf(".") + 1);
-    if (KEYWORDS.has(name) || KERNEL_CALLS.has(name) || BLOCK_RUNNERS.has(base) || /^(?:lambda|proc|loop|new)$/.test(base) || this.locals.has(name)) return;
+    if (KEYWORDS.has(name) || KERNEL_CALLS.has(name) || BLOCK_RUNNERS.has(base) || /^(?:lambda|proc|loop|new)$/.test(base) || (!name.includes(".") && this.locals.has(name))) return;
     let at = head[0].length;
     if (text[at] === "(") {
       const open = balanced(text, at + 1, "(", ")");

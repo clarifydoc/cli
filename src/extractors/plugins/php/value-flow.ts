@@ -38,6 +38,7 @@ const CALLBACK_FUNCTIONS: Readonly<Record<string, number>> = {
 
 const CLOSURES = new Set(["anonymous_function", "anonymous_function_creation_expression", "arrow_function"]);
 const DECLARATIONS = new Set(["function_definition", "method_declaration", "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration", "anonymous_class"]);
+const BRANCHES = new Set(["if_statement", "else_clause", "else_if_clause", "switch_statement", "case_statement", "default_statement", "for_statement", "foreach_statement", "while_statement", "do_statement", "try_statement", "catch_clause", "finally_clause", "match_expression"]);
 const CALL_NODES = new Set(["function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression", "object_creation_expression"]);
 
 /** Builtin functions a closure body may call; a name here is no project function. */
@@ -373,7 +374,17 @@ class Reader {
     }
   }
 
-  private writeNames(name: string, found: readonly string[]): void {
+  /** Whether a statement sits inside a branch or loop of its function, where a write may not run. */
+  private inBranch(n: Node): boolean {
+    for (let p = n.parent; p && !DECLARATIONS.has(p.type); p = p.parent) if (BRANCHES.has(p.type)) return true;
+    return false;
+  }
+
+  /** A straight-line write replaces the names (a non-literal clears them); inside a branch or loop the names are unioned. */
+  private writeNames(name: string, found: readonly string[], at: Node): void {
+    if (this.inBranch(at)) {
+      if (found.length === 0) return;
+    } else this.names.delete(name);
     if (found.length === 0) return;
     const set = this.names.get(name) ?? this.names.set(name, new Set()).get(name)!;
     for (const f of found) set.add(f);
@@ -460,11 +471,11 @@ class Reader {
       const left = n.childForFieldName("left") ?? n.namedChildren[0];
       const right = n.childForFieldName("right") ?? n.namedChildren[1];
       if (left && right && right.type !== "assignment_expression") this.assign(this.targetsOf(left), right, lineOf(n));
-      if (left?.type === "variable_name" && right) this.writeNames(left.text.replace(/^\$/, ""), this.literalNames(right));
+      if (left?.type === "variable_name" && right) this.writeNames(left.text.replace(/^\$/, ""), this.literalNames(right), n);
     } else if (n.type === "foreach_statement") {
       const [source, binding] = n.namedChildren;
       const valueVar = binding?.type === "pair" ? binding.namedChildren[1] : binding;
-      if (source && valueVar?.type === "variable_name" && !inClosure) this.writeNames(valueVar.text.replace(/^\$/, ""), this.literalNames(source));
+      if (source && valueVar?.type === "variable_name" && !inClosure) this.writeNames(valueVar.text.replace(/^\$/, ""), this.literalNames(source), n);
       if (source && valueVar && valueVar.type === "variable_name") {
         const src = this.cellOf(source, "");
         const to = this.cellOf(valueVar);
