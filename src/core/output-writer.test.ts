@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { atomicWrite, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile } from "./output-writer.js";
+import { atomicWrite, beginOutputRun, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile } from "./output-writer.js";
 
 describe("writeTextFile", () => {
   it("writes the bytes writeFile would, with a surrogate pair on a slice boundary", async () => {
@@ -79,6 +79,34 @@ describe("atomic output writes", () => {
       expect(existsSync(stale)).toBe(false);
       expect(existsSync(fresh)).toBe(true);
       expect(existsSync(join(dir, "src", "garage.ts.json"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads only the top level after a clean run, the whole tree after a killed one, and takes the legacy name at the top", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atomic-run-"));
+    try {
+      mkdirSync(join(dir, "src"));
+      const old = new Date(Date.now() - 60_000);
+      const deep = join(dir, "src", "garage.ts.json.7.partial");
+      const top = join(dir, "report-data.json.8.partial");
+      const legacy = join(dir, "project-summary.json.partial");
+      const nested = join(dir, "src", "project-summary.json.partial");
+      for (const f of [deep, top, legacy, nested]) {
+        writeFileSync(f, "x");
+        utimesSync(f, old, old);
+      }
+      const end = await beginOutputRun(dir, Date.now()); // no marker: the last run ended cleanly
+      expect([top, legacy].map(existsSync)).toEqual([false, false]);
+      expect([deep, nested].map(existsSync)).toEqual([true, true]);
+      expect(existsSync(join(dir, ".clarifydoc-writing"))).toBe(true);
+      const end2 = await beginOutputRun(dir, Date.now()); // marker left behind: the last run was killed
+      expect(existsSync(deep)).toBe(false);
+      expect(existsSync(nested)).toBe(true); // the legacy name counts at the top level only
+      await end();
+      await end2();
+      expect(existsSync(join(dir, ".clarifydoc-writing"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

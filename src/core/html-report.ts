@@ -1,6 +1,7 @@
 import { join, resolve } from "path";
 import { execFile } from "child_process";
-import { readFile, writeFile, mkdir } from "fs/promises";
+import { readFile, mkdir } from "fs/promises";
+import { writeOutputFile, writeTextFile } from "./output-writer.js";
 import { dirname } from "path";
 import { gzipSync } from "zlib";
 import { buildReportPayload, loadReportSummary, type ReportPayload } from "./report-payload.js";
@@ -41,10 +42,10 @@ export async function generateHtmlReport(options: ReportOptions): Promise<string
   const html = await renderReportFromTemplate(payload, { editorScheme: options.editorScheme });
   const outPath = options.outputPath ?? join(dir, "report.html");
   await mkdir(dirname(outPath), { recursive: true });
-  await writeFile(outPath, html, "utf-8");
+  await writeTextFile(outPath, html);
   // Keep the viewer data in sync whenever the standalone report is (re)built —
   // e.g. after an `lsp-update` that only touched the summary + enhancement.
-  await writeFile(join(dir, "report-data.json"), JSON.stringify(payload), "utf-8");
+  await writeOutputFile(join(dir, "report-data.json"), JSON.stringify(payload));
 
   if (options.openBrowser !== false) {
     openInBrowser(outPath);

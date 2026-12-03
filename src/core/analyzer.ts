@@ -56,7 +56,7 @@ import {
   writeImpactDiff,
   writeSummaryHead,
   ensureSelfIgnored,
-  sweepPartialFiles,
+  beginOutputRun,
   fileAnalysisPath,
   writeOutputFilesSync,
   type OutputFile,
@@ -733,10 +733,11 @@ export async function analyze(options: AnalyzeOptions): Promise<AnalyzeResult> {
   try {
     await ensureSelfIgnored(options.outputDir, options.projectRoot);
     const started = Date.now();
-    // What a killed run left half-written; this run's own partials are newer than `started`.
-    await sweepPartialFiles(options.outputDir, started).catch(() => 0);
+    // What a killed run left half-written (the whole tree only after a run that never finished).
+    const endOutputRun = await beginOutputRun(options.outputDir, started).catch(() => async () => {});
     const result = await analyzeProject(options);
     options.onProgress?.({ event: "done", ms: Date.now() - started, files: result.fileCount, ...(result.upToDate ? { upToDate: true } : {}) });
+    await endOutputRun();
     return result;
   } finally {
     await lock.release();

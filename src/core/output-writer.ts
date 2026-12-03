@@ -157,10 +157,24 @@ export async function atomicWrite(outPath: string, write: (partial: string) => P
       await mkdir(dirname(outPath), { recursive: true });
       await write(partial);
     }
-    await rename(partial, outPath);
+    await renameReplacing(partial, outPath);
   } catch (err) {
     await rm(partial, { force: true });
     throw err;
+  }
+}
+
+/** A rename over an existing file that a Windows reader or scanner holds for a moment fails with EPERM/EBUSY/EACCES; retried a few times. */
+async function renameReplacing(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 3 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw err;
+      await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+    }
   }
 }
 
@@ -184,17 +198,20 @@ function atomicWriteSync(outPath: string, data: Uint8Array): void {
 
 /** A name `atomicWrite` produced: `<output name>.<decimal pid>.partial`, the output being a `.json` or `.html` file. */
 const OWN_PARTIAL = /\.(?:json|html)\.\d+\.partial$/;
+/** What the writer before the pid spelling left at the top level: `<fixed artifact>.json.partial`. */
+const LEGACY_PARTIAL = /^(?:project-summary|summary-head|report-data|impact-latest|lsp-enhancement|lsp-ground-truth)\.json\.partial$/;
+/** Present from the start of a run to its clean end: still there at the next run, the last one was killed. */
+const RUN_MARKER = ".clarifydoc-writing";
 
 /**
- * Delete the partial files `atomicWrite` left under the output directory, last modified before `before` (ms
- * since the epoch): what a killed run left. Only that name shape goes (a user's `notes.partial` or `x.json.partial`
- * stays), and a symlink is never followed. Per-file JSON mirrors the analyzed tree (`fileAnalysisPath`), so every
- * real folder is walked. The caller holds the analysis lock, so no live writer owns one; a file newer than
- * `before` is left alone all the same.
+ * Delete the partial files `atomicWrite` left, last modified before `before` (ms since the epoch). Only that name
+ * shape goes (a user's `notes.partial` or `x.json.partial` stays; the legacy `<artifact>.json.partial` at the top
+ * level only), and a symlink is never followed. `deep` walks every real folder (per-file JSON mirrors the analyzed
+ * tree, `fileAnalysisPath`); otherwise only the top level is read. A file newer than `before` is left alone.
  */
-export async function sweepPartialFiles(outputDir: string, before: number): Promise<number> {
+export async function sweepPartialFiles(outputDir: string, before: number, deep = true): Promise<number> {
   let removed = 0;
-  const walk = async (dir: string): Promise<void> => {
+  const walk = async (dir: string, top: boolean): Promise<void> => {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -204,8 +221,8 @@ export async function sweepPartialFiles(outputDir: string, before: number): Prom
     for (const entry of entries) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        await walk(full);
-      } else if (entry.isFile() && OWN_PARTIAL.test(entry.name)) {
+        if (deep) await walk(full, false);
+      } else if (entry.isFile() && (OWN_PARTIAL.test(entry.name) || (top && LEGACY_PARTIAL.test(entry.name)))) {
         try {
           if ((await stat(full)).mtimeMs < before) {
             await rm(full, { force: true });
@@ -217,8 +234,23 @@ export async function sweepPartialFiles(outputDir: string, before: number): Prom
       }
     }
   };
-  await walk(resolve(outputDir));
+  await walk(resolve(outputDir), true);
   return removed;
+}
+
+/**
+ * Start of a run, with the analysis lock held: sweep the top level (one directory read), and the whole tree only
+ * when the last run left its marker (it was killed). Then set the marker; the returned function removes it at the
+ * run's clean end, so a normal run pays one read, one write and one unlink however large the tree is.
+ */
+export async function beginOutputRun(outputDir: string, before: number): Promise<() => Promise<void>> {
+  const dir = resolve(outputDir);
+  const marker = join(dir, RUN_MARKER);
+  const killed = await access(marker).then(() => true, () => false);
+  await sweepPartialFiles(dir, before, killed);
+  await mkdir(dir, { recursive: true });
+  await writeFile(marker, "");
+  return () => rm(marker, { force: true });
 }
 
 /** Write one output file (atomically), making its directory when it is not there yet. */
