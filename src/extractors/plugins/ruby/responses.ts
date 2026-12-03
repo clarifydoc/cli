@@ -19,11 +19,14 @@ function hashKeys(text: string): string[] | undefined {
   const inner = t.startsWith("{") ? t.slice(1, t.lastIndexOf("}")) : /^[a-z_]\w*:\s/.test(t) ? t : null;
   if (inner === null) return undefined;
   const keys: string[] = [];
+  let open = false;
   let depth = 0;
   let start = 0;
   const take = (part: string) => {
     const m = /^\s*(?:([a-z_]\w*[?!]?):(?!:)|["':]([\w-]+)["']?\s*=>)/i.exec(part);
     if (m) keys.push((m[1] ?? m[2])!);
+    // A splat or a key that is not a literal (`field => 1`): the shape is not all written.
+    else if (/^\s*\*\*/.test(part) || /^\s*[a-z_@$][\w.@$]*\s*=>/i.test(part)) open = true;
   };
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
@@ -35,7 +38,7 @@ function hashKeys(text: string): string[] | undefined {
     }
   }
   take(inner.slice(start));
-  return keys.length ? [...new Set(keys)].sort() : undefined;
+  return keys.length && !open ? [...new Set(keys)].sort() : undefined;
 }
 
 /** `render json: X, status: S` → [X, S] from the text after `render`. */

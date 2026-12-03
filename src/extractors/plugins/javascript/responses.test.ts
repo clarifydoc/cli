@@ -15,6 +15,8 @@ export async function show(req, res) {
 export async function create(req, reply) { return reply.code(201).send({ ok: true }); }
 export const remove = async (req, res) => { await repo.del(req.params.id); res.sendStatus(204); };
 export const list = (c) => c.json({ items: [], ...meta }, 200);
+export const club = (req, res) => res.json({ [req.query.field]: 1, id: req.params.id });
+export const club2 = (req, res) => res.json({ [\`f\${1}\`]() { return 1; }, id: 1 });
 export function helper(a, b) { return b.json({ x: 1 }); }`;
     const tree = await parseSource(src, "typescript" as any, "players.ts");
     const fns = new JavaScriptExtractor().extractFunctions(tree, src);
@@ -24,6 +26,9 @@ export function helper(a, b) { return b.json({ x: 1 }); }`;
     expect(of("remove")).toEqual([{ status: 204 }]);
     // A spread hides keys: the shape is not all written.
     expect(of("list")).toEqual([{ status: 200 }]);
+    // A computed key leaves the shape open too, and never becomes a key of its own.
+    expect(of("club")).toEqual([{ status: null }]);
+    expect(of("club2")).toEqual([{ status: null }]);
     expect(of("helper")).toBeUndefined();
   });
 });

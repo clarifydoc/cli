@@ -14,8 +14,8 @@ import { stripQuotes } from "../../shared/node-helpers.js";
  * The response object is the handler's second parameter when it is named
  * like one (`res`, `response`, `reply`) — Express, Koa, Fastify — or the first
  * when it is Hono's context (`c`, `ctx`, `context`) and the body calls
- * `.json(` on it. An object literal with a spread lists no keys: its shape is
- * not all written. Absent when the function answers nothing visibly.
+ * `.json(` on it. An object literal with a spread or a computed key (`[field]: 1`) lists no
+ * keys: its shape is not all written. Absent when the function answers nothing visibly.
  */
 
 const RESPONSE_PARAM = /^(?:res|response|reply|resp|rep)$/;
@@ -29,10 +29,12 @@ function keysOf(arg: Node | undefined): string[] | undefined {
     if (p.type === "spread_element") return undefined;
     if (p.type === "pair") {
       const k = p.childForFieldName("key");
+      if (k?.type === "computed_property_name") return undefined;
       if (k) keys.push(k.type === "string" ? stripQuotes(k.text) : k.text);
     } else if (p.type === "shorthand_property_identifier") keys.push(p.text);
     else if (p.type === "method_definition") {
       const n = p.childForFieldName("name");
+      if (n?.type === "computed_property_name") return undefined;
       if (n) keys.push(n.text);
     }
   }

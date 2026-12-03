@@ -36,6 +36,7 @@ describe("handler responses outside JS", () => {
       "    render :edit",
     ])).toEqual([{ status: 200, type: "Car" }, { status: 201, keys: ["id", "items", "total"] }, { status: null, type: "CarSerializer" }, { status: 204 }]);
     expect(extractRubyResponses(["  status 201", "  json(id: player.id, \"name\" => player.name)"])).toEqual([{ status: 201, keys: ["id", "name"] }]);
+    expect(extractRubyResponses(["  status 201", "  json(field => 1, id: 2)"])).toEqual([{ status: 201 }]);
     expect(extractRubyResponses(["  { ok: true }.to_json"])).toEqual([{ status: null, keys: ["ok"] }]);
   });
 
@@ -48,6 +49,9 @@ describe("handler responses outside JS", () => {
     expect(extractPhpResponses(`{ return CarResource::collection(Car::all()); }`)).toEqual([{ status: null, type: "CarResource[]" }]);
     expect(extractPhpResponses(`{ return $this->json($data, Response::HTTP_CREATED); }`)).toEqual([{ status: 201 }]);
     expect(extractPhpResponses(`{ return new JsonResponse(['ok' => true], 202); }`)).toEqual([{ status: 202, keys: ["ok"] }]);
+    // A key that is not a literal, or a spread, leaves the shape open.
+    expect(extractPhpResponses(`{ return new JsonResponse([$field => 1, 'id' => 2], 200); }`)).toEqual([{ status: 200 }]);
+    expect(extractPhpResponses(`{ return new JsonResponse([...$extra, 'id' => 2], 200); }`)).toEqual([{ status: 200 }]);
     expect(extractPhpResponses(`{ return response()->noContent(); }`)).toEqual([{ status: 204 }]);
   });
 });

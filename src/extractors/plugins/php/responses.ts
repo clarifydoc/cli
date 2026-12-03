@@ -18,11 +18,14 @@ function arrayKeys(expr: string): string[] | undefined {
   const inner = t.startsWith("[") ? t.slice(1, t.lastIndexOf("]")) : /^array\s*\(/.test(t) ? t.slice(t.indexOf("(") + 1, t.lastIndexOf(")")) : null;
   if (inner === null) return undefined;
   const keys: string[] = [];
+  let open = false;
   let depth = 0;
   let start = 0;
   const take = (part: string) => {
     const m = /^\s*['"]([^'"]+)['"]\s*=>/.exec(part);
     if (m) keys.push(m[1]!);
+    // A spread or a key that is not a literal (`$field => 1`): the shape is not all written.
+    else if (/^\s*\.\.\./.test(part) || /^\s*(?:\$\w+(?:->\w+)*|[A-Za-z_][\w:\\]*)\s*=>/.test(part)) open = true;
   };
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
@@ -39,7 +42,7 @@ function arrayKeys(expr: string): string[] | undefined {
     }
   }
   take(inner.slice(start));
-  return keys.length ? [...new Set(keys)].sort() : undefined;
+  return keys.length && !open ? [...new Set(keys)].sort() : undefined;
 }
 
 /** The argument text of the call whose `(` is at `open`, split at top-level commas. */
