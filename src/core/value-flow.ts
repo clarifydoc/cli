@@ -682,13 +682,13 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     return { scope: s, offset };
   };
 
-  const addCallee = (site: string, callee: string): void => {
+  const addCallee = (site: string, callee: string, argumentsOnly = false): void => {
     let set = calleesOfSite.get(site);
     if (!set) calleesOfSite.set(site, (set = new Set()));
     if (set.has(callee)) return;
     set.add(callee);
     const args = argsOfSite.get(site);
-    const results = resultsOfSite.get(site);
+    const results = argumentsOnly ? undefined : resultsOfSite.get(site);
     if (!args && !results) return;
     const target = calleeScope(callee);
     if (!target) {
@@ -812,15 +812,28 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     }
   }
   // The callees the name tiers found bind their formals and result cells.
+  /** Whether the callee shares its name with another function or method of its file: a later call may select another one. */
+  const overloaded = (callee: string): boolean => {
+    const at = callee.indexOf("\0");
+    const a = analysisAt.get(callee.slice(0, at));
+    if (!a) return false;
+    const base = callee.slice(at + 1).replace(/\(.*$/s, "");
+    let count = 0;
+    for (const f of a.functions) if (f.name.replace(/\(.*$/s, "") === base && ++count > 1) return true;
+    for (const c of a.classes) for (const m of c.methods) if (`${c.name}.${m.name}`.replace(/\(.*$/s, "") === base && ++count > 1) return true;
+    return false;
+  };
   // A call whose arguments are stated at a line of its own that carries no link (a repeated call of one callee in a function)
   // binds the formals of the callee the function's call of that name resolved to.
   for (const site of sitesWithFacts) {
-    let found = staticCallees.get(site);
-    if (!found && argsOfSite.has(site)) {
-      const [file, symbol, , call] = site.split("\0");
-      found = staticCalleesByName.get(`${file}\0${symbol}\0${call}`);
-    }
-    for (const callee of found ?? []) addCallee(site, callee);
+    const own = staticCallees.get(site);
+    if (own) { for (const callee of own) addCallee(site, callee); continue; }
+    if (!argsOfSite.has(site)) continue;
+    // Only a name the function's call resolved to one callee: with several (overloads) the later call's own arguments
+    // pick one and this solver does not, so it binds none. Its results are never bound here.
+    const [file, symbol, , call] = site.split("\0");
+    const named = staticCalleesByName.get(`${file}\0${symbol}\0${call}`);
+    if (named?.size === 1) for (const callee of named) if (!overloaded(callee)) addCallee(site, callee, true);
   }
 
   // ── Fixpoint ─────────────────────────────────────────────────────────────

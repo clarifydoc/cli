@@ -618,3 +618,37 @@ void run() {
     expect(links.filter((l) => l.startsWith("blow:"))).toEqual([]);
   });
 });
+
+describe("Dart value flow: a multi-line constructor parameter is no callable property", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "lib/clock.dart": `void startClock() {}
+`,
+      "lib/phase.dart": `class MatchPhase {
+  MatchPhase(
+    int minutes,
+    void Function() onEnter
+  );
+  void reset() {}
+}
+`,
+      "lib/league.dart": `import 'clock.dart';
+import 'phase.dart';
+
+void enterPhase(MatchPhase phase) {
+  phase.onEnter();
+}
+
+void run() {
+  enterPhase(MatchPhase(90, startClock));
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("a parameter before `);` is not a field", () => {
+    expect(links.filter((l) => l.startsWith("enterPhase:"))).toEqual([]);
+  });
+});

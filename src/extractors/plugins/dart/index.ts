@@ -586,7 +586,7 @@ function declarationText(lines: string[], startIdx: number): string {
  * it (core asks `PropertyInfo.callable`; a method is no property). Only a line at the class body's own depth is read.
  */
 function callableFieldProperties(lines: readonly string[], classes: readonly ClassInfo[]): void {
-  const FIELD = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?(?:late\s+)?(?:final\s+)?(?:const\s+)?([^=;(){},]*?(?:Function\s*(?:<[^>]*>)?\s*\([^()]*\)|\w+)\??)\s+([A-Za-z_$][\w$]*)\s*(?:[;=]|$)/;
+  const FIELD = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?(?:late\s+)?(?:final\s+)?(?:const\s+)?([^=;(){},]*?(?:Function\s*(?:<[^>]*>)?\s*\([^()]*\)|\w+)\??)\s+([A-Za-z_$][\w$]*)\s*[;=]/;
   for (const cls of classes) {
     let depth = 0;
     let opened = false;

@@ -477,3 +477,26 @@ void rally() {
     expect(found.filter((l) => l.includes("caution") || l.includes("other"))).toEqual([]);
   });
 });
+
+// A later call of an overloaded callee that shares the first call's row: the row resolves to one overload, the later call may select another.
+describe("C++ repeated calls of an overloaded callee", () => {
+  const src = `void kickoff() {}
+void whistle() {}
+class Referee {
+public:
+    void substitute(void (*cb)(), int n);
+    void substitute(int n, void (*cb)());
+    void play();
+};
+void Referee::substitute(void (*cb)(), int n) { cb(); }
+void Referee::substitute(int n, void (*cb)()) { cb(); }
+void Referee::play() {
+    substitute(kickoff, 3);
+    substitute(whistle, 4);
+}
+`;
+  const found = buildSymbolLinks([read(src, "match.cpp")]).filter((l) => l.strategy === "value-flow").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`);
+  it("a later call that has no row of its own binds nothing of an overloaded callee", () => {
+    expect(found.filter((l) => l.endsWith("-> whistle"))).toEqual([]);
+  });
+});
