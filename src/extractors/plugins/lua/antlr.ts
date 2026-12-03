@@ -27,7 +27,11 @@ export function readLua(source: string): ParsedStructure {
   const { tree, errors } = parseWithAntlr(
     source,
     (input) => new LuaLexer(input),
-    (tokens) => new LuaParser(tokens),
+    (tokens) => {
+      const parser = new LuaParser(tokens);
+      parser.settleStatements();
+      return parser;
+    },
     (parser) => parser.start_(),
   );
   const functions: ParsedFunctionSpan[] = [];

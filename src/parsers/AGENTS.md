@@ -81,7 +81,7 @@ antlr4ng parsers that read the functions and calls of Go, Lua, Rust, C and C++, 
 ### Per grammar
 
 The settled decisions and retypes of each grammar are documented where they live: Go in `go/GoParserBase.ts`
-(`GoParserBase.settleStatements`, the operand decisions, `bracedLiteralHere`; `go-settle.test.ts`), Rust in `rust/RustReadLexer.ts`
+(`GoParserBase.settleStatements`, the operand decisions, `bracedLiteralHere`; `go-settle.test.ts`), Lua in `lua/LuaParserBase.ts` (`settleStatements`: `stat`'s assignment-or-call choice from the chain's last suffix, in SLL passes only, over a flat array of the file's on-channel token types because `LT(k)` walks k tokens; `lua-settle.test.ts`), Rust in `rust/RustReadLexer.ts`
 (`STRUCT_LBRACE`, the SLL pass `parseSll` in `run.ts`) and `rust/RustParserBase.ts` (`settleExpressions`;
 `rust-settle.test.ts`), C in `c/CTypes.ts` (the first pass: type names, `hideMacros`) and `c/CParserBase.ts`
 (`settleDecisions`; `c-settle.test.ts`), C++ in `cpp/CppTypes.ts` (template-bracket, cast and macro retypes,
