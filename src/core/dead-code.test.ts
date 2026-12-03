@@ -49,6 +49,21 @@ describe("vendored roots", () => {
     ])).toEqual(["engine/vendored", "garage/third_party", "league-web/public/js/plugins"]);
   });
 
+  it("include a deps folder bundling one library per subfolder, never one of the project's own modules", () => {
+    // A server's bundled libraries and a fetched Erlang tree: code in two or more subfolders. A web app's own `deps/` holds its
+    // request dependencies directly in it, or in one package.
+    expect(vendoredRoots([
+      "club-server/src/deps/tyres/tyres.c",
+      "club-server/src/deps/tyres/include/tyres.h",
+      "club-server/src/deps/engine/engine.c",
+      "club-server/src/deps/linenoise.c",
+      "league-api/app/api/deps/auth.py",
+      "league-api/app/api/deps/session.py",
+      "match-api/app/deps/clubs/lookup.py",
+      "match-api/app/deps/clubs/page.py",
+    ])).toEqual(["club-server/src/deps"]);
+  });
+
   it("contribute no screens, routes, calls or data, and keep their structure", () => {
     const sample = createEmptyAnalysis("web/public/js/plugins/editor/samples/index.html", "html");
     sample.routes = [{ path: "/samples/index.html", kind: "frontend", calls: [], line: 1 } as never];

@@ -165,7 +165,7 @@ One file each; the header holds the rules.
 
 The ordered overview; the root `AGENTS.md` lists every fact each stage reads, and the file headers hold the rules.
 
-1. **Discover files** — [file-discovery.ts](file-discovery.ts); vendored roots and banners stay analyzed but contribute no routes, screens, calls or data (`dropVendoredFacts`); code no plugin reads is only counted ([unread-code.ts](unread-code.ts)).
+1. **Discover files** — [file-discovery.ts](file-discovery.ts); vendored roots (`node_modules`, `third_party`, …, and a `deps/` folder with code in two or more subfolders — one bundled library each; one holding its modules directly is the project's own, as a web app's request dependencies are) and banners stay analyzed but contribute no routes, screens, calls or data (`dropVendoredFacts`); code no plugin reads is only counted ([unread-code.ts](unread-code.ts)).
 2. **Detect frameworks** — [framework-detector.ts](framework-detector.ts).
 3. **Detect sub-projects** — [project-detector.ts](project-detector.ts); every file gets a `projectId`. Marker files are each plugin's `projectMarkers` (`ProjectMarkerSpec`); the registry builds `PROJECT_MARKERS` and `PROJECT_KIND_PRIORITY`; a manifest's `declaredProjects` hook adds the directories a build file names.
 4. **Per-file analysis** — "Per-file analysis & workers". With `--incremental`, unchanged files reuse cached JSON. A file's cached JSON is reused only while its bytes, its import and build configuration (`ManifestEntry.resolver`) and every other file its reading opened (`ParsedStructure.reads` → `ManifestEntry.reads`, by hash) are unchanged; a reading keeps no state between files.
