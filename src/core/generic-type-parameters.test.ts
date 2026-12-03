@@ -57,6 +57,23 @@ public class Generic<Car> {
   public Player real(Player p) { return p; }
 }
 `,
+  "models.go": `package league
+
+type Player struct{ Name string }
+type Car struct{ Wheels int }
+`,
+  "generic.go": `package league
+
+func Pick[Player any](p Player) Player { return p }
+
+type Squad[Car any] struct { Items []Car }
+
+func (s *Squad[Car]) Add(c Car) {}
+
+func (s *Squad[C]) Renamed(c C) {}
+
+func Real(p Player) Car { return Car{} }
+`,
   "Player.cs": `class Player { }
 `,
   "Car.cs": `class Car { }
@@ -116,4 +133,10 @@ describe("generic type parameters are not type references", () => {
   it("C#: skips the method's and the class's placeholders", () => {
     expect(edges("Generic.cs")).toEqual(["Generic->Player"]);
   });
+
+  it("Go: skips a generic function's, a generic type's and its receiver's placeholders", () => {
+    expect(edges("generic.go")).toEqual(["generic.go->Car", "generic.go->Player"]);
+  });
+
+
 });

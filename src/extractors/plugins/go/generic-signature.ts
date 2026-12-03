@@ -22,10 +22,15 @@ export function goGenericSignature(
   const open = head[0].length - 1;
   const close = matchingClose(decl, open);
   if (close < 0) return null;
-  // `[K comparable, V any]`, `[K, V any]`: each element starts with the parameter's name.
-  const typeParams = splitTopLevel(decl.slice(open + 1, close), { trim: true, dropBlank: true })
-    .map((part) => /^[A-Za-z_]\w*/.exec(part)?.[0])
-    .filter((n): n is string => !!n);
+  const typeParams = goTypeParameterNames(decl.slice(open + 1, close));
   if (typeParams.length === 0) return null;
   return { typeParams, params: fn.params.map((p) => paramTypes.get(p.name) ?? null) };
+}
+
+/** The names a type-parameter list binds (the text between the brackets): `K comparable, V any` and `K, V any` → `["K", "V"]`. */
+export function goTypeParameterNames(list: string): string[] {
+  // Each element starts with the parameter's name.
+  return splitTopLevel(list, { trim: true, dropBlank: true })
+    .map((part) => /^[A-Za-z_]\w*/.exec(part)?.[0])
+    .filter((n): n is string => !!n);
 }
