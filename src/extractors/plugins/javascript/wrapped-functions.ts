@@ -132,6 +132,48 @@ export function boundHandler(fn: Node): boolean {
   const holder = declaration?.parent;
   if (declaration?.type !== "lexical_declaration" && declaration?.type !== "variable_declaration") return false;
   const exported = holder?.type === "export_statement" && holder.parent?.type === "program";
-  if (!exported && holder?.type !== "program") return false;
+  // Inside a function: the binding is the handler when the markup hands its name on.
+  if (!exported && holder?.type !== "program") return holder?.type === "statement_block" && nestedHandlerOf(call, declarator.childForFieldName("name")?.text)?.id === fn.id;
   return handlerOf(call, exported)?.id === fn.id;
+}
+
+/**
+ * The names a component's markup hands on whole — `onClick={sellCar}`, `<Row onRemove={drop} />`: each identifier that
+ * is a JSX expression container's only content, by the function holding the markup. Computed once per function and
+ * tree (a component with many bindings is read once).
+ */
+const markupNames = new WeakMap<object, Map<number, Set<string>>>();
+function handedToMarkup(scope: Node): Set<string> {
+  let perTree = markupNames.get(scope.tree);
+  if (!perTree) markupNames.set(scope.tree, (perTree = new Map()));
+  let names = perTree.get(scope.id);
+  if (!names) {
+    perTree.set(scope.id, (names = new Set()));
+    for (const c of scope.descendantsOfType("jsx_expression")) {
+      const only = c.namedChildren.length === 1 ? c.namedChildren[0] : null;
+      if (only?.type === "identifier") names.add(only.text);
+    }
+  }
+  return names;
+}
+
+/** Hooks that make a value from a callback: no wrapper of a function. */
+const VALUE_HOOKS: ReadonlySet<string> = new Set(["useMemo", "useState", "useReducer", "useRef", "useEffect", "useLayoutEffect", "useInsertionEffect", "useImperativeHandle", "useSyncExternalStore", "useDeferredValue", "useTransition", "useQuery", "useMutation", "useSWR", "useAsyncData", "computed"]);
+
+/**
+ * The function a binding INSIDE a function made by handing it to a wrapper of the project runs —
+ * `const sellCar = wrap(async () => { await removeCar(id); })` in a component whose markup passes
+ * `onClick={sellCar}`. What the wrapper returns is the handler, so the binding names that function. Only a bare
+ * callee and a function argument, and only a name the markup hands on whole: without that, `const run = retry(async
+ * () => …)` could as well hold a promise, and its calls are the enclosing function's. A hook that makes a value
+ * (`useMemo(() => rows)`, `useState(() => …)`) is no wrapper: its callback computes what the binding holds.
+ */
+export function nestedHandlerOf(value: Node, name: string | undefined): Node | null {
+  const callee = value.childForFieldName("function");
+  if (!name || value.type !== "call_expression" || callee?.type !== "identifier" || VALUE_HOOKS.has(callee.text)) return null;
+  const first = value.childForFieldName("arguments")?.namedChildren[0];
+  if (!first || !FUNCTION_EXPRESSIONS.has(first.type)) return null;
+  let scope: Node | null = value.parent;
+  while (scope && !FUNCTION_EXPRESSIONS.has(scope.type) && scope.type !== "function_declaration" && scope.type !== "program") scope = scope.parent;
+  return scope && scope.type !== "program" && handedToMarkup(scope).has(name) ? first : null;
 }

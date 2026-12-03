@@ -47,3 +47,25 @@ const onType = useThrottleFn(() => saveDraft(), 500);`;
     expect(fns.find((f) => f.name === "onType")!.calls.map((c) => c.name)).toEqual(["saveDraft"]);
   });
 });
+
+describe("a handler a component binds through its own wrapper", () => {
+  const SRC_TSX = `import { removeCar, washCar as wash, parkCar } from "./garage";
+export function Garage({ onDone }) {
+  const guard = useCallback((run) => async () => { try { await run(); } catch (e) { onDone(e); } }, []);
+  const sellCar = guard(async () => { await removeCar(1); });
+  const cleanCar = guard(async () => { await wash(2); });
+  const pending = guard(async () => { await parkCar(3); });
+  const rows = useMemo(() => listCars(), []);
+  return <div><button onClick={sellCar}>sell</button><button onClick={() => cleanCar()}>wash</button><button onClick={sellCar}>sell again</button><Table rows={rows} /></div>;
+}`;
+  it("names the binding's function when the name is handed to the markup,", async () => {
+    const tree = await parseSource(SRC_TSX, "typescript" as never, "Garage.tsx");
+    const fns = new JavaScriptExtractor().extractFunctions(tree, SRC_TSX);
+    expect(fns.find((f) => f.name === "sellCar")!.calls.map((c) => c.name)).toEqual(["removeCar"]);
+    expect(fns.find((f) => f.name === "garage")).toBeUndefined();
+    // Never a name the markup does not hand on: a promise held in a variable is no handler.
+    expect(fns.map((f) => f.name)).not.toContain("pending");
+    // …and a hook that makes a value is no wrapper, though its name is handed to the markup.
+    expect(fns.map((f) => f.name)).not.toContain("rows");
+  });
+});

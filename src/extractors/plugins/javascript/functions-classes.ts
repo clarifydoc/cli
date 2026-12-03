@@ -49,7 +49,7 @@ import {
   type InjectedType,
 } from "./di.js";
 import { jsDocImplements, jsDocIsInterface, jsDocParamTypes, jsDocReturnType, jsDocTypeTag, precedingJsDoc } from "./jsdoc.js";
-import { FUNCTION_EXPRESSIONS, handlerOf, wrappedCalleeName, wrappedFunction } from "./wrapped-functions.js";
+import { FUNCTION_EXPRESSIONS, handlerOf, nestedHandlerOf, wrappedCalleeName, wrappedFunction } from "./wrapped-functions.js";
 import { optionsWatchers } from "./reactive-cells.js";
 import { isMemberLoaderBody, loadedDefaultSource, loadedMemberCall } from "./loaded-members.js";
 import { recordEntries, recordIndexOrigin, recordMemberChain, switchRecordEntries } from "./dispatch-maps.js";
@@ -2831,7 +2831,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             // `const actions = { async refresh() {…}, rename: async () => {…} }` inside a factory: the object is
             // what the factory hands back, its members functions of their own (`actions.refresh`).
             if (!moduleLevel && name && /^[A-Za-z_$][\w$]*$/.test(name) && value?.type === "object" && handedBack(decl, name)) this.extractObjectMembers(name, value, functions, false, 1, true);
-            const wrapped = value ? wrappedFunction(value) ?? (moduleLevel ? handlerOf(value, isExported) : null) : null;
+            const wrapped = value ? wrappedFunction(value) ?? (moduleLevel ? handlerOf(value, isExported) : nestedHandlerOf(value, name)) : null;
             const store = moduleLevel && this.pinia && name ? piniaStoreOf(decl) : null;
             if (store) {
               functions.push(this.piniaStoreFunction(store, decl, isExported));
