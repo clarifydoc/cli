@@ -2543,6 +2543,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
+  /** Classes named by their namespace path (`club::Player`), by last name: built on first use. */
+  namespacedByLeaf?: Map<string, string[]>;
   projectStatic: Map<string, string[]>;
   inScopeBinding: Map<string, Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }>>;
   moduleStem: Map<string, Set<string>>;
@@ -11887,8 +11889,18 @@ function namespacedTypeRef(
 ): { typeName: string; typeFile: string } | null | undefined {
   const path = written.replace(/^::/, "");
   const segments = path.split("::");
-  if (segments.length > 1 && ctx.classFiles.has(path)) return undefined;
   const lang = ctx.languageOf.get(sourceFile) ?? "";
+  if (segments.length > 1 && ctx.classFiles.has(path)) {
+    // A class named by its namespace path (`club::Player`, which a file declaring two `Player` in two namespaces gives
+    // each): the written path names it exactly. A nested class (`Outer::Inner`) is no namespace's: not answered here.
+    const qualifier = segments.slice(0, -1).join("::");
+    const named = (ctx.classFiles.get(path) ?? []).filter((f) => sameTypeSpace(sourceFile, lang, f, ctx.languageOf.get(f) ?? "") && ctx.classAt.get(memberKey(f, path))?.namespace === qualifier);
+    if (named.length === 0) return undefined;
+    if (named.length === 1) return { typeName: path, typeFile: named[0]! };
+    const seen = includeClosure(ctx, sourceFile);
+    const reached = named.filter((f) => seen.has(f));
+    return reached.length === 1 ? { typeName: path, typeFile: reached[0]! } : null;
+  }
   const declarations = (name: string) =>
     (ctx.classFiles.get(name) ?? [])
       .filter((f) => sameTypeSpace(sourceFile, lang, f, ctx.languageOf.get(f) ?? ""))
@@ -11897,7 +11909,19 @@ function namespacedTypeRef(
   type Decl = ReturnType<typeof declarations>[number];
   let pool: Decl[] = [];
   if (segments.length === 1) {
-    const decls = declarations(path);
+    let decls = declarations(path);
+    // Two namespaces' `Player` in one file are named `club::Player` and `league::Player`: a bare name finds them by last name.
+    if (decls.length === 0) {
+      if (!ctx.memos.namespacedByLeaf) {
+        const byLeaf = new Map<string, string[]>();
+        for (const name of ctx.classFiles.keys()) {
+          const at = name.lastIndexOf("::");
+          if (at > 0) (byLeaf.get(name.slice(at + 2)) ?? byLeaf.set(name.slice(at + 2), []).get(name.slice(at + 2))!).push(name);
+        }
+        ctx.memos.namespacedByLeaf = byLeaf;
+      }
+      decls = (ctx.memos.namespacedByLeaf.get(path) ?? []).flatMap(declarations).filter((d) => d.cls.namespace && d.name === `${d.cls.namespace}::${path}`);
+    }
     if (!decls.some((d) => d.cls.namespace)) return undefined;
     const scope = scopeOf?.();
     if (scope) {

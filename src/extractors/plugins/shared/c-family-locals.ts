@@ -311,6 +311,8 @@ function declarations(statement: string, needsInit: boolean): Declared[] {
   let first: string | null;
   for (;;) {
     const before = at;
+    // `::league::Player r;`: a type written from the global namespace.
+    if (/^\s*::\s*[A-Za-z_]/.test(text.slice(at))) { first = ""; break; }
     first = word();
     if (first === null) return [];
     if (!SPECIFIERS.has(first)) { at = before; break; }
