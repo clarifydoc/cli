@@ -2,24 +2,21 @@
  * The default ignore globs and the build-output folder rule, kept apart from file discovery so a reader that
  * only needs them (the nested ignore-file walk, reached by `hook`) loads no language registry.
  */
-import { readdirSync } from "fs";
 import { basename, dirname } from "path";
+import { listEntries, perRunAnswer } from "../extractors/shared/dir-listings.js";
 
 /** Files that make a directory a project its build tool builds. */
 const PROJECT_MANIFEST = /^(?:package\.json|pom\.xml|build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|build\.sbt|CMakeLists\.txt|Makefile|Cargo\.toml|go\.mod|composer\.json|Gemfile|mix\.exs|pyproject\.toml|setup\.py|pubspec\.yaml|[^/]+\.(?:csproj|fsproj|vbproj|sln))$/i;
 
-const manifestCache = new Map<string, boolean>();
+/** Whether `dir` holds a project manifest — read from the run's shared listings, and remembered for the run only. */
 function holdsManifest(dir: string): boolean {
-  let hit = manifestCache.get(dir);
-  if (hit === undefined) {
+  return perRunAnswer(`holdsManifest\0${dir}`, () => {
     try {
-      hit = readdirSync(dir).some((name) => PROJECT_MANIFEST.test(name));
+      return listEntries(dir).some((e) => PROJECT_MANIFEST.test(e.name));
     } catch {
-      hit = false;
+      return false;
     }
-    manifestCache.set(dir, hit);
-  }
-  return hit;
+  });
 }
 
 /**

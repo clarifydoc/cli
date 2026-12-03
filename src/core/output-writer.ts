@@ -135,7 +135,6 @@ export function serializeFileAnalysis(analysis: FileAnalysis, options: OutputOpt
   return options.pretty ? JSON.stringify(analysis, null, 2) : JSON.stringify(analysis);
 }
 
-export { atomicWrite, atomicWriteSync } from "./atomic-write.js";
 import { atomicWrite, atomicWriteSync } from "./atomic-write.js";
 
 /** A name `atomicWrite` produced: `<output name>.<decimal pid>.partial`, the output being a `.json` or `.html` file. */

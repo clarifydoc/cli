@@ -68,7 +68,6 @@ export function isSensitive(relativePath: string, language?: Language): boolean 
 const PASSWORD_FLOW = /\b(?:reset|forgot|forgotten|change|update|recover|recovery|confirm|new|set)[-_ ]?passwords?\b|\bpasswords?[-_ ]?(?:reset|forgot|change|changed|update|recovery|policy|strength|expired)\b/gi;
 
 
-export { DEFAULT_IGNORE, buildOutput } from "./build-output.js";
 import { DEFAULT_IGNORE, buildOutput } from "./build-output.js";
 
 /**

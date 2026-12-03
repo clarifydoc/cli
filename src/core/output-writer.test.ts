@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { atomicWrite, beginOutputRun, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile } from "./output-writer.js";
+import { atomicWrite } from "./atomic-write.js";
+import { beginOutputRun, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile } from "./output-writer.js";
 
 describe("writeTextFile", () => {
   it("writes the bytes writeFile would, with a surrogate pair on a slice boundary", async () => {

@@ -8,7 +8,7 @@ import { DEFAULT_BASE_PREFIXES } from "../../core/route-linker.js";
 import { asksAboutTests, normalize, rankCandidates, type Candidate, type RankedCandidate, type SearchKind } from "../search-rank.js";
 import { BodyIndex, thrownTypes, type BodyHit } from "../body-search.js";
 import { glob } from "../../core/glob.js";
-import { DEFAULT_IGNORE } from "../../core/file-discovery.js";
+import { DEFAULT_IGNORE } from "../../core/build-output.js";
 import { readFile } from "fs/promises";
 import { join } from "path";
 import type { McpTool } from "../protocol.js";
