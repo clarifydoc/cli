@@ -46,3 +46,4 @@ Rails
 - Conditional initializers (`c ? A.new : B.new`, an `if` expression) are read as `from: "A.new()"` chains marked with `localTypes[].choice`.
 - `params[:id]` is a `request-param` origin (path and query merged) matching either binding.
 - A `redirect_to x_path` helper resolves only by name: a stated one, else the derived one.
+- A response hash states its keys only when every pair's left side is one literal (a label, a symbol, a string without interpolation); `**splat` or any other key (`key =>`, `Foo::BAR =>`, `"a#{b}" =>`) leaves the shape open, so no schema is closed on it ([responses.ts](responses.ts)).

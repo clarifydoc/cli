@@ -12,6 +12,22 @@ import { statusCode } from "../shared/http-status.js";
  *   return new JsonResponse(['ok' => true], 202);
  */
 
+/** The offset of the first `=>` outside quotes and brackets in an array element's text, or -1. */
+function arrowAt(part: string): number {
+  let depth = 0;
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i]!;
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < part.length && part[j] !== ch) j += part[j] === "\\" ? 2 : 1;
+      i = j;
+    } else if (ch === "[" || ch === "(" || ch === "{") depth++;
+    else if (ch === "]" || ch === ")" || ch === "}") depth--;
+    else if (depth === 0 && ch === "=" && part[i + 1] === ">") return i;
+  }
+  return -1;
+}
+
 /** Top-level `'key' =>` keys of a PHP array literal's text, sorted; undefined when not one. */
 function arrayKeys(expr: string): string[] | undefined {
   const t = expr.trim();
@@ -22,10 +38,15 @@ function arrayKeys(expr: string): string[] | undefined {
   let depth = 0;
   let start = 0;
   const take = (part: string) => {
-    const m = /^\s*['"]([^'"]+)['"]\s*=>/.exec(part);
-    if (m) keys.push(m[1]!);
-    // A spread or a key that is not a literal (`$field => 1`): the shape is not all written.
-    else if (/^\s*\.\.\./.test(part) || /^\s*(?:\$\w+(?:->\w+)*|[A-Za-z_][\w:\\]*)\s*=>/.test(part)) open = true;
+    const m = /^\s*(?:'([^']+)'|"([^"${]+)")\s*=>/.exec(part);
+    if (m) keys.push((m[1] ?? m[2])!);
+    else if (/^\s*\.\.\./.test(part)) open = true;
+    else {
+      // A key is closed only when its left side is exactly one literal: a quoted string without interpolation
+      // (`'id' =>`, `"id" =>`) or a number. `$k =>`, `f($k) =>`, `'a' . $b =>`, `"a{$b}" =>` and `$m['x'] =>` leave it open.
+      const arrow = arrowAt(part);
+      if (arrow >= 0 && !/^\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\$]|\\.)*"|\d+)\s*$/.test(part.slice(0, arrow))) open = true;
+    }
   };
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];

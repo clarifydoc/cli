@@ -25,3 +25,4 @@ Intelephense. Linking mechanisms shared with other languages stay in [../AGENTS.
 - Plugins keep no module state. Dead code: PHP is a name-reaching language (`declaredNames`); a Composer library's modules are its API, never judged dead.
 - Laravel's `snake` helper stays in this plugin (a run of capitals stays one word, unlike the shared `underscore`).
 - Control-flow graphs are exact (`clarifydoc cfg`). The labelled service-config fixture has a Guzzle / `config()` caller with an `archive` decoy.
+- A response array states its keys only when every pair's left side is exactly one literal (a quoted string without interpolation, a number); a spread or any other key (`$k =>`, `f($k) =>`, `'a' . $b =>`, `"a{$b}" =>`) leaves the shape open, so no schema is closed on it ([responses.ts](responses.ts)).

@@ -36,7 +36,11 @@ describe("handler responses outside JS", () => {
       "    render :edit",
     ])).toEqual([{ status: 200, type: "Car" }, { status: 201, keys: ["id", "items", "total"] }, { status: null, type: "CarSerializer" }, { status: 204 }]);
     expect(extractRubyResponses(["  status 201", "  json(id: player.id, \"name\" => player.name)"])).toEqual([{ status: 201, keys: ["id", "name"] }]);
-    expect(extractRubyResponses(["  status 201", "  json(field => 1, id: 2)"])).toEqual([{ status: 201 }]);
+    expect(extractRubyResponses(["  status 201", "  json({ id: 2, field => 1 })"])).toEqual([{ status: 201 }]);
+    expect(extractRubyResponses(["  status 201", "  json({ id: 2, \"a#{b}\" => 1 })"])).toEqual([{ status: 201 }]);
+    expect(extractRubyResponses(["  status 201", "  json({ id: 2, Foo::BAR => 1 })"])).toEqual([{ status: 201 }]);
+    expect(extractRubyResponses(["  status 201", "  json({ id: 2, **extra })"])).toEqual([{ status: 201 }]);
+    expect(extractRubyResponses(["  status 201", "  json({ id: 2, :name => 1, \"x\" => 2 })"])).toEqual([{ status: 201, keys: ["id", "name", "x"] }]);
     expect(extractRubyResponses(["  { ok: true }.to_json"])).toEqual([{ status: null, keys: ["ok"] }]);
   });
 
@@ -52,6 +56,10 @@ describe("handler responses outside JS", () => {
     // A key that is not a literal, or a spread, leaves the shape open.
     expect(extractPhpResponses(`{ return new JsonResponse([$field => 1, 'id' => 2], 200); }`)).toEqual([{ status: 200 }]);
     expect(extractPhpResponses(`{ return new JsonResponse([...$extra, 'id' => 2], 200); }`)).toEqual([{ status: 200 }]);
+    for (const left of ['"a{$b}"', '"a$b"', "strtolower($k)", "'a' . $b", "$m['x']", "self::KEY"]) {
+      expect(extractPhpResponses(`{ return new JsonResponse([${left} => 1, 'id' => 2], 200); }`)).toEqual([{ status: 200 }]);
+    }
+    expect(extractPhpResponses(`{ return new JsonResponse(["id" => 1, 'name' => 2, 3 => 4], 200); }`)).toEqual([{ status: 200, keys: ["id", "name"] }]);
     expect(extractPhpResponses(`{ return response()->noContent(); }`)).toEqual([{ status: 204 }]);
   });
 });
