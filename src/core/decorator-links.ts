@@ -9,7 +9,19 @@ import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
  * definition), else a function or class of the same file. A dotted name (`app.route`) and a name that resolves to
  * nothing in the project make no link. Properties' decorators are not linked.
  */
-const NAME = /^@?\s*([A-Za-z_$][\w$]*)/;
+const NAME = /^@?\s*([A-Za-z_$][\w$]*)(?![\w$:.-])/;
+/** The longest decorator text a link carries (an argument can be a page long). */
+const MAX_TEXT = 200;
+/**
+ * What plugins store in `decorators` that is no source decorator: entity kind and ORM markers (`entity`, `django`),
+ * written bare. Markers with a `:` or `-` (`table:users`, `halts-caller`) never read as a name (see `NAME`).
+ */
+const MARKERS: ReadonlySet<string> = new Set([
+  "entity", "table", "enum", "view", "typealias", "embedded", "synthetic",
+  "django", "ecto", "diesel", "coredata", "graphql", "openapi", "prisma", "jsight", "laravel", "alembic", "dfm",
+]);
+
+const capped = (text: string): string => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text);
 
 export function buildDecoratorLinks(analyses: readonly FileAnalysis[], links: readonly SymbolLink[]): SymbolLink[] {
   const importedAs = new Map<string, SymbolLink>();
@@ -33,7 +45,7 @@ export function buildDecoratorLinks(analyses: readonly FileAnalysis[], links: re
     for (const site of applied) {
       for (const text of site.decorators) {
         const name = NAME.exec(text)?.[1];
-        if (!name || /^\s*@?[\w$]+\s*\./.test(text)) continue;
+        if (!name || (MARKERS.has(name) && text.trim().replace(/^@/, "") === name)) continue;
         const imported = importedAs.get(`${a.filePath}\0${name}`);
         const own = imported ? undefined : local.get(name);
         const target = imported
@@ -43,7 +55,7 @@ export function buildDecoratorLinks(analyses: readonly FileAnalysis[], links: re
         out.push({
           sourceFile: a.filePath, sourceSymbol: site.symbol, sourceLine: site.line, callName: name,
           targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
-          confidence: "EXTRACTED", strategy: "direct", relation: "decorates", decorator: text.replace(/^@\s*/, "").trim(),
+          confidence: "EXTRACTED", strategy: "direct", relation: "decorates", decorator: capped(text.replace(/^@\s*/, "").trim()),
         });
       }
     }

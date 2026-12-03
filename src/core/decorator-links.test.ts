@@ -9,6 +9,9 @@ import { join, dirname } from "node:path";
 import { analyzeFile } from "./file-analyzer.js";
 import { buildSymbolLinks } from "./symbol-linker.js";
 import { factsOf } from "./fact-ids.js";
+import { buildSequence } from "./sequence.js";
+import { isSpelledCallSite } from "./symbol-dedup.js";
+import { buildDecoratorLinks } from "./decorator-links.js";
 import { denormalizeProject, normalizeProject } from "./element-registry.js";
 import type { FileAnalysis, ProjectAnalysis } from "../types/analysis.js";
 
@@ -69,5 +72,40 @@ describe("decorator applications", () => {
     const back = denormalizeProject(JSON.parse(JSON.stringify(normalizeProject(project))));
     expect(back.symbolLinks.filter((l) => l.relation === "decorates").map((l) => l.decorator).sort())
       .toEqual(['Cron("0 * * * *")', "Injectable()", "Old()"]);
+  });
+
+  it("are no calls: a sequence of the decorated method draws no hop to the decorator", () => {
+    const link = (relation: "calls" | "decorates", callName: string, targetFile: string, targetSymbol: string) => ({
+      sourceFile: "src/jobs/match-job.ts", sourceSymbol: "MatchJob.refresh", sourceLine: 5, callName,
+      targetFile, targetSymbol, targetLine: 1, confidence: "EXTRACTED" as const, strategy: "direct" as const, relation,
+    });
+    const summary = {
+      symbolLinks: [link("decorates", "Cron", "src/decorators/schedule.ts", "Cron"), link("calls", "kickoff", "src/jobs/kickoff.ts", "kickoff")],
+      routeMap: [], screens: [], apiRouteLinks: [], symbolDataAccess: [],
+    } as unknown as ProjectAnalysis;
+    const text = buildSequence(summary, { file: "src/jobs/match-job.ts", symbol: "MatchJob.refresh", title: "refresh" });
+    expect(text).toContain("kickoff");
+    expect(text).not.toContain("Cron");
+    expect(isSpelledCallSite(link("decorates", "Cron", "a.ts", "Cron"))).toBe(false);
+  });
+});
+
+describe("decorator text and markers", () => {
+  const analysis = (decorators: string[]): FileAnalysis[] => [
+    { filePath: "src/models/club.rb", language: "ruby", imports: [], exports: [], routes: [], dataSources: [], dataMutations: [], subComponents: [], interactiveElements: [],
+      functions: [{ name: "table", params: [], returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line: 1, endLine: 2 }],
+      classes: [{ name: "Club", extends: null, implements: [], decorators, methods: [], properties: [], isExported: true, line: 4, endLine: 6 }] } as unknown as FileAnalysis,
+  ];
+  it("skips the markers plugins store beside real decorators", () => {
+    expect(buildDecoratorLinks(analysis(["table:users", "entity", "ecto", "halts-caller"]), [])).toEqual([]);
+    expect(buildDecoratorLinks(analysis(['table("users")']), []).length).toBe(1);
+  });
+  it("caps a long argument and keys a fact on the name, not the arguments", () => {
+    const long = `table("${"x".repeat(5000)}")`;
+    const [l] = buildDecoratorLinks(analysis([long]), []);
+    expect(l!.decorator!.length).toBe(200);
+    expect(l!.decorator!.endsWith("…")).toBe(true);
+    const id = (d: string) => [...factsOf({ symbolLinks: buildDecoratorLinks(analysis([d]), []) } as unknown as ProjectAnalysis).keys()][0];
+    expect(id('table("a")')).toBe(id('table("b")'));
   });
 });

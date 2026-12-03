@@ -973,7 +973,7 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
   const sitesOf = new Map<string, Site[]>();
   const owners = new Set(wanted.map((w) => `${w.analysis.filePath}\0${w.owner.name}`));
   for (const l of links) {
-    if (l.relation === "reference" || l.navigational) continue;
+    if (l.relation === "reference" || l.relation === "decorates" || l.navigational) continue;
     const key = `${l.targetFile}\0${l.targetSymbol}`;
     if (!owners.has(key)) continue;
     const site = analysisAt.get(l.sourceFile)?.functions.find((f) => f.name === l.sourceSymbol)?.calls.find((c) => c.line === l.sourceLine && c.name === l.callName);
@@ -1023,7 +1023,7 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
   const sameFileLinks = new Map<string, SymbolLink[]>();
   const linksInto = new Map<string, SymbolLink[]>();
   for (const l of links) {
-    if (l.relation === "reference" || l.navigational) continue;
+    if (l.relation === "reference" || l.relation === "decorates" || l.navigational) continue;
     if (l.sourceFile === l.targetFile) {
       const list = sameFileLinks.get(l.sourceFile);
       if (list) list.push(l);
@@ -1175,7 +1175,7 @@ function handedClientLinks(links: readonly SymbolLink[], ctx: LinkContext): Symb
   // What each call made in a function resolved to: `${file}\0${symbol}\0${line}\0${callName}`.
   const resolved = new Map<string, SymbolLink>();
   for (const l of links) {
-    if (l.relation === "reference") continue;
+    if (l.relation === "reference" || l.relation === "decorates") continue;
     resolved.set(`${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}`, l);
   }
   const NAME = /^[\w$]+$/;

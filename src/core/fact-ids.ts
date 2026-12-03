@@ -68,7 +68,7 @@ export function factsOf(summary: ProjectAnalysis): Map<string, Fact> {
   const applied = (summary.symbolLinks ?? []).filter((l) => l.relation === "decorates" && l.decorator);
   applied.sort((a, b) => `${a.targetFile}\0${a.targetSymbol}\0${a.sourceFile}\0${a.sourceLine}`.localeCompare(`${b.targetFile}\0${b.targetSymbol}\0${b.sourceFile}\0${b.sourceLine}`));
   for (const l of applied) {
-    add("decorator", `${l.sourceFile}::${l.sourceSymbol} @ ${l.decorator} → ${l.targetFile}::${l.targetSymbol}`, `${l.sourceSymbol} is decorated by @${l.decorator} → ${l.targetFile}:${l.targetSymbol}`, l.sourceFile, l.sourceLine);
+    add("decorator", `${l.sourceFile}::${l.sourceSymbol} @ ${l.callName} → ${l.targetFile}::${l.targetSymbol}`, `${l.sourceSymbol} is decorated by @${l.decorator} → ${l.targetFile}:${l.targetSymbol}`, l.sourceFile, l.sourceLine);
   }
   return out;
 }

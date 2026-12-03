@@ -531,7 +531,7 @@ export function signatureChanges(
     const rewritten = options.edited && ((l.sourceSymbol === l.targetSymbol && l.sourceFile === l.targetFile) || options.edited(l.sourceFile, l.sourceLine));
     if (!rewritten) openCallers.set(key, (openCallers.get(key) ?? 0) + 1);
     sureCallers.set(key, (sureCallers.get(key) ?? 0) + 1);
-    if (l.relation !== "passes") sureInvokers.set(key, (sureInvokers.get(key) ?? 0) + 1);
+    if (l.relation !== "passes" && l.relation !== "decorates") sureInvokers.set(key, (sureInvokers.get(key) ?? 0) + 1);
     (callerFiles.get(key) ?? callerFiles.set(key, new Set()).get(key)!).add(l.sourceFile);
   }
   const before_ = new Map([...before].map(([file, spans]) => [file, signatures(spans)]));

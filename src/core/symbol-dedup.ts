@@ -38,7 +38,7 @@ export function isReferenceLink(l: SymbolLink): boolean {
  * (`viaMacro` — its line is the macro's use). The rows a resolved-call-site set is built from.
  */
 export function isSpelledCallSite(l: Pick<SymbolLink, "relation" | "sourceSymbol" | "viaMacro">): boolean {
-  return l.relation !== "reference" && l.sourceSymbol !== "(reference)" && !l.viaMacro;
+  return l.relation !== "reference" && l.relation !== "decorates" && l.sourceSymbol !== "(reference)" && !l.viaMacro;
 }
 
 /**

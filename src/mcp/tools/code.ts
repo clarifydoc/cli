@@ -1277,7 +1277,7 @@ function recursiveNodes(links: SymbolLink[]): Map<string, number> {
   const out = new Map<string, string[]>();
   const self = new Set<string>();
   for (const l of links) {
-    if (isReference(l) || l.navigational || l.relation === "implements" || l.relation === "passes") continue;
+    if (isReference(l) || l.navigational || l.relation === "implements" || l.relation === "passes" || l.relation === "decorates") continue;
     const a = symbolKey(l.sourceFile, l.sourceSymbol);
     const b = symbolKey(l.targetFile, l.targetSymbol);
     if (a === b) self.add(a);

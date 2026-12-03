@@ -52,7 +52,7 @@ export async function findQueriesInLoops(input: {
   const related = relationsOf(input.entityGraph);
   // A call to a function that queries counts as a query at the call.
   for (const l of input.symbolLinks) {
-    if (l.navigational || l.relation === "reference") continue;
+    if (l.navigational || l.relation === "reference" || l.relation === "decorates") continue;
     const target = dbFns.get(`${l.targetFile}\u0000${l.targetSymbol}`);
     if (target && !(l.sourceFile === l.targetFile && l.sourceSymbol === l.targetSymbol)) add(l.sourceFile, { line: l.sourceLine, via: l.targetSymbol, entity: target.entity });
   }
