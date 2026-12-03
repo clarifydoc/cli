@@ -39,16 +39,12 @@ export function loadCodeOwners(root: string): { file: string; rules: CodeOwnersR
 }
 
 /**
- * A pattern whose last segment is a wildcard (`docs/*`, `/src/*.ts`) owns files at that depth only: gitignore
- * would also match the directory `docs/a` and so everything below it, a forge does not. A slash-less `*.js` and a
- * `**` ending still reach every depth.
+ * A pattern whose last segment is exactly `*` (`docs/*`, `/garage/*`) owns files at that depth only: gitignore
+ * would also match the directory `docs/a` and so everything below it, a forge documents that it does not. Any other
+ * wildcard (`windows*`, `*.ts`) keeps gitignore semantics: a directory it matches owns its subtree.
  */
 function ownsDirectChildrenOnly(pattern: string): boolean {
-  if (pattern.endsWith("/")) return false;
-  const slash = pattern.lastIndexOf("/");
-  if (slash === -1) return false;
-  const last = pattern.slice(slash + 1);
-  return last !== "**" && /[*?]/.test(last);
+  return pattern.endsWith("/*");
 }
 
 /** The owners of a project-relative path: the LAST matching rule wins, as on every forge. */

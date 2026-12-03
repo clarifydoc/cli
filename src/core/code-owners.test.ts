@@ -37,7 +37,9 @@ describe("CODEOWNERS", () => {
       { pattern: "/build/logs/", owners: ["@league/ops"] },
       { pattern: "docs/*", owners: ["@league/docs"] },
       { pattern: "apps/", owners: ["@league/apps"] },
-      { pattern: "/garage/*.ts", owners: ["@league/garage"] },
+      { pattern: "/garage/*", owners: ["@league/garage"] },
+      { pattern: "pitch*", owners: ["@league/pitch"] },
+      { pattern: "/stands/seat*", owners: ["@league/stands"] },
     ];
     expect(ownersOf(rules, "README.md")).toEqual(["@league/default"]);
     expect(ownersOf(rules, "web/src/kickoff.js")).toEqual(["@league/scripts"]);
@@ -50,6 +52,9 @@ describe("CODEOWNERS", () => {
     expect(ownersOf(rules, "apps/club/src/x.go")).toEqual(["@league/apps"]);
     expect(ownersOf(rules, "garage/car.ts")).toEqual(["@league/garage"]);
     expect(ownersOf(rules, "garage/old/car.ts")).toEqual(["@league/default"]);
+    // another wildcard keeps gitignore semantics: a matched directory owns its subtree
+    expect(ownersOf(rules, "stands/seats-north/row/a.ts")).toEqual(["@league/stands"]);
+    expect(ownersOf(rules, "pitch-west/grass/a.ts")).toEqual(["@league/pitch"]);
   });
 
   it("a later rule overrides an earlier one, and `docs/**` still owns the subtree", () => {
