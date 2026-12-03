@@ -14,9 +14,11 @@ export const pestCreated = new WeakSet<FunctionInfo>();
 export const PEST_GATE = /\b(?:it|test|describe|beforeEach|afterEach|beforeAll|afterAll|uses|pest|dataset)\s*\(/;
 
 interface Registration {
-  node: Node; closure: Node | null; kind: "case" | "suite" | "hook" | "helper"; title: string;
+  node: Node; closure: Node | null; kind: "case" | "suite" | "hook"; title: string;
   /** What `->with(…)` hands the case: the nodes whose calls build its arguments, and the datasets it names. */
   datasetArgs: Node[]; datasetNames: Array<{ name: string; node: Node }>;
+  /** A `dataset('x', …)` declaration: a hook that owes no `file` scope. */
+  dataset: boolean;
 }
 
 /** The text of a string argument, unquoted, or the class a `Club::class` names; null for anything else (a variable, a concatenation). */
@@ -63,7 +65,7 @@ function registrationOf(statement: Node): Registration | null {
       else datasetArgs.push(a);
     }
   }
-  const made = (kind: Registration["kind"], title: string, closure: Node | null): Registration => ({ node: statement, closure, kind, title, datasetArgs, datasetNames });
+  const made = (kind: Registration["kind"], title: string, closure: Node | null, dataset = false): Registration => ({ node: statement, closure, kind, title, datasetArgs, datasetNames, dataset });
   if (HOOKS.has(name)) {
     const closure = closureOf(args[0]);
     return closure ? made("hook", name, closure) : null;
@@ -71,8 +73,9 @@ function registrationOf(statement: Node): Registration | null {
   const title = stringOf(args[0]);
   if (!title) return null;
   if (name === "dataset") {
-    // `dataset('clubs', fn () => […])` or an array: a helper the cases naming it through `->with('clubs')` build their arguments from.
-    const reg = made("helper", `dataset ${title}`, closureOf(args[1]));
+    // `dataset('clubs', fn () => […])` or an array: setup the cases naming it through `->with('clubs')` run, a hook of no suite (it names
+    // no case itself; the case that names it is what reaches what it calls).
+    const reg = made("hook", `dataset ${title}`, closureOf(args[1]), true);
     if (!reg.closure && args[1]) reg.datasetArgs = [args[1]];
     return reg;
   }
@@ -132,7 +135,7 @@ function statementsOf(root: Node): Node[] {
  * Pest's registrations as functions: each `it('…', fn)`, `test('…', fn)`, `describe('…', fn)` and `beforeEach(fn)` statement of
  * a file's top level (or of a `describe` closure) is a function named by its title path, with the calls its own closure makes
  * (a registration nested in a `describe` is a function of its own). A case with no closure (`it('x')->todo()`) has no calls.
- * A case's `->with(…)` datasets are calls it makes (an inline closure or array, and `dataset('x', …)` by name, itself a helper function);
+ * A case's `->with(…)` datasets are calls it makes (an inline closure or array, and `dataset('x', …)` by name, itself a hook function of no suite);
  * `uses(Base::class)->in('Feature')` and `pest()->extend(…)->beforeEach(fn)->in(…)` are hook functions bound to folders.
  * Core drops these functions from a production file — an `it()` helper a script defines is no Pest.
  */
@@ -162,7 +165,7 @@ export function pestFunctions(root: Node, localTypesOf: (body: Node) => Function
       // A case runs the code that builds its dataset: `->with(fn () => [Club::make('a')])` and a dataset the case names.
       // (The array `extractCalls` returned is extended in place: later passes find the extra calls through it.)
       if (reg.kind === "case") calls.unshift(...callsIn(reg.datasetArgs), ...datasetCalls(reg));
-      else if (reg.kind === "helper") calls.unshift(...callsIn(reg.datasetArgs));
+      else if (reg.dataset) calls.unshift(...callsIn(reg.datasetArgs));
       const name = unique([...path, reg.title].join(" › ").replace(/::/g, ":"), statement);
       const body = reg.closure?.childForFieldName("body") ?? null;
       const localTypes = body ? localTypesOf(body) : undefined;
@@ -174,7 +177,7 @@ export function pestFunctions(root: Node, localTypesOf: (body: Node) => Function
         endLine: statement.endPosition.row + 1,
         ...(localTypes?.length ? { localTypes } : {}),
         // A hook outside any `describe` runs before every case of its file.
-        testCase: { title: reg.title, path, kind: reg.kind, ...(reg.kind === "hook" && path.length === 0 ? { scope: "file" as const } : {}) },
+        testCase: { title: reg.title, path, kind: reg.kind, ...(reg.kind === "hook" && path.length === 0 && !reg.dataset ? { scope: "file" as const } : {}) },
       };
       pestCreated.add(fn);
       out.push(fn);

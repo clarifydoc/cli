@@ -87,7 +87,7 @@ describe(Club::class, function () { it('wins', function () { Club::win(); }); })
     expect(scope("matches › afterEach")).toBeUndefined();
   });
 
-  it("reads a case's datasets as calls it makes, and dataset() as a helper function", async () => {
+  it("reads a case's datasets as calls it makes, and dataset() as a hook of no suite", async () => {
     const SRC = `<?php
 dataset('clubs', function () { return [Club::make('red'), Club::make('blue')]; });
 dataset('plain', ['a', 'b']);
@@ -97,7 +97,7 @@ it('counts', function ($n) { })->with([Garage::count(), 2]);
 it('is decoyed by a string', function () { })->with(['one', 'two']);`;
     const fns = await new PhpExtractor().extractFunctions(await parseSource(SRC, "php" as any, "tests/ClubTest.php"), SRC);
     const row = (n: string) => fns.find((f) => f.name === n)!;
-    expect(row("dataset clubs").testCase).toEqual({ title: "dataset clubs", path: [], kind: "helper" });
+    expect(row("dataset clubs").testCase).toEqual({ title: "dataset clubs", path: [], kind: "hook" });
     expect(row("dataset clubs").calls.map((c) => c.name)).toEqual(["Club.make"]);
     expect(row("dataset plain").calls).toEqual([]);
     expect(row("it renames").calls.map((c) => c.name)).toContain("dataset clubs");
