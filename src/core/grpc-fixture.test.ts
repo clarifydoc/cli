@@ -25,6 +25,7 @@ describe.skipIf(!existsSync(fixture))("sample-grpc", () => {
     const s = await loadReportSummary(out);
     expect(s.routeMap.map((r) => `${r.httpMethod} ${r.path} ${r.handler}`).sort()).toEqual([
       "GET /v1/cars/{id} GetCar",
+      "GET /v1/garages/{garage_id}/cars/{id} GetCar",
       "POST /acme.cars.v1.CarService/CreateCar CreateCar",
       "POST /acme.cars.v1.CarService/GetCar GetCar",
       "POST /acme.cars.v1.CarService/WatchCars WatchCars",
@@ -40,6 +41,7 @@ describe.skipIf(!existsSync(fixture))("sample-grpc", () => {
     const joins = s.symbolLinks.filter((l) => l.strategy === "spec-join").map((l) => `${l.sourceSymbol} -> ${l.targetFile} ${l.targetSymbol}`);
     expect(joins.sort()).toEqual([
       "route:GET /v1/cars/{id} -> go-cars/server/cars.go CarServer.GetCar",
+      "route:GET /v1/garages/{garage_id}/cars/{id} -> go-cars/server/cars.go CarServer.GetCar",
       "route:POST /acme.cars.v1.CarService/CreateCar -> go-cars/server/cars.go CarServer.CreateCar",
       "route:POST /acme.cars.v1.CarService/GetCar -> go-cars/server/cars.go CarServer.GetCar",
       "route:POST /acme.cars.v1.CarService/WatchCars -> go-cars/server/cars.go CarServer.WatchCars",
@@ -52,6 +54,7 @@ describe.skipIf(!existsSync(fixture))("sample-grpc", () => {
       "dotnet-caller/GreeterCaller.cs POST /helloworld.Greeter/SayHello",
       "py-greeter/greeter_client.py POST /helloworld.Greeter/SayHello",
       "web/src/cars.ts GET /v1/cars/${id}",
+      "web/src/cars.ts GET /v1/garages/${garageId}/cars/${id}",
       "web/src/cars.ts POST /v1/cars",
     ]);
     // A stub call traces on to the server method implementing the rpc, across languages.

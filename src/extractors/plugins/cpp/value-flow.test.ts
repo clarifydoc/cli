@@ -495,8 +495,10 @@ void Referee::play() {
     substitute(whistle, 4);
 }
 `;
-  const found = buildSymbolLinks([read(src, "match.cpp")]).filter((l) => l.strategy === "value-flow").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`);
-  it("a later call that has no row of its own binds nothing of an overloaded callee", () => {
-    expect(found.filter((l) => l.endsWith("-> whistle"))).toEqual([]);
+  const found = buildSymbolLinks([read(src, "match.cpp")]).filter((l) => l.strategy === "value-flow").map((l) => `${l.sourceSymbol}@${l.sourceLine} ${l.callName} -> ${l.targetSymbol}`);
+  it("each call binds the overload it selects, never a sibling's formals", () => {
+    // Both calls fit `substitute(cb, int)` (line 9); the `(int, cb)` overload (line 10) receives nothing.
+    expect(found.filter((l) => l.endsWith("-> whistle"))).toEqual(["Referee.substitute@9 cb -> whistle"]);
+    expect(found.filter((l) => l.startsWith("Referee.substitute@10"))).toEqual([]);
   });
 });

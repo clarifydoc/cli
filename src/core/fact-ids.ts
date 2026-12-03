@@ -1,3 +1,4 @@
+import { byOrdinal } from "./ordinal.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 /**
@@ -66,7 +67,7 @@ export function factsOf(summary: ProjectAnalysis): Map<string, Fact> {
   for (const d of summary.symbolDataAccess ?? []) add("access", `${d.file}::${d.symbol} → ${d.entity}`, `${d.symbol} ${d.access ?? "reaches"} ${d.entity}`, d.file, d.symbolLine);
   // A decorator application, grouped by the definition it names (the order they are added in).
   const applied = (summary.symbolLinks ?? []).filter((l) => l.relation === "decorates" && l.decorator);
-  applied.sort((a, b) => `${a.targetFile}\0${a.targetSymbol}\0${a.sourceFile}\0${a.sourceLine}`.localeCompare(`${b.targetFile}\0${b.targetSymbol}\0${b.sourceFile}\0${b.sourceLine}`));
+  applied.sort((a, b) => byOrdinal(a.targetFile, b.targetFile) || byOrdinal(a.targetSymbol, b.targetSymbol) || byOrdinal(a.sourceFile, b.sourceFile) || a.sourceLine - b.sourceLine);
   for (const l of applied) {
     add("decorator", `${l.sourceFile}::${l.sourceSymbol} @ ${l.callName} → ${l.targetFile}::${l.targetSymbol}`, `${l.sourceSymbol} is decorated by @${l.decorator} → ${l.targetFile}:${l.targetSymbol}`, l.sourceFile, l.sourceLine);
   }
