@@ -287,16 +287,21 @@ interface ArgUse { index: number; cell: number; name?: string; elements?: boolea
  */
 export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
   const first = solve(host, false);
-  if (!first.repeated) return first.links;
-  const seen = new Set(first.links.map((l) => `${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}\0${l.targetFile}\0${l.targetSymbol}`));
-  const more = solve(host, true).links.filter((l) => !seen.has(`${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}\0${l.targetFile}\0${l.targetSymbol}`));
+  if (!first.again) return first.links;
+  const seen = new Set(first.links.map(linkKey));
+  const more = solve(host, true).links.filter((l) => !seen.has(linkKey(l)));
   return more.length > 0 ? [...first.links, ...more] : first.links;
 }
 
-function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[]; repeated: boolean } {
+/** One link of a solve: its invoke site and its target; what the two solves are merged by. */
+function linkKey(l: SymbolLink): string {
+  return `${callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName)}\0${l.targetFile}\0${l.targetSymbol}`;
+}
+
+/** `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. */
+function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[]; again: boolean } {
   const { analyses } = host;
-  let repeated = false;
-  if (!hasValueFlowFacts(analyses)) return { links: [], repeated };
+  if (!hasValueFlowFacts(analyses)) return { links: [], again: false };
 
   const ask: CallableQuestions = { isFunctionType: host.isFunctionType ?? NOTHING_CALLABLE.isFunctionType, isCallableMember: host.isCallableMember ?? NOTHING_CALLABLE.isCallableMember, callableFieldNames: host.callableFieldNames };
   const scopes: Scope[] = [];
@@ -825,23 +830,37 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     }
   }
   // The callees the name tiers found bind their formals and result cells.
+  /** The callee base names of each file with more than one function or method of that name, per file, built once. */
+  const overloadedNames = new Map<string, Set<string>>();
   /** Whether the callee shares its name with another function or method of its file: a later call may select another one. */
   const overloaded = (callee: string): boolean => {
     const at = callee.indexOf("\0");
-    const a = analysisAt.get(callee.slice(0, at));
-    if (!a) return false;
-    const base = callee.slice(at + 1).replace(/\(.*$/s, "");
-    let count = 0;
-    for (const f of a.functions) if (f.name.replace(/\(.*$/s, "") === base && ++count > 1) return true;
-    for (const c of a.classes) for (const m of c.methods) if (`${c.name}.${m.name}`.replace(/\(.*$/s, "") === base && ++count > 1) return true;
-    return false;
+    const file = callee.slice(0, at);
+    let names = overloadedNames.get(file);
+    if (!names) {
+      names = new Set();
+      const a = analysisAt.get(file);
+      if (a) {
+        const seenNames = new Set<string>();
+        const note = (name: string): void => {
+          const base = name.replace(/\(.*$/s, "");
+          if (seenNames.has(base)) names!.add(base); else seenNames.add(base);
+        };
+        for (const f of a.functions) note(f.name);
+        for (const c of a.classes) for (const m of c.methods) note(`${c.name}.${m.name}`);
+      }
+      overloadedNames.set(file, names);
+    }
+    return names.has(callee.slice(at + 1).replace(/\(.*$/s, ""));
   };
   // A call whose arguments are stated at a line of its own that carries no link (a repeated call of one callee in a function)
   // binds the formals of the callee the function's call of that name resolved to.
+  const repeatedUses: ArgUse[] = [];
   for (const site of sitesWithFacts) {
     const own = staticCallees.get(site);
     if (own) { for (const callee of own) addCallee(site, callee); continue; }
-    if (!argsOfSite.has(site)) continue;
+    const args = argsOfSite.get(site);
+    if (!args) continue;
     // Only a name the function's call resolved to one callee: with several (overloads) the later call's own arguments
     // pick one and this solver does not, so it binds none. Its results are never bound here.
     const [file, symbol, , call] = site.split("\0");
@@ -849,7 +868,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     if (named?.size !== 1) continue;
     for (const callee of named) {
       if (overloaded(callee)) continue;
-      repeated = true;
+      repeatedUses.push(...args);
       if (withRepeated) addCallee(site, callee, true);
     }
   }
@@ -859,7 +878,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   while (head < queue.length) {
     if (steps > budget) {
       host.note?.(`value-flow: work budget of ${budget} steps exhausted; no value-flow links emitted`);
-      return { links: [], repeated };
+      return { links: [], again: repeatedUses.length > 0 };
     }
     const c = queue[head++]!;
     queued.delete(c);
@@ -875,6 +894,15 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     }
     if (head > 4096 && head * 2 > queue.length) { queue.splice(0, head); head = 0; }
   }
+
+  // The repeated calls' extra edges start at an argument's cell, its elements or its members: from cells that hold nothing
+  // when the plain fixpoint ends they add nothing (a cell only fills through an edge whose source already holds something).
+  const holds = (c: number | undefined): boolean => c !== undefined && (poisoned.has(c) || pseudoDropped.has(c) || !!pts[c]?.size);
+  const again = !withRepeated && repeatedUses.some((a) => {
+    if (holds(a.cell)) return true;
+    const key = cellKeys[a.cell]!;
+    return (a.elements === true && holds(cellIds.get(`${key}.[]`))) || !!membersOfBase.get(key)?.some((m) => holds(m.cell));
+  });
 
   // ── Links ────────────────────────────────────────────────────────────────
   const out: SymbolLink[] = [];
@@ -893,7 +921,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         // (`const old = x.f; x.f = () => old()`) would call itself. A named function handing itself on
         // (`array_map($this->walk(...), $nodes)` inside `walk`) is real recursion and keeps its link.
         if (target.file === inv.scope.file && target.symbol === inv.scope.symbol && target.symbol.startsWith("<")) continue;
-        const key = `${inv.key}\0${target.file}\0${target.symbol}`;
+        const key = `${inv.key}\0${target.file}\0${target.symbol}`; // the `linkKey` of the link below
         if (emitted.has(key)) continue;
         emitted.add(key);
         out.push({
@@ -904,5 +932,5 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       }
     }
   }
-  return { links: out, repeated };
+  return { links: out, again };
 }
