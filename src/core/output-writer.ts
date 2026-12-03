@@ -1,6 +1,6 @@
-import { writeFile, mkdir, access, open, rename, rm } from "fs/promises";
+import { writeFile, mkdir, access, open, rename, rm, readdir, stat } from "fs/promises";
 import { writeJsonStream } from "./json-stream.js";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { resolve, dirname, join, relative, isAbsolute } from "path";
 import type {
   FileAnalysis,
@@ -136,19 +136,89 @@ export function serializeFileAnalysis(analysis: FileAnalysis, options: OutputOpt
   return options.pretty ? JSON.stringify(analysis, null, 2) : JSON.stringify(analysis);
 }
 
+/** The sibling an output file is written to before it is renamed over its final name. */
+function partialPathOf(outPath: string): string {
+  return `${outPath}.${process.pid}.partial`;
+}
+
 /**
- * Write one output file, making its directory when it is not there yet. The
- * directory exists for every file but the first one written into it, so the
- * file is written first and the directory made only on a miss.
+ * The one temp-and-rename write every output file goes through: `write` fills `<name>.<pid>.partial` beside
+ * the final path (made with its directory when that is not there yet — it exists for every file but the first
+ * in it, so the directory is made only on a miss), and a rename puts it in place. A run killed mid-write, or a
+ * writer that throws, leaves the previous file whole; a killed run's leftover is swept by `sweepPartialFiles`.
  */
-export async function writeOutputFile(outPath: string, data: string | Uint8Array): Promise<void> {
+export async function atomicWrite(outPath: string, write: (partial: string) => Promise<void>): Promise<void> {
+  const partial = partialPathOf(outPath);
   try {
-    await writeFile(outPath, data, "utf-8");
+    try {
+      await write(partial);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      await mkdir(dirname(outPath), { recursive: true });
+      await write(partial);
+    }
+    await rename(partial, outPath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    await mkdir(dirname(outPath), { recursive: true });
-    await writeFile(outPath, data, "utf-8");
+    await rm(partial, { force: true });
+    throw err;
   }
+}
+
+/** `atomicWrite` for a worker thread, which has nothing else in hand. */
+function atomicWriteSync(outPath: string, data: Uint8Array): void {
+  const partial = partialPathOf(outPath);
+  try {
+    try {
+      writeFileSync(partial, data);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(partial, data);
+    }
+    renameSync(partial, outPath);
+  } catch (err) {
+    rmSync(partial, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * Delete the `*.partial` files under the output directory last modified before `before` (ms since the epoch):
+ * what a killed run left. The caller holds the analysis lock, so no live writer owns one; a file newer than
+ * `before` is left alone all the same.
+ */
+export async function sweepPartialFiles(outputDir: string, before: number): Promise<number> {
+  let removed = 0;
+  const walk = async (dir: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.name.endsWith(".partial")) {
+        try {
+          if ((await stat(full)).mtimeMs < before) {
+            await rm(full, { force: true });
+            removed++;
+          }
+        } catch {
+          // gone already
+        }
+      }
+    }
+  };
+  await walk(resolve(outputDir));
+  return removed;
+}
+
+/** Write one output file (atomically), making its directory when it is not there yet. */
+export async function writeOutputFile(outPath: string, data: string | Uint8Array): Promise<void> {
+  await atomicWrite(outPath, (partial) => writeFile(partial, data, "utf-8"));
 }
 
 /** One output file to write: its bytes, where they go, and the key its writer answers a failure under. */
@@ -180,13 +250,7 @@ export function writeOutputFilesSync(files: readonly OutputFile[]): OutputWriteR
     try {
       // Bytes handed to another thread and back are gone from this one: an analysis is never empty.
       if (file.data.byteLength === 0) throw new Error("its JSON was handed to a worker that died");
-      try {
-        writeFileSync(file.path, file.data);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-        mkdirSync(dirname(file.path), { recursive: true });
-        writeFileSync(file.path, file.data);
-      }
+      atomicWriteSync(file.path, file.data);
     } catch (err) {
       unwritten.push({ key: file.key, error: (err as Error).message });
     }
@@ -216,24 +280,26 @@ const TEXT_WRITE_CHUNK = 1 << 23;
  * (a slice never ends inside a surrogate pair) with that buffer never made.
  */
 export async function writeTextFile(outPath: string, text: string): Promise<void> {
-  if (text.length <= TEXT_WRITE_CHUNK) {
-    await writeFile(outPath, text, "utf-8");
-    return;
-  }
-  const handle = await open(outPath, "w");
-  try {
-    for (let start = 0; start < text.length; ) {
-      let end = Math.min(start + TEXT_WRITE_CHUNK, text.length);
-      if (end < text.length) {
-        const last = text.charCodeAt(end - 1);
-        if (last >= 0xd800 && last < 0xdc00) end--;
-      }
-      await handle.write(text.slice(start, end));
-      start = end;
+  await atomicWrite(outPath, async (partial) => {
+    if (text.length <= TEXT_WRITE_CHUNK) {
+      await writeFile(partial, text, "utf-8");
+      return;
     }
-  } finally {
-    await handle.close();
-  }
+    const handle = await open(partial, "w");
+    try {
+      for (let start = 0; start < text.length; ) {
+        let end = Math.min(start + TEXT_WRITE_CHUNK, text.length);
+        if (end < text.length) {
+          const last = text.charCodeAt(end - 1);
+          if (last >= 0xd800 && last < 0xdc00) end--;
+        }
+        await handle.write(text.slice(start, end));
+        start = end;
+      }
+    } finally {
+      await handle.close();
+    }
+  });
 }
 
 /** Write a fixed-name JSON artifact into the output dir. */
@@ -247,14 +313,7 @@ async function writeJson(
 
   // Streamed (no whole-file string), into a sibling file renamed on success: a value that cannot be
   // serialized leaves the previous artifact untouched, as stringify-then-write did.
-  const partial = `${outPath}.partial`;
-  try {
-    await writeJsonStream(partial, data, options.pretty ? 2 : 0);
-    await rename(partial, outPath);
-  } catch (err) {
-    await rm(partial, { force: true });
-    throw err;
-  }
+  await atomicWrite(outPath, (partial) => writeJsonStream(partial, data, options.pretty ? 2 : 0));
   return outPath;
 }
 

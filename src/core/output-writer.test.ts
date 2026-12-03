@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { writeTextFile } from "./output-writer.js";
+import { atomicWrite, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile } from "./output-writer.js";
 
 describe("writeTextFile", () => {
   it("writes the bytes writeFile would, with a surrogate pair on a slice boundary", async () => {
@@ -16,6 +16,61 @@ describe("writeTextFile", () => {
       expect(Buffer.compare(readFileSync(path), Buffer.from(text, "utf-8"))).toBe(0);
       await writeTextFile(path, "");
       expect(readFileSync(path).length).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("atomic output writes", () => {
+  it("leaves the previous file whole when the writer stops between write and rename", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atomic-"));
+    try {
+      const path = join(dir, "club.json");
+      await writeOutputFile(path, '{"club":"old"}');
+      await expect(
+        atomicWrite(path, async (partial) => {
+          writeFileSync(partial, '{"club":"ne');
+          throw new Error("killed");
+        }),
+      ).rejects.toThrow("killed");
+      expect(readFileSync(path, "utf-8")).toBe('{"club":"old"}');
+      expect(readdirSync(dir)).toEqual(["club.json"]);
+      await writeOutputFile(path, '{"club":"new"}');
+      expect(readFileSync(path, "utf-8")).toBe('{"club":"new"}');
+      expect(readdirSync(dir)).toEqual(["club.json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes through the worker writer and a new directory without a leftover", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atomic-sync-"));
+    try {
+      const path = join(dir, "league", "match.json");
+      expect(writeOutputFilesSync([{ key: "m", path, data: Buffer.from("{}") }])).toEqual({ unwritten: [] });
+      expect(readFileSync(path, "utf-8")).toBe("{}");
+      expect(readdirSync(join(dir, "league"))).toEqual(["match.json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sweeps partial files older than the run's start and keeps newer ones and real files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atomic-sweep-"));
+    try {
+      mkdirSync(join(dir, "src"));
+      const stale = join(dir, "src", "garage.ts.json.4242.partial");
+      const fresh = join(dir, "report.html.99.partial");
+      writeFileSync(stale, "{");
+      writeFileSync(fresh, "<");
+      writeFileSync(join(dir, "src", "garage.ts.json"), "{}");
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(stale, old, old);
+      expect(await sweepPartialFiles(dir, Date.now() - 30_000)).toBe(1);
+      expect(existsSync(stale)).toBe(false);
+      expect(existsSync(fresh)).toBe(true);
+      expect(existsSync(join(dir, "src", "garage.ts.json"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
