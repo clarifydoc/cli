@@ -13,6 +13,7 @@ import {
   type TypeRefContext,
 } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
+import { dropShadowed } from "../extractors/shared/type-ref-helpers.js";
 import { declaredSupertypes } from "./typed-receivers.js";
 
 /**
@@ -66,6 +67,8 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
   const filePath = a.filePath;
   const classSymbol = cls.name;
   const baseCtx: TypeRefContext = { filePath, language, line: cls.line, sourceSymbol: classSymbol, sourceClass: cls.name };
+  const shadow = boundNames(cls);
+  const start = refs.length;
 
   // Only what the class declares is a supertype; an entity extractor's relation
   // targets in `implements` are associations, referenced from the relation's field.
@@ -81,9 +84,18 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
     }
   }
 
+  // A type parameter the class binds (`class Squad<Car>`) is a placeholder in its supertypes and fields, not the project class of that name.
+  dropShadowed(refs, start, shadow);
+
   for (const method of cls.methods ?? []) {
-    emitFunctionRefs(method, filePath, language, `${classSymbol}.${method.name}`, cls.name, refs);
+    emitFunctionRefs(method, filePath, language, `${classSymbol}.${method.name}`, cls.name, refs, shadow);
   }
+}
+
+/** The names a class's or function's own type-parameter list binds. */
+function boundNames(decl: { typeParameterNames?: string[]; typeParameters?: string[]; generic?: { typeParams: string[] } }): ReadonlySet<string> | undefined {
+  const names = [...(decl.typeParameterNames ?? []), ...(decl.typeParameters ?? []), ...(decl.generic?.typeParams ?? [])];
+  return names.length > 0 ? new Set(names) : undefined;
 }
 
 /**
@@ -96,12 +108,18 @@ function emitFunctionRefs(
   sourceSymbol: string,
   sourceClass: string | undefined,
   refs: TypeReference[],
+  /** The type parameters the enclosing class binds. */
+  classShadow?: ReadonlySet<string>,
 ): void {
   const ctx: TypeRefContext = { filePath, language, line: fn.line, sourceSymbol, sourceClass };
+  const own = boundNames(fn);
+  const start = refs.length;
   for (const param of fn.params ?? []) {
     if (param.type) emitTypeRefs(param.type, "parameter", ctx, refs);
   }
   if (fn.returnType) emitTypeRefs(fn.returnType, "return", ctx, refs);
+  // `pick<Player>(p: Player): Player`: the name is the function's placeholder, whatever class of that name the project has.
+  dropShadowed(refs, start, own && classShadow ? new Set([...own, ...classShadow]) : own ?? classShadow);
   // A test suite describing a type (`RSpec.describe Club do`) exercises it.
   if (fn.testCase?.subject) emitTypeRefs(fn.testCase.subject, "variable", ctx, refs);
 }

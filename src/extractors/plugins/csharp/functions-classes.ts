@@ -1,5 +1,6 @@
 import { markMarkedTests } from "../shared/test-attributes.js";
 import { boundedType, typeParameterBounds } from "./type-bounds.js";
+import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { constantString } from "./constant-expr.js";
 import { attachCommandHandlers } from "./command-handlers.js";
 import type { Node } from "web-tree-sitter";
@@ -380,6 +381,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
       calls: extractCalls(body, "csharp"),
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...typeParameterNamesField(node),
     };
     if (!body && this.hasModifier(node, "abstract")) fn.abstract = true;
     const explicit = node.namedChildren.find((c) => c.type === "explicit_interface_specifier");

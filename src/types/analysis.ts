@@ -1799,6 +1799,12 @@ export interface FunctionInfo {
    */
   generic?: { typeParams: string[]; params: Array<string | null> };
   /**
+   * The names this declaration's own type-parameter list binds (`function pick<Player>(p: Player)`, Java
+   * `<Player> void pick(Player p)`, Python `def pick[Player]`): inside it each is a placeholder, so a written
+   * type of that name is no reference to a project class of the same name. Omitted for a non-generic function.
+   */
+  typeParameterNames?: string[];
+  /**
    * The return type as written, when `returnType` keeps less of it (Go strips `[]*Club` to `Club`): the declared
    * collection or pointer the linker reads an element of. Absent when `returnType` already says it all.
    */
@@ -2359,6 +2365,12 @@ export interface ClassInfo {
    * states with them. Absent on a non-generic class.
    */
   typeParameters?: string[];
+  /**
+   * The names the class's own type-parameter list binds, in any language (`class Squad<Car>`, `class Squad[Car]`):
+   * what the class's members write as one is a placeholder, no project class of that name. `typeParameters`
+   * holds the same names where a plugin reads them for generic substitution. Omitted on a non-generic class.
+   */
+  typeParameterNames?: string[];
   decorators: string[];
   methods: FunctionInfo[];
   properties: PropertyInfo[];

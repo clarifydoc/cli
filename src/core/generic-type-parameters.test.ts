@@ -1,0 +1,119 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { analyze } from "./analyzer.js";
+import { loadReportSummary } from "./report-payload.js";
+import type { ProjectAnalysis } from "../types/analysis.js";
+
+/**
+ * A name a generic declaration binds (`function pick<Player>(p: Player)`, `def pick[Player]`, Java `<Player> void pick`)
+ * is a placeholder inside it: no type reference to, and no class-graph edge into, a project class of that name. A real
+ * `Player` outside the generic scope still is one.
+ */
+const FILES: Record<string, string> = {
+  "models.ts": `export class Player { name = ""; }
+export class Car { wheels = 4; }
+`,
+  "generic.ts": `import { Player, Car } from "./models";
+export function pick<Player>(p: Player): Player { return p; }
+export class Squad<Car> {
+  items: Car[] = [];
+  add(c: Car): void { this.items.push(c); }
+  find<Player>(p: Player): Player { const q: Player = p; return q; }
+}
+export function real(p: Player): Car { return new Car(); }
+`,
+  "models.py": `class Player:
+    name: str = ""
+
+class Car:
+    wheels: int = 4
+`,
+  "generic.py": `from models import Player, Car
+
+def pick[Player](p: Player) -> Player:
+    return p
+
+class Squad[Car]:
+    items: list[Car]
+    def add(self, c: Car) -> None:
+        self.items.append(c)
+
+def real(p: Player) -> Car:
+    return Car()
+
+class Pit:
+    garage: Car
+`,
+  "Player.java": `public class Player { }
+`,
+  "Car.java": `public class Car { }
+`,
+  "Generic.java": `import java.util.List;
+public class Generic<Car> {
+  private List<Car> items;
+  public <Player> Player pick(Player p) { Player q = p; return q; }
+  public Player real(Player p) { return p; }
+}
+`,
+  "Player.cs": `class Player { }
+`,
+  "Car.cs": `class Car { }
+`,
+  "Generic.cs": `class Generic<Car> {
+  public Car Held;
+  public Player Pick<Player>(Player p) { return p; }
+  public Player Real(Player p) { return p; }
+}
+`,
+};
+
+describe("generic type parameters are not type references", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-generic-tp-"));
+    for (const [rel, text] of Object.entries(FILES)) {
+      await mkdir(dirname(join(dir, "repo", rel)), { recursive: true });
+      await writeFile(join(dir, "repo", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "repo"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 180_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** `source->target` class-graph edges leaving a node declared in `file` (a file's own functions are the file node). */
+  const edges = (file: string): string[] => {
+    const nodes = new Map((summary.classGraph?.nodes ?? []).map((n) => [n.id, n]));
+    return (summary.classGraph?.edges ?? [])
+      .filter((e) => nodes.get(e.source)?.filePath === file)
+      .map((e) => `${nodes.get(e.source)?.name}->${nodes.get(e.target)?.name}`)
+      .sort();
+  };
+
+  it("TypeScript: skips a placeholder named like a class, keeps the real use", () => {
+    // `real` alone reaches the classes (its parameter, return and `new`); `pick`, `Squad` and `find` reach none.
+    expect(edges("generic.ts")).toEqual(["generic.ts->Car", "generic.ts->Player"]);
+  });
+
+  it("Python: skips a PEP 695 placeholder, keeps the real use and one row per field", () => {
+    expect(edges("generic.py")).toEqual(["Pit->Car", "generic.py->Car", "generic.py->Player"]);
+  });
+
+  it("Python: counts a class-body annotation once, as the field", () => {
+    const nodes = new Map((summary.classGraph?.nodes ?? []).map((n) => [n.id, n]));
+    const edge = (summary.classGraph?.edges ?? []).find((e) => nodes.get(e.source)?.name === "Pit" && nodes.get(e.target)?.name === "Car");
+    expect(edge?.byKind).toEqual({ field: 1 });
+  });
+
+  it("Java: skips the method's and the class's placeholders", () => {
+    expect(edges("Generic.java")).toEqual(["Generic->Player"]);
+  });
+
+  it("C#: skips the method's and the class's placeholders", () => {
+    expect(edges("Generic.cs")).toEqual(["Generic->Player"]);
+  });
+});

@@ -58,6 +58,7 @@ import { destructuredParamTypes, objectTypesOf, paramNameSet, type ObjectTypes }
 import { awaitedCall } from "./node-utils.js";
 import { callbackTarget } from "./call-hooks.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
+import { typeParameterNamesOf } from "../shared/type-parameter-bounds.js";
 
 /** A local variable whose type the body states (see `FunctionInfo.localTypes`). */
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -2162,6 +2163,7 @@ function functionTypeOf(member: Node): Node | null {
  * consumers expect, and the rest ride along in `implements` so the impl map can match on either.
  */
 function interfaceInfo(name: string, bases: string[], methods: FunctionInfo[], properties: PropertyInfo[], isExported: boolean, node: Node): ClassInfo {
+  const typeParameterNames = typeParameterNamesOf(node);
   return {
     name,
     extends: bases[0] ?? null,
@@ -2173,6 +2175,7 @@ function interfaceInfo(name: string, bases: string[], methods: FunctionInfo[], p
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
     kind: "interface",
+    ...(typeParameterNames ? { typeParameterNames } : {}),
   };
 }
 
@@ -2934,6 +2937,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const getter = composableGetterOf(body);
     const effects = withJsDocThrows(memberEffectsOf(body, params, typedLocalNames(localTypes)), doc, node.startPosition.row + 1);
     const accessor = accessorOf(node);
+    const typeParameterNames = typeParameterNamesOf(node);
     return {
       name,
       params,
@@ -2944,6 +2948,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       calls,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(accessor ? { accessor } : {}),
       ...(localTypes ? { localTypes } : {}),
       ...(valueFlow ? { valueFlow } : {}),
@@ -3008,6 +3013,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const derivedLocals = composableLocals(funcNode, returnedMembers);
     const getter = skip ? undefined : composableGetterOf(body);
     const effects = withJsDocThrows(memberEffectsOf(body, params, typedLocalNames(localTypes), { skip }), doc, funcNode.startPosition.row + 1);
+    const typeParameterNames = typeParameterNamesOf(funcNode);
     return {
       name,
       params,
@@ -3018,6 +3024,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       calls,
       line: funcNode.startPosition.row + 1,
       endLine: funcNode.endPosition.row + 1,
+      ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(localTypes ? { localTypes } : {}),
       ...(valueFlow ? { valueFlow } : {}),
       ...(effects ?? {}),
@@ -3517,7 +3524,9 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
 
   /** A bodiless function, as an interface or an object type alias states one. */
   private signatureFn(name: string, params: Node | null, returnType: string | null, at: Node): FunctionInfo {
+    const typeParameterNames = typeParameterNamesOf(at);
     return {
+      ...(typeParameterNames ? { typeParameterNames } : {}),
       name,
       params: this.extractJsParams(params),
       returnType,
@@ -3707,6 +3716,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           if (segment) templates.push(segment);
           const { calls, localTypes, returnedSpreads, returnedFrom, valueFlow } = finishBody(extractCalls(methodBody, "typescript"), methodBody, paramNames, this.ctx, params);
           const effects = withJsDocThrows(memberEffectsOf(methodBody, params, typedLocalNames(localTypes), { initializer: methodName === "constructor" }), memberDoc, member.startPosition.row + 1);
+          const typeParameterNames = typeParameterNamesOf(member);
           methods.push({
             name: methodName,
             params,
@@ -3717,6 +3727,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             calls,
             line: member.startPosition.row + 1,
             endLine: member.endPosition.row + 1,
+            ...(typeParameterNames ? { typeParameterNames } : {}),
             ...(member.children.some((c) => c.type === "static") ? { isStatic: true as const } : {}),
             // `get size() {…}` / `set size(v) {…}` is one property, never two overloads (`FunctionInfo.accessor`).
             ...(accessorOf(member) ? { accessor: accessorOf(member)! } : {}),
@@ -3741,6 +3752,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           // subclass implements. Kept (without calls) so a call through an
           // abstract-class-typed dependency has a declaration to land on.
           abstractMembers++;
+          const abstractTypeParameters = typeParameterNamesOf(member);
           methods.push({
             name: member.childForFieldName("name")?.text ?? "anonymous",
             params: this.extractJsParams(member.childForFieldName("parameters")),
@@ -3752,6 +3764,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             line: member.startPosition.row + 1,
             endLine: member.endPosition.row + 1,
             abstract: true,
+            ...(abstractTypeParameters ? { typeParameterNames: abstractTypeParameters } : {}),
           });
         } else if (member.type === "public_field_definition" || member.type === "field_definition") {
           if (member.children.some((c) => c.type === "abstract")) abstractMembers++;
@@ -3846,6 +3859,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       (classDoc !== null && jsDocIsInterface(classDoc)) ||
       (node.type === "abstract_class_declaration" && abstractMembers > 0 && concreteMembers === 0);
 
+    const typeParameterNames = typeParameterNamesOf(node);
     return {
       name,
       extends: extendsName,
@@ -3856,6 +3870,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       isExported,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(isInterface ? { kind: "interface" as const } : node.type === "abstract_class_declaration" ? { abstract: true as const } : {}),
       ...knownFieldValues(fieldValues),
       ...(superArgs && superArgs.length > 0 ? { superArgs } : {}),

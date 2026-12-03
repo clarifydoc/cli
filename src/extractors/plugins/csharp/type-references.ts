@@ -1,6 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { TypeReference } from "../../../types/analysis.js";
-import { emitParsed, findChildByType, lineOf } from "../../shared/type-ref-helpers.js";
+import { dropShadowed, emitParsed, findChildByType, lineOf, withTypeParameters } from "../../shared/type-ref-helpers.js";
 
 /**
  * AST-level type-reference walker for C#: local declarations, casts,
@@ -12,7 +12,7 @@ export function extractCsharpTypeReferences(
 ): TypeReference[] {
   const refs: TypeReference[] = [];
   if (!tree || !tree.rootNode) return refs;
-  walkCsharp(tree.rootNode, filePath, "(top-level)", undefined, refs);
+  walkCsharp(tree.rootNode, filePath, "(top-level)", undefined, refs, undefined);
   return refs;
 }
 
@@ -22,8 +22,12 @@ function walkCsharp(
   enclosing: string,
   enclosingClass: string | undefined,
   out: TypeReference[],
+  /** Type parameters the enclosing declarations bind: placeholders, not project classes. */
+  shadowed: ReadonlySet<string> | undefined,
 ): void {
   const t = node.type;
+  if (GENERIC_SCOPES.has(t)) shadowed = withTypeParameters(shadowed, node);
+  const mark = out.length;
 
   let here = enclosing;
   let hereClass = enclosingClass;
@@ -73,7 +77,14 @@ function walkCsharp(
     }
   }
 
+  dropShadowed(out, mark, shadowed);
+
   for (const child of node.children) {
-    if (child) walkCsharp(child, filePath, here, hereClass, out);
+    if (child) walkCsharp(child, filePath, here, hereClass, out, shadowed);
   }
 }
+
+const GENERIC_SCOPES: ReadonlySet<string> = new Set([
+  "method_declaration", "local_function_statement", "class_declaration", "interface_declaration", "struct_declaration",
+  "record_declaration", "record_struct_declaration", "delegate_declaration",
+]);

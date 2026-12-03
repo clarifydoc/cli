@@ -1,6 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { Language, TypeReference } from "../../../types/analysis.js";
-import { emitParsed, lineOf } from "../../shared/type-ref-helpers.js";
+import { dropShadowed, emitParsed, lineOf, withTypeParameters } from "../../shared/type-ref-helpers.js";
 
 /**
  * AST-level type-reference walker for Java / Kotlin: local variable
@@ -13,7 +13,7 @@ export function extractJavaKotlinTypeReferences(
 ): TypeReference[] {
   const refs: TypeReference[] = [];
   if (!tree || !tree.rootNode) return refs;
-  walkJavaLike(tree.rootNode, language, filePath, "(top-level)", undefined, refs);
+  walkJavaLike(tree.rootNode, language, filePath, "(top-level)", undefined, refs, undefined);
   return refs;
 }
 
@@ -24,8 +24,12 @@ function walkJavaLike(
   enclosing: string,
   enclosingClass: string | undefined,
   out: TypeReference[],
+  /** Type parameters the enclosing declarations bind: placeholders, not project classes. */
+  shadowed: ReadonlySet<string> | undefined,
 ): void {
   const t = node.type;
+  if (GENERIC_SCOPES.has(t)) shadowed = withTypeParameters(shadowed, node);
+  const mark = out.length;
 
   let here = enclosing;
   let hereClass = enclosingClass;
@@ -74,7 +78,14 @@ function walkJavaLike(
     }
   }
 
+  dropShadowed(out, mark, shadowed);
+
   for (const child of node.children) {
-    if (child) walkJavaLike(child, language, filePath, here, hereClass, out);
+    if (child) walkJavaLike(child, language, filePath, here, hereClass, out, shadowed);
   }
 }
+
+const GENERIC_SCOPES: ReadonlySet<string> = new Set([
+  "method_declaration", "constructor_declaration", "class_declaration", "interface_declaration", "record_declaration",
+  "function_declaration", "object_declaration",
+]);

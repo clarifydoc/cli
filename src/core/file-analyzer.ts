@@ -1022,7 +1022,10 @@ function mergeTypeRefs(
 ): import("../types/analysis.js").TypeReference[] {
   const seen = new Set<string>();
   const out: import("../types/analysis.js").TypeReference[] = [];
+  // A class-body annotation (`items: list[Car]`) is both the declared field and an annotated assignment: one use.
+  const fields = new Set(fileLevel.filter((r) => r.usageKind === "field").map((r) => `${r.typeName}::${r.sourceSymbol}`));
   for (const r of [...fileLevel, ...astLevel]) {
+    if (r.usageKind === "variable" && fields.has(`${r.typeName}::${r.sourceSymbol}`)) continue;
     const key = `${r.typeName}::${r.usageKind}::${r.sourceFile}::${r.sourceLine}::${r.sourceSymbol}`;
     if (seen.has(key)) continue;
     seen.add(key);

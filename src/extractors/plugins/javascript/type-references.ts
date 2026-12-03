@@ -1,6 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { Language, TypeReference } from "../../../types/analysis.js";
-import { emitParsed, findChildByType, lineOf, stripLeadingColon } from "../../shared/type-ref-helpers.js";
+import { dropShadowed, emitParsed, findChildByType, lineOf, stripLeadingColon, withTypeParameters } from "../../shared/type-ref-helpers.js";
 
 /**
  * AST-level type-reference walker for TypeScript / JavaScript. Finds
@@ -15,7 +15,7 @@ export function extractTsTypeReferences(
 ): TypeReference[] {
   const refs: TypeReference[] = [];
   if (!tree || !tree.rootNode) return refs;
-  walkTsLike(tree.rootNode, language, filePath, "(top-level)", undefined, refs);
+  walkTsLike(tree.rootNode, language, filePath, "(top-level)", undefined, refs, undefined);
   return refs;
 }
 
@@ -26,8 +26,12 @@ function walkTsLike(
   enclosing: string,
   enclosingClass: string | undefined,
   out: TypeReference[],
+  /** Type parameters the enclosing declarations bind: their names are placeholders, not project classes. */
+  shadowed: ReadonlySet<string> | undefined,
 ): void {
   const t = node.type;
+  if (GENERIC_SCOPES.has(t)) shadowed = withTypeParameters(shadowed, node);
+  const mark = out.length;
 
   let here = enclosing;
   let hereClass = enclosingClass;
@@ -75,10 +79,19 @@ function walkTsLike(
     }
   }
 
+  // This node's own emissions only: the children below are checked under the scope they open.
+  dropShadowed(out, mark, shadowed);
+
   for (const child of node.children) {
-    if (child) walkTsLike(child, language, filePath, here, hereClass, out);
+    if (child) walkTsLike(child, language, filePath, here, hereClass, out, shadowed);
   }
 }
+
+const GENERIC_SCOPES: ReadonlySet<string> = new Set([
+  "function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function",
+  "method_definition", "class_declaration", "abstract_class_declaration", "class", "interface_declaration",
+  "type_alias_declaration", "method_signature", "abstract_method_signature",
+]);
 
 function extractTsFnTypes(
   fnNode: Node,

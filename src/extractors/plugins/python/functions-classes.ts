@@ -7,6 +7,7 @@ import { extractCalls } from "../../shared/call-graph.js";
 import { scanRequestAccess } from "./request-access.js";
 import { importedModuleLocals, returnedModule } from "./returned-modules.js";
 import { pyStringValue } from "./data-sources.js";
+import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import {
   annotatedAliases,
   typeVarBounds,
@@ -284,6 +285,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       calls: extractCalls(body, "python"),
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...typeParameterNamesField(node),
     };
     // A module-level name the body rebinds (an assignment, loop target, `with … as`, import, `global`) is not what
     // its reads see: the linker never types a call on it by the module's binding.
@@ -493,6 +495,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       isExported: !name.startsWith("_"),
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...typeParameterNamesField(node),
     };
     // `@abstractmethod`: a member its subclasses supply, and a class that has one is never instantiated.
     for (const m of methods) if (m.decorators.some((d) => ABSTRACT_DECORATOR.test(d))) m.abstract = true;

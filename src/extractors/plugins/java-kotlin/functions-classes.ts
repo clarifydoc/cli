@@ -20,6 +20,7 @@ import { expressionFact, koinQualifier, type ExprFact } from "./di-expressions.j
 import { withCallNarrowing } from "./call-hooks.js";
 import { typeVariableArgs } from "./arg-kinds.js";
 import { boundedType, typeParameterBounds } from "./type-bounds.js";
+import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { anonymousBaseOf, anonymousClassName, anonymousRefinesDeclared, isAnonymousClassCreation, mayHoldAnonymousClass } from "./java-anonymous.js";
 import { kotlinDelegationCall, kotlinSuperConstruction } from "./kotlin-delegation.js";
 import { jvmElementFacts, kotlinInvokeCalls, outerFieldLocals } from "./element-types.js";
@@ -272,6 +273,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       isExported,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...typeParameterNamesField(node),
     };
   }
 
@@ -779,6 +781,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       calls,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...typeParameterNamesField(node),
       ...(localTypes.length > 0 ? { localTypes } : {}),
       // `abstract void send(…);` — a class method without a body (an interface's stays unmarked).
       ...(!body && isAbstract(node) ? { abstract: true as const } : {}),
