@@ -24,6 +24,12 @@ service Catalog {
       additional_bindings { get: "/v1/clubs:make" }
     };
   }
+  rpc Replay (GetItemRequest) returns (Item) {
+    option (google.api.http) = <
+      get: "/v1/replays/{id}"
+      additional_bindings: [{ get: "/v1/matches/{id}/replay" }, { post: "/v1/replays" body: "*" }]
+    >;
+  }
   rpc Kickoff (GetItemRequest) returns (Item) {
     option (google.api.http) = { custom { kind: "HEAD" path: "/v1/kickoff" } };
   }
@@ -57,8 +63,12 @@ describe("protobuf services", () => {
       "GET /v1/clubs/{club_id} GetClub shop.v1.Catalog - @18",
       "POST /v1/leagues/{league_id}/clubs GetClub shop.v1.Catalog GetItemRequest @19",
       "GET /v1/clubs:make GetClub shop.v1.Catalog - @20",
-      "POST /shop.v1.Catalog/Kickoff Kickoff shop.v1.Catalog GetItemRequest @23",
-      "HEAD /v1/kickoff Kickoff shop.v1.Catalog - @24",
+      "POST /shop.v1.Catalog/Replay Replay shop.v1.Catalog GetItemRequest @23",
+      "GET /v1/replays/{id} Replay shop.v1.Catalog - @25",
+      "GET /v1/matches/{id}/replay Replay shop.v1.Catalog - @26",
+      "POST /v1/replays Replay shop.v1.Catalog GetItemRequest @26",
+      "POST /shop.v1.Catalog/Kickoff Kickoff shop.v1.Catalog GetItemRequest @29",
+      "HEAD /v1/kickoff Kickoff shop.v1.Catalog - @30",
     ]);
   });
 });

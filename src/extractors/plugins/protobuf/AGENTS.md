@@ -5,7 +5,7 @@ Reads `.proto` with a regex front end (`RegexLangSpec`, `request-schema.ts`); an
 ## Rows
 
 - Each `rpc` is a row at `POST /<pkg>.<Service>/<Method>`, handled by its name: the spec join finds the implementing method.
-- A `google.api.http` binding is one more row at its REST path: the option's own verb, each `additional_bindings` block (with its own `body`) and a `custom { kind path }` verb.
+- A `google.api.http` binding is one more row at its REST path: the option's own verb, each `additional_bindings` block (with its own `body`) and a `custom { kind path }` verb. The text-format openers `{ }`, `< >` and, for `additional_bindings`, a `[ {…}, {…} ]` list are all read.
 - Messages are classes for the request-schema pass.
 
 ## Stubs

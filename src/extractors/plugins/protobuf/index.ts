@@ -28,8 +28,10 @@ import { blankCComments, preparedLines } from "../shared/text-scan.js";
 
 const prepared = preparedLines(blankCComments);
 
-/** The offset of the `}` closing the block whose `{` is at `open`, or -1. */
+/** The offset of the `}` closing the block whose `{` is at `open` (a `<` or `[` opener: its `>` or `]`), or -1. */
 function blockEnd(text: string, open: number): number {
+  const opener = text[open]!;
+  const closer = opener === "<" ? ">" : opener === "[" ? "]" : "}";
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     const c = text[i];
@@ -37,8 +39,8 @@ function blockEnd(text: string, open: number): number {
       const close = text.indexOf(c, i + 1);
       if (close < 0) return -1;
       i = close;
-    } else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) return i;
+    } else if (c === opener) depth++;
+    else if (c === closer && --depth === 0) return i;
   }
   return -1;
 }
@@ -91,7 +93,7 @@ function httpBindings(inner: string, base: number): HttpBinding[] {
   const extra: { txt: string; at: number }[] = [];
   const read = (txt: string, at: number): void => {
     const verb = /\b(get|post|put|patch|delete)\s*:\s*"([^"]+)"/.exec(txt);
-    const custom = verb ? null : /\bcustom\s*:?\s*\{([^}]*)\}/.exec(txt);
+    const custom = verb ? null : /\bcustom\s*:?\s*[{<]([^}>]*)[}>]/.exec(txt);
     const kind = custom ? /\bkind\s*:\s*"([^"]+)"/.exec(custom[1]!)?.[1] : undefined;
     const cpath = custom ? /\bpath\s*:\s*"([^"]+)"/.exec(custom[1]!)?.[1] : undefined;
     const method = verb ? verb[1]!.toUpperCase() : kind?.toUpperCase();
@@ -103,13 +105,22 @@ function httpBindings(inner: string, base: number): HttpBinding[] {
   // The option's own statements: each additional_bindings block cut out, read on its own.
   let own = "";
   let at = 0;
-  const re = /\badditional_bindings\s*:?\s*\{/g;
+  const re = /\badditional_bindings\s*:?\s*[{<[]/g;
   for (let m = re.exec(inner); m; m = re.exec(inner)) {
     const open = m.index + m[0].length - 1;
     const close = blockEnd(inner, open);
     if (close < 0) break;
     own += inner.slice(at, m.index) + " ".repeat(close + 1 - m.index);
-    extra.push({ txt: inner.slice(open + 1, close), at: open + 1 });
+    if (inner[open] === "[") {
+      // `additional_bindings: [{ get: "/a" }, { get: "/b" }]`: each element is a binding of its own.
+      for (let j = open + 1; j < close; j++) {
+        if (inner[j] !== "{" && inner[j] !== "<") continue;
+        const end = blockEnd(inner, j);
+        if (end < 0 || end > close) break;
+        extra.push({ txt: inner.slice(j + 1, end), at: j + 1 });
+        j = end;
+      }
+    } else extra.push({ txt: inner.slice(open + 1, close), at: open + 1 });
     at = close + 1;
     re.lastIndex = close + 1;
   }
@@ -136,7 +147,7 @@ export function extractProtoRoutes(lines: string[]): RouteInfo[] {
       if (m[6] !== "{") continue;
       const close = blockEnd(text, m.index + m[0].length - 1);
       const body = close > 0 ? text.slice(m.index + m[0].length, close) : "";
-      const opt = /option\s*\(\s*google\.api\.http\s*\)\s*=\s*\{/.exec(body);
+      const opt = /option\s*\(\s*google\.api\.http\s*\)\s*=\s*[{<]/.exec(body);
       if (opt) {
         const optOpen = opt.index + opt[0].length - 1;
         const optClose = blockEnd(body, optOpen);
