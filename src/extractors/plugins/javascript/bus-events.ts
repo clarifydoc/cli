@@ -12,6 +12,7 @@ import type { BusEventSite, FileAnalysis, Language, SymbolLink } from "../../../
 import type { DispatchResolver } from "../../dispatch/base.js";
 import { FUNCTION_NODE, paramNames } from "../../shared/node-helpers.js";
 import { resolveTarget, buildFilePathMap } from "../../shared/link-scoring.js";
+import { isTestOrStory } from "../../../core/test-file-detector.js";
 import { EMITTER_NAME_RE } from "./data-sources.js";
 import { innermostAt, spansOf, type SymbolSpan } from "./dispatch.js";
 
@@ -187,9 +188,6 @@ function sharedBundle(analyses: FileAnalysis[], filePathMap: Map<string, string>
   };
 }
 
-/** A listener a click on the emitting side never reaches in production. */
-const TEST_OR_STORY = /(?:^|\/)(?:__tests__|__mocks__|tests?|spec)\/|\.(?:spec|test|stories|story)\.[cm]?[jt]sx?$|\.story\.vue$/;
-
 /**
  * An app-wide event bus: an emit joined to the functions listening to the same event
  * on the same bus (`FileAnalysis.busEvents`). The bus is the module export the emitter
@@ -247,7 +245,7 @@ export class JsEventBusResolver implements DispatchResolver {
       if (!span) return;
       const key = `${bus}\u0000${event}`;
       const list = listeners.get(key) ?? listeners.set(key, []).get(key)!;
-      if (!list.some((l) => l.file === a.filePath && l.span.symbol === span.symbol)) list.push({ file: a.filePath, span, test: TEST_OR_STORY.test(a.filePath) });
+      if (!list.some((l) => l.file === a.filePath && l.span.symbol === span.symbol)) list.push({ file: a.filePath, span, test: isTestOrStory(a.filePath, a.language) });
     };
     for (const a of withSites) {
       for (const s of a.busEvents!) {
@@ -266,7 +264,7 @@ export class JsEventBusResolver implements DispatchResolver {
     const links: SymbolLink[] = [];
     const seen = new Set<string>();
     for (const a of withSites) {
-      const test = TEST_OR_STORY.test(a.filePath);
+      const test = isTestOrStory(a.filePath, a.language);
       for (const s of a.busEvents!) {
         if (s.kind !== "emit") continue;
         const bus = identity(a, s.bus);

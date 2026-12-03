@@ -109,6 +109,55 @@ export function isTestFile(filePath: string, language?: Language): boolean {
   return FOLDER_TEST_PATTERN.test(filePath) && FOLDER_TEST_PATTERN.test(folderRolePrefix(filePath, language));
 }
 
+/** What a path is for, besides production code: the one answer `pathRole` gives. */
+export type PathRole = "test" | "double" | "fixture" | "story" | "sample";
+
+/** Story files by name (`club.stories.tsx`, `Club.story.vue`): a file-name convention, read on the whole path. */
+const STORY_NAME = /\.(?:stories|story)\.[^.\\/]+$/i;
+/** Folders of test doubles, matched on the folder-role prefix only (a `mocks` package below `src/main/java/` is no double). */
+const FOLDER_DOUBLE = /(^|[\\/])(?:mocks?|fakes?|stubs?|__mocks__)[\\/]/;
+/** Folders of test data, matched on the folder-role prefix only. */
+const FOLDER_FIXTURE = /(^|[\\/])(?:tests?[\\/]fixtures|__fixtures__|__mocks__|testdata)[\\/]/;
+/** Folders of examples, samples, demos and benchmarks, matched on the folder-role prefix only. */
+const FOLDER_SAMPLE = /(^|[\\/])(?:examples?|samples?|demos?|bench)[\\/]/i;
+
+const ROLE_FOLDERS: readonly (readonly [RegExp, PathRole])[] = [[FOLDER_DOUBLE, "double"], [FOLDER_FIXTURE, "fixture"], [FOLDER_SAMPLE, "sample"]];
+
+/**
+ * The one role of a path, first match: a story file by name, a test (`isTestFile`: file-name conventions on the
+ * whole path, `test/`, `spec/` and the like on the folder-role prefix), then on the prefix only a test-double
+ * folder, a fixture folder, an example/sample/demo/bench folder; null for production code. A folder segment inside
+ * a package or a routing root (`pages/test/`, `com/example/demo/`) is no role.
+ */
+export function pathRole(filePath: string, language?: Language): PathRole | null {
+  if (STORY_NAME.test(filePath)) return "story";
+  if (isTestFile(filePath, language)) return "test";
+  // A folder role inside the prefix is one inside the whole path: only a path naming one pays for the roots.
+  for (const [re, role] of ROLE_FOLDERS) if (re.test(filePath) && re.test(folderRolePrefix(filePath, language))) return role;
+  return null;
+}
+
+/** Whether the path is test code or a test double's or test data's (what a production caller must not reach by name alone). */
+export function isTestSupport(filePath: string, language?: Language): boolean {
+  const role = pathRole(filePath, language);
+  return role === "test" || role === "double" || role === "fixture";
+}
+
+/** Whether the path is a test file or a story file (a story is demo code, no production caller). */
+export function isTestOrStory(filePath: string, language?: Language): boolean {
+  const role = pathRole(filePath, language);
+  return role === "test" || role === "story";
+}
+
+/**
+ * Whether the path sits in a test-data folder (`tests/fixtures`, `__fixtures__`, `__mocks__`, `testdata`) of the
+ * repository. Such files define symbols that mimic real APIs by design: a heuristic (name-uniqueness) strategy must
+ * never link production code into them; an explicit import still resolves.
+ */
+export function inFixtureFolder(filePath: string, language?: Language): boolean {
+  return FOLDER_FIXTURE.test(filePath) && FOLDER_FIXTURE.test(folderRolePrefix(filePath, language));
+}
+
 /**
  * The stem of the file a test file tests, as its name says (`club_test.go`, `test_club.py`,
  * `ClubTest.java`, `club_spec.rb`, `club.test.ts` → `club` / `Club`): the cross-language

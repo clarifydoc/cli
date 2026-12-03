@@ -1,6 +1,6 @@
 import type { FileAnalysis, ArchLayer, Language, LayerViolation, RuleVerdict } from "../types/analysis.js";
 import { isApiContractLanguage } from "../extractors/registry.js";
-import { isTestFile } from "./test-file-detector.js";
+import { folderRolePrefix, isTestFile } from "./test-file-detector.js";
 import { matchesAnyGlob, type ArchitectureOverrides } from "./project-config.js";
 
 /** A layer token as a path segment — `.` counts as a separator so dotted
@@ -106,6 +106,11 @@ const BASENAME_PATTERNS: [RegExp, ArchLayer, ((isJvm: boolean) => boolean)?][] =
  */
 const TEST_SEGMENT_RE = /(?:^|[/\\])(?:[^/\\]*Tests?|Test[A-Z_0-9][^/\\]*)(?=$|[/\\.])/;
 
+/** A folder of the repository (not a package segment below a source root) or the file itself named like test scaffolding. */
+function isTestScaffolding(path: string, language: Language | undefined): boolean {
+  return TEST_SEGMENT_RE.test(folderRolePrefix(path, language)) || TEST_SEGMENT_RE.test(path.slice(path.lastIndexOf("/") + 1));
+}
+
 /** Which rule placed a file in its layer: a test convention, the repository's config, its name, its folder, what it does, or none. */
 export type LayerTier = "test" | "config" | "name" | "folder" | "content" | "none";
 
@@ -165,7 +170,7 @@ export function classifyFileLayers(
     // is still a test, and tests are exempt from layer violations. Tooling
     // trees and build-config files are equally outside the layered app.
     const overridden = rules.find((r) => matchesAnyGlob(normalized, r.patterns));
-    if (isTestFile(normalized, language) || TEST_SEGMENT_RE.test(normalized)) {
+    if (isTestFile(normalized, language) || isTestScaffolding(normalized, language)) {
       assigned = "test";
       reason = "a test file by its name or folder";
       tier = "test";

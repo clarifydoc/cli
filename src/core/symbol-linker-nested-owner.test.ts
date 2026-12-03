@@ -54,6 +54,21 @@ describe("calls through a nested type's owner path", () => {
   }
 });
 
+describe("two nested namesakes of one file, each called through its owner", () => {
+  for (const [language, ext, method] of [["java", "java", "build"], ["csharp", "cs", "Build"]] as const) {
+    it(`${language}: both calls link, each to its own member, neither a tie`, () => {
+      const both = file(`Both.${ext}`, language, [
+        cls("Left", 1, 10), cls("Builder", 2, 9, [fn(method, 4)]),
+        cls("Right", 11, 20), cls("Builder", 12, 19, [fn(method, 14)]),
+      ]);
+      const garage = file(`Garage.${ext}`, language, [cls("Garage", 1, 9, [fn("go", 3, [call(`Right.Builder.${method}`, 4), call(`Left.Builder.${method}`, 5)])])]);
+      const found = buildSymbolLinks([both, garage]).filter((l) => l.relation !== "reference");
+      expect(found.map((l) => `${l.callName}:${l.targetLine}:${l.confidence}`).sort())
+        .toEqual([`Left.Builder.${method}:4:INFERRED`, `Right.Builder.${method}:14:INFERRED`]);
+    });
+  }
+});
+
 describe("calls through a nested type's owner path: generated classes and inherited owners", () => {
   for (const [language, ext, method] of [["java", "java", "build"], ["csharp", "cs", "Build"]] as const) {
     const garage = (callName: string) => file(`Garage.${ext}`, language, [cls("Garage", 1, 9, [fn("go", 3, [call(callName, 4)])])]);

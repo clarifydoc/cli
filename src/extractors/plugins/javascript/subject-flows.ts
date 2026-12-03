@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { FileAnalysis, Language, SubjectFlows, SymbolLink } from "../../../types/analysis.js";
 import type { DispatchResolver } from "../../dispatch/base.js";
 import { resolveTarget, buildFilePathMap } from "../../shared/link-scoring.js";
+import { isTestOrStory } from "../../../core/test-file-detector.js";
 import { inConstructor, injectedLocals, memberTypes, reactiveCellsOf } from "./reactive-cells.js";
 import { exposedMember } from "./subject-listens.js";
 import { innermost } from "./node-utils.js";
@@ -125,9 +126,6 @@ export function subjectFlows(tree: Tree, sourceText: string, functions: Readonly
   return out;
 }
 
-/** A listener a click on the emitting side never reaches in production. */
-const TEST_OR_STORY = /(?:^|\/)(?:__tests__|__mocks__|tests?|spec|e2e|cypress)\/|\.(?:spec|test|stories|story)\.[cm]?[jt]sx?$/;
-
 /**
  * An RxJS subject a service holds, joined across classes: a `.next(x)` — in the service itself (its own
  * method), or through a service another class holds (`this.leagueSvc.changes$.next(c)`) — runs the callbacks
@@ -196,7 +194,7 @@ export class JsSubjectResolver implements DispatchResolver {
         const line = lineOf(a, l.function);
         if (!key || line === undefined) continue;
         const list = listeners.get(key) ?? listeners.set(key, []).get(key)!;
-        if (!list.some((x) => x.file === a.filePath && x.symbol === l.function)) list.push({ file: a.filePath, symbol: l.function, line, cls: l.class, test: TEST_OR_STORY.test(a.filePath) });
+        if (!list.some((x) => x.file === a.filePath && x.symbol === l.function)) list.push({ file: a.filePath, symbol: l.function, line, cls: l.class, test: isTestOrStory(a.filePath, a.language) });
       }
     }
     if (listeners.size === 0) return [];
@@ -204,7 +202,7 @@ export class JsSubjectResolver implements DispatchResolver {
     const links: SymbolLink[] = [];
     const seen = new Set<string>();
     for (const a of withFlows) {
-      const test = TEST_OR_STORY.test(a.filePath);
+      const test = isTestOrStory(a.filePath, a.language);
       for (const n of a.subjectFlows!.nexts ?? []) {
         const service = n.via ? serviceOf(a, n.class, n.via) : { file: a.filePath, type: n.class };
         const key = service && subjectKey(service.file, service.type, n.field);

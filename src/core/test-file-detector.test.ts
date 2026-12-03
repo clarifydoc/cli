@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isTestFile, testSubjectStem } from "./test-file-detector.js";
+import { inFixtureFolder, isTestFile, isTestOrStory, isTestSupport, pathRole, testSubjectStem } from "./test-file-detector.js";
 
 /**
  * Guards the test-file detector that keeps unit/integration/e2e specs out of
@@ -185,5 +185,42 @@ describe("isTestFile — Java Gradle and Maven integration source sets", () => {
     expect(isTestFile("league-api/src/main/java/com/example/integrationTest/Kickoff.java", "java")).toBe(false);
     expect(isTestFile("league-api/src/testFixtures/java/com/example/league/Club.java", "java")).toBe(false);
     expect(isTestFile("league-api/src/integrationTest/resources/club.json", "java")).toBe(false);
+  });
+});
+
+describe("pathRole: one role per path, folders read inside the repository only", () => {
+  it.each([
+    ["src/test/java/com/league/KickTest.java", "test"],
+    ["pages/test/club.test.tsx", "test"],
+    ["app/__tests__/page.test.tsx", "test"],
+    ["src/Club.stories.tsx", "story"],
+    ["src/Club.story.vue", "story"],
+    ["mocks/ClubApi.ts", "double"],
+    ["src/main/java/com/league/Referee.java", null],
+    ["testdata/clubs.json", "fixture"],
+    ["examples/demo-app/src/main/java/com/league/Kick.java", "sample"],
+  ] as const)("%s is %s", (path, role) => {
+    expect(pathRole(path)).toBe(role);
+  });
+
+  it.each([
+    "pages/test/index.tsx",
+    "app/test/page.tsx",
+    "src/main/java/com/example/demo/Kick.java",
+    "src/main/java/com/league/mocks/ClubStub.java",
+    "src/main/java/com/league/testdata/Clubs.java",
+    "src/main/java/com/example/league/test/Kickoff.java",
+  ])("%s is no role (a URL or package segment)", (path) => {
+    expect(pathRole(path)).toBeNull();
+    expect(isTestSupport(path)).toBe(false);
+    expect(inFixtureFolder(path)).toBe(false);
+  });
+
+  it("reads the folder roles of a repository as test support and fixture folders", () => {
+    expect(isTestSupport("mocks/ClubApi.go")).toBe(true);
+    expect(isTestSupport("src/test/java/com/league/mock/MockClub.java")).toBe(true);
+    expect(inFixtureFolder("tests/fixtures/club.json")).toBe(true);
+    expect(isTestOrStory("src/Club.stories.tsx")).toBe(true);
+    expect(isTestOrStory("src/Club.tsx")).toBe(false);
   });
 });

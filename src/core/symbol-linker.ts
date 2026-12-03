@@ -32,7 +32,7 @@ import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js
 import { commonPrefixLength, extensionFamily, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
-import { isTestFile } from "./test-file-detector.js";
+import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
 import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
 import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
@@ -674,7 +674,7 @@ export function buildSymbolLinks(
         // An abstract base that names the interface and declares none: what runs is the override of each
         // class below it that inherits the interface through it (`ClubRepo extends BaseRepo implements Repo`).
         if (!implMethod) {
-          const implIsTest = TEST_DOUBLE_PATH_RE.test(info.interfaceFile) || isTestFile(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
+          const implIsTest = isTestSupport(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
           for (const target of overridesBelow(ctx, impl.className, impl.classFile, ifaceMethod.name, implIsTest)) {
             links.push({
               sourceFile: info.interfaceFile, sourceSymbol: ifaceSymbol, sourceLine: ifaceMethod.line, callName: ifaceMethod.name,
@@ -1467,7 +1467,7 @@ function buildSymbolIndex(
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: boolean; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string> };
+  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: boolean; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
@@ -1483,8 +1483,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(flags?.ranked ? { ranked: true } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
-      ...(owner?.typeParameters?.length ? { typeParameters: new Set(owner.typeParameters) } : {}) });
+      ...(owner?.typeParameters?.length ? { typeParameters: new Set(owner.typeParameters) } : {}),
+      // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
+      ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number] } : {}) });
   };
+  let twinClasses: Set<string> | undefined;
   for (const a of analyses) {
     const calls = pluginFor(a.language)?.calls;
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
@@ -1496,6 +1499,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const names = new Set<string>();
     const twins = a.functions.some((fn) => names.size === names.add(fn.name).size);
     const nesting = twins ? callableNesting(a) : null;
+    const seenClasses = new Set<string>();
+    twinClasses = undefined;
+    for (const cls of a.classes) if (seenClasses.size === seenClasses.add(cls.name).size) (twinClasses ??= new Set()).add(cls.name);
     for (const fn of a.functions) if (!nesting?.get(fn)?.parent) add(a.filePath, fn.name, fn, typeKey, strict, flags);
     for (const cls of a.classes) {
       for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls);
@@ -1597,8 +1603,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   for (const link of links) {
     const callLeaf = leafOf(link.callName);
-    const list = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
-    if (list) {
+    let list = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
+    // A call through an owner path (`Right.Builder.build`) onto one of two nested namesakes of one file: only the
+    // overloads inside the class the link reaches (a link written otherwise may have named the wrong twin: the
+    // overloads of both stay candidates, as ever).
+    if (list?.some((o) => o.span) && link.strategy === "class-name" && link.callName.split(".").length >= 3) list = list.filter((o) => !o.span || (link.targetLine >= o.span[0] && link.targetLine <= o.span[1]));
+    if (list?.length) {
       // `Club(3)` → `Club.constructor` (Kotlin): the call names the class, the overloads its constructors.
       const dot = link.targetSymbol.lastIndexOf(".");
       const ctorOfCalled = dot > 0 && ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol
@@ -1792,16 +1802,6 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): S
   if (!ctor) return link;
   return { ...link, targetSymbol: `${cls.name}.${ctor.name}`, targetLine: ctor.line, strategy: "constructor", relation: relationForStrategy("constructor") };
 }
-
-/**
- * Files under test-fixture/sample-data directories define symbols that mimic
- * real APIs by design — heuristic (name-uniqueness) strategies must never link
- * production code into them. Explicit imports still resolve normally.
- */
-const TEST_FIXTURE_PATH_RE = /(^|\/)(tests?\/fixtures|__fixtures__|__mocks__|testdata)\//;
-
-/** Directories of generated or hand-written test doubles (mockery's `mocks/`, `fakes/`, `stubs/`). */
-const TEST_DOUBLE_PATH_RE = /(^|\/)(mocks?|fakes?|stubs?|__mocks__|testdata|tests?\/fixtures)\//;
 
 /** Test-class basename conventions some language plugins don't declare
  *  (e.g. Kotest `*Spec.kt`) — supplements `isTestFile` for spec-route joins. */
@@ -2405,7 +2405,7 @@ function isSafeHeuristicTarget(
     // the target is unambiguous, so cross-project resolution is safe to allow for
     // callers that opt in; same-name collisions (count > 1) stay blocked.
     (opts.allowCrossProject || entry.projectId === sourceProjectId) &&
-    !(TEST_FIXTURE_PATH_RE.test(entry.file) && !TEST_FIXTURE_PATH_RE.test(sourceFile)) &&
+    !(inFixtureFolder(entry.file) && !inFixtureFolder(sourceFile)) &&
     // Production code never reaches into a test by name alone (a Flutter `integration_test/` helper).
     !(isTestFile(entry.file, getLanguageForFile(entry.file) ?? undefined) && !isTestFile(sourceFile, getLanguageForFile(sourceFile) ?? undefined))
   );
@@ -3803,6 +3803,11 @@ function classNameMember(
         if (bare && cls && bare.line >= cls.line && bare.line <= cls.endLine && (memberClassOf(ctx, filePath, bare) ?? cls.name) === cls.name) classDef = bare;
       }
       const within = nestedRange?.get(filePath);
+      // The plain key keeps the last of two nested namesakes' members: outside the owner's lines, the member keyed by the twin's own declaration.
+      if (within && !(classDef && classDef.line >= within.line && classDef.line <= within.endLine)) {
+        const twinKey = `${declaredClass}@L${within.line}`;
+        classDef = syms.get(`${twinKey}.self.${methodName}`) ?? syms.get(`${twinKey}.${methodName}`) ?? classDef;
+      }
       if (classDef && (!within || (classDef.line >= within.line && classDef.line <= within.endLine))) {
         // A module declared by several files (two applications each with a `club`): the one nearest the caller, and
         // where two are as near, a guess that says so.
@@ -4909,7 +4914,7 @@ function buildBindingIndex(analyses: FileAnalysis[]): Map<string, IndexedBinding
   };
   for (const a of analyses) {
     if (!a.diBindings || a.diBindings.length === 0) continue;
-    const isTest = isTestFile(a.filePath, a.language) || TEST_FIXTURE_PATH_RE.test(a.filePath);
+    const isTest = isTestFile(a.filePath, a.language) || inFixtureFolder(a.filePath, a.language);
     for (const binding of a.diBindings) {
       if (binding.allInterfaces) {
         decls ??= indexClassDecls(analyses);
@@ -5643,9 +5648,9 @@ function resolvePassedName(
   return { ...link, relation: "passes" };
 }
 
-/** Whether a file is a test file or a test double's (`TEST_DOUBLE_PATH_RE`), by its language. */
+/** Whether a file is a test file or a test double's (`isTestSupport`), by its language. */
 function testFileAt(ctx: LinkContext, file: string): boolean {
-  return TEST_DOUBLE_PATH_RE.test(file) || isTestFile(file, (ctx.languageOf.get(file) ?? "") as Language);
+  return isTestSupport(file, (ctx.languageOf.get(file) ?? "") as Language);
 }
 
 /** A factory the project declares whose returned object literal the source states (`FunctionInfo.returnedMembers`). */
@@ -12007,9 +12012,9 @@ function linkThroughPoint(
   const iface = ctx.interfaceImplMap.get(memberKey(point.typeFile, point.typeName));
   // Production code never dispatches to a test double (a mockery `mocks/`
   // type, a fake in a test file): only real implementations are counted.
-  const sourceIsTest = isTestFile(sourceFile, analysis.language) || TEST_DOUBLE_PATH_RE.test(sourceFile);
+  const sourceIsTest = isTestSupport(sourceFile, analysis.language);
   const impls = (iface?.impls ?? []).filter((im) =>
-    sourceIsTest || !(TEST_DOUBLE_PATH_RE.test(im.classFile) || isTestFile(im.classFile, (ctx.languageOf.get(im.classFile) ?? analysis.language) as Language)),
+    sourceIsTest || !(isTestSupport(im.classFile, (ctx.languageOf.get(im.classFile) ?? analysis.language) as Language)),
   );
   // The one implementation is not the target when it IS the consumer (a
   // decorator holding another instance of its own interface), nor when an
@@ -12070,7 +12075,7 @@ function implementedBelow(
   for (const sub of iface.extendedBy ?? []) {
     if (seen.has(sub)) continue;
     const other = sub.impls.some((im) =>
-      (sourceIsTest || !(TEST_DOUBLE_PATH_RE.test(im.classFile) || isTestFile(im.classFile, (ctx.languageOf.get(im.classFile) ?? "") as Language)))
+      (sourceIsTest || !(isTestSupport(im.classFile, (ctx.languageOf.get(im.classFile) ?? "") as Language)))
       && !baseChain(ctx, im.className, im.classFile).some((c) => c.name === only.className && c.file === only.classFile));
     if (other || implementedBelow(sub, only, sourceIsTest, ctx, seen)) return true;
   }
@@ -12289,7 +12294,7 @@ function overrideBelow(
         const key = memberKey(sub.file, sub.name);
         if (seen.has(key)) continue;
         seen.add(key);
-        if (!sourceIsTest && (TEST_DOUBLE_PATH_RE.test(sub.file) || isTestFile(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
+        if (!sourceIsTest && (isTestSupport(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
         const def = symbolIn(ctx, sub.file, `${sub.name}.${method}`);
         if (def) found.push({ file: sub.file, symbol: def.name, line: def.line });
         else next.push(key);
@@ -12323,7 +12328,7 @@ function concreteBelow(ctx: LinkContext, className: string, classFile: string, s
         const key = memberKey(sub.file, sub.name);
         if (seen.has(key)) continue;
         seen.add(key);
-        if (!sourceIsTest && (TEST_DOUBLE_PATH_RE.test(sub.file) || isTestFile(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
+        if (!sourceIsTest && (isTestSupport(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
         next.push(key);
         const cls = ctx.classAt.get(key);
         if (cls && !cls.abstract && cls.kind !== "interface") out.push(sub);
@@ -12358,7 +12363,7 @@ function overridesBelow(
         const key = memberKey(sub.file, sub.name);
         if (seen.has(key)) continue;
         seen.add(key);
-        if (!sourceIsTest && (TEST_DOUBLE_PATH_RE.test(sub.file) || isTestFile(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
+        if (!sourceIsTest && (isTestSupport(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
         const def = isAbstractMethod(ctx, sub.file, sub.name, method) ? undefined : symbolIn(ctx, sub.file, `${sub.name}.${method}`);
         if (def) found.push({ file: sub.file, symbol: def.name, line: def.line });
         else next.push(key);
@@ -12404,7 +12409,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
       root = l.viaType && l.viaTypeFile ? { name: l.viaType, file: l.viaTypeFile } : { name: owner, file: l.targetFile };
     }
     if (!root) continue;
-    const sourceIsTest = isTestFile(l.sourceFile, (ctx.languageOf.get(l.sourceFile) ?? "") as Language) || TEST_DOUBLE_PATH_RE.test(l.sourceFile);
+    const sourceIsTest = isTestSupport(l.sourceFile, (ctx.languageOf.get(l.sourceFile) ?? "") as Language);
     const overrides = overridesBelow(ctx, root.name, root.file, method, sourceIsTest);
     if (overrides.length !== 1) continue;
     const target = overrides[0]!;
@@ -12424,7 +12429,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
   for (const [key, cls] of ctx.classAt) {
     if (cls.kind === "interface" || !cls.methods.some((m) => m.abstract)) continue;
     const file = key.slice(0, key.indexOf("\0"));
-    const baseIsTest = isTestFile(file, (ctx.languageOf.get(file) ?? "") as Language) || TEST_DOUBLE_PATH_RE.test(file);
+    const baseIsTest = isTestSupport(file, (ctx.languageOf.get(file) ?? "") as Language);
     const done = new Set<string>();
     for (const m of cls.methods) {
       if (!m.abstract || done.has(m.name)) continue;
