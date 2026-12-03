@@ -51,6 +51,7 @@ import { blockParamsOf } from "./block-params.js";
 import { extractRubyResponses } from "./responses.js";
 import { extractRubyTestRequests } from "./request-specs.js";
 import { extractGrapeRoutes, extractRackMounts, isGrapeFile } from "./grape.js";
+import { railsCamelize } from "./schema.js";
 import { rubyModuleBindings } from "./module-bindings.js";
 import { stripHashComment } from "../shared/text-scan.js";
 import { extractRubyModuleValueFlow, extractRubyValueFlow } from "./value-flow.js";
@@ -174,17 +175,11 @@ const DEVISE_TOKEN_AUTH_ACCESS: Readonly<Record<string, "read" | "write">> = {
 const FRAMEWORK_CONTROLLER_RE = /^(rails|active_admin|action_cable|action_mailbox|active_storage)\b/;
 
 /** `supervision_time_schedules` / `reports/positions` → `SupervisionTimeSchedules` / `Positions` */
+const routeCamelize = (token: string): string => railsCamelize(token, /[_/]/);
+
 /** `admin/billing` → `Admin::Billing` — a `module:` option names a module path. */
 function railsModule(path: string): string {
-  return path.split("/").filter(Boolean).map(railsCamelize).join("::");
-}
-
-function railsCamelize(token: string): string {
-  return token
-    .split(/[_/]/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join("");
+  return path.split("/").filter(Boolean).map(routeCamelize).join("::");
 }
 
 /**
@@ -246,8 +241,8 @@ function extractActionExits(lines: readonly string[], classes: readonly ClassInf
  */
 function railsControllerClass(controllerToken: string, modules: readonly string[] = []): string {
   const segs = controllerToken.split("/").filter(Boolean);
-  const leaf = railsCamelize(segs.pop() ?? controllerToken) + "Controller";
-  return [...modules, ...segs.map(railsCamelize), leaf].join("::");
+  const leaf = routeCamelize(segs.pop() ?? controllerToken) + "Controller";
+  return [...modules, ...segs.map(routeCamelize), leaf].join("::");
 }
 
 /**
@@ -1788,7 +1783,7 @@ export const rubySpec: RegexLangSpec = {
         // action leaves (`index`, `show`, …) collide with every real
         // controller's methods, producing bogus cross-file edges. The bare
         // class name matches no project symbol, so no false link is emitted.
-        const controllerClass = "Admin::" + railsCamelize(resource) + "Controller";
+        const controllerClass = "Admin::" + routeCamelize(resource) + "Controller";
         for (const [action, info] of Object.entries(RAILS_ACTION_MAP)) {
           void action;
           routes.push({
@@ -2015,7 +2010,7 @@ export const rubySpec: RegexLangSpec = {
       const nsMatch = line.match(/^namespace\s+:(\w+)/);
       if (nsMatch && opensDoBlock) {
         nextNamePrefix = nsMatch[1] + "_";
-        pushBlock("/" + nsMatch[1], null, railsCamelize(nsMatch[1]));
+        pushBlock("/" + nsMatch[1], null, routeCamelize(nsMatch[1]));
         continue;
       }
       // `scope '/x' do`, `scope path: '/x' do`, `scope module: :accounts do` — a
@@ -2075,7 +2070,7 @@ export const rubySpec: RegexLangSpec = {
         for (const r of DEVISE_TOKEN_AUTH_ROUTES) {
           if (skip.has(r.group)) continue;
           const own = named.get(r.group);
-          const handler = r.action ? `${own ? railsControllerClass(own, currentModules()) : `DeviseTokenAuth::${railsCamelize(r.group)}Controller`}#${r.action}` : null;
+          const handler = r.action ? `${own ? railsControllerClass(own, currentModules()) : `DeviseTokenAuth::${routeCamelize(r.group)}Controller`}#${r.action}` : null;
           const row = withGuards({ path: base + r.path || "/", httpMethod: r.method, kind: "api", handler, calls: [], middleware: [], line: i + 1 });
           routes.push(row);
           // The mount names the model (`'User'`): the gem's actions work on it.

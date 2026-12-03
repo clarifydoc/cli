@@ -382,9 +382,8 @@ class Reader {
 
   /** A straight-line write replaces the names (a non-literal clears them); inside a branch or loop the names are unioned. */
   private writeNames(name: string, found: readonly string[], at: Node): void {
-    if (this.inBranch(at)) {
-      if (found.length === 0) return;
-    } else this.names.delete(name);
+    if (found.length === 0 && !this.names.has(name)) return;
+    if (!this.inBranch(at)) this.names.delete(name);
     if (found.length === 0) return;
     const set = this.names.get(name) ?? this.names.set(name, new Set()).get(name)!;
     for (const f of found) set.add(f);
@@ -392,6 +391,7 @@ class Reader {
 
   /** `$this->$m(…)` with the names `$m` is written as: an invoke of a cell seeded with the class's own methods. */
   private dynamicMethodCall(n: Node, line: number): void {
+    if (this.names.size === 0) return;
     const obj = n.childForFieldName("object");
     const name = n.childForFieldName("name");
     if (obj?.type !== "variable_name" || obj.text !== "$this" || name?.type !== "variable_name" || this.shadow.length > 0) return;

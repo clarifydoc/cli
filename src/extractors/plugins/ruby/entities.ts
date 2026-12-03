@@ -1,7 +1,7 @@
 import { EntityExtractor, type EntityExtractContext, type EntityExtractResult } from "../../entities/base.js";
 import type { ClassInfo, DataSourceInfo, EntityRelation, FileAnalysis, Language, PropertyInfo } from "../../../types/analysis.js";
 import { rubyLexicalConstants } from "./autoload.js";
-import { isRailsSchemaFile, joinSchemaColumns, parseRailsSchema, railsPluralize, railsUnderscore } from "./schema.js";
+import { isRailsSchemaFile, joinSchemaColumns, parseRailsSchema, railsCamelize, railsPluralize, railsUnderscore } from "./schema.js";
 import { ownValue } from "../../shared/own-value.js";
 
 /** The ActiveRecord association macros; each declares a reader of the same name. */
@@ -644,15 +644,9 @@ export class RubyEntityExtractor extends EntityExtractor {
     return full.slice(0, idx + 1) + replacement;
   }
 
-  /** Capitalize the first character and camelize snake_case to PascalCase. */
+  /** Capitalize the first character and camelize snake_case to PascalCase (`blog_post` → `BlogPost`, `Comment` → `Comment`). */
   private capitalize(word: string): string {
-    if (!word) return word;
-    // `blog_post` → `BlogPost`; `Comment` → `Comment`.
-    return word
-      .split("_")
-      .filter((p) => p.length > 0)
-      .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
-      .join("");
+    return railsCamelize(word);
   }
 }
 

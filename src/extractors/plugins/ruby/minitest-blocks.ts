@@ -4,6 +4,7 @@ import { rubyBlockEndsOf, rubyCallLinesOf, rubyCodeLinesOf } from "./blocks.js";
 import { callsOver } from "./rspec.js";
 import { assignedFieldTypes, extractRubyLocalTypes } from "./di.js";
 import { singularize } from "../shared/inflection.js";
+import { railsCamelize } from "./schema.js";
 
 /**
  * Rails' and Minitest's block tests as functions of their test class (`FunctionInfo.testCase`, the shape of RSpec's and
@@ -130,7 +131,7 @@ function fixtureLines(lines: readonly string[]): string[] {
   return lines.map((line) => {
     const m = line.includes("(:") ? FIXTURE_ASSIGN.exec(line) : null;
     const single = m ? singularize(m[2]!) : "";
-    return m && single !== m[2] ? `${m[1]}${single.split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("")}.find(0)` : line;
+    return m && single !== m[2] ? `${m[1]}${railsCamelize(single)}.find(0)` : line;
   });
 }
 

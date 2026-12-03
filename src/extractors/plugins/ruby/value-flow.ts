@@ -429,7 +429,8 @@ class Reader {
    * one that calls more than four as nothing). A builtin iterator, `lambda`/`proc` and a keyword state nothing.
    */
   literalBlock(text: string, line: number): void {
-    if (!text.includes("{") && !text.includes("do")) return;
+    const tail = text.trimEnd();
+    if (!tail.endsWith("}") && !tail.endsWith("end")) return;
     const head = /^((?:@?[A-Za-z_]\w*(?:::\w+)*\.)?[a-z_]\w*[?!]?)/.exec(text);
     if (!head) return;
     const name = head[1]!;
@@ -531,14 +532,16 @@ function doBlockStatements(code: readonly string[], fn: FunctionInfo, reader: Re
   let ends: ReturnType<typeof rubyBlockEndsOf> | undefined;
   for (let i = fn.line; i < fn.endLine - 3 && i < code.length; i++) {
     const raw = code[i] ?? "";
-    if (!raw.includes("do")) continue;
-    const text = blankStrings(raw.trim());
+    // The cheap shape first: a call line ending in `do` or a `|…|` list, one body line, then `end`.
+    const trimmed = raw.trim();
+    if (!trimmed.endsWith("do") && !trimmed.endsWith("|")) continue;
+    const body = (code[i + 1] ?? "").trim();
+    if (body === "" || (code[i + 2] ?? "").trim() !== "end") continue;
+    const text = blankStrings(trimmed);
     const m = CALL_DO_END.exec(text);
     if (!m || m.index === 0 || DO_LINE.test(text)) continue;
     const head = text.slice(0, m.index).trimEnd();
     if ((ends ??= rubyBlockEndsOf(code)).get(i) !== i + 3) continue;
-    const body = (code[i + 1] ?? "").trim();
-    if (body === "" || (code[i + 2] ?? "").trim() !== "end") continue;
     const params = /\|[^|]*\|\s*$/.exec(raw.trim())?.[0] ?? "";
     reader.literalBlock(`${head.replace(/^[a-z_]\w*\s*=\s*/, "")} do ${params} ${body} end`.replace(/\s+/g, " "), i + 1);
   }

@@ -208,6 +208,15 @@ function modelDirPrefix(filePath: string): string {
   return m ? m[1]!.split("/").filter(Boolean).join("_") + "_" : "";
 }
 
+/** `match_report` → `MatchReport`; `separators` says where a word ends (Rails' route tokens also split on `/`). */
+export function railsCamelize(token: string, separators: RegExp = /_/): string {
+  return token
+    .split(separators)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join("");
+}
+
 /** `MatchReport` / `League::MatchReport` → `match_report` / `league_match_report`. */
 export function railsUnderscore(name: string): string {
   return name
