@@ -237,6 +237,15 @@ export const cppSpec: RegexLangSpec = {
         return { name: `${path.includes("::") ? path : m[2]}.${m[3]}`, leafName: m[3]!, receiverType: namespaces + path };
       },
     },
+    // `new league::Player(…)`: the constructor call keeps the namespace path it is written through, so the namesake
+    // `club::Player` is not taken for it. A nested class path (`new Table::Iterator(`) is read above.
+    {
+      pattern: /(?<![\w:])new\s+(?:::\s*)?((?:[a-z_]\w*\s*::\s*)+)([A-Z]\w*)\s*\(/g,
+      buildName: (m) => {
+        const path = m[1]!.replace(/\s+/g, "");
+        return /^(?:std|boost)::/.test(path) ? { name: m[2]!, leafName: m[2]! } : { name: m[2]!, leafName: m[2]!, receiverType: path + m[2]! };
+      },
+    },
     DIRECT_INIT_CALL,
     FIELD_PATH_CALL,
     // A method on a call's result, named as the chain: `Router::instance().addPath(p)` is `Router.instance().addPath`,

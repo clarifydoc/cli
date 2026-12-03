@@ -101,3 +101,31 @@ describe.each(Object.entries(readers))("C++ a bare type found only by its last n
     expect(linksOf(read, nested).filter((l) => l.startsWith("check ") && l.includes("score"))).toEqual(["check p.score -> src/a.cpp:league::club::Player.score"]);
   });
 });
+
+describe.each(Object.entries(readers))("C++ `new` written through a namespace (%s)", (_reader, read) => {
+  const split = {
+    "src/club.h": "#pragma once\nnamespace club {\nclass Player {\npublic:\n  Player();\n};\n}\n",
+    "src/club.cpp": '#include "club.h"\nclub::Player::Player() {}\n',
+    "src/league.h": "#pragma once\nnamespace league {\nclass Player {\npublic:\n  Player();\n};\n}\n",
+    "src/league.cpp": '#include "league.h"\nleague::Player::Player() {}\n',
+    "src/main.cpp": '#include "club.h"\n#include "league.h"\nvoid pass() {\n  league::Player* q = new league::Player();\n  delete q;\n}\nvoid kick() {\n  auto* p = new club::Player();\n  delete p;\n}\n',
+  };
+  it("links the constructor of the namespace written, never a namesake's", () => {
+    const links = linksOf(read, split).filter((l) => l.startsWith("pass ") || l.startsWith("kick "));
+    expect(links.filter((l) => l.startsWith("pass "))).not.toContainEqual(expect.stringContaining("club"));
+    expect(links.filter((l) => l.startsWith("kick "))).not.toContainEqual(expect.stringContaining("league"));
+    expect(links).toContain("pass Player -> src/league.cpp:Player.Player");
+    expect(links).toContain("kick Player -> src/club.cpp:Player.Player");
+  });
+});
+
+describe.each(Object.entries(readers))("C++ `new` of a class split over its header and body file (%s)", (_reader, read) => {
+  it("still links the constructor", () => {
+    const parts = {
+      "src/match.h": "#pragma once\nnamespace league {\nclass Match {\npublic:\n  explicit Match(int goals);\n  int kickoff();\n};\n}\n",
+      "src/match.cc": '#include "match.h"\nnamespace league {\nMatch::Match(int goals) {}\nint Match::kickoff() { return 1; }\n}\n',
+      "src/run.cc": '#include "match.h"\nvoid play() {\n  league::Match* m = new league::Match(3);\n  delete m;\n}\n',
+    };
+    expect(linksOf(read, parts).filter((l) => l.startsWith("play Match "))).toHaveLength(1);
+  });
+});

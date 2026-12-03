@@ -7050,6 +7050,35 @@ function resolveCallToDefinitionBody(
     }
   }
 
+  // `new league::Player(…)`: a construction that carries the namespace path it is written through (`CallInfo.receiverType`)
+  // is that namespace's class, never a namesake's the bare name would find; a path no declaration bears out is nobody's.
+  if (!def && !isQualified && call.receiverType && !call.receiverQualifier) {
+    const written = call.receiverType.trim().replace(/^::/, "");
+    if (/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written) && written.split("::").pop() === call.name) {
+      const ref = namespacedTypeRef(ctx, written, sourceFile, () => namespaceScope(ctx, analysis, sourceSymbol));
+      if (ref === null) {
+        // No declaration at that path is nobody's; one that exists but is split over files (a header and its body file) is read as before.
+        const qualifier = written.split("::").slice(0, -1).join("::");
+        const exists = (ctx.classFiles.get(call.name) ?? []).some((f) => {
+          const ns = ctx.classAt.get(memberKey(f, call.name))?.namespace;
+          return ns === qualifier || !!ns?.endsWith(`::${qualifier}`);
+        });
+        if (!exists) return null;
+      }
+      const cls = ref ? ctx.classAt.get(memberKey(ref.typeFile, ref.typeName)) : undefined;
+      // Where the name is one class (no namesake in another namespace) the name's own resolution below is right already.
+      const namesakes = !!ref && (ref.typeName.includes("::") || new Set((ctx.classFiles.get(call.name) ?? []).map((f) => ctx.classAt.get(memberKey(f, call.name))?.namespace ?? "")).size > 1);
+      if (ref && cls && namesakes) {
+        // The constructor's definition as a call on a member finds it (a header declares, a body file defines), else the class's own.
+        const defined = findMethodInClass(ctx, ref.typeName, ref.typeFile, call.name, sourceFile);
+        if (defined) return mkLink(defined.file, defined.symbol, defined.line, "INFERRED", "constructor");
+        const ctor = ownConstructor(cls, ctx.languageOf.get(ref.typeFile), true);
+        // A class with no constructor to name (the body file is no namespace's the header writes): the name's own resolution below.
+        if (ctor) return mkLink(ref.typeFile, `${ref.typeName}.${ctor.name}`, ctor.line, "INFERRED", "constructor");
+      }
+    }
+  }
+
   // ── Strategy 5: Constructor resolution ──
   // `new User` (TS/C#/Java), `New User` (VB) — and VB-style bare `UserEditForm(...)`
   // — where the class lives in another file. Same-namespace languages need no

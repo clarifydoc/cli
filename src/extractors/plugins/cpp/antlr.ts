@@ -1131,7 +1131,11 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   const source = `new ${text.slice(type.start.start, init.start.start)}(`;
   const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], type.start.line, type.start.column);
   const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
-  if (named) calls.push(withArguments(named, argumentsOf(init.expressionList(), stream)));
+  if (!named) return;
+  // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
+  const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
+  const qualified = /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(written) && !/^(?:std|boost)::/.test(written) && named.name === name.text && named.receiverType === undefined;
+  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream)));
 }
 
 /** The call with the arguments it passes, when they are all told. */
