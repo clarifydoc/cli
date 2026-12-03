@@ -101,6 +101,8 @@ export interface TaintSpec {
   sourceReads?: RegExp;
   /** Further condition shapes that check a value, beside the shared ones (Ruby `start_with?`, Go `strings.HasPrefix`). */
   guard?: RegExp;
+  /** Further statements that end a failed check's branch, beside the shared ones (Rails `redirect_to`, `render`, `head` answer the request; a second answer raises). Matched at the statement's start. */
+  exit?: RegExp;
   /**
    * The names a statement fills from the request without an assignment: `c.ShouldBindJSON(&req)` binds the body into
    * `req` (a name, or `req.Field` for each field of a struct the file declares that can hold text). Read in source
@@ -161,8 +163,8 @@ const MAX_DEPTH = 2;
  */
 /** A negation in a condition (`!valid(x)`, `not valid(x)`, `x not in ALLOWED`), not `!=`. */
 const NEGATION_RE = /(?:^|[\s(&|])(?:!(?!=)|not\s)/;
-/** A statement that leaves the function or the iteration, or answers the request (Rails `redirect_to`/`render`/`head` end it, a second answer raises): the branch of a failed check ends there. */
-const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|redirect_to|render|head|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
+/** A statement that leaves the function or the iteration: the branch of a failed check ends there (a spec's `exit` adds its own). */
+const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
 const BLOCK_RE = /block|suite|body|then|compound|statements|clause/;
 
 /** `if`, `elif`, `else if` node types (not `identifier` or `modifier`). */
@@ -205,9 +207,12 @@ export function negatedGuard(cond: string, own: RegExp | undefined, name?: strin
 }
 
 /** Whether the branch `n` leaves on its own (a statement of it, not of an `if` inside it, ends it). */
-function exits(n: Node): boolean {
-  if (EXIT_RE.test(n.text.trimStart()) && !BLOCK_RE.test(n.type)) return true;
-  return BLOCK_RE.test(n.type) && n.namedChildren.some((c) => !IF_TYPE_RE.test(c.type) && exits(c));
+function exits(n: Node, extra?: RegExp): boolean {
+  if (!BLOCK_RE.test(n.type)) {
+    const text = n.text.trimStart();
+    if (EXIT_RE.test(text) || extra?.test(text)) return true;
+  }
+  return BLOCK_RE.test(n.type) && n.namedChildren.some((c) => !IF_TYPE_RE.test(c.type) && exits(c, extra));
 }
 
 const GUARD_RE = /\b(?:\w*safe\w*|\w*[Vv]alid\w*|\w*[Aa]llowed\w*|\w*whitelist\w*|\w*[Ww]ithin\w*|\w*[Ii]nside\w*|startswith|startsWith|StartsWith|endswith|endsWith|EndsWith|commonpath|is_relative_to|isAbsolute|realpath|IsMatch|matches|preg_match)\s*\(|\bin\s+[A-Z_]{3,}\b|\.includes\s*\(/;
@@ -515,7 +520,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
           const groupReads = readsNegated === negated ? reads : [];
           if (!group.length && !groupReads.length) continue;
           // No branch to read (a grammar without the field) keeps the whole body; a positive check never leaves it cleared.
-          const restOfBody = !then || (negated && exits(then));
+          const restOfBody = !then || (negated && exits(then, spec.exit));
           const holds = restOfBody ? null : negated ? node.childForFieldName("alternative") : then;
           if (restOfBody) {
             for (const name of group) {

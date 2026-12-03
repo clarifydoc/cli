@@ -130,6 +130,7 @@ function buildSpec(filePath: string): TaintSpec {
     propagator: /^(?:File\.(?:join|expand_path|absolute_path|realpath)|Pathname(?:\.new)?|Rails\.root\.join|String|format|sprintf|Kernel\.(?:format|sprintf)|URI(?:\.parse)?|Array|.+\.(?:join|concat|prepend|gsub|sub|tr|delete|center|ljust|rjust|insert))$/,
     ifTypes: new Set(["if", "unless", "elsif", "if_modifier", "unless_modifier"]),
     guard: GUARD,
+    exit: /^(?:redirect_to|render|head)\b/,
     sourceReads: /(?<![\w.@$:])params\s*(?:\[[^\]]*\]|\.(?:fetch|dig|require)\([^)]*\))/g,
     leadingOperand(value) {
       let n: Node | null = value;

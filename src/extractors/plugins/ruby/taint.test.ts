@@ -207,6 +207,7 @@ end
 end
 `);
     expect(await one("return unless valid_club?(club)")).toEqual([]);
+    expect(await one('redirect_to "/" unless valid_club?(club)')).toEqual([]);
     expect(await one("return if valid_club?(club)")).toEqual(["5 command-injection"]);
     expect(await one("log_bad(club) unless valid_club?(club)")).toEqual(["5 command-injection"]);
   });

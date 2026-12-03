@@ -167,4 +167,31 @@ app.get("/a/:id", (req, res) => {
 });
 `)).toEqual([["sql-injection", 12]]);
   });
+
+  it("does not read another language's answer call as an exit", async () => {
+    const sink = `    cursor.execute(f"SELECT * FROM clubs WHERE id = '{uid}'")`;
+    expect(await py(`
+@app.route("/c")
+def club():
+    uid = request.args.get("uid")
+    if not is_valid(uid):
+        render(request, "err.html")
+${sink}
+`)).toEqual([["sql-injection", 7]]);
+    expect(await py(`
+@app.route("/c")
+def club():
+    uid = request.args.get("uid")
+    if not is_valid(uid):
+        head = 1
+${sink}
+`)).toEqual([["sql-injection", 7]]);
+    expect(await js(`
+app.get("/c", (req, res) => {
+  const id = req.query.id;
+  if (!isValid(id)) { render(); }
+  db.query("SELECT * FROM clubs WHERE id = " + id);
+});
+`)).toEqual([["sql-injection", 5]]);
+  });
 });
