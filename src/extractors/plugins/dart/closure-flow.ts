@@ -1,7 +1,20 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 
-/** A value that is only a callback name — `onTap`, `widget.onTap`, `onTap!` — closed by `,` `)` or the line's end. */
-export const BARE_CALLBACK = /^((?:widget\.)?([A-Za-z_$][\w$]*))!?\s*(?:,|\)|$)/;
+/**
+ * A value that is only a callback name — `onTap`, `widget.onTap`, `onTap!` — closed by `,` `)` or the line's end, or
+ * by the rest of a one-line wrapper that still runs it (`: null`, `?? () => …`, `?.call`, `as void Function()?`).
+ */
+export const BARE_CALLBACK = /^((?:widget\.)?([A-Za-z_$][\w$]*))!?\s*(?:,|\)|$|:\s*null\b|\?\?|\?\.call\b|as\s)/;
+
+/**
+ * Where the callback name stands in an event's value written as a one-line wrapper — `enabled ? onTap : null`,
+ * `disabled ? null : onTap` (a plain condition) — as its offset in the value; -1 for any other value. The wrappers
+ * that start with the name (`onTap ?? …`, `onTap?.call`, `onTap as …`) are `BARE_CALLBACK` itself.
+ */
+export function wrappedCallbackAt(value: string): number {
+  const m = /^[\w.!=<>&|\s]+?\s\?\s*(?:null\s*:\s*)?((?:widget\.)?[A-Za-z_$][\w$]*)!?\s*(?:,|\)|$|:\s*null\b)/.exec(value);
+  return m ? m[0].indexOf(m[1]!, m[0].indexOf("?")) : -1;
+}
 
 /** The widget events whose closures and callbacks get a pseudo-function (`<onTap@14>`). */
 export const FLUTTER_EVENTS = "onPressed|onTap|onLongPress|onDoubleTap|onChanged|onSubmitted|onEditingComplete|onSaved|onSelected|onFieldSubmitted|onToggle|onRefresh|onDismissed";

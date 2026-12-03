@@ -291,6 +291,8 @@ class FactReader {
         case "list_literal":
         case "set_or_map_literal": return this.collectionInto(dest, head);
         case "parenthesized_expression": return this.valueInto(dest, runsOf(namedChildren(head)).at(0) ?? [], at);
+        // `widget.onTap as void Function()?`: a cast hands the same value on.
+        case "type_cast_expression": return this.valueInto(dest, runsOf(namedChildren(head).filter((n) => n.type !== "type_cast")).at(0) ?? [], at);
         case "conditional_expression": {
           const kids = namedChildren(head);
           for (const run of runsOf(kids.slice(1))) this.valueInto(dest, run, at);

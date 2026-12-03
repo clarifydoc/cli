@@ -1,5 +1,5 @@
 import { addDartElementTypes, fieldCollections } from "./element-types.js";
-import { BARE_CALLBACK, FLUTTER_EVENTS, POP_WITH_VALUE, closureValueFlow, dialogResultContinuations, receiverTearOffs } from "./closure-flow.js";
+import { BARE_CALLBACK, FLUTTER_EVENTS, POP_WITH_VALUE, closureValueFlow, dialogResultContinuations, receiverTearOffs, wrappedCallbackAt } from "./closure-flow.js";
 import { addGetterReads } from "./getter-reads.js";
 import type {
   RouteInfo,
@@ -786,6 +786,13 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
         const continued = bare && head.length === bare[0].length && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
         if (bare && !continued && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!)) {
           out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt, end: i, endCol: headAt + bare[1]!.length, bare: bare[1]! });
+          continue;
+        }
+        // `onTap: enabled ? onTap : null`, `onTap: disabled ? null : onTap`: the click runs the callback inside the condition.
+        const at = bare ? -1 : wrappedCallbackAt(head);
+        const inner = at >= 0 ? BARE_CALLBACK.exec(head.slice(at)) : null;
+        if (inner && (callbacks ??= dartCallbackNames(lines)).has(inner[2]!)) {
+          out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt + at, end: i, endCol: headAt + at + inner[1]!.length, bare: inner[1]! });
           continue;
         }
         // `onPressed: controller.sellCar`: a method of a receiver the file types, handed on whole.

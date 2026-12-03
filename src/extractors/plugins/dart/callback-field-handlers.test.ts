@@ -141,11 +141,13 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
   const reaches = (from: RegExp) =>
     summary.symbolLinks.filter((l) => l.sourceFile === "lib/transfer_card.dart" && from.test(l.sourceSymbol) && l.relation !== "reference").map((l) => `${l.targetFile}::${l.targetSymbol}`);
 
-  it("names the callback a click runs as a function of its own, and leaves a conditional alone", () => {
+  it("names the callback a click runs as a function of its own, also inside a one-line condition", () => {
     const handlers = handlersOf("lib/transfer_card.dart");
     expect(handlers.some((h) => /^onTap=<onTap@11>$/.test(h)), JSON.stringify(handlers)).toBe(true);
     expect(handlers.some((h) => /^onTap=<onTap@28>$/.test(h)), JSON.stringify(handlers)).toBe(true);
-    expect(handlers).toContain("onTap=onTap");
+    // `enabled ? onTap : null` (Badge) is the callback's click too: a function of its own, not the bare name.
+    expect(handlers.filter((h) => /^onTap=<onTap@\d+>$/.test(h)), JSON.stringify(handlers)).toHaveLength(3);
+    expect(handlers).not.toContain("onTap=onTap");
   });
 
   it("leaves a conditional written over lines to its own expansion, and still names the single-line bare callback", () => {
