@@ -26,12 +26,39 @@ function norm(name: string): string {
 
 const FUNCTION = /^([^\s#*.|][^\t]*?)(?=\s{2,}|\t|\s*$)/;
 
-const byLine = new WeakMap<readonly string[], Map<number, RobotRow>>();
+interface RowIndex {
+  rows: readonly RobotRow[];
+  byLine: Map<number, number>;
+}
+const indexes = new WeakMap<readonly string[], RowIndex>();
+function indexOf(lines: readonly string[]): RowIndex {
+  let idx = indexes.get(lines);
+  if (!idx) {
+    const rows = robotRows(lines);
+    indexes.set(lines, (idx = { rows, byLine: new Map(rows.map((r, k) => [r.line, k])) }));
+  }
+  return idx;
+}
 /** The row starting on a 1-based line, per lines array. */
 function rowAt(lines: readonly string[], line: number): RobotRow | undefined {
-  let map = byLine.get(lines);
-  if (!map) byLine.set(lines, (map = new Map(robotRows(lines).map((r) => [r.line, r]))));
-  return map.get(line);
+  const idx = indexOf(lines);
+  const k = idx.byLine.get(line);
+  return k === undefined ? undefined : idx.rows[k];
+}
+/** The indented rows that start after line `from` and no later than line `to`, in order. */
+function bodyRows(lines: readonly string[], from: number, to: number): RobotRow[] {
+  const idx = indexOf(lines);
+  const out: RobotRow[] = [];
+  // Rows are in line order: the first row after `from` is found by the next row index of a line at or past it.
+  let lo = 0;
+  let hi = idx.rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (idx.rows[mid]!.line <= from) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let k = lo; k < idx.rows.length && idx.rows[k]!.line <= to; k++) if (!idx.rows[k]!.atColumnZero) out.push(idx.rows[k]!);
+  return out;
 }
 
 function parseArgument(cell: string): ParamInfo | null {
@@ -188,10 +215,10 @@ export const robotSpec: RegexLangSpec = {
   // Calls are read from cells (`postProcessFunctions`); the line patterns read none.
   callPatterns: [{ pattern: /(?!)/, buildName: (m) => ({ name: m[0], leafName: m[0] }), replacesBaseline: true }],
   extractParams: (lines, i) => {
-    const rows = robotRows(lines);
-    const start = rows.findIndex((r) => r.line === i + 1);
+    const { rows, byLine } = indexOf(lines);
+    const start = byLine.get(i + 1) ?? -1;
     const params: ParamInfo[] = [];
-    for (let k = start + 1; k < rows.length && !rows[k]!.atColumnZero; k++) {
+    for (let k = start + 1; start >= 0 && k < rows.length && !rows[k]!.atColumnZero; k++) {
       if (rows[k]!.cells[0]?.toLowerCase() === "[arguments]") {
         for (const cell of rows[k]!.cells.slice(1)) {
           const p = parseArgument(cell);
@@ -202,15 +229,22 @@ export const robotSpec: RegexLangSpec = {
     }
     return params;
   },
-  postProcessFunctions: (lines, fns) => {
+  postProcessFunctions: (lines, fns, filePath) => {
     const rows = robotRows(lines);
+    const suite = (filePath ?? "").replace(/^.*\//, "").replace(/\.[^.]*$/, "");
     const defs = definitions(fns, lines);
     const python = importsPython(lines);
     for (const fn of fns) {
       const head = rowAt(lines, fn.line);
-      const body = rows.filter((r) => r.line > fn.line && r.line <= fn.endLine && !r.atColumnZero);
+      const body = bodyRows(lines, fn.line, fn.endLine);
       fn.calls = callsOf(body, defs, python);
-      if (head?.section === "tests") fn.testCase = { title: fn.name, path: [], kind: "case" };
+      // A test is no keyword: named `suite › title` (as other languages name a test by its title path), so a call of
+      // the keyword of the same title never resolves to it.
+      if (head?.section === "tests") {
+        const title = fn.name;
+        fn.name = suite ? `${suite} › ${title}` : title;
+        fn.testCase = { title, path: suite ? [suite] : [], kind: "case" };
+      }
     }
     // `Suite Setup  Start Server`: a hook calling the keyword it names.
     for (const row of rows) {

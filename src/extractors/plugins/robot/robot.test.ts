@@ -11,7 +11,7 @@ import type { FileAnalysis } from "../../../types/analysis.js";
 function analyze(src: string, path = "suites/league.robot"): FileAnalysis {
   return extractWithRegex(src, path, "robot");
 }
-const fn = (a: FileAnalysis, name: string) => a.functions.find((f) => f.name === name);
+const fn = (a: FileAnalysis, name: string) => a.functions.find((f) => f.name === name || f.name === `league › ${name}`);
 const calls = (a: FileAnalysis, name: string) => fn(a, name)?.calls.map((c) => c.name) ?? [];
 
 const SUITE = [
@@ -61,7 +61,7 @@ describe("Robot suites, keywords and hooks", () => {
 
   it("reads tests and keywords as functions, tests marked as cases", () => {
     expect(a.functions.map((f) => [f.name, f.testCase?.kind ?? null])).toEqual([
-      ["Club Scores A Goal", "case"], ["Start League Server", null], ["Open Table", null], ["Club ${name} Scores", null],
+      ["league › Club Scores A Goal", "case"], ["Start League Server", null], ["Open Table", null], ["Club ${name} Scores", null],
       ["Suite Setup", "hook"], ["Test Teardown", "hook"],
     ]);
     expect(fn(a, "Start League Server")!.params).toEqual([
@@ -113,6 +113,12 @@ describe("Robot keywords across files", () => {
       "Kickoff Works",
       "    Sign Player    7",
       "    Kickoff Match    2",
+      "",
+      "Sign Player",
+      "    Sign Player    9",
+      "",
+      "Other Match",
+      "    Sign Player    8",
     ].join("\n"),
     "common/club.resource": "*** Keywords ***\nSign Player\n    [Arguments]    ${n}\n    Log    ${n}\n",
     "other/club.resource": "*** Keywords ***\nSign Player\n    Log    legacy\n",
@@ -131,9 +137,13 @@ describe("Robot keywords across files", () => {
       .filter((l) => l.sourceFile === "suites/match.robot")
       .map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol}`)
       .sort();
-    expect(rows).toContain("Kickoff Works -Sign Player-> common/club.resource#Sign Player");
-    expect(rows).toContain("Kickoff Works -Kickoff Match-> suites/league_keywords.py#kickoff_match");
+    expect(rows).toContain("match › Kickoff Works -Sign Player-> common/club.resource#Sign Player");
+    expect(rows).toContain("match › Kickoff Works -Kickoff Match-> suites/league_keywords.py#kickoff_match");
     expect(rows.some((r) => r.includes("other/"))).toBe(false);
+    // A test named like a keyword is not that keyword: the calls reach the resource's keyword, never the test.
+    expect(rows).toContain("match › Sign Player -Sign Player-> common/club.resource#Sign Player");
+    expect(rows).toContain("match › Other Match -Sign Player-> common/club.resource#Sign Player");
+    expect(rows.some((r) => r.includes("suites/match.robot#"))).toBe(false);
     await rm(dir, { recursive: true, force: true });
   }, 120_000);
 });
