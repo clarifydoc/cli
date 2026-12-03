@@ -29,4 +29,37 @@ describe("CODEOWNERS", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("matches the forges' documented rule shapes", () => {
+    const rules = [
+      { pattern: "*", owners: ["@league/default"] },
+      { pattern: "*.js", owners: ["@league/scripts"] },
+      { pattern: "/build/logs/", owners: ["@league/ops"] },
+      { pattern: "docs/*", owners: ["@league/docs"] },
+      { pattern: "apps/", owners: ["@league/apps"] },
+      { pattern: "/garage/*.ts", owners: ["@league/garage"] },
+    ];
+    expect(ownersOf(rules, "README.md")).toEqual(["@league/default"]);
+    expect(ownersOf(rules, "web/src/kickoff.js")).toEqual(["@league/scripts"]);
+    expect(ownersOf(rules, "build/logs/match.txt")).toEqual(["@league/ops"]);
+    expect(ownersOf(rules, "build/logs/2026/match.txt")).toEqual(["@league/ops"]);
+    expect(ownersOf(rules, "other/build/logs/match.txt")).toEqual(["@league/default"]);
+    expect(ownersOf(rules, "docs/top.md")).toEqual(["@league/docs"]);
+    expect(ownersOf(rules, "docs/a/b.md")).toEqual(["@league/default"]);
+    expect(ownersOf(rules, "docs/a/b/c.md")).toEqual(["@league/default"]);
+    expect(ownersOf(rules, "apps/club/src/x.go")).toEqual(["@league/apps"]);
+    expect(ownersOf(rules, "garage/car.ts")).toEqual(["@league/garage"]);
+    expect(ownersOf(rules, "garage/old/car.ts")).toEqual(["@league/default"]);
+  });
+
+  it("a later rule overrides an earlier one, and `docs/**` still owns the subtree", () => {
+    const rules = [
+      { pattern: "docs/*", owners: ["@league/docs"] },
+      { pattern: "docs/**", owners: ["@league/writers"] },
+      { pattern: "docs/*.md", owners: ["@league/editors"] },
+    ];
+    expect(ownersOf(rules, "docs/a/b.txt")).toEqual(["@league/writers"]);
+    expect(ownersOf(rules, "docs/top.md")).toEqual(["@league/editors"]);
+    expect(ownersOf(rules, "docs/a/top.md")).toEqual(["@league/writers"]);
+  });
 });

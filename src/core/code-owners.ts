@@ -38,13 +38,39 @@ export function loadCodeOwners(root: string): { file: string; rules: CodeOwnersR
   return null;
 }
 
+/**
+ * A pattern whose last segment is a wildcard (`docs/*`, `/src/*.ts`) owns files at that depth only: gitignore
+ * would also match the directory `docs/a` and so everything below it, a forge does not. A slash-less `*.js` and a
+ * `**` ending still reach every depth.
+ */
+function ownsDirectChildrenOnly(pattern: string): boolean {
+  if (pattern.endsWith("/")) return false;
+  const slash = pattern.lastIndexOf("/");
+  if (slash === -1) return false;
+  const last = pattern.slice(slash + 1);
+  return last !== "**" && /[*?]/.test(last);
+}
+
 /** The owners of a project-relative path: the LAST matching rule wins, as on every forge. */
 export function ownersOf(rules: readonly CodeOwnersRule[], relPath: string): string[] {
   const root = "/__codeowners__";
   let owners: string[] = [];
   for (const rule of rules) {
     const p = parseIgnorePattern(rule.pattern === "*" ? "**" : rule.pattern, root);
-    if (p && isIgnored(`${root}/${relPath}`, root, [{ ...p, negated: false }])) owners = rule.owners;
+    if (!p) continue;
+    const patterns = [{ ...p, negated: false }];
+    if (!isIgnored(`${root}/${relPath}`, root, patterns)) continue;
+    if (ownsDirectChildrenOnly(rule.pattern)) {
+      // Matched through a directory above the file, not the file itself: not this rule's.
+      let slash = relPath.indexOf("/");
+      let viaDirectory = false;
+      while (slash !== -1 && !viaDirectory) {
+        viaDirectory = isIgnored(`${root}/${relPath.slice(0, slash)}`, root, patterns);
+        slash = relPath.indexOf("/", slash + 1);
+      }
+      if (viaDirectory) continue;
+    }
+    owners = rule.owners;
   }
   return owners;
 }
