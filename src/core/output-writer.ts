@@ -182,9 +182,14 @@ function atomicWriteSync(outPath: string, data: Uint8Array): void {
   }
 }
 
+/** A name `atomicWrite` produced: `<output name>.<decimal pid>.partial`, the output being a `.json` or `.html` file. */
+const OWN_PARTIAL = /\.(?:json|html)\.\d+\.partial$/;
+
 /**
- * Delete the `*.partial` files under the output directory last modified before `before` (ms since the epoch):
- * what a killed run left. The caller holds the analysis lock, so no live writer owns one; a file newer than
+ * Delete the partial files `atomicWrite` left under the output directory, last modified before `before` (ms
+ * since the epoch): what a killed run left. Only that name shape goes (a user's `notes.partial` or `x.json.partial`
+ * stays), and a symlink is never followed. Per-file JSON mirrors the analyzed tree (`fileAnalysisPath`), so every
+ * real folder is walked. The caller holds the analysis lock, so no live writer owns one; a file newer than
  * `before` is left alone all the same.
  */
 export async function sweepPartialFiles(outputDir: string, before: number): Promise<number> {
@@ -200,7 +205,7 @@ export async function sweepPartialFiles(outputDir: string, before: number): Prom
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(full);
-      } else if (entry.name.endsWith(".partial")) {
+      } else if (entry.isFile() && OWN_PARTIAL.test(entry.name)) {
         try {
           if ((await stat(full)).mtimeMs < before) {
             await rm(full, { force: true });
