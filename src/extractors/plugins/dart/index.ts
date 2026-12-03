@@ -789,9 +789,11 @@ function flutterClosureHandlers(lines: string[]): FlutterClosure[] {
           continue;
         }
         // `onTap: enabled ? onTap : null`, `onTap: disabled ? null : onTap`: the click runs the callback inside the condition.
-        const at = bare ? -1 : wrappedCallbackAt(head);
+        const at = bare && (callbacks ??= dartCallbackNames(lines)).has(bare[2]!) ? -1 : wrappedCallbackAt(head);
         const inner = at >= 0 ? BARE_CALLBACK.exec(head.slice(at)) : null;
-        if (inner && (callbacks ??= dartCallbackNames(lines)).has(inner[2]!)) {
+        // A condition that goes on over lines (`enabled ? onTap⏎ : () { … }`) is the element's own expansion.
+        const wrapContinued = inner && head.slice(at + inner[1]!.length).trim() === "" && /^\s*[?:]/.test(nextCodeLine(lines, i + 1));
+        if (inner && !wrapContinued && (callbacks ??= dartCallbackNames(lines)).has(inner[2]!)) {
           out.push({ line: i + 1, column: m.index, name: `<${m[1]}@${i + 1}>`, start: i, startCol: headAt + at, end: i, endCol: headAt + at + inner[1]!.length, bare: inner[1]! });
           continue;
         }

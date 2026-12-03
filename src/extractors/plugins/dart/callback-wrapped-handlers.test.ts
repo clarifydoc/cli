@@ -79,6 +79,30 @@ class CallTile extends StatelessWidget {
     return InkWell(onTap: onTap?.call, child: const Text('call'));
   }
 }
+
+class AliasTile extends StatelessWidget {
+  const AliasTile({super.key, this.onTap, this.isAlias = false});
+  final VoidCallback? onTap;
+  final bool isAlias;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(onTap: isAlias ? onTap : null, child: const Text('alias'));
+  }
+}
+
+class SplitTile extends StatelessWidget {
+  const SplitTile({super.key, this.onTap, this.enabled = true});
+  final VoidCallback? onTap;
+  final bool enabled;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: enabled ? onTap
+          : () { Navigator.of(context).pop(); },
+      child: const Text('split'),
+    );
+  }
+}
 `,
   "lib/garage_page.dart": `import 'package:flutter/material.dart';
 import 'garage_api.dart';
@@ -135,7 +159,9 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:dart"]])("D
 
   it("names each wrapped callback a click runs as a function of its own", () => {
     const handlers = (summary.interactiveElements ?? []).filter((e) => e.filePath === "lib/car_tiles.dart").map((e) => `${e.event}=${e.handler}`);
-    for (const line of [9, 18, 28, 42, 51]) expect(handlers.some((h) => h === `onTap=<onTap@${line}>`), JSON.stringify(handlers)).toBe(true);
+    for (const line of [9, 18, 28, 42, 51, 61]) expect(handlers.some((h) => h === `onTap=<onTap@${line}>`), JSON.stringify(handlers)).toBe(true);
+    // A condition continued on the next line is the element's own expansion, not a wrapped callback.
+    expect(handlers.some((h) => /^onTap=<onTap@72>$/.test(h)), JSON.stringify(handlers)).toBe(false);
   });
 
   if (name === "tree-sitter") {

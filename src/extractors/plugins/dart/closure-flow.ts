@@ -4,7 +4,7 @@ import type { ClassInfo, FileAnalysis, FunctionInfo, ValueCell, ValueFlowFact } 
  * A value that is only a callback name — `onTap`, `widget.onTap`, `onTap!` — closed by `,` `)` or the line's end, or
  * by the rest of a one-line wrapper that still runs it (`: null`, `?? () => …`, `?.call`, `as void Function()?`).
  */
-export const BARE_CALLBACK = /^((?:widget\.)?([A-Za-z_$][\w$]*))!?\s*(?:,|\)|$|:\s*null\b|\?\?|\?\.call\b|as\s)/;
+export const BARE_CALLBACK = /^((?:widget\.)?([A-Za-z_$][\w$]*))!?\s*(?:,|\)|$|:\s*null\b|\?\?|\?\.call\b|\sas\s)/;
 
 /**
  * Where the callback name stands in an event's value written as a one-line wrapper — `enabled ? onTap : null`,
