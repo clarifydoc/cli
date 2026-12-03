@@ -78,3 +78,45 @@ describe("an import names a project module by the alias rewrite's answer", () =>
     expect(viaPanel().map((l) => l.targetFile)).not.toContain("utils.ts");
   });
 });
+
+/**
+ * Per-file facts depend on the file's bytes and the configuration, never on whether another file exists: a handler imported
+ * through an alias whose module is created after a first incremental run still binds on the second.
+ */
+describe("an alias import whose module appears between two incremental runs", () => {
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-import-incremental-"));
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("binds the handler as a full run does", async () => {
+    const root = join(dir, "league");
+    const files: Record<string, string> = {
+      "package.json": JSON.stringify({ name: "league-web", dependencies: { react: "^18.2.0" } }),
+      "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+      "src/components/Badge.tsx": "export function Badge({ onPick }: { onPick: () => void }) {\n  return <button onClick={() => onPick()}>Pick</button>;\n}\n",
+      "src/components/Match.tsx": `import { pickPlayer } from "@/lib/actions";
+import { Badge } from "./Badge";
+export function Match() {
+  return <Badge onPick={pickPlayer} />;
+}
+`,
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+    const run = async (incremental: boolean, out: string) => {
+      await analyze({ projectRoot: root, outputDir: join(dir, out), lsp: false, gitHistory: false, stableOutput: true, incremental });
+      return ((await loadReportSummary(join(dir, out))).symbolLinks ?? []).filter((l) => l.strategy === "dispatch:prop-callback").map((l) => l.targetSymbol);
+    };
+    expect(await run(true, "inc")).toEqual([]);
+    await mkdir(join(root, "src/lib"), { recursive: true });
+    await writeFile(join(root, "src/lib/actions.ts"), "export function pickPlayer() { return 1; }\n");
+    expect(await run(true, "inc")).toEqual(["pickPlayer"]);
+    expect(await run(false, "full")).toEqual(["pickPlayer"]);
+  }, 90_000);
+});

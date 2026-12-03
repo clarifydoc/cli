@@ -1019,8 +1019,8 @@ export interface ImportInfo {
   commonJs?: true;
   /**
    * The source was rewritten from what the file writes (a tsconfig `paths` alias, a `baseUrl` or source-root path, a workspace
-   * package's name) to the path from the project root of a module the project holds: the one thing that tells such a path
-   * from a package's name, decided once where the rewrite is made.
+   * package's name) to the path from the project root: the one thing that tells such a path from a package's name. It is the
+   * spelling only (the file's bytes and the configuration); a reader that knows the file set asks whether it names an analyzed file.
    */
   rewritten?: true;
   /**

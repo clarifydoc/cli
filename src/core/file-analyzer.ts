@@ -19,7 +19,7 @@ import { classifyCalls, extractTopLevelCalls } from "../extractors/shared/call-g
 import { hasDbRootTypes } from "../extractors/shared/call-patterns.js";
 import { patternBindings } from "../extractors/shared/destructuring.js";
 import { dirname, relative } from "path";
-import { applyAliases, type AliasMap, applyPackageImports, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, projectModuleExists, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
+import { applyAliases, type AliasMap, applyPackageImports, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
 import { applyWorkspacePackages, loadWorkspacePackages, type WorkspacePackage } from "../extractors/shared/workspace-packages.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { pluginFor, preprocessFile, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor, regexSpecFor } from "../extractors/registry.js";
@@ -398,9 +398,9 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       for (const imp of items) imp.source = applySourceRoot(imp.source, file.absolutePath, projectRoot);
     }
     items.forEach((imp, i) => {
-      // Only a rewrite that lands on a module the project holds names a project module; one that finds none (a `paths` target
-      // written as is) stays as written, and no reader takes it for a project import.
-      if (imp.source !== written[i] && projectModuleExists(projectRoot, imp.source)) imp.rewritten = true;
+      // Only the spelling, from the file's bytes and the configuration: whether the path is a module of the project depends on
+      // other files, so the readers that know the file set ask it (`isProjectImport`).
+      if (imp.source !== written[i]) imp.rewritten = true;
     });
   };
 
