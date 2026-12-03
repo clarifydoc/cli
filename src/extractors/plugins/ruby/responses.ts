@@ -1,5 +1,6 @@
 import type { RouteResponseInfo } from "../../../types/analysis.js";
 import { statusCode } from "../shared/http-status.js";
+import { arrowAt } from "../shared/text-scan.js";
 
 /**
  * What a Rails action or Sinatra block answers, read off its body:
@@ -12,22 +13,6 @@ import { statusCode } from "../shared/http-status.js";
  *
  * Only JSON answers and bare statuses: `render :edit` renders a page.
  */
-
-/** The offset of the first `=>` outside quotes and brackets in a hash pair's text, or -1. */
-function hashArrowAt(part: string): number {
-  let depth = 0;
-  for (let i = 0; i < part.length; i++) {
-    const ch = part[i]!;
-    if (ch === "'" || ch === '"') {
-      let j = i + 1;
-      while (j < part.length && part[j] !== ch) j += part[j] === "\\" ? 2 : 1;
-      i = j;
-    } else if (ch === "[" || ch === "(" || ch === "{") depth++;
-    else if (ch === "]" || ch === ")" || ch === "}") depth--;
-    else if (depth === 0 && ch === "=" && part[i + 1] === ">") return i;
-  }
-  return -1;
-}
 
 /** The top-level keys of a Ruby hash literal's text (`id: x`, `"id" => x`, `:id => x`), sorted; undefined when not a hash. */
 function hashKeys(text: string): string[] | undefined {
@@ -45,7 +30,7 @@ function hashKeys(text: string): string[] | undefined {
     else {
       // A key is closed only when its left side is exactly one literal: a label, a symbol or a string without
       // interpolation. `"a#{b}" =>`, `Foo::BAR =>`, `key =>` and `f(x) =>` leave it open.
-      const arrow = hashArrowAt(part);
+      const arrow = arrowAt(part);
       if (arrow >= 0 && !/^\s*(?::[\w]+[?!]?|:"[^"#]*"|"[^"#]*"|'[^']*')\s*$/.test(part.slice(0, arrow))) open = true;
     }
   };

@@ -1,5 +1,6 @@
 import type { RouteResponseInfo } from "../../../types/analysis.js";
 import { statusCode } from "../shared/http-status.js";
+import { arrowAt } from "../shared/text-scan.js";
 
 /**
  * What a PHP controller action answers, read off its body text:
@@ -11,22 +12,6 @@ import { statusCode } from "../shared/http-status.js";
  *   return $this->json($data, Response::HTTP_CREATED);           Symfony → 201
  *   return new JsonResponse(['ok' => true], 202);
  */
-
-/** The offset of the first `=>` outside quotes and brackets in an array element's text, or -1. */
-function arrowAt(part: string): number {
-  let depth = 0;
-  for (let i = 0; i < part.length; i++) {
-    const ch = part[i]!;
-    if (ch === "'" || ch === '"') {
-      let j = i + 1;
-      while (j < part.length && part[j] !== ch) j += part[j] === "\\" ? 2 : 1;
-      i = j;
-    } else if (ch === "[" || ch === "(" || ch === "{") depth++;
-    else if (ch === "]" || ch === ")" || ch === "}") depth--;
-    else if (depth === 0 && ch === "=" && part[i + 1] === ">") return i;
-  }
-  return -1;
-}
 
 /** Top-level `'key' =>` keys of a PHP array literal's text, sorted; undefined when not one. */
 function arrayKeys(expr: string): string[] | undefined {

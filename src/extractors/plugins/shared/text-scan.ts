@@ -257,3 +257,19 @@ export function stripHashComment(text: string): string {
   while (start > 0 && /\s/.test(text[start - 1]!)) start--;
   return text.slice(0, start);
 }
+
+/** The offset of the first `=>` outside quotes and brackets in an array element's or hash pair's text, or -1. */
+export function arrowAt(part: string): number {
+  let depth = 0;
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i]!;
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < part.length && part[j] !== ch) j += part[j] === "\\" ? 2 : 1;
+      i = j;
+    } else if (ch === "[" || ch === "(" || ch === "{") depth++;
+    else if (ch === "]" || ch === ")" || ch === "}") depth--;
+    else if (depth === 0 && ch === "=" && part[i + 1] === ">") return i;
+  }
+  return -1;
+}
