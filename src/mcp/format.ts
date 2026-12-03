@@ -25,6 +25,14 @@ export function requiredStringArg(args: Record<string, unknown>, name: string): 
   return value;
 }
 
+/** The clamp notes of one call, keyed by its arguments object: nothing outlives the call and nothing is shared between calls. */
+const clampNotes = new WeakMap<object, string[]>();
+
+/** What `numberArg` changed in this call's arguments, as one sentence each; the protocol puts them above the answer. */
+export function takeClampNotes(args: Record<string, unknown>): string[] {
+  return clampNotes.get(args) ?? [];
+}
+
 export function numberArg(
   args: Record<string, unknown>,
   name: string,
@@ -34,7 +42,14 @@ export function numberArg(
   const raw = args[name];
   const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
   if (!Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.floor(value)));
+  const used = Math.min(max, Math.max(min, Math.floor(value)));
+  // A value outside the range is said, so the answer is never read as the one asked for.
+  if (value > max || value < min) {
+    const notes = clampNotes.get(args) ?? [];
+    if (!notes.some((n) => n.startsWith(`\`${name}\``))) notes.push(`\`${name}\` ${value} is ${value > max ? `above the maximum ${max}` : `below the minimum ${min}`}; used ${used}.`);
+    clampNotes.set(args, notes);
+  }
+  return used;
 }
 
 export function booleanArg(args: Record<string, unknown>, name: string, fallback = false): boolean {

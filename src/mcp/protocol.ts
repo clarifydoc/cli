@@ -17,7 +17,7 @@
 
 import { appendFileSync } from "fs";
 import { validateArguments } from "./validate.js";
-import { sanitizeOutput } from "./format.js";
+import { sanitizeOutput, takeClampNotes } from "./format.js";
 import type { ToolCallRecord } from "./usage.js";
 import { DEFAULT_ANSWER_TOKENS, bindCursors, fitAnswer, parseCursor, staleCursorNote } from "./paging.js";
 
@@ -401,7 +401,8 @@ export class McpServer {
       this.log(`tools/call ${name} -> ${result.text.length} chars in ${Date.now() - started}ms`);
       logCall(name, args, result, Date.now() - started);
       this.calls.push({ tool: name, chars: result.text.length, ms: Date.now() - started, isError: result.isError === true, empty: isEmpty(result.text) });
-      const text = await this.shape(this.out(result.text), args, cursor);
+      const clamped = takeClampNotes(args);
+      const text = await this.shape(this.out(clamped.length ? `${clamped.join(" ")}\n\n${result.text}` : result.text), args, cursor);
       const note = this.options.annotate ? await this.options.annotate(name).catch(() => null) : null;
       return {
         content: [{ type: "text", text: sanitizeOutput(note ? `${text}\n\n${this.out(note)}` : text) }],

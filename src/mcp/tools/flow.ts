@@ -35,6 +35,10 @@ export function controlFlowTool(ctx: ToolContext): McpTool {
       const rel = mustResolveFile(loaded, requiredStringArg(args, "file"));
       const abs = join(ctx.store.projectRoot, rel);
       const functionName = stringArg(args, "function");
+      for (const key of ["line", "slice"]) {
+        const asked = typeof args[key] === "number" ? (args[key] as number) : typeof args[key] === "string" && args[key] !== "" ? Number(args[key]) : NaN;
+        if (asked < 1) throw new Error(`\`${key}\` is a 1-based line number; ${asked} is no line.`);
+      }
       const sliceLine = args.slice === undefined ? undefined : numberArg(args, "slice", 1, { max: 10_000_000 });
       const line = args.line === undefined ? sliceLine : numberArg(args, "line", 1, { max: 10_000_000 });
       const [{ controlFlowForFile }, { toMermaidFlowchart }] = await Promise.all([import("../../core/control-flow-file.js"), import("../../core/control-flow-mermaid.js")]);

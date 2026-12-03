@@ -21,6 +21,24 @@ describe("page cursors and the answer budget", () => {
   });
 });
 
+describe("a cut inside a code fence", () => {
+  const body = (lang: string) => ["intro", "```" + lang, ...Array.from({ length: 60 }, (_, i) => `  "k${i}": ${i},`), "```", "after"].join("\n");
+  it("closes the fence before the marker", () => {
+    const cut = fitAnswer(body("ts"), 40);
+    expect((cut.match(/^```/gm) ?? []).length % 2).toBe(0);
+    expect(cut).toMatch(/```\n\n… answer cut at ~40 tokens/);
+  });
+  it("says a cut JSON document is incomplete and how to get it whole", () => {
+    const cut = fitAnswer(body("json"), 40);
+    expect((cut.match(/^```/gm) ?? []).length % 2).toBe(0);
+    expect(cut).toMatch(/```\n\ndocument truncated at ~40 tokens .*incomplete.*`maxTokens`.*`export`/);
+  });
+  it("leaves a closed fence and an answer that fits alone", () => {
+    expect(fitAnswer(body("json"), 10_000)).toBe(body("json"));
+    expect(fitAnswer("```ts\nlet a;\n```\n" + "x\n".repeat(400), 50)).not.toMatch(/```\n```/);
+  });
+});
+
 describe("through the server", () => {
   const { server, store } = buildMcpServer({
     projectRoot: join("test-fixtures", "sample-backend"),
@@ -50,6 +68,24 @@ describe("through the server", () => {
     const moved = (await call({ limit: 2, offset: "2@000000" })).content[0]!.text;
     expect(moved).toMatch(/^The analysis was re-run since that page was listed: offset 2 counts into the new list/);
     expect(moved).toContain("(showing 3–4 of");
+  });
+
+  it("says an out-of-range number was clamped, and leaves in-range arguments alone", async () => {
+    const high = (await call({ limit: 100000 })).content[0]!.text;
+    expect(high).toMatch(/^`limit` 100000 is above the maximum 500; used 500\.\n\n/);
+    const low = (await call({ limit: 0 })).content[0]!.text;
+    expect(low).toMatch(/^`limit` 0 is below the minimum 1; used 1\./);
+    expect((await call({ limit: 5 })).content[0]!.text).not.toMatch(/used \d/);
+    const trace = (await call({ symbol: "x", depth: 9 }, "clarifydoc_trace")).content[0]!.text;
+    expect(trace).toContain("`depth` 9 is above the maximum 4; used 4.");
+    const second = (await call({ limit: 5 })).content[0]!.text;
+    expect(second).not.toContain("used 500");
+  });
+
+  it("refuses a line below 1 instead of reading line 1", async () => {
+    const res = await call({ file: "server.ts", line: 0 }, "clarifydoc_control_flow");
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toMatch(/`line` is a 1-based line number; 0 is no line/);
   });
 
   it("cuts an answer over the budget, unless the call set its own maxTokens", async () => {

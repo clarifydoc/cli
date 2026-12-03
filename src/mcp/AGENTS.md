@@ -49,7 +49,7 @@ Per-tool behaviour (rename plan refusals, extract's class signatures and inline-
   the footer as `` `offset=N` ``; the protocol sends it as the cursor `offset="N@rev"` of the analysis revision
   and, read back in another revision, prefixes a note that rows may have moved ([paging.ts](paging.ts)). It also
   cuts any answer over `CLARIFYDOC_MCP_MAX_TOKENS` (20000) at a line, saying how to ask for less — below the
-  hosts' own cut, which would take the footer with it; a call's own `maxTokens` is exempt. Emit
+  hosts' own cut, which would take the footer with it; a call's own `maxTokens` is exempt. A cut inside a code fence closes it before the marker, and a cut `json` fence says the document is incomplete and points to `maxTokens` or `export`. A number argument outside its range is clamped by `numberArg`, which records a note per call (`takeClampNotes`, keyed by the call's arguments object, so nothing is shared); the protocol puts the notes above the answer ("`depth` 9 is above the maximum 4; used 4."). A control-flow `line` below 1 is an argument error, not a clamp. Emit
   `path:line` for anything worth opening, and never silently return nothing — a miss explains what exists instead
   (`"No routes match … the analysis holds N routes"`), which is what stops an agent from re-guessing.
 - **An empty result names the call that would have data.** Every miss goes through `noResults` ([empty.ts](empty.ts))

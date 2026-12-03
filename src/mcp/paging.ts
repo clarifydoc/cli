@@ -53,8 +53,22 @@ export function fitAnswer(text: string, maxTokens: number): string {
   const cut = text.lastIndexOf("\n", limit);
   const kept = text.slice(0, cut > 0 ? cut : limit);
   const left = text.slice(kept.length).split("\n").filter((l) => l.trim()).length;
+  // A code fence the cut left open is closed before the marker, so the marker is not read as code; a
+  // JSON document is no document any more, and says so.
+  const fence = openFence(kept);
+  const closed = fence === null ? kept : `${kept}\n\`\`\``;
+  if (fence === "json") {
+    return `${closed}\n\ndocument truncated at ~${maxTokens} tokens (${left} more line${left === 1 ? "" : "s"} left out) — the JSON above is incomplete. Call with a larger \`maxTokens\`, or write the whole document with \`export\`.`;
+  }
   return (
-    `${kept}\n\n… answer cut at ~${maxTokens} tokens (${left} more line${left === 1 ? "" : "s"} left out). ` +
+    `${closed}\n\n… answer cut at ~${maxTokens} tokens (${left} more line${left === 1 ? "" : "s"} left out). ` +
     "Ask for less: a filter, a smaller `limit`, or the page after the last row shown (`offset`)."
   );
+}
+
+/** The language of the code fence `text` ends inside ("" for a bare one), or null when every fence is closed. */
+function openFence(text: string): string | null {
+  let open: string | null = null;
+  for (const m of text.matchAll(/^[ \t]{0,3}```+[ \t]*([\w-]*)/gm)) open = open === null ? m[1]!.toLowerCase() : null;
+  return open;
 }
