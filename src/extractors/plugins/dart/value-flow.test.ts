@@ -483,3 +483,78 @@ void blow(Whistle w) {
     expect(links.filter((l) => l.startsWith("blow:"))).toEqual([]);
   });
 });
+
+describe("Dart value flow: enum constant arguments follow the constructor's parameter order", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "lib/league.dart": `void kickoff() {}
+void fulltime() {}
+void trophy() {}
+
+enum Pair {
+  start(kickoff, trophy);
+
+  final void Function() first;
+  final void Function() second;
+  const Pair(this.first, this.second);
+
+  void go() {
+    first();
+    second();
+  }
+}
+
+enum Optional {
+  start(kickoff),
+  stop(fulltime, extra: trophy);
+
+  final void Function() main;
+  final void Function()? extra;
+  const Optional(this.main, {this.extra});
+
+  void go() {
+    main();
+    extra?.call();
+  }
+}
+
+enum Bracket {
+  start(kickoff, trophy);
+
+  final void Function() main;
+  final void Function() last;
+  const Bracket([this.main, this.last]);
+
+  void go() {
+    main();
+    last();
+  }
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("hands each argument to the field of its position", () => {
+    expect(links.filter((l) => l.startsWith("Pair.go"))).toEqual([
+      "Pair.go: first -> lib/league.dart::kickoff",
+      "Pair.go: second -> lib/league.dart::trophy",
+    ]);
+  });
+
+  it("hands a named argument to the named field and the rest by position", () => {
+    expect(links.filter((l) => l.startsWith("Optional.go"))).toEqual([
+      "Optional.go: extra.call -> lib/league.dart::trophy",
+      "Optional.go: main -> lib/league.dart::fulltime",
+      "Optional.go: main -> lib/league.dart::kickoff",
+    ]);
+  });
+
+  it("reads an optional positional parameter in order too", () => {
+    expect(links.filter((l) => l.startsWith("Bracket.go"))).toEqual([
+      "Bracket.go: last -> lib/league.dart::trophy",
+      "Bracket.go: main -> lib/league.dart::kickoff",
+    ]);
+  });
+});

@@ -383,8 +383,9 @@ class FactReader {
       if (st.type !== "expression_statement") continue;
       const runs = runsOf(namedChildren(st));
       if (runs.length !== 1) continue;
-      if (++names > CLOSURE_NAMES) { this.facts.length = before; return; }
+      const had = this.facts.length;
       this.closureCall(dest, runs[0]!, params);
+      if (this.facts.length > had && ++names > CLOSURE_NAMES) { this.facts.length = before; return; }
     }
     const lambda = `${fe.startPosition.row + 1}:${fe.startPosition.column + 1}`;
     for (let i = before; i < this.facts.length; i++) {
@@ -823,19 +824,23 @@ function enumConstantFacts(cls: ClassScope, body: TSNode, file: FileScope, calls
     .map((m) => namedChildren(m).find((c) => c.type === "constant_constructor_signature" || c.type === "constructor_signature"))
     .find((c): c is TSNode => c !== undefined && namedChildren(c).filter((k) => k.type === "identifier")[0]?.text === cls.name);
   if (!ctor) return [];
+  // The parameters in source order: plain ones and `[optional]` ones are positional, `{named}` ones go by name.
   const formals: Array<string | null> = [];
   const named = new Map<string, string>();
-  for (const p of descendants(ctor, "formal_parameter")) {
-    const field = descendants(p, "constructor_param")[0];
-    const id = field ? namedChildren(field).filter((c) => c.type === "identifier").at(-1)?.text ?? null : null;
-    if (id !== null && cls.fields.get(id) === "other") { formals.push(null); continue; }
-    formals.push(id);
-  }
-  for (const p of descendants(ctor, "optional_formal_parameters")) {
-    for (const f of descendants(p, "formal_parameter")) {
-      const field = descendants(f, "constructor_param")[0];
-      const id = field ? namedChildren(field).filter((c) => c.type === "identifier").at(-1)?.text : undefined;
-      if (id !== undefined && cls.fields.get(id) !== "other") named.set(id, id);
+  const fieldOf = (p: TSNode): string | null => {
+    const param = namedChildren(p).find((c) => c.type === "constructor_param");
+    const id = param ? namedChildren(param).filter((c) => c.type === "identifier").at(-1)?.text ?? null : null;
+    return id !== null && cls.fields.get(id) !== "other" ? id : null;
+  };
+  const list = namedChildren(ctor).find((c) => c.type === "formal_parameter_list");
+  for (const part of list ? namedChildren(list) : []) {
+    if (part.type === "formal_parameter") formals.push(fieldOf(part));
+    else if (part.type === "optional_formal_parameters") {
+      for (const f of namedChildren(part).filter((c) => c.type === "formal_parameter")) {
+        const id = fieldOf(f);
+        if (part.text.startsWith("[")) formals.push(id);
+        else if (id !== null) named.set(id, id);
+      }
     }
   }
   const out: ValueFlowFact[] = [];

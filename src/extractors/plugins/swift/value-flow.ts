@@ -365,8 +365,9 @@ class FactReader {
     const before = this.facts.length;
     let names = 0;
     for (const st of stmts) {
-      if (++names > CLOSURE_NAMES) { this.facts.length = before; return; }
+      const had = this.facts.length;
       this.closureCall(dest, st, params);
+      if (this.facts.length > had && ++names > CLOSURE_NAMES) { this.facts.length = before; return; }
     }
     const id = `${lambda.startPosition.row + 1}:${lambda.startPosition.column + 1}`;
     for (let i = before; i < this.facts.length; i++) {
