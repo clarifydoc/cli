@@ -160,7 +160,7 @@ describe("a uv workspace member's lock", () => {
         declaredIn: `${below}/pyproject.toml`,
         path: "pyproject.toml",
         readSibling: async () => null,
-        ancestors: () => [{ below, read: async (n) => (n === "pyproject.toml" ? rootToml : files[n] ?? null) }],
+        ancestors: () => [{ below, read: async (n) => (n === "pyproject.toml" ? rootToml : files[n] ?? null), memo: (_key, build) => build() }],
       })
     )[0]?.resolvedVersion ?? null;
 

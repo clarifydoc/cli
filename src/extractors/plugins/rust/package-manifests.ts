@@ -1,7 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared, tomlSectionValue, tomlTableStrings } from "../shared/declared-package.js";
-import { matchesWorkspace } from "../../shared/workspace-packages.js";
+import { workspaceRootOf } from "../../shared/workspace-packages.js";
 import { parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
 /** Cargo: `Cargo.toml` dependency tables (flat lists and `[dependencies.foo]` tables). */
@@ -47,15 +47,14 @@ function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
   return out;
 }
 
-/** The `Cargo.lock` of the `[workspace]` above the manifest whose `members` cover its directory and `exclude` does not, or null. */
-async function workspaceLock(file: ManifestFileContext): Promise<string | null> {
-  for (const above of file.ancestors?.() ?? []) {
-    const root = await above.read("Cargo.toml");
-    if (!root || !/^\[workspace\][ \t]*$/m.test(root)) continue;
-    const globs = [...tomlTableStrings(root, "workspace", "members"), ...tomlTableStrings(root, "workspace", "exclude").map((g) => `!${g}`)];
-    return matchesWorkspace(above.below, globs) ? above.read("Cargo.lock") : null;
-  }
-  return null;
+/** The `Cargo.lock` of the `[workspace]` above the manifest whose `members` cover its directory and `exclude` does not, parsed once per run, or null. */
+async function workspaceLock(file: ManifestFileContext): Promise<ReadonlyMap<string, string> | null> {
+  const root = await workspaceRootOf(file, async (read) => {
+    const text = await read("Cargo.toml");
+    return text && /^\[workspace\][ \t]*$/m.test(text) ? [...tomlTableStrings(text, "workspace", "members"), ...tomlTableStrings(text, "workspace", "exclude").map((g) => `!${g}`)] : null;
+  });
+  const lock = await root?.read("Cargo.lock");
+  return lock ? root!.memo("Cargo.lock", () => parseTomlPackageLock(lock)) : null;
 }
 
 export const cargoPackageManager: PackageManagerSpec = {
@@ -63,8 +62,8 @@ export const cargoPackageManager: PackageManagerSpec = {
   manifests: [{
     files: ["Cargo.toml"],
     async parse(text, file) {
-      const lock = (await file.readSibling("Cargo.lock")) ?? (await workspaceLock(file));
-      return withLocked(parseCargo(text, file.declaredIn), lock ? parseTomlPackageLock(lock) : null);
+      const own = await file.readSibling("Cargo.lock");
+      return withLocked(parseCargo(text, file.declaredIn), own !== null ? (own ? parseTomlPackageLock(own) : null) : await workspaceLock(file));
     },
     // `[package] name = "x"` — not a workspace-only manifest's `[workspace.package]`.
     selfName: (text) => tomlSectionValue(text, ["package"], "name"),

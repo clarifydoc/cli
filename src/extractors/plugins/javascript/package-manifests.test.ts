@@ -10,7 +10,7 @@ async function lockedIn(below: string, files: Record<string, string>): Promise<s
     declaredIn: `${below}/package.json`,
     path: "package.json",
     readSibling: async () => null,
-    ancestors: () => [{ below, read: async (n) => files[n] ?? null }],
+    ancestors: () => [{ below, read: async (n) => files[n] ?? null, memo: (_key, build) => build() }],
   });
   return pkgs[0]?.resolvedVersion ?? null;
 }

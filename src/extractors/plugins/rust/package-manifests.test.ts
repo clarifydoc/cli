@@ -10,7 +10,7 @@ async function lockedIn(below: string, root: string, files: Record<string, strin
     declaredIn: `${below}/Cargo.toml`,
     path: "Cargo.toml",
     readSibling: async () => null,
-    ancestors: () => [{ below, read: async (n) => (n === "Cargo.toml" ? root : files[n] ?? null) }],
+    ancestors: () => [{ below, read: async (n) => (n === "Cargo.toml" ? root : files[n] ?? null), memo: (_key, build) => build() }],
   });
   return pkgs[0]?.resolvedVersion ?? null;
 }

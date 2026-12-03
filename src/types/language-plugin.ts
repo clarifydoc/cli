@@ -96,6 +96,16 @@ export interface FrameworkRule {
 /** A dependency as a manifest declares it — core adds its `category`. */
 export type DeclaredPackage = Omit<ExternalPackage, "category">;
 
+/** A directory above a manifest, for the lock a workspace root keeps for its members. */
+export interface ManifestAncestor {
+  /** The manifest's directory relative to this one (posix; `packages/engine`). */
+  below: string;
+  /** A file in this directory (null when absent) — read once per run, however many members ask. */
+  read(name: string): Promise<string | null>;
+  /** `build()`'s result for `key` in this directory, built once per run: a parse every member of the workspace repeats on the same text. */
+  memo<T>(key: string, build: () => T): T;
+}
+
 /** Where one manifest file sits, for its parser. */
 export interface ManifestFileContext {
   /** Path relative to the PROJECT root — what `ExternalPackage.declaredIn` records. */
@@ -114,7 +124,7 @@ export interface ManifestFileContext {
    * relative to that one (posix; `packages/engine`), `read` a file in it (null when absent). For a lock a workspace
    * root keeps for its members.
    */
-  ancestors?(): Array<{ below: string; read(name: string): Promise<string | null> }>;
+  ancestors?(): ManifestAncestor[];
 }
 
 /** One manifest format of a package manager, read at the analyzed root and at every sub-project root. */

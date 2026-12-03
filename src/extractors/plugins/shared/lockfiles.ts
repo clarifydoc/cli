@@ -28,11 +28,23 @@ export function withLicenses(pkgs: DeclaredPackage[], licenses: ReadonlyMap<stri
   return pkgs;
 }
 
+/** A lock's JSON, parsed once for a caller that reads it several times (`parseLockJson`); null when the text is no JSON. */
+export type ParsedLockJson = { value: unknown } | null;
+
+/** `package-lock.json`'s text parsed once, to hand to `parsePackageLock` and `packageLockLicenses` for each member of a workspace. */
+export function parseLockJson(text: string): ParsedLockJson {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return null;
+  }
+}
+
 /** The licences npm writes into `package-lock.json` (v2+: `packages["node_modules/x"].license`). */
-export function packageLockLicenses(text: string): Map<string, string> {
+export function packageLockLicenses(text: string, json?: ParsedLockJson): Map<string, string> {
   const out = new Map<string, string>();
   try {
-    const lock = JSON.parse(text) as { packages?: Record<string, { license?: unknown }> };
+    const lock = (json ? json.value : JSON.parse(text)) as { packages?: Record<string, { license?: unknown }> };
     for (const [path, entry] of Object.entries(lock.packages ?? {})) {
       const m = /^node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path);
       if (m && typeof entry?.license === "string") out.set(m[1]!.toLowerCase(), entry.license);
@@ -76,15 +88,11 @@ export function parseTomlPackageLock(text: string): Map<string, string> {
 }
 
 /** npm `package-lock.json` (lockfile v1, v2, v3): the top-level installs, and a workspace `member`'s own nested ones over them. */
-export function parsePackageLock(text: string, member?: string): Map<string, string> {
+export function parsePackageLock(text: string, member?: string, parsed?: ParsedLockJson): Map<string, string> {
   const out = new Map<string, string>();
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return out;
-  }
-  const lock = json as { packages?: Record<string, { version?: string }>; dependencies?: Record<string, { version?: string }> };
+  const read = parsed === undefined ? parseLockJson(text) : parsed;
+  if (!read) return out;
+  const lock = read.value as { packages?: Record<string, { version?: string }>; dependencies?: Record<string, { version?: string }> };
   if (lock.packages) {
     for (const [path, entry] of Object.entries(lock.packages)) {
       // `node_modules/a`, not `node_modules/a/node_modules/b` (a nested copy).

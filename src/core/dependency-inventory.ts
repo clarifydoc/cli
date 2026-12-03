@@ -10,7 +10,7 @@ import type {
   Language,
   SubProject,
 } from "../types/analysis.js";
-import type { DeclaredPackage, PackageManifestSpec } from "../types/language-plugin.js";
+import type { DeclaredPackage, ManifestAncestor, PackageManifestSpec } from "../types/language-plugin.js";
 import {
   classifyKnownPackage,
   ecosystemPackageScopeOf,
@@ -99,15 +99,32 @@ async function readAbove(dir: string, name: string, projectRoot: string): Promis
   }
 }
 
-/** The directories above `dir` up to `projectRoot`, nearest first, each with `dir` relative to it and a reader. */
-function ancestorDirs(dir: string, projectRoot: string): Array<{ below: string; read(name: string): Promise<string | null> }> {
-  const out: Array<{ below: string; read(name: string): Promise<string | null> }> = [];
+/** What one inventory run reads and parses once, however many manifests ask: the files above a manifest and what a plugin built from them. */
+interface InventoryRun {
+  reads: Map<string, Promise<string | null>>;
+  memos: Map<string, unknown>;
+}
+
+/** The directories above `dir` up to `projectRoot`, nearest first, each with `dir` relative to it, a reader and a memo, both shared by the run. */
+function ancestorDirs(dir: string, projectRoot: string, run: InventoryRun): ManifestAncestor[] {
+  const out: ManifestAncestor[] = [];
   const start = resolve(dir);
   for (let current = start; current !== projectRoot && current.startsWith(projectRoot) && dirname(current) !== current;) {
     current = dirname(current);
     if (!current.startsWith(projectRoot)) break;
     const here = current;
-    out.push({ below: relative(here, start).split(sep).join("/"), read: (name) => readIf(join(here, name)) });
+    out.push({
+      below: relative(here, start).split(sep).join("/"),
+      read: (name) => {
+        const path = join(here, name);
+        return run.reads.get(path) ?? run.reads.set(path, readIf(path)).get(path)!;
+      },
+      memo: <T>(key: string, build: () => T): T => {
+        const id = `${here}\0${key}`;
+        if (!run.memos.has(id)) run.memos.set(id, build());
+        return run.memos.get(id) as T;
+      },
+    });
   }
   return out;
 }
@@ -154,7 +171,7 @@ function parseGitmodules(text: string, declaredIn: string): DeclaredPackage[] {
 }
 
 /** The packages one manifest format declares at one root (`rel`: the root, relative to the project). */
-async function readManifest(absRoot: string, rel: string, spec: PackageManifestSpec, projectRoot: string): Promise<DeclaredPackage[]> {
+async function readManifest(absRoot: string, rel: string, spec: PackageManifestSpec, projectRoot: string, run: InventoryRun): Promise<DeclaredPackage[]> {
   const files = spec.glob
     ? (await glob([...spec.files], { cwd: absRoot, ignore: IGNORE, deep: spec.glob.deep, absolute: false }))
         .slice(0, spec.glob.limit)
@@ -168,7 +185,7 @@ async function readManifest(absRoot: string, rel: string, spec: PackageManifestS
       path,
       readSibling: (name) => readIf(join(absRoot, dirname(path), name)),
       readAbove: (name) => readAbove(join(absRoot, dirname(path)), name, projectRoot),
-      ancestors: () => ancestorDirs(join(absRoot, dirname(path)), projectRoot),
+      ancestors: () => ancestorDirs(join(absRoot, dirname(path)), projectRoot, run),
     }));
     if (spec.firstOnly) break;
   }
@@ -176,10 +193,10 @@ async function readManifest(absRoot: string, rel: string, spec: PackageManifestS
 }
 
 /** Parse all dependencies declared at a single root directory. */
-async function collectAtRoot(absRoot: string, rel: string, projectRoot: string): Promise<DeclaredPackage[]> {
+async function collectAtRoot(absRoot: string, rel: string, projectRoot: string, run: InventoryRun): Promise<DeclaredPackage[]> {
   const out: DeclaredPackage[] = [];
   for (const manager of PACKAGE_MANAGERS) {
-    for (const spec of manager.manifests) out.push(...await readManifest(absRoot, rel, spec, projectRoot));
+    for (const spec of manager.manifests) out.push(...await readManifest(absRoot, rel, spec, projectRoot, run));
   }
   // Vendored git submodules — the de-facto dependency channel for ecosystems
   // without a package manager (Delphi, plain C, game engines): the library IS
@@ -207,9 +224,10 @@ export async function collectExternalPackages(
   const root = resolve(projectRoot);
   const roots = ["", ...subRoots].filter((r, i, a) => a.indexOf(r) === i);
   const byKey = new Map<string, ExternalPackage>();
+  const run: InventoryRun = { reads: new Map(), memos: new Map() };
 
   for (const rel of roots) {
-    const raws = await collectAtRoot(rel ? resolve(root, rel) : root, rel.replace(/\\/g, "/"), root);
+    const raws = await collectAtRoot(rel ? resolve(root, rel) : root, rel.replace(/\\/g, "/"), root, run);
     for (const raw of raws) {
       const key = `${raw.ecosystem} ${raw.name.toLowerCase()}`;
       const existing = byKey.get(key);

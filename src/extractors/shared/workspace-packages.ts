@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync } from "fs";
 import { dirname, join, posix, relative, resolve, sep } from "path";
+import type { ManifestAncestor, ManifestFileContext } from "../../types/language-plugin.js";
 import { clearDirectoryListings, listEntries, rememberListing } from "./dir-listings.js";
 
 /**
@@ -163,6 +164,23 @@ export function matchesWorkspace(rel: string, globs: readonly string[]): boolean
     }
   }
   return member;
+}
+
+/**
+ * The nearest directory above a manifest that is a workspace root, when its member globs cover the manifest's
+ * directory; null when the nearest root does not (a member outside it is not in an outer one either) or none is
+ * above. `globs` reads the candidate's files through `read` and returns its member globs (`exclude` as `!` globs),
+ * or null when the directory is no root of this ecosystem; a root listing no member covers nothing.
+ */
+export async function workspaceRootOf(
+  file: Pick<ManifestFileContext, "ancestors">,
+  globs: (read: ManifestAncestor["read"]) => Promise<string[] | null>,
+): Promise<ManifestAncestor | null> {
+  for (const above of file.ancestors?.() ?? []) {
+    const own = await globs(above.read);
+    if (own) return matchesWorkspace(above.below, own) ? above : null;
+  }
+  return null;
 }
 
 function globRegex(glob: string): RegExp {

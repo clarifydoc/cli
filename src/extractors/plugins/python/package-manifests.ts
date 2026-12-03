@@ -1,7 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared, tomlSectionValue, tomlStringArray, tomlTableStrings } from "../shared/declared-package.js";
-import { matchesWorkspace } from "../../shared/workspace-packages.js";
+import { workspaceRootOf } from "../../shared/workspace-packages.js";
 import { parsePipfileLock, parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
 /**
@@ -48,16 +48,14 @@ function parseRequirements(text: string, declaredIn: string, isDev: boolean): De
 /** `[tool.uv.workspace]`'s `members` or `exclude` globs, empty when the table or key is absent. */
 const uvWorkspaceGlobs = (text: string, key: "members" | "exclude"): string[] => tomlTableStrings(text, "tool.uv.workspace", key);
 
-/** The `uv.lock` of the workspace whose members cover the manifest's directory, or null. */
-async function workspaceLock(file: { ancestors?: ManifestFileContext["ancestors"] }): Promise<string | null> {
-  for (const above of file.ancestors?.() ?? []) {
-    const root = await above.read("pyproject.toml");
-    if (!root || !/^\[tool\.uv\.workspace\]/m.test(root)) continue;
-    const covered = matchesWorkspace(above.below, [...uvWorkspaceGlobs(root, "members"), ...uvWorkspaceGlobs(root, "exclude").map((g) => `!${g}`)]);
-    // The nearest workspace root decides: a member outside it is not in an outer one either.
-    return covered ? above.read("uv.lock") : null;
-  }
-  return null;
+/** The `uv.lock` of the workspace whose members cover the manifest's directory, parsed once per run, or null. */
+async function workspaceLock(file: { ancestors?: ManifestFileContext["ancestors"] }): Promise<ReadonlyMap<string, string> | null> {
+  const root = await workspaceRootOf(file, async (read) => {
+    const text = await read("pyproject.toml");
+    return text && /^\[tool\.uv\.workspace\]/m.test(text) ? [...uvWorkspaceGlobs(text, "members"), ...uvWorkspaceGlobs(text, "exclude").map((g) => `!${g}`)] : null;
+  });
+  const lock = await root?.read("uv.lock");
+  return lock ? root!.memo("uv.lock", () => parseTomlPackageLock(lock)) : null;
 }
 
 /** A TOML key as written (`fastapi`, `"zope.interface"`), unquoted. */
@@ -266,8 +264,8 @@ export const pypiPackageManager: PackageManagerSpec = {
       files: ["pyproject.toml"],
       async parse(text, file) {
         const pkgs = parsePyproject(text, file.declaredIn);
-        const lock = (await file.readSibling("poetry.lock")) ?? (await file.readSibling("uv.lock")) ?? (await workspaceLock(file));
-        return lock ? withLocked(pkgs, parseTomlPackageLock(lock)) : pkgs;
+        const own = (await file.readSibling("poetry.lock")) ?? (await file.readSibling("uv.lock"));
+        return withLocked(pkgs, own !== null ? (own ? parseTomlPackageLock(own) : null) : await workspaceLock(file));
       },
       // `[project] name` (PEP 621) or Poetry's `[tool.poetry] name`.
       selfName: (text) => tomlSectionValue(text, ["project", "tool.poetry"], "name"),
