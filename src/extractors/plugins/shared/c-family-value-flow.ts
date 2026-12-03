@@ -544,6 +544,28 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
     return same && same.length === 1 ? same[0]! : null;
   };
 
+  /**
+   * The call a later call of the same name stands for: the function's one row of that name (same written chain), at the
+   * line of this site. Null when the function holds none or several rows of that leaf.
+   */
+  const rowByLeaf = new Map<Scope, Map<string, CallInfo | null>>();
+  const repeatedCall = (s: Scope, site: Site, leaf: string): { name: string; line: number } | null => {
+    let rows = rowByLeaf.get(s);
+    if (!rows) {
+      rows = new Map();
+      for (const list of s.leafCalls.values()) {
+        for (const c of list) {
+          const key = c.name.split(".").pop()!;
+          const had = rows.get(key);
+          rows.set(key, had === undefined || had?.name === c.name ? c : null);
+        }
+      }
+      rowByLeaf.set(s, rows);
+    }
+    const found = rows.get(leaf);
+    return found ? { name: found.name, line: lineOf(starts, site.leaf) } : null;
+  };
+
   /** The calls written in `text[from, to)`. */
   const scanCalls = (from: number, to: number): Site[] => {
     const sites: Site[] = [];
@@ -957,12 +979,15 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
       if (scope.out.length > factCap) break;
       const leafName = site.segs[site.segs.length - 1]!;
       const call = site.form === "id" && !site.opaque ? callAt(scope, site.leaf, leafName) : null;
-      if (call && site.segs[0] !== "std" && !/^(?:push_back|emplace_back|push_front|emplace_front|push|insert|emplace|add|append)$/.test(leafName)) {
+      // A function's call list holds one row per callee name: a later call of that name states its arguments under the row's
+      // name at its own line (core binds them to the callee the first one resolved to).
+      const argCall = call ?? (site.form === "id" && !site.opaque ? repeatedCall(scope, site, leafName) : null);
+      if (argCall && site.segs[0] !== "std" && !/^(?:push_back|emplace_back|push_front|emplace_front|push|insert|emplace|add|append)$/.test(leafName)) {
         const argText = text.slice(site.open + 1, site.close);
         const parts = topLevelCommas(argText);
         for (const [index, [pa, pb]] of parts.entries()) {
           const cell = operandCell(scope, argText.slice(pa, pb), site.open + 1 + pa);
-          if (cell) scope.out.push({ kind: "arg", call: call.name, line: call.line, index, from: cell });
+          if (cell) scope.out.push({ kind: "arg", call: argCall.name, line: argCall.line, index, from: cell });
         }
       }
       const invoke = invokeCell(scope, site, call);

@@ -435,3 +435,45 @@ void rally(Referee& ref, Referee* far, Player* p) {
     expect(found.filter((l) => l.startsWith("value-flow") && (l.includes("Coach.") || l.includes("caution")))).toEqual([]);
   });
 });
+
+// A function calls one callee several times, a different function value each time: its call list holds one row, every site binds.
+describe("C++ repeated calls of one callee hand different function values", () => {
+  const leagueCpp = `#include <vector>
+struct Player;
+class Referee {
+public:
+    int whistle(int i, Player* p);
+    int bench(int i, Player* p);
+    int caution(int i, Player* p);
+    int visitAll(const std::vector<Player*>& items, int (Referee::*run)(int, Player*));
+    int play(std::vector<Player*>& players);
+};
+int Referee::whistle(int i, Player* p) { return 1; }
+int Referee::bench(int i, Player* p) { return 2; }
+int Referee::caution(int i, Player* p) { return 3; }
+int Referee::visitAll(const std::vector<Player*>& items, int (Referee::*run)(int, Player*)) {
+    return (this->*run)(0, items[0]);
+}
+int Referee::play(std::vector<Player*>& players) {
+    visitAll(players, &Referee::whistle);
+    visitAll(players, &Referee::bench);
+    return 0;
+}
+void tick(void (*cb)(int)) { cb(1); }
+void goal(int n) {}
+void miss(int n) {}
+void other(int n) {}
+void rally() {
+    tick(goal);
+    tick(miss);
+}
+`;
+  const found = buildSymbolLinks([read(leagueCpp, "league.cpp")]).filter((l) => l.strategy === "value-flow").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`);
+  it("every call site's argument reaches the parameter, never a function no site hands", () => {
+    expect(found).toContain("Referee.visitAll run -> Referee.whistle");
+    expect(found).toContain("Referee.visitAll run -> Referee.bench");
+    expect(found).toContain("tick cb -> goal");
+    expect(found).toContain("tick cb -> miss");
+    expect(found.filter((l) => l.includes("caution") || l.includes("other"))).toEqual([]);
+  });
+});

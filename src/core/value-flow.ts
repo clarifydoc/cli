@@ -579,6 +579,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
 
   // ── Static call-site knowledge ───────────────────────────────────────────
   const staticCallees = new Map<string, Set<string>>();
+  const staticCalleesByName = new Map<string, Set<string>>();
   for (const l of host.links) {
     if (l.relation !== "calls" && l.relation !== "instantiates" && l.relation !== "dispatch") continue;
     if (l.navigational) continue;
@@ -586,6 +587,11 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     let set = staticCallees.get(key);
     if (!set) staticCallees.set(key, (set = new Set()));
     set.add(`${l.targetFile}\0${l.targetSymbol}`);
+    // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
+    const byName = `${l.sourceFile}\0${l.sourceSymbol}\0${l.callName}`;
+    let named = staticCalleesByName.get(byName);
+    if (!named) staticCalleesByName.set(byName, (named = new Set()));
+    named.add(`${l.targetFile}\0${l.targetSymbol}`);
   }
 
   // ── Graph state ──────────────────────────────────────────────────────────
@@ -806,7 +812,16 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     }
   }
   // The callees the name tiers found bind their formals and result cells.
-  for (const site of sitesWithFacts) for (const callee of staticCallees.get(site) ?? []) addCallee(site, callee);
+  // A call whose arguments are stated at a line of its own that carries no link (a repeated call of one callee in a function)
+  // binds the formals of the callee the function's call of that name resolved to.
+  for (const site of sitesWithFacts) {
+    let found = staticCallees.get(site);
+    if (!found && argsOfSite.has(site)) {
+      const [file, symbol, , call] = site.split("\0");
+      found = staticCalleesByName.get(`${file}\0${symbol}\0${call}`);
+    }
+    for (const callee of found ?? []) addCallee(site, callee);
+  }
 
   // ── Fixpoint ─────────────────────────────────────────────────────────────
   for (let c = 0; c < pts.length; c++) if (pts[c]) enqueue(c);
