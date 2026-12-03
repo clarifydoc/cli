@@ -1,4 +1,4 @@
-import { runCommandPath } from "./script-commands.js";
+import { ShellCwd, runCommandPath } from "./script-commands.js";
 
 /**
  * The repository files a `Makefile`, `GNUmakefile`, `makefile` or `*.mk` names — read as plain text, one forward pass over the logical
@@ -99,9 +99,15 @@ export function makeNames(text: string): MakeReference[] {
   const recipe = (cmd: string, line: number): void => {
     const t = expand(cmd.trim().replace(/^[@+\-\t ]+/, ""));
     if (t === "" || t.charCodeAt(0) === 35) return;
+    // Each recipe line is a shell of its own: a `cd` moves only the commands after it on the same line.
+    const cwd = new ShellCwd();
     for (const seg of splitCommands(t)) {
       const words = seg.trim().split(/[ \t]+/);
-      if (words[0] === "cd" || words[0] === "pushd") return;
+      if (cwd.apply(words)) continue;
+      const put = (construct: "run", path: string, extra: { folder?: boolean } = {}): void => {
+        const at = cwd.resolve(path);
+        if (at !== undefined) out.push({ construct, path: at, line, ...extra });
+      };
       if (words[0] === "make" || words[0] === "gmake") {
         let dir: string | undefined;
         let file: string | undefined;
@@ -114,14 +120,14 @@ export function makeNames(text: string): MakeReference[] {
           else if (w.startsWith("--file=")) file = w.slice(7);
         }
         const unq = (s: string): string => s.replace(/^(["'])(.*)\1$/, "$2");
-        if (file !== undefined) out.push({ construct: "run", path: dir !== undefined ? `${unq(dir)}/${unq(file)}` : unq(file), line });
-        else if (dir !== undefined) out.push({ construct: "run", path: unq(dir), line, folder: true });
+        if (file !== undefined) put("run", dir !== undefined ? `${unq(dir)}/${unq(file)}` : unq(file));
+        else if (dir !== undefined) put("run", unq(dir), { folder: true });
         continue;
       }
       // A command word with a slash and no variable is a relative path the shell runs as written (`tools/build-car.sh`).
       const first = words[0]!.replace(/^(["'])(.*)\1$/, "$2");
       const p = runCommandPath(words) ?? (/^[\w.@+-][\w.@+/-]*\/[\w.@+-]+$/.test(first) ? first : undefined);
-      if (p !== undefined) out.push({ construct: "run", path: p, line });
+      if (p !== undefined) put("run", p);
     }
   };
   for (const { text: raw, line } of lines) {

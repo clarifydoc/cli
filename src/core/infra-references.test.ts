@@ -373,7 +373,7 @@ jobs:
   it("reads each command that starts a file, with the working directory in force", () => {
     expect(workflowRuns(wf).map((r) => `${r.path}@${r.line}${r.workingDirectory ? "#" + r.workingDirectory : ""}`)).toEqual([
       "./scripts/kickoff.sh@9#stadium", "scripts/kit.sh@10#stadium", "tools/table.mjs@12#stadium",
-      "./scripts/whistle.sh@15#stadium", "./scripts/long.sh@20#stadium",
+      "./scripts/whistle.sh@15#stadium", "./scripts/long.sh@20#stadium", "pitch/scripts/after-cd.sh@23#stadium",
       "./scripts/${{@24#stadium", "../../escape.sh@27#stadium", "./scripts/missing.sh@29#stadium", "./scripts/step-dir.sh@30#academy",
       "./scripts/job-dir.sh@37#garage", "./scripts/with-var.sh@38#\${{ github.workspace }}",
     ]);
@@ -381,6 +381,17 @@ jobs:
 
   const present = new Set(["stadium/scripts/kickoff.sh", "stadium/scripts/kit.sh", "stadium/tools/table.mjs", "stadium/scripts/whistle.sh", "academy/scripts/step-dir.sh", "garage/scripts/job-dir.sh", "escape.sh", "scripts/with-var.sh"]);
   const resolve = (text: string) => infraReferences({ composeFiles: [], dockerfiles: [], files: [], workflowFiles: [".github/workflows/match-day.yml"], read: () => text, exists: async (f) => present.has(f) });
+
+  it("moves a script's folder with cd and pushd, and stops at one it cannot know", () => {
+    const runs = (script: string) => workflowRuns(`jobs:\n  a:\n    steps:\n      - run: |\n${script.split("\n").map((l) => "          " + l).join("\n")}\n`).map((r) => `${r.path}@${r.line}`);
+    expect(runs("cd tools && ./kick.sh\n./next.sh\ncd ../academy\nbash train.sh\npushd pitch\n./in.sh\npopd\n./out.sh")).toEqual(["tools/kick.sh@5", "tools/next.sh@6", "academy/train.sh@8", "academy/pitch/in.sh@10", "academy/out.sh@12"]);
+    expect(runs("cd \"$HOME\" && ./a.sh\n./b.sh")).toEqual([]);
+    expect(runs("cd /srv\n./c.sh")).toEqual([]);
+    // A subshell's cd does not move the script: its words start with `(cd`, not `cd`.
+    expect(runs("(cd tools && ./sub.sh)\n./top.sh").filter((r) => r.startsWith("./top"))).toEqual(["./top.sh@6"]);
+    // Another step starts in its own folder.
+    expect(workflowRuns("jobs:\n  a:\n    steps:\n      - run: cd tools && ./a.sh\n      - run: ./b.sh\n").map((r) => r.path)).toEqual(["tools/a.sh", "./b.sh"]);
+  });
 
   it("resolves from the working directory, only existing files, only inside the root", async () => {
     const r = await resolve(wf);
@@ -668,6 +679,17 @@ images:
       "component:../../components/floodlights@13",
       "generator:line-up.txt@17", "generator:players/roster.json@18", "generator:club.env@20", "generator:bench.txt@24", "generator:keys/gate.key@28",
       "patch:tune.yaml@30", "patch:engine.patch.yaml@35", "patch:json-patch.yaml@47", "crd:crds/car.yaml@49",
+    ]);
+  });
+
+  it("reads transformers, generators, configurations and a replacement's path, and not a replacement's inline fields", () => {
+    const names = kustomizationNames([
+      "transformers:", "  - labels/club-label.yaml", "  - ../images/stable", "generators:", "  - gen/squad.yaml", "configurations:", "  - name-reference.yaml",
+      "replacements:", "  - path: swap.yaml", "  - source:", "      kind: ConfigMap", "      fieldPath: data.club", "    targets:", "      - select:", "          kind: Car", "        fieldPaths:", "          - spec.club",
+      "labels:", "  - pairs:", "      path: not-a-file",
+    ].join("\n"));
+    expect(names.map((n) => `${n.construct}:${n.path}@${n.line}`)).toEqual([
+      "transformer:labels/club-label.yaml@2", "transformer:../images/stable@3", "generator:gen/squad.yaml@5", "config:name-reference.yaml@7", "patch:swap.yaml@9",
     ]);
   });
 
@@ -983,12 +1005,12 @@ describe("the files a makefile names", () => {
       "prerequisite:tools/paint.sh@14", "prerequisite:clean@14",
       "run:./scripts/build-car.sh@15", "run:tools/wax.sh@16", "run:tools/tune.py@16",
       // The caller drops a `$` path (`./scripts/$@.sh`) and a script that does not exist; a pattern rule's recipe runs its script too.
-      "run:./scripts/with-var.sh@23", "run:./scripts/$@.sh@24", "run:engine@25/", "run:engine/race.mk@26",
+      "run:pitch/scripts/after-cd.sh@22", "run:./scripts/with-var.sh@23", "run:./scripts/$@.sh@24", "run:engine@25/", "run:engine/race.mk@26",
       "run:./scripts/long.sh@27", "run:./scripts/pattern.sh@32", "run:./scripts/inline.sh@36", "run:./scripts/after-quote.sh@38",
     ]);
   });
 
-  const present = new Set(["Makefile", "config.mk", "tools/local.mk", "garage.c", "garage.h", "tools/paint.sh", "scripts/build-car.sh", "tools/wax.sh", "tools/tune.py", "engine/GNUmakefile", "engine/race.mk", "scripts/long.sh", "scripts/inline.sh", "outside.sh"]);
+  const present = new Set(["Makefile", "config.mk", "tools/local.mk", "garage.c", "garage.h", "tools/paint.sh", "scripts/build-car.sh", "tools/wax.sh", "tools/tune.py", "engine/GNUmakefile", "engine/race.mk", "scripts/long.sh", "scripts/inline.sh", "outside.sh", "pitch/scripts/after-cd.sh"]);
   const resolve = (text: string, file = "Makefile") => infraReferences({ composeFiles: [], dockerfiles: [], files: ["garage.c"], makeFiles: [file], read: () => text, exists: async (f) => present.has(f) });
 
   it("keeps a row only for an existing file: a target, a phony name and a missing include are no edge", async () => {
@@ -997,9 +1019,17 @@ describe("the files a makefile names", () => {
       "include:config.mk@8:true", "include:tools/local.mk@9:true",
       "prerequisite:garage.c@12:true", "prerequisite:garage.h@12:true", "prerequisite:tools/paint.sh@14:true",
       "run:scripts/build-car.sh@15:true", "run:tools/wax.sh@16:true", "run:tools/tune.py@16:true",
-      "run:engine/GNUmakefile@25:true", "run:engine/race.mk@26:true",
+      "run:pitch/scripts/after-cd.sh@22:true", "run:engine/GNUmakefile@25:true", "run:engine/race.mk@26:true",
       "run:scripts/long.sh@27:true", "run:scripts/inline.sh@36:true",
     ]);
+  });
+
+  it("resolves a command after cd from that folder, per recipe line, and stops at a folder it cannot know", () => {
+    const rows = (text: string) => makeNames(text).map((r) => `${r.construct}:${r.path}@${r.line}${r.folder ? "/" : ""}`);
+    expect(rows([
+      "a:", "\tcd pitch && ./kick.sh", "\t./plain.sh", "\tcd pitch; cd ../academy && bash train.sh && make -C sub", "\tcd $(DIR) && ./var.sh", "\tcd /srv && ./abs.sh",
+      "\tpushd tools && ./one.sh && popd && ./two.sh", "\tcd .. && ./up.sh",
+    ].join("\n"))).toEqual(["run:pitch/kick.sh@2", "run:./plain.sh@3", "run:academy/train.sh@4", "run:academy/sub@4/", "run:tools/one.sh@7", "run:./two.sh@7", "run:../up.sh@8"]);
   });
 
   it("resolves from the makefile's own folder", async () => {

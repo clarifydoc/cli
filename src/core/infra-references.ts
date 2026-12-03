@@ -13,7 +13,7 @@ import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
 import { vendoredRoots } from "./dead-code.js";
 import { makeNames } from "./make-references.js";
 import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
-import { runCommandPath } from "./script-commands.js";
+import { ShellCwd, runCommandPath } from "./script-commands.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -232,8 +232,8 @@ const jobOf = (stack: readonly { key: string }[]): string => {
 /**
  * The repository files a workflow's (or composite action's) `run:` scripts start, with their 1-based lines: `./scripts/x.sh`,
  * `bash scripts/x.sh arg`, `node tools/x.mjs`, `source x.sh`. A `run: |` block reads each line; commands are split at `&&`, `||`, `;` and `|`.
- * Not read: a `-c`/`-e`/`-m` script (`python3 -m pkg`), a line after a `cd` in the same script, a heredoc body, a continuation line, a comment,
- * and a path holding `$`, a backtick or a URL (the caller drops those). One pass over the lines; each word is scanned once.
+ * Not read: a `-c`/`-e`/`-m` script (`python3 -m pkg`), a heredoc body, a continuation line, a comment,
+ * and a path holding `$`, a backtick or a URL (the caller drops those). A `cd dir` / `pushd dir` moves the folder later commands of the script run from (`cd tools && ./x.sh` is `tools/x.sh`); a `cd` to a variable, `-` or an absolute folder ends the reading of that script. One pass over the lines; each word is scanned once.
  */
 export function workflowRuns(text: string): RunReference[] {
   const lines = text.split(/\r?\n/);
@@ -256,6 +256,7 @@ export function workflowRuns(text: string): RunReference[] {
   const scanScript = (script: readonly { line: number; text: string }[], into: Step): void => {
     let heredoc: string | undefined;
     let continued = false;
+    const cwd = new ShellCwd();
     for (const { line, text: raw } of script) {
       const t = raw.trim();
       if (heredoc !== undefined) { if (t === heredoc) heredoc = undefined; continue; }
@@ -265,14 +266,13 @@ export function workflowRuns(text: string): RunReference[] {
       // Only `<<` / `<<-` followed by a delimiter word opens one: not a `<<<` here-string, not `$(( 1 << n ))`.
       const hd = t.includes("((") ? null : /(?<!<)<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/.exec(t);
       if (hd) heredoc = hd[2];
-      let cd = false;
       for (const seg of t.split(/&&|\|\||[;|]/)) {
         const words = seg.trim().split(/[ \t]+/);
-        if (words[0] === "cd" || words[0] === "pushd") { cd = true; break; }
+        if (cwd.apply(words)) continue;
         const p = runCommandPath(words);
-        if (p !== undefined) into.runs.push({ construct: "run", path: p, line });
+        const at = p === undefined ? undefined : cwd.resolve(p);
+        if (at !== undefined) into.runs.push({ construct: "run", path: at, line });
       }
-      if (cd) return;
     }
   };
   for (let i = 0; i < lines.length; i++) {
@@ -419,9 +419,9 @@ export function terraformNames(text: string): RawReference[] {
 
 /** What a kustomization names, by the section that names it. */
 const KUSTOMIZE_LISTS: Record<string, FileReference["construct"]> = {
-  resources: "resource", bases: "resource", components: "component", crds: "crd", patchesStrategicMerge: "patch",
+  resources: "resource", bases: "resource", components: "component", crds: "crd", patchesStrategicMerge: "patch", transformers: "transformer", generators: "generator", configurations: "config",
 };
-const KUSTOMIZE_PATH_KEYS = new Set(["patches", "patchesJson6902"]);
+const KUSTOMIZE_PATH_KEYS = new Set(["patches", "patchesJson6902", "replacements"]);
 const KUSTOMIZE_GENERATORS = new Set(["configMapGenerator", "secretGenerator"]);
 /** A generator's keys naming files as a block list; `env` (one file, `key=value` free) is also read written inline. */
 const GENERATOR_FILE_KEYS = new Set(["files", "envs"]);
