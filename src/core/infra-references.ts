@@ -2,7 +2,6 @@ import { lstat, stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { FileReference } from "../types/analysis.js";
 import { fnmatch } from "./clarifydoc-ignore.js";
-import { commandWords } from "./dockerfiles.js";
 import { insideRoot } from "./inside-root.js";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
 import { byOrdinal } from "./ordinal.js";
@@ -13,8 +12,8 @@ import { lineIndex } from "../extractors/plugins/shared/text-scan.js";
 import { vendoredRoots } from "./dead-code.js";
 import { makeNames } from "./make-references.js";
 import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
-import { ShellCwd, runCommandPath, shellSegments } from "./script-commands.js";
-import { composeStartPaths, dockerInstructions, dockerfileReads, mappedPaths, stageCopies, stageIndex, type ComposeStart, type ContainerCopy } from "./docker-references.js";
+import { ShellCwd, commandRunPaths, shellSegments } from "./script-commands.js";
+import { FLAG_RE, composeStartPaths, copyOperands, dockerInstructions, dockerfileReads, mappedPaths, stageCopies, stageIndex, type ComposeStart, type ContainerCopy, type DockerfileReads } from "./docker-references.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -70,8 +69,6 @@ interface RawReference {
   line?: number;
 }
 
-const FLAG_RE = /^--[\w-]+(?:=\S*)?$/;
-
 /** A path no filesystem lookup should follow from here: URL, variable, absolute, home-relative. */
 function unreadable(p: string): boolean {
   return !p || /^[A-Za-z][\w+.-]*:\/\//.test(p) || /^[\w.-]+@[\w.-]+:/.test(p) || /[$`]/.test(p) || /^(?:[\\/]|~)/.test(p);
@@ -89,21 +86,12 @@ function githubRootOf(file: string): string | undefined {
 }
 
 /** `COPY` / `ADD` sources of one Dockerfile (flags, stages, URLs, variables and heredocs left out), with their lines. */
-export function dockerfileSources(text: string): RawReference[] {
+export function dockerfileSources(text: string, instructions: readonly { line: number; text: string }[] = dockerInstructions(text)): RawReference[] {
   const out: RawReference[] = [];
-  for (const { line: start, text: line } of dockerInstructions(text)) {
+  for (const { line: start, text: line } of instructions) {
     const m = /^\s*(COPY|ADD)\s+([\s\S]*)$/i.exec(line);
     if (!m) continue;
-    const words = commandWords(m[2]!);
-    let fromStage = false;
-    const operands: string[] = [];
-    for (const w of words) {
-      if (operands.length === 0 && FLAG_RE.test(w)) {
-        if (/^--from=/i.test(w)) fromStage = true;
-        continue;
-      }
-      operands.push(w);
-    }
+    const { operands, fromStage } = copyOperands(m[2]!);
     if (fromStage || operands.length < 2) continue;
     for (const src of operands.slice(0, -1)) out.push({ construct: "copy", path: src, line: start });
   }
@@ -268,15 +256,7 @@ export function workflowRuns(text: string): RunReference[] {
       // Only `<<` / `<<-` followed by a delimiter word opens one: not a `<<<` here-string, not `$(( 1 << n ))`.
       const hd = t.includes("((") ? null : /(?<!<)<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/.exec(t);
       if (hd) heredoc = hd[2];
-      for (const seg of shellSegments(t)) {
-        const sub = cwd.open(seg.text.trim().split(/[ \t]+/), seg.sep);
-        if (!cwd.apply(sub.words)) {
-          const p = runCommandPath(sub.words);
-          const at = p === undefined ? undefined : cwd.resolve(p);
-          if (at !== undefined) into.runs.push({ construct: "run", path: at, line });
-        }
-        sub.close();
-      }
+      commandRunPaths(cwd, shellSegments(t).map((s) => ({ words: s.text.trim().split(/[ \t]+/), sep: s.sep })), (at) => { into.runs.push({ construct: "run", path: at, line }); });
     }
   };
   for (let i = 0; i < lines.length; i++) {
@@ -635,6 +615,16 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     }
     composeServices.push({ file, dir, services });
   }
+  /** One parse of each Dockerfile per call: a Dockerfile several services build from, and the standalone pass, share its instructions and reads. */
+  const parsed = new Map<string, { instructions: { line: number; text: string }[]; reads: DockerfileReads }>();
+  const parseDockerfile = (path: string, text: string): { instructions: { line: number; text: string }[]; reads: DockerfileReads } => {
+    let p = parsed.get(path);
+    if (!p) {
+      const instructions = dockerInstructions(text);
+      parsed.set(path, p = { instructions, reads: dockerfileReads(text, instructions) });
+    }
+    return p;
+  };
   /** A script a container starts, as a `run` row when a copy or mount maps its path to an existing repository file; later maps win. */
   const startRow = async (from: string, containerPath: string, line: number | undefined, maps: readonly { base: string; copy: ContainerCopy }[]): Promise<void> => {
     for (let k = maps.length - 1; k >= 0; k--) {
@@ -660,7 +650,7 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
         const df = ctx.inside ? joined(ctx.path === "." ? "" : ctx.path, svc.build.dockerfile) : undefined;
         const dfText = df?.inside && dockerfileSet.has(df.path) ? input.read(df.path) : undefined;
         if (dfText !== undefined && dfText.length <= 1_000_000) {
-          const reads = dockerfileReads(dfText);
+          const { reads } = parseDockerfile(df!.path, dfText);
           const stage = stageIndex(reads, svc.build.target);
           if (stage !== undefined) {
             for (const copy of stageCopies(reads, stage)) maps.push({ base: ctx.path === "." ? "" : ctx.path, copy });
@@ -681,9 +671,9 @@ export async function infraReferences(input: InfraReferenceInput): Promise<Recor
     const text = input.read(df);
     if (text === undefined || text.length > 1_000_000) continue;
     const own = folderOf(df);
-    const sources = dockerfileSources(text);
+    const { instructions, reads } = parseDockerfile(df, text);
+    const sources = dockerfileSources(text, instructions);
     for (const ctx of contexts.get(df) ?? [own]) for (const raw of sources) await resolve(df, ctx, raw, true);
-    const reads = dockerfileReads(text);
     for (const ctx of contexts.get(df) ?? [own]) {
       for (const start of reads.starts) await startRow(df, start.path, start.line, stageCopies(reads, start.stage, start.to).map((copy) => ({ base: ctx, copy })));
     }

@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { commandWords } from "./dockerfiles.js";
-import { ShellCwd, runCommandPath, shellSegments } from "./script-commands.js";
+import { ShellCwd, commandRunPaths, shellSegments } from "./script-commands.js";
 
 /**
  * The repository scripts a container starts, found from where they sit inside the container: a Dockerfile's `RUN` / `CMD` / `ENTRYPOINT`
@@ -55,7 +55,21 @@ export function stageIndex(reads: DockerfileReads, target?: string): number | un
   return at >= 0 ? at : undefined;
 }
 
-const FLAG_RE = /^--[\w-]+(?:=\S*)?$/;
+export const FLAG_RE = /^--[\w-]+(?:=\S*)?$/;
+
+/**
+ * The operands of a `COPY` / `ADD` instruction (`rest` is the text after the keyword): the sources then the destination, the leading
+ * `--flag`s left out. `fromStage` is set when a `--from=` flag names another stage or image, whose sources are not the build context's.
+ */
+export function copyOperands(rest: string): { operands: string[]; fromStage: boolean } {
+  let fromStage = false;
+  const operands: string[] = [];
+  for (const w of commandWords(rest)) {
+    if (operands.length === 0 && FLAG_RE.test(w)) { if (/^--from=/i.test(w)) fromStage = true; continue; }
+    operands.push(w);
+  }
+  return { operands, fromStage };
+}
 
 /** A path that names a single, literal place: no variable, glob, URL or backslash. */
 const literal = (p: string): boolean => p !== "" && !/[$`*?[\]\\]/.test(p) && !/^[A-Za-z][\w+.-]*:\/\//.test(p);
@@ -97,7 +111,7 @@ export function dockerInstructions(text: string): { line: number; text: string }
 const norm = (p: string): string => posix.normalize(p).replace(/(.)\/$/, "$1");
 
 /** What a Dockerfile's `WORKDIR`, `COPY`/`ADD` and starting instructions say about where scripts sit; see {@link DockerfileReads}. */
-export function dockerfileReads(text: string): DockerfileReads {
+export function dockerfileReads(text: string, instructions: readonly { line: number; text: string }[] = dockerInstructions(text)): DockerfileReads {
   const copies: ContainerCopy[] = [];
   const stages: DockerfileReads["stages"] = [];
   /** Folders known to exist, so a `COPY x.sh /app` into one keeps the file's name. */
@@ -105,7 +119,7 @@ export function dockerfileReads(text: string): DockerfileReads {
   const starts: ContainerStart[] = [];
   let workdir: string | undefined = "/";
   const closeStage = (): void => { if (stages.length > 0) stages[stages.length - 1]!.workdir = workdir; };
-  for (const { line, text: raw } of dockerInstructions(text)) {
+  for (const { line, text: raw } of instructions) {
     const m = /^\s*([A-Za-z]+)\s+([\s\S]*)$/.exec(raw);
     if (!m) continue;
     const keyword = m[1]!.toUpperCase();
@@ -126,12 +140,7 @@ export function dockerfileReads(text: string): DockerfileReads {
       continue;
     }
     if (keyword === "COPY" || keyword === "ADD") {
-      let fromStage = false;
-      const operands: string[] = [];
-      for (const w of commandWords(rest)) {
-        if (operands.length === 0 && FLAG_RE.test(w)) { if (/^--from=/i.test(w)) fromStage = true; continue; }
-        operands.push(w);
-      }
+      const { operands, fromStage } = copyOperands(rest);
       if (fromStage || operands.length < 2) continue;
       const destWritten = operands[operands.length - 1]!;
       if (!literal(destWritten)) continue;
@@ -159,16 +168,9 @@ export function dockerfileReads(text: string): DockerfileReads {
       while (keyword === "RUN" && words.length > 0 && FLAG_RE.test(words[0]!)) words.shift();
       segments = shellSegments(words.join(" ")).map((s) => ({ words: s.text.trim().split(/[ \t]+/), sep: s.sep }));
     }
-    const cwd = new ShellCwd(workdir, true);
-    for (const seg of segments) {
-      const sub = cwd.open(seg.words, seg.sep);
-      if (!cwd.apply(sub.words)) {
-        const p = runCommandPath(sub.words, { absolute: true });
-        const at = p === undefined ? undefined : cwd.resolve(p);
-        if (at !== undefined && at.startsWith("/") && literal(at)) starts.push({ path: norm(at), line, stage: stages.length - 1, to: copies.length });
-      }
-      sub.close();
-    }
+    commandRunPaths(new ShellCwd(workdir, true), segments, (at) => {
+      if (at.startsWith("/") && literal(at)) starts.push({ path: norm(at), line, stage: stages.length - 1, to: copies.length });
+    });
   }
   closeStage();
   return { copies, starts, stages };
@@ -200,17 +202,8 @@ export interface ComposeStart {
  * when neither `working_dir:` nor a built image's `WORKDIR` gives one, which leaves only an absolute script path).
  */
 export function composeStartPaths(start: ComposeStart, workdir: string | undefined): string[] {
-  const segments = start.words ? [{ words: start.words }] : shellSegments(start.text ?? "").map((s) => ({ words: s.text.trim().split(/[ \t]+/), sep: s.sep }));
+  const segments: { words: string[]; sep?: string }[] = start.words ? [{ words: start.words }] : shellSegments(start.text ?? "").map((s) => ({ words: s.text.trim().split(/[ \t]+/), sep: s.sep }));
   const out: string[] = [];
-  const cwd = new ShellCwd(workdir, true);
-  for (const seg of segments) {
-    const sub = cwd.open(seg.words, (seg as { sep?: string }).sep);
-    if (!cwd.apply(sub.words)) {
-      const p = runCommandPath(sub.words, { absolute: true });
-      const at = p === undefined ? undefined : cwd.resolve(p);
-      if (at !== undefined && at.startsWith("/") && literal(at)) out.push(norm(at));
-    }
-    sub.close();
-  }
+  commandRunPaths(new ShellCwd(workdir, true), segments, (at) => { if (at.startsWith("/") && literal(at)) out.push(norm(at)); });
   return out;
 }

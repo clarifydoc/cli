@@ -33,16 +33,17 @@ export function runCommandPath(words: readonly string[], options: { absolute?: b
  * The folder a shell script is in as its `cd` / `pushd` / `popd` commands move it, so `cd tools && ./build-car.sh` names `tools/build-car.sh`.
  * A folder that is not a plain literal (`cd "$HOME"`, `cd -`, a bare `cd`, and an absolute one unless `absolute` is set) makes where later
  * commands run unknown: {@link resolve} then answers undefined and the caller reads no more of that script. A subshell (`( cd x && ./y )`)
- * has its own folder: {@link open} saves it at the `(` and {@link Segment.close} puts it back after the `)`.
+ * has its own folder: {@link open} saves it at the `(` and the `close` it returns puts it back after the `)`.
  * `start` is the folder the script starts in (`""` the repository's, a container's `WORKDIR` with `absolute`); undefined when that is not known.
  */
 export class ShellCwd {
   private dir: string | undefined;
   private saved: (string | undefined)[] = [];
-  private orSeen = false;
+  /** A `||` or an `else` was seen since the last `;` or line: what follows is conditional. */
+  private conditional = false;
   private frames: { dir: string | undefined; saved: (string | undefined)[] }[] = [];
 
-  constructor(start: string | undefined = "", private readonly absolute = false) {
+  constructor(start: string | undefined = "", readonly absolute = false) {
     this.dir = start;
   }
 
@@ -52,8 +53,8 @@ export class ShellCwd {
    */
   open(words: readonly string[], sep?: string): { words: string[]; close: () => void } {
     // A `||` makes what follows it conditional until the next `;` or line: a `cd` there may or may not have run.
-    if (sep === "||") this.orSeen = true;
-    else if (sep === undefined || sep === ";") this.orSeen = false;
+    if (sep === "||") this.conditional = true;
+    else if (sep === undefined || sep === ";") this.conditional = false;
     const w = [...words];
     while (w[0] !== undefined && w[0]!.startsWith("(")) {
       this.frames.push({ dir: this.dir, saved: [...this.saved] });
@@ -87,7 +88,7 @@ export class ShellCwd {
     const words = at === 0 ? all : all.slice(at);
     const cmd = words[0];
     if (cmd !== "popd" && cmd !== "cd" && cmd !== "pushd") return false;
-    if (this.orSeen || other) {
+    if (this.conditional || other) {
       // Which of the branches ran is not known: the folder is not either of them.
       if (cmd === "pushd") this.saved.push(this.dir);
       else if (cmd === "popd") this.saved.pop();
@@ -103,8 +104,7 @@ export class ShellCwd {
     const target = arg?.replace(/^(["'])(.*)\1$/, "$2");
     if (target === undefined || !/^[\w@.+/-]+$/.test(target) || target === "-") this.dir = undefined;
     else if (target.startsWith("/")) this.dir = this.absolute ? posix.normalize(target).replace(/(.)\/$/, "$1") : undefined;
-    else if (this.dir === undefined) this.dir = undefined;
-    else this.dir = posix.normalize(posix.join(this.dir, target)).replace(/^\.$/, "").replace(/(.)\/$/, "$1");
+    else if (this.dir !== undefined) this.dir = posix.normalize(posix.join(this.dir, target)).replace(/^\.$/, "").replace(/(.)\/$/, "$1");
     return true;
   }
 
@@ -113,6 +113,23 @@ export class ShellCwd {
     if (this.absolute && path.startsWith("/")) return posix.normalize(path);
     if (this.dir === undefined) return undefined;
     return this.dir === "" ? path : posix.normalize(posix.join(this.dir, path));
+  }
+}
+
+/**
+ * The repository (or container) path of every command in `segments` that starts a script, as `cwd` resolves it after the `cd`s before it: each
+ * segment's subshell parentheses are taken off, a `cd` / `pushd` / `popd` moves `cwd`, any other command is read by {@link runCommandPath}
+ * (absolute paths when `cwd` is) and a path `cwd` can resolve goes to `onPath`. The caller filters and records what it needs.
+ */
+export function commandRunPaths(cwd: ShellCwd, segments: Iterable<{ words: readonly string[]; sep?: string }>, onPath: (at: string) => void): void {
+  for (const seg of segments) {
+    const sub = cwd.open(seg.words, seg.sep);
+    if (!cwd.apply(sub.words)) {
+      const p = runCommandPath(sub.words, { absolute: cwd.absolute });
+      const at = p === undefined ? undefined : cwd.resolve(p);
+      if (at !== undefined) onPath(at);
+    }
+    sub.close();
   }
 }
 
