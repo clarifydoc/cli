@@ -96,7 +96,7 @@ One file each; the header holds the rules.
 
 ## Per-file analysis & workers
 
-- [file-analyzer.ts](file-analyzer.ts) — `analyzeFile(task)`: read + parse + run all extractors + write the per-file JSON. Pure per-file logic with no pipeline state, so it can run on any thread.
+- [file-analyzer.ts](file-analyzer.ts) — `analyzeFile(task)`: read + parse + run all extractors + write the per-file JSON. Pure per-file logic with no pipeline state, so it can run on any thread. A plugin's `customParse` gets the text without a byte-order mark (the UTF-8 character, or its three bytes in a latin1 read), so a form saved with one reads as the same form.
 - [analyze-worker.ts](analyze-worker.ts) — worker_threads entry that wraps `analyzeFile`. Built as its own tsdown entry (`dist/analyze-worker.js`).
 - [worker-pool.ts](worker-pool.ts) — `AnalysisWorkerPool`, generic over its task: projects ≥200 files (`CLARIFYDOC_WORKERS=<n>`, `0` disables), dying workers, heap bound and shrinking are described in its header. The query-in-loop pass hands it the files whose control-flow graphs it needs ([loop-shape-batch.ts](loop-shape-batch.ts)).
 - [unread-code.ts](unread-code.ts) — code files no plugin reads, counted by extension (`ProjectAnalysis.unreadCode`); [ignore-suggestions.ts](ignore-suggestions.ts) — generated and vendored roots to put in `.clarifydocignore`.

@@ -446,7 +446,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
 
     // Formats with their own dedicated parser (e.g. Delphi .dfm — no tree-sitter)
     if (filePlugin?.customParse) {
-      const analysis = filePlugin.customParse(rawSource, file.relativePath);
+      // A byte-order mark is no part of the file: strip it for every custom parser, as the UTF-8 character
+      // or, in a latin1 read (a form that may be a binary stream), as its three bytes.
+      const customSource = rawSource.startsWith("\ufeff") ? rawSource.slice(1) : rawSource.startsWith("\u00ef\u00bb\u00bf") ? rawSource.slice(3) : rawSource;
+      const analysis = filePlugin.customParse(customSource, file.relativePath);
       analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
       analysis.projectId = projectId;
       analysis.lineCount = countLines(rawSource);
