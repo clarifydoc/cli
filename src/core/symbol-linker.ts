@@ -7445,6 +7445,9 @@ function resolveCallToDefinitionBody(
         // only its declared return could say; Strategy 2 followed that and failed,
         // so a match by name alone needs the target to be in scope.
         const callReceiver = parts.slice(1, -1).some((p) => p.includes("("));
+        // An element read spelled `x[]` (Swift: `app.buttons[].tap`) has the type of the declared element, which the
+        // typed strategies read: a match by the method's name alone is never taken for it.
+        const elementRead = parts.slice(0, -1).some((p) => p.endsWith("[]"));
         // A receiver that is a package no project directory holds (`strings.Cut`,
         // `builder.Select().From` on an imported query builder): its values are
         // that package's types, never a project method of the same name.
@@ -7467,7 +7470,7 @@ function resolveCallToDefinitionBody(
           !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
         const outOfScope = !!tgtClass && isPathCall(analysis, call) && !pathCallInScope(ctx, analysis, sourceFile, call, tgtClass, entry.file);
-        if (!untypedReceiver && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
+        if (!elementRead && !untypedReceiver && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
           !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name }))) {

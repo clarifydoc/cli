@@ -10,6 +10,7 @@ describe("Swift collection element receivers", () => {
   let dir: string;
   const files: Record<string, string> = {
     "lib/Car.swift": "class Car {\n  func startEngine() {}\n}\n",
+    "lib/Waiter.swift": "extension XCUIElement {\n  func pollForExistence() {}\n}\n",
     "lib/Bike.swift": "class Bike {\n  func startEngine() {}\n}\n",
     "lib/Garage.swift": `class Garage {
   var cars: [Car] = []
@@ -35,6 +36,9 @@ describe("Swift collection element receivers", () => {
     bikes[0].startEngine()
     bikes.first!.startEngine()
   }
+  func library() {
+    app.buttons[].pollForExistence()
+  }
   func unknown(items: [Int]) {
     items[0].startEngine()
   }
@@ -57,7 +61,7 @@ describe("Swift collection element receivers", () => {
     await analyze({ projectRoot: join(dir, "app"), outputDir: out, lsp: false, gitHistory: false });
     const summary = await loadReportSummary(out);
     const links = summary.symbolLinks
-      .filter((l) => l.sourceFile === "lib/Garage.swift" && l.callName.endsWith(".startEngine"))
+      .filter((l) => l.sourceFile === "lib/Garage.swift" && /\.(startEngine|pollForExistence)$/.test(l.callName))
       .map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`)
       .sort();
     expect(links).toEqual([
