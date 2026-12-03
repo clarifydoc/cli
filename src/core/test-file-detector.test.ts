@@ -152,3 +152,19 @@ describe("isTestFile — a folder role holds for a folder, not a route segment o
     expect(isTestFile("modules/test/src/main/java/com/league/Kick.java", "java")).toBe(true);
   });
 });
+
+describe("isTestFile — Kotlin Gradle test source sets", () => {
+  it.each([
+    "shared/src/jvmTest/kotlin/league/ClubSpec.kt",
+    "shared/src/commonTest/kotlin/league/Fixtures.kt",
+    "app/src/androidInstrumentedTest/kotlin/league/GarageSpec.kt",
+  ])("flags %s", (p) => {
+    expect(isTestFile(p, "kotlin")).toBe(true);
+  });
+
+  it("leaves a production source set and a folder merely containing the word alone", () => {
+    expect(isTestFile("shared/src/commonMain/kotlin/league/Contest.kt", "kotlin")).toBe(false);
+    expect(isTestFile("shared/src/jvmMain/kotlin/league/Match.kt", "kotlin")).toBe(false);
+    expect(isTestFile("shared/src/testFixtures/kotlin/league/Club.kt", "kotlin")).toBe(false);
+  });
+});

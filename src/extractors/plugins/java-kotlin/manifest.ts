@@ -213,7 +213,9 @@ export const kotlinManifest: LanguagePluginManifest = {
   // Gradle source sets (`src/main/kotlin/`, multiplatform `src/commonMain/kotlin/`).
   packageRoots: [/(?:^|\/)src\/[^/]+\/kotlin\//],
   grammar: { variants: { kotlin: { pkg: "tree-sitter-kotlin", wasm: "tree-sitter-kotlin.wasm" } } },
-  testFilePatterns: [/^(?!(?:.*[\\/])?src[\\/]main[\\/](?:kotlin|java)[\\/]).*(Test|Tests|IT|ITCase)\.kt$/],
+  testFilePatterns: [/^(?!(?:.*[\\/])?src[\\/]main[\\/](?:kotlin|java)[\\/]).*(Test|Tests|IT|ITCase)\.kt$/,
+    // A Gradle test source set of a multiplatform or Android module (`src/jvmTest/kotlin/`, `src/commonTest/`, `src/androidInstrumentedTest/`): the folder is not named `test`, so no folder role sees it.
+    /(?:^|[\\/])src[\\/][a-z][A-Za-z]*Test[\\/](?:kotlin|java)[\\/]/],
   testSubjectAffixes: { suffixes: ["ITCase", "Tests", "Test", "IT"] },
   externalModulePrefixes: ["java.", "javax.", "jakarta.", "org.springframework.", "org.apache.", "org.hibernate.", "org.junit.", "io.ktor.", "io.netty.", "com.google.", "com.fasterxml.", "com.amazonaws."],
   externalNamespaceRoots: ["java", "javax", "jakarta", "org", "com", "io"],

@@ -84,6 +84,7 @@ class Helper { fun test(name: String, block: () -> Unit) { block() } }
     const by = (n: string) => classes.find((c) => c.name === n)!;
     const rows = (n: string) => by(n).methods.filter((m) => m.testCase).map((m) => [m.name, m.testCase!.kind, m.testCase!.path.join("/"), m.calls.map((c) => c.name).join(",")]);
     expect(rows("ClubSpec")).toEqual([
+      ["constructor", "hook", "ClubSpec", "new FunSpec,Squad"],
       ["beforeTest", "hook", "ClubSpec", "coach.reset"],
       ["signs a player", "case", "ClubSpec", "squad.sign"],
       ["outer", "suite", "ClubSpec", "Kit"],
@@ -92,10 +93,10 @@ class Helper { fun test(name: String, block: () -> Unit) { block() } }
     // What the body does outside a registration is the constructor's; a suite's local types its tests' receivers.
     expect(by("ClubSpec").methods.find((m) => m.name === "constructor")!.calls.map((c) => c.name)).toEqual(["new FunSpec", "Squad"]);
     expect(by("ClubSpec").methods.find((m) => m.name === "outer › releases")!.localTypes!.map((l) => `${l.name}:${l.type}`)).toEqual(["kit:Kit", "squad:Squad"]);
-    expect(rows("NameSpec")).toEqual([["adds names", "case", "NameSpec", "Squad().sign,Squad"]]);
-    expect(rows("DescSpec").map((r) => r[0])).toEqual(["club", "club › signs"]);
-    expect(rows("BehSpec").map((r) => [r[0], r[1]])).toEqual([["a club", "suite"], ["a club › signing", "suite"], ["a club › signing › it counts", "case"]]);
-    expect(rows("Classic").map((r) => r[0])).toEqual(["in init"]);
+    expect(rows("NameSpec").filter((r) => r[0] !== "constructor")).toEqual([["adds names", "case", "NameSpec", "Squad().sign,Squad"]]);
+    expect(rows("DescSpec").map((r) => r[0])).toEqual(["constructor", "club", "club › signs"]);
+    expect(rows("BehSpec").map((r) => [r[0], r[1]]).filter((r) => r[0] !== "constructor")).toEqual([["a club", "suite"], ["a club › signing", "suite"], ["a club › signing › it counts", "case"]]);
+    expect(rows("Classic").map((r) => r[0])).toEqual(["constructor", "in init"]);
   });
 
   it("leaves a test(…) { } call outside a spec alone", async () => {
@@ -110,7 +111,7 @@ class DupSpec : FunSpec({
   test("signs") { a() }
   test("signs") { b() }
 })`, "kotlin");
-    expect(cls!.methods.filter((m) => m.testCase).map((m) => m.name)).toEqual(["signs", "signs at line 4"]);
+    expect(cls!.methods.filter((m) => m.testCase && m.name !== "constructor").map((m) => m.name)).toEqual(["signs", "signs at line 4"]);
   });
 
   it("keeps a spec of thousands of tests, each with a val, linear and each test with only the vals it names", async () => {
@@ -119,7 +120,7 @@ class DupSpec : FunSpec({
     const started = Date.now();
     const [cls] = await classesOf(`import io.kotest.core.spec.style.FunSpec\nclass BigSpec : FunSpec({\n${body}\n})`, "kotlin");
     expect(Date.now() - started).toBeLessThan(8000);
-    const cases = cls!.methods.filter((m) => m.testCase);
+    const cases = cls!.methods.filter((m) => m.testCase?.kind === "case");
     expect(cases).toHaveLength(n);
     expect(cases[5]!.localTypes!.map((l) => l.name)).toEqual(["club5"]);
   });
@@ -159,5 +160,19 @@ describe("JUnit 3 skips static and abstract test* methods", () => {
   public void testRuns() { }
 }`, "java");
     expect(marks(cls)).toEqual({ testShared: null, testLater: null, testRuns: "case" });
+  });
+});
+
+describe("Kotest spec body outside a registration", () => {
+  it("is a hook of the whole spec, so a case reaches what the body builds; a describe<Type> { } suite is read through", async () => {
+    const [cls] = await classesOf(`import io.kotest.core.spec.style.DescribeSpec
+class GarageSpec : DescribeSpec({
+  describe<Garage> {
+    val garage by value { Garage() }
+    it("parks") { garage.park() }
+  }
+})`, "kotlin");
+    const rows = cls!.methods.filter((m) => m.testCase).map((m) => [m.name, m.testCase!.kind, m.calls.map((c) => c.name).join(",")]);
+    expect(rows).toEqual([["constructor", "hook", "new DescribeSpec,describe,value,Garage"], ["parks", "case", "garage.park"]]);
   });
 });
