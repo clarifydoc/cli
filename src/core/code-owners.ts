@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { isIgnored, parseIgnorePattern } from "./clarifydoc-ignore.js";
+import { isIgnored, parseIgnorePattern, type IgnorePattern } from "./clarifydoc-ignore.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 
 /** One CODEOWNERS line: a gitignore-style pattern and who owns what it matches. */
@@ -70,35 +70,61 @@ function dirMatches(globs: readonly string[], g: number, dirs: readonly string[]
   return ok;
 }
 
+/** One rule read once: the glob segments of its direct-child front (null: gitignore semantics), else its ignore pattern. */
+interface PreparedRule {
+  owners: string[];
+  /** `docs/*` → `["docs"]`: the directories whose direct children the rule owns; null for any other pattern. */
+  front: string[] | null;
+  /** The gitignore reading of every pattern `front` is null for. */
+  ignore: [IgnorePattern] | null;
+}
+
 /**
+ * The rules of one CODEOWNERS file, read once and kept by the array (`ownersOf` asks for every file of a scan), with
+ * the segment regexes their globs compile to.
+ *
  * A pattern whose last segment is exactly `*` (`docs/*`, `/garage/*`, `**` + `/pitch/*`) owns the direct children of
  * the directories its front names, and only those: gitignore would also match the directory `docs/a` and so
  * everything below it, a forge documents that it does not. A front ending in `**` (`docs/**` + `/*`) names every
  * depth. Any other wildcard (`windows*`, `*.ts`) keeps gitignore semantics: a directory it matches owns its subtree,
- * and so does a front with a `[` set or a backslash escape, which this reads no further (null: the gitignore route).
- * Else whether the file is a direct child.
+ * and so does a front with a `[` set or a backslash escape, which this reads no further.
  */
-function directChild(pattern: string, relPath: string, compiled: Map<string, RegExp | null>): boolean | null {
-  if (!pattern.endsWith("/*") || /[[\\]/.test(pattern)) return null;
-  const front = pattern.slice(0, -2).replace(/^\//, "");
-  const globs = front === "" ? [] : front.split("/");
-  const dirs = relPath.split("/").slice(0, -1);
-  return dirMatches(globs, 0, dirs, 0, new Set(), compiled);
+interface PreparedRules {
+  rules: PreparedRule[];
+  compiled: Map<string, RegExp | null>;
+}
+
+const ROOT = "/__codeowners__";
+const prepared = new WeakMap<readonly CodeOwnersRule[], PreparedRules>();
+
+function prepare(rules: readonly CodeOwnersRule[]): PreparedRules {
+  const hit = prepared.get(rules);
+  if (hit) return hit;
+  const out: PreparedRules = {
+    compiled: new Map(),
+    rules: rules.map(({ pattern, owners }) => {
+      if (pattern.endsWith("/*") && !/[[\\]/.test(pattern)) {
+        const front = pattern.slice(0, -2).replace(/^\//, "");
+        return { owners, front: front === "" ? [] : front.split("/"), ignore: null };
+      }
+      const p = parseIgnorePattern(pattern === "*" ? "**" : pattern, ROOT);
+      return { owners, front: null, ignore: p ? [{ ...p, negated: false }] : null };
+    }),
+  };
+  prepared.set(rules, out);
+  return out;
 }
 
 /** The owners of a project-relative path: the LAST matching rule wins, as on every forge. */
 export function ownersOf(rules: readonly CodeOwnersRule[], relPath: string): string[] {
-  const root = "/__codeowners__";
+  const { rules: list, compiled } = prepare(rules);
   let owners: string[] = [];
-  const compiled = new Map<string, RegExp | null>();
-  for (const rule of rules) {
-    const direct = directChild(rule.pattern, relPath, compiled);
-    if (direct !== null) {
-      if (direct) owners = rule.owners;
-      continue;
-    }
-    const p = parseIgnorePattern(rule.pattern === "*" ? "**" : rule.pattern, root);
-    if (p && isIgnored(`${root}/${relPath}`, root, [{ ...p, negated: false }])) owners = rule.owners;
+  const dirs = relPath.split("/").slice(0, -1);
+  const abs = `${ROOT}/${relPath}`;
+  for (const rule of list) {
+    if (rule.front) {
+      if (dirMatches(rule.front, 0, dirs, 0, new Set(), compiled)) owners = rule.owners;
+    } else if (rule.ignore && isIgnored(abs, ROOT, rule.ignore)) owners = rule.owners;
   }
   return owners;
 }
