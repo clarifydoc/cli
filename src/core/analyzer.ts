@@ -2436,7 +2436,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   }
   // Tests reaching each file, and the dependents no test reaches (one walker for the run).
   const testReachStart = performance.now();
-  const testReachRows = attachTestReach(blastRadius, { symbolLinks, fileLayerMap, testFunctions, fileProjects, routeMap: allRoutes, mockedModules }, allAnalyses);
+  const testReachRows = attachTestReach(blastRadius, { symbolLinks, fileLayerMap, testFunctions, fileProjects, routeMap: allRoutes, mockedModules, classGraph }, allAnalyses);
   if (testReachRows > 0) progress.detail(`  Tests reaching files: ${testReachRows} of ${blastRadius.length} file(s) (${Math.round(performance.now() - testReachStart)} ms)`);
   const verdictCount = attachRiskVerdicts(blastRadius, {
     analyses: allAnalyses,

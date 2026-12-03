@@ -18,6 +18,7 @@ import { resolveImportSource } from "./import-index.js";
 import { byOrdinal } from "./ordinal.js";
 import { isTestFile } from "./test-file-detector.js";
 import { functionIds } from "./owner-paths.js";
+import { inheritanceIndex } from "./overrides.js";
 
 /** Every test function of the analysis, by file, in source order. Files without one are left out. */
 export function collectTestFunctions(analyses: readonly FileAnalysis[]): Record<string, TestFunctionRow[]> {
@@ -119,7 +120,7 @@ export function hubFollow(links: readonly SymbolLink[], testCode: TestCodeIndex)
 }
 
 /** What the reach walk reads: the call graph, what is test code, and each file's sub-project. */
-export type ReachSummary = Pick<ProjectAnalysis, "symbolLinks" | "fileLayerMap" | "testFunctions"> & Partial<Pick<ProjectAnalysis, "fileProjects" | "routeMap" | "mockedModules">>;
+export type ReachSummary = Pick<ProjectAnalysis, "symbolLinks" | "fileLayerMap" | "testFunctions"> & Partial<Pick<ProjectAnalysis, "fileProjects" | "routeMap" | "mockedModules" | "classGraph">>;
 
 /** A test's title saying its caller is turned away: an anonymous or rejected caller, a bad credential. */
 const REFUSED_CALLER =
@@ -521,7 +522,8 @@ export function testCaseRule(summary: ReachSummary, testCode: TestCodeIndex): (f
 /**
  * The cases a test-code function that is no case runs before: a marked hook (`setUp`, `beforeEach`) runs before each case of
  * its suite, so a hook the walk reaches names the file's cases whose suite path starts with the hook's own (a hook of no suite names nothing); a class's constructor (a function `X.X` in a file whose cases sit in `X`) is the
- * same setup. Only in a file with marked cases; any other function stands for nothing.
+ * same setup. A hook of a base class also names the cases of every class below it (the class graph's inheritance edges), in any file.
+ * Any other function stands for nothing.
  */
 export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (file: string, symbol: string) => ReadonlyArray<{ file: string; symbol: string; line: number }> {
   const casesOf = new Map<string, TestFunctionRow[]>();
@@ -533,6 +535,16 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
     const dir = f.slice(0, f.lastIndexOf("/") + 1);
     (byFolder.get(dir) ?? byFolder.set(dir, []).get(dir)!).push(f);
   }
+  // The classes below a class, transitively (the class graph's `extends` / `implements` edges), by `file::Owner.Name`.
+  const hierarchy = summary.classGraph ? inheritanceIndex(summary.classGraph) : undefined;
+  const subclassesOf = (id: string): string[] => {
+    const queue = [id];
+    const seen = new Set(queue);
+    for (let i = 0; i < queue.length && seen.size <= 500; i++) {
+      for (const child of hierarchy?.children.get(queue[i]) ?? []) if (!seen.has(child)) { seen.add(child); queue.push(child); }
+    }
+    return queue.slice(1);
+  };
   const memo = new Map<string, ReadonlyArray<{ file: string; symbol: string; line: number }>>();
   const compute = (file: string, symbol: string): ReadonlyArray<{ file: string; symbol: string; line: number }> => {
     const cases = casesOf.get(file);
@@ -543,7 +555,6 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
       const dir = file.slice(0, file.lastIndexOf("/") + 1);
       return (byFolder.get(dir) ?? []).flatMap((f) => casesOf.get(f)!.map((c) => ({ file: f, symbol: c.symbol, line: c.line })));
     }
-    if (!cases) return [];
     let scope: string[];
     if (row) {
       if (row.kind !== "hook") return [];
@@ -552,12 +563,23 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
       if (!row.path?.length) return [];
       scope = row.path;
     } else {
+      if (!cases) return [];
       const dot = symbol.lastIndexOf(".");
       const owner = dot > 0 ? symbol.slice(0, dot) : "";
       if (!owner || owner !== symbol.slice(dot + 1)) return [];
       scope = [owner];
     }
-    return cases.filter((c) => scope.every((t, i) => c.path?.[i] === t)).map(own);
+    const out = cases ? cases.filter((c) => scope.every((t, i) => c.path?.[i] === t)).map(own) : [];
+    // A hook of a base class runs before the cases of every class below it, in whatever file they sit.
+    for (const id of subclassesOf(`${file}::${scope.join(".")}`)) {
+      const at = id.indexOf("::");
+      const f = id.slice(0, at);
+      const sub = id.slice(at + 2).split(".");
+      for (const c of casesOf.get(f) ?? []) {
+        if (sub.every((t, i) => c.path?.[i] === t)) out.push({ file: f, symbol: c.symbol, line: c.line });
+      }
+    }
+    return out;
   };
   // One answer per function: a setup reached from hundreds of production functions names its cases once.
   return (file, symbol) => {

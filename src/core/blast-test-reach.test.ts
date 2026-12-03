@@ -89,6 +89,31 @@ describe("attachTestReach", () => {
     expect(rs[1]!.tests!.sample.map((t) => t.symbol)).toEqual(["PlayerTest.scores"]);
   });
 
+  it("a base class's hook, in another file, names the cases of every class below it and of no other", () => {
+    const r = (kind: "case" | "hook", symbol: string, path: string[]) => ({ symbol, line: 3, kind, title: symbol, path });
+    const node = (id: string) => ({ id, name: id.split("::")[1]!, filePath: id.split("::")[0]!, isInterface: false, isExternal: false, isFile: false, inboundCount: 0, outboundCount: 0 });
+    const edge = (source: string, target: string) => ({ source, target, byKind: { extends: 1 }, total: 1, category: "inheritance" as const });
+    const ids = ["t/LeagueTestBase.java::LeagueTestBase", "t/MiddleTestBase.java::MiddleTestBase", "t/ClubTest.java::ClubTest", "t/Nested.java::Outer.Inner", "t/Other.java::OtherTest"];
+    const sum = {
+      fileLayerMap: {},
+      testFunctions: {
+        "t/LeagueTestBase.java": [r("hook", "LeagueTestBase.setUp", ["LeagueTestBase"])],
+        "t/ClubTest.java": [r("case", "ClubTest.ranks", ["ClubTest"])],
+        "t/Nested.java": [r("case", "Outer.Inner.scores", ["Outer", "Inner"]), r("case", "Outer.Other.skips", ["Outer", "Other"])],
+        "t/Other.java": [r("case", "OtherTest.runs", ["OtherTest"])],
+      },
+      symbolLinks: [link("t/LeagueTestBase.java::LeagueTestBase.setUp", "src/League.java::League.build")],
+      // ClubTest extends MiddleTestBase extends LeagueTestBase; Outer.Inner extends LeagueTestBase; OtherTest extends nothing.
+      classGraph: {
+        nodes: ids.map(node),
+        edges: [edge(ids[1]!, ids[0]!), edge(ids[2]!, ids[1]!), edge(ids[3]!, ids[0]!)],
+      },
+    };
+    const rs = [row("src/League.java", [])];
+    attachTestReach(rs, sum as never, [file("src/League.java", "League.build")]);
+    expect(rs[0]!.tests!.sample.map((t) => t.symbol).sort()).toEqual(["ClubTest.ranks", "Outer.Inner.scores"]);
+  });
+
   it("a file with only hooks names nothing: its helper is no test, its suite-less hook stands for no case", () => {
     const sum = {
       fileLayerMap: {},
