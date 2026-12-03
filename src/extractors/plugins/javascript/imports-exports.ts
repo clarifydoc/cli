@@ -4,7 +4,7 @@ import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/bas
 import { FUNCTION_NODE, stripQuotes } from "../../shared/node-helpers.js";
 import { spawnImports } from "../shared/process-spawns.js";
 import { escapeRegex } from "../shared/path-utils.js";
-import { wrappedDefaultName } from "./wrapped-functions.js";
+import { peelTypes, wrappedDefaultName } from "./wrapped-functions.js";
 import { tableEntry } from "./functions-classes.js";
 import { moduleLoaders } from "./loaded-members.js";
 import { jsLoadTimeNames } from "./load-time.js";
@@ -502,10 +502,13 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
       // (`export const defaultOptions`), which used to make those "default".
       if (kids.some((k) => k.type === "default" || k.type === "=")) {
         // The module's own name for it: `export default Club;`, `export default class Club …`.
-        const value = child.childForFieldName("value") ?? child.childForFieldName("declaration");
-        const local = value?.type === "identifier" ? value.text : value && /^(?:class|function_declaration|abstract_class_declaration|class_declaration)$/.test(value.type) ? value.childForFieldName("name")?.text
-          // `export default memo(function FancyBadge() {…})`, `export default observer(Garage)`: what the wrapper is handed.
-          : value ? wrappedDefaultName(value) ?? lazyDefaultOf(value) ?? undefined : undefined;
+        const raw = child.childForFieldName("value") ?? child.childForFieldName("declaration");
+        // `export default Club as unknown as FC`: the value typed.
+        const value = raw ? peelTypes(raw) : raw;
+        const aliasOf = (name: string): Node | null => constantInitializer(node, name);
+        const local = value?.type === "identifier" ? wrappedAlias(value.text, aliasOf) : value && /^(?:class|function_declaration|abstract_class_declaration|class_declaration)$/.test(value.type) ? value.childForFieldName("name")?.text
+          // `export default memo(function FancyBadge() {…})`, `export default observer(Garage)`, `withRouter(Garage)`, `connect(map)(Garage)`: what the wrapper is handed.
+          : value ? wrappedDefaultName(value, aliasOf) ?? lazyDefaultOf(value) ?? undefined : undefined;
         // `export default new Agents()`: the module's default is an instance of its class.
         const instanceOf = value?.type === "new_expression" ? value.childForFieldName("constructor") : null;
         // `const gateway = new Proxy(ClubApi(), …); export default gateway`: the module's default is a factory's result.
@@ -550,7 +553,9 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
             const alias = spec.childForFieldName("alias")?.text ?? reserved;
             const info: ExportInfo = { name: alias ?? original, kind: "re-export", line };
             if (source !== undefined) info.source = source;
-            if (alias && alias !== original) info.sourceName = original;
+            // `const Wrapped = memo(Club); export { Wrapped as default }`: the default is the component the wrapper is handed.
+            const wrapped = source === undefined && alias === "default" ? wrappedAlias(original, (n) => constantInitializer(node, n)) : original;
+            if (alias && alias !== original) info.sourceName = wrapped;
             exports.push(info);
           }
         } else if (part.type === "namespace_export" && source !== undefined) {
@@ -841,6 +846,25 @@ function topLevelInitializer(root: Node, name: string): Node | null {
     }
   }
   return null;
+}
+
+/** The initializer of a top-level binding that is never assigned again (a `const`, or a `let`/`var` nothing reassigns), or null. */
+function constantInitializer(root: Node, name: string): Node | null {
+  const init = topLevelInitializer(root, name);
+  if (!init) return null;
+  const stack: Node[] = [...root.namedChildren];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if ((n.type === "assignment_expression" || n.type === "augmented_assignment_expression") && n.childForFieldName("left")?.text === name) return null;
+    for (const c of n.namedChildren) stack.push(c);
+  }
+  return init;
+}
+
+/** A local name's default-export spelling: the component a wrapper it holds is handed (`const Wrapped = memo(Club)` → `Club`), else the name itself. */
+function wrappedAlias(name: string, aliasOf: (name: string) => Node | null): string {
+  const held = aliasOf(name);
+  return (held ? wrappedDefaultName(held, aliasOf) : null) ?? name;
 }
 
 /**

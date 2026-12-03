@@ -71,20 +71,47 @@ export function wrappedFunction(value: Node, depth = 0): Node | null {
   return first?.type === "call_expression" && depth < 3 ? wrappedFunction(first, depth + 1) : null;
 }
 
+/** Wrappers of a component whose default export still names that component: HOCs (`withRouter`, `withStyles(…)`), react-redux's `connect`, redux's `compose`, mobx-react's `inject`, plus the identity wrappers. */
+const COMPONENT_WRAPPER = /^(?:with[A-Z]\w*|connect|compose|inject)$/;
+
+/** The component a wrapper call is handed — the call's first argument, whether the callee is the wrapper (`withRouter(S)`) or a call of it (`connect(map)(S)`). */
+function wrapperOperand(call: Node): Node | null {
+  const callee = call.childForFieldName("function");
+  const name = callee?.type === "call_expression" ? wrapperName(callee) : wrapperName(call);
+  if (!name || !(IDENTITY_WRAPPERS.has(name) || COMPONENT_WRAPPER.test(name))) return null;
+  return call.childForFieldName("arguments")?.namedChildren[0] ?? null;
+}
+
+/** `(S)`, `S as T`, `S satisfies T`, `S!`: what a value holds once only parenthesized or typed. */
+export function peelTypes(value: Node): Node {
+  let inner = value;
+  while (TYPE_WRAPPERS.has(inner.type) && inner.namedChildren[0]) inner = inner.namedChildren[0];
+  return inner;
+}
+
 /**
- * The name a module's default export gives what an identity wrapper wraps:
+ * The name a module's default export gives what a component wrapper wraps:
  * `export default memo(function FancyBadge() {…})` → `FancyBadge`,
- * `export default observer(Garage)` → `Garage`. Null for anything else — an
- * anonymous function has no name to give.
+ * `export default observer(Garage)` → `Garage`, `withRouter(Garage)`,
+ * `connect(map)(Garage)`, `compose(a, b)(Garage)` and the same typed
+ * (`memo(Garage) as typeof Garage`). `aliasOf` reads a local name's initializer
+ * (a `const` never reassigned), so `const Wrapped = memo(Garage); export default
+ * Wrapped` reaches `Garage` too. Null for anything else — an anonymous function
+ * has no name to give, and a wrapper of no known kind (`createRenderer(Garage)`)
+ * makes something that is not the component.
  */
-export function wrappedDefaultName(value: Node, depth = 0): string | null {
-  if (value.type !== "call_expression") return null;
-  const name = wrapperName(value);
-  if (!name || !IDENTITY_WRAPPERS.has(name)) return null;
-  const first = value.childForFieldName("arguments")?.namedChildren[0];
-  if (first?.type === "identifier") return first.text;
-  if (first?.type === "function_expression") return first.childForFieldName("name")?.text ?? null;
-  return first?.type === "call_expression" && depth < 3 ? wrappedDefaultName(first, depth + 1) : null;
+export function wrappedDefaultName(value: Node, aliasOf?: (name: string) => Node | null, depth = 0): string | null {
+  const call = peelTypes(value);
+  if (call.type !== "call_expression") return null;
+  const first = wrapperOperand(call);
+  if (!first) return null;
+  const operand = peelTypes(first);
+  if (operand.type === "identifier") {
+    const held = depth < 3 ? aliasOf?.(operand.text) : null;
+    return (held ? wrappedDefaultName(held, aliasOf, depth + 1) : null) ?? operand.text;
+  }
+  if (operand.type === "function_expression") return operand.childForFieldName("name")?.text ?? null;
+  return operand.type === "call_expression" && depth < 3 ? wrappedDefaultName(operand, aliasOf, depth + 1) : null;
 }
 
 /**

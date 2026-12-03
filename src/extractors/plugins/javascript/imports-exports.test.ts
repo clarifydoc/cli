@@ -283,3 +283,34 @@ import { a } from "./b";`;
     ]);
   });
 });
+
+describe("a default export wrapped by a component wrapper names the component", () => {
+  const defaultOf = async (body: string) => (await exportsOf(`function Scoreboard() {}\n${body}`)).find((e) => e.name === "default")?.sourceName;
+
+  it.each([
+    ["export default (memo(Scoreboard));"],
+    ["export default memo(Scoreboard) as typeof Scoreboard;"],
+    ["export default memo(Scoreboard) satisfies Fc;"],
+    ["export default memo(Scoreboard)!;"],
+    ["export default memo(forwardRef(Scoreboard));"],
+    ["export default withRouter(Scoreboard);"],
+    ["export default connect(mapState)(Scoreboard);"],
+    ["export default compose(a, b)(Scoreboard);"],
+    ["export default inject('store')(observer(Scoreboard));"],
+    ["export default connect(m, d)(withRouter(Scoreboard));"],
+    ["export default Scoreboard as unknown as Fc;"],
+    ["const Wrapped = memo(Scoreboard); export default Wrapped;"],
+    ["const Wrapped = memo(Scoreboard); export { Wrapped as default };"],
+    ["const Wrapped = memo(Scoreboard); export default memo(Wrapped);"],
+    ["const Wrapped = connect(m)(Scoreboard); export default Wrapped;"],
+  ])("%s", async (body) => {
+    expect(await defaultOf(body)).toBe("Scoreboard");
+  });
+
+  it("keeps a wrapper of no known kind, a lookalike name and a rebound alias on the default", async () => {
+    expect(await defaultOf("export default createRenderer(Scoreboard);")).toBeUndefined();
+    expect(await defaultOf("export default withdraw(Scoreboard);")).toBeUndefined();
+    expect(await defaultOf("export default styled(Scoreboard)`x`;")).toBeUndefined();
+    expect(await defaultOf("let Wrapped = memo(Scoreboard); Wrapped = other(Scoreboard); export default Wrapped;")).toBe("Wrapped");
+  });
+});
