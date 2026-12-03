@@ -95,6 +95,16 @@ function classNameOf(arg: Node): string | null {
 /** The lifecycle methods a binding's base class runs around each case. */
 const BASE_LIFECYCLE = ["setUp", "tearDown"];
 
+/** A folder an `->in(…)` argument names: a string, `__DIR__`, or `__DIR__ . '/Unit'`; null for anything else. */
+function folderOf(arg: Node): string | null {
+  if (arg.text === "__DIR__") return ".";
+  if (arg.type === "binary_expression" && /^__DIR__\s*\./.test(arg.text)) {
+    const right = stringOf(arg.childForFieldName("right") ?? undefined);
+    return right === null ? null : right.replace(/^\/+/, "") || ".";
+  }
+  return stringOf(arg);
+}
+
 interface Binding { node: Node; bases: Array<{ name: string; node: Node }>; closures: Node[]; under: string[] | null; }
 
 /**
@@ -120,7 +130,12 @@ function bindingOf(statement: Node): Binding | null {
   for (const link of chain.links) {
     if (link.name === "extend") take(link.args);
     else if (HOOKS.has(link.name)) { const c = closureOf(link.args[0]); if (c) closures.push(c); }
-    else if (link.name === "in") under = [...(under ?? []), ...link.args.map((a) => (a.text === "__DIR__" ? "." : stringOf(a))).filter((x): x is string => x !== null)];
+    else if (link.name === "in") {
+      const folders = link.args.map(folderOf);
+      // A folder this reader cannot state would widen the hook to the whole tree: no binding rather than a wrong one.
+      if (!folders.length || folders.some((f) => f === null)) return null;
+      under = [...(under ?? []), ...(folders as string[])];
+    }
   }
   return bases.length || closures.length ? { node: statement, bases, closures, under } : null;
 }
@@ -163,9 +178,9 @@ export function pestFunctions(root: Node, localTypesOf: (body: Node) => Function
         calls = reg.kind === "suite" ? extractCalls(body, "php", nested) : extractCalls(body, "php");
       }
       // A case runs the code that builds its dataset: `->with(fn () => [Club::make('a')])` and a dataset the case names.
-      // (The array `extractCalls` returned is extended in place: later passes find the extra calls through it.)
-      if (reg.kind === "case") calls.unshift(...callsIn(reg.datasetArgs), ...datasetCalls(reg));
-      else if (reg.dataset) calls.unshift(...callsIn(reg.datasetArgs));
+      // (The array `extractCalls` returned is extended at its end, in place: held calls keep their positions and later passes find the extra calls through it.)
+      if (reg.kind === "case") calls.push(...callsIn(reg.datasetArgs), ...datasetCalls(reg));
+      else if (reg.dataset) calls.push(...callsIn(reg.datasetArgs));
       const name = unique([...path, reg.title].join(" › ").replace(/::/g, ":"), statement);
       const body = reg.closure?.childForFieldName("body") ?? null;
       const localTypes = body ? localTypesOf(body) : undefined;
@@ -204,10 +219,10 @@ function bindingFunction(binding: Binding, unique: (name: string, statement: Nod
     BASE_LIFECYCLE.map((method): CallInfo => ({
       name: `${name.slice(name.lastIndexOf("\\") + 1)}.${method}`, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, argCount: 0,
     })));
-  // One closure keeps the array `extractCalls` returned (later passes find held calls through it); the base's calls go in front.
+  // One closure keeps the array `extractCalls` returned (later passes find held calls through it); the base's calls go after.
   const own = binding.closures.map((c) => extractCalls(c.childForFieldName("body"), "php"));
   const calls = own.length === 1 ? own[0]! : own.flat();
-  calls.unshift(...baseCalls);
+  calls.push(...baseCalls);
   const title = binding.bases.length ? `uses ${binding.bases.map((b) => b.name.slice(b.name.lastIndexOf("\\") + 1)).join(", ")}` : "uses hooks";
   const under = binding.under;
   const fn: FunctionInfo = {

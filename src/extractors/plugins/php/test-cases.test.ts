@@ -124,8 +124,26 @@ $decoy->uses(Other::class)->in('Feature');`;
       ["uses Plain", "file", undefined],
     ]);
     expect(hooks[0]!.calls.map((c) => c.name)).toEqual(["LeagueCase.setUp", "LeagueCase.tearDown"]);
-    expect(hooks[1]!.calls.map((c) => c.name)).toEqual(["TestCase.setUp", "TestCase.tearDown", "seedLeague"]);
+    expect(hooks[1]!.calls.map((c) => c.name)).toEqual(["seedLeague", "TestCase.setUp", "TestCase.tearDown"]);
     expect(hooks[2]!.calls.map((c) => c.name)).toEqual(["openStadium"]);
+  });
+
+  it("reads __DIR__ . '/Unit' as the folder Unit, and leaves out a binding whose ->in() it cannot read", async () => {
+    const SRC = `<?php
+uses(Garage::class)->in(__DIR__ . '/Unit');
+uses(Referee::class)->in(__DIR__);
+uses(Stadium::class)->in($folder);
+uses(Kit::class)->in('Feature', $other);`;
+    const fns = await new PhpExtractor().extractFunctions(await parseSource(SRC, "php" as any, "tests/Pest.php"), SRC);
+    expect(fns.map((f) => [f.name, f.testCase!.under])).toEqual([["uses Garage in Unit", ["Unit"]], ["uses Referee in .", ["."]]]);
+  });
+
+  it("keeps held calls where the walk found them when a case adds dataset calls", async () => {
+    const SRC = `<?php
+test('x', function () { $b = new Buffer(); expect($b->a())->and($b->toString())->toBe(1); })->with(fn () => [Club::make()]);`;
+    const fns = await new PhpExtractor().extractFunctions(await parseSource(SRC, "php" as any, "tests/a.php"), SRC);
+    const names = fns[0]!.calls.map((c) => c.name);
+    expect(names.indexOf("Club.make")).toBe(names.length - 1);
   });
 
   it("removes only the Pest functions from a production file, never another function with a testCase", async () => {
