@@ -53,11 +53,11 @@ export function fitAnswer(text: string, maxTokens: number): string {
   const cut = text.lastIndexOf("\n", limit);
   const kept = text.slice(0, cut > 0 ? cut : limit);
   const left = text.slice(kept.length).split("\n").filter((l) => l.trim()).length;
-  // A code fence the cut left open is closed before the marker, so the marker is not read as code; a
-  // JSON document is no document any more, and says so.
+  // A code fence the cut left open is closed before the marker, with a run as long as its opener's; a JSON
+  // document is no document any more, and says so.
   const fence = openFence(kept);
-  const closed = fence === null ? kept : `${kept}\n\`\`\``;
-  if (fence === "json") {
+  const closed = fence === null ? kept : `${kept}\n${fence.run}`;
+  if (fence?.lang === "json") {
     return `${closed}\n\ndocument truncated at ~${maxTokens} tokens (${left} more line${left === 1 ? "" : "s"} left out) — the JSON above is incomplete. Call with a larger \`maxTokens\`, or write the whole document with \`export\`.`;
   }
   return (
@@ -66,9 +66,18 @@ export function fitAnswer(text: string, maxTokens: number): string {
   );
 }
 
-/** The language of the code fence `text` ends inside ("" for a bare one), or null when every fence is closed. */
-function openFence(text: string): string | null {
-  let open: string | null = null;
-  for (const m of text.matchAll(/^[ \t]{0,3}```+[ \t]*([\w-]*)/gm)) open = open === null ? m[1]!.toLowerCase() : null;
+/**
+ * The code fence `text` ends inside — its run (``` or ~~~, however long) and language — or null when every fence is
+ * closed. A fence closes on a line of the same character with a run at least as long and no info string, so a
+ * four-backtick fence holding a three-backtick block stays open until its own four.
+ */
+function openFence(text: string): { run: string; lang: string } | null {
+  let open: { run: string; lang: string } | null = null;
+  for (const m of text.matchAll(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\n]*)$/gm)) {
+    const run = m[1]!;
+    const info = m[2]!.trim();
+    if (!open) open = { run, lang: info.split(/[\s{]/)[0]!.toLowerCase() };
+    else if (run[0] === open.run[0] && run.length >= open.run.length && info === "") open = null;
+  }
   return open;
 }

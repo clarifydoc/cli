@@ -54,9 +54,8 @@ function wrapperName(call: Node): string | undefined {
  */
 export function wrappedFunction(value: Node, depth = 0): Node | null {
   // `(async ({ url }) => { … }) satisfies PageLoad`, `(() => …) as Handler`: a typed function.
-  let inner: Node | null = value;
-  while (inner && TYPE_WRAPPERS.has(inner.type)) inner = inner.namedChildren[0] ?? null;
-  if (inner !== value && inner && FUNCTION_EXPRESSIONS.has(inner.type)) return inner;
+  const inner = peelTypes(value);
+  if (inner !== value && FUNCTION_EXPRESSIONS.has(inner.type)) return inner;
   if (value.type !== "call_expression") return null;
   const name = wrapperName(value);
   if (!name) return null;
@@ -91,11 +90,11 @@ function wrapperOperand(call: Node): Node | null {
 /** A direct HOC call: `withRouter(S)`, `withStyles(styles)` (whose operand the capital letter tells from a style object). */
 const WITH_WRAPPER = /^with[A-Z]\w*$/;
 
-/** `(S)`, `S as T`, `S satisfies T`, `S!`: what a value holds once only parenthesized or typed. */
-export function peelTypes(value: Node): Node {
+/** `(S)`, `S as T`, `S satisfies T`, `S!`, `<T>S`: what a value holds once only parenthesized or typed (`kinds`: the node types that count as such). */
+export function peelTypes(value: Node, kinds: ReadonlySet<string> = TYPE_WRAPPERS): Node {
   let inner = value;
   // `<Fc>Club` holds its type first and the expression last.
-  while (TYPE_WRAPPERS.has(inner.type) && inner.namedChildren.length > 0) inner = inner.type === "type_assertion" ? inner.namedChildren[inner.namedChildren.length - 1]! : inner.namedChildren[0]!;
+  while (kinds.has(inner.type) && inner.namedChildren.length > 0) inner = inner.type === "type_assertion" ? inner.namedChildren[inner.namedChildren.length - 1]! : inner.namedChildren[0]!;
   return inner;
 }
 

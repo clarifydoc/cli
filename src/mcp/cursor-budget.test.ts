@@ -33,6 +33,15 @@ describe("a cut inside a code fence", () => {
     expect((cut.match(/^```/gm) ?? []).length % 2).toBe(0);
     expect(cut).toMatch(/```\n\ndocument truncated at ~40 tokens .*incomplete.*`maxTokens`.*`export`/);
   });
+  it("closes a tilde fence and a long fence with their own run, and ignores an inner shorter fence", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => `row ${i}`);
+    expect(fitAnswer(["~~~", ...rows].join("\n"), 20)).toMatch(/\n~~~\n\n… answer cut/);
+    const long = fitAnswer(["````md", "```js", "let a;", "```", ...rows].join("\n"), 25);
+    expect(long).toMatch(/\n````\n\n… answer cut/);
+    // The inner block was closed by its own fence; a closed outer fence needs nothing.
+    const closedAll = ["````md", "```js", "x", "```", "````", ...rows].join("\n");
+    expect(fitAnswer(closedAll, 25)).not.toMatch(/```\n+(?:````)?\n\n… answer cut|````\n````/);
+  });
   it("leaves a closed fence and an answer that fits alone", () => {
     expect(fitAnswer(body("json"), 10_000)).toBe(body("json"));
     expect(fitAnswer("```ts\nlet a;\n```\n" + "x\n".repeat(400), 50)).not.toMatch(/```\n```/);

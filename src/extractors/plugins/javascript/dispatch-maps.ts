@@ -17,6 +17,7 @@
 import type { Node } from "web-tree-sitter";
 import type { CallArgOrigin } from "../../../types/analysis.js";
 import { expressionOrigin } from "./arg-origins.js";
+import { peelTypes } from "./wrapped-functions.js";
 
 /** A plain or dotted name (`saveClub`, `clubs.loadLatest`), never an `undefined`/`null`-like literal. */
 const NAMED_VALUE = /^(?!undefined$|null$|true$|false$)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
@@ -52,7 +53,7 @@ function readMap(declarator: Node): { holder: string; entries: DispatchMapEntry[
   if (decl?.type !== "lexical_declaration" || decl.child(0)?.type !== "const") return null;
   const name = declarator.childForFieldName("name");
   let value = declarator.childForFieldName("value");
-  while (value && TYPE_WRAPPERS.has(value.type)) value = value.namedChildren[0] ?? null;
+  if (value) value = peelTypes(value, TYPE_WRAPPERS);
   if (name?.type !== "identifier" || value?.type !== "object") return null;
   return mapOfObject(name.text, value);
 }
@@ -65,7 +66,7 @@ function readMap(declarator: Node): { holder: string; entries: DispatchMapEntry[
 export function defaultExportMap(statement: Node): { holder: string; entries: DispatchMapEntry[]; inline: string[]; inlineAt: Array<{ key: string; node: Node }> } | null {
   if (statement.type !== "export_statement" || statement.parent?.type !== "program" || !statement.children.some((c) => c.type === "default")) return null;
   let value = statement.childForFieldName("value");
-  while (value && TYPE_WRAPPERS.has(value.type)) value = value.namedChildren[0] ?? null;
+  if (value) value = peelTypes(value, TYPE_WRAPPERS);
   return value?.type === "object" ? mapOfObject("default", value) : null;
 }
 
@@ -219,7 +220,7 @@ export function recordEntries(declarator: Node): { holder: string; calls: Node[]
   if (decl?.type !== "lexical_declaration" || decl.child(0)?.type !== "const") return null;
   const name = declarator.childForFieldName("name");
   let value = declarator.childForFieldName("value");
-  while (value && TYPE_WRAPPERS.has(value.type)) value = value.namedChildren[0] ?? null;
+  if (value) value = peelTypes(value, TYPE_WRAPPERS);
   if (name?.type !== "identifier" || value?.type !== "object") return null;
   const calls: Node[] = [];
   const keys: Array<string | null> = [];
@@ -228,7 +229,7 @@ export function recordEntries(declarator: Node): { holder: string; calls: Node[]
     if (member.type !== "pair") return null;
     keys.push(entryKey(member.childForFieldName("key")));
     let held = member.childForFieldName("value");
-    while (held && TYPE_WRAPPERS.has(held.type)) held = held.namedChildren[0] ?? null;
+    if (held) held = peelTypes(held, TYPE_WRAPPERS);
     if (held?.type !== "call_expression") return null;
     const callee = held.childForFieldName("function");
     if ((callee?.type !== "identifier" && callee?.type !== "member_expression") || !NAMED_VALUE.test(callee.text)) return null;
@@ -392,7 +393,7 @@ function switchArms(sw: Node): { calls: Node[]; keys: Array<string | null> } | n
     }
     if (only.type !== "return_statement") return null;
     let held: Node | null = only.namedChildren.find((c) => c.type !== "comment") ?? null;
-    while (held && TYPE_WRAPPERS.has(held.type)) held = held.namedChildren[0] ?? null;
+    if (held) held = peelTypes(held, TYPE_WRAPPERS);
     if (held?.type !== "call_expression") return null;
     const callee = held.childForFieldName("function");
     if ((callee?.type !== "identifier" && callee?.type !== "member_expression") || !NAMED_VALUE.test(callee.text)) return null;
