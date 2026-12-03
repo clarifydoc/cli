@@ -6,6 +6,7 @@ import { analyzeFile } from "./file-analyzer.js";
 import { EXTENSION_TO_LANGUAGE, loadAllPlugins } from "../extractors/registry.js";
 import { stripHashComment } from "../extractors/plugins/shared/text-scan.js";
 import { stripHashLines } from "../extractors/plugins/shared/graphql-sdl.js";
+import { keepTypeScopes } from "../extractors/plugins/shared/c-family-locals.js";
 
 /**
  * A long whitespace run must be read once. A pattern that starts an attempt at every position of the run, and
@@ -75,6 +76,28 @@ describe("the linear readings equal the patterns they replace", () => {
       const s = sample();
       expect(stripHashLines(s), JSON.stringify(s)).toBe(s.replace(/^\s*#.*$/gm, ""));
     }
+  });
+
+  it("keepTypeScopes reads a scope chain as its optional-separator-free spelling did", () => {
+    const old = (text: string): string => text
+      .replace(/(?:^|(?<=[<,\s(]))::/g, "")
+      .replace(/(?<![\w:])((?:[A-Za-z_]\w*\s*(?:<[^<>]*>)?\s*::\s*)+)(~?[A-Za-z_]\w*)/g, (_m, chain: string, leaf: string) => {
+        const scopes = chain.split("::").map((x) => x.replace(/<[\s\S]*$/, "").trim()).filter(Boolean);
+        const namespaces = /^[A-Z]/.test(leaf) && scopes[0] !== "std";
+        return [...scopes.filter((x) => namespaces || /^[A-Z]/.test(x)), leaf].join("::");
+      });
+    const parts = ["league", "Club", "std", "::", " ", "  ", "\n", "<int>", "<A, B>", "~", "Match", "x", "<", ">"];
+    for (let i = 0; i < 4000; i++) {
+      const s = Array.from({ length: Math.floor(random() * 9) }, () => parts[Math.floor(random() * parts.length)]!).join("");
+      expect(keepTypeScopes(s), JSON.stringify(s)).toBe(old(s));
+    }
+  });
+
+  it("keepTypeScopes reads a long whitespace run after a name once", () => {
+    const started = Date.now();
+    keepTypeScopes(`league${" ".repeat(RUN)}x`);
+    keepTypeScopes(`league${" ".repeat(RUN)}<int>${" ".repeat(RUN)}x`);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 

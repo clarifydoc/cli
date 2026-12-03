@@ -388,7 +388,7 @@ function declarator(part: string, typeText: string, needsInit: boolean): Declare
 export function keepTypeScopes(text: string): string {
   return text
     .replace(/(?:^|(?<=[<,\s(]))::/g, "")
-    .replace(/(?<![\w:])((?:[A-Za-z_]\w*\s*(?:<[^<>]*>)?\s*::\s*)+)(~?[A-Za-z_]\w*)/g, (_m, chain: string, leaf: string) => {
+    .replace(/(?<![\w:])((?:[A-Za-z_]\w*\s*(?:<[^<>]*>\s*)?::\s*)+)(~?[A-Za-z_]\w*)/g, (_m, chain: string, leaf: string) => {
       const scopes = chain.split("::").map((s) => s.replace(/<[\s\S]*$/, "").trim()).filter(Boolean);
       const namespaces = /^[A-Z]/.test(leaf) && scopes[0] !== "std";
       return [...scopes.filter((s) => namespaces || /^[A-Z]/.test(s)), leaf].join("::");
