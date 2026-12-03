@@ -345,3 +345,71 @@ func wire() {
     expect(found.filter((l) => l.startsWith("Loose.run:"))).toEqual([]);
   });
 });
+
+describe("Swift value flow: closures of several calls and typed properties", () => {
+  let links: string[];
+  beforeAll(async () => {
+    const analyses = await analyzeAll({
+      "Sources/Other.swift": `func logGoal(_ n: Int) {}
+func startClock() {}
+`,
+      "Sources/League.swift": `func startClock() {}
+func logGoal(_ n: Int) {}
+func notifyFans(_ n: Int) {}
+func a1() {}
+func a2() {}
+func a3() {}
+func a4() {}
+func a5() {}
+
+typealias SubstituteAction = () -> Void
+
+class Scoreboard {
+    var sink: ((Int) -> Void)?
+    func tick() { sink?(1) }
+}
+
+class Crowd {
+    var sink: ((Int) -> Void)?
+    func tick() { sink?(1) }
+}
+
+struct Row {
+    let action: SubstituteAction?
+    init(action: SubstituteAction?) { self.action = action }
+    func whistle() {}
+}
+
+func render(_ row: Row) {
+    row.action?()
+}
+
+func wire() {
+    let b = Scoreboard()
+    b.sink = { n in logGoal(n); notifyFans(n) }
+    let c = Crowd()
+    c.sink = { n in a1(); a2(); a3(); a4(); a5() }
+    let row = Row(action: startClock)
+    render(row)
+}
+
+func keep(_ row: Row) {
+    row.whistle()
+}
+`,
+    });
+    links = flow(analyses);
+  });
+
+  it("holds every call of a closure of two or three project calls, and drops one of five", () => {
+    expect(links).toContain("Scoreboard.tick: sink -> Sources/League.swift::logGoal");
+    expect(links).toContain("Scoreboard.tick: sink -> Sources/League.swift::notifyFans");
+    expect(links.filter((l) => l.startsWith("Crowd.tick"))).toEqual([]);
+    expect(links.filter((l) => l.includes("Other.swift"))).toEqual([]);
+  });
+
+  it("runs a function-typed property through a parameter typed by the struct, never a method", () => {
+    expect(links).toContain("render: row.action -> Sources/League.swift::startClock");
+    expect(links.filter((l) => l.startsWith("keep:"))).toEqual([]);
+  });
+});

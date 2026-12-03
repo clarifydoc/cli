@@ -30,6 +30,8 @@ Reads `.swift` files through a regex `RegexLangSpec` with a tree-sitter front en
 
 Tear-offs and single-call closures as seeds, locals, fields and `widget.x`-style property reads as cells, a named constructor argument as an `arg` with `name` meeting the field its constructor copies, and `x!()` / `x?.call()` / `x?()` / `table['k']!()` / `for h in list { h() }` as invokes (the reader returns `ParsedFunctionSpan.valueFlow` / `ParsedStructure.moduleValueFlow`; Swift and Dart share the shapes, see [../dart/AGENTS.md](../dart/AGENTS.md)).
 
+A closure of several call statements holds each function they name under one `lambda` id (`closureInto` → `closureCall`, at most 16 names; core drops the group when more than four resolve to project functions). A call `p.member()` / `p.member?()` states an `invoke` on `{p, member}` only when `p` is a parameter declared as a type of the same file that declares `member` as a function-typed property (`heldTyped`); a type of another file, a local, or a method states nothing, so a project-wide member name never suppresses a name-tier link. A memberwise initializer binds no argument to a property (only an explicit `init`).
+
 ## Routes, data and screens
 
 - [routes.ts](routes.ts) (Vapor), [swiftui-navigation.ts](swiftui-navigation.ts), [uikit-navigation.ts](uikit-navigation.ts): the views a view opens (UIKit: `pushViewController(OrderViewController(), …)`, `present(…)`, `instantiateViewController(withIdentifier:) as? CartViewController`) are frontend routes named by the destination and flagged `navigation`; a UIKit row by storyboard id (`@storyboard/Cart`) or segue (`@segue/showCart`) waits for the storyboard resolver, which names the class or drops the row. Client bases: Swift states none yet.

@@ -32,6 +32,9 @@ export interface FileScope {
   src: string;
 }
 
+/** The most call statements one closure states: only bounds the output, core counts the project functions among them. */
+const CLOSURE_NAMES = 16;
+
 const PRIMITIVES = /^(?:Int|Int\d+|UInt\d*|Double|Float|CGFloat|String|Bool|Date|URL|Data|UUID|Character|Void|Any|AnyObject|View|Color|Text|Image|Error|Result|Array|Dictionary|Set|Optional)\b/;
 
 /** The kind a declared type gives: a function type (possibly optional) is `fn`; a collection `coll`. */
@@ -200,8 +203,29 @@ class FactReader {
 
   constructor(private readonly file: FileScope, private readonly cls: TypeScope | null, private readonly calls: CallRefs) {}
 
-  declare(name: string, kind: Kind): void {
+  declare(name: string, kind: Kind, typeText?: string): void {
     this.scopes[this.scopes.length - 1]!.set(name, kind);
+    const type = typeText?.replace(/[?!<].*$/s, "").trim();
+    if (type && /^[A-Za-z_]\w*$/.test(type)) this.declared.set(name, type);
+    else this.declared.delete(name);
+  }
+
+  /** The declared type name of each parameter that states one (the last declaration of a name wins). */
+  private readonly declared = new Map<string, string>();
+
+  /**
+   * Whether `name.member` is a property holding a function: the name is a parameter declared as a type of this file, and
+   * that type declares `member` as a function-typed property (never a method). A type of another file states nothing.
+   */
+  private heldTyped(name: string, member: string): boolean {
+    if (this.local(name) !== "other") return false;
+    const type = this.declared.get(name);
+    for (const t of this.file.types.values()) {
+      if (t.name !== type) continue;
+      const f = t.fields.get(member);
+      return f !== undefined && f !== "other" && f !== "may" && f !== "coll" && f !== "named" && !t.methods.has(member);
+    }
+    return false;
   }
 
   private kindOf(name: string): { kind: Kind; where: "local" | "field" | "module" } | null {
@@ -324,7 +348,10 @@ class FactReader {
     if (/^[A-Z]/.test(name) && member !== "self" && member !== "Type" && member !== "Protocol") this.facts.push({ kind: "seed", to: dest, fn: `${name}.${member}`, line });
   }
 
-  /** `{ save() }` holds `save`; `{ onDone() }` what `onDone` holds. A body doing more states nothing. */
+  /**
+   * `{ save() }` holds `save`; `{ onDone() }` what `onDone` holds. A closure of several statements holds each function
+   * its call statements name (at most 16 names; core counts the project functions among them and drops the group above four).
+   */
   private closureInto(dest: ValueCell, lambda: TSNode): void {
     const params = new Set<string>();
     for (const p of descendants(lambda, "lambda_parameter")) {
@@ -333,8 +360,24 @@ class FactReader {
     }
     const statements = namedChildren(lambda).find((c) => c.type === "statements");
     const stmts = statements ? namedChildren(statements) : [];
-    if (stmts.length !== 1) return;
-    const call = unwrap(stmts[0]!);
+    if (stmts.length === 1) return this.closureCall(dest, stmts[0]!, params);
+    if (stmts.length < 2) return;
+    const before = this.facts.length;
+    let names = 0;
+    for (const st of stmts) {
+      if (++names > CLOSURE_NAMES) { this.facts.length = before; return; }
+      this.closureCall(dest, st, params);
+    }
+    const id = `${lambda.startPosition.row + 1}:${lambda.startPosition.column + 1}`;
+    for (let i = before; i < this.facts.length; i++) {
+      const f = this.facts[i]!;
+      if (f.kind === "seed" || f.kind === "copy") this.facts[i] = { ...f, lambda: id };
+    }
+  }
+
+  /** One statement of a closure: when it is a call, what its callee names or holds goes into `dest`. */
+  private closureCall(dest: ValueCell, stmt: TSNode, params: ReadonlySet<string>): void {
+    const call = unwrap(stmt);
     const parts = callParts(call);
     if (!parts?.args && !parts?.trailing) return;
     const callee = unwrap(parts!.callee);
@@ -519,6 +562,9 @@ class FactReader {
         const f = this.cls.fields.get(nav.member);
         if (f && f !== "other" && f !== "named" && !this.cls.methods.has(nav.member)) invoke({ name: "self", member: nav.member }, namedType(f));
       }
+      // `row.action?(row)`: a function-typed property of a type of this file that a parameter is declared as (core finds it
+      // through the parameter's type); a type of another file, or a method, states nothing.
+      if (nav.target.type === "simple_identifier" && this.heldTyped(nav.target.text, nav.member)) invoke({ name: nav.target.text, member: nav.member });
       return;
     }
     // `handlers["save"]?()`, `queue[0]()`: an element of a collection.
@@ -558,7 +604,7 @@ function declareParams(reader: FactReader, fn: TSNode, file: FileScope): void {
     const name = ids.at(-1);
     if (!name) continue;
     const type = namedChildren(p).filter((c) => c.type !== "simple_identifier" && c.type !== "parameter_modifiers" && c.type !== "attribute").at(-1);
-    reader.declare(name.text, kindOfTypeNode(type, file.typeNames));
+    reader.declare(name.text, kindOfTypeNode(type, file.typeNames), type?.text);
   }
 }
 
