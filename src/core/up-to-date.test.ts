@@ -30,7 +30,7 @@ describe.skipIf(!hasGit)("up-to-date early exit", () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-utd-"));
     root = join(dir, "proj");
     out = join(dir, "out", "proj");
-    await cp(resolve("test-fixtures/sample-microservices"), root, { recursive: true });
+    await cp(resolve("test-fixtures/sample-microservices"), root, { recursive: true, dereference: true });
     git("init", "-q");
     git("add", "-A");
     git("commit", "-qm", "init");

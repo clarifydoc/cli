@@ -29,7 +29,7 @@ describe.skipIf(!hasGit)("clarifydoc_impact worktree=", () => {
 
   beforeAll(async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), "clarifydoc-impact-wt-")));
-    cpSync(resolve("test-fixtures/sample-backend"), join(dir, "main"), { recursive: true });
+    cpSync(resolve("test-fixtures/sample-backend"), join(dir, "main"), { recursive: true, dereference: true });
     git(join(dir, "main"), "init", "-q");
     git(join(dir, "main"), "add", "-A");
     git(join(dir, "main"), "commit", "-qm", "init");

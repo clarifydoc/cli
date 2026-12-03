@@ -117,6 +117,15 @@ const KNOWN: Record<string, Record<string, [string[], string[]]>> = {
   },
 };
 
+/**
+ * Functions only the parser reads, and why that is the better reading: `file → function names`. The patterns skip an
+ * enum's body, because an enum's value list (`venus(4.8e24);`) is shaped like a signature; the parser reads an
+ * enhanced enum's constructor like a class's.
+ */
+const PARSER_ONLY: Record<string, string[]> = {
+  "test-fixtures/sample-unpinned-shapes/dart-phases/lib/match_phase.dart": ["MatchPhase.MatchPhase"],
+};
+
 describe("Dart: tree-sitter and the patterns agree on the fixtures", () => {
   const root = resolve(__dirname, "../../../..");
   const files = globSync("test-fixtures/**/*.dart", { cwd: root });
@@ -133,7 +142,10 @@ describe("Dart: tree-sitter and the patterns agree on the fixtures", () => {
         ...a.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine, calls: m.calls.map((x) => x.name) }))),
       ];
       const regex = shape(extractWithRegex(src, rel, "dart"));
-      const tree = shape(extractWithRegex(src, rel, "dart", undefined, parsed));
+      const parserOnly = PARSER_ONLY[rel] ?? [];
+      const treeAll = shape(extractWithRegex(src, rel, "dart", undefined, parsed));
+      expect(treeAll.filter((f) => parserOnly.includes(f.name)).map((f) => f.name)).toEqual(parserOnly);
+      const tree = treeAll.filter((f) => !parserOnly.includes(f.name));
       expect(tree.map(({ calls: _, ...span }) => span)).toEqual(regex.map(({ calls: _, ...span }) => span));
       const differences: Record<string, [string[], string[]]> = {};
       regex.forEach((fn, i) => {

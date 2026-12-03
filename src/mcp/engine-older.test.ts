@@ -17,8 +17,8 @@ let entries: Record<string, { mtime: number; sha256: string }> = {};
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "clarifydoc-engine-older-"));
-  await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true });
-  await cp(resolve("test-output/sample-backend"), out(), { recursive: true });
+  await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true, dereference: true });
+  await cp(resolve("test-output/sample-backend"), out(), { recursive: true, dereference: true });
   for (const f of ["middleware/auth.ts", "server.ts"]) {
     const abs = join(proj(), f);
     entries[f] = { mtime: (await stat(abs)).mtimeMs, sha256: await hashFile(abs) };

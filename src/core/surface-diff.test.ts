@@ -107,7 +107,7 @@ describe("diffSurface on two analyses", () => {
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-surface-"));
     for (const side of ["base", "head"]) {
-      await cp(fixture, join(dir, side), { recursive: true });
+      await cp(fixture, join(dir, side), { recursive: true, dereference: true });
       await mkdir(join(dir, side, "web"), { recursive: true });
       await writeFile(join(dir, side, "web", "client.ts"), "import axios from 'axios';\nexport const loadPlayer = (id: number) => axios.get(`/api/players/${id}`);\n");
     }

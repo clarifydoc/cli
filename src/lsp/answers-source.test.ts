@@ -23,7 +23,7 @@ describe.skipIf(!existsSync(join(analysis, "project-summary.json")))("lsp-update
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-l2-"));
-    await cp(analysis, join(dir, "an"), { recursive: true });
+    await cp(analysis, join(dir, "an"), { recursive: true, dereference: true });
     await rm(join(dir, "an", "lsp-enhancement.json"), { force: true });
     await rm(join(dir, "an", "lsp-ground-truth.json"), { force: true });
     const r = await updateLsp({ analysisDir: join(dir, "an"), projectRoot: fixture, emitQueries: join(dir, "q.json") });
@@ -84,7 +84,7 @@ describe.skipIf(!existsSync(fixture))("layer 2 across an incremental re-analysis
   let dir: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-l2-carry-"));
-    await cp(fixture, join(dir, "src"), { recursive: true });
+    await cp(fixture, join(dir, "src"), { recursive: true, dereference: true });
   });
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });

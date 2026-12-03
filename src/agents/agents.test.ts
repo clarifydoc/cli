@@ -59,9 +59,9 @@ describe("search hooks for Codex and Copilot", () => {
     const dir = mkdtempSync(join(tmpdir(), "hook-search-"));
     const root = join(dir, "garage");
     try {
-      cpSync(resolve("test-fixtures/sample-backend"), root, { recursive: true });
+      cpSync(resolve("test-fixtures/sample-backend"), root, { recursive: true, dereference: true });
       mkdirSync(join(root, ".git"));
-      cpSync(resolve("test-output/sample-backend"), join(root, ".clarifydoc", "garage"), { recursive: true });
+      cpSync(resolve("test-output/sample-backend"), join(root, ".clarifydoc", "garage"), { recursive: true, dereference: true });
       const codex = JSON.parse((await runHook("pre-search", { cwd: root, tool_name: "Bash", tool_input: { command: "rg -n searchPlayers ." } }))!);
       expect(codex.hookSpecificOutput.hookEventName).toBe("PreToolUse");
       expect(codex.hookSpecificOutput.additionalContext).toContain("searchPlayers");
@@ -83,9 +83,9 @@ describe("hooks for Claude Code's shell and subagents", () => {
     const dir = mkdtempSync(join(tmpdir(), "hook-subagent-"));
     const root = join(dir, "garage");
     try {
-      cpSync(resolve("test-fixtures/sample-backend"), root, { recursive: true });
+      cpSync(resolve("test-fixtures/sample-backend"), root, { recursive: true, dereference: true });
       mkdirSync(join(root, ".git"));
-      cpSync(resolve("test-output/sample-backend"), join(root, ".clarifydoc", "garage"), { recursive: true });
+      cpSync(resolve("test-output/sample-backend"), join(root, ".clarifydoc", "garage"), { recursive: true, dereference: true });
       const shell = JSON.parse((await runHook("pre-search", { cwd: root, tool_name: "Bash", tool_input: { command: "grep -rn searchPlayers services" } }))!);
       expect(shell.hookSpecificOutput.additionalContext).toContain("searchPlayers");
       expect(await runHook("pre-search", { cwd: root, tool_name: "Bash", tool_input: { command: "npm test" } })).toBeNull();
@@ -116,9 +116,9 @@ describe("hooks on new files and edits", () => {
     const dir = mkdtempSync(join(tmpdir(), "hook-new-file-"));
     const root = join(dir, "garage");
     try {
-      cpSync(resolve("test-fixtures/sample-backend"), root, { recursive: true });
+      cpSync(resolve("test-fixtures/sample-backend"), root, { recursive: true, dereference: true });
       mkdirSync(join(root, ".git"));
-      cpSync(resolve("test-output/sample-backend"), join(root, ".clarifydoc", "garage"), { recursive: true });
+      cpSync(resolve("test-output/sample-backend"), join(root, ".clarifydoc", "garage"), { recursive: true, dereference: true });
       const write = async (f: string) => runHook("pre-write", { cwd: root, tool_input: { file_path: join(root, f) } });
       const hit = JSON.parse((await write("services/searchPlayers.ts"))!).hookSpecificOutput;
       expect(hit.hookEventName).toBe("PreToolUse");

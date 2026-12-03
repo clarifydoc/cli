@@ -17,8 +17,8 @@ const out = () => join(dir, "out");
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "clarifydoc-file-freshness-"));
-  await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true });
-  await cp(resolve("test-output/sample-backend"), out(), { recursive: true });
+  await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true, dereference: true });
+  await cp(resolve("test-output/sample-backend"), out(), { recursive: true, dereference: true });
   const files = ["controllers/authController.ts", "db/prisma.ts", "middleware/auth.ts", "routes/auth.ts", "routes/players.ts", "routes/reports.ts", "server.ts", "services/authService.ts", "services/playerService.ts"];
   const entries: Record<string, { mtime: number; sha256: string }> = {};
   for (const f of files) {

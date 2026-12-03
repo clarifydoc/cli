@@ -24,8 +24,8 @@ function git(args: string[], date: string): void {
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "clarifydoc-context-docs-"));
-  await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true });
-  await cp(resolve("test-output/sample-backend"), join(dir, "out"), { recursive: true });
+  await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true, dereference: true });
+  await cp(resolve("test-output/sample-backend"), join(dir, "out"), { recursive: true, dereference: true });
   const put = async (path: string, text: string) => {
     await mkdir(join(proj(), path, ".."), { recursive: true });
     await writeFile(join(proj(), path), text);

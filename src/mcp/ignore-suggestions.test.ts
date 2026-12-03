@@ -46,8 +46,8 @@ describe("clarifydoc_status", () => {
   const out = () => join(dir, "out");
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-ignore-suggest-"));
-    await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true });
-    await cp(resolve("test-output/sample-backend"), out(), { recursive: true });
+    await cp(resolve("test-fixtures/sample-backend"), proj(), { recursive: true, dereference: true });
+    await cp(resolve("test-output/sample-backend"), out(), { recursive: true, dereference: true });
   });
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });

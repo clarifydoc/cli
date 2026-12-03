@@ -13,7 +13,7 @@ import { buildMcpServer } from "./server.js";
 let dir = "";
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "clarifydoc-what-changed-"));
-  await cp(resolve("test-fixtures/sample-backend"), join(dir, "proj"), { recursive: true });
+  await cp(resolve("test-fixtures/sample-backend"), join(dir, "proj"), { recursive: true, dereference: true });
 });
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });

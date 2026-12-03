@@ -73,7 +73,7 @@ describe("MCP cold start", () => {
     // The "other run" finishes: its summary appears, then it drops the lock.
     setTimeout(() => {
       void (async () => {
-        await cp(join("test-output", "sample-erlang-app"), analysisDir, { recursive: true });
+        await cp(join("test-output", "sample-erlang-app"), analysisDir, { recursive: true, dereference: true });
         await lock!.release();
       })();
     }, 150);

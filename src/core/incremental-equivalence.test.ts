@@ -103,7 +103,7 @@ describe("incremental ≡ cold", () => {
       const dir = await mkdtemp(join(tmpdir(), `clarifydoc-eq-${fixture}-`));
       dirs.push(dir);
       const root = join(dir, fixture);
-      await cp(src, root, { recursive: true });
+      await cp(src, root, { recursive: true, dereference: true });
       const target = await pickTarget(root, edit);
       expect(target, `a ${edit.ext} file with an import in ${fixture}`).not.toBeNull();
 

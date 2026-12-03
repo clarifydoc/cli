@@ -274,7 +274,7 @@ describe.skipIf(!existsSync(join(analysis, "project-summary.json")))("lsp-update
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "clarifydoc-scip-"));
-    await cp(analysis, join(dir, "an"), { recursive: true });
+    await cp(analysis, join(dir, "an"), { recursive: true, dereference: true });
     await rm(join(dir, "an", "lsp-enhancement.json"), { force: true });
     await rm(join(dir, "an", "lsp-ground-truth.json"), { force: true });
     await updateLsp({ analysisDir: join(dir, "an"), projectRoot: fixture, emitQueries: join(dir, "q.json") });

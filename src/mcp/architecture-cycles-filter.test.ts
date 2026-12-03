@@ -11,7 +11,7 @@ import { buildMcpServer } from "./server.js";
 let dir = "";
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "clarifydoc-arch-cycles-"));
-  await cp(resolve("test-output/sample-backend"), dir, { recursive: true });
+  await cp(resolve("test-output/sample-backend"), dir, { recursive: true, dereference: true });
   const p = join(dir, "project-summary.json");
   const s = JSON.parse(await readFile(p, "utf-8"));
   // {squad, match} fails at load; {club, squad, match} is static-only only because club's edges are load-safe.
