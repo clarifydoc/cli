@@ -149,7 +149,10 @@ class Car extends Vehicle { public void testDrive() { } }`, "java");
     expect(marks(direct)).toEqual({ setUp: "hook", testRanks: "case", testWithArg: null, testHidden: null, helper: null });
     expect(marks(viaBase)).toEqual({ testScores: "case", tearDown: "hook" });
     expect(marks(runner)).toEqual({ works: "case", testNot: null });
-    expect(marks(plain)).toEqual({ testDrive: null });
+    // A base of another name may be a test base in another file: the mark is a guess core confirms or drops.
+    expect(marks(plain)).toEqual({ testDrive: "case" });
+    expect(plain!.methods[0]!.testCase!.inherited).toBe(true);
+    expect(direct!.methods.every((m) => !m.testCase?.inherited) && viaBase!.methods.every((m) => !m.testCase?.inherited)).toBe(true);
   });
 });
 

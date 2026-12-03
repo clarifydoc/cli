@@ -28,6 +28,22 @@ class Plain { public function testHelper() { } }`;
   });
 });
 
+describe("PHPUnit constructor as a hook", () => {
+  it("marks a test class's __construct a hook of its class; a fixture class's stays unmarked", async () => {
+    const SRC = `<?php
+final class ClubTest extends TestCase {
+  public function __construct(string $name) { parent::__construct($name); $this->stadium = Stadium::open(); }
+  public function testSeats() { }
+}
+final class ClubFixtures { public function __construct() { Garage::open(); } }`;
+    const tree = await parseSource(SRC, "php" as any, "C.php");
+    const [club, fixtures] = await new PhpExtractor().extractClasses(tree, SRC);
+    const marks = (c: typeof club) => Object.fromEntries(c!.methods.map((m) => [m.name, m.testCase ? `${m.testCase.kind}:${m.testCase.path.join(".")}` : null]));
+    expect(marks(club)).toEqual({ __construct: "hook:ClubTest", testSeats: "case:ClubTest" });
+    expect(marks(fixtures)).toEqual({ __construct: null });
+  });
+});
+
 describe("Pest registrations as test cases", () => {
   const PEST = `<?php
 use App\\Models\\Club;
@@ -46,6 +62,7 @@ describe(Club::class, function () { it('wins', function () { Club::win(); }); })
     const tree = await parseSource(PEST, "php" as any, "tests/ClubTest.php");
     const fns = await new PhpExtractor().extractFunctions(tree, PEST);
     expect(fns.map((f) => [f.name, f.testCase?.kind, f.testCase?.path])).toEqual([
+      ["uses RefreshDatabase", "hook", []],
       ["beforeEach", "hook", []],
       ["it ranks the leader", "case", []],
       ["scores", "case", []],
@@ -60,6 +77,55 @@ describe(Club::class, function () { it('wins', function () { Club::win(); }); })
     expect(calls("it ranks the leader")).toContain("club.rank");
     expect(calls("matches")).toEqual([]);
     expect(calls("matches › it is played")).toContain("play");
+  });
+
+  it("runs a top-level hook before every case of its file, and a describe's hook before its suite's cases", async () => {
+    const tree = await parseSource(PEST, "php" as any, "tests/ClubTest.php");
+    const fns = await new PhpExtractor().extractFunctions(tree, PEST);
+    const scope = (n: string) => fns.find((f) => f.name === n)!.testCase!.scope;
+    expect(scope("beforeEach")).toBe("file");
+    expect(scope("matches › afterEach")).toBeUndefined();
+  });
+
+  it("reads a case's datasets as calls it makes, and dataset() as a helper function", async () => {
+    const SRC = `<?php
+dataset('clubs', function () { return [Club::make('red'), Club::make('blue')]; });
+dataset('plain', ['a', 'b']);
+it('renames', function (Club $club) { $club->rename('x'); })->with('clubs');
+it('plays', function ($home) { Fixture::play($home); })->with(fn () => [Stadium::open()])->group('league');
+it('counts', function ($n) { })->with([Garage::count(), 2]);
+it('is decoyed by a string', function () { })->with(['one', 'two']);`;
+    const fns = await new PhpExtractor().extractFunctions(await parseSource(SRC, "php" as any, "tests/ClubTest.php"), SRC);
+    const row = (n: string) => fns.find((f) => f.name === n)!;
+    expect(row("dataset clubs").testCase).toEqual({ title: "dataset clubs", path: [], kind: "helper" });
+    expect(row("dataset clubs").calls.map((c) => c.name)).toEqual(["Club.make"]);
+    expect(row("dataset plain").calls).toEqual([]);
+    expect(row("it renames").calls.map((c) => c.name)).toContain("dataset clubs");
+    expect(row("it plays").calls.map((c) => c.name)).toEqual(expect.arrayContaining(["Stadium.open", "Fixture.play"]));
+    expect(row("it counts").calls.map((c) => c.name)).toContain("Garage.count");
+    expect(row("it is decoyed by a string").calls).toEqual([]);
+  });
+
+  it("reads uses()/pest()->extend() bindings as hooks: the base's setUp/tearDown and the chained hook closures, bound to the folders ->in() names", async () => {
+    const SRC = `<?php
+use Tests\\LeagueCase;
+uses(LeagueCase::class)->in('Feature');
+pest()->extend(Tests\\TestCase::class)->use(RefreshDatabase::class)->beforeEach(function () { seedLeague(); })->in('Feature', 'Integration');
+pest()->beforeEach(function () { openStadium(); });
+uses(Plain::class);
+function seedLeague() { }
+$decoy->uses(Other::class)->in('Feature');`;
+    const fns = await new PhpExtractor().extractFunctions(await parseSource(SRC, "php" as any, "tests/Pest.php"), SRC);
+    const hooks = fns.filter((f) => f.testCase);
+    expect(hooks.map((f) => [f.name, f.testCase!.scope, f.testCase!.under])).toEqual([
+      ["uses LeagueCase in Feature", "folder", ["Feature"]],
+      ["uses TestCase in Feature, Integration", "folder", ["Feature", "Integration"]],
+      ["uses hooks", "file", undefined],
+      ["uses Plain", "file", undefined],
+    ]);
+    expect(hooks[0]!.calls.map((c) => c.name)).toEqual(["LeagueCase.setUp", "LeagueCase.tearDown"]);
+    expect(hooks[1]!.calls.map((c) => c.name)).toEqual(["TestCase.setUp", "TestCase.tearDown", "seedLeague"]);
+    expect(hooks[2]!.calls.map((c) => c.name)).toEqual(["openStadium"]);
   });
 
   it("removes only the Pest functions from a production file, never another function with a testCase", async () => {

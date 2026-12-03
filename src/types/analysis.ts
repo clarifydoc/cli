@@ -2145,8 +2145,18 @@ export interface FunctionInfo {
     kind: "suite" | "case" | "hook" | "helper";
     /** A suite describing a type rather than a behaviour (`RSpec.describe Club do`): that type, as written. */
     subject?: string;
-    /** `folder` on a hook that runs before every test of its directory (a Go package's `TestMain`), not of its own suite or file. */
-    scope?: "folder";
+    /**
+     * `folder` on a hook that runs before every test of its directory (a Go package's `TestMain`), not of its own suite or file;
+     * `file` on one that runs before every case of its file though it sits outside any suite (Pest's top-level `beforeEach`).
+     */
+    scope?: "folder" | "file";
+    /** With `scope: "folder"`: the folders, relative to the hook's own, whose cases it runs before, below them at any depth (`->in('Feature')`). */
+    under?: string[];
+    /**
+     * A mark a class earns only if it extends a project class of another file that is itself a test class (JUnit 3 `extends LeagueCase`,
+     * `LeagueCase extends TestCase`): core keeps it when an ancestor in the class graph carries a mark and drops it otherwise.
+     */
+    inherited?: true;
   };
 }
 
@@ -2161,8 +2171,10 @@ export interface TestFunctionRow {
   path?: string[];
   /** A suite describing a type rather than a behaviour (`FunctionInfo.testCase.subject`): that type, as written. */
   subject?: string;
-  /** `FunctionInfo.testCase.scope`; omitted when the hook is not folder-wide. */
-  scope?: "folder";
+  /** `FunctionInfo.testCase.scope`; omitted when the hook runs only before the cases of its own suite. */
+  scope?: "folder" | "file";
+  /** `FunctionInfo.testCase.under`: the folders a folder-wide hook is bound to, relative to its own. */
+  under?: string[];
 }
 
 export interface PropertyInfo {

@@ -27,7 +27,7 @@ export function collectTestFunctions(analyses: readonly FileAnalysis[]): Record<
     const rows: TestFunctionRow[] = [];
     const add = (symbol: string, fn: FileAnalysis["functions"][number]) => {
       if (!fn.testCase) return;
-      rows.push({ symbol, line: fn.line, kind: fn.testCase.kind, title: fn.testCase.title, ...(fn.testCase.path.length ? { path: fn.testCase.path } : {}), ...(fn.testCase.subject ? { subject: fn.testCase.subject } : {}), ...(fn.testCase.scope ? { scope: fn.testCase.scope } : {}) });
+      rows.push({ symbol, line: fn.line, kind: fn.testCase.kind, title: fn.testCase.title, ...(fn.testCase.path.length ? { path: fn.testCase.path } : {}), ...(fn.testCase.subject ? { subject: fn.testCase.subject } : {}), ...(fn.testCase.scope ? { scope: fn.testCase.scope } : {}), ...(fn.testCase.under?.length ? { under: fn.testCase.under } : {}) });
     };
     for (const fn of a.functions) add(fn.name, fn);
     for (const c of a.classes) for (const m of c.methods) add(`${c.name}.${m.name}`, m);
@@ -519,6 +519,17 @@ export function testCaseRule(summary: ReachSummary, testCode: TestCodeIndex): (f
   return (file, symbol) => (marked.has(file) ? testCode.testOf(file, symbol)?.kind === "case" : !called.has(`${file}::${symbol}`));
 }
 
+/** `base` (a folder with its trailing slash, or "") joined with a relative `rel` as written (`Feature`, `./Unit/`, `../x`), as a folder prefix with a trailing slash; "" for the project root. */
+function joinPosix(base: string, rel: string): string {
+  const parts = base.split("/").filter(Boolean);
+  for (const seg of rel.replace(/\\/g, "/").split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts.length ? `${parts.join("/")}/` : "";
+}
+
 /**
  * The cases a test-code function that is no case runs before: a marked hook (`setUp`, `beforeEach`) runs before each case of
  * its suite, so a hook the walk reaches names the file's cases whose suite path starts with the hook's own (a hook of no suite names nothing); a class's constructor (a function `X.X` in a file whose cases sit in `X`) is the
@@ -547,11 +558,18 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
     const cases = casesOf.get(file);
     const row = testCode.testOf(file, symbol);
     const own = (c: TestFunctionRow) => ({ file, symbol: c.symbol, line: c.line });
-    // A folder-wide hook (a Go package's `TestMain`) runs before every test of the directory, in the file or beside it.
+    // A folder-wide hook (a Go package's `TestMain`) runs before every test of the directory, in the file or beside it; one bound to
+    // folders (`->in('Feature')`) before every case below them, at any depth.
     if (row?.kind === "hook" && row.scope === "folder") {
       const dir = file.slice(0, file.lastIndexOf("/") + 1);
+      if (row.under?.length) {
+        const roots = row.under.map((u) => joinPosix(dir, u));
+        return [...casesOf].filter(([f]) => roots.some((r) => r === "" || f.startsWith(r))).flatMap(([f, rows]) => rows.map((c) => ({ file: f, symbol: c.symbol, line: c.line })));
+      }
       return (byFolder.get(dir) ?? []).flatMap((f) => casesOf.get(f)!.map((c) => ({ file: f, symbol: c.symbol, line: c.line })));
     }
+    // A hook outside any suite that runs before every case of its file (Pest's top-level `beforeEach`).
+    if (row?.kind === "hook" && row.scope === "file") return (cases ?? []).map(own);
     let scope: string[];
     if (row) {
       if (row.kind !== "hook") return [];

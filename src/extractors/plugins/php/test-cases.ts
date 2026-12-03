@@ -4,13 +4,13 @@ import { markerName, scopeTestMarks } from "../shared/test-attributes.js";
 
 /** A class PHPUnit (or Pest's classic style, Laravel's and Symfony's bases) runs: it extends a `…Test` or `…TestCase`. */
 const TEST_BASE = /(?:^|\\)\w*Test(?:Case)?$/;
-const HOOKS: ReadonlySet<string> = new Set(["setUp", "tearDown", "setUpBeforeClass", "tearDownAfterClass"]);
+const HOOKS: ReadonlySet<string> = new Set(["setUp", "tearDown", "setUpBeforeClass", "tearDownAfterClass", "__construct"]);
 const DOCBLOCK_TEST = /(?:^|[\s*])@test\b/;
 
 /**
  * PHPUnit's cases and hooks, stated on the methods of a class: a public `test*` method of a class extending a test
  * base, `setUp`/`tearDown` hooks of such a class, and any public method annotated `@test` in its docblock or
- * `#[Test]` — in any class, the annotation being the author's statement. Each method comes with its docblock text (`doc`, null when none). A `testHelper` of a class that is no test class stays a helper.
+ * `#[Test]` — in any class, the annotation being the author's statement. A test class's `__construct` builds state its cases use, so it is a hook too. Each method comes with its docblock text (`doc`, null when none). A `testHelper` of a class that is no test class stays a helper.
  */
 export function markPhpUnitTests(methods: ReadonlyArray<{ method: FunctionInfo; doc: string | null }>, className: string, extendsName: string | null): void {
   const testClass = extendsName !== null && TEST_BASE.test(extendsName);

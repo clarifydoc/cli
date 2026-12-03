@@ -1,6 +1,7 @@
 import { extractJavaKotlinFilePathReads } from "./file-path-reads.js";
 import { scopeTestMarks } from "../shared/test-attributes.js";
 import { kotestSupportHooks } from "./kotest.js";
+import { markKotlinTestConstructors } from "./test-constructor.js";
 import { extractJvmScheduledJobs } from "./scheduled-jobs.js";
 import { extractRetrofitClients } from "./retrofit.js";
 import { screenClassResolver } from "../shared/screen-classes.js";
@@ -150,7 +151,10 @@ function jvmMeta(language: Language, opts: {
       // JUnit/TestNG marks are kept for test files only, nested classes under their owners (see ../shared/test-attributes.ts).
       testCases: (fns, classes, isTest) => {
         scopeTestMarks(fns, classes, isTest);
-        if (language === "kotlin" && isTest) kotestSupportHooks(classes);
+        if (language === "kotlin" && isTest) {
+          kotestSupportHooks(classes);
+          markKotlinTestConstructors(classes);
+        }
       },
       filePathReads: (tree, sourceText) => extractJavaKotlinFilePathReads(tree, sourceText),
       // Spring / Guice / Dagger-Hilt / CDI / Koin registrations (see di-bindings.ts).

@@ -197,6 +197,7 @@ import { demoteProjectCallDataSources } from "./project-call-data-sources.js";
 import { denormalizeFileAnalysis, denormalizeProject } from "./element-registry.js";
 import { qualifyNestedSymbols, type RowLines } from "./owner-paths.js";
 import { attachTestReach, collectMockedModules, collectTestFunctions, collectTestSuites, collectTestTargets } from "./test-functions.js";
+import { confirmInheritedTestMarks } from "./test-inheritance.js";
 import {
   UNUSED_IMPORTS_LIMIT,
   type FileAnalysis,
@@ -2422,6 +2423,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Test coverage, from the reports a test run wrote.
   const testCoverage = await readTestCoverage(coverageFiles, allAnalyses, projectRoot);
   // The test functions the extractors marked, by file: what impact credits as test code and names a runner's filter by.
+  confirmInheritedTestMarks(allAnalyses, classGraph);
   const testFunctions = collectTestFunctions(allAnalyses);
   const testSuites = collectTestSuites(allAnalyses);
   const testTargets = collectTestTargets(allAnalyses);

@@ -518,6 +518,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     const ctorAnns = annotationNodes(ctor);
     const explicit = isInjectMarked(ctorAnns);
     const params: ParamInfo[] = [];
+    // What a default value calls (`private val stadium: Stadium = Stadiums.open()`) runs with the constructor.
+    const defaultCalls: CallInfo[] = [];
     for (const p of ctor.children) {
       if (p.type !== "class_parameter") continue;
       const name = this.findChildByType(p, "simple_identifier")?.text ?? "unknown";
@@ -527,6 +529,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         type: kotlinTypeChild(p)?.text ?? null,
         defaultValue: eq >= 0 ? p.children[eq + 1]?.text ?? null : null,
       };
+      if (eq >= 0) defaultCalls.push(...withCallNarrowing(undefined, () => extractCalls(p.children[eq + 1] ?? null, "kotlin")));
       const qualifier = pointQualifier(annotationNodes(p), name, explicit);
       if (qualifier) param.qualifier = qualifier;
       params.push(param);
@@ -546,7 +549,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       isAsync: false,
       isExported: !isPrivate,
       decorators: this.extractAnnotations(ctor).map((a) => a.replace(/\s+/g, " ")),
-      calls: superCall ? [superCall] : [],
+      calls: superCall ? [...defaultCalls, superCall] : defaultCalls,
       line: ctor.startPosition.row + 1,
       endLine: ctor.endPosition.row + 1,
     };
