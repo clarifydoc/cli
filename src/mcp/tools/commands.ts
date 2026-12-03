@@ -20,7 +20,7 @@ import type { Fact } from "../../core/fact-ids.js";
 
 /** Facts listed per page. */
 const FACTS_PAGE = 60;
-const FACT_KINDS: readonly Fact["kind"][] = ["route", "screen", "entity", "relation", "link", "access"];
+const FACT_KINDS: readonly Fact["kind"][] = ["route", "screen", "entity", "relation", "link", "access", "decorator"];
 
 /** `clarifydoc seq`: what a route or function does, in order, as a Mermaid sequence diagram. */
 export function sequenceTool(ctx: ToolContext): McpTool {
@@ -103,7 +103,7 @@ export function factsTool(ctx: ToolContext): McpTool {
   return {
     name: "clarifydoc_facts",
     title: "Citable facts",
-    description: "Use to cite facts in a document by stable ID ([R-3fa2c1]): lists them by `kind` and `query`, or `check`s the IDs a text cites.",
+    description: "Use to cite facts in a doc by stable ID ([R-3fa2c1]): list by `kind` and `query`, or `check` the IDs a text cites.",
     inputSchema: {
       type: "object",
       properties: {

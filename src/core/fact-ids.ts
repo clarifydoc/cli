@@ -9,12 +9,12 @@ import type { ProjectAnalysis } from "../types/analysis.js";
  * its calling file and the route it reaches. Lines are never part of a key,
  * so an edit elsewhere in a file keeps every ID in it.
  *
- *   R route · S screen · E entity · X entity relation · L call → route link · D function → data access
+ *   R route · S screen · E entity · X entity relation · L call → route link · D function → data access · A decorator application
  */
 
 export interface Fact {
   id: string;
-  kind: "route" | "screen" | "entity" | "relation" | "link" | "access";
+  kind: "route" | "screen" | "entity" | "relation" | "link" | "access" | "decorator";
   /** The line-free key the ID hashes. */
   key: string;
   /** The fact, readably. */
@@ -23,7 +23,7 @@ export interface Fact {
   line?: number;
 }
 
-const LETTER: Record<Fact["kind"], string> = { route: "R", screen: "S", entity: "E", relation: "X", link: "L", access: "D" };
+const LETTER: Record<Fact["kind"], string> = { route: "R", screen: "S", entity: "E", relation: "X", link: "L", access: "D", decorator: "A" };
 
 /** FNV-1a, 24 bits as six hex digits: short enough to cite, wide enough for one project. */
 export function factId(kind: Fact["kind"], key: string): string {
@@ -32,7 +32,7 @@ export function factId(kind: Fact["kind"], key: string): string {
   return `${LETTER[kind]}-${((h >>> 0) & 0xffffff).toString(16).padStart(6, "0")}`;
 }
 
-export const FACT_ID_RE = /\b([RSEXLD])-([0-9a-f]{6})\b/g;
+export const FACT_ID_RE = /\b([RSEXLDA])-([0-9a-f]{6})\b/g;
 
 const routeLabel = (r: { httpMethod: string | null; path: string }) => `${r.httpMethod ? `${r.httpMethod.toUpperCase()} ` : ""}${r.path}`;
 
@@ -64,6 +64,12 @@ export function factsOf(summary: ProjectAnalysis): Map<string, Fact> {
     add("link", `${l.source} → ${routeKey(l.method, l.routePath, l.target)}`, `${l.source} calls ${(l.method ?? "").toUpperCase()} ${l.routePath} (${l.target})`.replace("calls  ", "calls "), l.source, l.sourceLine);
   }
   for (const d of summary.symbolDataAccess ?? []) add("access", `${d.file}::${d.symbol} → ${d.entity}`, `${d.symbol} ${d.access ?? "reaches"} ${d.entity}`, d.file, d.symbolLine);
+  // A decorator application, grouped by the definition it names (the order they are added in).
+  const applied = (summary.symbolLinks ?? []).filter((l) => l.relation === "decorates" && l.decorator);
+  applied.sort((a, b) => `${a.targetFile}\0${a.targetSymbol}\0${a.sourceFile}\0${a.sourceLine}`.localeCompare(`${b.targetFile}\0${b.targetSymbol}\0${b.sourceFile}\0${b.sourceLine}`));
+  for (const l of applied) {
+    add("decorator", `${l.sourceFile}::${l.sourceSymbol} @ ${l.decorator} → ${l.targetFile}::${l.targetSymbol}`, `${l.sourceSymbol} is decorated by @${l.decorator} → ${l.targetFile}:${l.targetSymbol}`, l.sourceFile, l.sourceLine);
+  }
   return out;
 }
 

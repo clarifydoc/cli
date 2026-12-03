@@ -4752,7 +4752,9 @@ export type SymbolLinkRelation =
    * when the event fires —; call counts, arities, argument origins and sequence
    * diagrams do not.
    */
-  | "passes";
+  | "passes"
+  /** A decorator, annotation or attribute applied to a class, method or function, from the decorated one to the definition it names. */
+  | "decorates";
 
 export interface SymbolLink {
   sourceFile: string;
@@ -4787,6 +4789,8 @@ export interface SymbolLink {
   strategy?: SymbolLinkStrategy;
   /** What kind of edge this is (call, instantiation, HTTP hop, …). */
   relation?: SymbolLinkRelation;
+  /** For `relation: "decorates"`: the decorator as written at the application, with its arguments (`Cron("0 * * * *")`). */
+  decorator?: string;
   /** The call is an `entry` call (`CallInfo.entry`): it names a program or map in the family by name, not a symbol in scope. */
   entry?: true;
   /** The call is a jump (`CallInfo.jump`: COBOL `GO TO`): control does not come back. The relation stays `calls`. */

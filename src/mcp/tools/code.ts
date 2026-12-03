@@ -1254,6 +1254,7 @@ const RELATION_VERBS: Record<string, { callers: string; callees: string }> = {
   mq: { callers: "mq →", callees: "reached over mq from" },
   dispatch: { callers: "dispatches", callees: "dispatched from" },
   implements: { callers: "fans out to", callees: "implementation of" },
+  decorates: { callers: "decorated by", callees: "decorates" },
 };
 
 function relationVerb(link: SymbolLink, direction: "callers" | "callees"): string {

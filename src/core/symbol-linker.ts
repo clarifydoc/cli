@@ -1,4 +1,5 @@
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
+import { buildDecoratorLinks } from "./decorator-links.js";
 import { routeSymbolName } from "./route-symbol.js";
 import { codeTwinsIndex, isJoinableRoute, normalizeRoutePath, type TwinRoute } from "./route-linker.js";
 import {
@@ -721,6 +722,7 @@ export function buildSymbolLinks(
   // Phase B: Reverse reference scanning — find which files import each exported symbol
   const reverseLinks = buildReverseReferenceLinks(analyses, ctx, symbolIndex);
   links.push(...reverseLinks);
+  links.push(...buildDecoratorLinks(analyses, links));
 
   // Each call to an overloaded method points at the overload it means, before
   // the dedupe below: `score("a", 1)` and `score(new Object(), "t")` from one
