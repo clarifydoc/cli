@@ -692,6 +692,78 @@ describe("Ruby value flow: block arguments and lists handed to a parameter", () 
     expect(flow).toEqual(["Club.run@8 blk.call -> club.rb::Club.persist"]);
   });
 
+  it("a literal block is the &blk value: run_drill { kickoff } reaches kickoff only", async () => {
+    const { flow } = await links({
+      "decoy.rb": rb("class Rival", "  def kickoff; end", "  def whistle; end", "end"),
+      "club.rb": rb(
+        "class Club",
+        "  def kickoff; end",
+        "  def whistle; end",
+        "  def boot",
+        "    run_drill { kickoff }",
+        "    run_drill(3) { |n| Club.whistle }",
+        "    run_drill { puts 1 }",
+        "    run_drill { a; b }",
+        "  end",
+        "  def run_drill(count = 1, &blk)",
+        "    blk.call",
+        "  end",
+        "  def a; end",
+        "  def b; end",
+        "end",
+      ),
+    });
+    expect(flow.map((l) => l.replace(/ -> .*::/, " -> "))).toEqual(["Club.run_drill@11 blk.call -> Club.kickoff", "Club.run_drill@11 blk.call -> Club.whistle", "Club.run_drill@11 blk.call -> Club.a", "Club.run_drill@11 blk.call -> Club.b"].sort());
+    expect(flow.some((l) => l.includes("Rival"))).toBe(false);
+  });
+
+  it("a do … end block of one project call is the &blk value too; one of two statements is not", async () => {
+    const { flow } = await links({
+      "decoy.rb": rb("class Rival", "  def whistle; end", "end"),
+      "club.rb": rb(
+        "class Club",
+        "  def whistle; end",
+        "  def boot",
+        "    run_drill do",
+        "      whistle",
+        "    end",
+        "    run_other do |n|",
+        "      puts n",
+        "      kickoff",
+        "    end",
+        "  end",
+        "  def run_drill(&blk)",
+        "    blk.call",
+        "  end",
+        "  def run_other(&blk)",
+        "    blk.call",
+        "  end",
+        "  def kickoff; end",
+        "end",
+      ),
+    });
+    expect(flow.map((l) => l.replace(/ -> .*::/, " -> "))).toEqual(["Club.run_drill@13 blk.call -> Club.whistle"]);
+  });
+
+  it("a block run by a builtin iterator, or whose body states no project call, states nothing", async () => {
+    const { flow } = await links({
+      "decoy.rb": decoy,
+      "club.rb": rb(
+        "class Club",
+        "  def persist; end",
+        "  def boot",
+        "    [1].each { persist }",
+        "    run_drill { 1 + 2 }",
+        "  end",
+        "  def run_drill(&blk)",
+        "    blk.call",
+        "  end",
+        "end",
+      ),
+    });
+    expect(flow).toEqual([]);
+  });
+
   it("a held value handed on as &blk and a block run by each", async () => {
     const { flow } = await links({
       "decoy.rb": decoy,

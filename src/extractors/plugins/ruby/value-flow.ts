@@ -423,6 +423,47 @@ class Reader {
     if (/^(?:(?:self|[A-Z][\w:]*|@?[a-z_]\w*)\.)?method\(\s*:\w+[?!]?\s*\)$/.test(text) || (/^@?[a-z_]\w*$/.test(text) && (text.startsWith("@") || this.locals.has(text))) || /^@?[a-z_]\w*\[[^\[\]]*\]$/.test(text) || this.closureOf(text)) this.returnFact(text, line);
   }
 
+  /**
+   * A literal block handed to a method (`run_drill { kickoff }`, `run_drill(3) do kickoff end`) is the value its
+   * `&blk` formal holds: it stands for the project functions its body calls, as a held brace closure does (core keeps
+   * one that calls more than four as nothing). A builtin iterator, `lambda`/`proc` and a keyword state nothing.
+   */
+  literalBlock(text: string, line: number): void {
+    if (!text.includes("{") && !text.includes("do")) return;
+    const head = /^((?:@?[A-Za-z_]\w*(?:::\w+)*\.)?[a-z_]\w*[?!]?)/.exec(text);
+    if (!head) return;
+    const name = head[1]!;
+    const base = name.slice(name.lastIndexOf(".") + 1);
+    if (KEYWORDS.has(name) || KERNEL_CALLS.has(name) || BLOCK_RUNNERS.has(base) || /^(?:lambda|proc|loop|new)$/.test(base) || this.locals.has(name)) return;
+    let at = head[0].length;
+    if (text[at] === "(") {
+      const open = balanced(text, at + 1, "(", ")");
+      if (!open) return;
+      at = open.end + 1;
+    }
+    const rest = text.slice(at);
+    let body: string;
+    const brace = /^\s*\{/.exec(rest);
+    const doBlock = brace ? null : /^\s+do\b/.exec(rest);
+    if (brace) {
+      const close = balanced(rest, brace[0].length, "{", "}");
+      if (!close || rest.slice(close.end + 1).trim() !== "") return;
+      body = close.inner;
+    } else if (doBlock) {
+      if (!/(?:^|[\s;])end$/.test(rest)) return;
+      body = rest.slice(doBlock[0].length, rest.length - 3);
+    } else return;
+    const params = new Set<string>();
+    const bar = /^\s*\|([^|]*)\|/.exec(body);
+    if (bar) { for (const n of paramNames(bar[1]!)) params.add(n); body = body.slice(bar[0].length); }
+    const values: Values = { cells: [], seeds: [], results: [] };
+    this.closureValues({ params, body }, values, line);
+    if (values.seeds.length === 0 && values.cells.length === 0) return;
+    const from = this.tempCell(line);
+    this.fill(from, values, line);
+    this.facts.push({ kind: "arg", call: this.label(name), line, index: -1, name: "&", from });
+  }
+
   private callFacts(text: string, line: number, s: { text: string; line: number; offsets: number[] }): void {
     // The line a call token is on, for a statement spanning lines.
     const lineAt = (index: number): number => {
@@ -453,6 +494,7 @@ class Reader {
       if (!open) continue;
       this.argFacts(open.inner, this.label(name), lineAt(m.index ?? 0));
     }
+    this.literalBlock(text.replace(/^[a-z_]\w*\s*=\s*/, ""), line);
     // A command call: `run f, 4` / `@runner.run f`.
     const cmd = /^((?:@?[A-Za-z_]\w*(?:::\w+)*\.)?[a-z_]\w*[?!]?)\s+((?:[@&:\w][^=]*))$/.exec(text.replace(/^[a-z_]\w*\s*=\s*/, ""));
     if (cmd && !KEYWORDS.has(cmd[1]!) && !this.locals.has(cmd[1]!) && !/^(?:do|if|unless|and|or|then|\{)\b/.test(cmd[2]!) && !/[(){}]/.test(cmd[1]!) && !/^\w+:\s/.test(cmd[2]!)) {
@@ -478,6 +520,30 @@ function elementOf(cell: ValueCell, key?: string): ValueCell {
   return { name: cell.name, member: `${cell.member}${key === undefined ? "[]" : `[${key}]`}` };
 }
 
+/** A call line ending in its block's `do` (`run_drill do`, `x = run_drill(3) do |n|`). */
+const CALL_DO_END = /\bdo(?:\s*\|[^|]*\|)?$/;
+
+/**
+ * A `do … end` block of exactly one body line handed to a call is read as the one statement `head { body }`: the
+ * statements above join only a lambda's `do`, and a block of several lines is left as it is.
+ */
+function doBlockStatements(code: readonly string[], fn: FunctionInfo, reader: Reader): void {
+  let ends: ReturnType<typeof rubyBlockEndsOf> | undefined;
+  for (let i = fn.line; i < fn.endLine - 3 && i < code.length; i++) {
+    const raw = code[i] ?? "";
+    if (!raw.includes("do")) continue;
+    const text = blankStrings(raw.trim());
+    const m = CALL_DO_END.exec(text);
+    if (!m || m.index === 0 || DO_LINE.test(text)) continue;
+    const head = text.slice(0, m.index).trimEnd();
+    if ((ends ??= rubyBlockEndsOf(code)).get(i) !== i + 3) continue;
+    const body = (code[i + 1] ?? "").trim();
+    if (body === "" || (code[i + 2] ?? "").trim() !== "end") continue;
+    const params = /\|[^|]*\|\s*$/.exec(raw.trim())?.[0] ?? "";
+    reader.literalBlock(`${head.replace(/^[a-z_]\w*\s*=\s*/, "")} do ${params} ${body} end`.replace(/\s+/g, " "), i + 1);
+  }
+}
+
 /** The value-flow facts of one method (or top-level function), or undefined when it states none. */
 export function extractRubyValueFlow(code: readonly string[], fn: FunctionInfo, cls: ClassInfo | null, inlineBody?: string): ValueFlowFact[] | undefined {
   // A method written on its `def` line (`def run(cb:) = cb.call`, `def run(cb); cb.call; end`) has the body the caller cut out.
@@ -489,6 +555,7 @@ export function extractRubyValueFlow(code: readonly string[], fn: FunctionInfo, 
     : statementsOf(code, fn.line, fn.endLine - 1);
   if (statements.length === 0) return undefined;
   for (const s of statements) reader.statement(s);
+  if (!oneLine) doBlockStatements(code, fn, reader);
   const last = statements[statements.length - 1]!;
   reader.implicitReturn(last.text.trim(), last.line);
   const facts = liveValueFlow(reader.facts, fn.params.filter((p) => !p.type).map((p) => p.name), { bindBases: true, localName: (n) => /^[a-z_]/.test(n), external: (n) => /^[A-Z]/.test(n) });
