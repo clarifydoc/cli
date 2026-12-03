@@ -44,3 +44,70 @@ export function tomlSectionValue(text: string, sections: readonly string[], key:
   }
   return null;
 }
+
+/**
+ * The string elements of the TOML array opening at `text[start]` (`[`), and
+ * where it ends: quote-aware, so a `]` or `#` inside `"celery[redis]"` or a
+ * marker's `'3.11'` neither closes it nor starts a comment; strings inside an
+ * inline table (`{include-group = "lint"}`) are not elements.
+ */
+export function tomlStringArray(text: string, start: number): { items: string[]; end: number } {
+  const items: string[] = [];
+  let depth = 0;
+  let braces = 0;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "#") {
+      const nl = text.indexOf("\n", i);
+      if (nl < 0) return { items, end: text.length };
+      i = nl;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const triple = text.startsWith(c.repeat(3), i);
+      const quote = triple ? c.repeat(3) : c;
+      let j = i + quote.length;
+      let value = "";
+      while (j < text.length && !text.startsWith(quote, j)) {
+        if (c === '"' && text[j] === "\\" && j + 1 < text.length) {
+          value += text[j + 1];
+          j += 2;
+          continue;
+        }
+        value += text[j];
+        j++;
+      }
+      if (braces === 0 && depth === 1) items.push(value);
+      i = j + quote.length - 1;
+      continue;
+    }
+    if (c === "{") braces++;
+    else if (c === "}") braces = Math.max(0, braces - 1);
+    else if (c === "[") depth++;
+    else if (c === "]" && --depth === 0) return { items, end: i + 1 };
+  }
+  return { items, end: text.length };
+}
+
+/** The strings of `key = [...]` in the table `[table]` (a minimal line scan, not a TOML parser); empty when absent. */
+export function tomlTableStrings(text: string, table: string, key: string): string[] {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === `[${table}]`);
+  if (start < 0) return [];
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i]!.startsWith("[")) { end = i; break; }
+  }
+  const body = lines.slice(start + 1, end).join("\n");
+  // The key at a line start, then `=` and the array's `[`.
+  for (let from = 0; from < body.length;) {
+    const nl = body.indexOf("\n", from);
+    const line = body.slice(from, nl < 0 ? body.length : nl);
+    if (line.startsWith(key) && /^\s*=\s*\[/.test(line.slice(key.length))) {
+      return tomlStringArray(body, from + line.indexOf("[", key.length) + 1 - 1).items;
+    }
+    if (nl < 0) break;
+    from = nl + 1;
+  }
+  return [];
+}

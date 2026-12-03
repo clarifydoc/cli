@@ -1,6 +1,6 @@
 import type { PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from "../../../types/language-plugin.js";
-import { declared, tomlSectionValue } from "../shared/declared-package.js";
+import { declared, tomlSectionValue, tomlStringArray, tomlTableStrings } from "../shared/declared-package.js";
 import { matchesWorkspace } from "../../shared/workspace-packages.js";
 import { parsePipfileLock, parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
@@ -45,60 +45,8 @@ function parseRequirements(text: string, declaredIn: string, isDev: boolean): De
   return out;
 }
 
-/**
- * The string elements of the TOML array opening at `text[start]` (`[`), and
- * where it ends: quote-aware, so a `]` or `#` inside `"celery[redis]"` or a
- * marker's `'3.11'` neither closes it nor starts a comment; strings inside an
- * inline table (`{include-group = "lint"}`) are not elements.
- */
-function tomlStringArray(text: string, start: number): { items: string[]; end: number } {
-  const items: string[] = [];
-  let depth = 0;
-  let braces = 0;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i]!;
-    if (c === "#") {
-      const nl = text.indexOf("\n", i);
-      if (nl < 0) return { items, end: text.length };
-      i = nl;
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      const triple = text.startsWith(c.repeat(3), i);
-      const quote = triple ? c.repeat(3) : c;
-      let j = i + quote.length;
-      let value = "";
-      while (j < text.length && !text.startsWith(quote, j)) {
-        if (c === '"' && text[j] === "\\" && j + 1 < text.length) {
-          value += text[j + 1];
-          j += 2;
-          continue;
-        }
-        value += text[j];
-        j++;
-      }
-      if (braces === 0 && depth === 1) items.push(value);
-      i = j + quote.length - 1;
-      continue;
-    }
-    if (c === "{") braces++;
-    else if (c === "}") braces = Math.max(0, braces - 1);
-    else if (c === "[") depth++;
-    else if (c === "]" && --depth === 0) return { items, end: i + 1 };
-  }
-  return { items, end: text.length };
-}
-
 /** `[tool.uv.workspace]`'s `members` or `exclude` globs, empty when the table or key is absent. */
-function uvWorkspaceGlobs(text: string, key: "members" | "exclude"): string[] {
-  const table = /^\[tool\.uv\.workspace\][ \t]*$/m.exec(text);
-  if (!table) return [];
-  const rest = text.slice(table.index + table[0].length);
-  const next = /^\[/m.exec(rest);
-  const body = next ? rest.slice(0, next.index) : rest;
-  const at = new RegExp(`^${key}[ \\t]*=[ \\t]*\\[`, "m").exec(body);
-  return at ? tomlStringArray(body, at.index + at[0].length - 1).items : [];
-}
+const uvWorkspaceGlobs = (text: string, key: "members" | "exclude"): string[] => tomlTableStrings(text, "tool.uv.workspace", key);
 
 /** The `uv.lock` of the workspace whose members cover the manifest's directory, or null. */
 async function workspaceLock(file: { ancestors?: ManifestFileContext["ancestors"] }): Promise<string | null> {

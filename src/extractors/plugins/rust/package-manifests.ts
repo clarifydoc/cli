@@ -1,6 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
-import type { DeclaredPackage, PackageManagerSpec } from "../../../types/language-plugin.js";
-import { declared, tomlSectionValue } from "../shared/declared-package.js";
+import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from "../../../types/language-plugin.js";
+import { declared, tomlSectionValue, tomlTableStrings } from "../shared/declared-package.js";
+import { matchesWorkspace } from "../../shared/workspace-packages.js";
 import { parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
 /** Cargo: `Cargo.toml` dependency tables (flat lists and `[dependencies.foo]` tables). */
@@ -46,12 +47,23 @@ function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
   return out;
 }
 
+/** The `Cargo.lock` of the `[workspace]` above the manifest whose `members` cover its directory and `exclude` does not, or null. */
+async function workspaceLock(file: ManifestFileContext): Promise<string | null> {
+  for (const above of file.ancestors?.() ?? []) {
+    const root = await above.read("Cargo.toml");
+    if (!root || !/^\[workspace\][ \t]*$/m.test(root)) continue;
+    const globs = [...tomlTableStrings(root, "workspace", "members"), ...tomlTableStrings(root, "workspace", "exclude").map((g) => `!${g}`)];
+    return matchesWorkspace(above.below, globs) ? above.read("Cargo.lock") : null;
+  }
+  return null;
+}
+
 export const cargoPackageManager: PackageManagerSpec = {
   ecosystem: "cargo",
   manifests: [{
     files: ["Cargo.toml"],
     async parse(text, file) {
-      const lock = await file.readSibling("Cargo.lock");
+      const lock = (await file.readSibling("Cargo.lock")) ?? (await workspaceLock(file));
       return withLocked(parseCargo(text, file.declaredIn), lock ? parseTomlPackageLock(lock) : null);
     },
     // `[package] name = "x"` — not a workspace-only manifest's `[workspace.package]`.
