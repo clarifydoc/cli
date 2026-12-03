@@ -39,44 +39,60 @@ export function loadCodeOwners(root: string): { file: string; rules: CodeOwnersR
   return null;
 }
 
-/** One path segment against one glob segment (`*` and `?` stay inside a segment). */
-function segmentMatches(glob: string, segment: string): boolean {
-  if (!/[*?]/.test(glob)) return glob === segment;
-  const re = glob.split(/([*?])/).map((p) => (p === "*" ? "[^/]*" : p === "?" ? "[^/]" : escapeRegex(p))).join("");
-  return new RegExp(`^${re}$`).test(segment);
+/** One path segment against one glob segment (`*` and `?` stay inside a segment); the compiled pattern is kept for the call. */
+function segmentMatches(glob: string, segment: string, compiled: Map<string, RegExp | null>): boolean {
+  let re = compiled.get(glob);
+  if (re === undefined) {
+    re = /[*?]/.test(glob)
+      ? new RegExp(`^${glob.split(/([*?])/).map((p) => (p === "*" ? "[^/]*" : p === "?" ? "[^/]" : escapeRegex(p))).join("")}$`)
+      : null;
+    compiled.set(glob, re);
+  }
+  return re ? re.test(segment) : glob === segment;
 }
 
-/** Glob segments against directory segments, `**` standing for any number of them; the whole directory must match. */
-function dirMatches(globs: readonly string[], g: number, dirs: readonly string[], d: number): boolean {
+/**
+ * Glob segments against directory segments, `**` standing for any number of them; the whole directory must match.
+ * A state (glob index, directory index) that failed once fails again: `failed` keeps them, so a front of several
+ * `**` costs globs x directories, not their product of choices.
+ */
+function dirMatches(globs: readonly string[], g: number, dirs: readonly string[], d: number, failed: Set<number>, compiled: Map<string, RegExp | null>): boolean {
   if (g === globs.length) return d === dirs.length;
+  const state = g * (dirs.length + 1) + d;
+  if (failed.has(state)) return false;
+  let ok = false;
   if (globs[g] === "**") {
-    for (let skip = d; skip <= dirs.length; skip++) if (dirMatches(globs, g + 1, dirs, skip)) return true;
-    return false;
+    for (let skip = d; skip <= dirs.length && !ok; skip++) ok = dirMatches(globs, g + 1, dirs, skip, failed, compiled);
+  } else {
+    ok = d < dirs.length && segmentMatches(globs[g]!, dirs[d]!, compiled) && dirMatches(globs, g + 1, dirs, d + 1, failed, compiled);
   }
-  return d < dirs.length && segmentMatches(globs[g]!, dirs[d]!) && dirMatches(globs, g + 1, dirs, d + 1);
+  if (!ok) failed.add(state);
+  return ok;
 }
 
 /**
  * A pattern whose last segment is exactly `*` (`docs/*`, `/garage/*`, `**` + `/pitch/*`) owns the direct children of
  * the directories its front names, and only those: gitignore would also match the directory `docs/a` and so
  * everything below it, a forge documents that it does not. A front ending in `**` (`docs/**` + `/*`) names every
- * depth. Any other wildcard (`windows*`, `*.ts`) keeps gitignore semantics: a directory it matches owns its subtree.
- * Null when the rule is not that shape, else whether the file is a direct child.
+ * depth. Any other wildcard (`windows*`, `*.ts`) keeps gitignore semantics: a directory it matches owns its subtree,
+ * and so does a front with a `[` set or a backslash escape, which this reads no further (null: the gitignore route).
+ * Else whether the file is a direct child.
  */
-function directChild(pattern: string, relPath: string): boolean | null {
-  if (!pattern.endsWith("/*")) return null;
+function directChild(pattern: string, relPath: string, compiled: Map<string, RegExp | null>): boolean | null {
+  if (!pattern.endsWith("/*") || /[[\\]/.test(pattern)) return null;
   const front = pattern.slice(0, -2).replace(/^\//, "");
   const globs = front === "" ? [] : front.split("/");
   const dirs = relPath.split("/").slice(0, -1);
-  return dirMatches(globs, 0, dirs, 0);
+  return dirMatches(globs, 0, dirs, 0, new Set(), compiled);
 }
 
 /** The owners of a project-relative path: the LAST matching rule wins, as on every forge. */
 export function ownersOf(rules: readonly CodeOwnersRule[], relPath: string): string[] {
   const root = "/__codeowners__";
   let owners: string[] = [];
+  const compiled = new Map<string, RegExp | null>();
   for (const rule of rules) {
-    const direct = directChild(rule.pattern, relPath);
+    const direct = directChild(rule.pattern, relPath, compiled);
     if (direct !== null) {
       if (direct) owners = rule.owners;
       continue;

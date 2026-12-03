@@ -80,4 +80,17 @@ describe("CODEOWNERS", () => {
     expect(ownersOf([{ pattern: "/*", owners: ["@a"] }], "a/b.md")).toEqual([]);
     expect(ownersOf([{ pattern: "/*", owners: ["@a"] }], "b.md")).toEqual(["@a"]);
   });
+
+  it("reads a `[set]` or a backslash in the front through gitignore, not as literal text", () => {
+    expect(ownersOf([{ pattern: "docs[ab]/*", owners: ["@a"] }], "docsa/x.md")).toEqual(["@a"]);
+    expect(ownersOf([{ pattern: "docs[ab]/*", owners: ["@a"] }], "docsc/x.md")).toEqual([]);
+  });
+
+  it("matches a front of several `**` in time proportional to its size", () => {
+    const deep = `${Array.from({ length: 60 }, (_, i) => `d${i}`).join("/")}/file.md`;
+    const started = Date.now();
+    expect(ownersOf([{ pattern: "**/**/**/**/**/x/*", owners: ["@a"] }], deep)).toEqual([]);
+    expect(ownersOf([{ pattern: "**/**/**/**/**/d59/*", owners: ["@a"] }], deep)).toEqual(["@a"]);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
 });
