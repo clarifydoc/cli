@@ -1,5 +1,5 @@
 import type { ClassInfo, FunctionInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
-import { liveValueFlow } from "../shared/value-flow-live.js";
+import { MAX_CLOSURE_NAMES, liveValueFlow } from "../shared/value-flow-live.js";
 import { splitBracketedArgs } from "../shared/regex-base.js";
 import { rubyBlockEndsOf } from "./blocks.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
@@ -53,7 +53,6 @@ const paramNames = (text: string): string[] => text.split(",").map((x) => /^\s*[
 const blankStrings = (text: string): string => text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
 
 /** `lambda` names the held closure each seed (`s<index>`) and cell (`c<index>`) came from, for core's cap. */
-import { MAX_CLOSURE_NAMES } from "../shared/value-flow-live.js";
 interface Values { cells: ValueCell[]; seeds: string[]; results: Array<{ call: string; line: number }>; lambda?: Map<string, string> }
 
 const stripSigil = (name: string): string => name.replace(/^[&*]+/, "");

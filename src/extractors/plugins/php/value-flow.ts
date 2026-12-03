@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
-import { liveValueFlow } from "../shared/value-flow-live.js";
+import { MAX_CLOSURE_NAMES, liveValueFlow } from "../shared/value-flow-live.js";
 import { phpCallHooks } from "./call-hooks.js";
 
 /**
@@ -53,7 +53,6 @@ const isBuiltinFunction = (name: string): boolean => {
 };
 
 /** `lambda` names the held closure each seed (`s<index>`) and cell (`c<index>`) came from, for core's cap. */
-import { MAX_CLOSURE_NAMES } from "../shared/value-flow-live.js";
 interface Values { cells: ValueCell[]; seeds: string[]; results: Array<{ call: string; line: number }>; lambda?: Map<string, string> }
 
 const plainString = (n: Node): string | null => {
