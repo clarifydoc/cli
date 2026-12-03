@@ -603,7 +603,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
       const subByKey = new Map<string, string>([...(autoImported.get(parent.projectId ?? "") ?? []), ...globals]);
       for (const sub of parent.subComponents ?? []) if (sub.importSource && !sub.global) subByKey.set(tagKey(sub.name), sub.importSource);
       // A bare name the parent imports from a project module (`onClose={closeBench}`): the function is that module's export.
-      const parentImports = importedBindings(parent.imports);
+      const parentImports = importedBindings(parent.imports, (source) => filePathMap.has(source));
       const bind = (line: number, component: string, prop: string, handler: string, bound?: string, importSource?: string, creator?: string, handlerImport?: { source: string; name: string }, owner?: FileAnalysis) => {
         let inferredImport = false;
         if (!handlerImport && !owner && !bound && !creator) {
