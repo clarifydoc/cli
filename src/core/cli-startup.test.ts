@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * The start-up paths stay light: `--version`, `hook <event>` (run on every agent action) and `mcp` up to its `initialize` answer must
  * not load the extractors, the tree-sitter runtime, a grammar, the ANTLR runtime or the report viewer. The modules each command
  * loads are read from a `module.register` resolve hook that writes every resolved URL to a file — never from a timer, so a loaded
- * machine cannot flake it. Needs the built CLI (`npm run build`); without it the cases are skipped.
+ * machine cannot flake it. The hook case covers the path with no analysis present; with an analysis, the hook loads the MCP server by
+ * design. The deny patterns name chunks of the build, so a last case fails when a pattern matches no file of `dist/` (a renamed or
+ * merged chunk would otherwise pass vacuously). Needs the built CLI (`npm run build`); without it the cases are skipped.
  */
 const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const BUILT = existsSync(CLI);
@@ -62,6 +64,14 @@ async function loaded(args: string[], stdin: string, done: (stdout: string) => b
 const offenders = (urls: string[], deny: RegExp[]) => urls.filter((u) => deny.some((d) => d.test(u))).map((u) => u.replace(/^.*\/(dist|node_modules)\//, "$1/"));
 
 describe.skipIf(!BUILT)("start-up imports of the built CLI", () => {
+  it("every deny pattern still matches a file of the build or of node_modules", () => {
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name).replace(/\\/g, "/")]));
+    const built = walk(dirname(CLI));
+    const modules = ["antlr4ng", "web-tree-sitter"].map((m) => `/node_modules/${m}/${existsSync(fileURLToPath(new URL(`../../node_modules/${m}`, import.meta.url))) ? "x" : ""}`);
+    const stale = [...NEVER, ...NOT_LIGHT].filter((re) => !built.some((f) => re.test(f)) && !modules.some((m) => re.test(m) && m.endsWith("/x")));
+    expect(stale.map(String)).toEqual([]);
+  });
+
   it("--version loads neither the extractors, the registry nor tree-sitter", async () => {
     const urls = await loaded(["--version"], "", () => false);
     expect(urls.some((u) => u.endsWith("/dist/cli.js"))).toBe(true);
