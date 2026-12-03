@@ -175,3 +175,36 @@ describe("notebook definitions are link targets inside the notebook only", () =>
     expect(links.some((l) => l.startsWith("tutorial/lap.ipynb:lap Car"))).toBe(true);
   }, 120_000);
 });
+
+describe("Julia notebook mode lines", () => {
+  const jl = (source: string) => notebookPython(nb([{ cell_type: "code", source }], { kernelspec: { name: "julia-1.7", language: "julia" } }));
+
+  it("blanks a ]add / ;ls / ?help line at the top level, never a ] that closes an open [", () => {
+    const r = jl("]add Garage\n;ls\n?rank\nsquad = [\n Player(1),\n Player(2)\n]\nfunction score_goal(p)\n    p\nend\nscore_goal(squad[1])");
+    expect("sourceText" in r && r.sourceText).toBe("\n\n\nsquad = [\n Player(1),\n Player(2)\n]\nfunction score_goal(p)\n    p\nend\nscore_goal(squad[1])\n");
+  });
+
+  it("reads the function and its call after a matrix closed by a lone ]", async () => {
+    const root = mkdtempSync(join(tmpdir(), "clarifydoc-nbjl2-src-"));
+    const out = mkdtempSync(join(tmpdir(), "clarifydoc-nbjl2-out-"));
+    try {
+      mkdirSync(join(root, "tutorial"), { recursive: true });
+      const book = nb([{ cell_type: "code", source: "squad = [\n Player(1),\n Player(2)\n]\nfunction score_goal(p)\n    p\nend\nscore_goal(squad[1])" }], { kernelspec: { name: "julia-1.7", language: "julia" } });
+      writeFileSync(join(root, "tutorial/squad.ipynb"), book);
+      await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false });
+      const summary = await loadReportSummary(out);
+      const links = (summary.symbolLinks ?? []).filter((l) => l.sourceFile === "tutorial/squad.ipynb").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`);
+      expect(links).toContain("<setup> score_goal -> score_goal");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
+
+describe("notebook size limit", () => {
+  it("counts a %%sql cell", () => {
+    const big = "SELECT 1 -- " + "x".repeat(2_000_100);
+    expect(notebookPython(nb([{ cell_type: "code", source: "%%sql\n" + big }]))).toEqual({ skip: "notebook code past the size limit" });
+  });
+});

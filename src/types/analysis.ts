@@ -5748,6 +5748,12 @@ export interface DeadCodeReport {
 }
 
 /** Rows of `DeadCodeReport.entries` kept in the summary. */
+/**
+ * The name of the block a call is handed, in any language: a `ValueFlowFact` `arg` named so carries the block (Ruby `&blk`,
+ * a literal block), and a cell named so is the implicit block a callee with no block formal runs (Ruby `yield`).
+ */
+export const BLOCK_ARG = "&";
+
 export const DEAD_CODE_ENTRY_LIMIT = 200;
 
 /** Rows of `DeadCodeReport.unusedImports` kept in the summary. */

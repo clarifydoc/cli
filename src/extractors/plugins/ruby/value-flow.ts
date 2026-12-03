@@ -1,4 +1,4 @@
-import type { ClassInfo, FunctionInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import { BLOCK_ARG, type ClassInfo, type FunctionInfo, type ValueCell, type ValueFlowFact } from "../../../types/analysis.js";
 import { MAX_CLOSURE_NAMES, liveValueFlow } from "../shared/value-flow-live.js";
 import { splitBracketedArgs } from "../shared/regex-base.js";
 import { rubyBlockEndsOf } from "./blocks.js";
@@ -129,7 +129,7 @@ class Reader {
   usesImplicitBlock = false;
 
   constructor(fn: FunctionInfo | null, cls: ClassInfo | null, private readonly module: boolean) {
-    this.blockFormal = fn?.params.find((p) => p.argumentLabel === "&")?.name ?? null;
+    this.blockFormal = fn?.params.find((p) => p.argumentLabel === BLOCK_ARG)?.name ?? null;
     for (const p of fn?.params ?? []) {
       this.paramNames.set(stripSigil(p.name), p.name);
       if (!p.name.startsWith("*")) this.locals.add(stripSigil(p.name));
@@ -371,7 +371,7 @@ class Reader {
       if (/^&[^&:\s]/.test(text)) {
         const from = this.cellFor(text.slice(1).trim(), line);
         if (!from) return;
-        this.facts.push({ kind: "arg", call, line, index: -1, name: "&", from });
+        this.facts.push({ kind: "arg", call, line, index: -1, name: BLOCK_ARG, from });
         if (BLOCK_RUNNERS.has(call.slice(call.lastIndexOf(".") + 1))) this.facts.push({ kind: "invoke", cell: from, call, line });
         return;
       }
@@ -425,7 +425,7 @@ class Reader {
       let line = s.line;
       for (let i = 0; i < s.offsets.length; i++) if (s.offsets[i]! <= (m.index ?? 0)) line = s.line + i;
       if (this.blockFormal === null) this.usesImplicitBlock = true;
-      this.facts.push({ kind: "invoke", cell: { name: this.blockFormal ?? "&" }, call: "yield", line });
+      this.facts.push({ kind: "invoke", cell: { name: this.blockFormal ?? BLOCK_ARG }, call: "yield", line });
     }
   }
 
@@ -482,7 +482,7 @@ class Reader {
     if (values.seeds.length === 0 && values.cells.length === 0) return;
     const from = this.tempCell(line);
     this.fill(from, values, line);
-    this.facts.push({ kind: "arg", call: this.label(name), line, index: -1, name: "&", from });
+    this.facts.push({ kind: "arg", call: this.label(name), line, index: -1, name: BLOCK_ARG, from });
   }
 
   private callFacts(text: string, line: number, s: { text: string; line: number; offsets: number[] }): void {
@@ -581,7 +581,7 @@ export function extractRubyValueFlow(code: readonly string[], fn: FunctionInfo, 
   if (!oneLine) doBlockStatements(code, fn, reader);
   const last = statements[statements.length - 1]!;
   reader.implicitReturn(last.text.trim(), last.line);
-  const facts = liveValueFlow(reader.facts, [...fn.params.filter((p) => !p.type).map((p) => p.name), ...(reader.usesImplicitBlock ? ["&"] : [])], { bindBases: true, localName: (n) => /^[a-z_]/.test(n), external: (n) => /^[A-Z]/.test(n) });
+  const facts = liveValueFlow(reader.facts, [...fn.params.filter((p) => !p.type).map((p) => p.name), ...(reader.usesImplicitBlock ? [BLOCK_ARG] : [])], { bindBases: true, localName: (n) => /^[a-z_]/.test(n), external: (n) => /^[A-Z]/.test(n) });
   return facts.length > 0 ? facts : undefined;
 }
 

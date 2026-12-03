@@ -127,19 +127,58 @@ function sqlCellsPostExtract(cells: ReadonlyArray<{ n: number; start: number; li
 
 /**
  * A Julia-kernel notebook as the Julia it runs: the code cells one after the other, a line starting with `;` (shell),
- * `]` (package mode) or `?` (help) blanked, so a notebook's `using Garage` and its `function`s are read as a `.jl` file.
+ * `]` (package mode) or `?` (help) at the top level blanked (`blankJuliaModes`), so a notebook's `using Garage` and its `function`s are read as a `.jl` file.
  */
 function notebookJulia(nb: Notebook): PreprocessOutcome | { skip: string } {
   const parts: string[] = [];
   let size = 0;
   for (const cell of nb.cells ?? []) {
     if (cell.cell_type !== "code") continue;
-    const text = cellSource(cell).split(/\r?\n/).map((l) => (/^\s*[;\]?]/.test(l) ? "" : l)).join("\n");
+    const text = blankJuliaModes(cellSource(cell).split(/\r?\n/)).join("\n");
     size += text.length;
     if (size > NOTEBOOK_MAX_CODE_CHARS) return { skip: "notebook code past the size limit" };
     parts.push(text);
   }
   return { sourceText: parts.join("\n\n") + "\n", language: "julia", codeOnly: true, postExtract: markLocal };
+}
+
+/**
+ * Blank the REPL-mode lines of a Julia cell: a `;` (shell), `]` (package) or `?` (help) first character on a line outside
+ * every open bracket, string and block comment. A `]` closing an open `[`, and
+ * a `?` continuing a ternary inside brackets, stay.
+ */
+function blankJuliaModes(lines: string[]): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote: string | null = null; // an open triple-quoted string
+  let comment = false; // an open `#= … =#` block
+  for (const line of lines) {
+    const top = quote === null && !comment && depth === 0;
+    if (top && /^\s*[;\]?]/.test(line)) {
+      out.push("");
+      continue;
+    }
+    out.push(line);
+    for (let j = 0; j < line.length; j++) {
+      const c = line[j]!;
+      if (comment) { if (c === "=" && line[j + 1] === "#") { comment = false; j++; } continue; }
+      if (quote) {
+        if (c === "\\") j++;
+        else if (line.startsWith(quote, j)) { quote = null; j += 2; }
+        continue;
+      }
+      if (c === "#") {
+        if (line[j + 1] === "=") { comment = true; j++; continue; }
+        break;
+      }
+      if (c === '"') {
+        if (line.startsWith('"""', j)) { quote = '"""'; j += 2; continue; }
+        for (j++; j < line.length && line[j] !== '"'; j++) if (line[j] === "\\") j++;
+      } else if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    }
+  }
+  return out;
 }
 
 /** A notebook's own definitions are link targets for the notebook's calls only (`FileAnalysis.localDefinitions`). */
@@ -183,6 +222,8 @@ export function notebookPython(rawSource: string): PreprocessOutcome | { skip: s
     const first = lines[0]?.match(/^\s*%%(\w+)/);
     if (first && first[1]!.toLowerCase() === "sql") {
       sqlCells.push({ n: codeCells, start: nextLine, lines });
+      size += lines.reduce((n, l) => n + l.length + 1, 0);
+      if (size > NOTEBOOK_MAX_CODE_CHARS) return { skip: "notebook code past the size limit" };
       parts.push(lines.map(() => "").join("\n"));
       nextLine += lines.length + 1;
       continue;

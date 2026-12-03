@@ -47,7 +47,7 @@
  * says yes: the receiver typed by `receiverDeclaredType`, the class by `locateClass` from the caller's file, then
  * its bases (`parentClassOf`, three hops).
  */
-import type { ClassInfo, FileAnalysis, FunctionInfo, PropertyInfo, SymbolLink, ValueCell, ValueFlowFact } from "../types/analysis.js";
+import { BLOCK_ARG, type ClassInfo, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
 import { resolveImportSource } from "./import-index.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
@@ -322,7 +322,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     if (s.symbol !== "<setup>") {
       for (const p of s.fn?.params ?? []) set.add(p.name);
       // The implicit block cell a `yield` runs (a name no source spells).
-      set.add("&");
+      set.add(BLOCK_ARG);
       for (const l of s.fn?.localTypes ?? []) set.add(l.name);
       for (const f of s.facts) {
         if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined && !f.to.module && !f.to.package) set.add(f.to.name);
@@ -686,7 +686,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     for (const a of args ?? []) {
       const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
       // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
-      if (!formal && a.name === "&") { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${scope.symbol}\0&`)); continue; }
+      if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${scope.symbol}\0${BLOCK_ARG}`)); continue; }
       if (!formal || formal.variadic) continue;
       const formalKey = `L\0${scope.file}\0${scope.symbol}\0${formal.name}`;
       addEdge(a.cell, cellOfKey(formalKey));
