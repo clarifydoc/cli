@@ -67,4 +67,17 @@ describe("CODEOWNERS", () => {
     expect(ownersOf(rules, "docs/top.md")).toEqual(["@league/editors"]);
     expect(ownersOf(rules, "docs/a/top.md")).toEqual(["@league/writers"]);
   });
+
+  it("`**` before the final `*` reaches every depth, and `**/x/*` is the direct children of any x", () => {
+    expect(ownersOf([{ pattern: "docs/**/*", owners: ["@a"] }], "docs/x/y.md")).toEqual(["@a"]);
+    expect(ownersOf([{ pattern: "docs/**/*", owners: ["@a"] }], "docs/top.md")).toEqual(["@a"]);
+    expect(ownersOf([{ pattern: "docs/**/*", owners: ["@a"] }], "src/top.md")).toEqual([]);
+    expect(ownersOf([{ pattern: "**/*", owners: ["@a"] }], "a/b/c.md")).toEqual(["@a"]);
+    const rule = [{ pattern: "**/pitch/*", owners: ["@a"] }];
+    expect(ownersOf(rule, "club/pitch/grass.md")).toEqual(["@a"]);
+    expect(ownersOf(rule, "club/pitch/north/stand/pitch/line.md")).toEqual(["@a"]);
+    expect(ownersOf(rule, "club/pitch/north/line.md")).toEqual([]);
+    expect(ownersOf([{ pattern: "/*", owners: ["@a"] }], "a/b.md")).toEqual([]);
+    expect(ownersOf([{ pattern: "/*", owners: ["@a"] }], "b.md")).toEqual(["@a"]);
+  });
 });
