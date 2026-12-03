@@ -70,18 +70,21 @@ describe("Robot suites, keywords and hooks", () => {
   });
 
   it("reads keyword calls by cell, spelled as the keyword the file defines", () => {
-    // The suite imports a Python library, so each undefined multi-word call also carries its library spelling.
-    expect(calls(a, "Club Scores A Goal").filter((n) => !n.includes("_"))).toEqual([
+    expect(calls(a, "Club Scores A Goal")).toEqual([
       "Open Table", "Create Session", "GET On Session", "Club ${name} Scores", "kickoff match", "Log Goal", "Sign Player", "POST", "GET",
     ]);
-    expect(calls(a, "Start League Server").filter((n) => !n.includes("_"))).toEqual(["Create Session", "Open Table"]);
+    expect(calls(a, "Start League Server")).toEqual(["Create Session", "Open Table"]);
     expect(calls(a, "Suite Setup")).toEqual(["Start League Server"]);
   });
 
-  it("adds a library spelling for an undefined multi-word call when a Python library is imported", () => {
+  it("states the library spelling of an undefined multi-word call as a fallback name, not as a second call", () => {
     const b = analyze(SUITE.replace("    kickoff match    1", "    Kickoff Match    1"));
-    expect(calls(b, "Club Scores A Goal")).toEqual(expect.arrayContaining(["Kickoff Match", "kickoff_match"]));
-    expect(calls(a, "Club Scores A Goal")).toContain("kickoff match");
+    const kickoff = fn(b, "Club Scores A Goal")!.calls.filter((c) => /kickoff/i.test(c.name));
+    expect(kickoff).toMatchObject([{ name: "Kickoff Match", fallbackName: "kickoff_match" }]);
+    expect(fn(b, "Open Table")!.calls.every((c) => !c.fallbackName)).toBe(true);
+    // A suite with no Python library states none.
+    expect(calls(analyze(SUITE.replace("Library     league_keywords.py\n", "")), "Club Scores A Goal").length).toBe(9);
+    expect(fn(analyze(SUITE.replace("Library     league_keywords.py\n", "")), "Club Scores A Goal")!.calls.some((c) => c.fallbackName)).toBe(false);
   });
 
   it("reads Python libraries and resources as imports, nothing else", () => {
@@ -129,7 +132,7 @@ describe("Robot keywords across files", () => {
       .map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol}`)
       .sort();
     expect(rows).toContain("Kickoff Works -Sign Player-> common/club.resource#Sign Player");
-    expect(rows).toContain("Kickoff Works -kickoff_match-> suites/league_keywords.py#kickoff_match");
+    expect(rows).toContain("Kickoff Works -Kickoff Match-> suites/league_keywords.py#kickoff_match");
     expect(rows.some((r) => r.includes("other/"))).toBe(false);
     await rm(dir, { recursive: true, force: true });
   }, 120_000);

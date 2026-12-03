@@ -108,9 +108,10 @@ function callsOf(rows: readonly RobotRow[], defs: ReturnType<typeof definitions>
     if (!/^[A-Za-z]/.test(written)) continue;
     const found = defs.exact.get(norm(written)) ?? defs.embedded.find((d) => d.re.test(written))?.name;
     const column = row.columns[k] ?? 0;
-    const add = (name: string) => calls.push({ name, kind: "internal", target: null, line: row.line, column });
-    add(found ?? written);
-    if (!found && python && /[ ]/.test(written) && !/[$@&]\{/.test(written)) add(snake(written));
+    const call: CallInfo = { name: found ?? written, kind: "internal", target: null, line: row.line, column };
+    // The library function's spelling, tried by the linker only when the keyword's own finds nothing.
+    if (!found && python && /[ ]/.test(written) && !/[$@&]\{/.test(written)) call.fallbackName = snake(written);
+    calls.push(call);
   }
   return calls;
 }
