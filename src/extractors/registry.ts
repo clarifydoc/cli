@@ -129,6 +129,7 @@ import { applescriptManifest } from "./plugins/applescript/manifest.js";
 import { nimManifest } from "./plugins/nim/manifest.js";
 import { tclManifest } from "./plugins/tcl/manifest.js";
 import { nixManifest } from "./plugins/nix/manifest.js";
+import { gdscriptManifest } from "./plugins/gdscript/manifest.js";
 import { solidityManifest } from "./plugins/solidity/manifest.js";
 import { elmManifest } from "./plugins/elm/manifest.js";
 import { cobolManifest } from "./plugins/cobol/manifest.js";
@@ -178,6 +179,7 @@ const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
   nimManifest,
   tclManifest,
   nixManifest,
+  gdscriptManifest,
   solidityManifest,
   elmManifest,
   cobolManifest,
@@ -277,6 +279,7 @@ const LOADERS: readonly PluginLoader[] = [
   { languages: ["applescript"], load: () => import("./plugins/applescript/meta.js").then((m) => [m.applescriptMeta]) },
   { languages: ["tcl"], load: () => import("./plugins/tcl/meta.js").then((m) => [m.tclMeta]) },
   { languages: ["nix"], load: () => import("./plugins/nix/meta.js").then((m) => [m.nixMeta]) },
+  { languages: ["gdscript"], load: () => import("./plugins/gdscript/meta.js").then((m) => [m.gdscriptMeta]) },
   { languages: ["solidity"], load: () => import("./plugins/solidity/meta.js").then((m) => [m.solidityMeta]) },
   { languages: ["elm"], load: () => import("./plugins/elm/meta.js").then((m) => [m.elmMeta]) },
   { languages: ["cobol"], load: () => import("./plugins/cobol/meta.js").then((m) => [m.cobolMeta]) },
