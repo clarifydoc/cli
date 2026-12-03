@@ -576,6 +576,8 @@ leaves `src/dist/` alone; a slash-less pattern such as `vendor` matches that nam
 pattern decides, and unlike git a file can be re-included even when its parent directory was excluded, so
 `src/**` followed by `!src/important.ts` keeps that one file.
 
+A `.clarifydocignore` (or `.clarifydoc/ignore`) inside a subfolder of the scan applies to that folder only, as a `.gitignore` does: its patterns are anchored there and read after the outer ones, so a `!` in it re-includes what an outer file ignored. A folder an outer file ignores is never entered, so an ignore file inside it is never read.
+
 Files whose names look like credentials (`.env`, key/secret-like names) are skipped and reported under `skippedSensitive`.
 
 ## How accurate is it?

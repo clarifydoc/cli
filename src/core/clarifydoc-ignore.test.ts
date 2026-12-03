@@ -324,3 +324,60 @@ describe("ignore patterns are read once per analysis", () => {
     expect(loadIgnorePatterns(root).map((p) => p.glob)).toEqual(["dist", "build"]);
   });
 });
+
+describe("a nested ignore file", () => {
+  const put = (rel: string, body = "export const x = 1;\n"): void => {
+    mkdirSync(join(root, rel, ".."), { recursive: true });
+    writeFileSync(join(root, rel), body);
+  };
+  const found = async (): Promise<string[]> => (await discoverFiles(root)).files.map((f) => f.relativePath).sort();
+
+  it("applies to its own folder only, never to a namesake elsewhere", async () => {
+    put("src/legacy/.clarifydocignore", "b.ts\n");
+    put("src/legacy/a.ts");
+    put("src/legacy/b.ts");
+    put("src/legacy/deep/b.ts");
+    put("src/modern/b.ts");
+    put("b.ts");
+    expect(ignored("src/legacy/b.ts")).toBe(true);
+    expect(ignored("src/legacy/deep/b.ts")).toBe(true);
+    expect(ignored("src/modern/b.ts")).toBe(false);
+    expect(ignored("b.ts")).toBe(false);
+    expect(ignored("src/legacy/a.ts")).toBe(false);
+    const files = (await found()).join(" ");
+    expect(files).not.toContain("legacy/b.ts");
+    expect(files).toContain("modern/b.ts");
+  });
+
+  it("anchors a slash pattern at its own folder", () => {
+    put("pkg/.clarifydocignore", "/gen\n");
+    expect(ignored("pkg/gen/a.ts")).toBe(true);
+    expect(ignored("pkg/src/gen/a.ts")).toBe(false);
+    expect(ignored("gen/a.ts")).toBe(false);
+  });
+
+  it("lets an inner negation re-include what the outer file ignored, and reads .clarifydoc/ignore too", () => {
+    put(".clarifydocignore", "*.gen.ts\n");
+    put("src/.clarifydocignore", "!keep.gen.ts\n");
+    put("lib/.clarifydoc/ignore", "/old\n");
+    expect(ignored("src/keep.gen.ts")).toBe(false);
+    expect(ignored("src/other.gen.ts")).toBe(true);
+    expect(ignored("keep.gen.ts")).toBe(true);
+    expect(ignored("lib/old/a.ts")).toBe(true);
+    expect(ignored("old/a.ts")).toBe(false);
+  });
+
+  it("is never read inside a folder an outer file ignores", () => {
+    put(".clarifydocignore", "vendor/\n");
+    put("vendor/.clarifydocignore", "!*.ts\n");
+    put("vendor/a.ts");
+    expect(ignored("vendor/a.ts")).toBe(true);
+  });
+
+  it("changes nothing for a tree without one", () => {
+    put(".clarifydocignore", "dist/\n");
+    put("src/a.ts");
+    expect(loadIgnorePatterns(root).every((p) => !p.scoped)).toBe(true);
+    expect(ignored("src/a.ts")).toBe(false);
+  });
+});

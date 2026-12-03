@@ -2,13 +2,14 @@ import { readFileSync, existsSync } from "fs";
 import { sep, posix, resolve, dirname } from "path";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { glob, type GlobOptions } from "./glob.js";
-import { perRunAnswer } from "../extractors/shared/dir-listings.js";
+import { perRunAnswer, listEntries } from "../extractors/shared/dir-listings.js";
 
 /**
  * Full gitignore-semantics ignore-file support for ClarifyDoc.
  *
  * Ported from graphify-7 (detect.py:397-522). Implements:
- *   - .clarifydocignore at the project root and ancestor directories
+ *   - .clarifydocignore at the project root and ancestor directories, and in the folders of the scan itself: a nested
+ *     file applies to its own folder only, as `.gitignore` does, and a folder an outer file ignores is never entered
  *   - Walking up to the nearest project root (VCS dir or `.clarifydoc/`) as a ceiling
  *   - Last-match-wins semantics with `!` negation. Unlike git, a file CAN be
  *     re-included under an excluded parent (`src/**` then `!src/important.ts`):
@@ -65,6 +66,8 @@ export interface IgnorePattern {
   dirOnly: boolean;
   /** The glob itself: `!`, the anchoring `/` and any trailing `/` removed. */
   glob: string;
+  /** Read from a folder inside the scan: it applies below `anchor` only, never to a path elsewhere in the scan. */
+  scoped?: true;
 }
 
 /**
@@ -118,18 +121,56 @@ function readIgnorePatterns(root: string, scanRoot: string): IgnorePattern[] {
   // patterns for paths below the scan root still do. A sub-root inside the
   // scan stays covered by what covers it (`/Library/*` for `Library/x`).
   const scanPosix = toPosix(resolve(scanRoot));
-  return patterns.filter((pattern) =>
+  const inherited = patterns.filter((pattern) =>
     pattern.negated || !coversSubtree(scanPosix, scanPosix, pattern));
+  return inherited.concat(readNestedPatterns(absRoot, inherited));
+}
+
+/** Folders no nested ignore file is looked for in (the same ones every walk skips by name). */
+const NESTED_SKIP = new Set([".git", ".hg", ".svn", "_darcs", ".fossil", "node_modules"]);
+
+/**
+ * The patterns of every `.clarifydocignore` and `.clarifydoc/ignore` below `root`, outer folder first so an inner file
+ * wins on an equal match. A folder the patterns read so far ignore (and no later `!` re-includes anything from) is not
+ * entered, so its inner file is never read. Each pattern is `scoped` to the folder of its file.
+ */
+function readNestedPatterns(root: string, inherited: readonly IgnorePattern[]): IgnorePattern[] {
+  const nested: IgnorePattern[] = [];
+  let pruned = ignoredDirectories(root, inherited);
+  const visit = (dir: string): void => {
+    let entries;
+    try {
+      entries = listEntries(dir);
+    } catch {
+      return;
+    }
+    if (dir !== root) {
+      const before = nested.length;
+      const p = toPosix(dir);
+      if (entries.some((e) => e.name === IGNORE_FILENAME && !e.isDirectory())) readInto(nested, posix.join(p, IGNORE_FILENAME), dir, true);
+      if (entries.some((e) => e.name === OUTPUT_DIR && e.isDirectory())) readInto(nested, posix.join(p, OUTPUT_DIR, OUTPUT_IGNORE_FILENAME), dir, true);
+      if (nested.length > before) pruned = ignoredDirectories(root, [...inherited, ...nested]);
+    }
+    for (const e of entries) {
+      // Linked folders are not followed: a link back up the tree would never end.
+      if (!e.isDirectory() || NESTED_SKIP.has(e.name) || e.name === OUTPUT_DIR) continue;
+      const sub = posix.join(toPosix(dir), e.name);
+      if (pruned?.(sub)) continue;
+      visit(sub);
+    }
+  };
+  visit(root);
+  return nested;
 }
 
 /** Append every pattern in `file` (if it exists), anchored at `anchor`. */
-function readInto(out: IgnorePattern[], file: string, anchor: string): void {
+function readInto(out: IgnorePattern[], file: string, anchor: string, scoped = false): void {
   if (!existsSync(file)) return;
   for (const line of readFileSync(file, "utf-8").split(/\r?\n/)) {
     const cleaned = parseIgnoreLine(line);
     if (!cleaned) continue;
     const parsed = parseIgnorePattern(cleaned, anchor);
-    if (parsed) out.push(parsed);
+    if (parsed) out.push(scoped ? { ...parsed, scoped: true } : parsed);
   }
 }
 
@@ -195,6 +236,7 @@ export function isIgnored(
  */
 function matches(path: string, rootPosix: string, pattern: IgnorePattern): boolean {
   const anchorPosix = toPosix(pattern.anchor);
+  if (pattern.scoped) rootPosix = anchorPosix;
 
   if (pattern.anchored) {
     const rel = relativeBelow(path, anchorPosix);
@@ -280,6 +322,7 @@ export function ignoredDirectories(
  */
 function coversNewRun(path: string, rootPosix: string, pattern: IgnorePattern): boolean {
   const anchorPosix = toPosix(pattern.anchor);
+  if (pattern.scoped) rootPosix = anchorPosix;
   if (pattern.anchored) {
     const rel = relativeBelow(path, anchorPosix);
     return rel !== null && fnmatch(rel, pattern.glob);
@@ -295,6 +338,7 @@ function coversNewRun(path: string, rootPosix: string, pattern: IgnorePattern): 
 /** `matches`, minus the whole-path `**` match a path below may not repeat. */
 function coversSubtree(path: string, rootPosix: string, pattern: IgnorePattern): boolean {
   const anchorPosix = toPosix(pattern.anchor);
+  if (pattern.scoped) rootPosix = anchorPosix;
   if (pattern.anchored) {
     const rel = relativeBelow(path, anchorPosix);
     return rel !== null && matchesAnchored(rel, pattern.glob);
