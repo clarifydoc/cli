@@ -251,7 +251,8 @@ class Plain { def "quoted"() { } }
     expect(marks("ClubSpec")).toEqual([["setup", "hook"], ["signs a player", "case"], ["releases #name", "case"], ["helperMethod", "hook"]]);
     expect(a.classes.find((c) => c.name === "ClubSpec")!.methods[1]!.testCase).toEqual({ title: "signs a player", path: ["ClubSpec"], kind: "case" });
     expect(a.classes.find((c) => c.name === "ClubSpec")!.methods[1]!.calls.map((c) => c.name)).toContain("squad.sign");
-    expect(marks("Plain").every(([, k]) => k === null)).toBe(true);
+    // The other classes of a marked file stand for the spec: hooks, never cases.
+    expect(marks("Plain").every(([, k]) => k === "hook")).toBe(true);
   });
 
   it("marks a spec that extends a project base spec in another file, by the block labels of its features", () => {
@@ -274,8 +275,55 @@ class Plain { def "quoted"() { when: garage.park() } }
     const a = extractWithRegex(src, "src/test/groovy/GarageSpec.groovy", "groovy");
     const marks = (n: string) => a.classes.find((c) => c.name === n)!.methods.map((m) => [m.name, m.testCase?.kind ?? null]);
     expect(marks("GarageSpec")).toEqual([["setup", "hook"], ["parks a car", "case"], ["no blocks here", null], ["helper", null], ["build", "hook"]]);
-    expect(marks("FanSpec")).toEqual([["chants", null]]);
-    expect(marks("Plain")).toEqual([["quoted", null]]);
+    expect(marks("FanSpec")).toEqual([["chants", "hook"]]);
+    expect(marks("Plain")).toEqual([["quoted", "hook"]]);
+  });
+
+  it("keeps the credit of the other classes of a marked spec file: their methods are hooks of the spec", () => {
+    const src = `package league
+class GarageSpec extends BaseLeagueSpec {
+  def "parks"() {
+    expect:
+    garage.park(new Valet())
+  }
+  static class Valet implements Handler {
+    void execute(Car car) { car.park() }
+  }
+}
+class Helper { def fetch() { 1 } }
+`;
+    const a = extractWithRegex(src, "src/test/groovy/GarageSpec.groovy", "groovy");
+    const marks = (n: string) => a.classes.find((c) => c.name === n)!.methods.map((m) => [m.name, m.testCase?.kind ?? null, m.testCase?.path.join("/") ?? null]);
+    expect(marks("Valet")).toEqual([["execute", "hook", "GarageSpec"]]);
+    expect(marks("Helper")).toEqual([["fetch", "hook", "GarageSpec"]]);
+  });
+
+  it("reads a spec with a base spec only in test code, never in production Groovy", () => {
+    const src = `package league
+class Roster extends BaseRoster {
+  def "rank"() {
+    when: [when: 1]
+    return 2
+  }
+}
+`;
+    const prod = extractWithRegex(src, "src/main/groovy/league/Roster.groovy", "groovy");
+    expect(prod.classes.flatMap((c) => c.methods).some((m) => m.testCase)).toBe(false);
+    const test = extractWithRegex(src, "src/test/groovy/league/RosterSpec.groovy", "groovy");
+    expect(test.classes.flatMap((c) => c.methods).some((m) => m.testCase)).toBe(true);
+  });
+
+  it("counts calls on code only: a name a comment or a string mentions is still uncalled", () => {
+    const src = `package league
+class GarageSpec extends BaseLeagueSpec {
+  def "parks"() { expect: garage.park() }
+  def buildGarage() { new Garage() }
+  // buildGarage() is run by the base spec
+  def label() { "buildGarage()" }
+}
+`;
+    const a = extractWithRegex(src, "src/test/groovy/GarageSpec.groovy", "groovy");
+    expect(a.classes[0]!.methods.find((m) => m.name === "buildGarage")!.testCase?.kind).toBe("hook");
   });
 
   it("marks nothing in a file that does not import Spock when no feature opens a block", () => {

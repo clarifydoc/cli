@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import type { ClassInfo } from "../../../types/analysis.js";
 import { unquoteTitle } from "../shared/test-title.js";
 
 /**
@@ -99,4 +100,17 @@ export function kotestRegistrations(body: Node): Array<KotestRegistration & { su
   };
   visit(body, []);
   return out;
+}
+
+/**
+ * In a test file, the classes beside a Kotest spec (a fake the cases drive, a helper the suites call) stand for it: a marked file
+ * credits only its marked cases and hooks, so their methods are hooks of the first spec, which its cases run through.
+ */
+export function kotestSupportHooks(classes: readonly ClassInfo[]): void {
+  const specs = classes.filter((c) => c.methods.some((m) => m.name === "constructor" && m.testCase?.kind === "hook"));
+  if (!specs.length) return;
+  for (const cls of classes) {
+    if (specs.includes(cls) || cls.methods.some((m) => m.testCase)) continue;
+    for (const m of cls.methods) if (!m.synthetic) m.testCase = { title: m.name, path: [specs[0]!.name], kind: "hook" };
+  }
 }

@@ -4,6 +4,7 @@ import { parseSource } from "../../../parsers/parser-manager.js";
 import { JavaKotlinExtractor } from "./functions-classes.js";
 import type { ClassInfo } from "../../../types/analysis.js";
 import { scopeTestMarks } from "../shared/test-attributes.js";
+import { kotestSupportHooks } from "./kotest.js";
 
 async function classesOf(src: string, lang: "java" | "kotlin"): Promise<ClassInfo[]> {
   const tree = await parseSource(src, lang as any, lang === "java" ? "X.java" : "X.kt");
@@ -87,7 +88,7 @@ class Helper { fun test(name: String, block: () -> Unit) { block() } }
       ["constructor", "hook", "ClubSpec", "new FunSpec,Squad"],
       ["beforeTest", "hook", "ClubSpec", "coach.reset"],
       ["signs a player", "case", "ClubSpec", "squad.sign"],
-      ["outer", "suite", "ClubSpec", "Kit"],
+      ["outer", "hook", "ClubSpec/outer", "Kit"],
       ["outer › releases", "case", "ClubSpec/outer", "squad.release,kit.pick"],
     ]);
     // What the body does outside a registration is the constructor's; a suite's local types its tests' receivers.
@@ -174,5 +175,38 @@ class GarageSpec : DescribeSpec({
 })`, "kotlin");
     const rows = cls!.methods.filter((m) => m.testCase).map((m) => [m.name, m.testCase!.kind, m.calls.map((c) => c.name).join(",")]);
     expect(rows).toEqual([["constructor", "hook", "new DescribeSpec,describe,lazy,Garage"], ["parks", "case", "garage.park"]]);
+  });
+});
+
+describe("Kotest spec with no case read", () => {
+  it("marks no hook: a hooks-only file would credit nothing", async () => {
+    const [cls] = await classesOf(`import io.kotest.core.spec.style.DescribeSpec
+class KickoffSpec : DescribeSpec({
+  beforeTest { referee.reset() }
+  describe<Kickoff> {
+    val kickoff by lazy { Kickoff() }
+    // it("starts") { kickoff.start() }
+  }
+})`, "kotlin");
+    expect(cls!.methods.some((m) => m.testCase?.kind === "hook" || m.testCase?.kind === "case")).toBe(false);
+  });
+});
+
+describe("Kotest specs: what stands for the spec", () => {
+  it("makes a suite that calls something in its own body a hook scoped to it, and the classes beside the spec hooks of it", async () => {
+    const classes = await classesOf(`import io.kotest.core.spec.style.DescribeSpec
+class GarageSpec : DescribeSpec({
+  describe("garage") {
+    val garage = Garage()
+    it("parks") { garage.park() }
+  }
+})
+class FakeValet { fun fetch() { Car() } }`, "kotlin");
+    const spec = classes.find((c) => c.name === "GarageSpec")!;
+    expect(spec.methods.filter((m) => m.testCase).map((m) => [m.name, m.testCase!.kind, m.testCase!.path.join("/")])).toEqual([
+      ["constructor", "hook", "GarageSpec"], ["garage", "hook", "GarageSpec/garage"], ["garage › parks", "case", "GarageSpec/garage"],
+    ]);
+    kotestSupportHooks(classes);
+    expect(classes.find((c) => c.name === "FakeValet")!.methods.map((m) => [m.name, m.testCase?.kind, m.testCase?.path.join("/")])).toEqual([["fetch", "hook", "GarageSpec"]]);
   });
 });

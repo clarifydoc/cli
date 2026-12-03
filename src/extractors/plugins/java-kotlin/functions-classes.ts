@@ -302,9 +302,9 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     };
     const setup = methods.find((m) => m.name === "constructor");
     // What a spec's body does outside a registration (`val club by lazy { Club() }`, a `describe<Club> { }` body) builds the
-    // state its cases use: a hook of the whole spec, so a case reaches what the constructor calls.
-    if (setup) setup.testCase = { title: "constructor", path: [className], kind: "hook" };
+    // state its cases use: a hook of the whole spec (marked below once a case is read), so a case reaches what the constructor calls.
     const used = new Set<string>();
+    let cases = 0;
     const names = new Set<string>();
     for (const body of bodies) {
       const calls = own(body);
@@ -329,17 +329,29 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         let name = [...titles, reg.title].join(" › ").replace(/::/g, ":");
         if (used.has(name)) name = `${name} at line ${reg.node.startPosition.row + 1}`;
         used.add(name);
+        if (reg.kind === "case") cases++;
+        const calls = own(reg.lambda);
+        // A suite whose own body calls something (`val club = Club()` beside its cases) builds the state its cases run in: a hook scoped to it.
+        const setupSuite = reg.kind === "suite" && calls.length > 0;
         methods.push({
           // `::` would read as the `file::symbol` separator; the title itself stays as written.
           name,
           params: [], returnType: null, isAsync: false, isExported: true, visibility: "public", decorators: [],
-          calls: own(reg.lambda),
+          calls,
           line: reg.node.startPosition.row + 1,
           endLine: reg.node.endPosition.row + 1,
           ...(localTypes.length > 0 ? { localTypes } : {}),
-          testCase: { title: reg.title, path: [className, ...titles], kind: reg.kind },
+          testCase: setupSuite
+            ? { title: reg.title, path: [className, ...titles, reg.title], kind: "hook" }
+            : { title: reg.title, path: [className, ...titles], kind: reg.kind },
         });
       }
+    }
+    // A spec with no case read stays unmarked: a hooks-only file would credit nothing, and its helper classes lose their credit.
+    if (cases > 0) {
+      if (setup) setup.testCase = { title: "constructor", path: [className], kind: "hook" };
+    } else {
+      for (const m of methods) if (m.testCase?.kind === "hook") delete m.testCase;
     }
   }
 

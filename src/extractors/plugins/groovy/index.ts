@@ -242,10 +242,13 @@ export const groovySpec: RegexLangSpec = {
       cls.implements = interfaces;
       cls.methods = dropNestedClosures(lines, cls.methods);
     }
-    markSpockTests(lines, classes);
     return classes;
   },
   postProcessFunctions: (lines, fns) => dropNestedClosures(lines, fns),
+  postProcessClasses: (lines, classes, filePath) => {
+    markSpockTests(lines, classes, filePath ?? "");
+    return classes;
+  },
 
   extractRoutes: (lines, classes, filePath) => extractGroovyRoutes(lines, classes, filePath ?? ""),
   extractDataSources: extractGroovyDataSources,
