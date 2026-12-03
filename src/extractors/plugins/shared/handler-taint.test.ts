@@ -137,6 +137,10 @@ ${guard}
       ["response without return", `  if (!isValidClubId(id)) {\n    res.status(400).send("bad");\n  }`, 1],
       ["return only in a nested if", `  if (!isValidClubId(id)) {\n    if (debug) return;\n  }`, 1],
       ["guard on another name", `  if (!isValidClubId(other)) return;`, 1],
+      ["positive check that returns", `  if (isValidClubId(id)) return res.send(1);`, 1],
+      ["positive check compared with false", `  if (isValidClubId(id) === false) return res.status(400).end();`, 0],
+      ["positive check and another flag", `  if (isValidClubId(id) && !flag) return res.send(1);`, 1],
+      ["negated check with an else keeps its own branch tainted", `  if (!isValidClubId(id)) {\n    db.query("SELECT 0 WHERE id = " + id);\n  } else {\n    ok();\n  }`, 2],
       ["positive guard around the sink", `  if (isValidClubId(id)) {\n    db.query("SELECT * FROM clubs WHERE id = " + id);\n  }`, 1],
     ];
     for (const [name, guard, count] of cases) {

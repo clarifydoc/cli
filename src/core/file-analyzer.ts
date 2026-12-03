@@ -303,7 +303,8 @@ function computeImportRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "
  * (a silenced one must not come back as the regex finding); the rest replace the regex findings they cover.
  */
 function mergeTaint(raw: SecurityIssue[], sourceText: string, issues: SecurityIssue[], facts?: TaintFacts): SecurityIssue[] {
-  // A sink the flow analysis found guarded has no flow finding, and its regex finding of that kind goes too.
+  // A sink the flow analysis found guarded has no flow finding, and its regex finding of that kind goes too. The match is
+  // by (line, category): another sink of that category on the same line is covered as well.
   const guarded = facts?.guarded;
   if (facts) delete facts.guarded;
   if (guarded?.length) {
