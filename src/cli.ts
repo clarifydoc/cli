@@ -3,14 +3,8 @@ import { enableFeatures, KNOWN_FEATURES } from "./core/feature-flags.js";
 import { TOOL_VERSION } from "./core/version.js";
 import { resolve, relative, join, basename, dirname } from "path";
 import { existsSync } from "fs";
-import { analyze } from "./core/analyzer.js";
-import { gitChangedFiles, gitChangedHunks, gitUserName } from "./core/git-changed-files.js";
-import {
-  controlFlowForFile,
-  controlFlowCapabilities,
-  ControlFlowUnavailableError,
-} from "./core/control-flow-file.js";
-import { toMermaidFlowchart, toMarkdown } from "./core/control-flow-mermaid.js";
+// The analyzer, the git readers and the control-flow modules are imported inside the commands that use them: `--version`,
+// `hook` and `mcp` must not load the extractors or the tree-sitter runtime (`cli-startup.test.ts` checks it).
 
 /** All of stdin, as UTF-8 text. */
 async function readStdin(): Promise<string> {
@@ -85,6 +79,7 @@ program
     try {
       if (options.progress !== undefined && options.progress !== "json") throw new Error(`--progress takes json, not "${options.progress}"`);
       const progressJson = options.progress === "json";
+      const { analyze } = await import("./core/analyzer.js");
       const result = await analyze({
         projectRoot,
         outputDir,
@@ -316,13 +311,14 @@ program
       let changed: string[];
       let label: string;
       let added: string[] | undefined;
-      let renamed: Awaited<ReturnType<typeof gitChangedFiles>>["renamed"] | undefined;
+      const git = await import("./core/git-changed-files.js");
+      let renamed: Awaited<ReturnType<typeof git.gitChangedFiles>>["renamed"] | undefined;
       let notes: string[] | undefined;
       if (options.files?.length) {
         changed = options.files;
         label = "--files";
       } else {
-        ({ files: changed, label, added, renamed, notes } = await gitChangedFiles(projectRoot, {
+        ({ files: changed, label, added, renamed, notes } = await git.gitChangedFiles(projectRoot, {
           base: options.base,
           staged: options.staged,
         }));
@@ -331,13 +327,13 @@ program
       const { computeImpactDiff, renderImpactText, renderImpactMarkdown } = await import(
         "./core/impact-diff.js"
       );
-      const author = options.author ?? (options.files?.length ? undefined : await gitUserName(projectRoot));
+      const author = options.author ?? (options.files?.length ? undefined : await git.gitUserName(projectRoot));
       // The diff's lines, so the change is also judged function by function.
       let symbols: Awaited<ReturnType<typeof import("./core/changed-symbols.js").symbolsOfChange>> | undefined;
       if (!options.files?.length) {
         try {
           const { symbolsOfChange } = await import("./core/changed-symbols.js");
-          const hunks = await gitChangedHunks(projectRoot, { base: options.base, staged: options.staged });
+          const hunks = await git.gitChangedHunks(projectRoot, { base: options.base, staged: options.staged });
           // The files the diff's lines and the changed list touch, as the MCP tools judge them.
           symbols = await symbolsOfChange(projectRoot, analysisDir, summary, [...new Set([...hunks.keys(), ...changed])], hunks);
         } catch (e) {
@@ -503,6 +499,8 @@ program
     "Print the languages and file extensions that can have a control-flow graph drawn, as JSON, and exit",
   )
   .action(async (file: string | undefined, options) => {
+    const { controlFlowForFile, controlFlowCapabilities, ControlFlowUnavailableError } = await import("./core/control-flow-file.js");
+    const { toMermaidFlowchart, toMarkdown } = await import("./core/control-flow-mermaid.js");
     if (options.capabilities) {
       console.log(JSON.stringify(await controlFlowCapabilities()));
       return;
@@ -802,6 +800,7 @@ rulesCommand
       ]);
       if (!existsSync(join(analysisDir, "project-summary.json"))) {
         console.log(`No analysis at ${analysisDir}: analyzing ${projectRoot} first.`);
+        const { analyze } = await import("./core/analyzer.js");
         await analyze({ projectRoot, outputDir: analysisDir, pretty: true, verbose: false, lsp: false, gitHistory: false });
       }
       const summary = await loadReportSummary(analysisDir);

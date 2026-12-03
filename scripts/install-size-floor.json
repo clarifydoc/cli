@@ -1,0 +1,5 @@
+{
+  "baselineMB": 99.4,
+  "marginPercent": 10,
+  "reason": "1.812.0 installed by `smoke-tarball.mjs` (the tarball and its seven dependency packages): 99.4 MB. Raise baselineMB only with the reason in the commit message."
+}

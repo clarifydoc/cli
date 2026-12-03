@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
-import { buildMcpServer, defaultAnalysisDir, locateProjectRoot } from "../mcp/server.js";
+import { defaultAnalysisDir, locateProjectRoot } from "../mcp/project-root.js";
 
 /**
  * Agent-host hooks (Claude Code's hook protocol, which Codex, Gemini CLI and
@@ -123,6 +123,8 @@ export async function runHook(
   // A search of a log, a note, a temp file or a build: the map knows the code, not what those hold.
   if (search && readsNoSource(input, cwd, root, analysisDir)) return null;
   if (!existsSync(join(analysisDir, "project-summary.json"))) return null;
+  // The tools are loaded only once there is an analysis to ask: the paths above answer with nothing but the file system.
+  const { buildMcpServer } = await import("../mcp/server.js");
   const { server } = buildMcpServer({ projectRoot: root, analysisDir, allowAnalyze: false, allowColdStart: false });
   const call = async (name: string, args: Record<string, unknown>): Promise<string | null> => {
     const res = (await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })) as

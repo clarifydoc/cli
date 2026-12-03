@@ -105,7 +105,14 @@ try {
     const p = join(dir, f);
     return n + (statSync(p).isDirectory() ? size(p) : statSync(p).size);
   }, 0);
-  console.log(`installed ${(size(join(work, "node_modules")) / 1024 / 1024).toFixed(1)} MB · ${Object.keys(SOURCES).length} grammars checked · MCP ${version} with ${tools} tools`);
+  const installedMB = size(join(work, "node_modules")) / 1024 / 1024;
+  // The install may not grow past the floor (`install-size-floor.json`: the size of the last release plus a margin) unnoticed: a
+  // bigger one needs its reason stated where the floor is raised.
+  const floor = JSON.parse(readFileSync(new URL("./install-size-floor.json", import.meta.url), "utf8"));
+  const limitMB = floor.baselineMB * (1 + floor.marginPercent / 100);
+  const delta = installedMB - floor.baselineMB;
+  console.log(`installed ${installedMB.toFixed(1)} MB (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} MB against the ${floor.baselineMB} MB baseline, limit ${limitMB.toFixed(1)} MB) · ${Object.keys(SOURCES).length} grammars checked · MCP ${version} with ${tools} tools`);
+  if (installedMB > limitMB) problems.push(`installed size ${installedMB.toFixed(1)} MB is over the ${limitMB.toFixed(1)} MB floor (${floor.baselineMB} MB + ${floor.marginPercent} %); say why in the commit and raise scripts/install-size-floor.json`);
 } catch (err) {
   problems.push(String(err?.message ?? err));
 } finally {

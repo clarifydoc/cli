@@ -42,7 +42,7 @@ import type {
   RefactorPressureInfo,
   JsonSchemaNode,
 } from "../types/analysis.js";
-import { analyze, type AnalyzeResult } from "../core/analyzer.js";
+import type { AnalyzeResult } from "../core/analyzer.js";
 import { discoverFiles } from "../core/file-discovery.js";
 import { loadReportSummary } from "../core/report-payload.js";
 import { setProjectTestDirectories } from "../core/test-file-detector.js";
@@ -569,8 +569,8 @@ export class AnalysisStore {
     };
     const abort = new AbortController();
     this.runAbort = abort;
-    const run = withStdoutProtected(this.log, () =>
-      analyze({
+    // Imported when an analysis runs, so serving a finished one does not load the extractors (`cli-startup.test.ts`).
+    const run = withStdoutProtected(this.log, async () => (await import("../core/analyzer.js")).analyze({
         signal: abort.signal,
         projectRoot: this.options.projectRoot,
         outputDir: this.options.analysisDir,
