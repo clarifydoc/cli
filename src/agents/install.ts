@@ -1,10 +1,11 @@
 import { execFileSync } from "child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { homedir } from "os";
 import { dirname, join, resolve } from "path";
 import { WORKFLOW_PROMPTS } from "../mcp/prompts.js";
 import { AGENT_GUIDANCE } from "../mcp/guidance.js";
 import { GIT_SAFE_CONFIG } from "../core/git-safe.js";
+import { atomicWriteSync } from "../core/output-writer.js";
 import { TOOL_VERSION } from "../core/version.js";
 import { parseJsonc, upsertJsoncMember } from "./jsonc.js";
 
@@ -456,6 +457,22 @@ const GIT_EVENTS: Array<{ name: string; when?: string }> = [
   { name: "post-rewrite", when: '[ "$1" = "rebase" ]' },
 ];
 
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+
+/** The interpreter a script's shebang names (through `env`, its options and `NAME=value` words), or null when there is no shebang. */
+function shebangInterpreter(text: string): string | null {
+  if (!text.startsWith("#!")) return null;
+  const nl = text.indexOf("\n");
+  const words = (nl < 0 ? text : text.slice(0, nl)).slice(2).trim().split(/\s+/).filter(Boolean);
+  const base = (w: string) => w.slice(Math.max(w.lastIndexOf("/"), w.lastIndexOf("\\")) + 1);
+  let i = 0;
+  if (words[i] !== undefined && base(words[i]!) === "env") {
+    i++;
+    while (i < words.length && (words[i]!.startsWith("-") || words[i]!.includes("="))) i++;
+  }
+  return words[i] === undefined ? "" : base(words[i]!);
+}
+
 /** Where this repository's hooks live: `core.hooksPath` when set, else `.git/hooks` (worktrees included). */
 export function gitHooksDir(root: string): string {
   const out = execFileSync("git", [...GIT_SAFE_CONFIG, "rev-parse", "--git-path", "hooks"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -481,14 +498,29 @@ export function planGitHooks(root: string, opts: { output?: string; hooksDir?: s
     const body = when ? `if ${when}; then\n  ${refresh}\nfi` : refresh;
     const block = `${HOOK_START}\n# Refresh the ClarifyDoc analysis in the background (clarifydoc install --git-hooks).\nif [ -z "$CLARIFYDOC_NO_GIT_HOOK" ]; then\n${body.split("\n").map((l) => `  ${l}`).join("\n")}\nfi\n${HOOK_END}\n`;
     const region = findMarkedRegion(existing, HOOK_START, HOOK_END);
-    if (region.kind === "damaged") return { file, content: block, skip: damagedNote(region.reason), mode: 0o755 };
+    // An existing hook keeps its mode (an executable bit only where it is readable); a new one is 0755.
+    let mode = 0o755;
+    if (existing) {
+      try {
+        const m = statSync(file).mode & 0o777;
+        mode = m | ((m & 0o444) >> 2);
+      } catch {
+        /* keep 0755 */
+      }
+    }
+    // A shell block in a Python, Node or Perl hook is a syntax error: leave it and say what to add.
+    const interpreter = region.kind === "one" ? null : shebangInterpreter(existing);
+    if (interpreter !== null && !SHELLS.has(interpreter)) {
+      return { file, content: block, mode, skip: `its shebang names ${interpreter ? `\`${interpreter}\`` : "no interpreter"}, not a shell, so the refresh block was not added — call the refresh from that hook, or add this shell block to a hook of its own` };
+    }
+    if (region.kind === "damaged") return { file, content: block, skip: damagedNote(region.reason), mode };
     let content: string;
     if (region.kind === "one") content = `${existing.slice(0, region.start)}${block}${existing.slice(region.end + HOOK_END.length).replace(/^\n/, "")}`;
     else if (existing.startsWith("#!")) {
       const nl = existing.indexOf("\n");
       content = nl < 0 ? `${existing}\n${block}` : `${existing.slice(0, nl + 1)}${block}${existing.slice(nl + 1)}`;
     } else content = `#!/bin/sh\n${block}${existing}`;
-    return { file, content, mode: 0o755 };
+    return { file, content, mode };
   });
 }
 
@@ -650,6 +682,19 @@ export function projectFacts(summary: {
   return out;
 }
 
+/** One planned file through the output writer's temp-and-rename; a symlinked hook is replaced where it points, and an existing file keeps its mode. */
+function writeThrough(p: Planned): void {
+  let target = p.file;
+  let mode = p.mode;
+  try {
+    target = realpathSync(p.file);
+    mode ??= statSync(target).mode & 0o777;
+  } catch {
+    /* a new file */
+  }
+  atomicWriteSync(target, p.content, mode);
+}
+
 /** Write (or, with `print`, return) the planned files. */
 export function applyPlans(plans: readonly Planned[], print: boolean): string[] {
   const out: string[] = [];
@@ -663,8 +708,7 @@ export function applyPlans(plans: readonly Planned[], print: boolean): string[] 
       continue;
     }
     mkdirSync(dirname(p.file), { recursive: true });
-    writeFileSync(p.file, p.content);
-    if (p.mode !== undefined) chmodSync(p.file, p.mode);
+    writeThrough(p);
     out.push(`wrote ${p.file}`);
     if (p.note) out.push(`  ${p.note}`);
   }

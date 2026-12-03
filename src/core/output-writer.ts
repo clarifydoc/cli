@@ -1,6 +1,6 @@
 import { writeFile, mkdir, access, open, rename, rm, readdir, stat } from "fs/promises";
 import { writeJsonStream } from "./json-stream.js";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { resolve, dirname, join, relative, isAbsolute } from "path";
 import type {
   FileAnalysis,
@@ -195,8 +195,8 @@ function renameReplacingSync(from: string, to: string): void {
   }
 }
 
-/** `atomicWrite` for a worker thread, which has nothing else in hand: the same shape, synchronously. */
-function atomicWriteSync(outPath: string, data: Uint8Array): void {
+/** `atomicWrite` for a worker thread, which has nothing else in hand: the same shape, synchronously. `mode` is set on the partial file before the rename. */
+export function atomicWriteSync(outPath: string, data: Uint8Array | string, mode?: number): void {
   const partial = partialPathOf(outPath);
   try {
     try {
@@ -206,6 +206,7 @@ function atomicWriteSync(outPath: string, data: Uint8Array): void {
       mkdirSync(dirname(outPath), { recursive: true });
       writeFileSync(partial, data);
     }
+    if (mode !== undefined) chmodSync(partial, mode);
     renameReplacingSync(partial, outPath);
   } catch (err) {
     rmSync(partial, { force: true });

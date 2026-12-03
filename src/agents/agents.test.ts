@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, statSync } from "fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, statSync } from "fs";
 import { execFileSync } from "child_process";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
@@ -344,6 +344,49 @@ describe("git hooks", () => {
       // A second install replaces its block and nothing else.
       const again = planGitHooks(root, { hooksDir }, self);
       expect(again.map((p) => p.content)).toEqual(first.map((p) => readFileSync(p.file, "utf8")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("git hooks beside a hook of another language", () => {
+  const self = { command: "clarifydoc", args: [] };
+  const setup = (files: Record<string, [string, number]>) => {
+    const root = mkdtempSync(join(tmpdir(), "githooks-lang-"));
+    const hooksDir = join(root, "hooks");
+    mkdirSync(hooksDir);
+    for (const [name, [text, mode]] of Object.entries(files)) {
+      writeFileSync(join(hooksDir, name), text);
+      chmodSync(join(hooksDir, name), mode);
+    }
+    return { root, hooksDir };
+  };
+  it("leaves a Python or Node hook byte for byte and reports it", () => {
+    const py = "#!/usr/bin/env python3\nprint('mine')\n";
+    const node = "#!/usr/bin/node\nconsole.log('mine')\n";
+    const { root, hooksDir } = setup({ "post-merge": [py, 0o750], "post-checkout": [node, 0o700] });
+    try {
+      const plans = planGitHooks(root, { hooksDir }, self);
+      const out = applyPlans(plans, false);
+      expect(readFileSync(join(hooksDir, "post-merge"), "utf8")).toBe(py);
+      expect(readFileSync(join(hooksDir, "post-checkout"), "utf8")).toBe(node);
+      expect(statSync(join(hooksDir, "post-merge")).mode & 0o777).toBe(0o750);
+      expect(statSync(join(hooksDir, "post-checkout")).mode & 0o777).toBe(0o700);
+      expect(out.some((l) => l.startsWith(`left ${join(hooksDir, "post-merge")} as it is: its shebang names \`python3\``))).toBe(true);
+      expect(out.some((l) => l.includes("`node`"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it("keeps a shell hook's mode, takes the block through env, and creates a new hook 0755", () => {
+    const { root, hooksDir } = setup({ "post-merge": ["#!/usr/bin/env bash\necho mine\n", 0o700], "post-checkout": ["#!/bin/sh\necho mine\n", 0o755] });
+    try {
+      applyPlans(planGitHooks(root, { hooksDir }, self), false);
+      expect(readFileSync(join(hooksDir, "post-merge"), "utf8")).toMatch(/^#!\/usr\/bin\/env bash\n# clarifydoc:start[\s\S]*# clarifydoc:end\necho mine\n$/);
+      expect(statSync(join(hooksDir, "post-merge")).mode & 0o777).toBe(0o700);
+      expect(statSync(join(hooksDir, "post-commit")).mode & 0o777).toBe(0o755);
+      expect(readdirSync(hooksDir).filter((f) => f.endsWith(".partial"))).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
