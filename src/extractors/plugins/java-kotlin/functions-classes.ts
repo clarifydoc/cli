@@ -301,7 +301,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       return known;
     };
     const setup = methods.find((m) => m.name === "constructor");
-    // What a spec's body does outside a registration (`val club by value { Club() }`, a `describe<Club> { }` body) builds the
+    // What a spec's body does outside a registration (`val club by lazy { Club() }`, a `describe<Club> { }` body) builds the
     // state its cases use: a hook of the whole spec, so a case reaches what the constructor calls.
     if (setup) setup.testCase = { title: "constructor", path: [className], kind: "hook" };
     const used = new Set<string>();

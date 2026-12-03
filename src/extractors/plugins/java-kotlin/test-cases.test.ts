@@ -168,11 +168,11 @@ describe("Kotest spec body outside a registration", () => {
     const [cls] = await classesOf(`import io.kotest.core.spec.style.DescribeSpec
 class GarageSpec : DescribeSpec({
   describe<Garage> {
-    val garage by value { Garage() }
+    val garage by lazy { Garage() }
     it("parks") { garage.park() }
   }
 })`, "kotlin");
     const rows = cls!.methods.filter((m) => m.testCase).map((m) => [m.name, m.testCase!.kind, m.calls.map((c) => c.name).join(",")]);
-    expect(rows).toEqual([["constructor", "hook", "new DescribeSpec,describe,value,Garage"], ["parks", "case", "garage.park"]]);
+    expect(rows).toEqual([["constructor", "hook", "new DescribeSpec,describe,lazy,Garage"], ["parks", "case", "garage.park"]]);
   });
 });
