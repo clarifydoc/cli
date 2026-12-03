@@ -1,4 +1,6 @@
+import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import type { PreprocessOutcome } from "../../../types/language-plugin.js";
+import { sqlAccessRow, statementAccesses } from "../shared/sql-string-sources.js";
 
 /** Past this many characters of code (outputs and markdown are dropped first) a notebook is skipped. */
 export const NOTEBOOK_MAX_CODE_CHARS = 2_000_000;
@@ -68,6 +70,61 @@ function kernelLanguage(nb: Notebook): string | null {
   return stated ? stated.toLowerCase() : null;
 }
 
+/** The statements of a `%%sql` cell body, each with the 0-based line it starts on: `;` ends one outside quotes, comments are dropped. */
+function sqlStatements(lines: readonly string[]): Array<{ text: string; at: number }> {
+  const out: Array<{ text: string; at: number }> = [];
+  let cur = "";
+  let at = -1;
+  let quote: string | null = null;
+  let block = false;
+  const flush = (): void => {
+    if (cur.trim() !== "") out.push({ text: cur.trim(), at });
+    cur = "";
+    at = -1;
+  };
+  lines.forEach((line, i) => {
+    for (let j = 0; j < line.length; j++) {
+      const c = line[j]!;
+      if (block) { if (c === "*" && line[j + 1] === "/") { block = false; j++; } continue; }
+      if (quote) { cur += c; if (c === quote) quote = null; continue; }
+      if (c === "-" && line[j + 1] === "-") break;
+      if (c === "/" && line[j + 1] === "*") { block = true; j++; continue; }
+      if (c === ";") { flush(); continue; }
+      if (c === "'" || c === '"') quote = c;
+      if (at < 0 && !/\s/.test(c)) at = i;
+      cur += c;
+    }
+    cur += "\n";
+  });
+  flush();
+  return out;
+}
+
+/**
+ * The data access of `%%sql` cells, as the shared SQL statement reader states it (`statementAccesses`, the reader
+ * inline SQL in code uses): each cell is a pseudo-function `sql_cell_<n>` spanning the cell's own lines in the
+ * concatenated code (a `%%sql` cell keeps one blank line per cell line there, so a statement's line is exact), and
+ * each table it reads or writes is a `database` row on the statement's first line.
+ */
+function sqlCellsPostExtract(cells: ReadonlyArray<{ n: number; start: number; lines: readonly string[] }>): (analysis: FileAnalysis) => void {
+  return (analysis) => {
+    for (const cell of cells) {
+      const body = cell.lines.slice(1);
+      let any = false;
+      for (const st of sqlStatements(body)) {
+        for (const hit of statementAccesses(st.text)) {
+          const line = cell.start + 1 + st.at;
+          analysis.dataSources.push(sqlAccessRow(hit, hit.routine ? "EXEC" : hit.joined ? "SELECT" : hit.verb, line));
+          any = true;
+        }
+      }
+      if (!any) continue;
+      const fn: FunctionInfo = { name: `sql_cell_${cell.n}`, params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: [], line: cell.start, endLine: cell.start + cell.lines.length - 1 };
+      analysis.functions.push(fn);
+    }
+  };
+}
+
 /**
  * A Jupyter notebook as the Python it runs: the code cells, one after the other (a blank line between
  * cells), markdown cells and outputs dropped, IPython line magics (`%x`, `!cmd`) and shell/SQL cell magics
@@ -75,7 +132,8 @@ function kernelLanguage(nb: Notebook): string | null {
  *
  * Only a Python kernel's code cells count (`language_info.name` / `kernelspec.language`; none stated = Python; R,
  * Julia… are skipped with their reason). Every `%%` cell magic except `%%time`/`%%timeit`/`%%capture`/`%%python`/
- * `%%prun`/`%%debug` (`%%bash`, `%%sql`, `%%writefile`…) is blanked whole. Code past 2 M characters is skipped.
+ * `%%prun`/`%%debug` (`%%bash`, `%%writefile`…) is blanked whole; a `%%sql` cell is blanked too, but keeps its lines
+ * (one blank line per cell line) and its SQL is read as data access by `postExtract`. Code past 2 M characters is skipped.
  * `PreprocessOutcome.codeOnly` makes the line count and the `minified` flag come from the joined text (an image output
  * line would otherwise mark every notebook minified and unauthored). A notebook is a dead-code entry.
  */
@@ -90,17 +148,29 @@ export function notebookPython(rawSource: string): PreprocessOutcome | { skip: s
   const lang = kernelLanguage(nb);
   if (lang !== null && lang !== "python") return { skip: `notebook kernel is ${lang}, not Python` };
   const parts: string[] = [];
+  const sqlCells: Array<{ n: number; start: number; lines: readonly string[] }> = [];
   let size = 0;
+  let codeCells = 0;
+  /** The 1-based line of the next cell in the joined text (a blank line sits between cells). */
+  let nextLine = 1;
   for (const cell of nb.cells) {
     if (cell.cell_type !== "code") continue;
+    codeCells++;
     const lines = cellSource(cell).split(/\r?\n/);
     const first = lines[0]?.match(/^\s*%%(\w+)/);
+    if (first && first[1]!.toLowerCase() === "sql") {
+      sqlCells.push({ n: codeCells, start: nextLine, lines });
+      parts.push(lines.map(() => "").join("\n"));
+      nextLine += lines.length + 1;
+      continue;
+    }
     if (first && !PYTHON_CELL_MAGICS.has(first[1]!.toLowerCase())) continue;
     const kept = blankMagics(lines, first !== null);
     const text = kept.join("\n");
     size += text.length;
     if (size > NOTEBOOK_MAX_CODE_CHARS) return { skip: "notebook code past the size limit" };
     parts.push(text);
+    nextLine += kept.length + 1;
   }
-  return { sourceText: parts.join("\n\n") + "\n", language: "python", codeOnly: true };
+  return { sourceText: parts.join("\n\n") + "\n", language: "python", codeOnly: true, ...(sqlCells.length > 0 ? { postExtract: sqlCellsPostExtract(sqlCells) } : {}) };
 }

@@ -82,3 +82,38 @@ describe("notebookPython", () => {
     expect(notebookPython(nb([{ cell_type: "code", source: "x = 1\n".repeat(400_000) }]))).toEqual({ skip: "notebook code past the size limit" });
   });
 });
+
+describe("notebook %%sql cells", () => {
+  const sqlNb = nb([
+    { cell_type: "markdown", source: "SELECT * FROM decoy_markdown" },
+    { cell_type: "code", source: "title = 'FROM decoy_string'\nrows = 1\n" },
+    { cell_type: "code", source: "%%sql postgresql://league\n-- standings\nSELECT c.name, m.score\nFROM clubs c\nJOIN matches m ON m.club_id = c.id;\nUPDATE players SET fit = 1 WHERE id = 3" },
+    { cell_type: "code", source: "%%bash\npsql -c \"select * from decoy_bash\"" },
+    { cell_type: "code", source: "def after():\n    return 1\n" },
+  ]);
+
+  it("keeps the cell's own lines in the joined text and its SQL as database rows on a pseudo-function", async () => {
+    const r = notebookPython(sqlNb);
+    const lines = ("sourceText" in r ? r.sourceText : "").split("\n");
+    // The cell holds lines 5-10 of the joined text (a blank line apart from the cell above); the code after it keeps its own line.
+    expect(lines.slice(4, 10).every((l) => l === "")).toBe(true);
+    expect(lines[11]).toBe("def after():");
+    const root = mkdtempSync(join(tmpdir(), "clarifydoc-nbsql-src-"));
+    const out = mkdtempSync(join(tmpdir(), "clarifydoc-nbsql-out-"));
+    try {
+      mkdirSync(join(root, "notebooks"), { recursive: true });
+      writeFileSync(join(root, "notebooks/standings.ipynb"), sqlNb);
+      await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false });
+      const summary = await loadReportSummary(out);
+      const rows = (summary.dataAccessGraph?.edges ?? []).filter((e) => JSON.stringify(e).includes("standings.ipynb"));
+      const text = JSON.stringify(rows);
+      for (const t of ["clubs", "matches", "players"]) expect(text).toContain(t);
+      expect(JSON.stringify(summary.dataAccessGraph)).not.toContain("decoy");
+      const bySymbol = (summary.symbolDataAccess ?? []).filter((d) => d.file === "notebooks/standings.ipynb");
+      expect(bySymbol.map((d) => d.symbol)).toEqual(["sql_cell_2", "sql_cell_2", "sql_cell_2"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
