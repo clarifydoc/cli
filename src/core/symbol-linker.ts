@@ -11892,14 +11892,20 @@ function namespacedTypeRef(
   const lang = ctx.languageOf.get(sourceFile) ?? "";
   if (segments.length > 1 && ctx.classFiles.has(path)) {
     // A class named by its namespace path (`club::Player`, which a file declaring two `Player` in two namespaces gives
-    // each): the written path names it exactly. A nested class (`Outer::Inner`) is no namespace's: not answered here.
+    // each): the written path names it exactly, looked up from the code's own namespaces outward as C++ does. A nested
+    // class (`Outer::Inner`) is no namespace's: not answered here.
     const qualifier = segments.slice(0, -1).join("::");
-    const named = (ctx.classFiles.get(path) ?? []).filter((f) => sameTypeSpace(sourceFile, lang, f, ctx.languageOf.get(f) ?? "") && ctx.classAt.get(memberKey(f, path))?.namespace === qualifier);
-    if (named.length === 0) return undefined;
-    if (named.length === 1) return { typeName: path, typeFile: named[0]! };
-    const seen = includeClosure(ctx, sourceFile);
-    const reached = named.filter((f) => seen.has(f));
-    return reached.length === 1 ? { typeName: path, typeFile: reached[0]! } : null;
+    for (const from of [...(scopeOf?.().chain ?? []), ""]) {
+      const full = from ? `${from}::${path}` : path;
+      const ns = from ? `${from}::${qualifier}` : qualifier;
+      const named = (ctx.classFiles.get(full) ?? []).filter((f) => sameTypeSpace(sourceFile, lang, f, ctx.languageOf.get(f) ?? "") && ctx.classAt.get(memberKey(f, full))?.namespace === ns);
+      if (named.length === 0) continue;
+      if (named.length === 1) return { typeName: full, typeFile: named[0]! };
+      const seen = includeClosure(ctx, sourceFile);
+      const reached = named.filter((f) => seen.has(f));
+      return reached.length === 1 ? { typeName: full, typeFile: reached[0]! } : null;
+    }
+    return undefined;
   }
   const declarations = (name: string) =>
     (ctx.classFiles.get(name) ?? [])
@@ -11910,6 +11916,7 @@ function namespacedTypeRef(
   let pool: Decl[] = [];
   if (segments.length === 1) {
     let decls = declarations(path);
+    let byLastName = false;
     // Two namespaces' `Player` in one file are named `club::Player` and `league::Player`: a bare name finds them by last name.
     if (decls.length === 0) {
       if (!ctx.memos.namespacedByLeaf) {
@@ -11921,6 +11928,7 @@ function namespacedTypeRef(
         ctx.memos.namespacedByLeaf = byLeaf;
       }
       decls = (ctx.memos.namespacedByLeaf.get(path) ?? []).flatMap(declarations).filter((d) => d.cls.namespace && d.name === `${d.cls.namespace}::${path}`);
+      byLastName = decls.length > 0;
     }
     if (!decls.some((d) => d.cls.namespace)) return undefined;
     const scope = scopeOf?.();
@@ -11934,6 +11942,8 @@ function namespacedTypeRef(
         if (visible.length > 0) { pool = visible; break; }
       }
     }
+    // A class found only by its last name must be explained by the code's namespaces or a `using`: no namesake of another namespace answers.
+    if (byLastName && pool.length === 0) return undefined;
     // A namespace a header opens, or a `using` it carries, is out of sight here: every declaration stays in the running.
     if (pool.length === 0) pool = decls;
   } else {

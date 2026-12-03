@@ -74,3 +74,30 @@ describe.each(Object.entries(readers))("C++ locals declared with a namespace-qua
     expect(links.filter((l) => l.startsWith("kick ") && l.includes("league"))).toEqual([]);
   });
 });
+
+describe.each(Object.entries(readers))("C++ a bare type found only by its last name (%s)", (_reader, read) => {
+  it("never takes a namesake of a namespace the code neither sits in nor uses", () => {
+    const two = {
+      "src/player.h": files["src/player.h"],
+      "src/player.cpp": files["src/player.cpp"],
+      "src/ref.cpp": '#include "player.h"\nnamespace referee {\nint check() {\n  Player p;\n  return p.score();\n}\n}\n',
+    };
+    expect(linksOf(read, two).filter((l) => l.startsWith("check "))).toEqual([]);
+  });
+  it("a namespace the code sits in, or a using, explains it", () => {
+    const using = {
+      "src/player.h": files["src/player.h"],
+      "src/player.cpp": files["src/player.cpp"],
+      "src/use.cpp": '#include "player.h"\nusing namespace league;\nint check() {\n  Player p;\n  return p.score();\n}\n',
+    };
+    expect(linksOf(read, using).filter((l) => l.startsWith("check ") && l.includes("score"))).toEqual(["check p.score -> src/player.cpp:league::Player.score"]);
+  });
+  it("looks a written path up from the enclosing namespace outward", () => {
+    const nested = {
+      "src/a.h": "#pragma once\nnamespace club {\nclass Player {\npublic:\n  int score();\n};\n}\nnamespace league {\nnamespace club {\nclass Player {\npublic:\n  int score();\n};\n}\n}\n",
+      "src/a.cpp": '#include "a.h"\nint club::Player::score() { return 1; }\nint league::club::Player::score() { return 2; }\n',
+      "src/use.cpp": '#include "a.h"\nnamespace league {\nint check() {\n  club::Player p;\n  return p.score();\n}\n}\n',
+    };
+    expect(linksOf(read, nested).filter((l) => l.startsWith("check ") && l.includes("score"))).toEqual(["check p.score -> src/a.cpp:league::club::Player.score"]);
+  });
+});

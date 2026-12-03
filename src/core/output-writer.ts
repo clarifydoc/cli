@@ -199,12 +199,14 @@ function renameReplacingSync(from: string, to: string): void {
 export function atomicWriteSync(outPath: string, data: Uint8Array | string, mode?: number): void {
   const partial = partialPathOf(outPath);
   try {
+    // Created with the target mode, so a private file is never readable by others, even briefly (the umask may still narrow it).
+    const options = mode === undefined ? undefined : { mode };
     try {
-      writeFileSync(partial, data);
+      writeFileSync(partial, data, options);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
       mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(partial, data);
+      writeFileSync(partial, data, options);
     }
     if (mode !== undefined) chmodSync(partial, mode);
     renameReplacingSync(partial, outPath);
