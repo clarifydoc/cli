@@ -27,7 +27,8 @@ import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level
  * (index -1); core binds the formal whose `ParamInfo.argumentLabel ?? name` it names, and Ruby marks a positional
  * formal `_` (`def schedule(callback = nil)`, `opts = {}`), so only a keyword formal takes a keyword argument. A `&x`
  * block argument is an `arg` named `&` that binds the `&blk` formal (`argumentLabel` `&`) and, on `each`/`map`/…, also
- * an `invoke`; `&:sym` states nothing. A list or map handed to a parameter passes its elements (`arg` `elements: true`;
+ * an `invoke`; `&:sym` states nothing. A `yield` is an `invoke` of the block formal, or of the implicit cell `&` where the
+ * method declares none (core binds a block argument to that cell). A list or map handed to a parameter passes its elements (`arg` `elements: true`;
  * core joins the caller's `<arg>.[]` to the formal's). Constants go through `moduleValueFlow`, and a one-line `def`
  * states its flow from the body after its signature.
  */
@@ -122,8 +123,13 @@ class Reader {
   private readonly typed = new Set<string>();
 
   selfName = "self";
+  /** The block formal (`&blk`) the method declares, or null: a `yield` runs what it holds. */
+  private readonly blockFormal: string | null;
+  /** Whether a `yield` was read where the method has no block formal: the block is the implicit cell `&`. */
+  usesImplicitBlock = false;
 
   constructor(fn: FunctionInfo | null, cls: ClassInfo | null, private readonly module: boolean) {
+    this.blockFormal = fn?.params.find((p) => p.argumentLabel === "&")?.name ?? null;
     for (const p of fn?.params ?? []) {
       this.paramNames.set(stripSigil(p.name), p.name);
       if (!p.name.startsWith("*")) this.locals.add(stripSigil(p.name));
@@ -405,7 +411,22 @@ class Reader {
       this.assign(targets.length > 0 ? targets : /^[a-z_]\w*$/.test(asg.lhs.trim()) ? [{ name: this.paramNames.get(asg.lhs.trim()) ?? asg.lhs.trim() }] : [], v, line);
       if (/^[a-z_]\w*$/.test(asg.lhs.trim()) && (/^(?:(?:self|[A-Z][\w:]*|@?[a-z_]\w*)\.)?method\(/.test(v) || this.closureOf(v))) this.seeded.add(asg.lhs.trim());
     }
+    if (text.includes("yield") && !this.module) this.yieldFacts(s);
     this.callFacts(text, line, s);
+  }
+
+  /**
+   * `yield` runs the block the call was written with: the `&blk` formal when the method declares one, else the
+   * implicit block cell `&` that core fills from a literal block or `&x` argument whose callee has no such formal.
+   */
+  private yieldFacts(s: { text: string; line: number; offsets: number[] }): void {
+    const text = blankStrings(s.text);
+    for (const m of text.matchAll(/(?<![\w.@:$])yield(?![\w?!:])/g)) {
+      let line = s.line;
+      for (let i = 0; i < s.offsets.length; i++) if (s.offsets[i]! <= (m.index ?? 0)) line = s.line + i;
+      if (this.blockFormal === null) this.usesImplicitBlock = true;
+      this.facts.push({ kind: "invoke", cell: { name: this.blockFormal ?? "&" }, call: "yield", line });
+    }
   }
 
   private returnFact(expr: string, line: number): void {
@@ -560,7 +581,7 @@ export function extractRubyValueFlow(code: readonly string[], fn: FunctionInfo, 
   if (!oneLine) doBlockStatements(code, fn, reader);
   const last = statements[statements.length - 1]!;
   reader.implicitReturn(last.text.trim(), last.line);
-  const facts = liveValueFlow(reader.facts, fn.params.filter((p) => !p.type).map((p) => p.name), { bindBases: true, localName: (n) => /^[a-z_]/.test(n), external: (n) => /^[A-Z]/.test(n) });
+  const facts = liveValueFlow(reader.facts, [...fn.params.filter((p) => !p.type).map((p) => p.name), ...(reader.usesImplicitBlock ? ["&"] : [])], { bindBases: true, localName: (n) => /^[a-z_]/.test(n), external: (n) => /^[A-Z]/.test(n) });
   return facts.length > 0 ? facts : undefined;
 }
 

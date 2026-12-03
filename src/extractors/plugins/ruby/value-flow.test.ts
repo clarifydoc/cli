@@ -809,3 +809,47 @@ describe("Ruby value flow: block arguments and lists handed to a parameter", () 
     expect(flow).toEqual(["Club.run_all@8 h.call -> club.rb::Club.persist"]);
   });
 });
+
+describe("Ruby value flow: yield runs the block a method has no &blk formal for", () => {
+  it("a literal block handed to a yielding method reaches the call it makes; a namesake and a block-less method do not", async () => {
+    const { flow } = await links({
+      "decoy.rb": rb("class Rival", "  def kickoff; end", "  def whistle; end", "end"),
+      "club.rb": rb(
+        "class Club",
+        "  def kickoff; end",
+        "  def whistle; end",
+        "  def boot",
+        "    run_drill { kickoff }",
+        "    run_drill(3) { |n| Club.whistle }",
+        "    plain_drill { whistle }",
+        "  end",
+        "  def run_drill(count = 1)",
+        "    yield count",
+        "  end",
+        "  def plain_drill",
+        "    puts 1",
+        "  end",
+        "end",
+      ),
+    });
+    expect(flow.map((l) => l.replace(/ -> .*::/, " -> ")).sort()).toEqual(["Club.run_drill@10 yield -> Club.kickoff", "Club.run_drill@10 yield -> Club.whistle"]);
+  });
+
+  it("a method with a &blk formal that also yields runs the same block", async () => {
+    const { flow } = await links({
+      "decoy.rb": rb("class Rival", "  def kickoff; end", "end"),
+      "club.rb": rb(
+        "class Club",
+        "  def kickoff; end",
+        "  def boot",
+        "    run_drill { kickoff }",
+        "  end",
+        "  def run_drill(&blk)",
+        "    yield",
+        "  end",
+        "end",
+      ),
+    });
+    expect(flow.map((l) => l.replace(/ -> .*::/, " -> "))).toEqual(["Club.run_drill@7 yield -> Club.kickoff"]);
+  });
+});

@@ -321,6 +321,8 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     // A file's `<setup>` binds module names, never locals: its facts feed `moduleBound` below.
     if (s.symbol !== "<setup>") {
       for (const p of s.fn?.params ?? []) set.add(p.name);
+      // The implicit block cell a `yield` runs (a name no source spells).
+      set.add("&");
       for (const l of s.fn?.localTypes ?? []) set.add(l.name);
       for (const f of s.facts) {
         if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined && !f.to.module && !f.to.package) set.add(f.to.name);
@@ -683,6 +685,8 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     const { scope, offset } = target;
     for (const a of args ?? []) {
       const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
+      // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
+      if (!formal && a.name === "&") { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${scope.symbol}\0&`)); continue; }
       if (!formal || formal.variadic) continue;
       const formalKey = `L\0${scope.file}\0${scope.symbol}\0${formal.name}`;
       addEdge(a.cell, cellOfKey(formalKey));
