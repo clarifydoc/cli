@@ -8725,9 +8725,9 @@ function resolveThroughDeclaredType(
     const pathCall = !!typeName && !imported && isPathCall(analysis, call);
     if (pathCall && typeName && typeFile && !pathCallInScope(ctx, analysis, sourceFile, call, typeName, typeFile)) return null;
     if (typeName && typeFile) typeName = declaredTypeName(ctx, typeFile, typeName);
-    // A bare constant (`Table.new.build` inside `module Garage`) in a file declaring the name twice: the declaration
-    // the caller's nesting reaches, as `classNameMember` reads it.
-    if (typeName && typeFile && !direct && !throughNamespace && call.receiverType && !call.receiverType.includes("::")) {
+    // A constant (`Table.new.build` inside `module Garage`, `Club::Table.new.build`) in a file declaring the name
+    // twice: the declaration the caller's nesting reaches, as `classNameMember` reads it.
+    if (typeName && typeFile && !direct && !throughNamespace && call.receiverType) {
       typeName = lexicalTwinKey(ctx, analysis, call.line, call.receiverType.trim(), typeFile, typeName) ?? typeName;
     }
     const point: InjectionPoint = {
