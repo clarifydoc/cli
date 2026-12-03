@@ -143,6 +143,9 @@ ${guard}
       ["negated check with an else keeps its own branch tainted", `  if (!isValidClubId(id)) {\n    db.query("SELECT 0 WHERE id = " + id);\n  } else {\n    ok();\n  }`, 2],
       ["each name reads its own guard", `  const other = req.params.other;\n  if (isValidClubId(id) && !isValidClubId(other)) return;\n  db.query("SELECT * FROM clubs WHERE id = " + other);`, 1],
       ["positive guard around the sink", `  if (isValidClubId(id)) {\n    db.query("SELECT * FROM clubs WHERE id = " + id);\n  }`, 1],
+      ["negated check through optional chaining", `  if (!id?.startsWith("club-")) return res.status(400).end();`, 0],
+      ["negated check through a non-null receiver", `  if (!id!.startsWith("club-")) return res.status(400).end();`, 0],
+      ["positive check through optional chaining", `  if (id?.startsWith("club-")) return res.send(1);`, 1],
     ];
     for (const [name, guard, count] of cases) {
       const got = (await js(handler(guard))).filter(([c]) => c === "sql-injection");

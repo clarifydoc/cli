@@ -177,10 +177,22 @@ function trimEndBefore(text: string, end: number): string {
   return text.slice(0, i);
 }
 
+/**
+ * Where the receiver of the call starting at `at` begins: back over names and `.`, and over the `?` of `?.` and the `!`
+ * of a non-null `!.` (`!header?.startsWith(…)` has the receiver `header?.`, its `!` stays the negation).
+ */
+function receiverStart(cond: string, at: number): number {
+  while (at > 0) {
+    const c = cond[at - 1]!;
+    if (/[\w$.]/.test(c) || ((c === "?" || c === "!") && cond[at] === ".")) at--;
+    else break;
+  }
+  return at;
+}
+
 /** Whether the guard call matched at `m` in `cond` is negated: `!` or `not` just before it (through its receiver), unless compared with `false`. */
 function negatedAt(cond: string, m: RegExpExecArray): boolean {
-  let at = m.index;
-  while (at > 0 && /[\w$.]/.test(cond[at - 1]!)) at--;
+  const at = receiverStart(cond, m.index);
   const before = trimEndBefore(cond, at);
   const flipped = /^\)?\s*(?:===?|is)\s*(?:false|False)\b/.test(cond.slice(m.index + m[0].length).replace(/^[^)]*\)/, ")"));
   const not = /(?:^|[^!])!$/.test(before) || /(?:^|[\s(&|])not$/.test(before);
@@ -197,8 +209,7 @@ export function negatedGuard(cond: string, own: RegExp | undefined, name?: strin
   if (!first) return NEGATION_RE.test(cond) && !!own?.test(cond);
   if (name) {
     for (const m of cond.matchAll(GUARD_RE_ALL)) {
-      let at = m.index;
-      while (at > 0 && /[\w$.]/.test(cond[at - 1]!)) at--;
+      const at = receiverStart(cond, m.index);
       const close = cond.indexOf(")", m.index + m[0].length);
       if (mentions(cond.slice(at, close < 0 ? cond.length : close), name)) return negatedAt(cond, m);
     }
