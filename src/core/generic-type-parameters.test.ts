@@ -74,6 +74,23 @@ func (s *Squad[C]) Renamed(c C) {}
 
 func Real(p Player) Car { return Car{} }
 `,
+  "models.rs": `pub struct Player { pub name: String }
+pub struct Car { pub wheels: u32 }
+`,
+  "generic.rs": `use crate::models::{Player, Car};
+
+pub fn pick<Player>(p: Player) -> Player { p }
+
+pub struct Squad<Car> { items: Vec<Car> }
+
+impl<Car> Squad<Car> {
+    pub fn add(&mut self, c: Car) {}
+}
+
+pub struct Garage { cars: Vec<Car> }
+
+pub fn real(p: Player) -> Car { todo!() }
+`,
   "Player.cs": `class Player { }
 `,
   "Car.cs": `class Car { }
@@ -138,5 +155,8 @@ describe("generic type parameters are not type references", () => {
     expect(edges("generic.go")).toEqual(["generic.go->Car", "generic.go->Player"]);
   });
 
+  it("Rust: skips fn, struct and impl placeholders, keeps a plain struct's real field type", () => {
+    expect(edges("generic.rs")).toEqual(["Garage->Car", "generic.rs->Car", "generic.rs->Player"]);
+  });
 
 });

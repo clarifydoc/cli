@@ -32,8 +32,11 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     if (cls.kind === "interface") continue;
     for (const trait of derivedTraits(cls.decorators)) if (!cls.implements.includes(trait)) cls.implements.push(trait);
     if (cls.line === cls.endLine && cls.properties.length === 0) readInlineFields(lines[cls.line - 1] ?? "", cls, spec);
-    const bounds = genericBounds(declarationHead(lines, cls.line - 1));
+    const head = declarationHead(lines, cls.line - 1);
+    const bounds = genericBounds(head);
     if (bounds.size > 0) for (const p of cls.properties) if (p.type) p.type = substitute(p.type, bounds);
+    const names = genericNames(head);
+    if (names.length > 0) cls.typeParameterNames = names;
   }
 
   const owners = new Map<string, ClassInfo>();
@@ -72,7 +75,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
           for (const fn of split) {
             if (impl.trait) fn.traitImpl = impl.trait;
             owner.methods.push(fn);
-            resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv);
+            resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv, impl.names);
             inheritBindingAttributes(fn, bindingAttrs);
           }
           continue;
@@ -86,12 +89,12 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         attached.add(fn);
         if (impl.trait) fn.traitImpl = impl.trait;
         owner.methods.push(fn);
-        resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv);
+        resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv, impl.names);
         inheritBindingAttributes(fn, bindingAttrs);
       }
     }
   }
-  for (const fn of fns) if (!attached.has(fn)) resolveGenerics(fn, lines, new Map(), null, typeEnv);
+  for (const fn of fns) if (!attached.has(fn)) resolveGenerics(fn, lines, new Map(), null, typeEnv, []);
   const statics = new Set(rustStaticMuts(lines).map((v) => v.name));
   const allFns = new Set([...fns, ...[...classes, ...stubs.values()].flatMap((c) => (c.kind === "interface" ? [] : c.methods))]);
   for (const fn of allFns) {
@@ -107,8 +110,9 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
   }
   for (const cls of classes) {
     if (cls.kind !== "interface") continue;
-    const bounds = genericBounds(declarationHead(lines, cls.line - 1));
-    for (const m of cls.methods) resolveGenerics(m, lines, bounds, null, typeEnv);
+    const head = declarationHead(lines, cls.line - 1);
+    const bounds = genericBounds(head);
+    for (const m of cls.methods) resolveGenerics(m, lines, bounds, null, typeEnv, genericNames(head));
   }
   for (const cls of [...classes, ...stubs.values()]) cls.methods.sort((a, b) => a.line - b.line);
   return [...classes, ...stubs.values()].sort((a, b) => a.line - b.line);
@@ -203,7 +207,7 @@ function declarationHead(lines: string[], i: number): string {
   return text;
 }
 
-interface ImplHead { type: string; trait: string | null; bounds: Map<string, string> }
+interface ImplHead { type: string; trait: string | null; bounds: Map<string, string>; names: string[] }
 
 /** `impl<R: Repo> Trait<X> for Svc<R> where R: Send` → type `Svc`, trait `Trait<X>`, bounds. */
 function parseImplHead(head: string): ImplHead | null {
@@ -229,7 +233,7 @@ function parseImplHead(head: string): ImplHead | null {
   const params = new Set(splitBracketedArgs(generics).map((g) => g.trim().split(/[\s:=]/)[0]!).filter(Boolean));
   const name = selfTypeName(self);
   if (!name || params.has(name)) return null; // blanket impl over a type parameter
-  return { type: name, trait: trait || null, bounds: genericBounds(`<${generics}> where ${where}`) };
+  return { type: name, trait: trait || null, bounds: genericBounds(`<${generics}> where ${where}`), names: listNames(generics) };
 }
 
 /** `&'a mut crate::svc::Svc<R>` / `dyn Trait` → `Svc` / `Trait`; null for tuples, slices, fn types. */
@@ -259,6 +263,26 @@ function topLevelWord(text: string, word: string): number {
     else if (depth === 0 && text.startsWith(word, i) && !/\w/.test(text[i - 1] ?? "") && !/\w/.test(text[i + word.length] ?? "")) return i;
   }
   return -1;
+}
+
+/** The type and const parameters a `<…>` list binds, as the head of a declaration writes it (lifetimes are no types). */
+function genericNames(head: string): string[] {
+  // The list sits right after the declared name (a `<` in a tuple struct's field types is no list), or opens a
+  // function's head (`fnHead`).
+  const named = /\b(?:struct|enum|trait|union|type)\s+[A-Za-z_]\w*\s*</.exec(head);
+  const open = head.trimStart().startsWith("<") ? head.indexOf("<") : named ? named.index + named[0].length - 1 : -1;
+  if (open < 0) return [];
+  const close = closeAngle(head, open);
+  return close > open ? listNames(head.slice(open + 1, close)) : [];
+}
+
+function listNames(list: string): string[] {
+  const out: string[] = [];
+  for (const g of splitBracketedArgs(list)) {
+    const name = /^\s*(?:const\s+)?([A-Za-z_]\w*)/.exec(g)?.[1];
+    if (name) out.push(name);
+  }
+  return out;
 }
 
 /** Bounds every generic in a `<…>` list or `where` clause carries in `head`. */
@@ -328,8 +352,12 @@ function substitute(type: string, bounds: ReadonlyMap<string, string>, selfType:
 }
 
 /** Resolve generic parameters and `Self` in a function's parameter and local types. */
-function resolveGenerics(fn: FunctionInfo, lines: string[], outer: ReadonlyMap<string, string>, selfType: string | null, typeEnv: RustTypeEnv): void {
-  const own = genericBounds(fnHead(lines, fn));
+function resolveGenerics(fn: FunctionInfo, lines: string[], outer: ReadonlyMap<string, string>, selfType: string | null, typeEnv: RustTypeEnv, outerNames: readonly string[]): void {
+  const head = fnHead(lines, fn);
+  // `fn pick<Player>`, `impl<Car> Squad<Car>`: a name the signature binds is a placeholder, no project type.
+  const names = [...outerNames, ...genericNames(head)];
+  if (names.length > 0) fn.typeParameterNames = names;
+  const own = genericBounds(head);
   const bounds = own.size > 0 ? new Map([...outer, ...own]) : outer;
   if (bounds.size > 0 || selfType) {
     for (const p of fn.params) if (p.type) p.type = substitute(p.type, bounds, selfType);
