@@ -280,10 +280,23 @@ interface Target { file: string; symbol: string; line: number }
 interface InvokeSite { scope: Scope; call: string; line: number; key: string }
 interface ArgUse { index: number; cell: number; name?: string; elements?: boolean }
 
-/** Solve the value flow and return one `value-flow` link per (invoke site, target). */
+/**
+ * Solve the value flow and return one `value-flow` link per (invoke site, target). A later call of a callee already
+ * called in the same function (no row of its own) is bound in a second solve only when the first met one: a cell that
+ * outgrows `MAX_TARGETS` with those extra arguments is poisoned and loses every target, so what the plain solve found stays.
+ */
 export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
+  const first = solve(host, false);
+  if (!first.repeated) return first.links;
+  const seen = new Set(first.links.map((l) => `${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}\0${l.targetFile}\0${l.targetSymbol}`));
+  const more = solve(host, true).links.filter((l) => !seen.has(`${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}\0${l.targetFile}\0${l.targetSymbol}`));
+  return more.length > 0 ? [...first.links, ...more] : first.links;
+}
+
+function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[]; repeated: boolean } {
   const { analyses } = host;
-  if (!hasValueFlowFacts(analyses)) return [];
+  let repeated = false;
+  if (!hasValueFlowFacts(analyses)) return { links: [], repeated };
 
   const ask: CallableQuestions = { isFunctionType: host.isFunctionType ?? NOTHING_CALLABLE.isFunctionType, isCallableMember: host.isCallableMember ?? NOTHING_CALLABLE.isCallableMember, callableFieldNames: host.callableFieldNames };
   const scopes: Scope[] = [];
@@ -833,7 +846,12 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
     // pick one and this solver does not, so it binds none. Its results are never bound here.
     const [file, symbol, , call] = site.split("\0");
     const named = staticCalleesByName.get(`${file}\0${symbol}\0${call}`);
-    if (named?.size === 1) for (const callee of named) if (!overloaded(callee)) addCallee(site, callee, true);
+    if (named?.size !== 1) continue;
+    for (const callee of named) {
+      if (overloaded(callee)) continue;
+      repeated = true;
+      if (withRepeated) addCallee(site, callee, true);
+    }
   }
 
   // ── Fixpoint ─────────────────────────────────────────────────────────────
@@ -841,7 +859,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
   while (head < queue.length) {
     if (steps > budget) {
       host.note?.(`value-flow: work budget of ${budget} steps exhausted; no value-flow links emitted`);
-      return [];
+      return { links: [], repeated };
     }
     const c = queue[head++]!;
     queued.delete(c);
@@ -886,5 +904,5 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
       }
     }
   }
-  return out;
+  return { links: out, repeated };
 }

@@ -463,3 +463,31 @@ describe("value-flow: a call on a module-level object's member (`held: \"module\
     expect(valueFlowInvokeSites([caller([imp("../widget/pitch", ["Pitch"])]), widget]).get(key)).toBe("suppress");
   });
 });
+
+describe("value-flow: later calls of one callee in a function (one call row, many argument sites)", () => {
+  const names = Array.from({ length: 34 }, (_, n) => `listClubs${n}`);
+  const clubs = file("src/api/clubs.ts", { functions: names.map((n, i) => fn(n, 1 + i * 10)), exports: exp(...names) });
+  const decoy = file("src/run/decoys.ts", { functions: [fn("handler", 1)], exports: exp("handler") });
+  const runner = file("src/run/runner.ts", {
+    functions: [fn("run", 1, { params: [param("cb")], valueFlow: [{ kind: "copy", from: { name: "cb" }, to: { name: "handler" }, line: 2 }, { kind: "invoke", cell: { name: "handler" }, call: "handler", line: 3 }], calls: [call("handler", 3)] })],
+    exports: exp("run"),
+  });
+  const facts = (count: number): ValueFlowFact[] => names.slice(0, count).flatMap((n, i): ValueFlowFact[] => [
+    { kind: "seed", to: { name: `h${i}` }, fn: n, line: 10 + i },
+    { kind: "arg", call: "run", line: 10 + i, index: 0, from: { name: `h${i}` } },
+  ]);
+  const page = (count: number) => file("src/pages/ClubPage.ts", {
+    imports: [imp("../api/clubs", names), imp("../run/runner", ["run"])],
+    functions: [fn("boot", 1, { calls: [call("run", 10, { kind: "cross-file", target: "../run/runner" })], valueFlow: facts(count) })],
+  });
+
+  it("every later site's argument reaches the callee's formal, and never the namesake", () => {
+    const links = flowLinks([clubs, decoy, runner, page(3)]);
+    expect(links).toEqual(["src/api/clubs.ts::listClubs0", "src/api/clubs.ts::listClubs1", "src/api/clubs.ts::listClubs2"].map((t) => `src/run/runner.ts::run@3 handler -> ${t}`));
+  });
+
+  it("a formal that more later sites overfill keeps what the first call gave it", () => {
+    const links = flowLinks([clubs, decoy, runner, page(34)]);
+    expect(links).toEqual(["src/run/runner.ts::run@3 handler -> src/api/clubs.ts::listClubs0"]);
+  });
+});
