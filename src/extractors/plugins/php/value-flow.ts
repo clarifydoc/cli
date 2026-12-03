@@ -14,10 +14,14 @@ import { phpCallHooks } from "./call-hooks.js";
  * (`save`, `this.save`, `Club.save`); one that runs a held value (`fn() => $onDone()`) copies that value's cell.
  * It is no function of its own: its calls already belong to the function that writes it. A call on one of its
  * parameters, a builtin and a receiver that cannot be spelled state nothing; `run(fn() => $this->onFullTime())` states
- * the call it makes, `$m['a']()` and `$this->$m()` are invokes only where the held value is spelled (the latter stays
- * unlinked); a closure handed to a builtin that
- * runs it (`array_map`) is a block, not a value. A call never made through a held value (`$this->$method()`) is
- * not read.
+ * the call it makes, `$m['a']()` and `$this->$m()` are invokes only where the held value is spelled (the latter is read
+ * below); a closure handed to a builtin that
+ * runs it (`array_map`) is a block, not a value.
+ *
+ * `$this->$m()` runs the methods of its own class that `$m` is written as in the same function: a literal string, a
+ * literal list of strings (`$tasks = ['sign', 'book']; foreach ($tasks as $m) { $this->$m(); }`, or the literal in the
+ * `foreach`), through `?:` and a copy. The names are read as `this.<name>` seeds; a name built at run time
+ * (`"install_$x"`), a parameter and a property state nothing, and no name fans out to every method.
  *
  * PHP 8 named arguments (`schedule(callback: $this->f(...))`) are an `arg` with `name` (index -1); core binds the
  * formal whose `ParamInfo.argumentLabel ?? name` is that name, and an unknown name binds nothing. Top-level
@@ -110,6 +114,8 @@ class Reader {
   facts: ValueFlowFact[] = [];
   private temp = 0;
   private shadow: Set<string>[] = [];
+  /** The method names a local variable is written as, from literal strings (`$m = 'sign'`, `$tasks = ['sign', 'book']`). */
+  private readonly names = new Map<string, Set<string>>();
 
   constructor(private readonly params: readonly string[]) {}
 
@@ -345,6 +351,46 @@ class Reader {
     for (const t of target) this.fill(t, v, line);
   }
 
+  /** The identifier strings an expression is written as: a literal, a literal list of them, either branch of a `?:`, a local read before. */
+  private literalNames(n: Node, depth = 0): string[] {
+    if (depth > 3) return [];
+    switch (n.type) {
+      case "string":
+      case "encapsed_string": {
+        const text = plainString(n);
+        return text !== null && /^[A-Za-z_]\w*$/.test(text) ? [text] : [];
+      }
+      case "parenthesized_expression":
+        return n.namedChildren[0] ? this.literalNames(n.namedChildren[0], depth + 1) : [];
+      case "conditional_expression":
+        return n.namedChildren.slice(n.namedChildren.length === 2 ? 0 : 1).flatMap((p) => this.literalNames(p, depth + 1));
+      case "array_creation_expression":
+        return n.namedChildren.flatMap((item) => (item.type === "array_element_initializer" && item.namedChildren.length > 0 ? this.literalNames(item.namedChildren[item.namedChildren.length - 1]!, depth + 1) : []));
+      case "variable_name":
+        return [...(this.names.get(n.text.replace(/^\$/, "")) ?? [])];
+      default:
+        return [];
+    }
+  }
+
+  private writeNames(name: string, found: readonly string[]): void {
+    if (found.length === 0) return;
+    const set = this.names.get(name) ?? this.names.set(name, new Set()).get(name)!;
+    for (const f of found) set.add(f);
+  }
+
+  /** `$this->$m(…)` with the names `$m` is written as: an invoke of a cell seeded with the class's own methods. */
+  private dynamicMethodCall(n: Node, line: number): void {
+    const obj = n.childForFieldName("object");
+    const name = n.childForFieldName("name");
+    if (obj?.type !== "variable_name" || obj.text !== "$this" || name?.type !== "variable_name" || this.shadow.length > 0) return;
+    const found = this.names.get(name.text.replace(/^\$/, ""));
+    if (!found || found.size === 0) return;
+    const to = this.tempCell(line);
+    for (const fn of found) this.facts.push({ kind: "seed", to, fn: `this.${fn}`, line });
+    this.facts.push({ kind: "invoke", cell: to, call: `this.${name.text}`, line });
+  }
+
   private invokeLabel(n: Node): string {
     return n.text.replace(/^\(|\)$/g, "").replace(/\$/g, "").replace(/\??->/g, ".").replace(/\[(['"])?(\w*)\1\]/g, (_, __, k: string) => `[${k}]`);
   }
@@ -368,6 +414,7 @@ class Reader {
         return;
       }
     }
+    if (n.type === "member_call_expression") this.dynamicMethodCall(n, line);
     const name = phpCallHooks.resolveCallName?.(n);
     if (!name || firstClassCallable(n)) return;
     const bare = name.replace(/^\\/, "");
@@ -413,9 +460,11 @@ class Reader {
       const left = n.childForFieldName("left") ?? n.namedChildren[0];
       const right = n.childForFieldName("right") ?? n.namedChildren[1];
       if (left && right && right.type !== "assignment_expression") this.assign(this.targetsOf(left), right, lineOf(n));
+      if (left?.type === "variable_name" && right) this.writeNames(left.text.replace(/^\$/, ""), this.literalNames(right));
     } else if (n.type === "foreach_statement") {
       const [source, binding] = n.namedChildren;
       const valueVar = binding?.type === "pair" ? binding.namedChildren[1] : binding;
+      if (source && valueVar?.type === "variable_name" && !inClosure) this.writeNames(valueVar.text.replace(/^\$/, ""), this.literalNames(source));
       if (source && valueVar && valueVar.type === "variable_name") {
         const src = this.cellOf(source, "");
         const to = this.cellOf(valueVar);

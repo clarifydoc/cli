@@ -393,3 +393,52 @@ describe("PHP value flow: top-level code and lists handed to a parameter", () =>
     expect(links).toEqual(["Club.runAll@5 h -> src/Club.php::Club.persist"]);
   });
 });
+
+describe("PHP value flow: $this->$m() runs the methods the name is written as", () => {
+  const rival = ["<?php", "class Rival {", "    public function sign() {}", "    public function book() {}", "    public function audit() {}", "}", ""].join("\n");
+
+  it("a literal list of the class's own method names, through a local and in the foreach", async () => {
+    const links = await flow({
+      "src/Rival.php": rival,
+      "src/Club.php": [
+        "<?php", "class Club {",
+        "    public function sign() {}",
+        "    public function book() {}",
+        "    public function audit() {}",
+        "    public function run() {",
+        "        $tasks = ['sign', 'book'];",
+        "        foreach ($tasks as $task) {", "            $this->$task();", "        }",
+        "    }",
+        "    public function runInline() {",
+        "        foreach (array('audit') as $m) $this->$m();",
+        "    }",
+        "}", "",
+      ].join("\n"),
+    });
+    expect(links).toEqual([
+      "Club.run@9 this.$task -> src/Club.php::Club.book",
+      "Club.run@9 this.$task -> src/Club.php::Club.sign",
+      "Club.runInline@13 this.$m -> src/Club.php::Club.audit",
+    ]);
+  });
+
+  it("a name built at run time, a parameter and another receiver reach nothing", async () => {
+    const links = await flow({
+      "src/Rival.php": rival,
+      "src/Club.php": [
+        "<?php", "class Club {",
+        "    public function sign() {}",
+        "    public function install($ext, $m) {",
+        "        $name = \"install_$ext\";",
+        "        $this->$name();",
+        "        $this->$m();",
+        "        $rival = new Rival();",
+        "        $other = 'sign';",
+        "        $rival->$other();",
+        "    }",
+        "}", "",
+      ].join("\n"),
+    });
+    expect(links).toEqual([]);
+  });
+});
