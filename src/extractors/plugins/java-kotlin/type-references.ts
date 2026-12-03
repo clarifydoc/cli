@@ -1,5 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { Language, TypeReference } from "../../../types/analysis.js";
+import { seesOuterTypeParameters } from "./type-bounds.js";
 import { dropShadowed, emitParsed, lineOf, withTypeParameters } from "../../shared/type-ref-helpers.js";
 
 /**
@@ -28,6 +29,12 @@ function walkJavaLike(
   shadowed: ReadonlySet<string> | undefined,
 ): void {
   const t = node.type;
+  // A nested class that is `static` (or implicitly so) sees none of its outer classes' type parameters.
+  if (shadowed && CLASS_LIKE.has(t)) {
+    let owner = node.parent;
+    while (owner && !CLASS_LIKE.has(owner.type)) owner = owner.parent;
+    if (owner && !seesOuterTypeParameters(node, owner, language === "kotlin" ? "kotlin" : "java")) shadowed = undefined;
+  }
   if (GENERIC_SCOPES.has(t)) shadowed = withTypeParameters(shadowed, node);
   const mark = out.length;
 
@@ -84,6 +91,8 @@ function walkJavaLike(
     if (child) walkJavaLike(child, language, filePath, here, hereClass, out, shadowed);
   }
 }
+
+const CLASS_LIKE: ReadonlySet<string> = new Set(["class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "object_declaration"]);
 
 const GENERIC_SCOPES: ReadonlySet<string> = new Set([
   "method_declaration", "constructor_declaration", "class_declaration", "interface_declaration", "record_declaration",

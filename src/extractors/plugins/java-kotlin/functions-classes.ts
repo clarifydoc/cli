@@ -19,7 +19,7 @@ import { javalinSparkAccess } from "./routes/javalin-spark.js";
 import { expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
 import { withCallNarrowing } from "./call-hooks.js";
 import { typeVariableArgs } from "./arg-kinds.js";
-import { boundedType, typeParameterBounds } from "./type-bounds.js";
+import { boundedType, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { anonymousBaseOf, anonymousClassName, anonymousRefinesDeclared, isAnonymousClassCreation, mayHoldAnonymousClass } from "./java-anonymous.js";
 import { kotlinDelegationCall, kotlinSuperConstruction } from "./kotlin-delegation.js";
@@ -144,7 +144,9 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         member.type === "record_declaration" ||
         member.type === "annotation_type_declaration"
       ) {
+        const at = classes.length;
         this.pushClass(member, classes, lang);
+        if (!seesOuterTypeParameters(member, owner, lang)) classes[at]!.staticNested = true;
         this.walkNestedClasses(member, classes, lang);
       }
     }

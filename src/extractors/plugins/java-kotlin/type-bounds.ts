@@ -63,3 +63,14 @@ function headType(text: string): string | null {
   const t = text.trim().replace(/\?$/, "");
   return t.length > 0 ? t : null;
 }
+
+/**
+ * Whether a nested type reads its outer class's type parameters: a Java inner (non-`static`) class and a Kotlin
+ * `inner class` do; a `static` class, a nested interface, enum, record or annotation (implicitly static), anything
+ * inside an interface, and a Kotlin nested class that is not `inner` do not.
+ */
+export function seesOuterTypeParameters(member: Node, owner: Node, lang: "java" | "kotlin"): boolean {
+  if (member.type !== "class_declaration" || owner.type === "interface_declaration") return false;
+  const modifiers = member.children.find((c) => c.type === "modifiers")?.text ?? "";
+  return lang === "kotlin" ? /(?:^|\s)inner(?:\s|$)/.test(modifiers) : !/(?:^|\s)static(?:\s|$)/.test(modifiers.replace(/@\w+(?:\([^)]*\))?/g, ""));
+}

@@ -24,6 +24,7 @@ export class Squad<Car> {
 }
 export function real(p: Player): Car { return new Car(); }
 export class Roster<Player> { static make(p: Player): void {} }
+export class Pool<Car> { static spare: Car | null = null; held: Car | null = null }
 export type Unwrap<T> = T extends (infer Car)[] ? Car : never;
 export type Keyed<T> = { [Player in keyof T]: Player };
 export interface Maker { make: <Car>(c: Car) => Car; build<Player>(p: Player): Player; new <Car>(c: Car): Maker; <Player>(p: Player): Player }
@@ -62,6 +63,7 @@ public class Generic<Car> {
   public <Player> Player pick(Player p) { Player q = p; return q; }
   public Player real(Player p) { return p; }
   public class Inner { private Car held; }
+  public static class Nested { private Car kept; }
 }
 `,
   "models.go": `package league
@@ -80,6 +82,25 @@ func (s *Squad[Car]) Add(c Car) {}
 func (s *Squad[C]) Renamed(c C) {}
 
 func Real(p Player) Car { return Car{} }
+`,
+  "walk.go": `package league
+
+func Walk[Player interface{ ~int | ~string }](x Player) Player { return x }
+`,
+  "Car.kt": `class Car
+`,
+  "Outer.kt": `class Outer<Car> {
+  class Nested { val kept: Car? = null }
+  inner class Inner { val held: Car? = null }
+}
+`,
+  "impl.rs": `use crate::models::Car;
+
+pub trait Describe {}
+pub struct Squad2<T> { item: T }
+impl Describe for Squad2<Car> {
+    fn describe(&self, c: Car) {}
+}
 `,
   "models.rs": `pub struct Player { pub name: String }
 pub struct Car { pub wheels: u32 }
@@ -149,7 +170,7 @@ describe("generic type parameters are not type references", () => {
 
   it("TypeScript: skips a placeholder named like a class, keeps the real use", () => {
     // `real` alone reaches the classes (its parameter, return and `new`); `pick`, `Squad` and `find` reach none.
-    expect(edges("generic.ts")).toEqual(["Roster->Player", "generic.ts->Car", "generic.ts->Player"]);
+    expect(edges("generic.ts")).toEqual(["Pool->Car", "Roster->Player", "generic.ts->Car", "generic.ts->Player"]);
   });
 
   it("Python: skips a PEP 695 placeholder, keeps the real use and one row per field", () => {
@@ -163,7 +184,8 @@ describe("generic type parameters are not type references", () => {
   });
 
   it("Java: skips the method's and the class's placeholders", () => {
-    expect(edges("Generic.java")).toEqual(["Generic->Player"]);
+    // `Inner` sees the outer `Car`; a `static` `Nested` does not.
+    expect(edges("Generic.java")).toEqual(["Generic->Player", "Nested->Car"]);
   });
 
   it("C#: skips the method's and the class's placeholders", () => {
@@ -172,6 +194,18 @@ describe("generic type parameters are not type references", () => {
 
   it("Go: skips a generic function's, a generic type's and its receiver's placeholders", () => {
     expect(edges("generic.go")).toEqual(["generic.go->Car", "generic.go->Player"]);
+  });
+
+  it("Go: a constraint written as an interface does not hide the placeholder or leak edges", () => {
+    expect(edges("walk.go")).toEqual([]);
+  });
+
+  it("Kotlin: an `inner` class sees the outer parameters, a plain nested class does not", () => {
+    expect(edges("Outer.kt")).toEqual(["Nested->Car"]);
+  });
+
+  it("Rust: an impl with no parameter list of its own keeps its real types", () => {
+    expect(edges("impl.rs")).toContain("Squad2->Car");
   });
 
   it("Rust: skips fn, struct and impl placeholders, keeps a plain struct's real field type", () => {

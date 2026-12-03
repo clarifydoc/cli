@@ -40,8 +40,9 @@ import { declaredSupertypes } from "./typed-receivers.js";
 export function extractTypeReferences(a: FileAnalysis, language: Language): TypeReference[] {
   const refs: TypeReference[] = [];
 
+  const outerOf = outerShadows(a.classes);
   for (const cls of a.classes) {
-    emitClassRefs(cls, a, language, refs, outerShadow(cls, a.classes));
+    emitClassRefs(cls, a, language, refs, outerOf(cls));
     // Class-method calls inside this class body: `User.find(id)`, `Foo.new(x)`.
     // The leading PascalCase identifier is the class being used.
     for (const method of cls.methods ?? []) {
@@ -79,28 +80,39 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
     if (r.fromEntity === cls.name && (r.fromLine === undefined || r.fromLine === cls.line)) emitTypeRefs(r.toEntity, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${r.fromField}` }, refs);
   }
 
-  for (const prop of cls.properties ?? []) {
-    if (prop.type) {
-      emitTypeRefs(prop.type, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${prop.name}` }, refs);
-    }
-  }
-
   // A type parameter the class binds (`class Squad<Car>`) is a placeholder in its supertypes and fields, not the project class of that name.
   dropShadowed(refs, start, shadow);
+
+  for (const prop of cls.properties ?? []) {
+    if (!prop.type) continue;
+    const at = refs.length;
+    emitTypeRefs(prop.type, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${prop.name}` }, refs);
+    // A static member never sees its class's type parameters, as a static method does not.
+    dropShadowed(refs, at, prop.isStatic ? undefined : shadow);
+  }
 
   for (const method of cls.methods ?? []) {
     emitFunctionRefs(method, filePath, language, `${classSymbol}.${method.name}`, cls.name, refs, shadow);
   }
 }
 
-/** The type parameters of the classes a class is declared inside (a Java inner class reads its outer class's). */
-function outerShadow(cls: ClassInfo, classes: readonly ClassInfo[]): ReadonlySet<string> | undefined {
-  let out: Set<string> | undefined;
-  for (const o of classes) {
-    if (o === cls || o.line > cls.line || o.endLine < cls.endLine || (o.line === cls.line && o.endLine === cls.endLine)) continue;
-    for (const n of boundNames(o) ?? []) (out ??= new Set()).add(n);
-  }
-  return out;
+/**
+ * The type parameters of the classes a class is declared inside (a Java inner class reads its outer class's), built
+ * once per file. A class a plugin marks `staticNested` sees none of them, and neither do the classes inside it.
+ */
+function outerShadows(classes: readonly ClassInfo[]): (cls: ClassInfo) => ReadonlySet<string> | undefined {
+  const generic = classes.filter((c) => boundNames(c));
+  if (generic.length === 0) return () => undefined;
+  const statics = classes.filter((c) => c.staticNested);
+  const holds = (o: ClassInfo, c: ClassInfo): boolean => o !== c && o.line <= c.line && c.endLine <= o.endLine && (o.line < c.line || c.endLine < o.endLine);
+  return (cls) => {
+    let out: Set<string> | undefined;
+    for (const o of generic) {
+      if (!holds(o, cls) || statics.some((s) => holds(o, s) && (s === cls || holds(s, cls)))) continue;
+      for (const n of boundNames(o)!) (out ??= new Set()).add(n);
+    }
+    return out;
+  };
 }
 
 /** The names a class's or function's own type-parameter list binds. */

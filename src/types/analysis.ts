@@ -2371,6 +2371,11 @@ export interface ClassInfo {
    * holds the same names where a plugin reads them for generic substitution. Omitted on a non-generic class.
    */
   typeParameterNames?: string[];
+  /**
+   * A class declared inside another that has no access to the outer class's type parameters (a Java `static` nested
+   * class or a nested interface, enum or record; a Kotlin nested class that is not `inner`). Omitted otherwise.
+   */
+  staticNested?: true;
   decorators: string[];
   methods: FunctionInfo[];
   properties: PropertyInfo[];
