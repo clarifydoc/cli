@@ -109,6 +109,12 @@ export interface ManifestFileContext {
    * the project (a module's build file reading the build's `gradle/libs.versions.toml`).
    */
   readAbove?(relativePath: string): Promise<string | null>;
+  /**
+   * The directories above the manifest's, nearest first, up to the project root. `below` is the manifest's directory
+   * relative to that one (posix; `packages/engine`), `read` a file in it (null when absent). For a lock a workspace
+   * root keeps for its members.
+   */
+  ancestors?(): Array<{ below: string; read(name: string): Promise<string | null> }>;
 }
 
 /** One manifest format of a package manager, read at the analyzed root and at every sub-project root. */

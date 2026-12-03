@@ -1,6 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
-import type { DeclaredPackage, PackageManagerSpec } from "../../../types/language-plugin.js";
+import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared, tomlSectionValue } from "../shared/declared-package.js";
+import { escapeRegex } from "../shared/path-utils.js";
 import { parsePipfileLock, parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
 /**
@@ -86,6 +87,36 @@ function tomlStringArray(text: string, start: number): { items: string[]; end: n
     else if (c === "]" && --depth === 0) return { items, end: i + 1 };
   }
   return { items, end: text.length };
+}
+
+/** `[tool.uv.workspace]`'s `members` or `exclude` globs, empty when the table or key is absent. */
+function uvWorkspaceGlobs(text: string, key: "members" | "exclude"): string[] {
+  const table = /^\[tool\.uv\.workspace\][ \t]*$/m.exec(text);
+  if (!table) return [];
+  const rest = text.slice(table.index + table[0].length);
+  const next = /^\[/m.exec(rest);
+  const body = next ? rest.slice(0, next.index) : rest;
+  const at = new RegExp(`^${key}[ \\t]*=[ \\t]*\\[`, "m").exec(body);
+  return at ? tomlStringArray(body, at.index + at[0].length - 1).items : [];
+}
+
+/** Whether the workspace glob `glob` names the directory `dir` (`*` one segment, `**` any depth). */
+function uvGlobCovers(glob: string, dir: string): boolean {
+  const g = glob.replace(/^\.\//, "").replace(/\/+$/, "");
+  const re = g.split("**").map((part) => part.split("*").map(escapeRegex).join("[^/]*")).join(".*");
+  return new RegExp(`^${re}$`).test(dir);
+}
+
+/** The `uv.lock` of the workspace whose members cover the manifest's directory, or null. */
+async function workspaceLock(file: { ancestors?: ManifestFileContext["ancestors"] }): Promise<string | null> {
+  for (const above of file.ancestors?.() ?? []) {
+    const root = await above.read("pyproject.toml");
+    if (!root || !/^\[tool\.uv\.workspace\]/m.test(root)) continue;
+    const covered = uvWorkspaceGlobs(root, "members").some((g) => uvGlobCovers(g, above.below)) && !uvWorkspaceGlobs(root, "exclude").some((g) => uvGlobCovers(g, above.below));
+    // The nearest workspace root decides: a member outside it is not in an outer one either.
+    return covered ? above.read("uv.lock") : null;
+  }
+  return null;
 }
 
 /** A TOML key as written (`fastapi`, `"zope.interface"`), unquoted. */
@@ -294,7 +325,7 @@ export const pypiPackageManager: PackageManagerSpec = {
       files: ["pyproject.toml"],
       async parse(text, file) {
         const pkgs = parsePyproject(text, file.declaredIn);
-        const lock = (await file.readSibling("poetry.lock")) ?? (await file.readSibling("uv.lock"));
+        const lock = (await file.readSibling("poetry.lock")) ?? (await file.readSibling("uv.lock")) ?? (await workspaceLock(file));
         return lock ? withLocked(pkgs, parseTomlPackageLock(lock)) : pkgs;
       },
       // `[project] name` (PEP 621) or Poetry's `[tool.poetry] name`.

@@ -149,3 +149,31 @@ describe("import ↔ distribution names", () => {
     expect(spec.importKey!(".yaml")).toBeNull();
   });
 });
+
+describe("a uv workspace member's lock", () => {
+  const lock = ['[[package]]', 'name = "flask"', 'version = "3.0.0"', ''].join("\n");
+  const root = (members: string, exclude = "") => `[tool.uv.workspace]\nmembers = [${members}]\n${exclude ? `exclude = [${exclude}]\n` : ""}`;
+  const member = ['[project]', 'name = "league-engine"', 'dependencies = ["flask>=2"]'].join("\n");
+  const versionOf = async (below: string, rootToml: string, files: Record<string, string> = { "uv.lock": lock }) =>
+    (
+      await pyproject.parse(member, {
+        declaredIn: `${below}/pyproject.toml`,
+        path: "pyproject.toml",
+        readSibling: async () => null,
+        ancestors: () => [{ below, read: async (n) => (n === "pyproject.toml" ? rootToml : files[n] ?? null) }],
+      })
+    )[0]?.resolvedVersion ?? null;
+
+  it("reads the root lock for a member the globs cover", async () => {
+    expect(await versionOf("packages/engine", root('"packages/*"'))).toBe("3.0.0");
+    expect(await versionOf("packages/engine", root('"packages/**"'))).toBe("3.0.0");
+  });
+
+  it("leaves a member outside the globs, an excluded one, or a root without a lock unresolved", async () => {
+    expect(await versionOf("tools/engine", root('"packages/*"'))).toBeNull();
+    expect(await versionOf("packages/engine", root('"packages/*"', '"packages/engine"'))).toBeNull();
+    expect(await versionOf("packages/engine", root('"packages/*"'), {})).toBeNull();
+    expect(await versionOf("packages/engine", "[project]\nname = \"x\"\n")).toBeNull();
+    expect(await versionOf("packages/a/engine", root('"packages/*"'))).toBeNull();
+  });
+});

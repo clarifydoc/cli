@@ -1,6 +1,6 @@
 import { readTextFile } from "./read-text-file.js";
 import { byOrdinal } from "./ordinal.js";
-import { resolve, join, dirname } from "path";
+import { resolve, join, dirname, relative, sep } from "path";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
 import type {
   ExternalPackage,
@@ -99,6 +99,19 @@ async function readAbove(dir: string, name: string, projectRoot: string): Promis
   }
 }
 
+/** The directories above `dir` up to `projectRoot`, nearest first, each with `dir` relative to it and a reader. */
+function ancestorDirs(dir: string, projectRoot: string): Array<{ below: string; read(name: string): Promise<string | null> }> {
+  const out: Array<{ below: string; read(name: string): Promise<string | null> }> = [];
+  const start = resolve(dir);
+  for (let current = start; current !== projectRoot && current.startsWith(projectRoot) && dirname(current) !== current;) {
+    current = dirname(current);
+    if (!current.startsWith(projectRoot)) break;
+    const here = current;
+    out.push({ below: relative(here, start).split(sep).join("/"), read: (name) => readIf(join(here, name)) });
+  }
+  return out;
+}
+
 async function readIf(absPath: string): Promise<string | null> {
   try {
     return await readTextFile(absPath);
@@ -155,6 +168,7 @@ async function readManifest(absRoot: string, rel: string, spec: PackageManifestS
       path,
       readSibling: (name) => readIf(join(absRoot, dirname(path), name)),
       readAbove: (name) => readAbove(join(absRoot, dirname(path)), name, projectRoot),
+      ancestors: () => ancestorDirs(join(absRoot, dirname(path)), projectRoot),
     }));
     if (spec.firstOnly) break;
   }
