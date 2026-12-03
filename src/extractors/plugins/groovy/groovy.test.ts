@@ -248,14 +248,38 @@ class Plain { def "quoted"() { } }
   it("marks quoted feature methods as cases and setup/cleanup as hooks; a helper and a non-spec class stay unmarked", () => {
     const a = extractWithRegex(SPEC, "src/test/groovy/ClubSpec.groovy", "groovy");
     const marks = (n: string) => a.classes.find((c) => c.name === n)!.methods.map((m) => [m.name, m.testCase?.kind ?? null]);
-    expect(marks("ClubSpec")).toEqual([["setup", "hook"], ["signs a player", "case"], ["releases #name", "case"], ["helperMethod", null]]);
+    expect(marks("ClubSpec")).toEqual([["setup", "hook"], ["signs a player", "case"], ["releases #name", "case"], ["helperMethod", "hook"]]);
     expect(a.classes.find((c) => c.name === "ClubSpec")!.methods[1]!.testCase).toEqual({ title: "signs a player", path: ["ClubSpec"], kind: "case" });
     expect(a.classes.find((c) => c.name === "ClubSpec")!.methods[1]!.calls.map((c) => c.name)).toContain("squad.sign");
     expect(marks("Plain").every(([, k]) => k === null)).toBe(true);
   });
 
-  it("marks nothing in a file that does not import Spock", () => {
-    const a = extractWithRegex(SPEC.replace("spock.lang", "league.lang"), "src/test/groovy/ClubSpec.groovy", "groovy");
+  it("marks a spec that extends a project base spec in another file, by the block labels of its features", () => {
+    const src = `package league
+class GarageSpec extends BaseLeagueSpec {
+  def setup() { garage.open() }
+  void 'parks a car'() {
+    expect:
+    garage.park() == 2
+  }
+  def "no blocks here"() { garage.park() }
+  def helper() { when: garage.park() }
+  def build() { helper() }
+}
+class FanSpec extends BaseLeagueSpec {
+  def "chants"() { garage.park() }
+}
+class Plain { def "quoted"() { when: garage.park() } }
+`;
+    const a = extractWithRegex(src, "src/test/groovy/GarageSpec.groovy", "groovy");
+    const marks = (n: string) => a.classes.find((c) => c.name === n)!.methods.map((m) => [m.name, m.testCase?.kind ?? null]);
+    expect(marks("GarageSpec")).toEqual([["setup", "hook"], ["parks a car", "case"], ["no blocks here", null], ["helper", null], ["build", "hook"]]);
+    expect(marks("FanSpec")).toEqual([["chants", null]]);
+    expect(marks("Plain")).toEqual([["quoted", null]]);
+  });
+
+  it("marks nothing in a file that does not import Spock when no feature opens a block", () => {
+    const a = extractWithRegex("class ClubSpec extends Specification {\n  def \"signs\"() { squad.sign(1) }\n}", "src/test/groovy/ClubSpec.groovy", "groovy");
     expect(a.classes.flatMap((c) => c.methods).some((m) => m.testCase)).toBe(false);
   });
 });

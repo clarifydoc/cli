@@ -25,8 +25,8 @@ const TYPE = String.raw`(?:(?:[a-z_]\w*\.)*[A-Z]\w*(?:\s*<[^()=]*?>)?|void|boole
 
 const DEF_METHOD = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:${MODIFIER}\s+)*def\s+(?:<[^>]+>\s+)?([A-Za-z_]\w*)\s*\(`);
 const TYPED_METHOD = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:${MODIFIER}\s+)*(?:<[^>]+>\s+)?${TYPE}\s+([A-Za-z_]\w*)\s*\(`);
-/** Spock feature method: `def "adds two numbers"() {`. */
-const SPOCK_FEATURE = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:${MODIFIER}\s+)*def\s+["']([^"']+)["']\s*\(`);
+/** Spock feature method: `def "adds two numbers"() {`, or `void 'adds two numbers'() {`. */
+const SPOCK_FEATURE = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:${MODIFIER}\s+)*(?:def|void)\s+["']([^"']+)["']\s*\(`);
 /** A closure-valued field: Grails 1.x/2.x controller actions (`def list = { … }`). */
 const CLOSURE_MEMBER = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:${MODIFIER}\s+)*def\s+([a-z_]\w*)\s*=\s*\{`);
 
