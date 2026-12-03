@@ -103,6 +103,19 @@ export function extensionFamily(path: string): string | null {
   return EXT_FAMILY.get(path.slice(dot + 1).toLowerCase()) ?? null;
 }
 
+/**
+ * The folders of a file's path from its own folder up to the root, innermost first, the root as `""`
+ * (`a/b/c.gd` → `a/b`, `a`, ``). A file at the root yields only `""`.
+ */
+export function* ancestorDirs(file: string): Generator<string> {
+  let dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+  for (;;) {
+    yield dir;
+    if (!dir) return;
+    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+  }
+}
+
 /** Character-level common-prefix length of two paths. */
 export function commonPrefixLength(a: string, b: string): number {
   const max = Math.min(a.length, b.length);

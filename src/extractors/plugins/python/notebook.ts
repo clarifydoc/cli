@@ -18,37 +18,54 @@ interface Notebook {
   metadata?: { kernelspec?: { language?: string; name?: string }; language_info?: { name?: string } };
 }
 
+/** What one language's REPL lines look like to `blankTopLevelLines`. */
+interface TopLevelRules {
+  /** The quote characters whose strings (and triple-quoted strings) hide the text inside them. */
+  quotes: string;
+  /** `#= … =#` block comments (Julia); otherwise `#` ends the line's code. */
+  blockComments: boolean;
+  /** A matching line is blanked when it sits outside every open bracket, string and block comment. */
+  isReplLine: (line: string) => boolean;
+  /** A blanked line ending in a backslash blanks the next line too (IPython magics). */
+  continuation: boolean;
+}
+
 /**
- * Blank the IPython magic lines of one cell: a line whose first character is `%` or `!` and that sits
- * outside any string, bracket or backslash continuation (`x = (a\n  % b)` and a line inside a triple-quoted
- * string stay), with the backslash-continued lines of the magic itself. `obj?` / `obj??` help lines go too.
+ * Blank the REPL lines of one cell: a line `rules.isReplLine` accepts that sits outside every open bracket and
+ * triple-quoted string (and block comment). `x = (a\n  % b)` and a line inside a triple-quoted string stay.
+ * `blankFirst` (a cell magic's own line) is blanked unconditionally.
  */
-function blankMagics(lines: string[], cellMagic: boolean): string[] {
+function blankTopLevelLines(lines: string[], rules: TopLevelRules, blankFirst = false): string[] {
   const out: string[] = [];
   let depth = 0;
   let quote: string | null = null; // an open triple-quoted string
-  let continued = false; // the previous (magic) line ended in a backslash
+  let comment = false; // an open `#= … =#` block
+  let continued = false; // the previous (blanked) line ended in a backslash
   lines.forEach((line, i) => {
-    if (i === 0 && cellMagic) {
+    if (i === 0 && blankFirst) {
       out.push("");
       return;
     }
-    const top = quote === null && depth === 0;
-    if (continued || (top && (/^\s*[%!]/.test(line) || /^\s*[\w.]+\?\??\s*$/.test(line)))) {
-      continued = /\\\s*$/.test(line);
+    const top = quote === null && !comment && depth === 0;
+    if (continued || (top && rules.isReplLine(line))) {
+      continued = rules.continuation && /\\\s*$/.test(line);
       out.push("");
       return;
     }
     out.push(line);
     for (let j = 0; j < line.length; j++) {
       const c = line[j]!;
+      if (comment) { if (c === "=" && line[j + 1] === "#") { comment = false; j++; } continue; }
       if (quote) {
         if (c === "\\") j++;
         else if (line.startsWith(quote, j)) { quote = null; j += 2; }
         continue;
       }
-      if (c === "#") break;
-      if (c === '"' || c === "'") {
+      if (c === "#") {
+        if (rules.blockComments && line[j + 1] === "=") { comment = true; j++; continue; }
+        break;
+      }
+      if (rules.quotes.includes(c)) {
         if (line.startsWith(c.repeat(3), j)) { quote = c.repeat(3); j += 2; continue; }
         for (j++; j < line.length && line[j] !== c; j++) if (line[j] === "\\") j++;
       } else if (c === "(" || c === "[" || c === "{") depth++;
@@ -57,6 +74,24 @@ function blankMagics(lines: string[], cellMagic: boolean): string[] {
   });
   return out;
 }
+
+/**
+ * Blank the IPython magic lines of one cell: a line whose first character is `%` or `!` and that sits
+ * outside any string, bracket or backslash continuation, with the backslash-continued lines of the magic itself.
+ * `obj?` / `obj??` help lines go too.
+ */
+const PYTHON_RULES: TopLevelRules = {
+  quotes: "'\"",
+  blockComments: false,
+  isReplLine: (line) => /^\s*[%!]/.test(line) || /^\s*[\w.]+\?\??\s*$/.test(line),
+  continuation: true,
+};
+
+/**
+ * Blank the REPL-mode lines of a Julia cell: a `;` (shell), `]` (package) or `?` (help) first character on a line. A `]`
+ * closing an open `[`, and a `?` continuing a ternary inside brackets, stay.
+ */
+const JULIA_RULES: TopLevelRules = { quotes: '"', blockComments: true, isReplLine: (line) => /^\s*[;\]?]/.test(line), continuation: false };
 
 function cellSource(cell: NotebookCell): string {
   const s = cell.source;
@@ -127,58 +162,19 @@ function sqlCellsPostExtract(cells: ReadonlyArray<{ n: number; start: number; li
 
 /**
  * A Julia-kernel notebook as the Julia it runs: the code cells one after the other, a line starting with `;` (shell),
- * `]` (package mode) or `?` (help) at the top level blanked (`blankJuliaModes`), so a notebook's `using Garage` and its `function`s are read as a `.jl` file.
+ * `]` (package mode) or `?` (help) at the top level blanked (`JULIA_RULES`), so a notebook's `using Garage` and its `function`s are read as a `.jl` file.
  */
 function notebookJulia(nb: Notebook): PreprocessOutcome | { skip: string } {
   const parts: string[] = [];
   let size = 0;
   for (const cell of nb.cells ?? []) {
     if (cell.cell_type !== "code") continue;
-    const text = blankJuliaModes(cellSource(cell).split(/\r?\n/)).join("\n");
+    const text = blankTopLevelLines(cellSource(cell).split(/\r?\n/), JULIA_RULES).join("\n");
     size += text.length;
     if (size > NOTEBOOK_MAX_CODE_CHARS) return { skip: "notebook code past the size limit" };
     parts.push(text);
   }
   return { sourceText: parts.join("\n\n") + "\n", language: "julia", codeOnly: true, postExtract: markLocal };
-}
-
-/**
- * Blank the REPL-mode lines of a Julia cell: a `;` (shell), `]` (package) or `?` (help) first character on a line outside
- * every open bracket, string and block comment. A `]` closing an open `[`, and
- * a `?` continuing a ternary inside brackets, stay.
- */
-function blankJuliaModes(lines: string[]): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let quote: string | null = null; // an open triple-quoted string
-  let comment = false; // an open `#= … =#` block
-  for (const line of lines) {
-    const top = quote === null && !comment && depth === 0;
-    if (top && /^\s*[;\]?]/.test(line)) {
-      out.push("");
-      continue;
-    }
-    out.push(line);
-    for (let j = 0; j < line.length; j++) {
-      const c = line[j]!;
-      if (comment) { if (c === "=" && line[j + 1] === "#") { comment = false; j++; } continue; }
-      if (quote) {
-        if (c === "\\") j++;
-        else if (line.startsWith(quote, j)) { quote = null; j += 2; }
-        continue;
-      }
-      if (c === "#") {
-        if (line[j + 1] === "=") { comment = true; j++; continue; }
-        break;
-      }
-      if (c === '"') {
-        if (line.startsWith('"""', j)) { quote = '"""'; j += 2; continue; }
-        for (j++; j < line.length && line[j] !== '"'; j++) if (line[j] === "\\") j++;
-      } else if (c === "(" || c === "[" || c === "{") depth++;
-      else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
-    }
-  }
-  return out;
 }
 
 /** A notebook's own definitions are link targets for the notebook's calls only (`FileAnalysis.localDefinitions`). */
@@ -229,7 +225,7 @@ export function notebookPython(rawSource: string): PreprocessOutcome | { skip: s
       continue;
     }
     if (first && !PYTHON_CELL_MAGICS.has(first[1]!.toLowerCase())) continue;
-    const kept = blankMagics(lines, first !== null);
+    const kept = blankTopLevelLines(lines, PYTHON_RULES, first !== null);
     const text = kept.join("\n");
     size += text.length;
     if (size > NOTEBOOK_MAX_CODE_CHARS) return { skip: "notebook code past the size limit" };

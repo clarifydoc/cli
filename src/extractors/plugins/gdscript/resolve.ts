@@ -1,3 +1,6 @@
+import { posix } from "node:path";
+import { ancestorDirs } from "../shared/path-utils.js";
+
 /**
  * The script a `res://` (or relative) path of a GDScript import names, from the project's files alone. `res://` is the
  * folder of `project.godot`, which no plugin reads as a file: the path is tried from the importing file's folder
@@ -7,21 +10,16 @@
  */
 export function resolveGdscriptImport(importingFile: string, source: string, _specifier: string | undefined, hasFile: (path: string) => boolean): string | null {
   if (!/\.gd$/.test(source)) return null;
-  const dir = importingFile.includes("/") ? importingFile.slice(0, importingFile.lastIndexOf("/")) : "";
   if (!source.startsWith("res://")) {
-    const parts = (dir ? dir.split("/") : []).concat(source.split("/"));
-    const out: string[] = [];
-    for (const p of parts) {
-      if (p === "..") out.pop();
-      else if (p !== "." && p !== "") out.push(p);
-    }
-    const joined = out.join("/");
+    const dir = importingFile.includes("/") ? importingFile.slice(0, importingFile.lastIndexOf("/")) : "";
+    // A `..` above the root is dropped, as the folder walk below stops at the root.
+    const joined = posix.normalize(posix.join(dir, source)).replace(/^(?:\.\.\/)+/, "");
     return hasFile(joined) ? joined : null;
   }
   const rel = source.slice("res://".length).replace(/^\/+/, "");
-  for (let d = dir; ; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "") {
+  for (const d of ancestorDirs(importingFile)) {
     const candidate = d ? `${d}/${rel}` : rel;
     if (hasFile(candidate)) return candidate;
-    if (!d) return null;
   }
+  return null;
 }
