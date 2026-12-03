@@ -1805,8 +1805,7 @@ const SPEC_JOIN_CLASS_SUFFIX_RE = /(Test|Tests|Spec|IT)\.\w+$/;
 
 /** Whether `def` (in `file`) makes an API call to `path` — the caller of an endpoint, never its handler. */
 function sendsRequestTo(file: string, def: SymbolDef, path: string, ctx: LinkContext): boolean {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const rows = ctx.analysisByFile.get(file)?.dataSources;
+  const rows = analysisByFileOf(ctx).get(file)?.dataSources;
   if (!rows?.length) return false;
   const key = normalizeRoutePath(path);
   const end = def.endLine ?? def.line;
@@ -6228,8 +6227,7 @@ function resolveCallToDefinition(
 /** Whether a link's target is a function declared at global scope: in no class and in no namespace. */
 function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
   if (link.targetSymbol.includes(".") || link.targetSymbol.includes("::")) return false;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const target = ctx.analysisByFile.get(link.targetFile);
+  const target = analysisByFileOf(ctx).get(link.targetFile);
   const fn = target?.functions.find((f) => f.line === link.targetLine && !f.name.includes("."));
   if (!fn) return false;
   return !(fn.namespace ?? target!.declaredNamespace);

@@ -8,14 +8,8 @@
 import { readFileSync } from "fs";
 import { posix } from "path";
 import type { Language } from "../types/analysis.js";
-import { FRAGMENT_CLAIMS, manifestFor } from "../extractors/registry.js";
-
-/** The extension of a posix path, lowercased, with its dot ("" when none). */
-function extensionOf(path: string): string {
-  const slash = path.lastIndexOf("/");
-  const dot = path.lastIndexOf(".");
-  return dot > slash ? path.slice(dot).toLowerCase() : "";
-}
+import { FRAGMENT_CLAIMS, manifestFor, type FragmentClaim } from "../extractors/registry.js";
+import { extensionOf } from "./file-extension.js";
 
 /** Whether `path` is a file of an extension some plugin reads only when included. */
 export function isFragmentCandidate(path: string): boolean {
@@ -23,9 +17,8 @@ export function isFragmentCandidate(path: string): boolean {
 }
 
 /** The language that reads a claimed fragment, and whether the file is a data table (its macro calls are no function calls). */
-export function fragmentClaim(path: string): { language: Language; dataOnly: boolean } | undefined {
-  const claim = FRAGMENT_CLAIMS.get(extensionOf(path));
-  return claim ? { language: claim.language, dataOnly: claim.dataOnly } : undefined;
+export function fragmentClaim(path: string): FragmentClaim | undefined {
+  return FRAGMENT_CLAIMS.get(extensionOf(path));
 }
 
 /** An include as written, cleaned of separators and a leading `./`; null for a path no include may mean (absolute, drive, NUL). */
@@ -34,18 +27,33 @@ function cleanSpelling(spelled: string): string | null {
   return !cleaned || cleaned.includes("\0") || /^[/]/.test(cleaned) || /^[A-Za-z]:/.test(cleaned) ? null : cleaned;
 }
 
+/** One extension's candidates, indexed once: a membership set and the paths by final path segment, in candidate order. */
+interface FragmentIndex {
+  files: ReadonlySet<string>;
+  byName: ReadonlyMap<string, readonly string[]>;
+}
+
+function indexFragments(files: readonly string[]): FragmentIndex {
+  const byName = new Map<string, string[]>();
+  for (const f of files) {
+    const name = f.slice(f.lastIndexOf("/") + 1);
+    (byName.get(name) ?? byName.set(name, []).get(name)!).push(f);
+  }
+  return { files: new Set(files), byName };
+}
+
 /**
  * The candidate an include written `spelled` from a file in `fromDir` means: the file at that path from the includer's
  * directory; else, only when exactly one candidate's path ends with it, that file (an include directory completes the
  * path). Two files ending alike name nothing.
  */
-function named(spelled: string, fromDir: string, files: readonly string[]): string | undefined {
+function named(spelled: string, fromDir: string, index: FragmentIndex): string | undefined {
   const cleaned = cleanSpelling(spelled);
   if (!cleaned) return undefined;
   const beside = posix.normalize(posix.join(fromDir, cleaned));
-  if (files.includes(beside)) return beside;
+  if (index.files.has(beside)) return beside;
   if (cleaned.startsWith("../")) return undefined;
-  const ends = files.filter((c) => c === cleaned || c.endsWith(`/${cleaned}`));
+  const ends = (index.byName.get(cleaned.slice(cleaned.lastIndexOf("/") + 1)) ?? []).filter((c) => c === cleaned || c.endsWith(`/${cleaned}`));
   return ends.length === 1 ? ends[0] : undefined;
 }
 
@@ -76,6 +84,7 @@ export function claimedFragments(
     const ext = extensionOf(c);
     (byExt.get(ext) ?? byExt.set(ext, []).get(ext)!).push(c);
   }
+  const indexes = new Map([...byExt].map(([ext, files]) => [ext, indexFragments(files)]));
   const queue: Array<{ relativePath: string; absolutePath: string; family: string }> = [];
   const families = new Set([...byExt.keys()].map((e) => FRAGMENT_CLAIMS.get(e)!.family));
   for (const f of includers) {
@@ -87,13 +96,13 @@ export function claimedFragments(
     const text = read(from.absolutePath);
     if (!text) continue;
     const dir = posix.dirname(from.relativePath);
-    for (const [ext, files] of byExt) {
+    for (const [ext, index] of indexes) {
       const claim = FRAGMENT_CLAIMS.get(ext)!;
       if (claim.family !== from.family) continue;
       const spellings = claim.includes(text, ext);
       if (spellings.length === 0) continue;
       for (const spelled of spellings) {
-        const file = named(spelled, dir, files);
+        const file = named(spelled, dir, index);
         if (!file || claimed.has(file) || file === from.relativePath) continue;
         claimed.add(file);
         queue.push({ relativePath: file, absolutePath: `${root}/${file}`, family: claim.family });

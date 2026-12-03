@@ -8,6 +8,7 @@ import { CODE_LANGUAGES, FRAGMENT_CLAIMS, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PA
 import { loadIgnorePatterns, isIgnored, ignoredDirectories } from "./clarifydoc-ignore.js";
 import { ensureLanguagesLoaded, preprocessFile } from "../extractors/registry.js";
 import { claimedFragments, fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
+import { extensionOf } from "./file-extension.js";
 
 /**
  * Files that hold secrets by their kind — skipped silently and reported
@@ -393,7 +394,7 @@ export async function discoverFiles(
       continue;
     }
     if (!language) {
-      if (UNCLAIMED_CODE_EXTENSIONS.has(getExtension(relativePath)) && !isIgnored(absolutePath, root, ignorePatterns)) unreadCode.push(relativePath);
+      if (UNCLAIMED_CODE_EXTENSIONS.has(extensionOf(relativePath)) && !isIgnored(absolutePath, root, ignorePatterns)) unreadCode.push(relativePath);
       continue;
     }
     admit(absolutePath, relativePath, language);
@@ -404,7 +405,7 @@ export async function discoverFiles(
     const claimed = claimedFragments(root, fragments.map((f) => f.relativePath), results);
     for (const f of fragments) {
       // A fragment its owner reads (an `.inc` holding PHP) stays the owner's, whoever includes it.
-      const owned = claimed.has(f.relativePath) && f.language !== null && (await ownerReads(f.language, f.absolutePath, f.relativePath));
+      const owned = claimed.has(f.relativePath) && f.language !== null && (await ownerReads(f.language, f.absolutePath, f.relativePath, root));
       const language = claimed.has(f.relativePath) && !owned ? fragmentClaim(f.relativePath)!.language : f.language;
       if (language) admit(f.absolutePath, f.relativePath, language);
     }
@@ -423,11 +424,11 @@ export async function discoverFiles(
 }
 
 /** Whether the plugin that owns a file's extension reads it (its `preprocess` does not skip it). */
-async function ownerReads(language: Language, absolutePath: string, relativePath: string): Promise<boolean> {
+async function ownerReads(language: Language, absolutePath: string, relativePath: string, root: string): Promise<boolean> {
   const text = readText(absolutePath);
   if (!text) return false;
   await ensureLanguagesLoaded([language]);
-  const outcome = await preprocessFile(language, text, relativePath, { absolutePath, projectRoot: "" });
+  const outcome = await preprocessFile(language, text, relativePath, { absolutePath, projectRoot: root });
   return !(outcome && "skip" in outcome);
 }
 
@@ -566,12 +567,6 @@ function refusedScriptLink(linkPath: string, realRoot: string): boolean {
   return shebangScriptLanguage(target) !== null;
 }
 
-/** The lowercased extension including the dot, or empty when there is none. */
-function getExtension(filePath: string): string {
-  const lastDot = filePath.lastIndexOf(".");
-  return lastDot >= 0 ? filePath.slice(lastDot).toLowerCase() : "";
-}
-
 /** Get unique extensions found in a directory (for framework detection) */
 export async function getFileExtensions(
   projectRoot: string,
@@ -584,7 +579,7 @@ export async function getFileExtensions(
 
   const extensions = new Set<string>();
   for (const f of files) {
-    const ext = getExtension(f);
+    const ext = extensionOf(f);
     if (ext) extensions.add(ext);
   }
   return extensions;

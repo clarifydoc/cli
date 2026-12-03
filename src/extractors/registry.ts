@@ -395,18 +395,21 @@ export const NAMED_FILE_LANGUAGE: ReadonlyMap<string, Language> =
 
 const ADOPTER_BY_SUFFIX: ReadonlyMap<string, Language> = claimTable(ALL_MANIFESTS, (m) => m.adoptsSuffixes ?? [], "Adopted suffix");
 
-/**
- * Fragment extensions (`includedFragments`) by extension: the language that reads such a file once a file of its family
- * includes it, and how that family spells an include. One claim per extension (`claimTable` throws on a second).
- */
-export const FRAGMENT_CLAIMS: ReadonlyMap<string, {
+/** What one fragment extension is claimed for: the reading language, its family and how that family spells an include. */
+export interface FragmentClaim {
   language: Language;
   family: string;
   includes(text: string, extension: string): readonly string[];
   dataOnly: boolean;
-}> = (() => {
+}
+
+/**
+ * Fragment extensions (`includedFragments`) by extension: the language that reads such a file once a file of its family
+ * includes it, and how that family spells an include. One claim per extension (`claimTable` throws on a second).
+ */
+export const FRAGMENT_CLAIMS: ReadonlyMap<string, FragmentClaim> = (() => {
   const owners = claimTable(ALL_MANIFESTS, (m) => m.includedFragments?.extensions ?? [], "Fragment extension");
-  const out = new Map<string, { language: Language; family: string; includes(text: string, extension: string): readonly string[]; dataOnly: boolean }>();
+  const out = new Map<string, FragmentClaim>();
   for (const manifest of ALL_MANIFESTS) {
     const spec = manifest.includedFragments;
     if (!spec) continue;
@@ -474,10 +477,10 @@ export function claimShebangInterpreters(
 export const SHEBANG_INTERPRETERS: ReadonlyArray<{ language: Language; pattern: RegExp }> =
   claimShebangInterpreters(ALL_MANIFESTS);
 
-/** The folders, besides the usual script ones, where an extension-less script is read (`shebangScriptDirs`). */
 /** Languages that run only in a client and serve no endpoint (`clientOnly`). */
 export const CLIENT_ONLY_LANGUAGES: ReadonlySet<Language> = new Set(ALL_MANIFESTS.filter((m) => m.clientOnly).map((m) => m.language));
 
+/** The folders, besides the usual script ones, where an extension-less script is read (`shebangScriptDirs`). */
 export const SHEBANG_EXTRA_SCRIPT_DIRS: readonly string[] = [...new Set(ALL_MANIFESTS.flatMap((m) => m.shebangScriptDirs ?? []))].sort();
 
 /**
