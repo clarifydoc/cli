@@ -18,6 +18,7 @@ export const cManifest: LanguagePluginManifest = {
   family: "cfam",
   packageEcosystems: ["vcpkg", "conan"],
   parsing: "regex",
+  libraryFolders: ["deps"],
   extensions: [".c"],
   vendoredBanners: C_FAMILY_LIBRARY_BANNERS,
   // `#include "helpers.h"` puts what `helpers.h` declares in scope; `helpers.c` holds the bodies.

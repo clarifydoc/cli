@@ -1,5 +1,6 @@
-import { readFile, writeFile, stat, mkdir, rename, unlink } from "fs/promises";
+import { readFile, writeFile, stat, mkdir, unlink } from "fs/promises";
 import { createReadStream, existsSync } from "fs";
+import { atomicWrite } from "./output-writer.js";
 import { readSourceText } from "./read-text-file.js";
 import { createHash } from "crypto";
 import { join, resolve, sep } from "path";
@@ -158,32 +159,15 @@ export async function loadManifest(outputDir: string): Promise<Manifest | null> 
   }
 }
 
-/**
- * Save the manifest atomically: write a temp file then rename. On Windows
- * `rename` over an existing file works but a transient lock can cause
- * EACCES — we retry once via overwrite-and-unlink as fallback.
- */
+/** Save the manifest atomically: a temp file beside it, renamed over it (with the writer's Windows retries). */
 export async function saveManifest(outputDir: string, manifest: Manifest): Promise<void> {
   const dir = resolve(outputDir);
   await mkdir(dir, { recursive: true });
-  const finalPath = join(dir, MANIFEST_NAME);
-  const tmpPath = join(dir, `${MANIFEST_NAME}.${process.pid}.tmp`);
 
   // Entries arrive in the order files finished: sorted, two runs over the same tree write the same bytes.
   const sorted = <T>(of: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(of).sort(([x], [y]) => byOrdinal(x, y)));
   const body = JSON.stringify({ ...manifest, entries: sorted(manifest.entries), ...(manifest.skipped ? { skipped: sorted(manifest.skipped) } : {}) }, null, 2);
-  await writeFile(tmpPath, body, "utf-8");
-  try {
-    await rename(tmpPath, finalPath);
-  } catch (err) {
-    // Windows fallback: overwrite then drop the temp file.
-    try {
-      await writeFile(finalPath, body, "utf-8");
-      await unlink(tmpPath).catch(() => undefined);
-    } catch {
-      throw err;
-    }
-  }
+  await atomicWrite(join(dir, MANIFEST_NAME), (partial) => writeFile(partial, body, "utf-8"));
 }
 
 /**

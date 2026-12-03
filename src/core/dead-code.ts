@@ -1,5 +1,5 @@
 import { vendoredMinoritySet } from "./security-scanner.js";
-import { isApiContractLanguage } from "../extractors/registry.js";
+import { isApiContractLanguage, LIBRARY_FOLDERS } from "../extractors/registry.js";
 import { DEAD_CODE_ENTRY_LIMIT } from "../types/analysis.js";
 import type {
   Confidence,
@@ -70,9 +70,6 @@ const CONVENTION_SEGMENT_RE =
  *  marketplace's `vendors/` module), and discovery already skips `vendor/`. */
 const VENDORED_SEGMENT_RE = /^(?:node_modules|bower_components|jspm_packages|vendored|third[-_]?party|thirdparty)$/i;
 
-/** A folder bundling libraries, one subfolder each (see `conventionRoots`). */
-const LIBRARY_FOLDER_RE = /^deps$/i;
-
 /** Static-asset containers; a `plugins`/`lib(s)` dir below one holds vendored
  *  browser libraries (`public/js/plugins/ckeditor`), not authored code. */
 const ASSETS_SEGMENT_RE = /^(?:public|static|assets|wwwroot|htdocs)$/i;
@@ -82,9 +79,9 @@ const ASSET_LIB_SEGMENT_RE = /^(?:plugins|libs?)$/i;
  *  convention. Shallowest-wins pruning happens in the caller's merge. */
 export function conventionRoots(filePaths: string[], segmentRe: RegExp = CONVENTION_SEGMENT_RE): string[] {
   const roots = new Set<string>();
-  // A `deps/` folder: the libraries of a C or Node project bundled one folder each, the sources a build fetches into an Erlang or
-  // Elixir tree. The name alone says too little (a Python web app's `deps/` holds its own request dependencies), so it is a root only
-  // when code sits in two or more of its subfolders — one library per folder — never when its modules lie directly in it.
+  // A library folder the plugins declare (`libraryFolders`, e.g. `deps/`): libraries bundled one folder each. The name alone says
+  // too little (another ecosystem's `deps/` holds its own request dependencies), so it is a root only when code sits in two or
+  // more of its subfolders — one library per folder — never when its modules lie directly in it.
   const libraries = new Map<string, Set<string>>();
   for (const f of filePaths) {
     const segs = f.replace(/\\/g, "/").split("/");
@@ -95,7 +92,7 @@ export function conventionRoots(filePaths: string[], segmentRe: RegExp = CONVENT
         roots.add(segs.slice(0, i + 1).join("/"));
         break;
       }
-      if (LIBRARY_FOLDER_RE.test(seg) && i + 2 < segs.length) {
+      if (i + 2 < segs.length && LIBRARY_FOLDERS.has(seg.toLowerCase())) {
         const root = segs.slice(0, i + 1).join("/");
         (libraries.get(root) ?? libraries.set(root, new Set()).get(root)!).add(segs[i + 1]!);
       }

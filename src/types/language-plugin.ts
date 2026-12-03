@@ -2239,6 +2239,13 @@ export interface LanguagePluginManifest {
    */
   projectMarkers?: readonly ProjectMarkerSpec[];
   /**
+   * Folder names that bundle libraries one subfolder each in this language's trees (`deps` for the sources a C build
+   * vendors or an Erlang/Elixir build fetches). The name alone says too little (another ecosystem's `deps/` holds its
+   * own modules), so the folder counts as vendored only where code sits in two or more of its subfolders.
+   * Compared case-insensitively; the registry unions every plugin's names (`LIBRARY_FOLDERS`).
+   */
+  libraryFolders?: readonly string[];
+  /**
    * Package managers this plugin owns — manifest parsers and import matching
    * (see `PackageManagerSpec`). Family plugins attach them to ONE member.
    */

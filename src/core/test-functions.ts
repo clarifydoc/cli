@@ -18,7 +18,7 @@ import { resolveImportSource } from "./import-index.js";
 import { byOrdinal } from "./ordinal.js";
 import { isTestFile } from "./test-file-detector.js";
 import { functionIds } from "./owner-paths.js";
-import { inheritanceIndex } from "./overrides.js";
+import { descendants, inheritanceIndex } from "./overrides.js";
 
 /** Every test function of the analysis, by file, in source order. Files without one are left out. */
 export function collectTestFunctions(analyses: readonly FileAnalysis[]): Record<string, TestFunctionRow[]> {
@@ -535,15 +535,12 @@ export function testStandIn(summary: ReachSummary, testCode: TestCodeIndex): (fi
     const dir = f.slice(0, f.lastIndexOf("/") + 1);
     (byFolder.get(dir) ?? byFolder.set(dir, []).get(dir)!).push(f);
   }
-  // The classes below a class, transitively (the class graph's `extends` / `implements` edges), by `file::Owner.Name`.
-  const hierarchy = summary.classGraph ? inheritanceIndex(summary.classGraph) : undefined;
+  // The classes below a class, transitively (the class graph's `extends` / `implements` edges), by `file::Owner.Name`;
+  // the index is built when a stand-in first needs it.
+  let hierarchy: ReturnType<typeof inheritanceIndex> | undefined;
   const subclassesOf = (id: string): string[] => {
-    const queue = [id];
-    const seen = new Set(queue);
-    for (let i = 0; i < queue.length && seen.size <= 500; i++) {
-      for (const child of hierarchy?.children.get(queue[i]) ?? []) if (!seen.has(child)) { seen.add(child); queue.push(child); }
-    }
-    return queue.slice(1);
+    if (!summary.classGraph) return [];
+    return descendants((hierarchy ??= inheritanceIndex(summary.classGraph)), id, 500);
   };
   const memo = new Map<string, ReadonlyArray<{ file: string; symbol: string; line: number }>>();
   const compute = (file: string, symbol: string): ReadonlyArray<{ file: string; symbol: string; line: number }> => {

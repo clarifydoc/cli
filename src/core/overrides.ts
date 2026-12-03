@@ -52,6 +52,19 @@ export function inheritanceIndex(graph: ClassGraph | undefined): InheritanceInde
   return { parents, children };
 }
 
+/**
+ * The classes below `id`, transitively and nearest first (the inheritance edges), by class id. The walk stops once
+ * `cap` classes are seen, so a very wide hierarchy answers with a prefix of it.
+ */
+export function descendants(index: InheritanceIndex, id: ClassId, cap: number): ClassId[] {
+  const queue = [id];
+  const seen = new Set(queue);
+  for (let i = 0; i < queue.length && seen.size <= cap; i++) {
+    for (const child of index.children.get(queue[i]!) ?? []) if (!seen.has(child)) { seen.add(child); queue.push(child); }
+  }
+  return queue.slice(1);
+}
+
 const classId = (file: string, name: string): ClassId => `${file}::${name}`;
 const splitId = (id: ClassId): { file: string; name: string } => {
   const at = id.indexOf("::"); // a path holds no `::`, a class name may (`League::Club`)

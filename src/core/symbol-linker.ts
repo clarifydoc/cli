@@ -746,6 +746,8 @@ export function buildSymbolLinks(
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);
       deduped.push(link);
+      // The analyzer dedupes again after later passes: the links carry their twin caller to those keys.
+      if (twin) markTwinCaller(link, twin);
     } else {
       const existing = deduped[existingIdx]!;
       const existingRank = existing.confidence ? CONFIDENCE_RANK[existing.confidence] : 0;
@@ -758,14 +760,13 @@ export function buildSymbolLinks(
       // never at a line of the other kind (a macro use does not spell the call, a spelled call is no macro use).
       const sameKind = !!existing.viaMacro === !!link.viaMacro;
       const earliest = sameKind ? Math.min(existing.sourceLine, link.sourceLine) : winner.sourceLine;
-      deduped[existingIdx] = Number.isFinite(earliest) && winner.sourceLine !== earliest ? { ...winner, sourceLine: earliest } : winner;
+      const kept = Number.isFinite(earliest) && winner.sourceLine !== earliest ? { ...winner, sourceLine: earliest } : winner;
+      if (kept !== existing) {
+        const keptTwin = kept === link ? twin : callerTwin(kept);
+        if (keptTwin) markTwinCaller(kept, keptTwin);
+      }
+      deduped[existingIdx] = kept;
     }
-  }
-
-  // The analyzer dedupes again after later passes: the links carry their twin caller to those keys.
-  for (let i = 0; i < deduped.length; i++) {
-    const twin = callerTwin(deduped[i]!);
-    if (twin) markTwinCaller(deduped[i]!, twin);
   }
   annotateTypeArguments(deduped, ctx);
   return deduped;

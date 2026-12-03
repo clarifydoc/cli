@@ -977,6 +977,8 @@ export const PACKAGE_MANAGERS: readonly PackageManagerSpec[] = ALL_MANIFESTS.fla
  * A kind stated with two priorities is a plugin conflict and throws at load.
  */
 export const PROJECT_MARKERS: readonly ProjectMarkerSpec[] = ALL_MANIFESTS.flatMap((m) => m.projectMarkers ?? []);
+/** The folder names plugins declare as library bundles (`LanguagePluginManifest.libraryFolders`), lower-cased. */
+export const LIBRARY_FOLDERS: ReadonlySet<string> = new Set(ALL_MANIFESTS.flatMap((m) => m.libraryFolders ?? []).map((n) => n.toLowerCase()));
 export const PROJECT_KIND_PRIORITY: readonly string[] = (() => {
   const byKind = new Map<string, number>();
   for (const marker of PROJECT_MARKERS) {

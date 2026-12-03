@@ -70,6 +70,7 @@ export const cppManifest: LanguagePluginManifest = {
   packageEcosystems: ["vcpkg", "conan"],
   parsing: "regex",
   // `.cu` / `.cuh`: CUDA — C++ plus kernel qualifiers and `<<<…>>>` launches (see index.ts).
+  libraryFolders: ["deps"],
   extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".ipp", ".tpp"],
   vendoredBanners: C_FAMILY_LIBRARY_BANNERS,
   // `#include "helpers.h"` puts what the header declares in scope; `helpers.cc` holds the bodies.

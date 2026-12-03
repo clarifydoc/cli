@@ -22,6 +22,7 @@ export const elixirManifest: LanguagePluginManifest = {
   parsing: "regex",
   // Read by the `tree-sitter:elixir` front end only (meta.treeSitter).
   grammar: { variants: { elixir: { pkg: "tree-sitter-elixir", wasm: "tree-sitter-elixir.wasm" } } },
+  libraryFolders: ["deps"],
   extensions: [".ex", ".exs"],
   // A module is named whole (`File.Error`, an alias expanded): never a project module sharing its last segment.
   wholeTypeNames: true,

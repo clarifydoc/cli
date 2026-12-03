@@ -164,6 +164,11 @@ export async function atomicWrite(outPath: string, write: (partial: string) => P
   }
 }
 
+/** The codes a rename over an existing file fails with while a Windows reader or scanner holds it for a moment. */
+const TRANSIENT_RENAME = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_RETRIES = 3;
+const retryDelay = (attempt: number): number => 50 * (attempt + 1);
+
 /** A rename over an existing file that a Windows reader or scanner holds for a moment fails with EPERM/EBUSY/EACCES; retried a few times. */
 async function renameReplacing(from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -171,14 +176,26 @@ async function renameReplacing(from: string, to: string): Promise<void> {
       await rename(from, to);
       return;
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (attempt >= 3 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw err;
-      await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+      if (attempt >= RENAME_RETRIES || !TRANSIENT_RENAME.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
+      await new Promise((r) => setTimeout(r, retryDelay(attempt)));
     }
   }
 }
 
-/** `atomicWrite` for a worker thread, which has nothing else in hand. */
+/** `renameReplacing` for a worker thread: the same retries, waiting on the thread. */
+function renameReplacingSync(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      if (attempt >= RENAME_RETRIES || !TRANSIENT_RENAME.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelay(attempt));
+    }
+  }
+}
+
+/** `atomicWrite` for a worker thread, which has nothing else in hand: the same shape, synchronously. */
 function atomicWriteSync(outPath: string, data: Uint8Array): void {
   const partial = partialPathOf(outPath);
   try {
@@ -189,7 +206,7 @@ function atomicWriteSync(outPath: string, data: Uint8Array): void {
       mkdirSync(dirname(outPath), { recursive: true });
       writeFileSync(partial, data);
     }
-    renameSync(partial, outPath);
+    renameReplacingSync(partial, outPath);
   } catch (err) {
     rmSync(partial, { force: true });
     throw err;

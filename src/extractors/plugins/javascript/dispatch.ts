@@ -864,6 +864,11 @@ export class JsPropCallbackResolver implements DispatchResolver {
           return handler === prop && (freeName || !destructuresProps(child, el.line));
         });
         if (callers.length === 0 && inMarkup) callers.push({ symbol: "<template>", line: inMarkup.line, callName: cleanHandler(inMarkup.handler!) ?? prop });
+        // Each target's usage sites, once per `file:line` (one list per target, not one scan per link).
+        const usageOf = new Map(targets.map((t) => {
+          const seenAt = new Set<string>();
+          return [t, t.usage.filter((u) => !seenAt.has(`${u.file}:${u.line}`) && seenAt.add(`${u.file}:${u.line}`))] as const;
+        }));
         for (const c of callers) {
           for (const t of targets) {
             links.push({
@@ -875,7 +880,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
               targetSymbol: t.span.symbol,
               targetLine: t.span.line,
               confidence: "INFERRED",
-              viaUsage: t.usage.filter((u, i) => t.usage.findIndex((x) => x.file === u.file && x.line === u.line) === i),
+              viaUsage: [...usageOf.get(t)!],
             });
           }
         }
