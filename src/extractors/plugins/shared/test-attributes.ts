@@ -44,3 +44,15 @@ export function scopeTestMarks(_functions: readonly FunctionInfo[], classes: rea
     for (const m of cls.methods) if (m.testCase) m.testCase.path = path;
   }
 }
+
+/**
+ * The methods of a spec file's other classes stand for the spec: a file with marked cases credits only those, so a fake the cases
+ * drive or a helper beside the spec is a hook of `host`, which its cases run through. A class `skip` names is left alone; a method
+ * already marked, or one the reading made up, stays as it is.
+ */
+export function markSupportHooks(host: ClassInfo, classes: readonly ClassInfo[], skip: (cls: ClassInfo) => boolean): void {
+  for (const cls of classes) {
+    if (skip(cls)) continue;
+    for (const m of cls.methods) if (!m.testCase && !m.synthetic) m.testCase = { title: m.name, path: [host.name], kind: "hook" };
+  }
+}

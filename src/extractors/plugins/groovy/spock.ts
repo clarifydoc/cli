@@ -1,6 +1,7 @@
 import type { ClassInfo } from "../../../types/analysis.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { markSupportHooks } from "../shared/test-attributes.js";
 
 /**
  * Spock: a feature method is a method named by a string (`def "signs a player"() { given: … when: … then: … }`) of a class extending
@@ -43,6 +44,7 @@ export function markSpockTests(lines: readonly string[], classes: readonly Class
   const imports = lines.some((l) => l.includes("spock.") && /^\s*import\s+(?:static\s+)?spock\./.test(l));
   // A base-spec spec is told by its features alone, so only where the file is test code (production Groovy has quoted names and `when:` map keys).
   const testCode = imports || isTestFile(filePath, "groovy");
+  if (!testCode) return;
   const marked: ClassInfo[] = [];
   let code: string[] | undefined;
   for (const cls of classes) {
@@ -67,11 +69,5 @@ export function markSpockTests(lines: readonly string[], classes: readonly Class
   }
   // A marked file credits only its cases, so the other classes of the file (a nested `static class` the framework calls back, a
   // helper beside the spec) stand for the spec: their methods are hooks of the first spec, which its cases run through.
-  if (marked.length) {
-    const host = marked[0]!;
-    for (const cls of classes) {
-      if (marked.includes(cls)) continue;
-      for (const m of cls.methods) if (!m.testCase && !m.synthetic) m.testCase = { title: m.name, path: [host.name], kind: "hook" };
-    }
-  }
+  if (marked.length) markSupportHooks(marked[0]!, classes, (cls) => marked.includes(cls));
 }

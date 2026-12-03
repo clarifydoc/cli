@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { ClassInfo } from "../../../types/analysis.js";
 import { unquoteTitle } from "../shared/test-title.js";
+import { markSupportHooks } from "../shared/test-attributes.js";
 
 /**
  * Kotest specs: a test is a lambda handed to a registration call inside the spec class's constructor argument
@@ -109,8 +110,5 @@ export function kotestRegistrations(body: Node): Array<KotestRegistration & { su
 export function kotestSupportHooks(classes: readonly ClassInfo[]): void {
   const specs = classes.filter((c) => c.methods.some((m) => m.name === "constructor" && m.testCase?.kind === "hook"));
   if (!specs.length) return;
-  for (const cls of classes) {
-    if (specs.includes(cls) || cls.methods.some((m) => m.testCase)) continue;
-    for (const m of cls.methods) if (!m.synthetic) m.testCase = { title: m.name, path: [specs[0]!.name], kind: "hook" };
-  }
+  markSupportHooks(specs[0]!, classes, (cls) => specs.includes(cls) || cls.methods.some((m) => m.testCase));
 }
