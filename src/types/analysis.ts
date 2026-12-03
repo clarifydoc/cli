@@ -664,6 +664,12 @@ export interface FileAnalysis {
    */
   minified?: boolean;
   /**
+   * The file's own functions and classes are link targets for calls written in this file only (a notebook's: a tutorial's
+   * `Linear` or `predict` is no project-wide name). Set by the plugin reading such a file; the linker's project-wide
+   * name tiers and type catalogs leave the file out, its own calls still reach its own definitions.
+   */
+  localDefinitions?: true;
+  /**
    * Opens with a third-party license/attribution header — vendored source
    * committed into the repo. Only honored at aggregation when such files are
    * a small minority (open-source repos stamp a license on every authored

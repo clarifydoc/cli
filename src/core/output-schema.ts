@@ -79,6 +79,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   complexities: "optional",
   securityIssues: "optional",
   minified: "optional",
+  localDefinitions: "optional",
   vendored: "optional",
   vendoredLibrary: "optional",
   excludedFromDefaultBuild: "optional",

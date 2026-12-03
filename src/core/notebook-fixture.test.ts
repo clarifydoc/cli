@@ -77,7 +77,7 @@ describe("notebookPython", () => {
     const kept = notebookPython(nb([{ cell_type: "code", source: ["!pip install a \\\n", "   b\n", "x = (1\n", "  % 2)\n", "s = '''\n", "% not a magic\n", "'''\n", "df?\n", "y = 4"] }]));
     expect("sourceText" in kept && kept.sourceText).toBe("\n\nx = (1\n  % 2)\ns = '''\n% not a magic\n'''\n\ny = 4\n");
     expect(notebookPython(nb([], { kernelspec: { name: "conda-env-club-py" } }))).toHaveProperty("sourceText");
-    expect(notebookPython(nb([], { language_info: { name: "julia" } }))).toEqual({ skip: "notebook kernel is julia, not Python" });
+    expect(notebookPython(nb([], { language_info: { name: "r" } }))).toEqual({ skip: "notebook kernel is r, not Python" });
     expect(notebookPython("{ not json")).toEqual({ skip: "not valid notebook JSON" });
     expect(notebookPython(nb([{ cell_type: "code", source: "x = 1\n".repeat(400_000) }]))).toEqual({ skip: "notebook code past the size limit" });
   });
@@ -115,5 +115,63 @@ describe("notebook %%sql cells", () => {
       rmSync(root, { recursive: true, force: true });
       rmSync(out, { recursive: true, force: true });
     }
+  }, 120_000);
+});
+
+describe("notebook definitions are link targets inside the notebook only", () => {
+  const link = async (files: Record<string, string>, from: string[]): Promise<string[]> => {
+    const root = mkdtempSync(join(tmpdir(), "clarifydoc-nbown-src-"));
+    const out = mkdtempSync(join(tmpdir(), "clarifydoc-nbown-out-"));
+    try {
+      for (const [rel, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, rel)), { recursive: true });
+        writeFileSync(join(root, rel), text);
+      }
+      await analyze({ projectRoot: root, outputDir: out, lsp: false, gitHistory: false });
+      const summary = await loadReportSummary(out);
+      return (summary.symbolLinks ?? [])
+        .filter((l) => from.includes(l.sourceFile) && l.sourceSymbol !== "(reference)")
+        .map((l) => `${l.sourceFile}:${l.sourceSymbol} ${l.callName} -> ${l.targetFile}::${l.targetSymbol}`)
+        .sort();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
+    }
+  };
+
+  const withNotebook = true;
+  it("Julia: a notebook's own Car and drive stay out of the project's names", async () => {
+    const julia = nb(
+      [{ cell_type: "code", source: "struct Car; seats; end\ndrive(c) = c.seats\nfunction lap()\n    drive(Car(4))\nend\n" }],
+      { kernelspec: { name: "julia-1.7", language: "julia" } },
+    );
+    const links = await link(
+      {
+        "src/car.jl": "struct Car; seats; end\nfunction drive(c)\n    c.seats\nend\n",
+        "src/garage.jl": "function park()\n    drive(Car(2))\nend\n",
+        ...(withNotebook ? { "tutorial/lap.ipynb": julia } : {}),
+      },
+      ["src/garage.jl", "tutorial/lap.ipynb"],
+    );
+    expect(links.filter((l) => l.startsWith("src/garage.jl"))).toEqual(["src/garage.jl:park Car -> src/car.jl::Car"]);
+    expect(links.filter((l) => l.startsWith("tutorial/lap.ipynb")).every((l) => l.includes("-> tutorial/lap.ipynb::"))).toBe(true);
+    expect(links.some((l) => l.startsWith("tutorial/lap.ipynb:lap drive"))).toBe(true);
+    expect(links.some((l) => l.startsWith("tutorial/lap.ipynb:lap Car"))).toBe(true);
+  }, 120_000);
+
+  it("Python: the same", async () => {
+    const py = nb([{ cell_type: "code", source: "class Car:\n    pass\n\ndef drive(c):\n    return c\n\ndef lap():\n    return drive(Car())\n" }]);
+    const links = await link(
+      {
+        "src/car.py": "class Car:\n    pass\n\ndef drive(c):\n    return c\n",
+        "src/garage.py": "from car import Car, drive\n\ndef park():\n    return drive(Car())\n",
+        "tutorial/lap.ipynb": py,
+      },
+      ["src/garage.py", "tutorial/lap.ipynb"],
+    );
+    expect(links.filter((l) => l.startsWith("src/garage.py"))).toEqual(["src/garage.py:park Car -> src/car.py::Car", "src/garage.py:park drive -> src/car.py::drive"]);
+    expect(links.filter((l) => l.startsWith("tutorial/lap.ipynb")).every((l) => l.includes("-> tutorial/lap.ipynb::"))).toBe(true);
+    expect(links.some((l) => l.startsWith("tutorial/lap.ipynb:lap drive"))).toBe(true);
+    expect(links.some((l) => l.startsWith("tutorial/lap.ipynb:lap Car"))).toBe(true);
   }, 120_000);
 });

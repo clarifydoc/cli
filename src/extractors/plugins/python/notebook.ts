@@ -126,11 +126,33 @@ function sqlCellsPostExtract(cells: ReadonlyArray<{ n: number; start: number; li
 }
 
 /**
+ * A Julia-kernel notebook as the Julia it runs: the code cells one after the other, a line starting with `;` (shell),
+ * `]` (package mode) or `?` (help) blanked, so a notebook's `using Garage` and its `function`s are read as a `.jl` file.
+ */
+function notebookJulia(nb: Notebook): PreprocessOutcome | { skip: string } {
+  const parts: string[] = [];
+  let size = 0;
+  for (const cell of nb.cells ?? []) {
+    if (cell.cell_type !== "code") continue;
+    const text = cellSource(cell).split(/\r?\n/).map((l) => (/^\s*[;\]?]/.test(l) ? "" : l)).join("\n");
+    size += text.length;
+    if (size > NOTEBOOK_MAX_CODE_CHARS) return { skip: "notebook code past the size limit" };
+    parts.push(text);
+  }
+  return { sourceText: parts.join("\n\n") + "\n", language: "julia", codeOnly: true, postExtract: markLocal };
+}
+
+/** A notebook's own definitions are link targets for the notebook's calls only (`FileAnalysis.localDefinitions`). */
+function markLocal(analysis: FileAnalysis): void {
+  analysis.localDefinitions = true;
+}
+
+/**
  * A Jupyter notebook as the Python it runs: the code cells, one after the other (a blank line between
  * cells), markdown cells and outputs dropped, IPython line magics (`%x`, `!cmd`) and shell/SQL cell magics
  * blanked. Lines of the result are the concatenated text's, not the notebook JSON's.
  *
- * Only a Python kernel's code cells count (`language_info.name` / `kernelspec.language`; none stated = Python; R,
+ * A Julia kernel is read as Julia (`notebookJulia`). Only a Python kernel's code cells count (`language_info.name` / `kernelspec.language`; none stated = Python; R,
  * Julia… are skipped with their reason). Every `%%` cell magic except `%%time`/`%%timeit`/`%%capture`/`%%python`/
  * `%%prun`/`%%debug` (`%%bash`, `%%writefile`…) is blanked whole; a `%%sql` cell is blanked too, but keeps its lines
  * (one blank line per cell line) and its SQL is read as data access by `postExtract`. Code past 2 M characters is skipped.
@@ -146,6 +168,7 @@ export function notebookPython(rawSource: string): PreprocessOutcome | { skip: s
   }
   if (!nb || !Array.isArray(nb.cells)) return { skip: "no nbformat 4 cells" };
   const lang = kernelLanguage(nb);
+  if (lang === "julia") return notebookJulia(nb);
   if (lang !== null && lang !== "python") return { skip: `notebook kernel is ${lang}, not Python` };
   const parts: string[] = [];
   const sqlCells: Array<{ n: number; start: number; lines: readonly string[] }> = [];
@@ -172,5 +195,6 @@ export function notebookPython(rawSource: string): PreprocessOutcome | { skip: s
     parts.push(text);
     nextLine += kept.length + 1;
   }
-  return { sourceText: parts.join("\n\n") + "\n", language: "python", codeOnly: true, ...(sqlCells.length > 0 ? { postExtract: sqlCellsPostExtract(sqlCells) } : {}) };
+  const sql = sqlCells.length > 0 ? sqlCellsPostExtract(sqlCells) : null;
+  return { sourceText: parts.join("\n\n") + "\n", language: "python", codeOnly: true, postExtract: (analysis) => { markLocal(analysis); sql?.(analysis); } };
 }

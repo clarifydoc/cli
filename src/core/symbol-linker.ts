@@ -216,13 +216,16 @@ export function buildSymbolLinks(
     : [...input].sort(byOrdinalKey((a) => a.filePath));
   placeNamespacedParts(analyses);
   const symbolIndex = buildSymbolIndex(analyses);
+  const analysisOfPath = new Map(analyses.map((a) => [a.filePath, a]));
   const projectOf = new Map(analyses.map((a) => [a.filePath, a.projectId]));
   const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));
   // Design files (a Delphi `.dfm`) name the class their code unit declares;
   // the type catalogs see only the declarations, or every form is ambiguous.
   // A schema's classes (an OpenAPI fragment, a proto message, a SQL table) are
   // data shapes, never a type a call constructs: they stay out as well.
-  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language));
+  // A file whose definitions are its own (`FileAnalysis.localDefinitions`, a notebook) is no type or name any other file means.
+  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language) && !a.localDefinitions);
+  const sharedSymbols = analyses.some((a) => a.localDefinitions) ? new Map([...symbolIndex].filter(([file]) => !analysisOfPath.get(file)?.localDefinitions)) : symbolIndex;
   const filePathMap = buildFilePathMap(analyses);
   const typeAliases = buildTypeAliasIndex(analyses, filePathMap);
   const packageDirectory = importDirectory ?? buildImportDirectoryResolver(analyses, subProjects);
@@ -239,7 +242,7 @@ export function buildSymbolLinks(
     classAt: buildClassAt(analyses),
     classFiles: buildClassFiles(typeDecls),
     extensionMethods: buildExtensionMethods(analyses),
-    qualifiedDefs: buildQualifiedDefs(symbolIndex, new Map(analyses.map((a) => [a.filePath, a.language as string]))),
+    qualifiedDefs: buildQualifiedDefs(sharedSymbols, new Map(analyses.map((a) => [a.filePath, a.language as string]))),
     foldedSymbols: new Map(),
     analyses,
     extraLinks: [],
@@ -248,10 +251,10 @@ export function buildSymbolLinks(
     classCatalog: buildClassCatalog(typeDecls),
     classByProject: buildClassCatalogByProject(typeDecls),
     languageOf,
-    leafCatalog: buildLeafCatalog(symbolIndex, projectOf, buildClassAt(analyses), languageOf),
-    dirTailIndex: buildDirTailIndex(symbolIndex),
-    classNameIndex: buildClassNameIndex(symbolIndex),
-    namespaceSuffixIndex: buildNamespaceSuffixIndex(symbolIndex),
+    leafCatalog: buildLeafCatalog(sharedSymbols, projectOf, buildClassAt(analyses), languageOf),
+    dirTailIndex: buildDirTailIndex(sharedSymbols),
+    classNameIndex: buildClassNameIndex(sharedSymbols),
+    namespaceSuffixIndex: buildNamespaceSuffixIndex(sharedSymbols),
     dottedClassSuffixIndex: buildDottedClassSuffixIndex(typeDecls),
     projectOf,
     importedFilesCache: new Map(),
