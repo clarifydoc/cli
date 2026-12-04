@@ -4902,8 +4902,23 @@ export interface SymbolLink {
    * such a link only to its own bindings (`UsageGate` in core/symbol-graph.ts):
    * ClubPage rendering the dialog never reaches PlayerPage's handler through
    * its confirm. Absent = the link is taken from any entry.
+   *
+   * A handler drilled through middle components (`ClubPage` hands `hire` to
+   * `ClubPanel`, which hands it on to `ConfirmDialog`) is reached from the
+   * dialog's call with the middle's site as `file`/`line` and the sites further
+   * up as `through`, nearest first (`ClubPage`'s tag). The gate holds the walk
+   * to the whole chain: a page rendering the same panel reaches only the
+   * handler it binds there.
    */
-  viaUsage?: Array<{ file: string; line: number }>;
+  viaUsage?: Array<UsageSite>;
+}
+
+/** One binding site of `SymbolLink.viaUsage`: the file and line of the tag, and the sites a drilled handler came through. */
+export interface UsageSite {
+  file: string;
+  line: number;
+  /** For a drilled handler: the binding sites above `file`, nearest first. Absent = bound right on the child's tag. */
+  through?: Array<{ file: string; line: number }>;
 }
 
 /**

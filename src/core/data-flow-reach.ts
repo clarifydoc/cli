@@ -52,8 +52,9 @@ import { byOrdinal } from "./ordinal.js";
  * calling through a template ref, binding any event) leads out through its own bindings only, none when it binds
  * that event nowhere. A tag spreading props or listeners into it (`dispatch:renders-open`) states no binding and
  * keeps every one; a subclass of the child, or a file with no sign of using it, leads out through every binding.
- * `usageGate` in `symbol-graph.ts` holds one level of context; the MCP trace walk, `clarifydoc seq` and the
- * screen-spec export use the same gate forward. A page rendering a shared dialog never reaches another page's
+ * A handler drilled through a middle component carries the chain of binding sites (`UsageSite.through`), and the
+ * walk follows it up file by file, so only the page that bound the handler is reached. The MCP trace walk,
+ * `clarifydoc seq`, the screen-spec export and trace impact use the same gate forward. A page rendering a shared dialog never reaches another page's
  * handler through it: the dialog's own symbol still reaches every binding (blast radius and MCP walks are
  * context-insensitive), but its SCREEN's data flow lists only what its own code reaches. An effect reached only
  * through a bound emit or callback is `ReachedEffect.viaBinding`, sorted after the symbol's own effects so

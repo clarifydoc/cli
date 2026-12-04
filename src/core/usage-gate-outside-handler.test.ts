@@ -306,3 +306,53 @@ describe.each(cases)("a handler defined outside the page ($name)", ({ ext, files
     expect(spec("ConfirmDialog")).not.toMatch(/api\/(clubs|players)/);
   });
 });
+
+/**
+ * E-441: a handler drilled through a middle component. Two pages hand different imported functions
+ * to one panel, a third hands it a function of its own; the panel forwards the prop to the dialog. The dialog's click
+ * reaches each page's handler with the page's site in `viaUsage[].through`, and the gate holds every walk to the page
+ * that entered the panel: screens, impact and the dialog's own screen each name only what they run.
+ */
+describe("a handler drilled through a middle component", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    const files = cases.find((c) => c.name.includes("through a panel"))!.files;
+    ({ dir, summary } = await project({
+      ...files,
+      "web/src/pages/CoachPage.tsx": [
+        'import axios from "axios";',
+        'import { ClubPanel } from "../components/ClubPanel";',
+        "export function CoachPage() {",
+        '  const hire = () => axios.post("/api/clubs", { name: "Coach" });',
+        "  return <ClubPanel onSave={hire} />;",
+        "}",
+      ].join("\n"),
+    }));
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("links the dialog's call to each page's handler, the page's site in `through`", () => {
+    const fromDialog = summary.symbolLinks.filter((l) => l.sourceFile === "web/src/components/ConfirmDialog.tsx" && l.strategy === "dispatch:prop-callback");
+    const byTarget = new Map(fromDialog.map((l) => [l.targetSymbol, l.viaUsage?.map((u) => [u.file, ...(u.through ?? []).map((t) => t.file)])]));
+    expect(byTarget.get("saveClub")).toEqual([["web/src/components/ClubPanel.tsx", "web/src/pages/ClubPage.tsx"]]);
+    expect(byTarget.get("deletePlayer")).toEqual([["web/src/components/ClubPanel.tsx", "web/src/pages/PlayerPage.tsx"]]);
+    expect(byTarget.get("CoachPage.hire")).toEqual([["web/src/components/ClubPanel.tsx", "web/src/pages/CoachPage.tsx"]]);
+  });
+
+  it("keeps each page's screen to its own handler, the page-local one included", () => {
+    expect(tablesOf(summary, "web/src/pages/ClubPage.tsx")).toEqual(["clubs"]);
+    expect(tablesOf(summary, "web/src/pages/PlayerPage.tsx")).toEqual(["players"]);
+    expect(tablesOf(summary, "web/src/pages/CoachPage.tsx")).toEqual(["clubs"]);
+    expect(tablesOf(summary, "web/src/components/ConfirmDialog.tsx")).toEqual([]);
+  });
+
+  it("names only the binding page as the screen a handler's file reaches", () => {
+    const screensOf = (file: string) => (summary.blastRadius ?? []).find((b) => b.filePath === file)?.traceImpact?.screens.map((s) => s.file).sort() ?? [];
+    expect(screensOf("web/src/api/clubs.ts")).toEqual(["web/src/pages/ClubPage.tsx"]);
+    expect(screensOf("web/src/api/players.ts")).toEqual(["web/src/pages/PlayerPage.tsx"]);
+    expect(screensOf("web/src/pages/CoachPage.tsx")).toEqual(["web/src/pages/CoachPage.tsx"]);
+  });
+});

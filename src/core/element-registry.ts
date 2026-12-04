@@ -30,6 +30,7 @@
 
 import type {
   ApiRouteLink,
+  UsageSite,
   ArchLayer,
   BlastRadiusInfo,
   BlastSymbolUsage,
@@ -132,8 +133,11 @@ export interface NormSymbolLink {
   strategy?: SymbolLinkStrategy;
   /** What kind of edge it is — see `SymbolLinkRelation`. */
   relation?: SymbolLinkRelation;
-  /** `SymbolLink.viaUsage`: each binding site as [file element index, line]. */
-  viaUsage?: Array<[number, number]>;
+  /**
+   * `SymbolLink.viaUsage`: each binding site as [file element index, line], followed by the `through` sites of a
+   * drilled handler as more [file, line] pairs, nearest first.
+   */
+  viaUsage?: Array<[number, number, ...number[]]>;
   /** `SymbolLink.overloadsFit`. */
   overloadsFit?: number;
   /** `SymbolLink.viaMacro`. */
@@ -724,7 +728,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
     // use-site → interned for identity only; its (varying) call line stays inline.
     to: reg.intern(l.targetFile, l.targetSymbol, { line: l.targetLine }),
     from: reg.intern(l.sourceFile, l.sourceSymbol),
-    usage: l.viaUsage?.map((u) => [internFile(reg, u.file), u.line] as [number, number]),
+    usage: l.viaUsage?.map((u) => [internFile(reg, u.file), u.line, ...(u.through ?? []).flatMap((t) => [internFile(reg, t.file), t.line])] as [number, number, ...number[]]),
   }));
 
   const cxRaw = p.complexity?.map((fe) => ({
@@ -830,7 +834,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
     if (l.decorator !== undefined) out.decorator = l.decorator;
     if (l.jump) out.jump = true;
     if (l.navigational) out.navigational = true;
-    if (usage) out.viaUsage = usage.map(([file, line]) => [remap[file]!, line]);
+    if (usage) out.viaUsage = usage.map((u) => u.map((v, i) => (i % 2 === 0 ? remap[v]! : v)) as [number, number, ...number[]]);
     return out;
   });
 
@@ -1036,7 +1040,7 @@ export function denormalizeProject(obj: unknown): ProjectAnalysis {
     if (nl.decorator !== undefined) out.decorator = nl.decorator;
     if (nl.jump) out.jump = true;
     if (nl.navigational) out.navigational = true;
-    if (nl.viaUsage) out.viaUsage = nl.viaUsage.map(([file, line]) => ({ file: fileOf(elements, file), line }));
+    if (nl.viaUsage) out.viaUsage = nl.viaUsage.map((u) => usageSiteOf(u, (i) => fileOf(elements, i)));
     return out;
   });
 
@@ -1298,4 +1302,14 @@ export function normalizeFileAnalysis(f: FileAnalysis): FileAnalysis | Normalize
 export function denormalizeFileAnalysis(obj: unknown): FileAnalysis {
   if (!isNormalized(obj)) return obj as FileAnalysis;
   return obj as FileAnalysis;
+}
+
+/** A `[file, line, file₂, line₂, …]` binding site (the compact summary, the report payload) as a `UsageSite`. */
+export function usageSiteOf(u: readonly number[] | readonly unknown[], file: (ref: never) => string): UsageSite {
+  const site: UsageSite = { file: file(u[0] as never), line: u[1] as number };
+  if (u.length > 2) {
+    site.through = [];
+    for (let i = 2; i + 1 < u.length; i += 2) site.through.push({ file: file(u[i] as never), line: u[i + 1] as number });
+  }
+  return site;
 }

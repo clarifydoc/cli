@@ -7,6 +7,7 @@ import { GIT_SAFE_CONFIG, GIT_SAFE_DIFF } from "./git-safe.js";
 import { dependentsOf, importersOf } from "./importers.js";
 import { manifestFor } from "../extractors/registry.js";
 import { functionIds } from "./owner-paths.js";
+import { stateNode, usageGate } from "./symbol-graph.js";
 
 /** New-side line ranges a diff changed, per project-relative file (1-based, inclusive). */
 export type ChangedHunks = Map<string, Array<[number, number]>> & {
@@ -333,23 +334,28 @@ export function reverseSymbolReach(
     const key = `${l.targetFile}::${l.targetSymbol}`;
     (callersOf.get(key) ?? callersOf.set(key, []).get(key)!).push(l);
   }
+  // A caller above a shared child is one only through the bindings it states there (`SymbolLink.viaUsage`).
+  const gate = usageGate(links);
   const best = new Map<string, SymbolCaller>();
-  let frontier: Array<{ key: string; confidence: Confidence }> = changed.map((c) => ({ key: `${c.file}::${c.symbol}`, confidence: "EXTRACTED" as Confidence }));
+  let frontier: Array<{ key: string; confidence: Confidence; state: string }> = changed.map((c) => ({ key: `${c.file}::${c.symbol}`, confidence: "EXTRACTED" as Confidence, state: "" }));
   const seen = new Set(frontier.map((f) => f.key));
   for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
     const next: typeof frontier = [];
-    for (const { key, confidence } of frontier) {
+    for (const { key, confidence, state } of frontier) {
       for (const l of callersOf.get(key) ?? []) {
         if (depth > 1 && follow && !follow(key, l)) continue;
         const callerKey = `${l.sourceFile}::${l.sourceSymbol}`;
+        const to = gate.active ? gate.reverse(state, key, callerKey) : "";
+        if (to === null) continue;
         const conf = weaker(confidence, l.confidence ?? "INFERRED");
         const prev = best.get(callerKey);
         if (!prev || prev.depth > depth || (prev.depth === depth && RANK[conf] > RANK[prev.confidence])) {
           best.set(callerKey, { file: l.sourceFile, symbol: l.sourceSymbol, line: l.sourceLine, depth, confidence: conf });
         }
-        if (!seen.has(callerKey)) {
-          seen.add(callerKey);
-          next.push({ key: callerKey, confidence: conf });
+        const node = stateNode(callerKey, to);
+        if (!seen.has(node)) {
+          seen.add(node);
+          next.push({ key: callerKey, confidence: conf, state: to });
         }
       }
     }

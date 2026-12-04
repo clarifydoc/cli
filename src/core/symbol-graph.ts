@@ -111,7 +111,12 @@ export function bfs(
   roots: Iterable<string>,
   adj: Map<string, string[]>,
   visit: (key: string) => void,
+  gate?: UsageGate,
 ): void {
+  if (gate?.active) {
+    gatedBfs(roots, adj, visit, gate);
+    return;
+  }
   const visited = new Set<string>();
   const queue: string[] = [];
   for (const r of roots) {
@@ -134,14 +139,54 @@ export function bfs(
 }
 
 /**
+ * `bfs` under a usage gate: nodes are keyed by symbol and gate state, so a walk that entered a shared child from one
+ * user leaves it only through that user's bindings. `visit` is called once per symbol.
+ */
+function gatedBfs(roots: Iterable<string>, adj: Map<string, string[]>, visit: (key: string) => void, gate: UsageGate): void {
+  // Nodes without a state (most of them) in one set; a symbol's states in a set of their own, no node strings built.
+  const plain = new Set<string>();
+  const stated = new Map<string, Set<string>>();
+  const mark = (key: string, state: string): boolean => {
+    if (!state) {
+      if (plain.has(key)) return false;
+      plain.add(key);
+      return true;
+    }
+    let states = stated.get(key);
+    if (!states) stated.set(key, (states = new Set()));
+    if (states.has(state)) return false;
+    states.add(state);
+    return true;
+  };
+  const seen = new Set<string>();
+  const queue: Array<[string, string]> = [];
+  for (const r of roots) if (mark(r, "")) queue.push([r, ""]);
+  let qi = 0;
+  while (qi < queue.length) {
+    const [k, state] = queue[qi++]!;
+    if (!seen.has(k)) {
+      seen.add(k);
+      visit(k);
+    }
+    for (const next of adj.get(k) ?? []) {
+      const to = gate.forward(state, k, next);
+      if (to !== null && mark(next, to)) queue.push([next, to]);
+    }
+  }
+}
+
+/**
  * Context-sensitive reach through dispatches back to a component's user.
  *
  * A child's emit, callback-prop call or dialog close is one link per binding
  * (`SymbolLink.viaUsage`), but a call graph has one node per function: a walk
  * that enters a shared `<ConfirmDialog>` from `ClubPage` and leaves through its
  * `confirm` would reach every page's handler. The gate keeps the walk's last
- * cross-file entry (one level of context) and lets it leave a child file
- * through a bound link only back to a file binding it there. A file that uses
+ * cross-file entry and lets it leave a child file through a bound link only
+ * back to a file binding it there. A handler drilled through middle components
+ * (`viaUsage[].through`) holds the walk to the whole chain: the forward state
+ * keeps the files the walk came through while each is such a middle, and the
+ * reverse state keeps the sites above the middle the walk must still pass. A file that uses
  * the child — imports it, calls into it through a template ref
  * (`dialogRef.value.close()`), or binds any of its events — is one instance's
  * parent: a walk entering from it leaves only through that file's own
@@ -193,8 +238,9 @@ export function usageGate(symbolLinks: readonly GateLink[]): UsageGate {
 }
 
 function buildUsageGate(symbolLinks: readonly GateLink[]): UsageGate {
-  // Edge → the files binding it; an edge one link states no binding for is open to every entry.
-  const bound = new Map<string, Set<string> | null>();
+  // Edge → its binding chains (each the site's file, then the files of its `through` sites); an edge one link states
+  // no binding for is open to every entry.
+  const bound = new Map<string, string[][] | null>();
   for (const l of symbolLinks) {
     const ek = edgeKey(keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol));
     const prev = bound.get(ek);
@@ -203,23 +249,48 @@ function buildUsageGate(symbolLinks: readonly GateLink[]): UsageGate {
       bound.set(ek, null);
       continue;
     }
-    const files = prev ?? new Set<string>();
-    for (const u of l.viaUsage) files.add(u.file);
-    bound.set(ek, files);
+    const chains = prev ?? [];
+    for (const u of l.viaUsage) {
+      const chain = [u.file, ...(u.through ?? []).map((t) => t.file)];
+      if (!chains.some((c) => c.length === chain.length && c.every((f, i) => f === chain[i]))) chains.push(chain);
+    }
+    bound.set(ek, chains);
   }
   // Child file → every file using it: binding something of it, importing it, or calling into it through a template ref.
   const users = new Map<string, Set<string>>();
   const use = (child: string, file: string): void => {
     (users.get(child) ?? users.set(child, new Set()).get(child)!).add(file);
   };
-  const filesOf = new Map<string, Set<string>>();
-  for (const [ek, files] of bound) {
-    if (!files) continue;
-    filesOf.set(ek, files);
+  const chainsOf = new Map<string, string[][]>();
+  // A file a drilled chain holds below its outer end: a walk that entered it must remember where it came from.
+  const middles = new Set<string>();
+  for (const [ek, chains] of bound) {
+    if (!chains) continue;
+    chainsOf.set(ek, chains);
     const child = fileOf(ek.slice(0, ek.indexOf("\u0000")));
-    for (const f of files) use(child, f);
+    for (const c of chains) {
+      use(child, c[0]!);
+      for (let i = 1; i < c.length; i++) {
+        use(c[i - 1]!, c[i]!);
+        middles.add(c[i - 1]!);
+      }
+    }
   }
-  if (filesOf.size === 0) return OPEN_GATE;
+  if (chainsOf.size === 0) return OPEN_GATE;
+  // Files whose forward state is ever read: a child some bound link leaves, or a chain's middle. Anywhere else the
+  // state says nothing a later step checks, so it is dropped and a symbol is walked once, not once per entry file.
+  // Caller → callee → chains: a walk looks a step up without building its edge key.
+  const chainsBy = new Map<string, Map<string, string[][]>>();
+  const boundFrom = new Set<string>();
+  for (const [ek, chains] of chainsOf) {
+    const cut = ek.indexOf("\u0000");
+    const caller = ek.slice(0, cut);
+    let byCallee = chainsBy.get(caller);
+    if (!byCallee) chainsBy.set(caller, (byCallee = new Map()));
+    byCallee.set(ek.slice(cut + 1), chains);
+    boundFrom.add(fileOf(caller));
+  }
+  const stateful = new Set<string>([...middles, ...boundFrom]);
   // A subclass is the child itself, not a user of it: `TransferDialog extends EditDialog` is the instance its opener binds.
   const extending = new Set<string>();
   for (const l of symbolLinks) if (l.strategy === "inheritance" && l.sourceFile !== l.targetFile) extending.add(`${l.targetFile}\u0000${l.sourceFile}`);
@@ -227,40 +298,97 @@ function buildUsageGate(symbolLinks: readonly GateLink[]): UsageGate {
     if (l.sourceFile === l.targetFile || !users.has(l.targetFile) || extending.has(`${l.targetFile}\u0000${l.sourceFile}`)) continue;
     if (l.relation === "reference" || l.strategy === "reference" || l.strategy === "dispatch:template-ref" || l.strategy === "dispatch:renders" || l.strategy === "dispatch:renders-open") use(l.targetFile, l.sourceFile);
   }
-  // The file a walk entered a child from leads out through a binding when it binds the child there, or uses it nowhere.
   // A user spreading props or listeners into the child states no binding to be held to: it keeps taking every one.
   const open = new Set<string>();
   for (const l of symbolLinks) if (l.strategy === "dispatch:renders-open" && users.has(l.targetFile)) open.add(`${l.targetFile}\u0000${l.sourceFile}`);
-  const admits = (child: string, entry: string, files: ReadonlySet<string>): boolean => files.has(entry) || !users.get(child)?.has(entry) || open.has(`${child}\u0000${entry}`);
-  // Forward state: `<child file>\u0002<file it was entered from>`.
-  // Reverse state: `<child file>\u0002<binding files, \u0003-joined>` — the bindings the walk left the child by.
-  const split = (state: string): [string, string] => {
-    const i = state.indexOf("\u0002");
-    return [state.slice(0, i), state.slice(i + 1)];
+  // A file the walk entered `child` from that states nothing to hold it to: it uses the child nowhere, or spreads into it.
+  const escapes = (child: string, entry: string): boolean => !users.get(child)?.has(entry) || open.has(`${child}\u0000${entry}`);
+  // Whether a walk inside `child`, entered from `entries[0]` (which it entered from `entries[1]`, …), leaves through a
+  // link bound at `chains`: some chain names the entry, and each file further up the walk names the chain's next site
+  // (or states nothing to hold it to there).
+  const admits = (child: string, entries: readonly string[], chains: readonly string[][]): boolean => {
+    if (escapes(child, entries[0]!)) return true;
+    return chains.some((c) => {
+      if (c[0] !== entries[0]) return false;
+      for (let i = 1; i < c.length && i < entries.length; i++) {
+        if (c[i] === entries[i]) continue;
+        return escapes(c[i - 1]!, entries[i]!);
+      }
+      return true;
+    });
+  };
+  // Forward state: `<child file>\u0002<file it was entered from>\u0002<the file that one was entered from>…` — deeper
+  // entries kept only while the file before them is a drilled chain's middle.
+  // Reverse state: `<child file>\u0002<chains, \u0003-joined, each file \u0004-joined>` — the bindings the walk left the
+  // child by, each with the sites above it that the walk must still pass.
+  const encode = (chains: readonly string[][]): string => chains.map((c) => c.join("\u0004")).sort().join("\u0003");
+  // A walk asks the same few questions millions of times: parsed states, entry pairs and admissions are kept.
+  const files = new Map<string, string>();
+  const fileOfKey = (key: string): string => {
+    let file = files.get(key);
+    if (file === undefined) files.set(key, (file = fileOf(key)));
+    return file;
+  };
+  const parsed = new Map<string, string[]>();
+  const pairs = new Map<string, Map<string, string>>();
+  const pairState = (to: string, from: string): string => {
+    let byFrom = pairs.get(to);
+    if (!byFrom) pairs.set(to, (byFrom = new Map()));
+    let st = byFrom.get(from);
+    if (st === undefined) byFrom.set(from, (st = `${to}\u0002${from}`));
+    return st;
+  };
+  const admitted = new Map<readonly string[][], Map<string, boolean>>();
+  const admitsState = (child: string, parts: readonly string[], state: string, chains: readonly string[][]): boolean => {
+    let byState = admitted.get(chains);
+    if (!byState) admitted.set(chains, (byState = new Map()));
+    let ok = byState.get(state);
+    if (ok === undefined) byState.set(state, (ok = admits(child, parts.slice(1), chains)));
+    return ok;
   };
   return {
     active: true,
-    bound: (caller, callee) => filesOf.has(edgeKey(caller, callee)),
+    bound: (caller, callee) => chainsOf.has(edgeKey(caller, callee)),
     forward(state, caller, callee) {
-      const from = fileOf(caller);
-      const to = fileOf(callee);
-      const files = filesOf.get(edgeKey(caller, callee));
-      if (files && state) {
-        const [child, entry] = split(state);
-        if (child === from && !admits(child, entry, files)) return null;
-      }
-      return from === to ? state : `${to}\u0002${from}`;
+      const from = fileOfKey(caller);
+      const to = fileOfKey(callee);
+      // No entry yet: nothing to check, and the state says only where a stateful file was entered from.
+      if (!state) return from === to || !stateful.has(to) ? "" : pairState(to, from);
+      let parts = parsed.get(state);
+      if (!parts) parsed.set(state, (parts = state.split("\u0002")));
+      // The walk is inside the file the state names: its entries (`parts[1]`, …) hold the walk to their bindings.
+      const inChild = parts[0] === from && parts.length > 1;
+      const chains = boundFrom.has(from) ? chainsBy.get(caller)?.get(callee) : undefined;
+      if (chains && inChild && !admitsState(from, parts, state, chains)) return null;
+      if (from === to) return state;
+      if (!stateful.has(to)) return "";
+      if (chains || !inChild || !middles.has(from)) return pairState(to, from);
+      const stack = [to, from];
+      for (let i = 1; i < parts.length && middles.has(stack[stack.length - 1]!); i++) stack.push(parts[i]!);
+      return stack.join("\u0002");
     },
     reverse(state, callee, caller) {
       const from = fileOf(caller);
       const at = fileOf(callee);
+      // Leaving the child for a file above: allowed through a binding that file states, or when it states none to hold
+      // it to; a drilled binding then holds the walk to the next site up the chain.
+      let carried = "";
       if (state) {
-        const [child, joined] = split(state);
-        if (from !== child && !admits(child, from, new Set(joined.split("\u0003")))) return null;
+        const i = state.indexOf("\u0002");
+        const child = state.slice(0, i);
+        if (from !== child) {
+          const chains = state.slice(i + 1).split("\u0003").map((c) => c.split("\u0004"));
+          const named = chains.filter((c) => c[0] === from);
+          if (named.length === 0) {
+            if (!escapes(child, from)) return null;
+          } else if (named.every((c) => c.length > 1)) {
+            carried = `${from}\u0002${encode(named.map((c) => c.slice(1)))}`;
+          }
+        }
       }
-      const files = filesOf.get(edgeKey(caller, callee));
-      if (files) return `${from}\u0002${[...files].sort().join("\u0003")}`;
-      return from === at ? state : "";
+      const chains = chainsOf.get(edgeKey(caller, callee));
+      if (chains) return `${from}\u0002${encode(chains)}`;
+      return from === at ? state : carried;
     },
   };
 }

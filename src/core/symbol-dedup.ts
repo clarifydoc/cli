@@ -1,4 +1,4 @@
-import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
+import type { FileAnalysis, SymbolLink, UsageSite } from "../types/analysis.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 
 /**
@@ -220,9 +220,16 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
   return result;
 }
 
+/** Whether two binding sites are one: the same tag, reached through the same chain of drilled sites. */
+export function sameUsage(a: UsageSite, b: UsageSite): boolean {
+  if (a.file !== b.file || a.line !== b.line) return false;
+  const ta = a.through ?? [], tb = b.through ?? [];
+  return ta.length === tb.length && ta.every((t, i) => t.file === tb[i]!.file && t.line === tb[i]!.line);
+}
+
 /** Both lists of binding sites, each once, in order. */
 function mergeUsages(a: NonNullable<SymbolLink["viaUsage"]>, b: NonNullable<SymbolLink["viaUsage"]>): NonNullable<SymbolLink["viaUsage"]> {
   const out = [...a];
-  for (const u of b) if (!out.some((x) => x.file === u.file && x.line === u.line)) out.push(u);
+  for (const u of b) if (!out.some((x) => sameUsage(x, u))) out.push(u);
   return out;
 }
