@@ -10554,8 +10554,23 @@ function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, d
   const pkg = new RegExp(`(?:^|[^\\w.])([a-z_]\\w*)\\.${typeName}(?![\\w.])`).exec(written)?.[1];
   if (!pkg) return null;
   ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  if (!ctx.analysisByFile.get(declFile)?.imports.some((i) => i.source === pkg || i.source.endsWith(`/${pkg}`))) return null;
-  const files = (ctx.classFiles.get(typeName) ?? []).filter((f) => f.slice(0, f.lastIndexOf("/")).split("/").pop() === pkg);
+  const sources = (ctx.analysisByFile.get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`)).map((i) => i.source);
+  if (sources.length === 0) return null;
+  // Only the declaring file's own language names a package by directory: a generated client's folder of the same name in
+  // another language is no candidate, and of several same-named directories the one the import path ends with wins.
+  const lang = ctx.languageOf.get(declFile);
+  const inDir = (ctx.classFiles.get(typeName) ?? []).filter((f) => f.slice(0, f.lastIndexOf("/")).split("/").pop() === pkg && ctx.languageOf.get(f) === lang);
+  const tail = (f: string): number => {
+    const dir = f.slice(0, f.lastIndexOf("/")).split("/").reverse();
+    return Math.max(...sources.map((src) => {
+      const path = src.split("/").reverse();
+      let n = 0;
+      while (n < dir.length && n < path.length && dir[n] === path[n]) n++;
+      return n;
+    }));
+  };
+  const deepest = Math.max(0, ...inDir.map(tail));
+  const files = inDir.filter((f) => tail(f) === deepest);
   // One type over several files of the package (Go methods beside the struct): its richest declaration.
   const pick = files.length > 0 ? pickDefinition(typeName, files, files[0]!, (f, n) => ctx.classAt.get(memberKey(f, n)), (f) => ctx.languageOf.get(f)) : null;
   return pick ? { typeName, typeFile: pick } : null;
