@@ -33,7 +33,7 @@ import type { SecurityCategory, SecurityIssue, TaintFacts } from "../../../types
  * file or a tree with syntax errors (Go, Ruby, Rust). Optional spec hooks: `binds` (a call that fills a variable
  * from the request without assigning it), `stringReads`, `valueParts` (data read by one rule in the walk: an
  * expression whose value is less than its text — a comparison, an `if`/`match`), and `condition(ifNode)`, the one
- * text hook for what a guard is looked for in.
+ * hook for the nodes a guard is looked for in.
  *
  * The plugin supplies the grammar's shapes and the vocabulary (what a handler is, the request-input regex,
  * assignment/call shapes, sanitizers, propagators, sinks with the argument that carries the danger); this module
@@ -85,8 +85,8 @@ export interface TaintSpec {
   paramNames?(fn: Node): string[];
   /** Return statement types (default: `return_statement`). */
   returnTypes?: ReadonlySet<string>;
-  /** The text an `if`'s guard is looked for in (default: its `condition` field; Go adds the initializer: `if _, ok := allowed[x]; !ok`). */
-  condition?(ifNode: Node): string | null;
+  /** The nodes an `if`'s guard is looked for in (default: its `condition` field; Go adds the initializer: `if _, ok := allowed[x]; !ok`). Their text joined by `; ` is what the guard patterns read; the nodes give each guard its polarity. */
+  condition?(ifNode: Node): Node[];
   /**
    * The first operand of a concatenation (`dest + r.URL.Path` → `dest`), null for any other expression. A value that
    * starts with something the request does not control (a configured base URL, a literal host) keeps its host: it is
@@ -156,8 +156,6 @@ const NO_SCOPED: Array<{ node: Node; names: string[]; reads: string[] }> = [];
 /** How deep calls into the file's own functions are followed. */
 const MAX_DEPTH = 2;
 
-/** A negation in a condition (`!valid(x)`, `not valid(x)`, `x not in ALLOWED`), not `!=`. */
-const NEGATION_RE = /(?:^|[\s(&|])(?:!(?!=)|not\s)/;
 /** A statement that leaves the function or the iteration: the branch of a failed check ends there (a spec's `exit` adds its own). */
 const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
 const BLOCK_RE = /block|suite|body|then|compound|statements|clause/;
@@ -165,51 +163,150 @@ const BLOCK_RE = /block|suite|body|then|compound|statements|clause/;
 /** `if`, `elif`, `else if` node types (not `identifier` or `modifier`). */
 const IF_TYPE_RE = /^(?:elif|else_if|if)(?:_|$)/;
 
-/** `text` up to `end` without its trailing whitespace and `(` (one backwards pass: a run is read once). */
-function trimEndBefore(text: string, end: number): string {
-  let i = end;
-  while (i > 0 && (text.charCodeAt(i - 1) === 40 || text.charCodeAt(i - 1) <= 32)) i--;
-  return text.slice(0, i);
+/** The condition's roots a guard is looked for in: the `if`'s `condition` field, or what a spec's `condition` hook names. */
+function conditionRoots(spec: TaintSpec, ifNode: Node): Node[] {
+  if (spec.condition) return spec.condition(ifNode);
+  const c = ifNode.childForFieldName("condition");
+  return c ? [c] : [];
 }
 
-/**
- * Where the receiver of the call starting at `at` begins: back over names and `.`, and over the `?` of `?.` and the `!`
- * of a non-null `!.` (`!header?.startsWith(…)` has the receiver `header?.`, its `!` stays the negation).
- */
-function receiverStart(cond: string, at: number): number {
-  while (at > 0) {
-    const c = cond[at - 1]!;
-    if (/[\w$.]/.test(c) || ((c === "?" || c === "!") && cond[at] === ".")) at--;
-    else break;
+/** The deepest node of `root` that holds the text offset `at` (offsets relative to the root's own start). */
+function deepestAt(root: Node, at: number): Node {
+  let node = root;
+  for (;;) {
+    const next = node.children.find((c) => c.startIndex - root.startIndex <= at && at < c.endIndex - root.startIndex);
+    if (!next) return node;
+    node = next;
   }
-  return at;
 }
 
-/** Whether the guard call matched at `m` in `cond` is negated: `!` or `not` just before it (through its receiver), unless compared with `false`. */
-function negatedAt(cond: string, m: RegExpExecArray): boolean {
-  const at = receiverStart(cond, m.index);
-  const before = trimEndBefore(cond, at);
-  const flipped = /^\)?\s*(?:===?|is)\s*(?:false|False)\b/.test(cond.slice(m.index + m[0].length).replace(/^[^)]*\)/, ")"));
-  const not = /(?:^|[^!])!$/.test(before) || /(?:^|[\s(&|])not$/.test(before);
-  return not !== flipped;
+/** A node that negates its operand: a unary or prefix node led by `!` or `not` (not `!=`, not a non-null `x!`). */
+function negates(n: Node): boolean {
+  return /unary|prefix|not_operator|logical_not/.test(n.type) && /^(?:!(?!=)|not\b)/.test(n.text);
+}
+
+/** `==`, `===` and `is` against `false` flip the polarity of the operand compared (`!=` does not). */
+function comparesToFalse(parent: Node, child: Node): boolean {
+  if (!/comparison|binary|equality/.test(parent.type)) return false;
+  const operands = parent.namedChildren.filter((c) => c.type !== "comment");
+  if (operands.length !== 2) return false;
+  const other = operands[0]!.id === child.id ? operands[1]! : operands[0]!;
+  if (!/^(?:false|False)$/.test(other.text)) return false;
+  const op = parent.childForFieldName("operator")?.text ?? parent.children.find((c) => !c.isNamed)?.text ?? "";
+  return /^(?:===?|is)$/.test(op);
 }
 
 /**
- * Whether the guard in `cond` that checks `name` is negated (`!valid(x)`, `not valid(x)`, `valid(x) === false`). The call
- * whose receiver or arguments mention `name` decides, else the first guard call; a guard no shared shape names (a spec's
- * own) reads a negation anywhere. Exported for the whitespace timing test.
+ * Whether the guard matched at text offset `at` (`len` long) of the condition `roots` is negated: an odd number of
+ * negating unary nodes (`!`, `not`) between the guard call and the condition's root, flipped by a comparison with
+ * `false` and by a `not in` operator. The climb stops at the arguments of an enclosing call (`!f(valid(x))` is not a
+ * negated guard). One descent and one climb: no text is scanned.
  */
-export function negatedGuard(cond: string, own: RegExp | undefined, name?: string): boolean {
-  const first = GUARD_RE.exec(cond);
-  if (!first) return NEGATION_RE.test(cond) && !!own?.test(cond);
+function negatedAt(roots: readonly Node[], at: number, isIn: boolean): boolean {
+  let base = 0;
+  for (const root of roots) {
+    const len = root.text.length;
+    if (at < base + len) {
+      let n = deepestAt(root, at - base);
+      let negated = false;
+      for (;;) {
+        if (negates(n)) negated = !negated;
+        else if (isIn && /comparison/.test(n.type) && n.children.some((c) => !c.isNamed && /^not\s+in$/.test(c.text))) negated = !negated;
+        if (n.id === root.id) break;
+        const parent = n.parent;
+        if (!parent || /argument/.test(parent.type)) break;
+        if (comparesToFalse(parent, n)) negated = !negated;
+        n = parent;
+      }
+      return negated;
+    }
+    base += len + 2;
+  }
+  return false;
+}
+
+/**
+ * The text offset where the flag a guard in an initializer binds is read by a later root (`if _, ok := allowed[x]; !ok`:
+ * the guard is the lookup, its answer is `ok`, negated where `ok` is read), or null when the guard is not an initializer's.
+ */
+function boundFlagAt(roots: readonly Node[], at: number): number | null {
+  let base = 0;
+  for (let i = 0; i < roots.length - 1; i++) {
+    const root = roots[i]!;
+    const len = root.text.length;
+    if (at < base + len) {
+      for (let n: Node | null = deepestAt(root, at - base); n; n = n.parent) {
+        const left = n.childForFieldName("left");
+        if (left) {
+          const flag = (left.namedChildren.length ? left.namedChildren[left.namedChildren.length - 1]! : left).text;
+          let next = base + len + 2;
+          for (let j = i + 1; j < roots.length; j++) {
+            const r = roots[j]!;
+            const hit = findName(r, flag);
+            if (hit !== null) return next + hit;
+            next += r.text.length + 2;
+          }
+          return null;
+        }
+        if (n.id === root.id) break;
+      }
+      return null;
+    }
+    base += len + 2;
+  }
+  return null;
+}
+
+/** The text offset (relative to `root`) of the first identifier node of `root` that spells `name`, or null. */
+function findName(root: Node, name: string): number | null {
+  if (root.childCount === 0) return root.text === name ? 0 : null;
+  for (const c of root.children) {
+    const hit = findName(c, name);
+    if (hit !== null) return c.startIndex - root.startIndex + hit;
+  }
+  return null;
+}
+
+/** The call (or, for `x in ALLOWED`, the comparison) the guard at `at` belongs to, for reading which names it mentions. */
+function guardNode(roots: readonly Node[], at: number): Node | null {
+  let base = 0;
+  for (const root of roots) {
+    const len = root.text.length;
+    if (at < base + len) {
+      const hit = deepestAt(root, at - base);
+      for (let n: Node | null = hit; n; n = n.parent) {
+        if (/call|invocation/.test(n.type)) return n;
+        if (n.id === root.id) break;
+      }
+      return hit.parent ?? hit;
+    }
+    base += len + 2;
+  }
+  return null;
+}
+
+/**
+ * Whether the guard in the condition `roots` (`cond` is their text joined by `; `) that checks `name` is negated
+ * (`!valid(x)`, `not valid(x)`, `valid(x) === false`, `x not in ALLOWED`), read from the tree. The guard call whose
+ * receiver or arguments mention `name` decides, else the first guard call; a spec's own guard is read the same way when
+ * no shared shape names one. Exported for the whitespace timing test.
+ */
+export function negatedGuard(roots: readonly Node[], cond: string, own: RegExp | undefined, name?: string): boolean {
+  let matches = [...cond.matchAll(GUARD_RE_ALL)];
+  if (!matches.length && own) matches = [...cond.matchAll(own.flags.includes("g") ? own : new RegExp(own.source, `${own.flags}g`))];
+  const first = matches[0];
+  if (!first) return false;
+  const verdict = (m: RegExpMatchArray): boolean => {
+    const at = m.index ?? 0;
+    return negatedAt(roots, boundFlagAt(roots, at) ?? at, /^in\s/.test(m[0]));
+  };
   if (name) {
-    for (const m of cond.matchAll(GUARD_RE_ALL)) {
-      const at = receiverStart(cond, m.index);
-      const close = cond.indexOf(")", m.index + m[0].length);
-      if (mentions(cond.slice(at, close < 0 ? cond.length : close), name)) return negatedAt(cond, m);
+    for (const m of matches) {
+      const g = guardNode(roots, m.index);
+      if (g && mentions(g.text, name)) return verdict(m);
     }
   }
-  return negatedAt(cond, first);
+  return verdict(first);
 }
 
 /** Whether the branch `n` leaves on its own (a statement of it, not of an `if` inside it, ends it). */
@@ -529,15 +626,16 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     // otherwise only inside the branch the check holds in (`scoped`, cleared around that child's walk below).
     let scoped: Array<{ node: Node; names: string[]; reads: string[] }> = NO_SCOPED;
     if (spec.ifTypes.has(node.type)) {
-      const cond = (spec.condition ? spec.condition(node) : node.childForFieldName("condition")?.text) ?? "";
+      const roots = conditionRoots(spec, node);
+      const cond = roots.map((r) => r.text).join("; ");
       if (GUARD_RE.test(cond) || spec.guard?.test(cond)) {
         // A modifier form (`return if valid?(x)`) has the statement as `body`: `if` is positive, `unless` negated.
         const then = node.childForFieldName("consequence") ?? node.childForFieldName("body");
         const unless = /unless/.test(node.type);
         const names = [...tainted.keys()].filter((name) => mentions(cond, name));
-        const polarity = new Map(names.map((n) => [n, unless || negatedGuard(cond, spec.guard, n)] as const));
+        const polarity = new Map(names.map((n) => [n, unless || negatedGuard(roots, cond, spec.guard, n)] as const));
         const reads = spec.sourceReads ? (cond.match(spec.sourceReads) ?? []).map(readKey) : [];
-        const readsNegated = unless || negatedGuard(cond, spec.guard);
+        const readsNegated = unless || negatedGuard(roots, cond, spec.guard);
         // Each name takes the polarity of the guard that checks it.
         for (const negated of [true, false]) {
           const group = names.filter((n) => polarity.get(n) === negated);

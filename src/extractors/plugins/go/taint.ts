@@ -183,9 +183,7 @@ function buildSpec(names: readonly string[]): TaintSpec {
     propagator: /^(?:fmt\.(?:Sprintf|Sprint|Sprintln)|strings\.(?:Join|Replace|ReplaceAll|TrimSpace|Trim|TrimLeft|TrimRight|TrimPrefix|TrimSuffix|ToLower|ToUpper|Split|SplitN|Fields|Title|Repeat)|filepath\.(?:Join|Clean|Abs)|path\.(?:Join|Clean)|string|\[\]byte|\[\]string|url\.(?:Parse|JoinPath))$/,
     ifTypes: new Set(["if_statement"]),
     condition(ifNode) {
-      const init = ifNode.childForFieldName("initializer")?.text;
-      const cond = ifNode.childForFieldName("condition")?.text ?? "";
-      return init ? `${init}; ${cond}` : cond;
+      return [ifNode.childForFieldName("initializer"), ifNode.childForFieldName("condition")].filter((n): n is Node => !!n);
     },
     guard: GUARD,
     sourceReads: new RegExp(`(?<![\\w.])${recv}\\.[\\w.()]*?(?:Query|Param|PostForm|FormValue|PostFormValue|PathValue|GetHeader|QueryParam|DefaultQuery|Cookie|Get)\\([^()]*\\)`, "g"),

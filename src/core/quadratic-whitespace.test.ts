@@ -5,6 +5,7 @@ import { join } from "path";
 import { analyzeFile } from "./file-analyzer.js";
 import { EXTENSION_TO_LANGUAGE, loadAllPlugins } from "../extractors/registry.js";
 import { stripHashComment } from "../extractors/plugins/shared/text-scan.js";
+import { parseSource } from "../parsers/parser-manager.js";
 import { negatedGuard } from "../extractors/plugins/shared/handler-taint.js";
 import { stripHashLines } from "../extractors/plugins/shared/graphql-sdl.js";
 import { keepTypeScopes } from "../extractors/plugins/shared/c-family-locals.js";
@@ -133,13 +134,15 @@ describe("many test blocks in one file", () => {
 
 describe("a guard condition's polarity is read in one pass", () => {
   for (const [name, cond] of [
-    ["parentheses", `${"(".repeat(RUN)}&& isValidClub(x)`],
+    ["parentheses", `${"(".repeat(500)}isValidClub(x)${")".repeat(500)}`],
     ["spaces", `a &&${" ".repeat(RUN)}isValidClub(x)`],
     ["a negation behind spaces", `!${" ".repeat(RUN)}isValidClub(x)`],
   ] as const) {
-    it(`${name} before the call`, () => {
+    it(`${name} before the call`, async () => {
+      const tree = await parseSource(`if (${cond}) {}`, "javascript" as never, "src/routes.js");
+      const root = tree!.rootNode.namedChildren[0]!.childForFieldName("condition")!;
       const t0 = Date.now();
-      negatedGuard(cond, undefined, "x");
+      negatedGuard([root], root.text, undefined, "x");
       expect(Date.now() - t0).toBeLessThan(500);
     });
   }

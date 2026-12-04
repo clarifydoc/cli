@@ -145,11 +145,40 @@ ${guard}
       ["positive guard around the sink", `  if (isValidClubId(id)) {\n    db.query("SELECT * FROM clubs WHERE id = " + id);\n  }`, 1],
       ["negated check through optional chaining", `  if (!id?.startsWith("club-")) return res.status(400).end();`, 0],
       ["negated check through a non-null receiver", `  if (!id!.startsWith("club-")) return res.status(400).end();`, 0],
+      ["nested call inside a comparison with false", `  if (isValidClubId(id.trim()) === false) return res.status(400).end();`, 0],
+      ["negation over another call that holds the guard as an argument", `  if (!audit(isValidClubId(id))) return res.send(1);`, 1],
+      ["negation over a parenthesised guard", `  if (!(isValidClubId(id))) return res.status(400).end();`, 0],
+      ["inequality with false is not a flip", `  if (isValidClubId(id) != false) return res.send(1);`, 1],
       ["positive check through optional chaining", `  if (id?.startsWith("club-")) return res.send(1);`, 1],
     ];
     for (const [name, guard, count] of cases) {
       const got = (await js(handler(guard))).filter(([c]) => c === "sql-injection");
       // The positive case holds its own sink inside the branch (one finding at the trailing query, none inside).
+      expect([name, got.length]).toEqual([name, count]);
+    }
+  });
+
+  it("reads Python guard polarity from the condition tree", async () => {
+    const view = (guard: string) => `
+@app.route("/clubs")
+def clubs():
+    club = request.args.get("club")
+${guard}
+    cursor.execute("SELECT * FROM clubs WHERE name = '" + club + "'")
+`;
+    const cases: Array<[string, string, number]> = [
+      ["not in a table", `    if club not in ALLOWED:
+        return "bad"`, 0],
+      ["in a table", `    if club in ALLOWED:\n        return "ok"`, 1],
+      ["not before the call", `    if not is_valid_club(club):
+        abort(400)`, 0],
+      ["compared with False", `    if is_valid_club(club) is False:
+        abort(400)`, 0],
+      ["not over another call", `    if not audit(is_valid_club(club)):
+        return "ok"`, 1],
+    ];
+    for (const [name, guard, count] of cases) {
+      const got = (await py(view(guard))).filter(([c]) => c === "sql-injection");
       expect([name, got.length]).toEqual([name, count]);
     }
   });
