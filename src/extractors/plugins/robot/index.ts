@@ -234,12 +234,18 @@ export const robotSpec: RegexLangSpec = {
     const suite = (filePath ?? "").replace(/^.*\//, "").replace(/\.[^.]*$/, "");
     const defs = definitions(fns, lines);
     const python = importsPython(lines);
+    const keywordTitles = new Set(fns.filter((f) => rowAt(lines, f.line)?.section !== "tests").map((f) => f.name.toLowerCase()));
     for (const fn of fns) {
       const head = rowAt(lines, fn.line);
       const body = bodyRows(lines, fn.line, fn.endLine);
       fn.calls = callsOf(body, defs, python);
-      // A test keeps its plain title; its manifest (`testCasesAreNoLinkTarget`) keeps a keyword call off it.
-      if (head?.section === "tests") fn.testCase = { title: fn.name, path: suite ? [suite] : [], kind: "case" };
+      // A test keeps its plain title; its manifest (`testCasesAreNoLinkTarget`) keeps a keyword call off it. A keyword of
+      // the same file with that title (Robot allows both) would share its symbol id, so that test is named `suite › title`.
+      if (head?.section === "tests") {
+        const title = fn.name;
+        if (suite && keywordTitles.has(title.toLowerCase())) fn.name = `${suite} › ${title}`;
+        fn.testCase = { title, path: suite ? [suite] : [], kind: "case" };
+      }
     }
     // `Suite Setup  Start Server`: a hook calling the keyword it names.
     for (const row of rows) {

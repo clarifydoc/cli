@@ -73,6 +73,12 @@ describe("Robot suites, keywords and hooks", () => {
     expect(fn(a, "Club Scores A Goal")!.testCase).toEqual({ title: "Club Scores A Goal", path: ["league"], kind: "case" });
   });
 
+  it("keeps ids unique per file: a test titled like a keyword of its file is named `suite › title`", () => {
+    const b = analyze(["*** Test Cases ***", "Sign Player", "    Sign Player    9", "", "Other Match", "    Log    x", "", "*** Keywords ***", "sign player", "    Log    signed"].join("\n"));
+    expect(b.functions.map((f) => [f.name, f.testCase?.kind ?? null])).toEqual([["league › Sign Player", "case"], ["Other Match", "case"], ["sign player", null]]);
+    expect(new Set(b.functions.map((f) => f.name.toLowerCase())).size).toBe(b.functions.length);
+  });
+
   it("reads keyword calls by cell, spelled as the keyword the file defines", () => {
     expect(calls(a, "Club Scores A Goal")).toEqual([
       "Open Table", "Create Session", "GET On Session", "Club ${name} Scores", "kickoff match", "Log Goal", "Sign Player", "POST", "GET",
