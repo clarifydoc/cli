@@ -48,6 +48,7 @@
  * its bases (`parentClassOf`, three hops).
  */
 import { BLOCK_ARG, type ClassInfo, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
+import { overloadsFitting, type FitDef } from "./overload-fit.js";
 import { resolveImportSource } from "./import-index.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
@@ -353,8 +354,6 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     if (group.length < 2) { overloadGroups.delete(key); continue; }
     for (const s of group) s.cellSym = `${s.symbol}#${s.fn!.line}`;
   }
-  /** What tells overloads apart: their parameter types, in order; null when a parameter is untyped (nothing then says two definitions agree). */
-  const signatureOf = (g: Scope): string | null => (g.fn!.params.some((p) => !p.type) ? null : g.fn!.params.map((p) => p.type).join("\u0001"));
   /** A callee: `file\0symbol`, with the `line` of the overload the linker chose; one object per pair, so a Set holds each once. */
   interface Callee { key: string; line?: number }
   const calleeObjects = new Map<string, Map<number | undefined, Callee>>();
@@ -367,19 +366,11 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   };
   /**
    * The callee of `file\0symbol` with the `line` of one overload attached when the symbol has several definitions and one starts at `line` (a link the
-   * linker picked an overload for, or a function value that is that definition): the call binds that one only; with no
-   * line it binds each. Definitions that cannot be overloads of each other — the same parameter types, as the twins of
-   * one name under `#ifdef` — are one function to a caller, so are a picked bodyless declaration (a protocol requirement
-   * the extension's definitions implement): those bind each too (`addCallee` also reads each when a labelled argument has
-   * no parameter in the picked one).
+   * linker picked an overload for, or a function value that is that definition); with no line it binds each.
+   * `addCallee` binds the definitions that fit the call's arguments (`overloadsFitting`), the pick among them.
    */
-  const calleeAt = (key: string, line: number | undefined): Callee => {
-    const group = line === undefined ? undefined : overloadGroups.get(key);
-    const picked = group?.find((g) => g.fn!.line === line);
-    if (!group || !picked) return calleeOf(key);
-    if (picked.cls?.kind === "interface" || (signatureOf(picked) !== null && group.some((o) => o !== picked && signatureOf(o) === signatureOf(picked)))) return calleeOf(key);
-    return calleeOf(key, line);
-  };
+  const calleeAt = (key: string, line: number | undefined): Callee => (line !== undefined && overloadGroups.get(key)?.some((g) => g.fn!.line === line) ? calleeOf(key, line) : calleeOf(key));
+  const fitDef = (s: Scope): FitDef & { scope: Scope } => ({ scope: s, line: s.fn!.line, params: s.fn!.params.filter((p) => !p.isReceiver), variadic: s.fn!.variadic, requirement: s.cls?.kind === "interface" });
 
   // ── Cells ────────────────────────────────────────────────────────────────
   const cellIds = new Map<string, number>();
@@ -741,15 +732,15 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   };
 
   /** The function a callee symbol means (a class symbol stands for its constructor). */
-  const calleeScope = (key: string, line?: number): Array<{ scope: Scope; offset: number }> => {
+  const calleeScope = (key: string, lines?: readonly number[]): Array<{ scope: Scope; offset: number }> => {
     const offsetOf = (s: Scope): number => {
       const first = s.fn!.params[0];
       return s.cls && first && (RECEIVER_NAMES.has(first.name) || first.name === "cls" || first.isReceiver) ? 1 : 0;
     };
-    // Overloads: the one the linker chose, or — when it could not tell — each of them, the reading that merges their formals.
+    // Overloads: the ones that fit the call, or — when none is told — each of them, the reading that merges their formals.
     const group = overloadGroups.get(key);
     if (group) {
-      const chosen = line === undefined ? group : group.filter((g) => g.fn!.line === line);
+      const chosen = lines === undefined ? group : group.filter((g) => lines.includes(g.fn!.line));
       return (chosen.length > 0 ? chosen : group).map((scope) => ({ scope, offset: offsetOf(scope) }));
     }
     let s = scopeAt.get(key);
@@ -775,9 +766,18 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     const results = argumentsOnly ? undefined : resultsOfSite.get(site);
     if (!args && !results) return;
     const { key: bare, line: chosenLine } = callee;
-    let targets = calleeScope(bare, chosenLine);
-    // A labelled argument the picked definition has no parameter for: that pick was no fit, so each definition is read.
-    if (chosenLine !== undefined && targets.length === 1 && (args ?? []).some((a) => a.name !== undefined && !targets[0]!.scope.fn!.params.some((x) => (x.argumentLabel ?? x.name) === a.name))) targets = calleeScope(bare);
+    // The picked overload and every definition that fits the call as well; where none fits, each (the merged reading).
+    let fitting: number[] | undefined;
+    const group = chosenLine === undefined ? undefined : overloadGroups.get(bare);
+    if (group) {
+      const defs = group.map(fitDef);
+      const labels = (args ?? []).flatMap((a) => (a.name !== undefined && a.name !== BLOCK_ARG ? [a.name] : []));
+      fitting = overloadsFitting(defs, { labels }, defs.find((d) => d.line === chosenLine)).map((d) => d.line);
+      if (fitting.length === 0) fitting = undefined;
+      // Every definition fits: the call reaches the group as a whole, the one callee a call that told no overload has.
+      else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), argumentsOnly); return; }
+    }
+    const targets = calleeScope(bare, fitting);
     if (targets.length === 0) {
       // A class with no initializer of its own (a Swift struct's memberwise one): a labelled argument is the property of that name.
       const at = bare.indexOf("\0");

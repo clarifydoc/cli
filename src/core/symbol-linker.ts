@@ -1,3 +1,4 @@
+import { arityOf, overloadsFitting } from "./overload-fit.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
 import { buildDecoratorLinks } from "./decorator-links.js";
 import { routeSymbolName } from "./route-symbol.js";
@@ -1514,11 +1515,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: boolean; explicit?: boolean }, owner?: ClassInfo): void => {
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
-    const min = params.filter((p) => !p.variadic && !p.optional && p.defaultValue == null).length;
+    const { min, max } = arityOf(params, fn.variadic);
     const key = `${file}\u0000${name}`;
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
-    list.push({ line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max: variadic ? Number.POSITIVE_INFINITY : params.length, params, variadic, typeKey, ...(strict ? { strict } : {}),
+    list.push({ line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
       ...(flags?.ranked ? { ranked: true } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
@@ -1604,7 +1605,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const chooseAt = (list: Overload[], site: Site): { line: number } | { tie: number; lines: number[] } | undefined => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
-    let fits = list.filter((o) => n >= o.min && n <= o.max);
+    let fits = overloadsFitting(list, { count: n });
     // A call writing its template arguments (`convert<int>(x)`) reaches the explicit specialization naming them, else the primary template.
     const written = site!.call.templateArgs;
     if (written && fits.length > 1 && fits[0]!.explicit && fits[0]!.typeKey) {
