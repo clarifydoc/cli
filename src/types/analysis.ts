@@ -2070,6 +2070,13 @@ export interface FunctionInfo {
    */
   namespace?: string;
   /**
+   * C++: the named namespace around the anonymous one the function sits in (`league` for
+   * `namespace league { namespace { void kickoff() {…} } }`), where `namespace` stays empty because no other file
+   * reaches it. Only where the function's own code looks a relative name up (`match::Report`); never a join key,
+   * an id or a label. Omitted outside an anonymous namespace.
+   */
+  scopeNamespace?: string;
+  /**
    * For a URL-builder helper — a function whose return value is an
    * app-relative request URL assembled from string concatenation / a template
    * (`requestUri(endpoint, version) → /api/{version}/institution/{}/{endpoint}`)
@@ -2282,6 +2289,8 @@ export interface ClassInfo {
    * outside a named namespace, and by languages that do not record it.
    */
   namespace?: string;
+  /** C++: the named namespace around the anonymous one the class sits in; scope for its methods' relative names only, see `FunctionInfo.scopeNamespace`. */
+  scopeNamespace?: string;
   /** Generated, not written (a Lombok `@Builder`'s builder class): see `FunctionInfo.synthetic`. Omitted for written code. */
   synthetic?: true;
   /**

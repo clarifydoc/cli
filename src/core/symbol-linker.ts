@@ -8088,7 +8088,8 @@ function functionThroughNamespace(
   leafName: string,
   isQualified: boolean,
 ): { file: string; def: SymbolDef } | null {
-  const callerNs = findEnclosingCallable(ctx, analysis, sourceSymbol)?.namespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
+  const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const callerNs = callerFn?.namespace ?? callerFn?.scopeNamespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
   const outward = (path: string): string[] => {
     const out: string[] = [];
     const segs = callerNs ? callerNs.split("::") : [];
@@ -11910,7 +11911,7 @@ function namespaceScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: 
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const dot = sourceSymbol.indexOf(".");
   const owner = dot > 0 && !sourceSymbol.startsWith("route:") ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot))) : undefined;
-  const ns = callable?.namespace ?? owner?.namespace;
+  const ns = callable?.namespace ?? callable?.scopeNamespace ?? owner?.namespace ?? owner?.scopeNamespace;
   const chain: string[] = [];
   if (ns) {
     const parts = ns.split("::");

@@ -75,7 +75,8 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
 
   const namespaces = declaredNamespaces(sourceLines);
   const anonymousAt: boolean[] = [];
-  const nsAt = namespacesByLine(sourceLines, anonymousAt);
+  const scopeAt: Array<string | undefined> = [];
+  const nsAt = namespacesByLine(sourceLines, anonymousAt, scopeAt);
   for (const [row, names] of opened) {
     nsAt[row] = joinNamespaces(nsAt[row], names);
     if (names.includes("")) anonymousAt[row] = true;
@@ -103,6 +104,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   for (const fn of fns) {
     const ns = nsAt[fn.line - 1];
     if (ns) fn.namespace = ns;
+    else if (scopeAt[fn.line - 1]) fn.scopeNamespace = scopeAt[fn.line - 1];
   }
   for (const fn of fns) {
     const path = outOfLineOwner(lines[fn.line - 1] ?? "", fn.name);
@@ -138,7 +140,11 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   }
   const all = [...classes, ...stubs.values()].sort((a, b) => a.line - b.line);
   // A class inside an anonymous namespace has internal linkage: no other file's `Worker` is it.
-  for (const cls of all) if (anonymousAt[cls.line - 1]) cls.fileLocal = true;
+  for (const cls of all) {
+    if (!anonymousAt[cls.line - 1]) continue;
+    cls.fileLocal = true;
+    if (!cls.namespace && scopeAt[cls.line - 1]) cls.scopeNamespace = scopeAt[cls.line - 1];
+  }
   nameTwinsByPath([...stubs.values()]);
   scopeNestedTypeNames(all, fns, lines);
   untypeTemplateParameters(all, fns, lines);
@@ -619,9 +625,11 @@ const FORWARD_DECLARATION = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+(?
  * The named namespace each line sits in, `league::util` for a line inside `namespace league { namespace util {`
  * (or `namespace league::util {`), `undefined` outside any. An anonymous namespace's functions are the file's own:
  * their lines name none, so no other file reaches them by a namespace; `anonymous`, when given, is filled with the
- * lines inside one. `std` is no project namespace.
+ * lines inside one. `std` is no project namespace. `scope`, when given, is filled for those same lines with the
+ * named namespaces around the anonymous one (`league` for `namespace league { namespace { … } }`): where the code
+ * looks names up, never what it is declared in.
  */
-export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]): Array<string | undefined> {
+export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>): Array<string | undefined> {
   const out: Array<string | undefined> = new Array(lines.length);
   if (!lines.some((l) => /\bnamespace\b/.test(l))) return out;
   const stack: Array<string | null> = [];
@@ -640,7 +648,9 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
     if (open >= 0) { line = line.slice(0, open); comment = true; }
     const names = stack.filter((n): n is string => n !== null && n !== "");
     if (anonymous && stack.includes("")) anonymous[i] = true;
-    if (!stack.includes("")) out[i] = names.length > 0 && names[0] !== "std" ? names.join("::") : undefined;
+    const named = names.length > 0 && names[0] !== "std" ? names.join("::") : undefined;
+    if (!stack.includes("")) out[i] = named;
+    else if (scope) scope[i] = named;
     const head = /^\s*(?:inline\s+)?namespace\s*([A-Za-z_][\w:]*)?\s*(\{)?/.exec(line);
     let at = 0;
     if (head && !/=/.test(line)) {
