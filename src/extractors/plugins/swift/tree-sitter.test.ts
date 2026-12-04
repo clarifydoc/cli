@@ -69,6 +69,16 @@ describe("Swift through tree-sitter", () => {
     expect(park.calls.find((c) => c.name === "Club.squad")).toMatchObject({ receiverType: "Club" });
   });
 
+  it("states an element read as a fact of the call, apart from the name's spelling", () => {
+    const calls = (body: string) => readSwift(`func f() {\n${body}\n}\n`).functions[0]!.calls;
+    expect(calls("let x = cars[0].start()")).toMatchObject([{ name: "cars[].start", receiverIsElement: true }]);
+    expect(calls("let x = cars[0].engine.start()")).toMatchObject([{ name: "cars[].engine.start", receiverIsElement: true }]);
+    // A plain receiver, a call of an element and a value named like one state nothing.
+    const plain = calls("cars.start()\nhandlers[0]()");
+    expect(plain.map((c) => c.name)).toEqual(["cars.start", "handlers[]"]);
+    expect(plain.some((c) => c.receiverIsElement)).toBe(false);
+  });
+
   it("names no macro, case pattern or construction by trailing closure (real-repo FP)", () => {
     const calls = (body: string) => readSwift(`func f() {\n${body}\n}\n`).functions[0]!.calls.map((c) => c.name);
     // An element read is spelled `items[]`; the linker links it only where `items` declares a collection.

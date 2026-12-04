@@ -2,7 +2,7 @@ import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/languag
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
-import { callStep, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
+import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
@@ -236,7 +236,7 @@ function stepsOf(node: TSNode): CalleeStep[] {
         // `cars[0]`, `byName["a"]`: one element read, spelled `cars[]`, which the body's element locals type.
         const held = stepsOf(callee);
         const last = held.at(-1);
-        return held.length >= 1 && last?.kind === "id" && /^[a-z_]/.test(last.name) ? [...held.slice(0, -1), { ...last, name: `${last.name}[]` }] : [{ kind: "other", bare: false }];
+        return held.length >= 1 && last?.kind === "id" && /^[a-z_]/.test(last.name) ? [...held.slice(0, -1), { ...last, name: `${last.name}[]`, element: true }] : [{ kind: "other", bare: false }];
       }
       const inner = stepsOf(callee);
       return [...inner, callStep(inner)];
@@ -265,7 +265,7 @@ function callName(node: TSNode, text: string): PatternCallName | null {
     if (NOT_A_CALL.has(ids[0]!.name) || /^[A-Z]/.test(leaf.name)) return null;
     return { name: ids.map((s) => s.name).join("."), leafName: leaf.name, line: ids[0]!.line, column: ids[0]!.column };
   }
-  return nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true });
+  return markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps);
 }
 
 /**

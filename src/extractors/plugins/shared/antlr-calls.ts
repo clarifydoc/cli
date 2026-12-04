@@ -27,6 +27,8 @@ export interface PatternCallName {
   receiverQualifier?: string;
   /** The name spells only the receiver's last names (`CallInfo.receiverCut`): `league.relegate` for `items[0].league.relegate(`. */
   receiverCut?: true;
+  /** The receiver chain passes through an element read (`CallInfo.receiverIsElement`). */
+  receiverIsElement?: true;
   /** The scan's name for a path named from an untyped head (`CallInfo.fallbackName`). */
   fallbackName?: string;
   /** A bare name the function binds itself — a parameter or a local it calls (`CallInfo.boundLocally`). */
@@ -143,11 +145,12 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.fallbackName || c.keepNoise || c.globalScope
+    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.fallbackName || c.keepNoise || c.globalScope
       ? {
         ...(c.receiverType ? { receiverType: c.receiverType } : {}),
         ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
         ...(c.receiverCut ? { receiverCut: true } : {}),
+        ...(c.receiverIsElement ? { receiverIsElement: true } : {}),
         ...(c.fallbackName ? { fallbackName: c.fallbackName } : {}),
         ...(c.keepNoise ? { keepNoise: true } : {}),
         ...(c.globalScope ? { globalScope: true } : {}),

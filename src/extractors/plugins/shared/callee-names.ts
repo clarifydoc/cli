@@ -9,7 +9,7 @@ import type { CallPattern } from "./regex-base.js";
 import type { TSNode } from "../../../parsers/parser-manager.js";
 
 export type CalleeStep =
-  | { kind: "id"; name: string; line: number; column: number }
+  | { kind: "id"; name: string; line: number; column: number; element?: true }
   /** A call's arguments; `constructs` when the call builds a value of a capitalized type (`Club(id: 1)`). */
   | { kind: "call"; constructs?: string }
   /** A receiver no name spells: `bare` when the scan still reads the method alone (`"s".trim(`), else none. */
@@ -25,6 +25,11 @@ const named = (name: string, leafName: string, at: IdStep, receiverType?: string
   ...(receiverType ? { receiverType } : {}),
   ...(receiverCut ? { receiverCut: true as const } : {}),
 });
+
+/** The name with `receiverIsElement` when a name before its leaf reads an element (a step the reader marked `element`). */
+export function markElementReceiver(call: PatternCallName | null, steps: readonly CalleeStep[]): PatternCallName | null {
+  return call && steps.slice(0, -1).some((s) => s.kind === "id" && s.element) ? { ...call, receiverIsElement: true } : call;
+}
 
 /** The steps of a call's own callee: a single capitalized name builds that type. */
 export function callStep(callee: readonly CalleeStep[]): CalleeStep {

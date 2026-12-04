@@ -1543,6 +1543,12 @@ export interface CallInfo {
    */
   receiverCut?: true;
   /**
+   * The receiver chain passes through an element read (Swift `app.buttons[0].tap()`, named `app.buttons[].tap`): the
+   * receiver has the type of the collection's declared element, which the typed strategies read; a match by the
+   * method's name alone is never taken for it. Stated by the reader; the `[]` in the name is only its spelling.
+   */
+  receiverIsElement?: true;
+  /**
    * The name the scan gives a path whose head is a local nothing may type (`ColorOrder.Valid` for
    * `input.ColorOrder.Valid` off `input := m.meta.Input`): the linker resolves it when the whole path finds nothing.
    */
