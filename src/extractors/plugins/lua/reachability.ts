@@ -6,12 +6,12 @@ import { conventionReachability } from "../shared/reachability-kit.js";
  * program (LÖVE and friends); Neovim and Vim load whole runtime directories.
  */
 export const luaReachability = conventionReachability({
-  extensions: [".lua"],
-  importPath: (source) => (/^[\w./-]+$/.test(source) ? source.replace(/\.lua$/, "").replace(/\./g, "/") : null),
-  indexFiles: ["init.lua"],
+  extensions: [".lua", ".luau"],
+  importPath: (source) => (/^[\w./-]+$/.test(source) ? source.replace(/\.luau?$/, "").replace(/\./g, "/") : null),
+  indexFiles: ["init.lua", "init.luau"],
   names: { functions: true, stem: true },
-  entryFiles: [[/(?:^|\/)(?:main|conf)\.lua$/, "program entry"]],
-  frameworkEntries: { lapis: [[/(?:^|\/)app\.lua$/, "Lapis application"]] },
+  entryFiles: [[/(?:^|\/)(?:main|conf)\.luau?$/, "program entry"]],
+  frameworkEntries: { lapis: [[/(?:^|\/)app\.luau?$/, "Lapis application"]] },
   passiveFiles: [[/(?:^|\/)(?:plugin|ftplugin|after|colors|syntax|indent|autoload|spec)\//, "loaded by its runtime path"]],
   shebang: /\blua(?:jit)?\b/,
 });

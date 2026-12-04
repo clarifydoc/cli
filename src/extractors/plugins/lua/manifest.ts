@@ -15,7 +15,7 @@ export const luaManifest: LanguagePluginManifest = {
   packageManagers: [luarocksPackageManager],
   packageEcosystems: ["luarocks"],
   parsing: "regex",
-  extensions: [".lua"],
+  extensions: [".lua", ".luau"],
   // busted: `matcher_spec.lua` beside `matcher.lua` as well as under `spec/`.
-  testFilePatterns: [/_spec\.lua$/],
+  testFilePatterns: [/_spec\.luau?$/],
 };

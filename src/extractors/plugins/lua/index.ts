@@ -8,7 +8,7 @@ const codeLinesMemo = new WeakMap<readonly string[], string[]>();
  * comment holding commented-out configuration). Quoted strings and line
  * comments are left to the scan; columns and line count are kept.
  */
-function luaCodeLines(lines: readonly string[]): string[] {
+export function luaCodeLines(lines: readonly string[]): string[] {
   const memo = codeLinesMemo.get(lines);
   if (memo) return memo;
   let close: string | null = null;
@@ -86,7 +86,7 @@ export function luaInlineBodyColumn(line: string, from: number): number {
 
 export const luaSpec: RegexLangSpec = {
   language: "lua",
-  extensions: [".lua"],
+  extensions: [".lua", ".luau"],
   // Lua is keyword-delimited: the shared walk finds block ends by indentation, as for Ruby.
   indentBased: true,
   lineCommentPrefixes: ["--"],
@@ -107,7 +107,7 @@ export const luaSpec: RegexLangSpec = {
 
   importPatterns: [
     {
-      // Roblox: `require(script.Parent.Ball)` is the sibling module `Ball`, `script.Parent.Parent.Ball` one directory up.
+      // `require(script.Parent.Ball)` is the sibling module `Ball`, `script.Parent.Parent.Ball` one directory up.
       pattern: /(?:local\s+(\w+)\s*=\s*)?require\s*\(\s*script((?:\.Parent)+)\.(\w+(?:\.\w+)*)\s*\)/,
       getSource: (m) => `${m[2].split(".Parent").length > 2 ? "../".repeat(m[2].split(".Parent").length - 2) : "./"}${m[3].replace(/\./g, "/")}`,
       getSpecifiers: (m) => [m[1] ?? m[3].split(".").pop()!],

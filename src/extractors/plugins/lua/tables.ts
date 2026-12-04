@@ -1,5 +1,6 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import { applyLuaMemberEffects } from "./member-effects.js";
+import { luauAliasRequires } from "./luau-aliases.js";
 
 /** `function Club.new` / `function Club:train` — a function stored in a table. */
 const TABLE_FUNCTION = /^([A-Za-z_]\w*)[.:]([A-Za-z_]\w*)$/;
@@ -49,6 +50,9 @@ export function luaTables(analysis: FileAnalysis, rawSource: string): void {
       if (!locals.some((l) => l.name === m[1])) locals.push({ name: m[1]!, type });
     }
   }
+
+  // `local Package = script.Parent.Parent` then `require(Package.Squad.Club)`.
+  luauAliasRequires(analysis, lines);
 
   // A `local r = require("referee")` binding stands for the module the file returns.
   for (const imp of analysis.imports) {

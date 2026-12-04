@@ -180,3 +180,18 @@ describe("symbol-linker — a library class head is not a unique project method"
     expect(link).toMatchObject({ targetSymbol: "Desk.router", strategy: "unique-global" });
   });
 });
+
+describe("symbol-linker — two namesake classes as near the caller, the one it imports", () => {
+  const withPackage = (f: FileAnalysis, packageName: string, imports: Array<{ source: string; specifiers: string[] }> = []): FileAnalysis => {
+    Object.assign(f, { packageName, imports: imports.map((i) => ({ ...i, isDefault: false, isNamespace: false, isType: false, line: 1 })) });
+    return f;
+  };
+  const player = (path: string, pkg: string) => withPackage(file(path, "java", { classes: [cls("Player", 1, 5, [fn("create", 2, 4)])] }), pkg);
+  it("links `Player.create` to the namesake the caller's import names (Java)", () => {
+    const a = player("a/Player.java", "league.a");
+    const b = player("b/Player.java", "league.b");
+    const caller = withPackage(file("c/Match.java", "java", { classes: [cls("Match", 1, 9, [fn("kickoff", 2, 8, [call("Player.create", 3)])])] }), "league.c", [{ source: "league.b.Player", specifiers: ["Player"] }]);
+    const [link] = from(buildSymbolLinks([a, b, caller]), "kickoff", "Player.create");
+    expect(link?.targetFile).toBe("b/Player.java");
+  });
+});

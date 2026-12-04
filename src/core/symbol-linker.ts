@@ -3801,7 +3801,9 @@ function classNameMember(
       .filter((f) => ctx.projectOf.get(f) === analysis.projectId)
       .sort(
         (x, y) =>
-          commonPrefixLength(y, sourceFile) - commonPrefixLength(x, sourceFile),
+          commonPrefixLength(y, sourceFile) - commonPrefixLength(x, sourceFile) ||
+          // Two as near: the one this file imports.
+          Number(importsFile(analysis, y, ctx)) - Number(importsFile(analysis, x, ctx)),
       );
     const imported = candidateFiles.filter((f) => ctx.projectOf.get(f) !== analysis.projectId && importsFile(analysis, f, ctx));
     // A type whose parts span files (a Rust struct in `source/x.rs`, its `impl`

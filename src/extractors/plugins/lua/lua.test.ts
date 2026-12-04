@@ -106,10 +106,32 @@ setmetatable(Reserve, { __index = Base2 })
     expect(a.classes.find((c) => c.name === "Reserve")?.extends).toBe("Base");
   });
 
-  it("reads Roblox `require(script.Parent.X)` as a relative import", () => {
+  it("reads `require(script.Parent.X)` as a relative import", () => {
     const a = extractWithRegex(`local Ball = require(script.Parent.Ball)
 local Pitch = require(script.Parent.Parent.Pitch)
 `, "Part.server.lua", "lua");
     expect(a.imports.map((i) => [i.source, i.specifiers])).toEqual([["./Ball", ["Ball"]], ["../Pitch", ["Pitch"]]]);
+  });
+});
+
+describe("Luau alias requires", () => {
+  const read = (src: string) => {
+    const a = extractWithRegex(src, "Fixtures/Match.luau", "lua");
+    luaTables(a, src);
+    return a.imports.map((i) => [i.source, i.specifiers]);
+  };
+  it("reads `require(Package.X.Y)` through a `local Package = script.Parent…` binding", () => {
+    expect(read(`local Package = script.Parent.Parent\nlocal Club = require(Package.Squad.Club)\nlocal Kit = require(Package.Kit)\n`)).toEqual([["../Squad/Club", ["Club"]], ["../Kit", ["Kit"]]]);
+    expect(read(`local Here = script.Parent\nlocal Club = require(Here.Club)\n`)).toEqual([["./Club", ["Club"]]]);
+  });
+  it("reads nothing through a name bound to something else", () => {
+    expect(read(`local Service = game:GetService("Players")\nlocal Club = require(Service.Club)\n`)).toEqual([]);
+    expect(read(`local Squad = script\nlocal Club = require(Squad.Club)\n`)).toEqual([]);
+  });
+  it("lets a later plain binding of the name shadow the alias", () => {
+    expect(read(`local Package = script.Parent.Parent\nlocal Package = something\nlocal Club = require(Package.Squad.Club)\n`)).toEqual([]);
+  });
+  it("reads requires from code only, and every one on a line", () => {
+    expect(read(`local Package = script.Parent.Parent\n-- local Old = require(Package.Squad.Old)\nlocal A, B = require(Package.Squad.A), require(Package.Squad.B)\n`).map((i) => i[0])).toEqual(["../Squad/A", "../Squad/B"]);
   });
 });
