@@ -14,9 +14,9 @@ import {
 } from "../../shared/node-helpers.js";
 import { callChainText, extractCalls } from "../../shared/call-graph.js";
 import { ownerTypePath, simpleTypeName } from "../../shared/type-parser.js";
-import { annotationNodes, isInjectMarked, pointQualifier } from "./di-annotations.js";
+import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from "./di-annotations.js";
 import { javalinSparkAccess } from "./routes/javalin-spark.js";
-import { expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
+import { callArguments, expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
 import { withCallNarrowing } from "./call-hooks.js";
 import { typeVariableArgs } from "./arg-kinds.js";
 import { boundedType, isStaticJavaMember, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
@@ -796,6 +796,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
       ...typeParameterNamesField(node),
+      ...(returnType && (OPEN_RESULTS.has(returnType.trim()) || typeParameterNamesField(node).typeParameterNames?.includes(returnType.trim())) ? { openResult: true as const } : {}),
       ...(localTypes.length > 0 ? { localTypes } : {}),
       // `abstract void send(…);` — a class method without a body (an interface's stays unmarked).
       ...(!body && isAbstract(node) ? { abstract: true as const } : {}),
@@ -1096,14 +1097,14 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   // types the local only when their return types agree.
   // The value is the `choice` the call is an arm of (a conditional initializer), undefined for a plain initializer.
   // A destructuring position (`fromIndex`) is part of the key: `val (a, b) = load()` binds two names to two elements.
-  type FromCall = { from: string; index?: number; choice: number | undefined; member?: true };
+  type FromCall = { from: string; index?: number; choice: number | undefined; member?: true; classArg?: string };
   const fromCalls = new Map<string, Map<string, FromCall>>();
-  const noteFrom = (name: string, from: string, choice?: number, index?: number, member?: true): void => {
+  const noteFrom = (name: string, from: string, choice?: number, index?: number, member?: true, classArg?: string): void => {
     const calls = fromCalls.get(name) ?? new Map<string, FromCall>();
     // The same call under another initializer (or none) is no single choice.
     const key = index === undefined ? from : `${index}:${from}`;
     const held = calls.get(key);
-    calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}) });
+    calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}), ...(classArg ? { classArg } : {}) });
     fromCalls.set(name, calls);
   };
   const push = (name: string | null | undefined, rawType: string | null | undefined, init?: Node | null) =>
@@ -1123,7 +1124,7 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
       // `val s = lazy.value` / `var m = club.manager`: a plain member read, typed by the linker through the member's
       // declared type (or out of the wrapper the manifest's `valueOut` names).
       const read = from || !init ? null : plainMemberRead(init, language);
-      if (from) noteFrom(name, from);
+      if (from) noteFrom(name, from, undefined, undefined, undefined, classLiteralArgument(init));
       else if (read) noteFrom(name, read, undefined, undefined, true);
       else {
         // `var api = x ? clubs() : players()` / `val api = if (x) clubs() else players()`: each arm's call, one choice.
@@ -1212,8 +1213,30 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
     for (const child of n.children) visit(child);
   };
   visit(body);
-  for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}) });
+  for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member, classArg } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(classArg ? { classArg } : {}) });
   return out;
+}
+
+/** The declared results that name no class: whatever the call is asked for (`Object`, Kotlin `Any`). */
+const OPEN_RESULTS: ReadonlySet<string> = new Set(["Object", "Any", "Any?"]);
+
+/**
+ * The one class literal a call initializer is handed (`vault.fetch("k", Club.class)`, Kotlin `Club::class.java`), as
+ * written without `.class`; null for any other initializer, and when two arguments are class literals. The linker
+ * types the local by it only where the callee declares a type parameter or `Object` as its result.
+ */
+function classLiteralArgument(init: Node | null | undefined): string | undefined {
+  if (!init || (init.type !== "method_invocation" && init.type !== "call_expression")) return undefined;
+  let found: string | undefined;
+  for (const a of callArguments(init)) {
+    if (!classRefName(a)) continue;
+    if (found) return undefined;
+    const written = a.type === "class_literal" ? a.namedChildren[0]?.text : a.text.split("::")[0];
+    const text = written?.replace(/<[\s\S]*$/, "").replace(/\s+/g, "");
+    if (!text || !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(text)) return undefined;
+    found = text;
+  }
+  return found;
 }
 
 /**

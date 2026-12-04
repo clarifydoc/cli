@@ -145,6 +145,37 @@ function enclosingClasses(node: Node): Node[] {
   return out;
 }
 
+/** Kotlin collection builders and the interface type each yields (`mutableListOf<Club>()` is a `MutableList<Club>`). */
+const KOTLIN_BUILDERS: ReadonlyMap<string, string> = new Map([
+  ["listOf", "List"], ["mutableListOf", "MutableList"], ["arrayListOf", "ArrayList"], ["setOf", "Set"],
+  ["mutableSetOf", "MutableSet"], ["hashSetOf", "HashSet"], ["linkedSetOf", "LinkedHashSet"],
+  ["mapOf", "Map"], ["mutableMapOf", "MutableMap"], ["hashMapOf", "HashMap"], ["linkedMapOf", "LinkedHashMap"],
+  ["emptyList", "List"], ["emptySet", "Set"], ["emptyMap", "Map"],
+]);
+
+/**
+ * The type a collection initializer states by its written type arguments, for a field, property or local declared
+ * without one: Java `new ArrayList<Club>()`, Kotlin `mutableListOf<Club>()` / `ArrayList<Club>()`. Null for a
+ * diamond (`new ArrayList<>()`), an initializer without type arguments, or anything that is not a collection or map.
+ */
+export function collectionInitializerType(init: Node | null | undefined, language: JkLang): string | null {
+  if (!init) return null;
+  const collections = language === "java" ? JAVA_COLLECTIONS : KOTLIN_COLLECTIONS;
+  if (language === "java") {
+    if (init.type !== "object_creation_expression" || init.children.some((c) => c.type === "class_body")) return null;
+    const text = init.childForFieldName("type")?.text;
+    const g = text ? genericParts(text) : null;
+    return text && g && g.args.length > 0 && !text.includes("<>") && (collections.has(g.name) || MAPS.has(g.name)) ? text : null;
+  }
+  if (init.type !== "call_expression") return null;
+  const callee = init.children[0];
+  const suffix = init.children.find((c) => c.type === "call_suffix");
+  const typeArgs = suffix?.children.find((c) => c.type === "type_arguments");
+  if (!callee || !typeArgs || callee.type !== "simple_identifier") return null;
+  const name = KOTLIN_BUILDERS.get(callee.text) ?? (collections.has(callee.text) || MAPS.has(callee.text) ? callee.text : undefined);
+  return name ? `${name}${typeArgs.text}` : null;
+}
+
 /** The declared type text of each field / property of one class declaration (and its primary constructor's parameters). */
 function classMemberTypes(cls: Node, language: JkLang): Map<string, string> {
   const out = new Map<string, string>();
@@ -182,7 +213,9 @@ function classMemberTypes(cls: Node, language: JkLang): Map<string, string> {
         if (m.type !== "property_declaration") continue;
         const holder = m.children.find((x) => x.type === "variable_declaration");
         const name = holder?.children.find((x) => x.type === "simple_identifier")?.text;
-        const type = holder?.children.find((x) => x.type === "user_type" || x.type === "nullable_type")?.text;
+        const written = holder?.children.find((x) => x.type === "user_type" || x.type === "nullable_type")?.text;
+        const eq = m.children.findIndex((x) => x.type === "=");
+        const type = written ?? (eq >= 0 ? collectionInitializerType(m.children[eq + 1], language) : null);
         if (name && type) out.set(name, type);
       }
     }
@@ -537,8 +570,10 @@ export function jvmElementFacts(
         for (const d of n.namedChildren) {
           if (d.type !== "variable_declarator") continue;
           const name = d.childForFieldName("name")?.text;
+          const value = d.childForFieldName("value");
           if (type && type !== "var") setState(name, type);
-          else bindChain(name, d.childForFieldName("value"));
+          else if (type === "var" && collectionInitializerType(value, language)) setState(name, collectionInitializerType(value, language));
+          else bindChain(name, value);
         }
         break;
       }
@@ -585,6 +620,7 @@ export function jvmElementFacts(
         const eq = n.children.findIndex((c) => c.type === "=");
         const init = eq >= 0 ? n.children[eq + 1] : n.namedChildren[n.namedChildren.length - 1]?.type === "variable_declaration" ? null : n.namedChildren[n.namedChildren.length - 1];
         if (type) setState(name, type);
+        else if (init && init !== holder && collectionInitializerType(init, language)) setState(name, collectionInitializerType(init, language));
         else if (init && init !== holder) bindChain(name, init);
         break;
       }
