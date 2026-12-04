@@ -7010,6 +7010,15 @@ function resolveCallToDefinitionBody(
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: consumer, viaTypeFile: sourceFile });
       }
       def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : symbolIn(ctx, targetFile, leafName);
+      // A function declared inside another function is a local name of that one, never a member `this` names.
+      if (def && !hit) {
+        const bare = def;
+        const own = analysis.functions.find((f) => f.name === leafName && f.line === bare.line);
+        // Declared on a later line than the one around it: a minified file's members share one line, and which
+        // of them holds the others is only a guess, so a same-line function stays a candidate.
+        const around = own ? nestedScopesOf(ctx, analysis)?.byFunction.get(own)?.parent : null;
+        if (own && around && around.line < own.line) def = undefined;
+      }
       // Several classes of the file declare the name, so no bare entry holds it: the caller's own class (the one around
       // the call, or the one a constructor function names) and its bases are the receiver's.
       if (!def && !(consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) && severalDeclared(symbolIndex, targetFile, leafName)) {
