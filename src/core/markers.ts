@@ -8,3 +8,12 @@ const OLD_MARKER = /^[a-z][a-z0-9-]*(?::\S*)?$/;
 export function markersOf(item: { markers?: readonly string[]; decorators?: readonly string[] }): readonly string[] {
   return item.markers ?? (item.decorators ?? []).filter((d) => OLD_MARKER.test(d));
 }
+
+/** `markersOf(item).includes(name)` without building the list for an item that carries no markers. */
+export function hasMarker(item: { markers?: readonly string[]; decorators?: readonly string[] }, name: string): boolean {
+  if (item.markers) return item.markers.includes(name);
+  const decorators = item.decorators;
+  if (!decorators) return false;
+  for (const d of decorators) if (d === name && OLD_MARKER.test(d)) return true;
+  return false;
+}

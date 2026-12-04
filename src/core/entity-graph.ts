@@ -18,7 +18,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { resolveImportSource } from "./import-index.js";
 import { isApiContractLanguage } from "../extractors/registry.js";
 import { ownerIndex } from "./owner-paths.js";
-import { markersOf } from "./markers.js";
+import { hasMarker, markersOf } from "./markers.js";
 
 /**
  * Build the project-wide entity-relationship graph rendered in the report's
@@ -107,7 +107,7 @@ export function reconcileEntityInheritance(analyses: FileAnalysis[]): void {
       byBare.set(b, arr);
     }
   }
-  const isEntity = (c: { markers?: string[]; decorators?: string[] }) => markersOf(c).includes("entity");
+  const isEntity = (c: { markers?: string[]; decorators?: string[] }) => hasMarker(c, "entity");
 
   let changed = true;
   let guard = 0;
@@ -168,7 +168,7 @@ export function reconcileEntityInheritance(analyses: FileAnalysis[]): void {
  * already tagged entities, and before `buildEntityGraph`.
  */
 export function propagateStiRelations(analyses: FileAnalysis[]): void {
-  const isEntity = (c: ClassInfo) => markersOf(c).includes("entity");
+  const isEntity = (c: ClassInfo) => hasMarker(c, "entity");
 
   // Index entity classes by bare name (STI parents are named by bare superclass).
   const entityByBare = new Map<string, ClassInfo>();
@@ -262,7 +262,7 @@ export function buildEntityGraph(analyses: FileAnalysis[]): EntityGraph {
   // A repository whose code declares its data model: the API descriptions'
   // schemas are request and response shapes, not more of the model (a spec-only
   // repository keeps them — they are all the model it states).
-  const modelled = analyses.some((a) => !isApiContractLanguage(a.language) && (a.classes ?? []).some((c) => markersOf(c).includes("entity") || markersOf(c).includes("table")));
+  const modelled = analyses.some((a) => !isApiContractLanguage(a.language) && (a.classes ?? []).some((c) => hasMarker(c, "entity") || hasMarker(c, "table")));
 
   // Table-less entity bases by bare name, and the chain of them above a class.
   const abstractBases = new Map<string, ClassInfo>();
@@ -270,7 +270,7 @@ export function buildEntityGraph(analyses: FileAnalysis[]): EntityGraph {
     if (isApiContractLanguage(a.language)) continue;
     for (const c of a.classes ?? []) {
       const b = bareName(c.name);
-      if (b && markersOf(c).includes(ABSTRACT_ENTITY) && markersOf(c).includes("entity") && !abstractBases.has(b)) abstractBases.set(b, c);
+      if (b && hasMarker(c, ABSTRACT_ENTITY) && hasMarker(c, "entity") && !abstractBases.has(b)) abstractBases.set(b, c);
     }
   }
   const abstractAncestors = (cls: ClassInfo): ClassInfo[] => {

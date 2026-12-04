@@ -7,7 +7,7 @@
  */
 
 /** A parameter as the fit test reads it. */
-export interface FitParam { name: string; argumentLabel?: string | null; type?: string | null; variadic?: boolean; optional?: boolean; defaultValue?: unknown; isReceiver?: boolean }
+interface FitParam { name: string; argumentLabel?: string | null; type?: string | null; variadic?: boolean; optional?: boolean; defaultValue?: unknown; isReceiver?: boolean }
 
 /** A definition of the group; `min` / `max` are the arity bounds when the caller has them already. */
 export interface FitDef {
@@ -30,7 +30,7 @@ export function arityOf(params: readonly FitParam[], variadic: boolean | undefin
 }
 
 /** What tells two definitions apart: their parameter types in order; null when one is untyped (nothing then says two definitions agree). */
-export function typeSignature(def: FitDef): string | null {
+function typeSignature(def: FitDef): string | null {
   return def.params.some((p) => !p.type) ? null : def.params.map((p) => p.type).join("\u0001");
 }
 

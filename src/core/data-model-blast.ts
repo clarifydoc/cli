@@ -18,7 +18,7 @@ import { ormOf } from "./entity-graph.js";
 import { SYNTHETIC_ENTITY } from "../extractors/entities/base.js";
 import { pluginFor } from "../extractors/registry.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
-import { markersOf } from "./markers.js";
+import { hasMarker, markersOf } from "./markers.js";
 
 /**
  * Where a type is split across files of one directory — a Go struct and the
@@ -348,7 +348,7 @@ export function buildClassGraph(
       // Synthesized tables (Delphi DFM dataset DML) are not declared types —
       // they'd add one node per file that queries the table, next to the real
       // class of the same name. The Data Model tab is where they belong.
-      if (markersOf(cls).includes(SYNTHETIC_ENTITY)) {
+      if (hasMarker(cls, SYNTHETIC_ENTITY)) {
         const names = syntheticByFile.get(a.filePath) ?? new Set<string>();
         names.add(cls.name);
         syntheticByFile.set(a.filePath, names);
@@ -360,7 +360,7 @@ export function buildClassGraph(
       if ((cls.methods?.length ?? 0) > 0) nodeIndex.get(id)!.isInterface = false;
       // Tag ORM entities so the Data Models view can distinguish DB-backed
       // entities (also shown in the ER diagram) from plain models/DTOs.
-      if (markersOf(cls).includes("entity")) {
+      if (hasMarker(cls, "entity")) {
         const node = nodeIndex.get(id);
         if (node) {
           node.isEntity = true;

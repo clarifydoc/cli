@@ -50,7 +50,7 @@ import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
-import { markersOf } from "./markers.js";
+import { hasMarker, markersOf } from "./markers.js";
 
 interface SymbolDef {
   name: string;
@@ -2717,6 +2717,8 @@ interface LinkMemos {
   classesInSight?: Map<string, Set<string>>;
   /** `declarerUnderWrittenPath` results by file, head class and member name (null: none). */
   writtenPathDeclarer?: Map<string, SymbolDef | null>;
+  /** Per class (`memberKey`), its properties marked `embedded` (a Go struct's promoted members): built on first ask. */
+  embeddedProps?: Map<string, NonNullable<ClassInfo["properties"]>>;
   projectStatic: Map<string, string[]>;
   inScopeBinding: Map<string, Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }>>;
   moduleStem: Map<string, Set<string>>;
@@ -3058,6 +3060,11 @@ function packageFilesOf(ctx: LinkContext, dir: string, fromFile: string): readon
   }
   const slash = fromFile.lastIndexOf("/");
   return (slash < 0 ? "" : fromFile.slice(0, slash)) === dir ? files.filter((f) => f !== fromFile) : files;
+}
+
+/** Do two files sit under the same path before their last "/"? (A file with no "/" keeps its name minus one character, as it always has.) */
+function sameDirectory(a: string, b: string): boolean {
+  return a.slice(0, a.lastIndexOf("/")) === b.slice(0, b.lastIndexOf("/"));
 }
 
 /**
@@ -7712,9 +7719,7 @@ function resolveCallToDefinitionBody(
         // that crate, and a namesake in a crate the file did not import is not taken.
         // Same-stem imports count as evidence too: C/C++ includes name
         // `User.h` while the method body lives in `User.cpp`.
-        const sameDir =
-          entry.file.slice(0, entry.file.lastIndexOf("/")) ===
-          sourceFile.slice(0, sourceFile.lastIndexOf("/"));
+        const sameDir = sameDirectory(entry.file, sourceFile);
         // The disjunction below used to be one condition emitting one link.
         // Its two halves are not equally trustworthy: `evidenced` has a reason
         // to believe the target (same directory, or the file is actually
@@ -9329,7 +9334,7 @@ function runHasResultHops(ctx: LinkContext): boolean {
  * (`FunctionInfo.resultHops`: a context-manager generator entered by `with`): the type, read in the function's file.
  */
 function resultHopPoint(ctx: LinkContext, file: string, def: SymbolDef | undefined, hop: ChainSegment | undefined, consumer: string): InjectionPoint | null {
-  if (!def || !hop?.call || !runHasResultHops(ctx)) return null;
+  if (!def || !hop?.call) return null;
   const type = functionOfDef(ctx, file, def)?.fn.resultHops?.[hop.name];
   return type ? returnedPoint(ctx, type, file, { typeName: "", typeFile: null, consumer }) : null;
 }
@@ -9593,6 +9598,14 @@ function elementHop(ctx: LinkContext, before: InjectionPoint, previous: ChainSeg
   return hopped;
 }
 
+/** The properties of the class at `mark` (`memberKey`) that a plugin marked `embedded`, once per class. */
+function embeddedPropsOf(ctx: LinkContext, mark: string): NonNullable<ClassInfo["properties"]> {
+  const memo = (ctx.memos.embeddedProps ??= new Map());
+  let found = memo.get(mark);
+  if (!found) memo.set(mark, (found = (ctx.classAt.get(mark)?.properties ?? []).filter((p) => hasMarker(p, "embedded"))));
+  return found;
+}
+
 /**
  * The typed member a class gets from a struct it embeds (Go `type Context struct{ *Base }`, `c.Repo` is `Base.Repo`):
  * one embedded path typing it, through embedded structs in turn; several that differ → null.
@@ -9600,7 +9613,7 @@ function elementHop(ctx: LinkContext, before: InjectionPoint, previous: ChainSeg
 function promotedMemberPoint(ctx: LinkContext, className: string, classFile: string, name: string, searching: Set<string>): InjectionPoint | null {
   const mark = memberKey(classFile, className);
   if (searching.has(mark)) return null;
-  const embedded = (ctx.classAt.get(mark)?.properties ?? []).filter((p) => markersOf(p).includes("embedded"));
+  const embedded = embeddedPropsOf(ctx, mark);
   if (embedded.length === 0) return null;
   searching.add(mark);
   try {
@@ -12183,7 +12196,7 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
 }
 
 /** A name's words, split at case changes and `_`: `fixtureList` → `fixture`, `list`; `HTTPServer` → `http`, `server`. */
-function nameWords(name: string): string[] {
+function classWords(name: string): string[] {
   return (name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z\d]+/g) ?? []).map((w) => w.toLowerCase());
 }
 
@@ -12194,8 +12207,8 @@ function nameWords(name: string): string[] {
  * class only when it is the class's whole name.
  */
 function namesClass(leaf: string, receiver: string): boolean {
-  const r = nameWords(receiver);
-  const c = nameWords(leaf);
+  const r = classWords(receiver);
+  const c = classWords(leaf);
   if (r.length === 0 || r.length > c.length) return false;
   if (r.length === 1) return c.length === 1 && r[0] === c[0];
   return r.every((w, k) => w === c[c.length - r.length + k]) || r[0] === c[0];
@@ -12208,9 +12221,8 @@ function namesClass(leaf: string, receiver: string): boolean {
 function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string, targetFile: string, receiver: string): boolean {
   // A class of the caller's own directory or package needs no import to be named, but a receiver whose last word is
   // not the class's (`cursor`, `feeds`) says nothing of it: the call is as likely a library member of that name.
-  const dir = (f: string) => f.slice(0, f.lastIndexOf("/"));
-  const beside = dir(targetFile) === dir(analysis.filePath) || (!!analysis.packageName && analysisByFileOf(ctx).get(targetFile)?.packageName === analysis.packageName);
-  if (beside && nameWords(receiver).at(-1) === nameWords(path.split(/[.:$]+/).pop()!).at(-1)) return true;
+  const beside = sameDirectory(targetFile, analysis.filePath) || (!!analysis.packageName && analysisByFileOf(ctx).get(targetFile)?.packageName === analysis.packageName);
+  if (beside && classWords(receiver).at(-1) === classWords(path.split(/[.:$]+/).pop()!).at(-1)) return true;
   const memo = (ctx.memos.classesInSight ??= new Map());
   let seen = memo.get(analysis.filePath);
   if (!seen) {
@@ -13414,7 +13426,7 @@ function promotedFieldType(
   name: string,
   searching: Set<string>,
 ): { type: string; file: string } | null | undefined {
-  const embedded = (ctx.classAt.get(memberKey(classFile, className))?.properties ?? []).filter((p) => markersOf(p).includes("embedded"));
+  const embedded = embeddedPropsOf(ctx, memberKey(classFile, className));
   if (embedded.length === 0) return undefined;
   const mark = memberKey(classFile, className);
   if (searching.has(mark)) return undefined;
@@ -13449,7 +13461,7 @@ function promotedMethod(
   method: string,
   seen: Set<string>,
 ): { file: string; symbol: string; line: number } | null | undefined {
-  const embedded = (ctx.classAt.get(memberKey(classFile, className))?.properties ?? []).filter((p) => markersOf(p).includes("embedded"));
+  const embedded = embeddedPropsOf(ctx, memberKey(classFile, className));
   if (embedded.length === 0) return undefined;
   const language = ctx.languageOf.get(classFile);
   const found: Array<{ file: string; symbol: string; line: number }> = [];
