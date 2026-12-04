@@ -134,7 +134,7 @@ describe("many test blocks in one file", () => {
 
 describe("a guard condition's polarity is read in one pass", () => {
   for (const [name, cond] of [
-    ["parentheses", `${"(".repeat(500)}isValidClub(x)${")".repeat(500)}`],
+    ["ten thousand chained guards", Array.from({ length: 10_000 }, (_, i) => `isValidClub${i}(x${i})`).join(" && ")],
     ["spaces", `a &&${" ".repeat(RUN)}isValidClub(x)`],
     ["a negation behind spaces", `!${" ".repeat(RUN)}isValidClub(x)`],
   ] as const) {
@@ -142,7 +142,7 @@ describe("a guard condition's polarity is read in one pass", () => {
       const tree = await parseSource(`if (${cond}) {}`, "javascript" as never, "src/routes.js");
       const root = tree!.rootNode.namedChildren[0]!.childForFieldName("condition")!;
       const t0 = Date.now();
-      negatedGuard([root], root.text, undefined, "x");
+      negatedGuard([root], root.text, undefined, "x9999");
       expect(Date.now() - t0).toBeLessThan(500);
     });
   }

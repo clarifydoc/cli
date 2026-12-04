@@ -3,6 +3,8 @@ import "../../registry.js"; // side effect: registers tree-sitter grammars
 import { parseSource } from "../../../parsers/parser-manager.js";
 import { pythonTaint } from "../python/taint.js";
 import { javascriptTaint } from "../javascript/taint.js";
+import { negatedGuard } from "./handler-taint.js";
+import type { Node } from "web-tree-sitter";
 
 async function py(src: string) {
   return pythonTaint(await parseSource(src, "python" as never, "app/views.py"), src, "app/views.py").map((i) => [i.category, i.line]);
@@ -156,6 +158,21 @@ ${guard}
       // The positive case holds its own sink inside the branch (one finding at the trailing query, none inside).
       expect([name, got.length]).toEqual([name, count]);
     }
+  });
+
+  it("finds a negation the grammar nests in the guard's receiver (TypeScript non-null, C# conditional access)", async () => {
+    const polarity = async (language: string, file: string, src: string, name: string): Promise<boolean> => {
+      const tree = await parseSource(src, language as never, file);
+      const find = (n: Node): Node | null => n.childForFieldName("condition") ?? n.namedChildren.map(find).find((c) => !!c) ?? null;
+      const cond = find(tree!.rootNode)!;
+      return negatedGuard([cond], cond.text, undefined, name);
+    };
+    expect(await polarity("typescript", "a.ts", `if (!id!.startsWith("club-")) {}`, "id")).toBe(true);
+    expect(await polarity("typescript", "a.ts", `if (id!.startsWith("club-")) {}`, "id")).toBe(false);
+    expect(await polarity("typescript", "a.ts", `if ((!id).startsWith("club-")) {}`, "id")).toBe(false);
+    expect(await polarity("csharp", "A.cs", `class A { void M() { if (!id?.StartsWith("club-") ?? true) {} } }`, "id")).toBe(true);
+    expect(await polarity("csharp", "A.cs", `class A { void M() { if (!id?.StartsWith("club-")) {} } }`, "id")).toBe(true);
+    expect(await polarity("csharp", "A.cs", `class A { void M() { if (id?.StartsWith("club-") == true) {} } }`, "id")).toBe(false);
   });
 
   it("reads Python guard polarity from the condition tree", async () => {

@@ -285,28 +285,120 @@ function guardNode(roots: readonly Node[], at: number): Node | null {
   return null;
 }
 
+/** One guard call of a condition: the call (or comparison) it is, for reading the names it mentions, and whether it is negated. */
+interface Guard { call: Node | null; negated: boolean }
+
 /**
- * Whether the guard in the condition `roots` (`cond` is their text joined by `; `) that checks `name` is negated
- * (`!valid(x)`, `not valid(x)`, `valid(x) === false`, `x not in ALLOWED`), read from the tree. The guard call whose
- * receiver or arguments mention `name` decides, else the first guard call; a spec's own guard is read the same way when
- * no shared shape names one. Exported for the whitespace timing test.
+ * Whether the receiver of `call` holds a negation on its leftmost spine, through non-null, member, conditional-access and call
+ * nodes: some grammars read `!x!.startsWith(…)` (TypeScript) and `!x?.StartsWith(…)` (C#) with the `!` inside the receiver. A
+ * parenthesised receiver is its own expression and stops the descent.
  */
-export function negatedGuard(roots: readonly Node[], cond: string, own: RegExp | undefined, name?: string): boolean {
+function receiverNegated(call: Node): boolean {
+  let flipped = false;
+  let n: Node | null = call.child(0);
+  while (n && n.childCount > 0 && !/parenthesized/.test(n.type)) {
+    if (negates(n)) {
+      flipped = !flipped;
+      n = n.namedChildren[0] ?? null;
+    } else n = n.child(0);
+  }
+  return flipped;
+}
+
+/**
+ * Every guard call of the condition `roots` (`cond` is their text joined by `; `) with its polarity, read from the tree in one
+ * walk: the parity of negating nodes from the root down is carried along the stack, so a guard costs its own work and not its
+ * depth (a chain of ten thousand `&&` guards is one pass). A spec's own guard is read the same way when no shared shape is there.
+ */
+function readGuards(roots: readonly Node[], cond: string, own: RegExp | undefined): Guard[] {
   let matches = [...cond.matchAll(GUARD_RE_ALL)];
   if (!matches.length && own) matches = [...cond.matchAll(own.flags.includes("g") ? own : new RegExp(own.source, `${own.flags}g`))];
-  const first = matches[0];
-  if (!first) return false;
-  const verdict = (m: RegExpMatchArray): boolean => {
+  const out: Guard[] = new Array<Guard>(matches.length);
+  const bases: number[] = [];
+  let base = 0;
+  for (const r of roots) {
+    bases.push(base);
+    base += r.text.length + 2;
+  }
+  const lastBase = bases[roots.length - 1] ?? 0;
+  const walked: number[] = [];
+  matches.forEach((m, i) => {
     const at = m.index ?? 0;
-    return negatedAt(roots, boundFlagAt(roots, at) ?? at, /^in\s/.test(m[0]));
-  };
-  if (name) {
-    for (const m of matches) {
-      const g = guardNode(roots, m.index);
-      if (g && mentions(g.text, name)) return verdict(m);
+    const flag = roots.length > 1 && at < lastBase ? boundFlagAt(roots, at) : null;
+    if (flag !== null) out[i] = { call: guardNode(roots, at), negated: negatedAt(roots, flag, /^in\s/.test(m[0])) };
+    else walked.push(i);
+  });
+  let p = 0;
+  for (let ri = 0; ri < roots.length && p < walked.length; ri++) {
+    const root = roots[ri]!;
+    const rootBase = bases[ri]!;
+    const nodes: Node[] = [];
+    const kids: Node[][] = [];
+    const cursor: number[] = [];
+    /** Parity of the negations and `false` comparisons from the root down to each stack level. */
+    const parity: number[] = [];
+    const flips: number[] = [];
+    /** Where each level's climb stops: the node that is an argument of an enclosing call, or the root. */
+    const bound: number[] = [];
+    const callAt: number[] = [];
+    const push = (n: Node): void => {
+      const k = nodes.length;
+      const parent = nodes[k - 1];
+      const flip = parent && comparesToFalse(parent, n) ? 1 : 0;
+      nodes.push(n);
+      kids.push(n.children);
+      cursor.push(0);
+      parity.push((parity[k - 1] ?? 0) ^ (negates(n) ? 1 : 0) ^ flip);
+      flips.push(flip);
+      bound.push(parent && /argument/.test(parent.type) ? k : (bound[k - 1] ?? 0));
+      callAt.push(/call|invocation/.test(n.type) ? k : (callAt[k - 1] ?? -1));
+    };
+    push(root);
+    while (nodes.length && p < walked.length) {
+      const k = nodes.length - 1;
+      const n = nodes[k]!;
+      if (n.childCount === 0 && cursor[k] === 0) {
+        const end = rootBase + (n.endIndex - root.startIndex);
+        while (p < walked.length && (matches[walked[p]!]!.index ?? 0) < end) {
+          const i = walked[p++]!;
+          const b = bound[k]!;
+          let negated = (parity[k]! ^ (b > 0 ? parity[b - 1]! : 0) ^ flips[b]!) === 1;
+          if (/^in\s/.test(matches[i]![0])) {
+            for (let j = k; j >= b; j--) {
+              if (/comparison/.test(nodes[j]!.type)) {
+                if (kids[j]!.some((c) => !c.isNamed && /^not\s+in$/.test(c.text))) negated = !negated;
+                break;
+              }
+            }
+          }
+          const c = callAt[k]!;
+          if (c >= 0 && receiverNegated(nodes[c]!)) negated = !negated;
+          out[i] = { call: c >= 0 ? nodes[c]! : (nodes[k - 1] ?? n), negated };
+        }
+      }
+      if (cursor[k]! < kids[k]!.length) push(kids[k]![cursor[k]!++]!);
+      else {
+        nodes.pop(); kids.pop(); cursor.pop(); parity.pop(); flips.pop(); bound.pop(); callAt.pop();
+      }
     }
   }
-  return verdict(first);
+  return out.map((g) => g ?? { call: null, negated: false });
+}
+
+/**
+ * Whether the guard that checks `name` is negated (`!valid(x)`, `not valid(x)`, `valid(x) === false`, `x not in ALLOWED`):
+ * the guard call whose receiver or arguments mention `name` decides, else the first guard call. False when there is none.
+ */
+function polarityOf(guards: readonly Guard[], name?: string): boolean {
+  if (name) {
+    for (const g of guards) if (g.call && mentions(g.call.text, name)) return g.negated;
+  }
+  return guards[0]?.negated ?? false;
+}
+
+/** The polarity of the guard in `roots` that checks `name` (see `readGuards`, `polarityOf`). Exported for the whitespace timing test. */
+export function negatedGuard(roots: readonly Node[], cond: string, own: RegExp | undefined, name?: string): boolean {
+  return polarityOf(readGuards(roots, cond, own), name);
 }
 
 /** Whether the branch `n` leaves on its own (a statement of it, not of an `if` inside it, ends it). */
@@ -633,9 +725,10 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
         const then = node.childForFieldName("consequence") ?? node.childForFieldName("body");
         const unless = /unless/.test(node.type);
         const names = [...tainted.keys()].filter((name) => mentions(cond, name));
-        const polarity = new Map(names.map((n) => [n, unless || negatedGuard(roots, cond, spec.guard, n)] as const));
+        const guards = readGuards(roots, cond, spec.guard);
+        const polarity = new Map(names.map((n) => [n, unless || polarityOf(guards, n)] as const));
         const reads = spec.sourceReads ? (cond.match(spec.sourceReads) ?? []).map(readKey) : [];
-        const readsNegated = unless || negatedGuard(roots, cond, spec.guard);
+        const readsNegated = unless || polarityOf(guards);
         // Each name takes the polarity of the guard that checks it.
         for (const negated of [true, false]) {
           const group = names.filter((n) => polarity.get(n) === negated);
