@@ -1407,9 +1407,9 @@ function severalDeclared(index: Map<string, Map<string, SymbolDef>>, file: strin
 /**
  * Where two or more classes of `file` declare `leaf` (so the file has no bare entry for it) and the call writes a class path
  * before its first call (`parts`: `League.Club.builder().name(n).build`): the declarer nested directly under the longest
- * written path that names a class of the file, or exactly that class's own member. Two equally near declarers, or none, is none (classes are told apart by their lines: a nested class lies inside its owner's).
+ * written path that names a class of the file, or exactly that class's own member (`ownOnly`: only that member). Two equally near declarers, or none, is none (classes are told apart by their lines: a nested class lies inside its owner's).
  */
-function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<string, SymbolDef>, parts: string[], leaf: string): SymbolDef | undefined {
+function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<string, SymbolDef>, parts: string[], leaf: string, ownOnly = false): SymbolDef | undefined {
   const written: string[] = [];
   for (const part of parts) {
     if (!/^\w+$/.test(part)) break;
@@ -1424,6 +1424,8 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
     if (!head) continue;
     const exact = syms.get(`${head.name}.${leaf}`);
     if (exact) return exact;
+    // Own member only: the nearest written class that names the leaf is not the call's when it does not own it.
+    if (ownOnly) return undefined;
     const memo = (ctx.memos.writtenPathDeclarer ??= new Map());
     const memoKey = `${file}\0${head.name}@${head.line}\0${leaf}`;
     if (memo.has(memoKey)) return memo.get(memoKey) ?? undefined;
@@ -7167,6 +7169,18 @@ function resolveCallToDefinitionBody(
         const suffix = parts.slice(i).join(".");
         const bySuffix = targetSymbols.get(suffix);
         const suffixDef = bySuffix ?? targetSymbols.get(leafName);
+        // The call writes a class path whose last class owns the member (`League.Club.Kit.builder()`, Lombok's
+        // `Kit.builder`): that member is the answer, never the bare entry of a namesake (`Club.builder`) another
+        // class of the file, even one around it, owns.
+        if (!bySuffix && suffixDef && parts.length > 2) {
+          const owned = declarerUnderWrittenPath(ctx, targetFile, targetSymbols, parts, leafName, true);
+          // The bare entry already names that class's member (another overload of it): which overload is not this rule's to pick.
+          if (owned && owned.name.replace(/\(.*$/, "") !== suffixDef.name.replace(/\(.*$/, "")) {
+            def = owned;
+            defStrategy = "deep-qualified";
+            break;
+          }
+        }
         if (suffixDef && suffixDef.name.includes(".") && (
           (headGuessed && (!bySuffix || i === parts.length - 1)) ||
           receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: suffixDef.name })
