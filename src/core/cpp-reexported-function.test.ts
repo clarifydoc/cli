@@ -20,6 +20,10 @@ const FILES: Record<string, string> = {
     `}  // namespace detail`,
     `using detail::rank;`,
     `using detail::ghost;`,
+    `void helper(int club) {`,
+    `  using detail::points;`,
+    `  points(club);`,
+    `}`,
     `}  // namespace league`,
     `}  // namespace club`,
     ``,
@@ -28,15 +32,16 @@ const FILES: Record<string, string> = {
     `namespace other {`,
     `int rank(int car) { return car; }`,
     `int points(int car) { return car; }`,
-    `int ghost(int car) { return car; }`,
     `}`,
     ``,
   ].join("\n"),
+  "other/league.h": [`namespace league {`, `int rank(int car) { return car; }`, `}`, ``].join("\n"),
   "league/inside.cpp": [
     `#include "rank.h"`,
+    `#include "../other/rank.h"`,
     `namespace club {`,
     `namespace league {`,
-    `int promotion(int club) { return rank(club) + ghost(club); }`,
+    `int promotion(int club) { return rank(club) + ghost(club) + points(club); }`,
     `}`,
     `}`,
     ``,
@@ -69,22 +74,22 @@ describe("C++ function re-exported by a using-declaration", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  const from = (caller: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === "league/table.cpp" && l.sourceSymbol === caller && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetSymbol}`);
+  const from = (file: string, caller: string) =>
+    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === caller && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetFile} ${l.targetSymbol}`);
 
-  it("links a qualified call to the function the namespace re-exports", () => {
-    expect(from("standing").filter((t) => t.endsWith("-> rank")).length).toBe(1);
-    expect(from("relegation").filter((t) => t.endsWith("-> rank")).length).toBe(1);
+  it("links a qualified call to the function the namespace re-exports, before a namesake of an outer namespace", () => {
+    expect(from("league/table.cpp", "standing").filter((t) => t.includes("rank"))).toEqual(["league.rank -> league/rank.h rank"]);
+    expect(from("league/table.cpp", "relegation").filter((t) => t.includes("rank"))).toEqual(["league.rank -> league/rank.h rank"]);
   });
   it("links a bare call made inside the namespace", () => {
-    const t = summary.symbolLinks.filter((l) => l.sourceFile === "league/inside.cpp" && l.relation === "calls").map((l) => `${l.callName} -> ${l.targetSymbol}`);
-    expect(t.filter((x) => x.endsWith("-> rank")).length).toBe(1);
-    expect(t.filter((x) => x.includes("ghost"))).toEqual([]);
+    expect(from("league/inside.cpp", "promotion").filter((t) => t.startsWith("rank"))).toEqual(["rank -> league/rank.h rank"]);
   });
   it("links nothing for a re-exported name nothing declares", () => {
-    expect(from("standing").filter((t) => t.includes("ghost"))).toEqual([]);
+    expect(from("league/table.cpp", "standing").filter((t) => t.includes("ghost"))).toEqual([]);
+    expect(from("league/inside.cpp", "promotion").filter((t) => t.startsWith("ghost"))).toEqual([]);
   });
-  it("does not re-export a name the namespace never used", () => {
-    expect(from("standing").filter((t) => t.includes("points"))).toEqual([]);
+  it("does not re-export a name only a function body's using-declaration brings in", () => {
+    expect(from("league/table.cpp", "standing").filter((t) => t.includes("points"))).toEqual([]);
+    expect(from("league/inside.cpp", "promotion").filter((t) => t.startsWith("points"))).toEqual([]);
   });
 });

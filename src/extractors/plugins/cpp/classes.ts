@@ -631,9 +631,10 @@ const FORWARD_DECLARATION = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+(?
  * their lines name none, so no other file reaches them by a namespace; `anonymous`, when given, is filled with the
  * lines inside one. `std` is no project namespace. `scope`, when given, is filled for those same lines with the
  * named namespaces around the anonymous one (`league` for `namespace league { namespace { … } }`): where the code
- * looks names up, never what it is declared in.
+ * looks names up, never what it is declared in. `direct`, when given, is filled for the lines whose innermost open
+ * brace is a namespace's (a class or function body in between makes it false: a block-scope `using` binds there only).
  */
-export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>): Array<string | undefined> {
+export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>, direct?: boolean[]): Array<string | undefined> {
   const out: Array<string | undefined> = new Array(lines.length);
   if (!lines.some((l) => /\bnamespace\b/.test(l))) return out;
   const stack: Array<string | null> = [];
@@ -652,6 +653,7 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
     if (open >= 0) { line = line.slice(0, open); comment = true; }
     const names = stack.filter((n): n is string => n !== null && n !== "");
     if (anonymous && stack.includes("")) anonymous[i] = true;
+    if (direct && stack.length > 0 && stack[stack.length - 1] !== null) direct[i] = true;
     const named = names.length > 0 && names[0] !== "std" ? names.join("::") : undefined;
     if (!stack.includes("")) out[i] = named;
     else if (scope) scope[i] = named;
