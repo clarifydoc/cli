@@ -174,3 +174,49 @@ class Matchday(private val vault: Vault) {
     expect(targets(summary, "Matchday.open", "a.relegate")).not.toEqual(["Club.relegate"]);
   });
 });
+
+describe("overloaded generic methods bind a class literal by arity and position", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      [`${PKG}/Club.java`]: "package com.example.league;\npublic class Club { public void relegate() {} }\n",
+      [`${PKG}/Player.java`]: "package com.example.league;\npublic class Player { public void relegate() {} }\n",
+      [`${PKG}/Json.java`]: `package com.example.league;
+import java.util.List;
+public class Json {
+  public static <T> T parse(String json, Class<T> type) { return null; }
+  public static <T> T parse(String json, TypeRef<T> type) { return null; }
+  public static <T> T read(String key, Class<T> type) { return null; }
+  public static <T> List<T> read(String key, Class<T> type, int limit) { return null; }
+  public static <T> T pick(String key, Class<T> type) { return null; }
+  public static <T> Player pick(String key, Class<T> type, int limit) { return null; }
+  public static <T> T twin(String key, Class<T> type) { return null; }
+  public static <T> Player twin(Integer key, Class<T> type) { return null; }
+}
+`,
+      [`${PKG}/TypeRef.java`]: "package com.example.league;\npublic class TypeRef<T> {}\n",
+      [`${PKG}/Season.java`]: `package com.example.league;
+public class Season {
+  public void typeRef() { var c = Json.parse("{}", Club.class); c.relegate(); }
+  public void byArity() { var c = Json.read("k", Club.class); c.relegate(); }
+  public void byArityOther() { var c = Json.pick("k", Club.class); c.relegate(); }
+  // Two overloads of the call's arity name the literal's position and give different results: stays untyped.
+  public void ambiguous() { var c = Json.twin("k", Club.class); c.relegate(); }
+}
+`,
+    }));
+  });
+  afterAll(async () => { await done(); });
+
+  it("binds past an overload whose parameter at the literal's position is no Class<T>", () => {
+    expect(targets(summary, "Season.typeRef", "c.relegate")).toEqual(["Club.relegate"]);
+  });
+  it("picks the overload by arity", () => {
+    expect(targets(summary, "Season.byArity", "c.relegate")).toEqual(["Club.relegate"]);
+    expect(targets(summary, "Season.byArityOther", "c.relegate")).toEqual(["Club.relegate"]);
+  });
+  it("leaves two qualifying overloads with different results untyped", () => {
+    expect(targets(summary, "Season.ambiguous", "c.relegate")).not.toEqual(["Club.relegate"]);
+  });
+});

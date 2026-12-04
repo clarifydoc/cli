@@ -64,6 +64,10 @@ interface SymbolDef {
   returnType?: string | null;
   /** `FunctionInfo.declaredReturnType`: the return type as written where `returnType` keeps less of it. */
   declaredReturn?: string;
+  /** Every method of an overloaded name, in declaration order: the parameter count, `FunctionInfo.generic` and the declared result of each. */
+  overloads?: Array<{ arity: number; generic?: { typeParams: string[]; params: Array<string | null> }; ret?: string }>;
+  /** The parameter count and declared result of the first method of the name, kept to start `overloads` when a second one arrives. */
+  first?: { arity: number; ret?: string };
   /** `FunctionInfo.generic`: the type parameters a call's type arguments, or its arguments' types, bind into the declared result. */
   generic?: { typeParams: string[]; params: Array<string | null> };
   /** `FunctionInfo.returnsModule`: the module (as its import states it) every return of the function hands back. */
@@ -1356,6 +1360,8 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
     ...(method.generic && !prev ? { generic: method.generic } : {}),
+    ...(!prev ? { first: { arity: method.params.length, ...(method.declaredReturnType ?? method.returnType ? { ret: (method.declaredReturnType ?? method.returnType)! } : {}) } } : {}),
+    ...(prev ? { overloads: [...(prev.overloads ?? [{ arity: prev.first?.arity ?? -1, ...(prev.generic ? { generic: prev.generic } : {}), ...(prev.first?.ret ? { ret: prev.first.ret } : {}) }]), { arity: method.params.length, ...(method.generic ? { generic: method.generic } : {}), ...((method.declaredReturnType ?? method.returnType) ? { ret: (method.declaredReturnType ?? method.returnType)! } : {}) }] } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
     ...(method.returnsInstance && (!prev || prev.returnsInstance) ? { returnsInstance: true as const } : {}),
   };
@@ -10029,53 +10035,67 @@ function genericResult(
       file = link?.targetFile ?? "";
     }
   }
-  const written = def?.declaredReturn ?? def?.returnType;
-  if (!def?.generic || !written) return null;
-  const bound = new Map<string, string>();
-  // The file each type parameter's type is written in: the caller's, or the one declaring the named collection an
-  // argument of a collection parameter is (`xs []T` handed `cs model.Clubs` binds `T` to what `Clubs` is declared as).
-  const writtenIn = new Map<string, string>();
-  const { typeParams, params } = def.generic;
-  (typeArgs ?? []).forEach((t, i) => { if (typeParams[i]) { bound.set(typeParams[i]!, t); writtenIn.set(typeParams[i]!, sourceFile); } });
-  if (bound.size < typeParams.length) {
-    const conflicts = new Set<string>();
-    params.forEach((param, i) => {
-      const arg = argTypes?.[i];
-      if (!param || !arg) return;
-      let text = arg;
-      let at = sourceFile;
-      if (!typeParams.includes(param.replace(/\s+/g, ""))) {
-        const decl = collectionDeclaration(ctx, analysis.language as Language, arg, sourceFile);
-        if (decl) { text = decl.type; at = decl.file; }
-      }
-      const here = new Map<string, string>();
-      bindTypeParameters(param, text, typeParams, here, conflicts);
-      for (const [k, v] of here) {
-        if (bound.has(k) && (bound.get(k) !== v || writtenIn.get(k) !== at)) conflicts.add(k);
-        else { bound.set(k, v); writtenIn.set(k, at); }
-      }
-    });
-    for (const c of conflicts) bound.delete(c);
-  }
-  let complete = true;
-  let foreign = false;
-  const spelled = new Set<string>();
-  const result = written.replace(/[A-Za-z_]\w*/g, (word) => {
-    if (!typeParams.includes(word)) {
-      if (qualified && ctx.classFiles.has(word)) foreign = true;
-      return word;
+  if (!def) return null;
+  // The result of the call under one declaration's signature: its type parameters bound as the call's type arguments
+  // and argument types say.
+  const substitute = (generic: NonNullable<SymbolDef["generic"]>, written: string): { type: string; file: string } | null => {
+    const bound = new Map<string, string>();
+    // The file each type parameter's type is written in: the caller's, or the one declaring the named collection an
+    // argument of a collection parameter is (`xs []T` handed `cs model.Clubs` binds `T` to what `Clubs` is declared as).
+    const writtenIn = new Map<string, string>();
+    const { typeParams, params } = generic;
+    (typeArgs ?? []).forEach((t, i) => { if (typeParams[i]) { bound.set(typeParams[i]!, t); writtenIn.set(typeParams[i]!, sourceFile); } });
+    if (bound.size < typeParams.length) {
+      const conflicts = new Set<string>();
+      params.forEach((param, i) => {
+        const arg = argTypes?.[i];
+        if (!param || !arg) return;
+        let text = arg;
+        let at = sourceFile;
+        if (!typeParams.includes(param.replace(/\s+/g, ""))) {
+          const decl = collectionDeclaration(ctx, analysis.language as Language, arg, sourceFile);
+          if (decl) { text = decl.type; at = decl.file; }
+        }
+        const here = new Map<string, string>();
+        bindTypeParameters(param, text, typeParams, here, conflicts);
+        for (const [k, v] of here) {
+          if (bound.has(k) && (bound.get(k) !== v || writtenIn.get(k) !== at)) conflicts.add(k);
+          else { bound.set(k, v); writtenIn.set(k, at); }
+        }
+      });
+      for (const c of conflicts) bound.delete(c);
     }
-    const type = bound.get(word);
-    if (!type) complete = false;
-    else spelled.add(writtenIn.get(word)!);
-    return type ?? word;
-  });
-  // A result naming only types of the callee's own package (`[]*Player`, `Roster`) is read in the callee's file, as
-  // written: no type parameter's spelling in it is the caller's. A mix of the two spellings is no one file's text.
-  if (foreign && complete && spelled.size === 0) return { type: result, file: calleeFile };
-  if (!complete || foreign || result === written || spelled.size > 1) return null;
-  const spelledIn = [...spelled][0]!;
-  return { type: result, file: spelledIn === sourceFile ? file : spelledIn };
+    let complete = true;
+    let foreign = false;
+    const spelled = new Set<string>();
+    const result = written.replace(/[A-Za-z_]\w*/g, (word) => {
+      if (!typeParams.includes(word)) {
+        if (qualified && ctx.classFiles.has(word)) foreign = true;
+        return word;
+      }
+      const type = bound.get(word);
+      if (!type) complete = false;
+      else spelled.add(writtenIn.get(word)!);
+      return type ?? word;
+    });
+    // A result naming only types of the callee's own package (`[]*Player`, `Roster`) is read in the callee's file, as
+    // written: no type parameter's spelling in it is the caller's. A mix of the two spellings is no one file's text.
+    if (foreign && complete && spelled.size === 0) return { type: result, file: calleeFile };
+    if (!complete || foreign || result === written || spelled.size > 1) return null;
+    const spelledIn = [...spelled][0]!;
+    return { type: result, file: spelledIn === sourceFile ? file : spelledIn };
+  };
+  if (!def.overloads) {
+    const written = def.declaredReturn ?? def.returnType;
+    return def.generic && written ? substitute(def.generic, written) : null;
+  }
+  // Overloads of the name: those taking as many arguments as the call, with a type parameter at each position the call
+  // hands a class literal. The result is bound when one qualifies, or every one that does gives the same type.
+  const arity = argTypes?.length;
+  const fits = def.overloads.filter((o) => o.generic && o.ret && o.arity === arity && argTypes!.every((a, i) => !a || o.generic!.params[i]));
+  const results = fits.map((o) => substitute(o.generic!, o.ret!));
+  const first = results[0];
+  return first && results.every((r) => r && r.type === first.type && r.file === first.file) ? first : null;
 }
 
 /**
