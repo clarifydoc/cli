@@ -2054,6 +2054,13 @@ export interface FunctionInfo {
    */
   returnedFrom?: string[];
   /**
+   * Methods whose call on THIS function's result answers a type the result itself does not declare: a Python
+   * `@contextmanager` generator declared `-> Iterator[Club]` is entered by `__enter__`, which hands back `Club`
+   * (`{ __enter__: "Club" }`; `__aenter__` for `@asynccontextmanager`). The type is read in this function's file.
+   * A plain call of the function, and every other method, still read the declared result.
+   */
+  resultHops?: Record<string, string>;
+  /**
    * Locals the function hands back (a `returnedMembers` entry's `local`, or what `returnedFrom` names) whose value
    * derives from its parameter `param`, as the body states it: a computed lookup keyed by it (`club =
    * computed(() => clubStore.clubs[toValue(clubId)])`), or a ref every assignment of which is such a value

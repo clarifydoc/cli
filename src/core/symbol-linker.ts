@@ -8987,12 +8987,16 @@ function chainPoint(
     // An instance member the callable itself states the type of (`localTypes` named `this.club`: a plugin read it off
     // the object `this` is, a Vue component's `data()`), where no class is the receiver.
     const stated = !self && !consumer && !own.call ? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, `${head.name}.${own.name}`, depth) : null;
-    point = stated ?? (self
+    // `self.open_tally().__enter__()`: the method states what entering its result gives.
+    const owner = self ?? (consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? { typeName: consumer, typeFile: sourceFile } : null);
+    const hit = own.call && receiver[2]?.call && owner?.typeFile ? findMethodInClass(ctx, owner.typeName, owner.typeFile, own.name) : null;
+    const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), receiver[2], consumer) : null;
+    point = entered ?? stated ?? (self
       ? own.call ? methodResult(ctx, self, own.name) : ctx.memberTypes.get(memberKey(self.typeFile!, self.typeName))?.get(nameKey(analysis.language, own.name)) ?? readerResult(ctx, self, own.name)
       : own.call ? ownMethodResult(ctx, sourceFile, consumer, own.name) : ownMember(ctx, sourceFile, consumer, own.name)
         ?? (consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? readerResult(ctx, { typeName: consumer, typeFile: sourceFile, member: "", consumer }, own.name) : null)
         ?? globalMember(ctx, sourceFile, own.name));
-    rest = receiver.slice(2);
+    rest = receiver.slice(entered ? 3 : 2);
     // `this.provider.get().save()`: the field declares a wrapper and the next hop takes the value out of it.
     const wrapped = point?.typeFile ? null : wrappedHead(ctx, analysis, sourceFile, sourceSymbol, consumer, own.name, receiver[2], true);
     if (wrapped) {
@@ -9004,12 +9008,15 @@ function chainPoint(
     // `Report(…).render()` where no such method exists and `Report` is a
     // class — the instance its constructor makes (as Strategy 5 reads a bare
     // class call).
-    point = ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1)
+    // `open_tally().__enter__()`: the function states what entering its result gives.
+    const called = receiver[1]?.call ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
+    const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
+    point = entered ?? ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1)
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
       ?? (depth > 0 ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
       ?? passThroughResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, depth);
-    rest = receiver.slice(1);
+    rest = receiver.slice(entered ? 2 : 1);
     // `useLeague().clubs.getAll()`: a member of the object literal the function returns, typed by what it holds.
     if (!point && rest[0] && !rest[0].call) {
       const called = calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name);
@@ -9076,6 +9083,16 @@ function chainPoint(
   return walkChain(ctx, point, rest, awaited);
 }
 
+/**
+ * A call of `fn` followed by the call `hop` on its result, where the function states what that hop returns
+ * (`FunctionInfo.resultHops`: a context-manager generator entered by `with`): the type, read in the function's file.
+ */
+function resultHopPoint(ctx: LinkContext, file: string, def: SymbolDef | undefined, hop: ChainSegment | undefined, consumer: string): InjectionPoint | null {
+  if (!def || !hop?.call) return null;
+  const type = functionOfDef(ctx, file, def)?.fn.resultHops?.[hop.name];
+  return type ? returnedPoint(ctx, type, file, { typeName: "", typeFile: null, consumer }) : null;
+}
+
 /** Each further segment of a receiver chain, from the point its head is typed as. */
 function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonly ChainSegment[], awaited: boolean): InjectionPoint | null {
   let point = start;
@@ -9110,6 +9127,16 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
       const unwrapped = declared ? unwrappedDeclared(ctx, declared, after, point.consumer) : null;
       if (unwrapped) {
         point = unwrapped;
+        i++;
+        continue;
+      }
+    }
+    // `bench.open_tally().__enter__()`: the method states what entering its result gives.
+    if (seg.call && after?.call) {
+      const hit = findMethodInClass(ctx, point.typeName, point.typeFile, seg.name);
+      const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), after, point.consumer) : null;
+      if (entered) {
+        point = entered;
         i++;
         continue;
       }

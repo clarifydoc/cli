@@ -4,6 +4,7 @@ import { FunctionClassExtractor } from "../../functions-classes/base.js";
 import type { FunctionInfo, ClassInfo, ParamInfo, Language } from "../../functions-classes/base.js";
 import type { CallInfo, PropertyInfo } from "../../../types/analysis.js";
 import { extractCalls } from "../../shared/call-graph.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 import { scanRequestAccess } from "./request-access.js";
 import { importedModuleLocals, returnedModule } from "./returned-modules.js";
 import { pyStringValue } from "./data-sources.js";
@@ -239,6 +240,8 @@ export class PythonExtractor extends FunctionClassExtractor {
         if (funcDef) {
           const parsed = this.parsePythonFunction(funcDef);
           parsed.fn.decorators = decorators;
+          const hops = generatorContextHops(decorators, parsed.fn.returnType);
+          if (hops) parsed.fn.resultHops = hops;
           // An unannotated pytest fixture is typed by what it returns or yields
           // (`return User()`): what a test receives as the parameter of that name.
           if (!parsed.fn.returnType && decorators.some((d) => FIXTURE_DECORATOR.test(d))) {
@@ -563,6 +566,19 @@ function propertyMembers(parsed: readonly ParsedFunction[], declared: readonly P
 }
 
 const isPropertyMember = (p: ParsedFunction): boolean => p.fn.decorators.some((d) => PROPERTY_DECORATOR.test(d.trim()));
+
+/** `@contextmanager` / `@contextlib.asynccontextmanager`, with or without a call's parentheses. */
+const CONTEXT_MANAGER_DECORATOR = /^(?:contextlib\.)?(async)?contextmanager(?:\(\s*\))?$/;
+/** A generator's declared result, `Iterator[Club]` or `Generator[Club, None, None]`: the first argument is what the generator yields. */
+const GENERATOR_RESULT = /^(?:(?:typing|collections\.abc)\.)?(?:Async)?(?:Iterator|Generator|Iterable|AsyncIterator|AsyncGenerator|AsyncIterable)\s*\[(.+)\]$/s;
+
+/** What the `with` over a call of a context-manager generator binds: the type it yields, under the entering method's name. */
+function generatorContextHops(decorators: readonly string[], returnType: string | null): Record<string, string> | null {
+  const kind = decorators.map((d) => CONTEXT_MANAGER_DECORATOR.exec(d.trim())).find((m) => m);
+  const yielded = kind && returnType ? GENERATOR_RESULT.exec(returnType.trim())?.[1] : null;
+  const first = yielded ? splitTopLevel(yielded, { sep: "," })[0]?.trim() : null;
+  return first && first !== "None" ? { [kind![1] ? "__aenter__" : "__enter__"]: first } : null;
+}
 
 const ENTER_METHOD = /^__a?enter__$/;
 

@@ -9,7 +9,12 @@ import type { ProjectAnalysis } from "../../../types/analysis.js";
 const FILES: Record<string, string> = {
   "pyproject.toml": '[project]\nname = "league"\n',
   "league/__init__.py": "",
-  "league/report.py": `class MatchReport:
+  "league/report.py": `import contextlib
+from contextlib import asynccontextmanager, contextmanager
+from typing import AsyncIterator, Generator, Iterator
+
+
+class MatchReport:
     def publish(self) -> None: ...
 
     def __enter__(self) -> "MatchReport":
@@ -61,6 +66,41 @@ class Both:
         return Plain()
 
 
+@contextmanager
+def open_generated(league) -> Iterator[Tally]:
+    yield Tally()
+
+
+@contextlib.contextmanager
+def open_generated_pair() -> Generator[Plain, None, None]:
+    yield Plain()
+
+
+@asynccontextmanager
+async def open_async() -> AsyncIterator[Tally]:
+    yield Tally()
+
+
+@contextmanager
+def open_generated_untyped(league):
+    yield league.pick()
+
+
+class Bench:
+    @contextmanager
+    def open_tally(self) -> Iterator[Tally]:
+        yield Tally()
+
+    def run(self):
+        with self.open_tally() as t:
+            t.publish()
+
+
+def plain_call_of_generator():
+    t = open_generated(1)
+    t.publish()
+
+
 class Bare:
     def publish(self) -> None: ...
 
@@ -84,7 +124,7 @@ def open_sub() -> Sub:
 def open_bare() -> Bare:
     return Bare()
 `,
-  "league/use.py": `from league.report import open_match_report, open_scoreboard, open_untyped, open_bare, open_plain, open_sub, Sub, Both
+  "league/use.py": `from league.report import open_match_report, open_scoreboard, open_untyped, open_bare, open_plain, open_sub, Sub, Both, open_generated, open_generated_pair, open_async, open_generated_untyped, Bench
 
 
 def factory_self(league):
@@ -125,6 +165,26 @@ def sync_both():
 async def async_both():
     async with Both() as b:
         b.publish()
+
+
+def generated():
+    with open_generated(1) as t:
+        t.publish()
+
+
+def generated_pair():
+    with open_generated_pair() as p:
+        p.publish()
+
+
+async def generated_async():
+    async with open_async() as t:
+        t.publish()
+
+
+def generated_untyped():
+    with open_generated_untyped(1) as t:
+        t.publish()
 
 
 def factory_no_enter():
@@ -169,6 +229,16 @@ describe("Python with-as over a factory call", () => {
   it("reads __aenter__ for async with and __enter__ for with", () => {
     expect(target("sync_both", "b.publish")).toEqual(["Tally.publish"]);
     expect(target("async_both", "b.publish")).toEqual(["Plain.publish"]);
+  });
+  it("types the alias by the type a @contextmanager generator yields", () => {
+    expect(target("generated", "t.publish")).toEqual(["Tally.publish"]);
+    expect(target("generated_pair", "p.publish")).toEqual(["Plain.publish"]);
+    expect(target("generated_async", "t.publish")).toEqual(["Tally.publish"]);
+    expect(target("Bench.run", "t.publish")).toEqual(["Tally.publish"]);
+  });
+  it("leaves a generator's plain call and an untyped generator untyped", () => {
+    expect(target("plain_call_of_generator", "t.publish")).toEqual([]);
+    expect(target("generated_untyped", "t.publish")).toEqual([]);
   });
   it("leaves the alias untyped when the factory states no return", () => {
     expect(target("factory_untyped", "report.publish")).toEqual([]);
