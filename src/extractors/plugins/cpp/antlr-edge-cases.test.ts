@@ -219,7 +219,7 @@ namespace league { std::map<int, std::vector<Car>> table(); }
 `;
     const parsed = readCpp(source);
     expect(parsed.syntaxErrors).toBe(0);
-    expect(parsed.functions.map((f) => f.name)).toEqual(["DECLARE_CLUB", "TEST_CASE", "Club", "pass", "operator()", "operatorbool", "score", "make", "~Club", "Club", "size", "park", "cars", "pick", "Wheel"]);
+    expect(parsed.functions.map((f) => f.name)).toEqual(["DECLARE_CLUB", "TEST_CASE", "Club", "pass", "operator()", "operator bool", "score", "make", "~Club", "Club", "size", "park", "cars", "pick", "Wheel"]);
   });
 });
 

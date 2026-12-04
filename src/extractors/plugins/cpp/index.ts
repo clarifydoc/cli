@@ -76,8 +76,10 @@ const NOT_A_STATEMENT = String.raw`(?!(?:if|while|for|switch|do|else|return|case
 const MODIFIERS = String.raw`(?:(?:static|inline|virtual|constexpr|consteval|explicit|friend|const|extern)\s+)*`;
 /** A qualified name's scopes: `league::squad::Roster<T>::`. */
 const QUALIFIER = String.raw`(?:[A-Za-z_]\w*(?:<[^<>;()]*>)?::)*`;
-/** The defined name: an identifier, a destructor, an operator. */
-const NAME = String.raw`(?!(?:constexpr|consteval|requires|decltype|noexcept|alignas|static_assert)\b)(~?[A-Za-z_]\w*|operator\s*(?:\(\)|\[\]|[^\s\w(]+))`;
+/** One character of a return type: the word `operator` starts a name (a conversion operator's), never a return type. */
+const RETURN_CHAR = String.raw`(?:(?!(?<!\w)operator\b)[\w:<>,*&\s])`;
+/** The defined name: an identifier, a destructor, an operator (`operator==`, or a conversion `operator std::string`). */
+const NAME = String.raw`(?!(?:constexpr|consteval|requires|decltype|noexcept|alignas|static_assert)\b)(~?[A-Za-z_]\w*|operator\s+(?:const\s+)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:<[^<>;()]*>)?(?:\s*[*&]+)?|operator\s*(?:\(\)|\[\]|[^\s\w(]+))`;
 
 
 /** `#define NAME "value"` — how DAOs name their tables (trackschema.h). */
@@ -269,14 +271,14 @@ export const cppSpec: RegexLangSpec = {
     {
       // Definitions: `[modifiers] [return] Name(...)` or `ns::Class::Name(...)`
       // followed by `{` or `:` (member-init list) on the same line.
-      pattern: new RegExp(String.raw`^\s*(?!\s)${NOT_A_STATEMENT}${MODIFIERS}(?:[\w:<>,*&\s]+?[*&\s>])?${QUALIFIER}${NAME}\s*\([^)]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
+      pattern: new RegExp(String.raw`^\s*(?!\s)${NOT_A_STATEMENT}${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*\([^)]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
       isExported: (line) => !/^\s*static\b/.test(line),
       isAsync: () => false,
       accept: definitionAt(CPP_CODE),
     },
     {
       // An explicit specialization (`template<> void Run<Player>(Player& x) {`): the template arguments follow the name.
-      pattern: new RegExp(String.raw`^\s*template\s*<\s*>\s*${MODIFIERS}(?:[\w:<>,*&\s]+?[*&\s>])?${QUALIFIER}${NAME}\s*<[^;(){}]*>\s*\([^)]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
+      pattern: new RegExp(String.raw`^\s*template\s*<\s*>\s*${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*<[^;(){}]*>\s*\([^)]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
       isExported: (line) => !/^\s*static\b/.test(line),
       isAsync: () => false,
       accept: definitionAt(CPP_CODE),
@@ -286,7 +288,7 @@ export const cppSpec: RegexLangSpec = {
       // (`Status Convert(ServerContext* context,` …), or one whose body opens
       // on the next line (`void Club::play() const` / `{`): taken when a body
       // follows the closing `)` — a prototype ends with `;`, a call too.
-      pattern: new RegExp(String.raw`^\s*(?!\s)${NOT_A_STATEMENT}${MODIFIERS}(?:[\w:<>,*&\s]+?[*&\s>])?${QUALIFIER}${NAME}\s*\((?:[^;]*\)[^;{]*|[^;)]*)$`),
+      pattern: new RegExp(String.raw`^\s*(?!\s)${NOT_A_STATEMENT}${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*\((?:[^;]*\)[^;{]*|[^;)]*)$`),
       isExported: (line) => !/^\s*static\b/.test(line),
       isAsync: () => false,
       accept: definitionAt(CPP_CODE),

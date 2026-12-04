@@ -886,7 +886,7 @@ function declaredName(declarator: DeclaratorContext | null, text: string): { tex
     if (id) {
       const unqualified = id.unqualifiedId() ?? id.qualifiedId()?.unqualifiedId();
       const specializedOn = unqualified ? templateArgsOf(unqualified, text) : undefined;
-      return unqualified ? { text: unqualifiedName(unqualified), line: unqualified.start!.line, ...(specializedOn ? { specializedOn } : {}) } : null;
+      return unqualified ? { text: unqualifiedName(unqualified, text), line: unqualified.start!.line, ...(specializedOn ? { specializedOn } : {}) } : null;
     }
     direct = direct.noPointerDeclarator() ?? direct.pointerDeclarator()?.noPointerDeclarator() ?? null;
   }
@@ -901,8 +901,11 @@ function templateArgsOf(id: UnqualifiedIdContext, text: string): string[] | unde
   return args && args.length > 0 ? args : undefined;
 }
 
-/** An unqualified name as written, template arguments left off: `size`, `~Club`, `operator==`, `get` of `get<T>`. */
-function unqualifiedName(id: UnqualifiedIdContext): string {
+/** An unqualified name as written, template arguments left off: `size`, `~Club`, `operator==`, `operator Score`, `get` of `get<T>`. */
+function unqualifiedName(id: UnqualifiedIdContext, text: string): string {
+  // `operator std::string`: a conversion operator is named by its form, the target type after a space as written.
+  const conversion = id.conversionFunctionId()?.conversionTypeId();
+  if (conversion?.start && conversion.stop) return `operator ${text.slice(conversion.start.start, conversion.stop.stop + 1).replace(/\s+/g, " ").trim()}`;
   const template = id.templateId();
   if (template) return template.simpleTemplateId()?.templateName().getText() ?? template.getText();
   return id.getText();
