@@ -8,7 +8,7 @@ import { stripHashComment } from "../extractors/plugins/shared/text-scan.js";
 import { parseSource } from "../parsers/parser-manager.js";
 import { negatedGuard } from "../extractors/plugins/shared/handler-taint.js";
 import { stripHashLines } from "../extractors/plugins/shared/graphql-sdl.js";
-import { keepTypeScopes } from "../extractors/plugins/shared/c-family-locals.js";
+import { extractCFamilyLocalTypes, keepTypeScopes } from "../extractors/plugins/shared/c-family-locals.js";
 
 /**
  * A long whitespace run must be read once. A pattern that starts an attempt at every position of the run, and
@@ -100,6 +100,15 @@ describe("the linear readings equal the patterns they replace", () => {
     keepTypeScopes(`league${" ".repeat(RUN)}x`);
     keepTypeScopes(`league${" ".repeat(RUN)}<int>${" ".repeat(RUN)}x`);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("a block-local typedef is read once", () => {
+  it("a templated typedef followed by a long whitespace run is read in linear time", () => {
+    const started = Date.now();
+    extractCFamilyLocalTypes([`typedef A<b>${" ".repeat(20_000)}!`, "Alias x;"], []);
+    extractCFamilyLocalTypes([`typedef A<b>${" ".repeat(RUN)}*${" ".repeat(RUN)}!`], []);
+    expect(Date.now() - started).toBeLessThan(200);
   });
 });
 

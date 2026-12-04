@@ -25,7 +25,7 @@ const POINTER_FACTORIES = /^(?:std\s*::\s*)?(?:make_unique|make_shared|allocate_
 /** Casts whose result is their type argument. */
 const CASTS = /^(?:std\s*::\s*)?(?:static_cast|dynamic_cast|reinterpret_cast|const_cast|static_pointer_cast|dynamic_pointer_cast|qobject_cast)\s*</;
 /** A declaration of an alias inside a body: `using Al = Second;` (groups 2, 3) or `typedef Second Al;` (groups 4, 5). */
-const LOCAL_ALIAS = /^(\s*(?:[{}]\s*)*)(?:using\s+([A-Za-z_]\w*)\s*=\s*(?:typename\s+)?([^;{}]+);|typedef\s+((?:(?:const|struct|class)\s+)*[A-Za-z_][\w:]*(?:<[^;{}]*>)?(?:::\w+)*)\s*[*&]?\s*([A-Za-z_]\w*)\s*;)/;
+const LOCAL_ALIAS = /^(\s*(?:[{}]\s*)*)(?:using\s+([A-Za-z_]\w*)\s*=\s*(?:typename\s+)?([^;{}]+);|typedef\s+((?:(?:const|struct|class)\s+)*[A-Za-z_][\w:]*(?:<[^;{}]*>)?(?:::\w+)*)\s*(?:[*&]\s*)?([A-Za-z_]\w*)\s*;)/;
 /** Statements a body opens that hold a declaration in their parentheses: `for (Club* c : clubs)`, `catch (const Foul& f)`. */
 const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
 

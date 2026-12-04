@@ -119,4 +119,34 @@ void f() {
     });
     expect(links.filter((l) => l.includes(" set ->")).length).toBe(1);
   });
+
+  const setLinks = (use: string) => linksOf(read, { "src/registry.h": `#pragma once
+inline void set(int n) { n++; }
+`, "src/use.cpp": `#include "registry.h"\n${use}` }).filter((l) => l.includes(" set ->"));
+
+  it("a namespace-level alias and typedef do not stop the link", () => {
+    expect(setLinks("using set = std::set<int>;\nvoid f() { set(1); }\n").length).toBe(1);
+    expect(setLinks("typedef std::set<int> set;\nvoid f() { set(1); }\n").length).toBe(1);
+  });
+
+  it("a class-member alias, in a class or in a local class, does not bind the function's call", () => {
+    expect(setLinks("struct K { using set = int; };\nvoid f() { set(1); }\n").length).toBe(1);
+    expect(setLinks("void f() { struct L { using set = int; }; set(1); }\n").length).toBe(1);
+  });
+
+  it("a call after the alias's block keeps its link", () => {
+    expect(setLinks("void f() {\n  {\n    using set = std::set<int>;\n    set(1, 2);\n  }\n  set(3);\n}\n").length).toBe(1);
+  });
+
+  it("a function-pointer typedef in a block binds its name", () => {
+    expect(setLinks("void f() {\n  typedef void (*set)(int);\n  set(1);\n}\n")).toEqual([]);
+  });
+
+  // Known difference: the regex reading sees a typedef only when one line holds all of it, so a typedef split over two
+  // lines binds nothing there (ANTLR reads it); neither front end invents a link for it.
+  it("a typedef split over two lines is read by ANTLR only; no wrong link either way", () => {
+    const src = "void f() {\n  typedef std::set<int>\n      set;\n  set(1);\n}\n";
+    expect(setLinks(src).length).toBeLessThanOrEqual(1);
+    if (_n === "antlr") expect(setLinks(src)).toEqual([]);
+  });
 });

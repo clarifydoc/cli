@@ -800,7 +800,8 @@ function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | Sim
   };
   if (ctx instanceof AliasDeclarationContext) {
     name = ctx.Identifier().symbol;
-    scope = blockScope(ctx);
+    // A member alias of a class a function declares (`struct L { using play = int; };`) binds nothing in the function.
+    scope = insideClassBeforeBlock(ctx) ? null : blockScope(ctx);
   } else if (ctx instanceof ParameterDeclarationContext) {
     if (ctx.declarator() || ctx.abstractDeclarator()) return null;
     name = specifierName(ctx.declSpecifierSeq());
@@ -814,10 +815,6 @@ function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | Sim
     const parent = ctx.parent;
     if (parent instanceof InitDeclaratorContext || parent instanceof ConditionContext || parent instanceof ForRangeDeclarationContext || parent instanceof ExceptionDeclarationContext) {
       if (declaresFunction(ctx)) return null;
-      for (let up = parent.parent; up; up = up.parent) {
-        // A block-local typedef (`typedef Set set;`) binds its name as an alias does.
-        if (up instanceof SimpleDeclarationContext || up instanceof CompoundStatementContext) break;
-      }
       scope = blockScope(parent);
     } else if (parent instanceof ParameterDeclarationContext) {
       scope = parameter(parent);
@@ -826,6 +823,15 @@ function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | Sim
   }
   if (!name || !scope?.stop) return null;
   return { name: name.text ?? "", line: name.line, column: name.column, endLine: scope.stop.line, endColumn: scope.stop.column };
+}
+
+/** Whether a class body comes between a declaration and the first block holding it. */
+function insideClassBeforeBlock(from: ParserRuleContext): boolean {
+  for (let up = from.parent; up; up = up.parent) {
+    if (up instanceof ClassSpecifierContext) return true;
+    if (up instanceof CompoundStatementContext) return false;
+  }
+  return false;
 }
 
 /** The block, statement, lambda or function a local declaration's name lasts to the end of. */
