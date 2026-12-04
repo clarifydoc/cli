@@ -52,6 +52,19 @@ import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
 
+/** One method of an overloaded name: its parameter count, `FunctionInfo.generic` and declared result. */
+interface OverloadEntry {
+  arity: number;
+  generic?: { typeParams: string[]; params: Array<string | null> };
+  ret?: string;
+}
+
+/** The overload entry of one method. */
+function overloadEntry(method: FunctionInfo): OverloadEntry {
+  const ret = method.declaredReturnType ?? method.returnType;
+  return { arity: method.params.length, ...(method.generic ? { generic: method.generic } : {}), ...(ret ? { ret } : {}) };
+}
+
 interface SymbolDef {
   name: string;
   line: number;
@@ -65,9 +78,9 @@ interface SymbolDef {
   /** `FunctionInfo.declaredReturnType`: the return type as written where `returnType` keeps less of it. */
   declaredReturn?: string;
   /** Every method of an overloaded name, in declaration order: the parameter count, `FunctionInfo.generic` and the declared result of each. */
-  overloads?: Array<{ arity: number; generic?: { typeParams: string[]; params: Array<string | null> }; ret?: string }>;
-  /** The parameter count and declared result of the first method of the name, kept to start `overloads` when a second one arrives. */
-  first?: { arity: number; ret?: string };
+  overloads?: OverloadEntry[];
+  /** The first method of the name as an overload entry, kept to start `overloads` when a second one arrives. */
+  first?: OverloadEntry;
   /** `FunctionInfo.generic`: the type parameters a call's type arguments, or its arguments' types, bind into the declared result. */
   generic?: { typeParams: string[]; params: Array<string | null> };
   /** `FunctionInfo.returnsModule`: the module (as its import states it) every return of the function hands back. */
@@ -1324,6 +1337,13 @@ function twinAtPath(decls: ReadonlyArray<{ file: string; name: string; line?: nu
   return here.length === 1 && here[0]!.line !== undefined ? classes.find((c) => c.name === name && c.line === here[0]!.line) : undefined;
 }
 
+/** The overloads of `prev`'s name with `method` added, in declaration order (the first starts the list). */
+function addOverload(prev: SymbolDef, method: FunctionInfo): OverloadEntry[] {
+  const overloads = (prev.overloads ??= [prev.first ?? { arity: -1, ...(prev.generic ? { generic: prev.generic } : {}) }]);
+  overloads.push(overloadEntry(method));
+  return overloads;
+}
+
 /**
  * Register one method of `cls` in `defs` under `${keyPrefix}.${method.name}`: the class-level member beside an instance
  * one of its name goes to `${keyPrefix}.self.<name>`, an explicit interface implementation never displaces the class's
@@ -1360,8 +1380,8 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
     ...(method.generic && !prev ? { generic: method.generic } : {}),
-    ...(!prev ? { first: { arity: method.params.length, ...(method.declaredReturnType ?? method.returnType ? { ret: (method.declaredReturnType ?? method.returnType)! } : {}) } } : {}),
-    ...(prev ? { overloads: [...(prev.overloads ?? [{ arity: prev.first?.arity ?? -1, ...(prev.generic ? { generic: prev.generic } : {}), ...(prev.first?.ret ? { ret: prev.first.ret } : {}) }]), { arity: method.params.length, ...(method.generic ? { generic: method.generic } : {}), ...((method.declaredReturnType ?? method.returnType) ? { ret: (method.declaredReturnType ?? method.returnType)! } : {}) }] } : {}),
+    ...(!prev ? { first: overloadEntry(method) } : {}),
+    ...(prev ? { overloads: addOverload(prev, method) } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
     ...(method.returnsInstance && (!prev || prev.returnsInstance) ? { returnsInstance: true as const } : {}),
   };
@@ -1510,6 +1530,8 @@ function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<st
 
 /** A free function's symbol entry; `prev` is the entry an earlier declaration of the name left (overloads). */
 function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef): SymbolDef {
+  const through = prev ? -1 : passThroughIndex(fn);
+  const element = prev || through >= 0 ? -1 : passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf);
   return {
     name: fn.name,
     line: fn.line,
@@ -1518,9 +1540,8 @@ function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef)
     ...(fn.declaredReturnType && !prev ? { declaredReturn: fn.declaredReturnType } : {}),
     ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
     ...(fn.generic && !prev ? { generic: fn.generic } : {}),
-    ...(passThroughIndex(fn) >= 0 && !prev ? { passesThrough: passThroughIndex(fn) } : {}),
-    ...(!prev && passThroughIndex(fn) < 0 && passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) >= 0
-      ? { passesElement: passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) } : {}),
+    ...(through >= 0 ? { passesThrough: through } : {}),
+    ...(element >= 0 ? { passesElement: element } : {}),
   };
 }
 
@@ -2737,6 +2758,10 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
+  /** `usingTarget` per using-declaration (null: it names nothing). */
+  usingTargets?: Map<ImportInfo, { file: string; def: SymbolDef } | null>;
+  /** `qualifiedTypeRef`: per declaring file and package, each directory's matching depth with the file's imports of that package. */
+  qualifiedTails?: Map<string, Map<string, number>>;
   /** Classes named by their namespace path (`club::Player`), by last name: built on first use. */
   namespacedByLeaf?: Map<string, string[]>;
   /** Per file, the class names it declares, imports or names as a type: built per file on first ask (`classInSight`). */
@@ -4070,7 +4095,10 @@ function classNameMember(
     if (!methodName.includes(".") && !nestedRange) {
       // A stub that only extends a class declared elsewhere (a C++ `.ipp` of out-of-line constructors) is no declaration
       // of it: it comes after the file that declares the class, whatever order the candidates sort in.
-      const declaringFirst = [...eligible.filter((f) => !ctx.classAt.get(memberKey(f, declaredClass))?.extension), ...eligible.filter((f) => ctx.classAt.get(memberKey(f, declaredClass))?.extension)];
+      const stubs: string[] = [];
+      const declaring: string[] = [];
+      for (const f of eligible) (ctx.classAt.get(memberKey(f, declaredClass))?.extension ? stubs : declaring).push(f);
+      const declaringFirst = stubs.length > 0 ? [...declaring, ...stubs] : eligible;
       for (const filePath of declaringFirst) {
         if (!ctx.classAt.has(memberKey(filePath, declaredClass))) continue;
         const inherited = findMethodInClass(ctx, declaredClass, filePath, methodName, undefined, "class");
@@ -8308,10 +8336,11 @@ function namespacedFunction(
     ctx.namespacedFunctions = index;
   }
   for (const c of candidates) {
-    const hits = ctx.namespacedFunctions.get(`${analysis.language}\0${namespaceKey(c, analysis.language)}`);
+    const key = `${analysis.language}\0${namespaceKey(c, analysis.language)}`;
+    const hits = ctx.namespacedFunctions.get(key);
     if (hits) return hits.length === 1 ? hits[0]! : null;
     if (withReexports) {
-      const through = reexportedFunction(ctx, analysis, c);
+      const through = reexportedFunction(ctx, analysis, key);
       if (through !== undefined) return through;
     }
   }
@@ -8320,15 +8349,16 @@ function namespacedFunction(
 
 /**
  * A function a using-declaration re-exports under a namespace (`ImportInfo.declaredIn`): `using detail::rank;` in
- * `namespace league` makes `league::rank` the definition `league::detail::rank`. `candidate` is one qualified name a
- * call may mean; `undefined` when no declaration introduces it. The declaration's own target is read from its
+ * `namespace league` makes `league::rank` the definition `league::detail::rank`. `candidateKey` is one qualified name a
+ * call may mean, as `namespacedFunction` keys it; `undefined` when no declaration introduces it. The declaration's own target is read from its
  * namespace outwards, once (a using-declaration of a using-declaration stays unfollowed). A declaration whose target
  * no file defines, or whose targets differ, names nothing (`null`).
  */
 function reexportedFunction(
   ctx: LinkContext,
   analysis: FileAnalysis,
-  candidate: string,
+  /** The candidate's `${language}\0${namespaceKey}` key, as `namespacedFunction` spelled it. */
+  candidateKey: string,
 ): { file: string; def: SymbolDef } | null | undefined {
   if (!ctx.reexportedNames) {
     const index = new Map<string, ImportInfo[]>();
@@ -8344,7 +8374,7 @@ function reexportedFunction(
     }
     ctx.reexportedNames = index;
   }
-  const declarations = ctx.reexportedNames.get(`${analysis.language}\0${namespaceKey(candidate, analysis.language)}`);
+  const declarations = ctx.reexportedNames.get(candidateKey);
   if (!declarations) return undefined;
   const found = new Map<string, { file: string; def: SymbolDef }>();
   for (const d of declarations) {
@@ -8356,12 +8386,21 @@ function reexportedFunction(
 
 /** The function a using-declaration with a `declaredIn` names: its path read from that namespace outwards (a rooted one as written), once. */
 function usingTarget(ctx: LinkContext, analysis: FileAnalysis, d: ImportInfo): { file: string; def: SymbolDef } | null {
-  const segs = d.declaredIn!.split("::");
+  const memo = (ctx.memos.usingTargets ??= new Map<ImportInfo, { file: string; def: SymbolDef } | null>());
+  const known = memo.get(d);
+  if (known !== undefined) return known;
   const source = d.source.replace(/^::/, "");
-  if (d.source.startsWith("::")) return namespacedFunction(ctx, analysis, [source]);
-  const names: string[] = [];
-  for (let k = segs.length; k >= 0; k--) names.push([...segs.slice(0, k), source].join("::"));
-  return namespacedFunction(ctx, analysis, names);
+  const found = namespacedFunction(ctx, analysis, d.source.startsWith("::") ? [source] : outwardNames(d.declaredIn!, source));
+  memo.set(d, found);
+  return found;
+}
+
+/** `path` looked up from namespace `ns` outwards, as the compiler does: `a::b::path`, `a::path`, `path`. */
+function outwardNames(ns: string | undefined, path: string): string[] {
+  const out: string[] = [];
+  const segs = ns ? ns.split("::") : [];
+  for (let k = segs.length; k >= 0; k--) out.push([...segs.slice(0, k), path].join("::"));
+  return out;
 }
 
 /**
@@ -8446,12 +8485,7 @@ function functionThroughNamespace(
 ): { file: string; def: SymbolDef } | null {
   const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const callerNs = callerFn?.namespace ?? callerFn?.scopeNamespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
-  const outward = (path: string): string[] => {
-    const out: string[] = [];
-    const segs = callerNs ? callerNs.split("::") : [];
-    for (let k = segs.length; k >= 0; k--) out.push([...segs.slice(0, k), path].join("::"));
-    return out;
-  };
+  const outward = (path: string): string[] => outwardNames(callerNs, path);
   if (isQualified) {
     const path = call.receiverType?.trim().replace(/^::/, "");
     if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
@@ -10654,15 +10688,18 @@ function returnedPoint(
 function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, declFile: string): { typeName: string; typeFile: string } | null {
   const pkg = new RegExp(`(?:^|[^\\w.])([a-z_]\\w*)\\.${typeName}(?![\\w.])`).exec(written)?.[1];
   if (!pkg) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const sources = (ctx.analysisByFile.get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`)).map((i) => i.source);
+  const sources = (analysisByFileOf(ctx).get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`)).map((i) => i.source);
   if (sources.length === 0) return null;
   // Only the declaring file's own language family names a package by directory (`sameTypeSpace`): a generated client's
   // folder of the same name in another family is no candidate, and of several same-named directories the one the import
   // path ends with wins.
   const lang = ctx.languageOf.get(declFile) ?? "";
   const inDir = (ctx.classFiles.get(typeName) ?? []).filter((f) => f.slice(0, f.lastIndexOf("/")).split("/").pop() === pkg && sameTypeSpace(declFile, lang, f, ctx.languageOf.get(f) ?? ""));
-  const tails = new Map<string, number>();
+  // Per declaring file and package: how deep each directory's path ends like one of the imports'.
+  const tailsOf = (ctx.memos.qualifiedTails ??= new Map<string, Map<string, number>>());
+  const tailKey = `${declFile}\0${pkg}`;
+  let tails = tailsOf.get(tailKey);
+  if (!tails) tailsOf.set(tailKey, (tails = new Map()));
   const tail = (f: string): number => {
     const dirName = f.slice(0, f.lastIndexOf("/"));
     let best = tails.get(dirName);
@@ -13544,7 +13581,6 @@ function macroBodyLinks(
   }
 }
 
-/** A symbol of `file` by name — case-insensitively where the file's language names callables so. */
 /**
  * `symbolIn` for a name a `this.m()` / `self.m()` call reads as a member: a function declared inside another
  * function is a local name of that one, never a member, so where the file's bare entry is such a function the
@@ -13557,8 +13593,7 @@ function macroBodyLinks(
 function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
   const def = symbolIn(ctx, file, name);
   if (!def) return def;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const analysis = ctx.analysisByFile.get(file);
+  const analysis = analysisByFileOf(ctx).get(file);
   const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
   const nested = (n: { parent: { line: number } | null; line: number }) => !!n.parent && n.parent.line < n.line;
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
@@ -13566,6 +13601,7 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef
   return top ? functionDef(analysis!, top.fn) : undefined;
 }
 
+/** A symbol of `file` by name — case-insensitively where the file's language names callables so. */
 function symbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
   const exact = ctx.symbolIndex.get(file)?.get(name);
   if (exact || !callablesFoldCase(ctx.languageOf.get(file))) return exact;

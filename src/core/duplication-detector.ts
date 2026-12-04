@@ -3,10 +3,10 @@ import { BUILTIN_MEMBERS_BY_LANGUAGE } from "../extractors/registry.js";
 import { isTestFile } from "./test-file-detector.js";
 import { vendoredMinoritySet } from "./security-scanner.js";
 
-/** Common/idiomatic function names that are expected to repeat across files */
 /** A file's `<setup>` (its top-level code and bindings) and a generated member are no function an author copied: neither pass compares them. */
 const isSetupOrSynthetic = (fn: { name: string; synthetic?: boolean }): boolean => fn.name === "<setup>" || fn.synthetic === true;
 
+/** Common/idiomatic function names that are expected to repeat across files */
 const IDIOMATIC_NAMES = new Set([
   // Lifecycle
   "constructor", "ngOnInit", "ngOnDestroy", "ngOnChanges", "ngAfterViewInit",
