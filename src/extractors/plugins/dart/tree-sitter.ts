@@ -49,6 +49,8 @@ interface Walk {
   testPath: string[];
   /** The function names a registration took, to tell a repeated title apart. */
   testNames: Set<string>;
+  /** The functions the file declares that register a test under a title they are handed (`void garageTest(String title, …) { testWidgets(title, …); }`). */
+  wrappers: ReadonlySet<string>;
 }
 
 /** Registrations that hand their closures as named arguments (`blocTest(…, build: () => …, act: …, expect: …)`): the whole argument list is the case's body. */
@@ -76,7 +78,8 @@ const TEST_CALLS: ReadonlyMap<string, "case" | "suite" | "hook"> = new Map([
  */
 export function readDartTree(root: TSNode, text: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
-  const walk: Walk = { text, topLevel, functions: [], callRefs: new Map(), file: fileScopeOf(root, text), root, getters: /\bget\s/.test(text) ? getterNames(root) : new Set(), locals: new Map(), tests: TEST_IMPORT.test(text), testPath: [], testNames: new Set() };
+  const walk: Walk = { text, topLevel, functions: [], callRefs: new Map(), file: fileScopeOf(root, text), root, getters: /\bget\s/.test(text) ? getterNames(root) : new Set(), locals: new Map(), tests: TEST_IMPORT.test(text), testPath: [], testNames: new Set(), wrappers: new Set() };
+  if (walk.tests) (walk as { wrappers: ReadonlySet<string> }).wrappers = registrationWrappers(root);
   visit(root, topLevel, walk, null);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   const classNodes = new Map<string, TSNode>();
@@ -174,7 +177,7 @@ function visit(node: TSNode, owner: PatternCallName[] | null, walk: Walk, cls: C
       visit(child, owner === walk.topLevel ? null : owner, walk, (name && CLASS_LIKE.has(child.type) ? walk.file.classes.get(name.text) : null) ?? null);
       continue;
     }
-    if (walk.tests && child.type === "identifier" && TEST_CALLS.has(child.text) && children[i + 1]?.type === "selector" && readRegistration(child, children[i + 1]!, owner, walk, cls)) {
+    if (walk.tests && child.type === "identifier" && (TEST_CALLS.has(child.text) || walk.wrappers.has(child.text)) && children[i + 1]?.type === "selector" && readRegistration(child, children[i + 1]!, owner, walk, cls)) {
       i++;
       continue;
     }
@@ -211,29 +214,37 @@ function readRegistration(id: TSNode, selector: TSNode, owner: PatternCallName[]
   const given = namedChildren(args).filter((a) => a.type === "argument");
   const closureArg = given.find((a) => a.namedChild(0)?.type === "function_expression");
   const closure = closureArg?.namedChild(0);
-  const kind = TEST_CALLS.get(id.text)!;
+  const wrapper = !TEST_CALLS.has(id.text);
+  const kind = TEST_CALLS.get(id.text) ?? "case";
   const titleNode = given[0] === closureArg ? null : given[0]?.namedChild(0);
+  // A wrapper's own registration (`testWidgets(title, …)` with the title it is handed) is no case: its call sites are.
+  if (!wrapper && kind !== "hook" && titleNode?.type === "identifier" && owner && walk.wrappers.has(walk.functions.find((f) => f.calls === owner)?.span.name ?? "")) return false;
   const named = !closure && NAMED_CLOSURES.has(id.text);
   if ((!closure && !named) || (kind !== "hook" && !titleNode)) return false;
-  const title = kind === "hook" ? id.text : titleOf(titleNode!);
+  const title = kind === "hook" ? id.text : titleOf(given[0]!);
   const path = [...walk.testPath];
   let name = [...path, title].join(" › ").replace(/::/g, ":");
   // A title that spells a name (`group('parseUrl', …)`, `group('Url.parse', …)`, `test('parse', …)`) would meet the call `parseUrl(…)`: it is named by its kind.
   if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(name)) name = `${kind} ${name}`;
-  if (walk.testNames.has(name)) name = `${name} at line ${id.startPosition.row + 1}`;
+  if (walk.testNames.has(name)) {
+    const at = `${name} at line ${id.startPosition.row + 1}`;
+    name = at;
+    for (let n = 2; walk.testNames.has(name); n++) name = `${at} (${n})`;
+  }
   walk.testNames.add(name);
+  // The function that holds this registration runs the statements around it before any case does: a hook of its file's cases.
+  const holder = owner ? walk.functions.find((f) => f.calls === owner) : undefined;
+  if (holder && !holder.span.testCase && !walk.wrappers.has(holder.span.name)) holder.span.testCase = { title: holder.span.name, path: [], kind: "hook", scope: "file" };
   const scope = closure ?? args;
   const body = closure ? namedChildren(closure).find((c) => c.type === "function_expression_body") ?? null : null;
-  const calls: PatternCallName[] = [];
+  // The wrapper's call is the case's own: what it builds around the closure is reached through it.
+  const calls: PatternCallName[] = wrapper ? [{ name: id.text, leafName: id.text, line: id.startPosition.row + 1, column: id.startPosition.column }] : [];
   if (walk.getters.size > 0) walk.locals.set(calls, new Set([...(owner ? walk.locals.get(owner) ?? [] : []), ...localNames(scope, body)]));
-  walk.functions.push({
-    span: {
-      name, line: id.startPosition.row + 1, endLine: selector.endPosition.row + 1,
-      testCase: { title, path, kind, ...(kind === "hook" && path.length === 0 ? { scope: "file" as const } : {}) },
-    },
-    calls,
-    shape: { sig: scope, decl: scope, body, cls, isConstructor: false },
-  });
+  const span: Omit<ParsedFunctionSpan, "calls"> = {
+    name, line: id.startPosition.row + 1, endLine: selector.endPosition.row + 1,
+    testCase: { title, path, kind, ...(kind === "hook" && path.length === 0 ? { scope: "file" as const } : {}) },
+  };
+  walk.functions.push({ span, calls, shape: { sig: scope, decl: scope, body, cls, isConstructor: false } });
   // The title and the other arguments (`skip: …`) run where the registration stands; only the closure is the function.
   if (named) {
     // The title is the case's own, and so is every closure handed by name.
@@ -244,13 +255,62 @@ function readRegistration(id: TSNode, selector: TSNode, owner: PatternCallName[]
   for (const a of namedChildren(args)) if (a.type !== "argument") visit(a, owner, walk, cls);
   if (kind === "suite") walk.testPath.push(title);
   visit(closure!, calls, walk, cls);
-  if (kind === "suite") walk.testPath.pop();
+  if (kind === "suite") {
+    walk.testPath.pop();
+    // A group's own statements (`const stack = Stack(…)`, a wrapper `slideshowTest('x', () {…})`) run before each of its cases: a hook of the group.
+    if (calls.length) span.testCase = { title, path: [...path, title], kind: "hook" };
+  }
   return true;
 }
 
-/** A title as written: a string literal unquoted (one line), any other expression as its text. */
-function titleOf(node: TSNode): string {
-  return node.text.replace(/^[rR]?(?:'{3}|"{3}|'|")/, "").replace(/(?:'{3}|"{3}|'|")$/, "").replace(/\s+/g, " ").trim();
+/**
+ * The functions of the file that register a test under a title they are handed: a function whose body calls `test`,
+ * `testWidgets`… with a bare name as the title (`testWidgets(title, …)`). A call of one with a literal title is a case.
+ */
+function registrationWrappers(root: TSNode): Set<string> {
+  const out = new Set<string>();
+  const stack: TSNode[] = [root];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    const kids = namedChildren(node);
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i]!;
+      const sig = signatureOf(k);
+      const body = sig && kids[i + 1]?.type === "function_body" ? kids[i + 1]! : null;
+      const name = sig ? functionName(sig) : null;
+      if (name && body && holdsBareTitleRegistration(body)) out.add(name.text);
+      stack.push(k);
+    }
+  }
+  return out;
+}
+
+/** Whether `body` calls a case registration whose title is a bare name. */
+function holdsBareTitleRegistration(body: TSNode): boolean {
+  const stack: TSNode[] = [body];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    const kids = namedChildren(node);
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i]!;
+      if (k.type === "identifier" && TEST_CALLS.get(k.text) === "case" && kids[i + 1]?.type === "selector") {
+        const args = namedChildren(kids[i + 1]!.namedChild(0) ?? kids[i + 1]!).find((c) => c.type === "arguments");
+        if (args && namedChildren(args).find((a) => a.type === "argument")?.namedChild(0)?.type === "identifier") return true;
+      }
+      // A function declared inside is judged on its own.
+      if (signatureOf(k) && kids[i + 1]?.type === "function_body") i++;
+      else stack.push(k);
+    }
+  }
+  return false;
+}
+
+/** A title as written: a lone string literal unquoted (one line), any other argument (`'a' + b`, two adjacent literals) as its text. */
+function titleOf(arg: TSNode): string {
+  const lone = arg.namedChildCount === 1 && arg.namedChild(0)?.type === "string_literal" ? arg.namedChild(0)!.text : null;
+  const quote = lone ? /^[rR]?('{3}|"{3}|'|")/.exec(lone)?.[1] : undefined;
+  // Two adjacent literals (`'parks ' 'a car'`) are one literal node: the quote closing the first is inside the body.
+  const body = lone && quote && lone.endsWith(quote) ? lone.replace(/^[rR]?(?:'{3}|"{3}|'|")/, "").slice(0, -quote.length) : null;
+  const text = body !== null && !(quote!.length === 1 && body.replace(/\\./g, "").includes(quote!)) ? body : arg.text;
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /** A step after a primary; after `super` the grammar leaves the member unwrapped (`super.initState()`). */

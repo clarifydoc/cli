@@ -1425,7 +1425,7 @@ export const dartSpec: RegexLangSpec = {
   postProcessFunctions: (lines, fns) => {
     // An unnamed extension's members are its type's (extensions.ts).
     applyDartExtensionReceivers(lines, fns);
-    inheritTestLocalTypes(fns);
+    inheritTestLocalTypes(lines, fns);
     // Writes and throws of a free function (a method's are read with its class's fields below).
     for (const fn of fns) applyEffects(fn, dartMemberEffects(lines, fn, null, false));
     // Element types of collections the body builds or is handed, and `is` narrowing.
@@ -1462,24 +1462,35 @@ export const dartSpec: RegexLangSpec = {
   extractNavigationHelpers: flutterNavigationHelpers,
 };
 
+/** The names a test closure declares itself (`final sut = build(club);`, `UserService sut = …`), typed or not: they hide an enclosing function's. */
+const KEYWORD_LOCAL = /\b(?:final|var|late|const)\s+(?:[A-Za-z_$][\w$]*(?:<[^<>;=()]*>)?\??\s+)?([a-z_$][\w$]*)\s*[=;]/g;
+const TYPED_LOCAL = /\b[A-Z][\w$]*(?:<[^<>;=()]*>)?\??\s+([a-z_$][\w$]*)\s*=(?!=)/g;
+
 /**
  * A test closure sees what the functions around it declare (`late UserService sut;` in `main`, assigned in `setUp`, read in each
  * `test`): its `localTypes` take the enclosing functions' for the names it does not declare itself, the nearest enclosing first.
+ * One sweep over the functions in source order with the stack of those enclosing the current one.
  */
-function inheritTestLocalTypes(fns: FunctionInfo[]): void {
-  for (const fn of fns) {
-    if (!fn.testCase) continue;
-    const owners = fns.filter((o) => o !== fn && o.line <= fn.line && o.endLine >= fn.endLine && (o.line < fn.line || o.endLine > fn.endLine) && o.localTypes?.length).sort((a, b) => b.line - a.line);
-    if (!owners.length) continue;
-    const known = new Set((fn.localTypes ?? []).map((t) => t.name));
-    const inherited: NonNullable<FunctionInfo["localTypes"]> = [];
-    for (const o of owners) {
-      for (const t of o.localTypes!) {
-        if (known.has(t.name)) continue;
-        known.add(t.name);
-        inherited.push(t);
+function inheritTestLocalTypes(lines: readonly string[], fns: FunctionInfo[]): void {
+  if (!fns.some((f) => f.testCase)) return;
+  const order = fns.map((fn, i) => ({ fn, i })).sort((a, b) => a.fn.line - b.fn.line || b.fn.endLine - a.fn.endLine || a.i - b.i);
+  const stack: FunctionInfo[] = [];
+  for (const { fn } of order) {
+    while (stack.length && stack[stack.length - 1]!.endLine < fn.endLine) stack.pop();
+    if (fn.testCase && stack.some((o) => o.localTypes?.length)) {
+      const body = lines.slice(fn.line - 1, fn.endLine).join("\n");
+      const known = new Set((fn.localTypes ?? []).map((t) => t.name));
+      for (const re of [KEYWORD_LOCAL, TYPED_LOCAL]) for (const m of body.matchAll(re)) known.add(m[1]!);
+      const inherited: NonNullable<FunctionInfo["localTypes"]> = [];
+      for (let k = stack.length - 1; k >= 0; k--) {
+        for (const t of stack[k]!.localTypes ?? []) {
+          if (known.has(t.name)) continue;
+          known.add(t.name);
+          inherited.push(t);
+        }
       }
+      if (inherited.length) fn.localTypes = [...(fn.localTypes ?? []), ...inherited];
     }
-    if (inherited.length) fn.localTypes = [...(fn.localTypes ?? []), ...inherited];
+    stack.push(fn);
   }
 }

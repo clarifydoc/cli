@@ -40,7 +40,7 @@ void helper() { Car('h').wash(); }
 describe("Dart test registrations", () => {
   it("marks test, group, testWidgets and the hooks as function rows titled by their group path", () => {
     expect(rows(SPEC)).toEqual([
-      ["main", "-", "helper"],
+      ["main", "hook::file", "helper"],
       ["hook setUpAll", "hook::file", "Registry.load"],
       ["suite Garage", "suite:", ""],
       ["Garage › setUp", "hook:Garage", "Garage"],
@@ -64,7 +64,7 @@ void main() {
   });
 }
 `;
-    expect(rows(src).map(([name, mark]) => [name, mark])).toEqual([["main", "-"], ["suite parseUrl", "suite:"], ["parseUrl › parse", "case:parseUrl"], ["suite Url.parse", "suite:"], ["Url.parse › trims", "case:Url.parse"]]);
+    expect(rows(src).map(([name, mark]) => [name, mark])).toEqual([["main", "hook::file"], ["suite parseUrl", "suite:"], ["parseUrl › parse", "case:parseUrl"], ["suite Url.parse", "suite:"], ["Url.parse › trims", "case:Url.parse"]]);
   });
 
   it("types a case's receivers by the variables main and its groups declare", () => {
@@ -87,9 +87,95 @@ void main() {
 }
 `;
     expect(rows(src)).toEqual([
-      ["main", "-", ""],
+      ["main", "hook::file", ""],
       ["suite GarageBloc", "suite:", ""],
       ["GarageBloc › parks a car", "case:GarageBloc", "GarageBloc,bloc.add,ParkCar,GarageState.full"],
+    ] as never);
+  });
+
+  it("credits the statements around a registration to the cases they run before: a loop's table, a group's own calls, a wrapper", () => {
+    const src = `import 'package:flutter_test/flutter_test.dart';
+void main() {
+  for (final view in [GarageView(), PitView()]) {
+    testWidgets('shows \$view', (tester) async { await tester.pumpWidget(view); });
+  }
+  group('Parking', () {
+    const spot = Spot(id: 'a');
+    void parkingTest(String title, Future<void> Function() body) {
+      test(title, () async { await body(); });
+    }
+    parkingTest('takes a car', () async { garage.park(Car()); });
+    test('frees a spot', () { spot.free(); });
+  });
+}
+`;
+    expect(rows(src).map(([name, mark, calls]) => [name, mark, calls])).toEqual([
+      ["main", "hook::file", "GarageView,PitView"],
+      ["shows $view", "case:", "tester.pumpWidget"],
+      ["suite Parking", "hook:Parking", "Spot"],
+      ["parkingTest", "-", "test,body"],
+      ["Parking › takes a car", "case:Parking", "parkingTest,garage.park,Car"],
+      ["Parking › frees a spot", "case:Parking", "spot.free"],
+    ] as never);
+  });
+
+  it("lets a case's own variable hide the one main declares, typed or not", () => {
+    const src = `import 'package:test/test.dart';
+void main() {
+  late UserService sut;
+  late Club club;
+  test('builds its own', () { final sut = build(club); sut.run(); });
+  test('uses main one', () { sut.run(); });
+  test('typed own', () { Garage club = make(); club.open(); });
+}
+`;
+    const fns = extractWithRegex(src, "test/user_test.dart", "dart", undefined, readDart(src)).functions;
+    const typeOf = (fn: string, name: string) => fns.find((f) => f.name === fn)!.localTypes?.find((t) => t.name === name)?.type;
+    expect(typeOf("builds its own", "sut")).not.toBe("UserService");
+    expect(typeOf("uses main one", "sut")).toBe("UserService");
+    expect(typeOf("typed own", "club")).toBe("Garage");
+    expect(typeOf("builds its own", "club")).toBe("Club");
+  });
+
+  it("reads titles that are not one literal as written, and tells repeated titles apart", () => {
+    const src = `import 'package:test/test.dart';
+void main() {
+  test('parks ' 'a car', () { a(); });
+  test('a' + suffix, () { b(); });
+  test('twin', () { c(); }); test('twin', () { d(); }); test('twin', () { e(); });
+}
+`;
+    expect(rows(src).map(([name]) => name)).toEqual(["main", "'parks ' 'a car'", "'a' + suffix", "case twin", "case twin at line 5", "case twin at line 5 (2)"]);
+  });
+
+  it("reads twenty thousand cases in one main in linear time", () => {
+    const body = Array.from({ length: 20_000 }, (_, i) => `  test('case ${i}', () { sut.run${i}(); });`).join("\n");
+    const src = `import 'package:test/test.dart';\nvoid main() {\n  late Service sut;\n${body}\n}\n`;
+    const t0 = Date.now();
+    const fns = extractWithRegex(src, "test/big_test.dart", "dart", undefined, readDart(src)).functions;
+    expect(fns.length).toBe(20_001);
+    expect(Date.now() - t0).toBeLessThan(20_000);
+  }, 60_000);
+
+  it("reads a call of a wrapper that registers a test with its own title as a case", () => {
+    const src = `import 'package:flutter_test/flutter_test.dart';
+void main() {
+  void garageTest(String title, Future<void> Function(Tester t) body) {
+    testWidgets(title, (tester) async {
+      await tester.pumpWidget(GarageView());
+      await body(tester);
+    });
+  }
+  group('Parking', () {
+    garageTest('takes a car', (t) async { garage.park(Car()); });
+  });
+}
+`;
+    expect(rows(src).map(([name, mark, calls]) => [name, mark, calls])).toEqual([
+      ["main", "hook::file", ""],
+      ["garageTest", "-", "testWidgets,tester.pumpWidget,GarageView,body"],
+      ["suite Parking", "suite:", ""],
+      ["Parking › takes a car", "case:Parking", "garageTest,garage.park,Car"],
     ] as never);
   });
 
