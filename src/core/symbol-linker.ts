@@ -7695,7 +7695,7 @@ function resolveCallToDefinitionBody(
           !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
         // A lowercase receiver nothing types links by name only where the file shows the target's class.
         const blindToClass = !!manifestFor(analysis.language as Language)?.untypedReceiverNeedsClassInSight && !!tgtClass && declared === null &&
-          !call.receiverType && parts.length === 2 && /^[a-z_$]/.test(head) && !classInSight(ctx, analysis, tgtClass) &&
+          !call.receiverType && parts.length === 2 && /^[a-z_$]/.test(head) && !classInSight(ctx, analysis, tgtClass, entry.file) &&
           // A receiver named for the class (`clubFixture` of a `ClubFixture`) states its type.
           !(namesClass(tgtClass.split(/::|\./).pop()!, receiverName));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
@@ -12092,7 +12092,12 @@ function namesClass(leaf: string, receiver: string): boolean {
  * Whether `analysis` shows the class `path` (`Referee`, `League.Referee`): declares a class of one of its names, imports
  * it, or names it as a type. Any segment counts, so a nested class is seen through its outer one.
  */
-function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string): boolean {
+function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string, targetFile: string): boolean {
+  // A class of the caller's own directory or package needs no import to be named.
+  const dir = (f: string) => f.slice(0, f.lastIndexOf("/"));
+  if (dir(targetFile) === dir(analysis.filePath)) return true;
+  const pkg = analysis.packageName;
+  if (pkg && analysisByFileOf(ctx).get(targetFile)?.packageName === pkg) return true;
   const memo = (ctx.memos.classesInSight ??= new Map());
   let seen = memo.get(analysis.filePath);
   if (!seen) {
@@ -12103,6 +12108,16 @@ function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string): b
       seen.add(i.source.split(/[./]/).pop()!);
     }
     for (const t of analysis.typeReferences ?? []) seen.add(t.typeName);
+    // A class built in the file (a call to its name, a `::Class` reference, inside a lambda or not) or held as a property's type.
+    for (const c of analysis.classes) {
+      for (const p of c.properties) if (p.type) seen.add(p.type.replace(/<.*$/s, "").replace(/[?!\[\]\s]/g, "").split(/[.:]+/).pop()!);
+    }
+    for (const fn of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) {
+      for (const call of fn.calls) {
+        const leaf = call.name.replace(/<.*$/s, "").split(".").pop()!;
+        if (/^[A-Z]/.test(leaf)) seen.add(leaf);
+      }
+    }
     // A type in sight serves what it extends or implements (`Striker` shows `Player`'s accessors), up to three levels.
     let frontier = [...seen];
     for (let depth = 0; depth < 3 && frontier.length > 0; depth++) {

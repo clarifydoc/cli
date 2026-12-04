@@ -181,7 +181,7 @@ describe("symbol-linker — unique-name fallback stays in the caller's language 
 
   it("takes no unique name on an untyped JVM local with no class in sight and no naming (control)", () => {
     const java = file("league/Event.java", "java", { classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])] });
-    const kt = file("league/Run.kt", "kotlin", { functions: [fn("run", 1, 3, [call("e.kickoff", 2)])] });
+    const kt = file("elsewhere/Run.kt", "kotlin", { functions: [fn("run", 1, 3, [call("e.kickoff", 2)])] });
     expect(from(buildSymbolLinks([java, kt]), "run", "e.kickoff")).toEqual([]);
   });
 });
