@@ -31,3 +31,6 @@ coverage/
 # npm tarballs
 clarifydoc-*.tgz
 dist-base/
+
+# Rust build output (native/*.wasm is committed)
+native/*/target/

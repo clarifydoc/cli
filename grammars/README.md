@@ -8,6 +8,13 @@ A language is read by one of three front ends. All three produce the same `FileA
 | a second front end beside the patterns: ANTLR (`meta.antlr`, [antlr/](antlr/README.md)) or tree-sitter (`meta.treeSitter`) | `src/parsers/antlr/`, `src/extractors/plugins/shared/tree-sitter-front-end.ts` | the patterns stay for every other extractor, and the parser supplies functions and calls; a file with syntax errors keeps the pattern reading (`FileAnalysis.frontEnd`) |
 | patterns only (`RegexLangSpec`) | `src/core/regex-extractor.ts` | no grammar is viable |
 
+A second front end can also run as a WebAssembly module of its own: Rust over the tree-sitter runtime and one grammar,
+statically linked (`native/<reader>/`, Go's so far). The crates pin `tree-sitter` and the grammar crate exactly in
+`Cargo.toml`; `node scripts/build-native.mjs` builds each with the `wasm32-wasip1` target and a wasi-sdk (see its
+header) and writes `native/<reader>.wasm`, which is committed, so a CLI build needs no Rust. The build remaps source
+paths, so the module holds no local path and two builds give the same bytes. The module's `READER_VERSION` and the
+reader's TypeScript constant must match: a stale module is refused.
+
 ## Rules
 
 - **Keep the pattern reading.** A parser front end is a feature flag (`src/core/feature-flags.ts`, `--feature no-<name>`)

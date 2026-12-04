@@ -141,14 +141,16 @@ export const FRONT_END_MAX_CHARS = 2_000_000;
 export const GENERATED_MAX_CHARS = 4_000_000;
 
 /**
- * A parser front end's reading of a regex-language file: the language's ANTLR
- * grammar when the `antlr` feature covers it (`antlr` or `antlr:<grammar>`),
- * else its tree-sitter grammar when `tree-sitter` does. `parsed` is absent —
- * the patterns read the file — when the parse had syntax errors or the reader
- * threw: a recovered tree can give a function the next one's calls. A file
- * its generator signed (`generated`) or one past `FRONT_END_MAX_CHARS` is
- * never parsed: nobody reads generated tables call by call, and such a file
- * is where a parse runs out of memory.
+ * A parser front end's reading of a regex-language file: the language's
+ * tree-sitter grammar when the `tree-sitter` feature covers it (`tree-sitter`
+ * or `tree-sitter:<grammar>`), then its ANTLR grammar when `antlr` does — a
+ * file the first reads with syntax errors, or whose reader throws, goes to the
+ * next. `parsed` is absent — the patterns read the file — when every front end
+ * refused it (`frontEnd` then names the last refusal): a recovered tree can
+ * give a function the next one's calls. A file its generator signed
+ * (`generated`) or one past `FRONT_END_MAX_CHARS` is never parsed, and
+ * `frontEnd` names the first front end: nobody reads generated tables call by
+ * call, and such a file is where a parse runs out of memory.
  */
 export async function readWithParser(
   language: Language,
@@ -161,28 +163,34 @@ export async function readWithParser(
   includeDirs?: readonly string[],
 ): Promise<{ parsed?: ParsedStructure; frontEnd: NonNullable<FileAnalysis["frontEnd"]>; reads?: string[] } | null> {
   const plugin = pluginFor(language);
-  const choice = plugin?.antlr && featureEnabled(`antlr:${plugin.antlr.grammar}`)
-    ? { parser: "antlr" as const, frontEnd: plugin.antlr }
-    : plugin?.treeSitter && featureEnabled(`tree-sitter:${plugin.treeSitter.grammar}`)
-      ? { parser: "tree-sitter" as const, frontEnd: plugin.treeSitter }
-      : null;
-  if (!choice) return null;
-  const { parser, frontEnd } = choice;
-  if (frontEnd.extensions && !frontEnd.extensions.some((ext) => filePath.endsWith(ext))) return null;
-  const grammar = frontEnd.grammar;
-  if (generated) return { frontEnd: { parser, grammar, fallback: "generated" } };
-  if (source.length > FRONT_END_MAX_CHARS) return { frontEnd: { parser, grammar, fallback: "too-large" } };
-  try {
-    const read = await frontEnd.load();
-    const parsed = read(source, buildMacros, variant, absolutePath, includeDirs);
-    const named = variant ? { variant } : {};
-    // A refused reading's other files count too: a change to one of them can make the file parse.
-    const reads = parsed.reads?.length ? { reads: parsed.reads } : {};
-    if (parsed.syntaxErrors > 0) return { frontEnd: { parser, grammar, fallback: "syntax-errors", syntaxErrors: parsed.syntaxErrors, ...named }, ...reads };
-    return { parsed, frontEnd: { parser, grammar, ...named }, ...reads };
-  } catch {
-    return { frontEnd: { parser, grammar, fallback: "parser-error", ...(variant ? { variant } : {}) } };
+  // A language with both front ends reads with tree-sitter first; a file it reads with a syntax error goes to ANTLR.
+  const choices = [
+    plugin?.treeSitter && featureEnabled(`tree-sitter:${plugin.treeSitter.grammar}`) ? { parser: "tree-sitter" as const, frontEnd: plugin.treeSitter } : null,
+    plugin?.antlr && featureEnabled(`antlr:${plugin.antlr.grammar}`) ? { parser: "antlr" as const, frontEnd: plugin.antlr } : null,
+  ].filter((c): c is NonNullable<typeof c> => c !== null && (!c.frontEnd.extensions || c.frontEnd.extensions.some((ext) => filePath.endsWith(ext))));
+  if (choices.length === 0) return null;
+  const first = choices[0]!;
+  if (generated) return { frontEnd: { parser: first.parser, grammar: first.frontEnd.grammar, fallback: "generated" } };
+  if (source.length > FRONT_END_MAX_CHARS) return { frontEnd: { parser: first.parser, grammar: first.frontEnd.grammar, fallback: "too-large" } };
+  const named = variant ? { variant } : {};
+  let refused: { frontEnd: NonNullable<FileAnalysis["frontEnd"]>; reads?: string[] } | null = null;
+  for (const { parser, frontEnd } of choices) {
+    const grammar = frontEnd.grammar;
+    try {
+      const read = await frontEnd.load();
+      const parsed = read(source, buildMacros, variant, absolutePath, includeDirs);
+      // A refused reading's other files count too: a change to one of them can make the file parse.
+      const reads = parsed.reads?.length ? { reads: parsed.reads } : {};
+      if (parsed.syntaxErrors > 0) {
+        refused = { frontEnd: { parser, grammar, fallback: "syntax-errors", syntaxErrors: parsed.syntaxErrors, ...named }, ...reads };
+        continue;
+      }
+      return { parsed, frontEnd: { parser, grammar, ...named }, ...reads };
+    } catch {
+      refused = { frontEnd: { parser, grammar, fallback: "parser-error", ...named } };
+    }
   }
+  return refused;
 }
 
 function fallbackReason(err: unknown): "grammar-unavailable" | "null-tree" | "parser-error" {
