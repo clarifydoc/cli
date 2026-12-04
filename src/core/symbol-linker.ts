@@ -7009,16 +7009,7 @@ function resolveCallToDefinitionBody(
       if (hit && (hit.file !== sourceFile || !hit.symbol.startsWith(`${consumer}.`))) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: consumer, viaTypeFile: sourceFile });
       }
-      def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : symbolIn(ctx, targetFile, leafName);
-      // A function declared inside another function is a local name of that one, never a member `this` names.
-      if (def && !hit) {
-        const bare = def;
-        const own = analysis.functions.find((f) => f.name === leafName && f.line === bare.line);
-        // Declared on a later line than the one around it: a minified file's members share one line, and which
-        // of them holds the others is only a guess, so a same-line function stays a candidate.
-        const around = own ? nestedScopesOf(ctx, analysis)?.byFunction.get(own)?.parent : null;
-        if (own && around && around.line < own.line) def = undefined;
-      }
+      def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : memberSymbolIn(ctx, targetFile, leafName);
       // Several classes of the file declare the name, so no bare entry holds it: the caller's own class (the one around
       // the call, or the one a constructor function names) and its bases are the receiver's.
       if (!def && !(consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) && severalDeclared(symbolIndex, targetFile, leafName)) {
@@ -7079,7 +7070,7 @@ function resolveCallToDefinitionBody(
         if (parentSymbols) {
           // The base's own member — never another class's of the base's file (`class Coach : Staff` beside
           // `class Scout { void Report() }`: `Report()` in Coach is no inherited call).
-          const bare = symbolIn(ctx, parentInfo.parentFile, leafName);
+          const bare = memberSymbolIn(ctx, parentInfo.parentFile, leafName);
           const bareOwner = bare ? memberClassOf(ctx, parentInfo.parentFile, bare) : null;
           chain.push(ctx.classAt.get(memberKey(parentInfo.parentFile, parentInfo.parentClass)));
           const foreign = bare && bareOwner !== null && bareOwner !== parentInfo.parentClass && !named(bareOwner);
@@ -13474,6 +13465,27 @@ function macroBodyLinks(
 }
 
 /** A symbol of `file` by name — case-insensitively where the file's language names callables so. */
+/**
+ * `symbolIn` for a name a `this.m()` / `self.m()` call reads as a member: a function declared inside another
+ * function is a local name of that one, never a member, so where the file's bare entry is such a function the
+ * name's last declaration that is not nested stands (none: no symbol). Nesting is read from the line spans
+ * (`nestedScopesOf`) and counts only where the inner function starts on a later line than the outer: a minified
+ * file's members share one line, which of them holds the others is a guess, and dropping those lost right links
+ * (a one-line `function outer(){ function lap(){} }` keeps its `this.lap()` link knowingly). A file where nothing
+ * nests, and a bare entry that is no free function, answer as `symbolIn` does.
+ */
+function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
+  const def = symbolIn(ctx, file, name);
+  if (!def) return def;
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const analysis = ctx.analysisByFile.get(file);
+  const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
+  const nested = (n: { parent: { line: number } | null; line: number }) => !!n.parent && n.parent.line < n.line;
+  if (!named?.some((n) => n.line === def.line && nested(n))) return def;
+  const top = named.filter((n) => !nested(n)).at(-1);
+  return top ? { name: top.name, line: top.line, endLine: top.endLine } : undefined;
+}
+
 function symbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
   const exact = ctx.symbolIndex.get(file)?.get(name);
   if (exact || !callablesFoldCase(ctx.languageOf.get(file))) return exact;

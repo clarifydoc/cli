@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildSymbolLinks } from "./symbol-linker.js";
-import type { CallInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
+import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
 
 /**
  * `this.init()` names a member of the object; a function declared inside another function is a local name, never
@@ -14,6 +14,9 @@ const fn = (name: string, line: number, endLine: number, calls: CallInfo[] = [])
 
 const file = (functions: FunctionInfo[]): FileAnalysis =>
   ({ filePath: "match.js", projectId: "root", language: "javascript", functions, classes: [], imports: [], exports: [], routes: [], dataSources: [] } as unknown as FileAnalysis);
+
+const cls = (name: string, line: number, endLine: number, extendsName: string | null = null): ClassInfo =>
+  ({ name, kind: "class", extends: extendsName, implements: [], methods: [], properties: [], decorators: [], isExported: false, line, endLine });
 
 const links = (a: FileAnalysis) =>
   buildSymbolLinks([a]).filter((l) => l.relation !== "reference").map((l) => `${l.sourceSymbol}: ${l.callName} -> ${l.targetSymbol}:${l.targetLine}`);
@@ -44,8 +47,36 @@ describe("a this-call and a function nested in another function", () => {
     expect(links(top)).toEqual(["Club.kickoff: this.init -> init:1"]);
   });
 
-  it("keeps a link whose function shares its line with the one around it (a minified file)", () => {
-    const one = file([fn("outer", 1, 2), fn("init", 1, 1), fn("Club.kickoff", 3, 3, [call("this.init", 3)])]);
-    expect(links(one)).toEqual(["Club.kickoff: this.init -> init:1"]);
+  it("order of declaration does not matter: the top-level init stays linked after a nested namesake", () => {
+    const top = fn("init", 1, 1);
+    const setup = fn("setup", 2, 4, [call("init", 3)]);
+    const innerInit = fn("init", 3, 3);
+    const kick = fn("club.kick", 6, 6, [call("this.init", 6)]);
+    for (const order of [[top, setup, innerInit, kick], [setup, innerInit, top, kick]]) {
+      const found = links(file(order.map((f) => ({ ...f })))).filter((l) => l.startsWith("club.kick"));
+      expect(found).toEqual(["club.kick: this.init -> init:1"]);
+    }
+  });
+
+  it("pins knowingly: a one-line inner function (a minified file's members) keeps its this.lap() link", () => {
+    const one = file([fn("outer", 1, 1), fn("lap", 1, 1), fn("track.run", 3, 3, [call("this.lap", 3)])]);
+    expect(links(one)).toEqual(["track.run: this.lap -> lap:1"]);
+  });
+
+  it("a nested namesake of a different function does not hide an unrelated top-level one", () => {
+    const a = file([
+      fn("setup", 1, 3), fn("init", 2, 2), fn("teardown", 4, 6), fn("init", 5, 5),
+      fn("club.kick", 8, 8, [call("this.init", 8)]),
+    ]);
+    expect(links(a)).toEqual([]);
+  });
+
+  it("does not link self.read() of a free function through a class's base to the nested function", () => {
+    const a = file([
+      fn("arrayIndexOf", 1, 4), fn("read", 2, 2),
+      fn("tick", 6, 8, [call("self.read", 7)]),
+    ]);
+    a.classes = [cls("Stream", 10, 11), cls("Readable", 12, 13, "Stream")];
+    expect(links(a).filter((l) => l.startsWith("tick"))).toEqual([]);
   });
 });
