@@ -1,0 +1,126 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { readWithParser } from "../../../core/file-analyzer.js";
+import { ensureLanguagesLoaded } from "../../registry.js";
+import { readGo } from "./antlr.js";
+import { GO_READER_VERSION, readGoTreeSitter } from "./tree-sitter.js";
+
+beforeAll(async () => {
+  await ensureLanguagesLoaded(["go"]);
+});
+
+// The forms where tree-sitter-go's tree and the ANTLR grammar's differ, each read as the ANTLR reader reads it.
+const SHAPES: Record<string, string> = {
+  // `lookup[k](x)` and `c.rules[k](x)` are a conversion of a generic type to tree-sitter, index-then-call to ANTLR.
+  indexedCall: `package league
+
+func (c *Club) Award(k string, p Player) {
+	lookup[k](p)
+	c.rules[k](p)
+	cache.New[string, Player](64)
+}
+`,
+  // `*registry.Get[*Player](ctx)` reads as a conversion to a pointer type; ANTLR reads a call under a dereference.
+  pointerConversion: `package league
+
+func Sign(ctx Context) {
+	player := *registry.Get[*Player](ctx)
+	squad := *NewSquadWithCapacity[string, Player](ctx.Size())
+	_ = (*Club)(nil)
+	keep(player, squad)
+}
+`,
+  // `(*[unsafe.Sizeof(p)]byte)(…)` is a conversion; `(*Club)(nil)` the same; `(c.Kick)(3)` a call in parentheses.
+  parenthesizedType: `package league
+
+import "unsafe"
+
+func Bytes(p Player, c *Club) []byte {
+	raw := (*[unsafe.Sizeof(p)]byte)(unsafe.Pointer(&p))
+	(c.Kick)(3)
+	return raw[:]
+}
+`,
+  // A long parameter list whose first name tree-sitter reads as a type-only parameter: every name is still a
+  // parameter, so \`coach.Sign\` handed to a call is a method value of one (real-repo FP).
+  longParameters: `package league
+
+func Open(coach, captain, keeper, striker, winger, defender, midfielder, scout, physio, kitman string) {
+	scout.Report(kitman)
+	notify(coach.Sign)
+	db.Open(captain)
+}
+`,
+  // \`make\` and \`new\` take a type first; a method value handed to a call is recorded as passed.
+  makeAndPassed: `package league
+
+type Referee struct{ log *Log }
+
+func (r *Referee) Whistle(m *Match) {
+	cards := make(map[string]Card, m.Size())
+	go m.Notify(r.Announce)
+	defer r.log.Flush()
+	register(r.Book, cards)
+}
+
+var kickoff = func(m *Match) { m.Start() }
+`,
+  // Function values that flow through locals, fields and returns.
+  valueFlow: `package league
+
+type Coach struct{ onGoal func(int) }
+
+func (c *Coach) Train(score func(int)) func(int) {
+	cheer := score
+	c.onGoal = cheer
+	run(cheer)
+	return c.onGoal
+}
+`,
+};
+
+describe("Go through tree-sitter (WebAssembly)", () => {
+  for (const [name, source] of Object.entries(SHAPES)) {
+    it(`reads ${name} as the ANTLR reader does`, () => {
+      const parsed = readGoTreeSitter(source);
+      expect(parsed.syntaxErrors).toBe(0);
+      expect(parsed).toEqual(readGo(source));
+    });
+  }
+
+  it("binds every name of a long parameter list", () => {
+    const open = readGoTreeSitter(SHAPES.longParameters!).functions[0]!;
+    expect(open.calls.filter((c) => c.passed).map((c) => c.name)).toEqual(["coach.Sign"]);
+  });
+
+  it("reports syntax errors for a form the grammar does not parse, so the ANTLR reader reads the file", async () => {
+    // Go 1.26 `new(expr)`: tree-sitter-go 0.25 parses no expression there.
+    const source = `package league
+
+func Draw(h *Handler) {
+	match := new(h.repo.LoadMatch(7))
+	h.Play(match)
+}
+`;
+    expect(readGoTreeSitter(source).syntaxErrors).toBeGreaterThan(0);
+    const read = await readWithParser("go", source, "league/draw.go");
+    expect(read?.frontEnd).toEqual({ parser: "antlr", grammar: "go" });
+    expect(read?.parsed).toEqual(readGo(source));
+  });
+
+  it("reads a file it parses with tree-sitter, and one without a final newline", async () => {
+    const source = "package league\n\nfunc Win(c *Club) { c.Celebrate() }";
+    const read = await readWithParser("go", source, "league/win.go");
+    expect(read?.frontEnd).toEqual({ parser: "tree-sitter", grammar: "go" });
+    expect(read?.parsed?.functions.map((f) => [f.name, f.calls.map((c) => c.name)])).toEqual([["Win", ["c.Celebrate"]]]);
+    expect(readGo(source).syntaxErrors).toBeGreaterThan(0);
+    // The ANTLR grammar wants the newline; the reading is the one it gives the file with one.
+    expect(readGoTreeSitter(source)).toEqual(readGo(`${source}\n`));
+  });
+
+  it("loads a module built from this version of the crate", () => {
+    const crate = readFileSync(new URL("../../../../native/go-reader/src/lib.rs", import.meta.url), "utf8");
+    expect(crate).toContain(`pub const READER_VERSION: u32 = ${GO_READER_VERSION};`);
+    expect(readGoTreeSitter("package league\n").syntaxErrors).toBe(0);
+  });
+});

@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { analyze } from "../../../core/analyzer.js";
+import { readWithParser } from "../../../core/file-analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
 import type { ProjectAnalysis } from "../../../types/analysis.js";
 
@@ -45,7 +46,11 @@ func conversion() { club.Level(3).Label() }
 `,
 };
 
-describe.each([["ANTLR", undefined], ["regex", "no-antlr"]])("Go member after a call's result (%s front end)", (_name, features) => {
+describe.each([
+  ["tree-sitter", undefined, "tree-sitter"],
+  ["ANTLR", "no-tree-sitter:go", "antlr"],
+  ["regex", "no-tree-sitter:go,no-antlr:go", undefined],
+])("Go member after a call's result (%s front end)", (_name, features, parser) => {
   let dir = "";
   let summary: ProjectAnalysis;
   let saved: string | undefined;
@@ -69,6 +74,12 @@ describe.each([["ANTLR", undefined], ["regex", "no-antlr"]])("Go member after a 
 
   const target = (from: string, suffix: string) =>
     summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName.endsWith(suffix)).map((l) => `${l.targetFile}:${l.targetSymbol}`);
+
+  it("reads the files with the front end the case names", async () => {
+    const read = await readWithParser("go", FILES["club/club.go"], "club/club.go");
+    expect(read?.frontEnd?.parser).toBe(parser);
+    expect(read?.frontEnd?.fallback).toBeUndefined();
+  });
 
   it("links a member of a call's result to no package function of the same name", () => {
     expect(target("generic", ".Create")).toEqual([]);

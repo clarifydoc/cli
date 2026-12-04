@@ -65,3 +65,25 @@ if (missing.length) {
   console.warn(`${msg}; those languages will load from node_modules if it has them`);
 }
 console.log(`copy-grammars: ${variants.size - missing.length} of ${variants.size} grammars copied to dist/grammars/`);
+
+// The WebAssembly readers built from native/ (Rust over the tree-sitter runtime and a grammar, statically linked)
+// go to dist/native/ with the licences of what they link: tree-sitter's (web-tree-sitter carries the same runtime)
+// and the grammar's.
+const nativeOut = join(root, "dist", "native");
+rmSync(nativeOut, { recursive: true, force: true });
+mkdirSync(nativeOut, { recursive: true });
+const NATIVE = [{ wasm: "go-reader.wasm", links: ["web-tree-sitter", "tree-sitter-go"] }];
+for (const { wasm, links } of NATIVE) {
+  const from = join(root, "native", wasm);
+  if (!existsSync(from)) {
+    console.error(`copy-grammars: native/${wasm} is missing — build it with node scripts/build-native.mjs`);
+    process.exit(1);
+  }
+  copyFileSync(from, join(nativeOut, wasm));
+  for (const pkg of links) {
+    const pkgDir = join(root, "node_modules", ...pkg.split("/"));
+    const licence = existsSync(pkgDir) ? readdirSync(pkgDir).find((f) => /^(LICEN[CS]E|COPYING)/i.test(f)) : undefined;
+    if (licence) copyFileSync(join(pkgDir, licence), join(nativeOut, `${pkg}.${licence}`));
+  }
+}
+console.log(`copy-grammars: ${NATIVE.length} native reader(s) copied to dist/native/`);

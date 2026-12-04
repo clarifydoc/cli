@@ -10,10 +10,11 @@
  * The deviations from the defaults are part of the incremental cache's stamp (`extractorStamp` in
  * manifest.ts): a cached file analysis is reused only by a run that reads files the same way.
  *
- * Two features, both on by default: `antlr` and `tree-sitter`. A regex language's `meta.antlr` reader, else its
- * `meta.treeSitter` reader, supplies its functions and calls (`readWithParser` in file-analyzer.ts, then
- * `extractWithRegex(…, parsed)`); which languages have which front end is each plugin's own. A file the parser
- * reads with syntax errors keeps the regex reading, and `FileAnalysis.frontEnd` says which reading a file got.
+ * Two features, both on by default: `antlr` and `tree-sitter`. A regex language's `meta.treeSitter` reader, then its
+ * `meta.antlr` reader, supplies its functions and calls (`readWithParser` in file-analyzer.ts, then
+ * `extractWithRegex(…, parsed)`); which languages have which front end is each plugin's own. A file one parser reads
+ * with syntax errors goes to the next, a file none reads keeps the regex reading, and `FileAnalysis.frontEnd` says
+ * which reading a file got.
  * `scripts/ab-features.mjs <project> --feature <name>` analyzes one tree with and without a feature and lists
  * every disagreement.
  */
@@ -21,11 +22,11 @@
 /** The features this build knows: what each switches, and whether it is on unless switched off. */
 export const KNOWN_FEATURES: Readonly<Record<string, { description: string; default: boolean }>> = {
   antlr: {
-    description: "Read the functions and calls of Go, Lua, Rust, C and C++ with their ANTLR grammars; a file with a syntax error keeps the regex reading",
+    description: "Read the functions and calls of Go, Lua, Rust, C and C++ with their ANTLR grammars (Go's where its tree-sitter reading has a syntax error); a file with a syntax error keeps the regex reading",
     default: true,
   },
   "tree-sitter": {
-    description: "Read the functions and calls of Swift, Dart, Elixir, Scala, Objective-C and Haskell with their tree-sitter grammars; a file with a syntax error keeps the regex reading",
+    description: "Read the functions and calls of Go, Swift, Dart, Elixir, Scala, Objective-C and Haskell with their tree-sitter grammars; a file with a syntax error goes to the ANTLR reading (Go), else keeps the regex reading",
     default: true,
   },
   taint: {

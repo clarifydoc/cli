@@ -81,7 +81,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 ## Languages by front end
 
 - **Tree-sitter** — TS/JS, Vue, Svelte, Python, Java/Kotlin, C#, PHP, Pascal/Delphi and the other tree-sitter languages (each language file says which). A plugin implements domain extractors + an `ast` hooks bundle.
-- **Regex** — a `RegexLangSpec` per plugin, dispatched by [../../core/regex-extractor.ts](../../core/regex-extractor.ts). Go, Rust, C, C++, Lua have an optional ANTLR reader (`meta.antlr`); Swift, Dart, Elixir, Scala, Objective-C and Haskell an optional tree-sitter reader (`meta.treeSitter`); `parsing` stays `"regex"`, and a language with both uses ANTLR's.
+- **Regex** — a `RegexLangSpec` per plugin, dispatched by [../../core/regex-extractor.ts](../../core/regex-extractor.ts). Go, Rust, C, C++, Lua have an optional ANTLR reader (`meta.antlr`); Go, Swift, Dart, Elixir, Scala, Objective-C and Haskell an optional tree-sitter reader (`meta.treeSitter`); `parsing` stays `"regex"`, and a language with both (Go) reads with tree-sitter first and gives a file it reads with syntax errors to ANTLR.
 - A script language sets `topLevelCalls` (file statements become `<setup>`); `deferredBlocks` names the top-level blocks that run later. A manifest's `sourceDirs`/`readmitFiles` re-admit directories and files discovery skips as build output when a marker says they are source.
 
 ## Tree-sitter plugins (AST-based)
