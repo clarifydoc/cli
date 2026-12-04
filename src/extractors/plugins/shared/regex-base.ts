@@ -1378,8 +1378,9 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
     if (CALL_NOISE.has(shortName) && !receiver?.keepNoise) {
       // `repo.delete(id)` on a declared repository is a project call, not
       // stdlib noise — held back until the receiver's type is known (see
-      // `holdNoiseCall`). A bare `delete(x)` / `print(x)` stays dropped.
-      if (name.includes(".")) holdNoiseCall(calls, { name, kind: "internal", target: null, line, column, ...(receiver?.receiverCut ? { receiverCut: true as const } : {}) });
+      // `holdNoiseCall`). A bare `delete(x)` / `print(x)` is held too: it comes back only where the enclosing
+      // type declares that name (`restoreTypedReceiverCalls`), so a suite's `format(…)` helper keeps its callers.
+      holdNoiseCall(calls, { name, kind: "internal", target: null, line, column, ...(receiver?.receiverCut ? { receiverCut: true as const } : {}) });
       return;
     }
     keep(withArgs({ name, kind: "internal", target: null, line, column }));
