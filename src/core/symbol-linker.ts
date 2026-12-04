@@ -760,11 +760,23 @@ export function buildSymbolLinks(
     const q = ix.functionContaining(link.sourceSymbol, link.sourceLine);
     return q === link.sourceSymbol ? "" : q;
   };
+  /**
+   * Whether the target is one of several same-named functions of its file whose final id is not its name (a block's
+   * `const kickoff = () => …` beside the module's `kickoff`): its line says which, so one caller reaching both keeps two links.
+   */
+  const twinTarget = (link: SymbolLink): boolean => {
+    if (link.targetFile !== link.sourceFile) return false;
+    callerTwin(link);
+    const ix = twinCallers.get(link.targetFile);
+    return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine) !== link.targetSymbol;
+  };
   for (const link of links) {
     // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
     const twin = callerTwin(link);
-    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${overloaded.has(link) ? `@${link.targetLine}` : ""}${via}${twin && `^${twin}`}`;
+    const pinned = overloaded.has(link) || twinTarget(link);
+    if (pinned && !link.overload) markOverloadLink(link);
+    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${via}${twin && `^${twin}`}`;
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);

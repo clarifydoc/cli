@@ -17,11 +17,13 @@ const FUNCTION_BOUNDARIES: ReadonlySet<string> = new Set([
 ]);
 /** Stops the walk upward: a function that is a symbol of its own (an inline callback is not). */
 const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "method_definition", "class_body", "program"]);
+/** A block directly under one of these is a function's (or a class's) own body, not a block scope of its own. */
+export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>> } | null = null;
+let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>> } | null = null;
 const memo = (node: Node) => {
-  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), vars: new Map(), tops: new Map() };
+  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), tops: new Map() };
   return cache;
 };
 
@@ -64,6 +66,40 @@ function declaredIn(block: Node): Set<string> {
   for (const stmt of block.namedChildren) read(stmt);
   m.blocks.set(block.id, out);
   return out;
+}
+
+/**
+ * The names a `let`/`const` directly in `block` binds to a function value: the functions `blockScopeOf`
+ * (functions-classes.ts) states `FunctionInfo.blockScope` for. Empty for a function's own body.
+ */
+function functionValuesIn(block: Node): Set<string> {
+  const m = memo(block);
+  const hit = m.fnBlocks.get(block.id);
+  if (hit) return hit;
+  const out = new Set<string>();
+  if (block.parent && !BLOCK_OWNERS.has(block.parent.type)) {
+    for (const stmt of block.namedChildren) {
+      if (stmt.type !== "lexical_declaration") continue;
+      for (const d of stmt.namedChildren) {
+        const name = d.type === "variable_declarator" ? d.childForFieldName("name") : null;
+        const value = d.childForFieldName("value");
+        if (name?.type === "identifier" && value && FUNCTION_VALUES.has(value.type) && value.type !== "class") out.add(name.text);
+      }
+    }
+  }
+  m.fnBlocks.set(block.id, out);
+  return out;
+}
+
+/**
+ * The hook `CallExtractionHooks.blockFunctionAt`: the nearest enclosing block that binds `name` to a function value
+ * of its own, as its start position, or null. The linker reads that function only from calls inside the block.
+ */
+export function blockFunctionAt(site: Node, name: string): string | null {
+  for (let p = site.parent; p && p.type !== "program"; p = p.parent) {
+    if (p.type === "statement_block" && functionValuesIn(p).has(name)) return `${p.startPosition.row}:${p.startPosition.column}`;
+  }
+  return null;
 }
 
 /** The `var` names a function declares anywhere in its body (hoisted), not entering nested functions. */

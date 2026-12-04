@@ -1217,6 +1217,13 @@ export interface CallExtractionHooks {
    */
   boundAt?(node: Node, name: string): boolean;
   /**
+   * The block whose own function value a bare call of `name` reaches at this site (its `FunctionInfo.blockScope`),
+   * as a key, or null where none is in scope. Part of the call's dedup key, so `if (a) { const k = () => 1; k() }
+   * else { k() }` stays two calls: the linker answers the first from the block's function and the second from the
+   * module's.
+   */
+  blockFunctionAt?(node: Node, name: string): string | null;
+  /**
    * Whether the head of a dotted call (`cache` of `cache.get(x)`) is a binding of a scope below the module — a
    * parameter, a local, a loop or catch variable — at this site. Sets `CallInfo.receiverRebound`: the call is on that
    * value, so no member of a same-file namesake object answers it by its full name.

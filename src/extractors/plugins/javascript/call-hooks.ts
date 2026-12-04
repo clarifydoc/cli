@@ -1,5 +1,5 @@
 import { argOriginsOf } from "./arg-origins.js";
-import { boundAtSite, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
+import { blockFunctionAt, boundAtSite, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -282,6 +282,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
   // `(this.gadget as GadgetService).buffGadget()`) names its receiver's type.
   receiverTypeOf: (node) => receiverTypeOfCall(node) ?? signalReceiverTypeOfCall(node),
   boundAt: boundAtSite,
+  blockFunctionAt,
   argsOf: handedArgs,
   indexOriginOf: (node, name) => (name.includes("[]") ? recordIndexOrigin(node.childForFieldName("function") ?? node) : null),
   argOriginsOf,

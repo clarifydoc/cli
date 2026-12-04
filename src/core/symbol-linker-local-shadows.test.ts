@@ -193,6 +193,29 @@ export function sameBlock(flag: boolean) {
   }
   return 0;
 }
+
+export function penalty(flag: boolean) {
+  if (flag) {
+    const kickoff = () => 6;
+    kickoff();
+  } else {
+    kickoff();
+  }
+}
+
+export function replay(flag: boolean) {
+  kickoff();
+  if (flag) {
+    const kickoff = () => 7;
+    kickoff();
+  }
+}
+
+export function twice(flag: boolean) {
+  kickoff();
+  if (flag) return;
+  kickoff();
+}
 `,
   },
   wrapped: {
@@ -349,6 +372,14 @@ describe("symbol-linker — a local binding shadows a same-file function of its 
       expect(linksOf("typescript", "extraTime").filter((l) => l.sourceSymbol === "extraTime")[0]).toMatchObject({ targetSymbol: "extraTime.kickoff", targetLine: 51 });
       // A closure inside the same block still reaches the block's arrow.
       expect(linksOf("typescript", "sameBlock.inside")[0]).toMatchObject({ targetSymbol: "sameBlock.kickoff", targetLine: 62 });
+    });
+
+    it("keeps a call in a sibling branch of the block apart: it reaches the module function", () => {
+      const byLine = (fn: string) => linksOf("typescript", fn).filter((l) => l.sourceSymbol === fn).map((l) => [l.sourceLine, l.targetSymbol, l.targetLine]).sort();
+      expect(byLine("penalty")).toEqual([[72, "penalty.kickoff", 71], [74, "kickoff", 1]]);
+      expect(byLine("replay")).toEqual([[79, "kickoff", 1], [82, "replay.kickoff", 81]]);
+      // No block binds the name: two sites of one call stay one call.
+      expect(byLine("twice")).toHaveLength(1);
     });
   });
 

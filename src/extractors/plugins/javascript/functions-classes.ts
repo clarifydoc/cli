@@ -19,6 +19,7 @@
 
 import { responsesOf } from "./responses.js";
 import { exportedFactoryNames } from "./imports-exports.js";
+import { BLOCK_OWNERS } from "./block-scope.js";
 import { derivedLocalsOf } from "./arg-origins.js";
 import { extractZodSchemas } from "./zod-schemas.js";
 import type { Node, Tree } from "web-tree-sitter";
@@ -1328,8 +1329,6 @@ function blockScopeOf(declaration: Node): { line: number; endLine: number } | nu
   if (block?.type !== "statement_block" || !block.parent || BLOCK_OWNERS.has(block.parent.type)) return null;
   return { line: block.startPosition.row + 1, endLine: block.endPosition.row + 1 };
 }
-/** A block directly under one of these is a function's (or a class's) own body, not a block scope of its own. */
-const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 
 export function topLevelLocalTypes(tree: Tree, sourceText: string): LocalType[] {
   const ctx: ScanContext = { jsdoc: JSDOC_TAG_RE.test(sourceText), tokenTypes: collectInjectionTokenTypes(tree.rootNode, sourceText), dispatchProps: new Map(), dispatchMappers: new Set(), moduleStrings: new Map(), localClasses: new Map() };

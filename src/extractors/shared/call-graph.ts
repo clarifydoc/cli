@@ -241,7 +241,8 @@ export const NOISE_CALLS = new Set([
  *     are also read at a module's top level (`extractTopLevelCalls`), as are identifier arguments and
  *     `passedArguments` (`app.register(plugin)`); a value held under several keys is one claim per key.
  *  6. `boundAt` answers `boundLocally` for one call node where the function-wide set is too coarse (a dotted name:
- *     its head); the answer is part of the dedup key, so two sites of one name stay two calls.
+ *     its head); the answer is part of the dedup key, so two sites of one name stay two calls. `blockFunctionAt`
+ *     names the block whose own function value a bare name reaches there; it joins the dedup key the same way.
  *  7. `statedMember`/`importedMapMember`: a member call whose leaf is a noise name (`map`, `send`, `filter`) is kept
  *     when the file states the receiver is a project value (a top-level binding in scope at the call; a parameter,
  *     local, loop or catch variable of that name is another value — `receiverReboundAt`; a local object literal
@@ -302,6 +303,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     mapMember?: boolean;
     /** The plugin's per-site answer (`CallExtractionHooks.boundAt`); absent = the function-wide set decides. */
     bound?: boolean;
+    /** The plugin's answer to `CallExtractionHooks.blockFunctionAt`: the block whose function value the name reaches. */
+    block?: string;
     /** The plugin's answer to `CallExtractionHooks.receiverReboundAt`. */
     rebound?: boolean;
   }> = [];
@@ -324,6 +327,10 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   ) => {
     candidates.push({ name, line: node.startPosition.row + 1, column: node.startPosition.column, isReference, passed, receiver, key, args, argCount, argOrigins, argKinds });
     if (!isReference && hooks.boundAt) candidates[candidates.length - 1]!.bound = hooks.boundAt(node, name);
+    if (!isReference && hooks.blockFunctionAt && !name.includes(".")) {
+      const block = hooks.blockFunctionAt(node, name);
+      if (block) candidates[candidates.length - 1]!.block = block;
+    }
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
   };
   const addResult = (name: string, node: Node, passed?: "attribute" | "return" | "property", returnedAs?: string, extra?: { libraryOption?: string }) => {
@@ -456,7 +463,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       : c.argOrigins?.length || c.indexOrigin ? `${c.name}\0@${c.line}:${c.column}`
       : c.argCount != null && !hooks.noOverloads ? `${c.name}\0#${c.argCount}${c.argKinds ? `(${c.argKinds.join(",")})` : ""}${typed}` : c.name + typed;
     // A site its own block binds the name of is another claim than one the module's name reaches.
-    const seenKey = c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase;
+    // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
+    const seenKey = (c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
