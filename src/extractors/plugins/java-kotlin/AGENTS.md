@@ -46,3 +46,4 @@ Frameworks
 - A local initialized by a call that states no type (`val dao = Factory.getDAO()`) is stated as `localTypes[].from`; core types it through declared return types.
 - Generated classes carry `ClassInfo.yieldsTo`; core's `dropYieldedClasses` ([../../../core/yielded-classes.ts](../../../core/yielded-classes.ts)) drops them where the same sub-project writes the class.
 - A chained constructor (Java `this(…)` / `super(…)`, Kotlin `constructor(…) : this(…)`) is a call row `new Club`; its value-flow facts state the chained arguments as `arg` facts of that row (`Flow.chained`, Kotlin's sit beside the body), and a Java `new Club(f)` states its arguments against the row `new Club`.
+- A Java `new Club(f)` of a class the file imports from a library states no argument fact (`libraryCall` reads the construction's type).

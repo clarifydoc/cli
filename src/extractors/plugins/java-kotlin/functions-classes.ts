@@ -749,9 +749,10 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     const calls = withCallNarrowing(elements?.narrowedOf, () => extractCalls(body, language));
     // Kotlin `constructor(…) : this(…)` sits beside the body, not in it.
     const delegation = node.type === "secondary_constructor" ? kotlinDelegationCall(node) : null;
+    const delegationNode = delegation ? node.children.find((c) => c.type === "constructor_delegation_call") : undefined;
     if (delegation) {
       // `: this(compute(x))` — the calls its arguments make precede the construction.
-      const argCalls = extractCalls(node.children.find((c) => c.type === "constructor_delegation_call") ?? null, language);
+      const argCalls = extractCalls(delegationNode ?? null, language);
       calls.unshift(...argCalls, delegation);
     }
     if (elements) {
@@ -767,7 +768,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     localTypes.push(...outerFieldLocals(node, language, params, localTypes, calls));
     if (language === "kotlin") calls.push(...kotlinInvokeCalls(node, params, localTypes, calls));
     typeVariableArgs(calls, params, body, language);
-    const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library, delegation ? { node: node.children.find((c) => c.type === "constructor_delegation_call")!, call: delegation } : null);
+    const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library, delegationNode && delegation ? { node: delegationNode, call: delegation } : null);
     const effects = jvmMemberEffects(node, body, language, params, localTypes.filter((l) => l.type).map((l) => l.name));
     const method: FunctionInfo = {
       name,

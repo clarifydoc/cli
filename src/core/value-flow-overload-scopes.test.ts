@@ -111,4 +111,20 @@ describe("value-flow: same-named functions of one file", () => {
     const out = solveValueFlow(host([a], [link({ sourceFile: "a.ts", sourceSymbol: "main", sourceLine: 61, callName: "perform", targetFile: "a.ts", targetSymbol: "perform", targetLine: 10, overload: true } as Partial<SymbolLink>)], {}));
     expect(show(out)).toEqual(["perform@22 block -> whistle@50"]);
   });
+
+  it("a block argument is no label: a named trailing block leaves the pick alone", () => {
+    const typedAs = (f: ReturnType<typeof fn>, type: string) => ({ ...f, params: f.params.map((p) => ({ ...p, type })) });
+    const yields = (line: number): ValueFlowFact[] => [{ kind: "invoke", cell: { name: "&" }, call: "yield", line }];
+    const a = file("a.rb", [
+      typedAs(fn("each", 10, 14, ["list"], yields(12)), "Array"),
+      typedAs(fn("each", 20, 24, ["list"], yields(22)), "Hash"),
+      fn("whistle", 50, 51, [], []),
+      fn("main", 60, 65, [], [
+        { kind: "seed", to: { name: "<arg@61#0>" }, fn: "whistle", line: 61 },
+        { kind: "arg", call: "each", line: 61, index: -1, name: "&", from: { name: "<arg@61#0>" } },
+      ]),
+    ]);
+    const out = solveValueFlow(host([a], [link({ sourceFile: "a.rb", sourceSymbol: "main", sourceLine: 61, callName: "each", targetFile: "a.rb", targetSymbol: "each", targetLine: 10, overload: true } as Partial<SymbolLink>)], {}));
+    expect(show(out)).toEqual(["each@12 yield -> whistle@50"]);
+  });
 });

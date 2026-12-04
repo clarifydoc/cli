@@ -757,6 +757,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     return [{ scope: s, offset: offsetOf(s) }];
   };
 
+  /** The fit view of each overload group, built once. */
+  const fitDefsOf = new Map<Scope[], Array<FitDef & { scope: Scope }>>();
   const addCallee = (site: string, callee: Callee, argumentsOnly = false): void => {
     let set = calleesOfSite.get(site);
     if (!set) calleesOfSite.set(site, (set = new Set()));
@@ -770,7 +772,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     let fitting: number[] | undefined;
     const group = chosenLine === undefined ? undefined : overloadGroups.get(bare);
     if (group) {
-      const defs = group.map(fitDef);
+      const defs = fitDefsOf.get(group) ?? fitDefsOf.set(group, group.map(fitDef)).get(group)!;
       const labels = (args ?? []).flatMap((a) => (a.name !== undefined && a.name !== BLOCK_ARG ? [a.name] : []));
       fitting = overloadsFitting(defs, { labels }, defs.find((d) => d.line === chosenLine)).map((d) => d.line);
       if (fitting.length === 0) fitting = undefined;

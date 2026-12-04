@@ -1,7 +1,9 @@
 /**
- * Which definitions of one name a call's arguments can reach: the one fit test the linker (`pickOverloads`, by the
- * arguments' count) and the value-flow solver (by the labels its arguments write: their count was the linker's to judge, and a function value is the definition itself)
- * share, so a call binds every definition that fits it by one rule and not by a pick plus special cases.
+ * Which definitions of one name a call's arguments can reach: the one fit test the linker and the value-flow solver share,
+ * so a call binds every definition that fits it by one rule and not by a pick plus special cases.
+ *
+ * The linker (`pickOverloads`) tests the arguments' count. The solver tests the labels its arguments write: their count was
+ * the linker's to judge, and a function value is the definition itself.
  */
 
 /** A parameter as the fit test reads it. */

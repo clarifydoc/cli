@@ -776,6 +776,74 @@ describe("a chained constructor hands its arguments on", () => {
     expect(out.filter((l) => l.includes("decoy"))).toEqual([]);
   });
 
+  it("Java: super(…) hands the argument to the base class's constructor, not the current one's", async () => {
+    const files = {
+      "league/Base.java": [
+        "package league;",
+        "public class Base {",
+        "    protected final Runnable blow;",
+        "    public Base(Runnable blow) { this.blow = blow; }",
+        "    public void sound() { blow.run(); }",
+        "}",
+      ].join("\n"),
+      "league/Horn.java": [
+        "package league;",
+        "public class Horn extends Base {",
+        "    private Runnable spare;",
+        "    public Horn(Runnable other) { super(other); }",
+        "    public void spareSound() { spare.run(); }",
+        "}",
+      ].join("\n"),
+      "league/Referee.java": [
+        "package league;",
+        "public class Referee {",
+        "    void kickoff() {}",
+        "    void start() { Horn h = new Horn(this::kickoff); h.spareSound(); h.sound(); }",
+        "}",
+      ].join("\n"),
+    };
+    const out = links(await analyzeAll(files, "java"), "value-flow");
+    expect(out).toContain("Base.sound: blow.run -> Referee.java::Referee.kickoff");
+    expect(out.filter((l) => l.startsWith("Horn."))).toEqual([]);
+  });
+
+  it("Java: an anonymous subclass's constructor arguments are the construction's", async () => {
+    const files = {
+      "league/Whistle.java": [
+        "package league;",
+        "public class Whistle {",
+        "    private final Runnable blow;",
+        "    public Whistle(Runnable blow) { this.blow = blow; }",
+        "    public void sound() { blow.run(); }",
+        "}",
+      ].join("\n"),
+      "league/Referee.java": [
+        "package league;",
+        "public class Referee {",
+        "    void kickoff() {}",
+        "    void start() { Whistle w = new Whistle(this::kickoff) { }; w.sound(); }",
+        "}",
+      ].join("\n"),
+    };
+    expect(links(await analyzeAll(files, "java"), "value-flow")).toContain("Whistle.sound: blow.run -> Referee.java::Referee.kickoff");
+  });
+
+  it("Java: a construction of a class imported from a library states no argument fact", async () => {
+    const files = {
+      "league/Referee.java": [
+        "package league.pitch;",
+        "import com.acme.Horn;",
+        "public class Referee {",
+        "    void kickoff() {}",
+        "    void start() { Horn h = new Horn(this::kickoff); }",
+        "}",
+      ].join("\n"),
+    };
+    const [analysis] = await analyzeAll(files, "java");
+    const facts = analysis!.classes.flatMap((c) => c.methods).flatMap((m) => m.valueFlow ?? []);
+    expect(facts.filter((f) => f.kind === "arg")).toEqual([]);
+  });
+
   it("Kotlin: a secondary constructor's : this(…) reaches the property the primary one stores it in", async () => {
     const files = {
       "league/Whistle.kt": [

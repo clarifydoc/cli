@@ -1098,6 +1098,11 @@ class Flow {
   /** `call` (as the call list spells it) goes into a library: see `isLibraryCall`. */
   private libraryCall(call: string, line: number): boolean {
     if (!this.library) return false;
+    // `new Horn(f)`: a construction of a class the file imports from a library.
+    if (call.startsWith("new ")) {
+      const type = call.slice(4);
+      return isLibraryCall(this.library, this.lang, type, type);
+    }
     const parts = call.split(".");
     const name = parts[parts.length - 1]!;
     if (parts.length === 1) return isLibraryCall(this.library, this.lang, name);
