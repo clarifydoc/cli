@@ -354,11 +354,11 @@ export const cppSpec: RegexLangSpec = {
   // A using-declaration inside a named namespace (`using detail::rank;`) re-exports the name under it (`ImportInfo.declaredIn`).
   extractImports: (lines) => {
     const imports = extractImportsWithSpec(lines, cppSpec);
-    if (!imports.some((i) => i.specifiers.length === 1 && !i.includeStem)) return imports;
+    const declarations = imports.filter((i) => i.includeStem === undefined && i.specifiers.length === 1 && i.source.includes("::"));
+    if (declarations.length === 0) return imports;
     const atNamespaceLevel: boolean[] = [];
     const inNamespace = namespacesByLine(lines, undefined, undefined, atNamespaceLevel);
-    for (const i of imports) {
-      if (i.includeStem !== undefined || i.specifiers.length !== 1 || !i.source.includes("::")) continue;
+    for (const i of declarations) {
       const ns = inNamespace[i.line - 1];
       if (ns && atNamespaceLevel[i.line - 1] && !/^\s*using\s+namespace\b/.test(lines[i.line - 1]!)) i.declaredIn = ns;
     }

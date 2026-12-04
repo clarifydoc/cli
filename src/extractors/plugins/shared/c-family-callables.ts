@@ -13,7 +13,7 @@ const POINTER = /\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\(/g;
 const LAMBDA = /\bauto\s*[&*]*\s*([A-Za-z_]\w*)\s*=\s*\[/g;
 /** `std::function<int(int)> kick`: a value that is called. */
 const FUNCTION_VALUE = /\b(?:std\s*::\s*)?function\s*<[^;{}]*>\s*[&*]*\s*([A-Za-z_]\w*)\b(?!\s*::)/g;
-/** `using set = std::set<int>;` / `typedef std::set<int> set;`: a type name the block declares; `set(1, 2)` constructs it. */
+/** `using set = std::set<int>;` / `typedef std::set<int> set;`: a type name the block declares; `set(1, 2)` constructs it. Reads only the name, any typedef shape: `LOCAL_ALIAS` in c-family-locals.ts reads the same syntax for the aliased type. */
 const ALIAS_NAME = /\busing\s+([A-Za-z_]\w*)\s*=|\btypedef\b[^;{}]*?\b([A-Za-z_]\w*)\s*;/g;
 
 /**

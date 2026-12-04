@@ -512,11 +512,11 @@ export function extractPrismaModels(lines: string[]): ClassInfo[] {
     const properties: PropertyInfo[] = [];
     const implementsList: string[] = [];
     // Extra markers carry DB-schema fidelity that PropertyInfo cannot hold.
-    const extraDecorators: string[] = [];
-    if (model.dbTable) extraDecorators.push(`@@map("${model.dbTable}")`);
-    if (model.primaryKey.length) extraDecorators.push(`@@id([${model.primaryKey.join(", ")}])`);
+    const modelMarkers: string[] = [];
+    if (model.dbTable) modelMarkers.push(`@@map("${model.dbTable}")`);
+    if (model.primaryKey.length) modelMarkers.push(`@@id([${model.primaryKey.join(", ")}])`);
     for (const uc of model.uniqueConstraints) {
-      extraDecorators.push(`@@unique([${uc.join(", ")}])`);
+      modelMarkers.push(`@@unique([${uc.join(", ")}])`);
     }
 
     for (const f of model.fields) {
@@ -555,7 +555,7 @@ export function extractPrismaModels(lines: string[]): ClassInfo[] {
       extends: null,
       implements: implementsList,
       decorators: [],
-      markers: ["entity", "prisma", ...extraDecorators],
+      markers: ["entity", "prisma", ...modelMarkers],
       methods: [],
       properties,
       isExported: true,

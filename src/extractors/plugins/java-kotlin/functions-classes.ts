@@ -781,6 +781,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     typeVariableArgs(calls, params, body, language);
     const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library, delegationNode && delegation ? { node: delegationNode, call: delegation } : null);
     const effects = jvmMemberEffects(node, body, language, params, localTypes.filter((l) => l.type).map((l) => l.name));
+    const typeParams = typeParameterNamesField(node);
     const method: FunctionInfo = {
       name,
       params,
@@ -795,8 +796,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       calls,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
-      ...typeParameterNamesField(node),
-      ...classLiteralSignature(params, typeParameterNamesField(node).typeParameterNames),
+      ...typeParams,
+      ...classLiteralSignature(params, typeParams.typeParameterNames),
       ...(localTypes.length > 0 ? { localTypes } : {}),
       // `abstract void send(…);` — a class method without a body (an interface's stays unmarked).
       ...(!body && isAbstract(node) ? { abstract: true as const } : {}),

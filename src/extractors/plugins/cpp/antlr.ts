@@ -328,13 +328,17 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         tokenCalls(stream.slice(first.tokenIndex, ctx.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), CPP_TOKENS, calls);
         continue;
       }
-    } else if (calls && (ctx instanceof DeclaratorContext || ctx instanceof ParameterDeclarationContext || ctx instanceof SimpleDeclarationContext || ctx instanceof AliasDeclarationContext)) {
+    } else if (calls && ctx instanceof AliasDeclarationContext) {
+      // A type name the block declares (`using set = …;`): `set(1, 2)` constructs it, never calls a function `set`.
+      const bound = localBinding(ctx);
+      if (bound) (bindings.get(calls) ?? bindings.set(calls, []).get(calls)!).push(bound);
+    } else if (calls && (ctx instanceof DeclaratorContext || ctx instanceof ParameterDeclarationContext || ctx instanceof SimpleDeclarationContext)) {
       // A parameter or a local the body may call (`auto kick = [](int x) { … };`, `std::function<int(int)> kick`), or a type name
-      // the block declares (`using set = …;`, `typedef … set;`): `set(1, 2)` constructs that type, never calls a function `set`.
+      // the block declares (`typedef … set;`): `set(1, 2)` constructs that type, never calls a function `set`.
       const bound = localBinding(ctx);
       if (bound) (bindings.get(calls) ?? bindings.set(calls, []).get(calls)!).push(bound);
       const templates = scopeOf(calls).templates;
-      for (const [name, stated] of ctx instanceof AliasDeclarationContext ? [] : declaredValues(ctx)) {
+      for (const [name, stated] of declaredValues(ctx)) {
         const declared = templates ? withoutTemplateTypes(stated, templates) : stated;
         const map = objects.get(calls) ?? objects.set(calls, new Map()).get(calls)!;
         scopeOf(calls).locals.set(name, declared);
