@@ -1811,12 +1811,6 @@ export interface FunctionInfo {
    */
   typeParameterNames?: string[];
   /**
-   * The declared result is a bare type parameter of this method or the language's top type (Java `<T> T fetch(String, Class<T>)`,
-   * `Object lookup(…)`): the call's result is whatever it is asked for, so a class literal it is handed (`localTypes[].classArg`)
-   * names it. Omitted otherwise.
-   */
-  openResult?: true;
-  /**
    * The return type as written, when `returnType` keeps less of it (Go strips `[]*Club` to `Club`): the declared
    * collection or pointer the linker reads an element of. Absent when `returnType` already says it all.
    */
@@ -2025,7 +2019,7 @@ export interface FunctionInfo {
    * `soft`: the type comes from a parameter list of a function nested in this one (Go function literal): it types
    * the calls on the name, but where a chain off it cannot be followed it does not rule out a unique-name match.
    */
-  localTypes?: Array<{ name: string; type: string; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; /** With `elementOfType`: the name is the one variable of a `range`, an index or a key over a slice, a map or an array and the payload over a channel; the declaration says which, and only a channel types it. */ received?: true; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The one class literal the call `from` names is handed (`vault.fetch("k", Club.class)` → `Club`, as written without its `.class`): the local is that class when the callee declares a type parameter or `Object` as its result. */ classArg?: string; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
+  localTypes?: Array<{ name: string; type: string; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; /** With `elementOfType`: the name is the one variable of a `range`, an index or a key over a slice, a map or an array and the payload over a channel; the declaration says which, and only a channel types it. */ received?: true; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
   /**
    * Locals the plugin saw bound to a value whose type the source never states (a Ruby block parameter,
    * `clubs.each { |club| … }`). A call on one is on an unknown type: the linker's last-resort

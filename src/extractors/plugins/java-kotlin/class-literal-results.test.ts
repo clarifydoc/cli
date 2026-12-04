@@ -21,26 +21,33 @@ const targets = (summary: ProjectAnalysis, from: string, callName: string): stri
 
 const PKG = "src/main/java/com/example/league";
 
-describe("a local initialized by a call handed a class literal is that class when the callee returns a type parameter or Object", () => {
+describe("a local initialized by a call handed a class literal is that class only through a Class<T> parameter", () => {
   let summary: ProjectAnalysis;
   let done: () => Promise<void>;
   beforeAll(async () => {
     ({ summary, done } = await scan({
       [`${PKG}/Rules.java`]: `package com.example.league;
 public class Rules {
-  public static class Club { public boolean isPromoted() { return true; } public void relegate() {} }
-  public static class Player { public boolean isPromoted() { return false; } public void relegate() {} }
+  public static class Club { public void relegate() {} }
+  public static class Player { public void relegate() {} }
   public static <T> T get(java.util.Map<String, String> data, String key, Class<T> type) { return null; }
 }
 `,
       [`${PKG}/Vault.java`]: `package com.example.league;
+import java.util.List;
 public class Vault {
   public <T> T fetch(String key, Class<T> type) { return null; }
   public Object lookup(String key, Class<?> type) { return null; }
+  public <T> T first(List<T> xs, Class<?> hint) { return null; }
   public Rules.Player findPlayer(String key, Class<?> type) { return null; }
+  public Rules.Player register(Class<?> type) { return null; }
+  public void log(String message, Class<?> type) {}
 }
 `,
+      [`${PKG}/Base.java`]: "package com.example.league;\npublic class Base { public Rules.Player get(Class<?> c) { return null; } }\n",
+      [`${PKG}/Sub.java`]: "package com.example.league;\npublic class Sub extends Base { public Object get(String s) { return null; } }\n",
       [`${PKG}/Season.java`]: `package com.example.league;
+import java.util.List;
 import java.util.Map;
 public class Season {
   private final Vault vault = new Vault();
@@ -52,14 +59,26 @@ public class Season {
     var club = vault.fetch("club", Rules.Club.class);
     club.relegate();
   }
+  // Nothing in these signatures ties the result to the literal.
   public void object() {
-    var club = vault.lookup("club", Rules.Club.class);
-    club.relegate();
+    var thing = vault.lookup("club", Rules.Club.class);
+    thing.relegate();
   }
-  // A declared return keeps the declared type: the class literal states nothing.
+  public void hint(List<Rules.Player> players) {
+    var p = vault.first(players, Rules.Club.class);
+    p.relegate();
+  }
   public void declared() {
     var player = vault.findPlayer("p", Rules.Club.class);
     player.relegate();
+  }
+  public void registered() {
+    var player = vault.register(Rules.Club.class);
+    player.relegate();
+  }
+  public void overloads(Sub sub) {
+    var p = sub.get(Rules.Club.class);
+    p.relegate();
   }
 }
 `,
@@ -73,11 +92,12 @@ public class Season {
   it("types the local of a member generic call", () => {
     expect(targets(summary, "Season.instance", "club.relegate")).toEqual(["Rules.Club.relegate"]);
   });
-  it("types the local of an Object-returning call", () => {
-    expect(targets(summary, "Season.object", "club.relegate")).toEqual(["Rules.Club.relegate"]);
-  });
-  it("keeps the declared return type", () => {
+  it("never types a result no Class<T> parameter ties to the literal", () => {
+    expect(targets(summary, "Season.object", "thing.relegate")).not.toEqual(["Rules.Club.relegate"]);
+    expect(targets(summary, "Season.hint", "p.relegate")).not.toEqual(["Rules.Club.relegate"]);
     expect(targets(summary, "Season.declared", "player.relegate")).toEqual(["Rules.Player.relegate"]);
+    expect(targets(summary, "Season.registered", "player.relegate")).toEqual(["Rules.Player.relegate"]);
+    expect(targets(summary, "Season.overloads", "p.relegate")).not.toEqual(["Rules.Club.relegate"]);
   });
 });
 
@@ -135,11 +155,12 @@ describe("Kotlin: a class literal handed to a call returning a type parameter ty
     ({ summary, done } = await scan({
       "src/main/kotlin/league/Club.kt": "package league\nclass Club { fun relegate() {} }\n",
       "src/main/kotlin/league/Player.kt": "package league\nclass Player { fun relegate() {} }\n",
-      "src/main/kotlin/league/Vault.kt": "package league\nclass Vault { fun <T : Any> fetch(key: String, type: Class<T>): T = TODO()\n  fun player(key: String, type: Class<*>): Player = TODO() }\n",
+      "src/main/kotlin/league/Vault.kt": "package league\nclass Vault { fun <T : Any> fetch(key: String, type: Class<T>): T = TODO()\n  fun player(key: String, type: Class<*>): Player = TODO()\n  fun any(type: Class<*>): Any = TODO() }\n",
       "src/main/kotlin/league/Matchday.kt": `package league
 class Matchday(private val vault: Vault) {
   fun fetched() { val club = vault.fetch("k", Club::class.java); club.relegate() }
   fun declared() { val p = vault.player("k", Club::class.java); p.relegate() }
+  fun open() { val a = vault.any(Club::class.java); a.relegate() }
 }
 `,
     }));
@@ -150,5 +171,6 @@ class Matchday(private val vault: Vault) {
   });
   it("keeps a declared return type", () => {
     expect(targets(summary, "Matchday.declared", "p.relegate")).toEqual(["Player.relegate"]);
+    expect(targets(summary, "Matchday.open", "a.relegate")).not.toEqual(["Club.relegate"]);
   });
 });

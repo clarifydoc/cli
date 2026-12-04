@@ -796,7 +796,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
       ...typeParameterNamesField(node),
-      ...(returnType && (OPEN_RESULTS.has(returnType.trim()) || typeParameterNamesField(node).typeParameterNames?.includes(returnType.trim())) ? { openResult: true as const } : {}),
+      ...classLiteralSignature(params, typeParameterNamesField(node).typeParameterNames),
       ...(localTypes.length > 0 ? { localTypes } : {}),
       // `abstract void send(…);` — a class method without a body (an interface's stays unmarked).
       ...(!body && isAbstract(node) ? { abstract: true as const } : {}),
@@ -1097,14 +1097,14 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   // types the local only when their return types agree.
   // The value is the `choice` the call is an arm of (a conditional initializer), undefined for a plain initializer.
   // A destructuring position (`fromIndex`) is part of the key: `val (a, b) = load()` binds two names to two elements.
-  type FromCall = { from: string; index?: number; choice: number | undefined; member?: true; classArg?: string };
+  type FromCall = { from: string; index?: number; choice: number | undefined; member?: true; argTypes?: Array<string | null> };
   const fromCalls = new Map<string, Map<string, FromCall>>();
-  const noteFrom = (name: string, from: string, choice?: number, index?: number, member?: true, classArg?: string): void => {
+  const noteFrom = (name: string, from: string, choice?: number, index?: number, member?: true, argTypes?: Array<string | null>): void => {
     const calls = fromCalls.get(name) ?? new Map<string, FromCall>();
     // The same call under another initializer (or none) is no single choice.
     const key = index === undefined ? from : `${index}:${from}`;
     const held = calls.get(key);
-    calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}), ...(classArg ? { classArg } : {}) });
+    calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
     fromCalls.set(name, calls);
   };
   const push = (name: string | null | undefined, rawType: string | null | undefined, init?: Node | null) =>
@@ -1124,7 +1124,7 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
       // `val s = lazy.value` / `var m = club.manager`: a plain member read, typed by the linker through the member's
       // declared type (or out of the wrapper the manifest's `valueOut` names).
       const read = from || !init ? null : plainMemberRead(init, language);
-      if (from) noteFrom(name, from, undefined, undefined, undefined, classLiteralArgument(init));
+      if (from) noteFrom(name, from, undefined, undefined, undefined, classLiteralArgTypes(init));
       else if (read) noteFrom(name, read, undefined, undefined, true);
       else {
         // `var api = x ? clubs() : players()` / `val api = if (x) clubs() else players()`: each arm's call, one choice.
@@ -1213,30 +1213,41 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
     for (const child of n.children) visit(child);
   };
   visit(body);
-  for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member, classArg } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(classArg ? { classArg } : {}) });
+  for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member, argTypes } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
   return out;
 }
 
-/** The declared results that name no class: whatever the call is asked for (`Object`, Kotlin `Any`). */
-const OPEN_RESULTS: ReadonlySet<string> = new Set(["Object", "Any", "Any?"]);
+/** The class a class-literal argument names, as written without `.class` (`Club`, `League.Club`); null for any other argument. */
+function classLiteralName(a: Node): string | null {
+  if (!classRefName(a)) return null;
+  const written = a.type === "class_literal" ? a.namedChildren[0]?.text : a.text.split("::")[0];
+  const text = written?.replace(/<[\s\S]*$/, "").replace(/\s+/g, "");
+  return text && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(text) ? text : null;
+}
 
 /**
- * The one class literal a call initializer is handed (`vault.fetch("k", Club.class)`, Kotlin `Club::class.java`), as
- * written without `.class`; null for any other initializer, and when two arguments are class literals. The linker
- * types the local by it only where the callee declares a type parameter or `Object` as its result.
+ * The type of each argument of a call initializer where it is a class literal (`vault.fetch("k", Club.class)` →
+ * `[null, "Club"]`), as `localTypes[].argTypes`; undefined when no argument is one. Core binds a type parameter from a
+ * literal only through the callee's `generic.params` entry at that position (see {@link classLiteralSignature}).
  */
-function classLiteralArgument(init: Node | null | undefined): string | undefined {
+function classLiteralArgTypes(init: Node | null | undefined): Array<string | null> | undefined {
   if (!init || (init.type !== "method_invocation" && init.type !== "call_expression")) return undefined;
-  let found: string | undefined;
-  for (const a of callArguments(init)) {
-    if (!classRefName(a)) continue;
-    if (found) return undefined;
-    const written = a.type === "class_literal" ? a.namedChildren[0]?.text : a.text.split("::")[0];
-    const text = written?.replace(/<[\s\S]*$/, "").replace(/\s+/g, "");
-    if (!text || !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(text)) return undefined;
-    found = text;
-  }
-  return found;
+  const types = callArguments(init).map(classLiteralName);
+  return types.some((t) => t) ? types : undefined;
+}
+
+/**
+ * `FunctionInfo.generic` of a method declaring type parameters: a `Class<T>` / `KClass<T>` parameter is written `T`
+ * (a class literal handed there is what `T` stands for), every other parameter is unread. Nothing for a method with no
+ * such parameter, or with a receiver parameter (the call's arguments would not line up).
+ */
+function classLiteralSignature(params: readonly ParamInfo[], typeParams: readonly string[] | undefined): { generic?: { typeParams: string[]; params: Array<string | null> } } {
+  if (!typeParams || params.some((p) => p.isReceiver)) return {};
+  const entries = params.map((p) => {
+    const m = p.type ? /^(?:Class|KClass)<\s*(?:out\s+)?([A-Za-z_]\w*)\s*>$/.exec(p.type.trim()) : null;
+    return m && typeParams.includes(m[1]!) ? m[1]! : null;
+  });
+  return entries.some((e) => e) ? { generic: { typeParams: [...typeParams], params: entries } } : {};
 }
 
 /**

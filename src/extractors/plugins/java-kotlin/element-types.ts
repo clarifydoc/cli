@@ -571,8 +571,9 @@ export function jvmElementFacts(
           if (d.type !== "variable_declarator") continue;
           const name = d.childForFieldName("name")?.text;
           const value = d.childForFieldName("value");
+          const built = type === "var" ? collectionInitializerType(value, language) : null;
           if (type && type !== "var") setState(name, type);
-          else if (type === "var" && collectionInitializerType(value, language)) setState(name, collectionInitializerType(value, language));
+          else if (built) setState(name, built);
           else bindChain(name, value);
         }
         break;
@@ -620,8 +621,11 @@ export function jvmElementFacts(
         const eq = n.children.findIndex((c) => c.type === "=");
         const init = eq >= 0 ? n.children[eq + 1] : n.namedChildren[n.namedChildren.length - 1]?.type === "variable_declaration" ? null : n.namedChildren[n.namedChildren.length - 1];
         if (type) setState(name, type);
-        else if (init && init !== holder && collectionInitializerType(init, language)) setState(name, collectionInitializerType(init, language));
-        else if (init && init !== holder) bindChain(name, init);
+        else if (init && init !== holder) {
+          const built = collectionInitializerType(init, language);
+          if (built) setState(name, built);
+          else bindChain(name, init);
+        }
         break;
       }
       case "for_statement": {

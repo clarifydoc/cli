@@ -64,8 +64,6 @@ interface SymbolDef {
   returnType?: string | null;
   /** `FunctionInfo.declaredReturnType`: the return type as written where `returnType` keeps less of it. */
   declaredReturn?: string;
-  /** `FunctionInfo.openResult`, kept only while every overload of the name states it. */
-  openResult?: true;
   /** `FunctionInfo.generic`: the type parameters a call's type arguments, or its arguments' types, bind into the declared result. */
   generic?: { typeParams: string[]; params: Array<string | null> };
   /** `FunctionInfo.returnsModule`: the module (as its import states it) every return of the function hands back. */
@@ -1357,7 +1355,7 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     ...(method.traitImpl ? { traitImpl: true as const } : {}),
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
-    ...(method.openResult && (!prev || prev.openResult) ? { openResult: true as const } : {}),
+    ...(method.generic && !prev ? { generic: method.generic } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
     ...(method.returnsInstance && (!prev || prev.returnsInstance) ? { returnsInstance: true as const } : {}),
   };
@@ -9909,7 +9907,7 @@ function initializerPoint(
   sourceFile: string,
   sourceSymbol: string,
   consumer: string,
-  local: { from?: string; classArg?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; typeArgs?: string[]; argTypes?: Array<string | null> },
+  local: { from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; typeArgs?: string[]; argTypes?: Array<string | null> },
   depth: number,
 ): InjectionPoint | null {
   if (!local.from || local.destructured || depth >= MAX_INITIALIZER_DEPTH) return null;
@@ -9972,13 +9970,6 @@ function initializerPoint(
   // member read off one (`usePublicApi(slug).explore`).
   const chain = receiverChainOf(`${local.from}.x`, analysis.language);
   if (!chain || chain.length === 0 || chain.length > MAX_RECEIVER_CHAIN + 1 || !chain.some((seg) => seg.call)) return null;
-  if (local.classArg && !local.awaited && chain[chain.length - 1]!.call) {
-    // `var club = vault.fetch("k", Club.class)`: the call is handed the class it asks for, and declares a type parameter
-    // or the language's top type as its result (`FunctionInfo.openResult`), so the result is that class. A declared
-    // result of any other shape keeps its own type.
-    const declared = chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth);
-    if (declared?.open) return returnedPoint(ctx, local.classArg, sourceFile, { typeName: "", typeFile: null, consumer });
-  }
   return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, local.awaited === true);
 }
 
@@ -10028,7 +10019,7 @@ function genericResult(
   if (qualified) {
     const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, name);
     def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
-    if (!link || def?.name !== chain[1]!.name) return null;
+    if (!link || !(def?.name === chain[1]!.name || def?.name.endsWith(`.${chain[1]!.name}`))) return null;
     calleeFile = link.targetFile;
   } else {
     def = symbolIn(ctx, sourceFile, name);
@@ -10151,7 +10142,7 @@ function chainDeclaredType(
   consumer: string,
   chain: ChainSegment[],
   depth: number,
-): { type: string; file: string; open?: true } | null {
+): { type: string; file: string } | null {
   const last = chain[chain.length - 1]!;
   const prefix = chain.slice(0, -1);
   const ownClass = consumer && ctx.classAt.has(memberKey(sourceFile, consumer))
@@ -10184,12 +10175,6 @@ function chainDeclaredType(
       const written = def?.name === last.name ? def.declaredReturn ?? def.returnType : undefined;
       return link && written ? { type: written, file: link.targetFile } : null;
     }
-  }
-  // `Rules.get(data, "k", Club.class)`: a static call on a project class the head names, when no local or field is it.
-  if (!owner?.typeFile && last.call && prefix.length === 1 && !prefix[0]!.call && /^[A-Z]/.test(prefix[0]!.name)) {
-    const imported = importedTypeRef(ctx, prefix[0]!.name, sourceFile, analysis.projectId);
-    const typeFile = imported ? imported.typeFile : typeFileFor(ctx, prefix[0]!.name, sourceFile, analysis.projectId);
-    if (typeFile) owner = { typeName: imported?.typeName ?? prefix[0]!.name, typeFile, member: "", consumer, container: false };
   }
   if (!owner?.typeFile) return null;
   return last.call ? methodDeclaredReturn(ctx, owner, last.name) : fieldDeclaredType(ctx, owner, last.name);
@@ -10295,12 +10280,12 @@ function bindingFilesIn(ctx: LinkContext, language: string, dir: string): readon
 }
 
 /** The return type a method of the point's class (own or inherited) declares, with the file of its declaration. */
-function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): { type: string; file: string; open?: true } | null {
+function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): { type: string; file: string } | null {
   if (!point.typeFile) return null;
   const hit = findMethodInClass(ctx, point.typeName, point.typeFile, method);
   const def = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
   const written = def?.declaredReturn ?? def?.returnType;
-  return hit && written ? { type: written, file: hit.file, ...(def?.openResult ? { open: true as const } : {}) } : null;
+  return hit && written ? { type: written, file: hit.file } : null;
 }
 
 /**
