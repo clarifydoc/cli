@@ -103,9 +103,9 @@ export function tagQmlElementClasses(lines: string[], classes: ClassInfo[]): Cla
   for (const cls of classes) {
     for (let i = cls.line - 1; i < Math.min(cls.endLine, lines.length); i++) {
       const named = lines[i]!.match(/^\s*QML_NAMED_ELEMENT\s*\(\s*(\w+)\s*\)/);
-      if (named) cls.decorators.push(`qml-element:${named[1]}`);
-      else if (/^\s*QML_ELEMENT\b/.test(lines[i]!)) cls.decorators.push(`qml-element:${cls.name}`);
-      if (/^\s*QML_SINGLETON\b/.test(lines[i]!)) cls.decorators.push("qml-singleton");
+      if (named) (cls.markers ??= []).push(`qml-element:${named[1]}`);
+      else if (/^\s*QML_ELEMENT\b/.test(lines[i]!)) (cls.markers ??= []).push(`qml-element:${cls.name}`);
+      if (/^\s*QML_SINGLETON\b/.test(lines[i]!)) (cls.markers ??= []).push("qml-singleton");
     }
   }
   return classes;

@@ -76,7 +76,7 @@ class PlainClass {
 };
     `.split("\n");
     const classes = tagQmlElementClasses(src, extractClassesWithSpec(src, cppSpec));
-    const byName = Object.fromEntries(classes.map((c) => [c.name, c.decorators]));
+    const byName = Object.fromEntries(classes.map((c) => [c.name, c.markers ?? []]));
     expect(byName["QmlBatteryProxy"]).toContain("qml-element:Battery");
     expect(byName["QmlBatteryProxy"]).toContain("qml-singleton");
     expect(byName["QmlControlProxy"]).toContain("qml-element:QmlControlProxy");

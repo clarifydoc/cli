@@ -636,7 +636,7 @@ export class PhpExtractor extends FunctionClassExtractor {
         visibility: "public",
         isStatic: false,
         isReadonly: false,
-        decorators: [`Rule(${JSON.stringify(e.rules)})`],
+        markers: [`Rule(${JSON.stringify(e.rules)})`],
       };
       if (/\brequired\b/.test(e.rules)) prop.isRequired = true;
       out.push(prop);

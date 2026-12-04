@@ -33,7 +33,7 @@ const decoratorOf = (owner: { decorators?: readonly string[] }, re: RegExp): str
 
 function entryOf(a: FileAnalysis, relPath: string, source: string | undefined): string | null {
   // A trigger's event list may run over several lines, which the function reading (and its `Trigger(…)` decorator) does not see.
-  if (/\.trigger$/i.test(relPath) || a.functions.some((f) => (f.decorators ?? []).some((d) => /^Trigger\(/.test(d)))) return "trigger (run by the platform on a data change)";
+  if (/\.trigger$/i.test(relPath) || a.functions.some((f) => (f.markers ?? []).some((d) => /^Trigger\(/.test(d)))) return "trigger (run by the platform on a data change)";
   for (const c of a.classes) {
     const dec = decoratorOf(c, ENTRY_DECORATOR);
     if (dec) return `platform entry (@${dec.replace(/\(.*$/s, "")})`;

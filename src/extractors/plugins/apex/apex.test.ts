@@ -147,7 +147,7 @@ describe("Apex structure", () => {
 
   it("reads a trigger as a function on its object", async () => {
     const a = await read("trigger ClubTrigger on Club__c (before insert, after update) {\n    ClubService.promote(Trigger.new[0]);\n}\n", "triggers/ClubTrigger.trigger");
-    expect(a.functions.map((f) => [f.name, f.decorators])).toEqual([["ClubTrigger", ["Trigger(Club__c; before insert, after update)"]]]);
+    expect(a.functions.map((f) => [f.name, f.markers])).toEqual([["ClubTrigger", ["Trigger(Club__c; before insert, after update)"]]]);
     expect(rows(a)).toEqual(["TRIGGER before insert, after update Club__c - @1"]);
   });
 

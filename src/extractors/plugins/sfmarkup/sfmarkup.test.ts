@@ -40,7 +40,7 @@ describe("Aura and Visualforce readers", () => {
     pre.postExtract?.(a, src);
     expect(a.interactiveElements.map((e) => `${e.handler}@${e.line}`)).toEqual(["init@1", "save@8"]);
     const setup = a.functions.find((f) => f.name === "<setup>")!;
-    expect(setup.decorators).toEqual(["Controller(ClubController)", "Extension(ClubExtension)", "Extension(ClubTable)"]);
+    expect(setup.markers).toEqual(["Controller(ClubController)", "Extension(ClubExtension)", "Extension(ClubTable)"]);
     expect(setup.calls.map((c) => c.name)).toEqual(["clubs", "canEdit", "hasClubs", "tableTitle"]);
     expect(a.screens![0]).toMatchObject({ name: "ClubEdit", formType: "apex:page", viewModel: "ClubController" });
   });

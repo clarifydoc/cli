@@ -30,7 +30,7 @@ export class QmlCppBridgeResolver implements DispatchResolver {
     for (const a of analyses) {
       if (a.language === "qml") continue;
       for (const cls of a.classes ?? []) {
-        for (const dec of cls.decorators) {
+        for (const dec of cls.markers ?? []) {
           if (dec.startsWith("qml-element:")) {
             const qmlName = dec.slice("qml-element:".length);
             if (!registry.has(qmlName)) registry.set(qmlName, { file: a.filePath, cls });

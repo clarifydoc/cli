@@ -15,7 +15,7 @@ WHERE slug = :slug;
 
 describe("named-query .sql files", () => {
   it("makes each `-- name:` block a function spanning its statement, the operator suffix dropped", () => {
-    expect(namedQueries(SQL.split("\n")).map((f) => [f.name, f.line, f.endLine, f.decorators[0]])).toEqual([
+    expect(namedQueries(SQL.split("\n")).map((f) => [f.name, f.line, f.endLine, f.markers![0]])).toEqual([
       ["add-report-to-favorites", 1, 3, '@named-query("add-report-to-favorites")'],
       ["get-report-by-slug", 6, 8, '@named-query("get-report-by-slug")'],
     ]);

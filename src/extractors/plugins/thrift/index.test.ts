@@ -42,8 +42,8 @@ describe("thrift services", () => {
     const classes = extractThriftClasses(IDL.split("\n"));
     const by = (n: string): ClassInfo => classes.find((c) => c.name === n)!;
     expect(by("Club").properties.map((p) => `${p.name}:${p.type}${p.isRequired ? "!" : ""}`)).toEqual(["name:string!", "founded:i32", "squad:map<string,Player>[]"]);
-    expect(by("Result").decorators).toEqual(["thrift-union"]);
-    expect(by("NotFound").decorators).toEqual(["thrift-exception"]);
+    expect(by("Result").markers).toEqual(["thrift-union"]);
+    expect(by("NotFound").markers).toEqual(["thrift-exception"]);
     expect(by("Position").properties.map((p) => p.name)).toEqual(["KEEPER", "DEFENDER", "STRIKER"]);
     expect(by("ClubService_getClub_args").properties.map((p) => `${p.name}:${p.type}`)).toEqual(["id:string", "full:bool"]);
     expect(by("ClubService_ping_args").properties).toEqual([]);

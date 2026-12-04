@@ -194,7 +194,7 @@ export function extractThriftClasses(lines: string[]): ClassInfo[] {
   const { text, lineAt } = prepared(lines);
   const out: ClassInfo[] = [];
   const cls = (name: string, decorator: string, properties: PropertyInfo[], at: number, end: number): ClassInfo => ({
-    name, extends: null, implements: [], decorators: [decorator], methods: [], properties, isExported: true, line: lineAt(at), endLine: lineAt(end),
+    name, extends: null, implements: [], decorators: [], markers: [decorator], methods: [], properties, isExported: true, line: lineAt(at), endLine: lineAt(end),
   });
   for (const b of blocksOf(text)) {
     const body = text.slice(b.start, b.end);

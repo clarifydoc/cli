@@ -1189,10 +1189,10 @@ interface NamedQueryRun {
 /** Every declared named query by name; null for a name two declarations disagree on. */
 function namedQueryEntities(analyses: FileAnalysis[]): Map<string, NamedQueryRun | null> {
   const onClasses = analyses.flatMap((a) => a.classes.flatMap((cls) => cls.decorators.flatMap((d) => namedQueryDeclarations(d, cls.name))));
-  // A mapping file's queries are functions decorated alike, their declaring entity `@entity("X")`.
+  // A mapping file's queries are functions marked alike, their declaring entity `@entity("X")`.
   const inMappings = analyses.filter((a) => a.language === "springxml").flatMap((a) => a.functions.flatMap((fn) => {
-    const owner = fn.decorators.map((d) => /^@entity\("(\w+)"\)$/.exec(d)?.[1]).find(Boolean) ?? fn.name;
-    return fn.decorators.flatMap((d) => namedQueryDeclarations(d, owner));
+    const owner = (fn.markers ?? []).map((d) => /^@entity\("(\w+)"\)$/.exec(d)?.[1]).find(Boolean) ?? fn.name;
+    return (fn.markers ?? []).flatMap((d) => namedQueryDeclarations(d, owner));
   }));
   const declared = [...onClasses, ...inMappings];
   const byName = new Map<string, NamedQueryRun | null>();

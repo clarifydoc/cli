@@ -260,7 +260,7 @@ export function addSfFacts(analysis: FileAnalysis, source: string): void {
   const kind = kindOf(root);
   if (!root || !kind) return;
   const { controller, extensions } = bindingsOf(root);
-  const decorators = [
+  const bindings = [
     ...(controller ? [`${CONTROLLER_DECORATOR}(${controller})`] : []),
     ...extensions.map((e) => `${EXTENSION_DECORATOR}(${e})`),
   ];
@@ -282,14 +282,14 @@ export function addSfFacts(analysis: FileAnalysis, source: string): void {
       }
     }
   }
-  if (decorators.length === 0 && calls.length === 0) return;
+  if (bindings.length === 0 && calls.length === 0) return;
   const setup = analysis.functions.find((f) => f.name === "<setup>");
   if (setup) {
-    setup.decorators = [...setup.decorators, ...decorators];
+    setup.markers = [...(setup.markers ?? []), ...bindings];
     setup.calls.push(...calls);
   } else {
     const lines = source.split("\n").length;
-    analysis.functions.unshift({ name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators, calls, line: 1, endLine: lines });
+    analysis.functions.unshift({ name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], markers: bindings, calls, line: 1, endLine: lines });
   }
 }
 

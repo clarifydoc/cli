@@ -247,7 +247,7 @@ export const apexSpec: RegexLangSpec = {
   postProcessFunctions: (lines, fns) => {
     for (const fn of fns) {
       const t = TRIGGER_HEAD.exec(lines[fn.line - 1] ?? "");
-      if (t && t[1] === fn.name) fn.decorators = [`Trigger(${t[2]}; ${t[3]!.replace(/\s+/g, " ").trim()})`, ...fn.decorators];
+      if (t && t[1] === fn.name) fn.markers = [`Trigger(${t[2]}; ${t[3]!.replace(/\s+/g, " ").trim()})`, ...(fn.markers ?? [])];
     }
     return fns;
   },

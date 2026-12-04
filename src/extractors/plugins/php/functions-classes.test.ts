@@ -244,7 +244,8 @@ class StoreCarRequest extends FormRequest
     const [cls] = await classesOf(SRC);
     const byName = Object.fromEntries(cls!.properties.map((p) => [p.name, p]));
     expect(Object.keys(byName)).toEqual(["driver_id", "items", "note", "ship_on"]);
-    expect(byName["driver_id"]).toMatchObject({ type: "int", visibility: "public", isRequired: true, decorators: ['Rule("required|integer|exists:drivers,id")'] });
+    expect(byName["driver_id"]).toMatchObject({ type: "int", visibility: "public", isRequired: true, markers: ['Rule("required|integer|exists:drivers,id")'] });
+    expect(byName["driver_id"]!.decorators).toBeUndefined();
     expect(byName["items"]).toMatchObject({ type: "array", isRequired: true });
     expect(byName["note"]).toMatchObject({ type: "string" });
     expect(byName["note"]!.isRequired).toBeUndefined();

@@ -73,8 +73,8 @@ export class SfMarkupResolver implements DispatchResolver {
 
     for (const page of pages) {
       const setup = page.functions.find((f) => f.name === "<setup>");
-      const controller = setup ? leaf(setup.decorators, CONTROLLER_DECORATOR)[0] : undefined;
-      const extensions = setup ? leaf(setup.decorators, EXTENSION_DECORATOR) : [];
+      const controller = setup ? leaf(setup.markers ?? [], CONTROLLER_DECORATOR)[0] : undefined;
+      const extensions = setup ? leaf(setup.markers ?? [], EXTENSION_DECORATOR) : [];
       const isAura = page.screens?.[0]?.formType.startsWith("aura:") === true;
 
       if (isAura) {

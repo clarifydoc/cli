@@ -43,7 +43,7 @@ export class AiosqlQueryResolver implements DispatchResolver {
     for (const a of analyses) {
       if (a.language !== "sql") continue;
       for (const fn of a.functions) {
-        if (!fn.decorators.some((d) => d.startsWith("@named-query("))) continue;
+        if (!(fn.markers ?? []).some((d) => d.startsWith("@named-query("))) continue;
         const k = queryKey(fn.name);
         (named.get(k) ?? named.set(k, []).get(k)!).push({ file: a.filePath, name: fn.name, line: fn.line });
       }

@@ -22,7 +22,7 @@ export class MyBatisMapperResolver implements DispatchResolver {
   readonly priority = 55;
 
   resolve(analyses: FileAnalysis[]): SymbolLink[] {
-    const mappers = analyses.filter((a) => a.language === "springxml" && a.functions.some((f) => f.decorators.some((d) => /namespace = "/.test(d))));
+    const mappers = analyses.filter((a) => a.language === "springxml" && a.functions.some((f) => (f.markers ?? []).some((d) => /namespace = "/.test(d))));
     if (mappers.length === 0) return [];
 
     const interfaces = new Map<string, Array<{ file: string; cls: ClassInfo }>>();
@@ -37,7 +37,7 @@ export class MyBatisMapperResolver implements DispatchResolver {
     const links: SymbolLink[] = [];
     for (const m of mappers) {
       for (const fn of m.functions) {
-        const ns = fn.decorators.map((d) => /namespace = "([^"]+)"/.exec(d)?.[1]).find(Boolean);
+        const ns = (fn.markers ?? []).map((d) => /namespace = "([^"]+)"/.exec(d)?.[1]).find(Boolean);
         if (!ns) continue;
         const simple = ns.split(".").pop()!;
         const candidates = interfaces.get(simple) ?? [];
