@@ -4,7 +4,7 @@ import { execFileSync } from "child_process";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { editedFile, fileStem, framed, normalizeHookInput, readsNoSource, runHook, searchTerm } from "./hooks.js";
-import { CLIENTS, applyPlans, versionPinnedLauncher, explorerTools, mcpSnippet, pinnedLauncher, planClaudeHooks, planCodexHooks, planCopilotHooks, planGitHooks, planGuidance, planHooks, planMcpConfig, planPlugin, planSkills, projectFacts, selfCommand, userServerKey } from "./install.js";
+import { CLIENTS, applyPlans, isMachineLauncher, versionPinnedLauncher, explorerTools, mcpSnippet, pinnedLauncher, planClaudeHooks, planCodexHooks, planCopilotHooks, planGitHooks, planGuidance, planHooks, planMcpConfig, planPlugin, planSkills, projectFacts, selfCommand, userServerKey } from "./install.js";
 import { parseJsonc, removeJsoncMember, upsertJsoncMember } from "./jsonc.js";
 import { applyRemoval, planRemoval } from "./remove.js";
 import { TOOL_VERSION } from "../core/version.js";
@@ -309,6 +309,86 @@ describe("install plans", () => {
     expect(JSON.parse(mcpSnippet("claude-desktop", "/repo", npx).snippet).mcpServers.clarifydoc).toEqual({ command: "npx", args: ["-y", "clarifydoc", "mcp", "/repo"] });
     // A global install is still the bare command.
     expect(selfCommand("/usr/local/bin/clarifydoc", "linux").command).toBe("clarifydoc");
+  });
+
+  it("never writes a launcher that names a path of this machine into a file the project shares", () => {
+    const shim = { command: "/opt/garage/bin/clarifydoc", args: [] };
+    const checkout = { command: "/opt/node/bin/node", args: ["/opt/garage/dist/cli.js"] };
+    expect(isMachineLauncher(shim)).toBe(true);
+    expect(isMachineLauncher(checkout)).toBe(true);
+    expect(isMachineLauncher({ command: "C:\\Garage\\clarifydoc.cmd", args: [] })).toBe(true);
+    expect(isMachineLauncher({ command: "clarifydoc", args: [] })).toBe(false);
+    expect(isMachineLauncher({ command: "npx", args: ["-y", "clarifydoc"] })).toBe(false);
+    const portable = { command: "npx", args: ["-y", "clarifydoc", "mcp"] };
+    const root = mkdtempSync(join(tmpdir(), "install-machine-"));
+    try {
+      for (const launcher of [shim, checkout]) {
+        const plan = planMcpConfig("claude-code", root, launcher);
+        expect(JSON.parse(plan.content).mcpServers.clarifydoc).toEqual(portable);
+        expect(plan.note).toMatch(/npx -y clarifydoc/);
+        expect(JSON.parse(mcpSnippet("cursor", root, launcher).snippet).mcpServers.clarifydoc).toEqual(portable);
+        const plugin = planPlugin("/p", [], launcher);
+        expect(JSON.parse(plugin.find((p) => p.file === "/p/.mcp.json")!.content).mcpServers.clarifydoc).toEqual(portable);
+        for (const p of [plan, ...plugin]) expect(p.content).not.toContain("/opt/");
+      }
+      // A user-level file is this machine's own: the launcher stays.
+      expect(JSON.parse(mcpSnippet("claude-desktop", root, shim).snippet).mcpServers.clarifydoc.command).toBe("/opt/garage/bin/clarifydoc");
+      // The Codex snippet starts the same launcher its arguments belong to.
+      expect(mcpSnippet("codex", root, { command: "clarifydoc", args: [], script: "/opt/garage/cli.js" }).snippet).toContain(`command = ${JSON.stringify(process.execPath)}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("puts a machine launcher's hooks in settings.local.json, kept out of git, and moves an earlier install's out of settings.json", () => {
+    const root = mkdtempSync(join(tmpdir(), "install-local-hooks-"));
+    const shim = { command: "/opt/my garage/bin/clarifydoc", args: [] };
+    // No global or system git config: a person's own excludes file may already ignore settings.local.json.
+    const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+    writeFileSync(join(root, "empty.gitconfig"), "");
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: join(root, "empty.gitconfig"), GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: join(root, "xdg") });
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      mkdirSync(join(root, ".claude"));
+      const earlier = { model: "coupe", hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "./check-garage.sh" }] }, { matcher: "Grep|Glob|Bash", hooks: [{ type: "command", command: '"/opt/my garage/bin/clarifydoc" hook pre-search', timeout: 10 }] }] } };
+      writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify(earlier));
+      const plans = planHooks(["claude-code"], root, shim);
+      const exclude = resolve(root, execFileSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: root, encoding: "utf8" }).trim());
+      expect(plans.map((p) => p.file)).toEqual([join(root, ".claude", "settings.local.json"), join(root, ".claude", "settings.json"), exclude]);
+      expect(JSON.parse(plans[0]!.content).hooks.SessionStart[0].hooks[0].command).toBe('"/opt/my garage/bin/clarifydoc" hook session-start');
+      expect(JSON.parse(plans[1]!.content)).toEqual({ model: "coupe", hooks: { PreToolUse: [earlier.hooks.PreToolUse[0]] } });
+      expect(plans[2]!.content.endsWith("/.claude/settings.local.json\n")).toBe(true);
+      applyPlans(plans, false);
+      // Again: nothing more to move, and the exclude line is there once.
+      expect(planHooks(["claude-code"], root, shim).map((p) => p.file)).toEqual([join(root, ".claude", "settings.local.json")]);
+
+      // Back to a portable launcher: the hooks return to the shared file and leave the local one.
+      const back = planHooks(["claude-code"], root, { command: "clarifydoc", args: [] });
+      expect(back.map((p) => p.file)).toEqual([join(root, ".claude", "settings.json"), join(root, ".claude", "settings.local.json")]);
+      expect(back[0]!.content).not.toContain("/opt/");
+      expect(JSON.parse(back[1]!.content)).toEqual({});
+      // A file git already ignores gets no exclude line.
+      writeFileSync(join(root, ".gitignore"), ".claude/settings.local.json\n");
+      writeFileSync(exclude, "");
+      expect(planHooks(["claude-code"], root, shim).map((p) => p.file)).toEqual([join(root, ".claude", "settings.local.json")]);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("replaces an earlier install's absolute hook command in the shared file with today's portable one", () => {
+    const root = mkdtempSync(join(tmpdir(), "install-shared-hooks-"));
+    try {
+      mkdirSync(join(root, ".claude"));
+      writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PostToolUse: [{ matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "/opt/garage/bin/clarifydoc hook post-edit", timeout: 10 }] }] } }));
+      const plan = JSON.parse(planClaudeHooks(root, self).content);
+      expect(plan.hooks.PostToolUse[0].hooks[0].command).toBe("clarifydoc hook post-edit");
+      expect(JSON.stringify(plan)).not.toContain("/opt/");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("turns each MCP workflow prompt into a skill", () => {
@@ -697,6 +777,21 @@ describe("install --remove", () => {
         expect(report.skipped.map((s) => s.file).sort()).toEqual([join(root, ".mcp.json"), join(root, "AGENTS.md"), join(root, "CLAUDE.md")].sort());
         expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe(lone);
         expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(doubled);
+      });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("takes the hooks out of settings.local.json too", () => {
+    const base = mkdtempSync(join(tmpdir(), "remove-"));
+    const root = join(base, "project");
+    mkdirSync(root);
+    try {
+      withHome(join(base, "home"), () => {
+        put(join(root, ".claude", "settings.local.json"), `${JSON.stringify({ permissions: { allow: ["Bash(ls)"] }, hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/opt/garage/bin/clarifydoc hook session-start", timeout: 10 }] }] } }, null, 2)}\n`);
+        applyRemoval(planRemoval({ root, clients: ["claude-code"], mcp: false, skills: false, gitHooks: false, guidance: false }), false, root);
+        expect(JSON.parse(readFileSync(join(root, ".claude", "settings.local.json"), "utf8"))).toEqual({ permissions: { allow: ["Bash(ls)"] } });
       });
     } finally {
       rmSync(base, { recursive: true, force: true });

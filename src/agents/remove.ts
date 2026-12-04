@@ -2,7 +2,6 @@ import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync, mkdirSync, wr
 import { homedir } from "os";
 import { dirname, join, resolve, sep } from "path";
 import { removeJsoncMember, parseJsonc } from "./jsonc.js";
-import { HOOK_EVENTS } from "./hooks.js";
 import {
   CLIENTS,
   CODEX_HOOK_END,
@@ -18,7 +17,7 @@ import {
   gitHooksDir,
   isRecord,
   mcpSnippet,
-  planClaudeHooks,
+  claudeSettingsFiles,
   planCodexHooks,
   planCopilotHooks,
   planGitHooks,
@@ -26,7 +25,7 @@ import {
   planSkills,
   pretty,
   readJson,
-  selfCommand,
+  withoutOurHooks,
   type Client,
 } from "./install.js";
 
@@ -110,46 +109,6 @@ function removeMarked(file: string, start: string, end: string, tail = "", empty
   if (region.kind === "none") return undefined;
   if (region.kind === "damaged") return { file, skip: damagedNote(region.reason).replace(/run install again/, "run the removal again") };
   return edit(file, text, cutBlock(text, region.start, region.end + end.length + tail.length), emptyIf);
-}
-
-/** Whether a hook command is one `install` wrote: it names ClarifyDoc and ends with `hook <event>`. */
-const isOurHookCommand = (command: unknown): boolean => {
-  if (typeof command !== "string" || !HOOK_EVENTS.some((e) => command.endsWith(` hook ${e}`))) return false;
-  // The launcher names ClarifyDoc, or is the one this process was started as (a checkout run as `node …/cli.js`).
-  return /clarifydoc/.test(command) || selfCommand().args.some((w) => w !== "" && command.includes(w));
-};
-
-/** The hooks object of a Claude-format JSON without our commands; the entry kept when a person's hook shares it. */
-function withoutOurHooks(json: Record<string, unknown>): Record<string, unknown> | undefined {
-  if (!isRecord(json.hooks)) return undefined;
-  let changed = false;
-  const hooks: Record<string, unknown> = {};
-  for (const [event, list] of Object.entries(json.hooks)) {
-    if (!Array.isArray(list)) {
-      hooks[event] = list;
-      continue;
-    }
-    const kept: unknown[] = [];
-    for (const entry of list) {
-      const inner = isRecord(entry) && Array.isArray(entry.hooks) ? entry.hooks : undefined;
-      if (!inner || !inner.some((h) => isRecord(h) && isOurHookCommand(h.command))) {
-        kept.push(entry);
-        continue;
-      }
-      changed = true;
-      const rest = inner.filter((h) => !(isRecord(h) && isOurHookCommand(h.command)));
-      if (rest.length) kept.push({ ...(entry as Record<string, unknown>), hooks: rest });
-    }
-    if (kept.length) hooks[event] = kept;
-  }
-  if (!changed) return undefined;
-  // The key keeps its place among the person's own.
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(json)) {
-    if (k !== "hooks") out[k] = v;
-    else if (Object.keys(hooks).length) out[k] = hooks;
-  }
-  return out;
 }
 
 /** A Claude-format hooks file (`.claude/settings.json`, Codex's `hooks.json`) without our hook commands. */
@@ -281,8 +240,14 @@ function planRemovalWith(opts: RemovalOptions, root: string, clients: readonly C
     attempt("hooks", () => {
       const acts: RemovalAction[] = [];
       // The same rule install's planHooks uses for Claude Code's hooks.
-      const claude = clients.includes("claude-code") || (!clients.includes("codex") && !clients.includes("copilot") && !clients.includes("vscode")) ? removeJsonHooks(planClaudeHooks(root).file) : undefined;
-      if (claude) acts.push(claude);
+      // Both of Claude Code's project files: a launcher of this machine puts the hooks in settings.local.json.
+      if (clients.includes("claude-code") || (!clients.includes("codex") && !clients.includes("copilot") && !clients.includes("vscode"))) {
+        const files = claudeSettingsFiles(root);
+        for (const file of [files.shared, files.local]) {
+          const claude = removeJsonHooks(file);
+          if (claude) acts.push(claude);
+        }
+      }
       if (clients.includes("codex")) acts.push(...removeCodex(opts.codexDir ?? join(homedir(), ".codex")));
       if (clients.includes("copilot") || clients.includes("vscode")) {
         const copilot = removeCopilot(opts.copilotDir);
