@@ -936,10 +936,12 @@ export function collectLocalTypes(
       const alias = value?.childForFieldName("alias")?.namedChild(0);
       if (!expr || alias?.type !== "identifier") return false;
       const fact = valueFact(expr, scope);
+      // `async with` enters through `__aenter__`.
+      const enter = item.parent?.parent?.children.some((c) => c.type === "async") ? "__aenter__" : "__enter__";
       table.assign(alias.text, UNKNOWN);
       if (typeof fact === "object" && fact.type) {
         const calls = fromCalls.get(alias.text) ?? fromCalls.set(alias.text, new Map()).get(alias.text)!;
-        const from = `${fact.type}.__enter__()`;
+        const from = `${fact.type}.${enter}()`;
         calls.set(from, { from, awaited: false });
       } else {
         // `with open_report(league) as r:` — the factory's declared result is the manager, so `r` is what that
@@ -947,7 +949,7 @@ export function collectLocalTypes(
         const call = initializerCall(expr);
         if (call && !call.awaited) {
           const calls = fromCalls.get(alias.text) ?? fromCalls.set(alias.text, new Map()).get(alias.text)!;
-          const from = `${call.from}.__enter__()`;
+          const from = `${call.from}.${enter}()`;
           calls.set(from, { from, awaited: false });
         } else untyped.add(alias.text);
       }

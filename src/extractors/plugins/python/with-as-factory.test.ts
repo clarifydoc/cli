@@ -49,6 +49,18 @@ class Coach:
             report.publish()
 
 
+class Sub(Plain):
+    def publish(self) -> None: ...
+
+
+class Both:
+    def __enter__(self) -> Tally:
+        return Tally()
+
+    async def __aenter__(self) -> Plain:
+        return Plain()
+
+
 class Bare:
     def publish(self) -> None: ...
 
@@ -65,10 +77,14 @@ def open_untyped(league):
     return league.pick()
 
 
+def open_sub() -> Sub:
+    return Sub()
+
+
 def open_bare() -> Bare:
     return Bare()
 `,
-  "league/use.py": `from league.report import open_match_report, open_scoreboard, open_untyped, open_bare, open_plain
+  "league/use.py": `from league.report import open_match_report, open_scoreboard, open_untyped, open_bare, open_plain, open_sub, Sub, Both
 
 
 def factory_self(league):
@@ -89,6 +105,26 @@ def factory_untyped(league):
 def factory_plain():
     with open_plain() as p:
         p.publish()
+
+
+def sub_override():
+    with Sub() as s:
+        s.publish()
+
+
+def sub_factory():
+    with open_sub() as s:
+        s.publish()
+
+
+def sync_both():
+    with Both() as b:
+        b.publish()
+
+
+async def async_both():
+    async with Both() as b:
+        b.publish()
 
 
 def factory_no_enter():
@@ -125,6 +161,14 @@ describe("Python with-as over a factory call", () => {
   });
   it("types the alias through a method factory called on self", () => {
     expect(target("Coach.run", "report.publish")).toEqual(["MatchReport.publish"]);
+  });
+  it("keeps a subclass's own method when __enter__ returns self", () => {
+    expect(target("sub_override", "s.publish")).toEqual(["Sub.publish"]);
+    expect(target("sub_factory", "s.publish")).toEqual(["Sub.publish"]);
+  });
+  it("reads __aenter__ for async with and __enter__ for with", () => {
+    expect(target("sync_both", "b.publish")).toEqual(["Tally.publish"]);
+    expect(target("async_both", "b.publish")).toEqual(["Plain.publish"]);
   });
   it("leaves the alias untyped when the factory states no return", () => {
     expect(target("factory_untyped", "report.publish")).toEqual([]);

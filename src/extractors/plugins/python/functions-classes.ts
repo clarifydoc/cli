@@ -435,8 +435,8 @@ export class PythonExtractor extends FunctionClassExtractor {
 
     if (body) {
       const parsed = this.parseFunctionsIn(body);
-      // `def __enter__(self): return self` states no annotation, yet it is what `with Club() as c` binds: the class.
-      for (const p of parsed) if (!p.fn.returnType && ENTER_METHOD.test(p.fn.name) && returnsOnlySelf(p)) p.fn.returnType = name;
+      // `def __enter__(self): return self` states no annotation, yet it is what `with Club() as c` binds: the receiver's own class (`Self`, as `-> Self` spells it).
+      for (const p of parsed) if (!p.fn.returnType && ENTER_METHOD.test(p.fn.name) && returnsOnlySelf(p)) p.fn.returnType = "Self";
       for (const p of parsed) methods.push(p.fn);
       // Value flow: `self.<attr>` the class assigns (that no method shadows) is a field a call may run.
       const receivers = parsed.map((p) => ({ p, selfName: instanceParam(p, true) }));
