@@ -7695,7 +7695,7 @@ function resolveCallToDefinitionBody(
           !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
         // A lowercase receiver nothing types links by name only where the file shows the target's class.
         const blindToClass = !!manifestFor(analysis.language as Language)?.untypedReceiverNeedsClassInSight && !!tgtClass && declared === null &&
-          !call.receiverType && parts.length === 2 && /^[a-z_$]/.test(head) && !classInSight(ctx, analysis, tgtClass, entry.file) &&
+          !call.receiverType && parts.length === 2 && /^[a-z_$]/.test(head) && !classInSight(ctx, analysis, tgtClass, entry.file, receiverName) &&
           // A receiver named for the class (`clubFixture` of a `ClubFixture`) states its type.
           !(namesClass(tgtClass.split(/::|\./).pop()!, receiverName));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
@@ -12099,12 +12099,12 @@ function namesClass(leaf: string, receiver: string): boolean {
  * Whether `analysis` shows the class `path` (`Referee`, `League.Referee`): declares a class of one of its names, imports
  * it, or names it as a type. Any segment counts, so a nested class is seen through its outer one.
  */
-function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string, targetFile: string): boolean {
-  // A class of the caller's own directory or package needs no import to be named.
+function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string, targetFile: string, receiver: string): boolean {
+  // A class of the caller's own directory or package needs no import to be named, but a receiver whose last word is
+  // not the class's (`cursor`, `feeds`) says nothing of it: the call is as likely a library member of that name.
   const dir = (f: string) => f.slice(0, f.lastIndexOf("/"));
-  if (dir(targetFile) === dir(analysis.filePath)) return true;
-  const pkg = analysis.packageName;
-  if (pkg && analysisByFileOf(ctx).get(targetFile)?.packageName === pkg) return true;
+  const beside = dir(targetFile) === dir(analysis.filePath) || (!!analysis.packageName && analysisByFileOf(ctx).get(targetFile)?.packageName === analysis.packageName);
+  if (beside && nameWords(receiver).at(-1) === nameWords(path.split(/[.:$]+/).pop()!).at(-1)) return true;
   const memo = (ctx.memos.classesInSight ??= new Map());
   let seen = memo.get(analysis.filePath);
   if (!seen) {

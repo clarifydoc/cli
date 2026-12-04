@@ -64,14 +64,15 @@ describe("an untyped Java local links by a unique name only with the target's cl
     const held = file("elsewhere/Bench.java", [{ ...cls("Bench", 1, 9, [fn("run", 2, 8, [call("whistle.blow", 4)])]), properties: [{ name: "boss", type: "Referee?" }] }]);
     expect(targets([held])).toEqual(["Referee.blow"]);
   });
-  it("links within the caller's own directory or package", () => {
-    const sameDir = file("league/Fixture.java", [cls("Fixture", 1, 9, [fn("run", 2, 8, [call("whistle.blow", 3)])])]);
-    expect(targets([sameDir])).toEqual(["Referee.blow"]);
-    const samePackage = file("elsewhere/Bench.java", [cls("Bench", 1, 9, [fn("run", 2, 8, [call("whistle.blow", 3)])])]);
+  it("links within the caller's own directory or package when the receiver's last word is the class's", () => {
+    const staffDecl = file("league/RefereeStaff.java", [cls("RefereeStaff", 1, 9, [fn("rotate", 2, 2)])]);
+    const sameDir = file("league/Fixture.java", [cls("Fixture", 1, 9, [fn("run", 2, 8, [call("staff.rotate", 3), call("whistle.rotate", 4)])])]);
+    const linked = buildSymbolLinks([staffDecl, sameDir]).filter((l) => l.sourceSymbol.endsWith("run")).map((l) => l.callName);
+    expect(linked).toEqual(["staff.rotate"]);
+    const samePackage = file("elsewhere/Bench.java", [cls("Bench", 1, 9, [fn("run", 2, 8, [call("staff.rotate", 3)])])]);
     (samePackage as unknown as { packageName: string }).packageName = "league.club";
-    (decl as unknown as { packageName: string }).packageName = "league.club";
-    expect(targets([samePackage])).toEqual(["Referee.blow"]);
-    delete (decl as unknown as { packageName?: string }).packageName;
+    (staffDecl as unknown as { packageName: string }).packageName = "league.club";
+    expect(buildSymbolLinks([staffDecl, samePackage]).filter((l) => l.callName === "staff.rotate").map((l) => l.targetSymbol)).toEqual(["RefereeStaff.rotate"]);
   });
   it("links when the file names the class", () => {
     expect(targets([informed])).toEqual(["Referee.blow"]);
