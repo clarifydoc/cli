@@ -94,6 +94,16 @@ describe("symbol-linker — unique-global counts definitions, not files", () => 
     expect(from(buildSymbolLinks([decl, other, local, caller]), "run", "x.start")).toEqual([]);
   });
 
+  // A bare call in a file where several classes declare the name is no call of a free function of another file.
+  it("links a bare call to no function of another file where its own file's classes declare the name (C++)", () => {
+    const header = file("include/exec.hpp", "cpp", { functions: [fn("require", 3, 5)] });
+    const caller = file("src/blocking.cpp", "cpp", {
+      classes: [cls("Club", 1, 3, [fn("require", 2, 3)]), cls("Stadium", 4, 6, [fn("require", 5, 6)])],
+      functions: [fn("kickoff", 8, 10, [call("require", 9)])],
+    });
+    expect(from(buildSymbolLinks([header, caller]), "kickoff", "require")).toEqual([]);
+  });
+
   it("still links the one class declaring the method (control)", () => {
     const decl = file("League/Coaching.cs", "csharp", {
       classes: [cls("Coach", 1, 3, [fn("Drill", 2, 2)]), cls("Player", 4, 6, [fn("Sprint", 5, 5)])],

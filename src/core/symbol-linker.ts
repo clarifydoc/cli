@@ -1398,7 +1398,13 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
   if (written.length > 0 && written[written.length - 1] === leaf && written.length === parts.length) written.pop();
   const classes = (ctx.analysisAt ??= new Map(ctx.analyses.map((x) => [x.filePath, x]))).get(file)?.classes ?? [];
   for (let n = written.length; n >= 1; n--) {
-    const head = ctx.classAt.get(memberKey(file, written[n - 1]!));
+    // The written name is a class's own, or the last segment of a namespaced one a module alias shortens (`alias A.B.Modal`).
+    const named = written[n - 1]!;
+    const head = ctx.classAt.get(memberKey(file, named))
+      ?? (() => {
+        const ends = classes.filter((c) => c.name.endsWith(`.${named}`) || c.name.endsWith(`::${named}`));
+        return ends.length === 1 ? ends[0] : undefined;
+      })();
     if (!head) continue;
     const exact = syms.get(`${head.name}.${leaf}`);
     if (exact) return exact;
@@ -1429,6 +1435,8 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
  */
 function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<string> {
   const interfaces = new Set(classes.filter((c) => c.kind === "interface").map((c) => c.name));
+  const byName = new Map<string, ClassInfo>();
+  for (const c of classes) if (!byName.has(c.name)) byName.set(c.name, c);
   const parents = new Map<string, string[]>();
   for (const c of classes) {
     const list = parents.get(c.name) ?? [];
@@ -1436,17 +1444,33 @@ function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<st
     for (const i of c.implements) if (interfaces.has(bareClassName(i))) list.push(bareClassName(i));
     parents.set(c.name, list);
   }
+  // A type that has every method of an interface of the file answers to it where the language states no `implements`
+  // (Go's implicit interfaces): the interface is one more ancestor.
+  for (const iface of classes) {
+    if (iface.kind !== "interface" || iface.methods.length === 0) continue;
+    const wanted = iface.methods.map((m) => m.name);
+    for (const c of classes) {
+      if (c === iface || c.kind === "interface" || c.name === iface.name) continue;
+      const has = new Set(c.methods.map((m) => m.name));
+      if (wanted.every((n) => has.has(n))) parents.get(c.name)?.push(iface.name);
+    }
+  }
   const memo = new Map<string, Set<string>>();
   return (cls) => {
     let up = memo.get(cls);
     if (up) return up;
     up = new Set();
+    // A class nested in another stands under it: the owner's member is the one the name means from outside.
+    const own = byName.get(cls);
     const todo = [...(parents.get(cls) ?? [])];
+    if (own) for (const o of classes) if (o !== own && o.line <= own.line && own.endLine <= o.endLine && !(o.line === own.line && o.endLine === own.endLine)) todo.push(o.name);
     while (todo.length > 0) {
       const next = todo.pop()!;
       if (up.has(next) || next === cls) continue;
       up.add(next);
       todo.push(...(parents.get(next) ?? []));
+      const outer = byName.get(next);
+      if (outer) for (const o of classes) if (o !== outer && o.line <= outer.line && outer.endLine <= o.endLine && !(o.line === outer.line && o.endLine === outer.endLine)) todo.push(o.name);
     }
     memo.set(cls, up);
     return up;
@@ -6840,6 +6864,22 @@ function resolveCallToDefinitionBody(
       }
     }
   }
+  // A bare call in a nested class whose name several classes of the file declare (so no bare entry holds it): the member of the
+  // innermost enclosing class that has one, where the language lets an inner class see its owners' members.
+  if (!def && ownerClass && !isQualified && !reference && severalDeclared(symbolIndex, targetFile, leafName)
+    && !pluginFor(analysis.language)?.nestedClassesShareNothing) {
+    const around = analysis.classes
+      .filter((c) => c.name !== ownerClass && c.line <= call.line && call.line <= c.endLine)
+      .sort((a, b) => (a.endLine - a.line) - (b.endLine - b.line));
+    for (const outer of around) {
+      const hit = findMethodInClass(ctx, outer.name, sourceFile, leafName, undefined, callerSide());
+      if (hit) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", hit.file === sourceFile && hit.symbol.startsWith(`${outer.name}.`) ? "direct" : "inheritance");
+    }
+  }
+  // A bare call whose name several classes of its own file declare, and nothing above named one of them: it is no member
+  // call of any of them, and no function of another file takes it (a namespaced free function of that name elsewhere is
+  // what the call writes only when this file has no member of the name).
+  if (!def && !isQualified && !reference && call.kind === "internal" && targetFile === sourceFile && severalDeclared(symbolIndex, sourceFile, leafName)) return null;
   // `s = attrs` … `s()` in the same module: the function the alias names.
   if ((!def || def.reexport) && call.kind === "internal" && !isQualified) {
     const aliased = aliasedDefinition(ctx, targetFile, call.name, 0, new Set());
@@ -6919,6 +6959,15 @@ function resolveCallToDefinitionBody(
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: consumer, viaTypeFile: sourceFile });
       }
       def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : symbolIn(ctx, targetFile, leafName);
+      // Several classes of the file declare the name, so no bare entry holds it: the caller's own class (the one around
+      // the call, or the one a constructor function names) and its bases are the receiver's.
+      if (!def && !(consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) && severalDeclared(symbolIndex, targetFile, leafName)) {
+        const owner = ctx.classAt.has(memberKey(sourceFile, sourceSymbol)) ? sourceSymbol : callerClass(ctx, analysis, sourceSymbol, call.line);
+        const own = owner && ctx.classAt.has(memberKey(sourceFile, owner)) ? findMethodInClass(ctx, owner, sourceFile, leafName, undefined, callerSide()) : null;
+        if (own) {
+          return Object.assign(mkLink(own.file, own.symbol, own.line, "INFERRED", own.file === sourceFile && own.symbol.startsWith(`${owner}.`) ? "direct" : "inheritance"), { viaType: owner, viaTypeFile: sourceFile });
+        }
+      }
       // No class around the caller (an options-object component's method): `this` is the object the file's own
       // functions and the modules its imports put in scope make up (a Vue mixin's methods, `mixins: [stadiumActions]`).
       if (!def && !consumer && head === "this") {
@@ -7397,17 +7446,16 @@ function resolveCallToDefinitionBody(
     const exactDir = imp && packageScoped(analysis.language) ? ctx.importDirectory.exact(imp.source, sourceFile) : undefined;
     if (imp && exactDir !== undefined) {
       if (exactDir !== null) {
-        let found: { file: string; def: SymbolDef } | null = null;
-        let count = 0;
+        // The package's one declaration of the name; where a type's method shares it, the package-level one (`pkg.Name` names
+        // no method).
+        const hits: Array<{ file: string; def: SymbolDef }> = [];
         for (const filePath of packageFilesOf(ctx, exactDir, sourceFile)) {
           const d = symbolIndex.get(filePath)?.get(leafName);
-          if (d) {
-            count++;
-            if (count > 1) break;
-            found = { file: filePath, def: d };
-          }
+          if (d) hits.push({ file: filePath, def: d });
         }
-        if (count === 1 && found) return mkLink(found.file, found.def.name, found.def.line, "INFERRED", "import-dir");
+        const topLevel = hits.filter((h) => !h.def.name.includes("."));
+        const found = hits.length === 1 ? hits[0] : topLevel.length === 1 && call.name.split(".").length === 2 ? topLevel[0] : undefined;
+        if (found) return mkLink(found.file, found.def.name, found.def.line, "INFERRED", "import-dir");
       }
     } else if (imp) {
       const impFile = importPath(ctx, imp.source, sourceFile);

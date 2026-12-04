@@ -93,3 +93,106 @@ describe("a free function body that is a fixture's member when two classes decla
     }
   });
 });
+
+/** `callName -> targetSymbol` of every link made from `file`, over any files. */
+async function linksFrom(files: Record<string, string>, file: string): Promise<string[]> {
+  const dir = await mkdtemp(join(tmpdir(), "bare-members-"));
+  try {
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "repo", rel)), { recursive: true });
+      await writeFile(join(dir, "repo", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "repo"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    const summary = await loadReportSummary(join(dir, "out"));
+    return (summary.symbolLinks ?? []).filter((l) => l.sourceFile === file).map((l) => `${l.callName} -> ${l.targetSymbol}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+describe("a name several classes declare, called on the caller's own class or an enclosing one", () => {
+  it("links `this.init()` of a constructor function to its own class, never another's (JS)", async () => {
+    const club = [
+      "function Club(){this.init();}",
+      "Club.prototype.init=function(){}",
+      "function Academy(){this.init();}",
+      "Academy.prototype.init=function(){}",
+      "function Rink(){this.init();}",
+      "Rink.prototype.open=function(){}",
+      "",
+    ].join("\n");
+    const got = await linksFrom({ "club.js": club }, "club.js");
+    expect(got).toContain("this.init -> Club.init");
+    expect(got).toContain("this.init -> Academy.init");
+    expect(got.filter((l) => l.startsWith("this.init"))).toHaveLength(2);
+  });
+
+  it("links a bare call in a nested class to the enclosing class's member (Kotlin)", async () => {
+    const kt = [
+      "class GlContext {",
+      "    fun check(op: String) {}",
+      "    inner class RenderBuffer {",
+      "        fun draw() { check(\"draw\") }",
+      "    }",
+      "    inner class TextureBuffer {",
+      "        fun check(op: String) {}",
+      "    }",
+      "}",
+      "",
+    ].join("\n");
+    expect(await linksFrom({ "GlContext.kt": kt }, "GlContext.kt")).toContain("check -> GlContext.check");
+  });
+
+  it("takes the enclosing class's member where a nested class declares the name too (C++)", async () => {
+    const files = {
+      "src/cord.h": [
+        "class Cord {", " public:", "  unsigned size() const { return 1; }", " private:", "  class InlineRep {", "   public:", "    unsigned size() const { return 1; }", "  };", "};", "",
+      ].join("\n"),
+      "src/cord_test.cc": ["#include \"cord.h\"", "void check(Cord cord) {", "  cord.size();", "}", ""].join("\n"),
+    };
+    expect(await linksFrom(files, "src/cord_test.cc")).toContain("cord.size -> Cord.size");
+  });
+
+  it("keeps an interface's member for a receiver typed as the interface, its implementers declaring it too (Go)", async () => {
+    const files = {
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "pkg/filter/filter.go": [
+        "package filter", "",
+        "type Filter interface {", "\tSelect(col string) string", "\tIsEmpty() bool", "}", "",
+        "type FilterString struct{ Eq *string }", "",
+        "func (f FilterString) Select(col string) string { return col }",
+        "func (f FilterString) IsEmpty() bool            { return f.Eq == nil }", "",
+        "type FilterInt struct{ Eq *int }", "",
+        "func (f FilterInt) Select(col string) string { return col }",
+        "func (f FilterInt) IsEmpty() bool            { return f.Eq == nil }", "",
+      ].join("\n"),
+      "pkg/filter/filter_test.go": [
+        "package filter_test", "",
+        "import (", "\t\"testing\"", "", "\t\"example.com/league/pkg/filter\"", ")", "",
+        "func TestSelect(t *testing.T) {",
+        "\ttests := []struct {", "\t\tname   string", "\t\tfilter filter.Filter", "\t}{{\"a\", filter.FilterString{}}}",
+        "\tfor _, tt := range tests {", "\t\ttt.filter.Select(\"x\")", "\t}", "}", "",
+      ].join("\n"),
+    };
+    expect(await linksFrom(files, "pkg/filter/filter_test.go")).toContain("tt.filter.Select -> Filter.Select");
+  });
+
+  it("takes `pkg.Name` for the package's type, not a method of that name in the same package (Go)", async () => {
+    const files = {
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "git/ref.go": "package git\n\ntype RefName struct{ short string }\n\nfunc (r RefName) Short() string { return r.short }\n",
+      "git/commit.go": [
+        "package git", "",
+        "type Named interface {", "\tRefName() string", "}", "",
+        "type Commit struct{ ref string }", "",
+        "func (c Commit) RefName() string { return c.ref }", "",
+      ].join("\n"),
+      "app/main.go": [
+        "package app", "",
+        "import \"example.com/league/git\"", "",
+        "func Kickoff(name string) git.RefName {", "\treturn git.RefName(name)", "}", "",
+      ].join("\n"),
+    };
+    expect(await linksFrom(files, "app/main.go")).toContain("git.RefName -> RefName");
+  });
+});
