@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
-import { isHandedOnName, restoreHeldCalls } from "../extractors/shared/call-graph.js";
+import { isHandedOnName, isHeldBareCall, restoreHeldCalls } from "../extractors/shared/call-graph.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { manifestFor, pluginFor } from "../extractors/registry.js";
 
@@ -33,6 +33,7 @@ export function isConstructor(method: FunctionInfo, cls: ClassInfo): boolean {
 export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitive = false, factoryHeads: ReadonlySet<string> = new Set()): void {
   const language = analysis.language;
   const bareIsMember = pluginFor(language)?.explicitSelfMembers !== true;
+  const bareCallsAreMembers = manifestFor(language)?.bareCallsAreMembers === true;
   const fold = (n: string): string => (caseInsensitive ? n.toLowerCase() : n);
   const declared = (type: string | null | undefined): boolean => receiverTypeName(type, language) !== null;
   const classByName = new Map(analysis.classes.map((c) => [c.name, c]));
@@ -62,12 +63,12 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
     return names;
   };
 
-  const methodsOf = (cls: ClassInfo): Set<string> => {
+  const methodsOf = (cls: ClassInfo, classLevelOnly = false): Set<string> => {
     const names = new Set<string>();
     const seen = new Set<string>();
     for (let c: ClassInfo | undefined = cls; c && !seen.has(c.name); c = c.extends ? classByName.get(c.extends) : undefined) {
       seen.add(c.name);
-      for (const m of c.methods) if (!isConstructor(m, c)) names.add(fold(m.name));
+      for (const m of c.methods) if (!isConstructor(m, c) && (!classLevelOnly || m.classLevel)) names.add(fold(m.name));
     }
     return names;
   };
@@ -91,26 +92,35 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
     return classByName.has(head) || imported.has(fold(head)) || !bindsNames;
   };
 
-  const restore = (fn: FunctionInfo, members: ReadonlySet<string>, own: ReadonlySet<string>): void => {
+  const restore = (fn: FunctionInfo, members: ReadonlySet<string>, own: ReadonlySet<string>, owner?: ClassInfo): void => {
     const scope = scopeOf(fn, members);
     // A parameter of that name is a value handed in, not the import.
     const params = new Set(fn.params.map((p) => fold(p.name)));
-    restoreHeldCalls(
-      fn.calls,
-      (call) => (!call.name.includes(".") && importedFns.has(fold(call.name)) && !params.has(fold(call.name))) || factoryProduct(call.name, factoryHeads, params) || receiverIn(call.name, scope, fold, valuePaths) || ownMethodCall(call.name, own, bareIsMember, fold) || classReceiver(call.name, scope, fold, namesClass),
-    );
+    // A class method's bare call runs on the class: an instance method of the name is not what it calls.
+    const reachable = fn.classLevel && owner ? methodsOf(owner, true) : own;
+    restoreHeldCalls(fn.calls, (call) => {
+      if (isHeldBareCall(call)) {
+        // A bare name a scan dropped as noise: a member of the enclosing type or nothing. The import that binds the
+        // name is a library's (`format`), `::format(…)` names the global one, and the linker resolves the member
+        // among the type's overloads (`receiverType`), never among global functions.
+        if (!bareCallsAreMembers || call.globalScope || !owner || !ownMethodCall(call.name, reachable, bareIsMember, fold)) return false;
+        call.receiverType = owner.name;
+        return true;
+      }
+      return (!call.name.includes(".") && importedFns.has(fold(call.name)) && !params.has(fold(call.name))) || factoryProduct(call.name, factoryHeads, params) || receiverIn(call.name, scope, fold, valuePaths) || ownMethodCall(call.name, own, bareIsMember, fold) || classReceiver(call.name, scope, fold, namesClass);
+    });
   };
 
   const none: ReadonlySet<string> = new Set();
   for (const fn of analysis.functions) {
     // A callback written in place in a method (`settings.compareFn = (o) => this.clubs.filter(o)`) runs on its instance.
     const cls = isHandedOnName(fn.name) ? analysis.classes.filter((c) => fn.line >= c.line && fn.endLine <= c.endLine).sort((a, b) => a.endLine - a.line - (b.endLine - b.line))[0] : undefined;
-    restore(fn, cls ? membersOf(cls) : none, cls ? methodsOf(cls) : none);
+    restore(fn, cls ? membersOf(cls) : none, cls ? methodsOf(cls) : none, cls);
   }
   for (const cls of analysis.classes) {
     const members = membersOf(cls);
     const own = methodsOf(cls);
-    for (const m of cls.methods) restore(m, members, own);
+    for (const m of cls.methods) restore(m, members, own, cls);
   }
 }
 

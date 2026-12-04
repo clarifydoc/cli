@@ -1,6 +1,6 @@
 import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportInfo, ParamInfo, PropertyInfo, RouteInfo, RouteParamInfo, RouteResponseInfo, ScreenInfo, DataSourceInfo, EntityRelation, Language, SubComponentInfo, InteractiveElementInfo, DiBinding, EntryPointInfo, HttpClientRegistration, PathArgCall, TypeAliasInfo, MacroInfo, FileAnalysis, UiComponentInfo } from "../../../types/analysis.js";
 
-import { holdNoiseCall } from "../../shared/call-graph.js";
+import { holdBareNoiseCall, holdNoiseCall } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
 import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
@@ -1378,9 +1378,14 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
     if (CALL_NOISE.has(shortName) && !receiver?.keepNoise) {
       // `repo.delete(id)` on a declared repository is a project call, not
       // stdlib noise — held back until the receiver's type is known (see
-      // `holdNoiseCall`). A bare `delete(x)` / `print(x)` is held too: it comes back only where the enclosing
-      // type declares that name (`restoreTypedReceiverCalls`), so a suite's `format(…)` helper keeps its callers.
-      holdNoiseCall(calls, { name, kind: "internal", target: null, line, column, ...(receiver?.receiverCut ? { receiverCut: true as const } : {}) });
+      // `holdNoiseCall`). A bare `delete(x)` / `print(x)` is held too: it comes back only as a member of the type
+      // that declares that name (`restoreTypedReceiverCalls`), so a suite's `format(…)` helper keeps its callers.
+      const held = withArgs({ name, kind: "internal", target: null, line, column });
+      if (receiver?.receiverCut) held.receiverCut = true;
+      if (receiver?.receiverIsElement) held.receiverIsElement = true;
+      if (receiver?.fallbackName) held.fallbackName = receiver.fallbackName;
+      if (receiver?.globalScope) held.globalScope = true;
+      (name.includes(".") ? holdNoiseCall : holdBareNoiseCall)(calls, held);
       return;
     }
     keep(withArgs({ name, kind: "internal", target: null, line, column }));

@@ -16,6 +16,7 @@ import { HASH_DOCS } from "../../shared/doc-comment-specs.js";
  * this module must stay a leaf: types, frameworks.ts, package-manifests.ts and the other leaf rules it imports.
  */
 export const rubyManifest: LanguagePluginManifest = {
+  bareCallsAreMembers: true,
   docComments: HASH_DOCS,
   migrationFiles: rubyMigrationFiles,
   testCommand: rubyTestCommand,

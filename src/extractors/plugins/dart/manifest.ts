@@ -13,6 +13,7 @@ import { dartProjectCommands } from "./project-commands.js";
  * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
  */
 export const dartManifest: LanguagePluginManifest = {
+  bareCallsAreMembers: true,
   docComments: C_STYLE_DOCS,
   testCommand: dartTestCommand,
   projectCommands: dartProjectCommands,

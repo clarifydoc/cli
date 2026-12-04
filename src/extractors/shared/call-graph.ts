@@ -548,6 +548,24 @@ export function holdNoiseCall(results: CallInfo[], call: CallInfo): void {
   held.push({ index: results.length, call });
 }
 
+/**
+ * The held calls that are a BARE name a regex-style scan dropped as noise (`format(…)`, `open(…)`). They come back
+ * only as a member of the enclosing type, never because an import binds the name (a library's `format` is no
+ * function of the project).
+ */
+const HELD_BARE = new WeakSet<CallInfo>();
+
+/** `holdNoiseCall` for a bare name: marked, so `isHeldBareCall` tells it from a member call held back. */
+export function holdBareNoiseCall(results: CallInfo[], call: CallInfo): void {
+  HELD_BARE.add(call);
+  holdNoiseCall(results, call);
+}
+
+/** Is `call` a bare noise-named call held by `holdBareNoiseCall`? */
+export function isHeldBareCall(call: CallInfo): boolean {
+  return HELD_BARE.has(call);
+}
+
 /** The calls held back from `calls`, not yet restored (to adjust them in place; restoring stays `restoreHeldCalls`'s). */
 export function heldCallsOf(calls: CallInfo[]): readonly CallInfo[] {
   return HELD_NOISE_CALLS.get(calls)?.map((h) => h.call) ?? [];

@@ -13,6 +13,7 @@ import { swiftProjectCommands } from "./project-commands.js";
  * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
  */
 export const swiftManifest: LanguagePluginManifest = {
+  bareCallsAreMembers: true,
   docComments: C_STYLE_DOCS,
   // SwiftUI views are this language's screens: `SwiftUIPage`, not the web label a screen gets by default.
   screenFormLabel: "SwiftUI",

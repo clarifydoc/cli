@@ -2032,6 +2032,13 @@ export interface LanguagePluginManifest {
    */
   explicitSelfMembers?: boolean;
   /**
+   * A bare call of a name the scan drops as stdlib noise (`format(…)`, `open(…)`, `select(…)`) inside a type that
+   * declares a method of that name calls that method: the language writes a member call without a receiver and its
+   * scan names no other call this way (a path or builtin call — `::format`, `diesel::delete(…)`, `delete(map, k)` —
+   * is read as a bare name too in the languages that leave this unset, where it must stay dropped).
+   */
+  bareCallsAreMembers?: boolean;
+  /**
    * Every member call is named by its receiver from the head the source writes (`club.league.relegate`,
    * `items[0].league.relegate`, `this.club.x`), or says it is not (`CallInfo.receiverCut`): a name's first part is
    * then the receiver's own head, and a field of the caller's class or a module binding of that name types the
