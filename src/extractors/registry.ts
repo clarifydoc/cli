@@ -599,6 +599,15 @@ export function declaresSchemaTypes(language: string | undefined): boolean {
   return !!language && SCHEMA_TYPE_LANGUAGES.has(language);
 }
 
+/** Languages whose test cases are no link target (see `LanguagePluginManifest.testCasesAreNoLinkTarget`). */
+const NO_TEST_TARGET_LANGUAGES: ReadonlySet<string> = new Set(
+  ALL_MANIFESTS.filter((m) => m.testCasesAreNoLinkTarget).map((m) => m.language),
+);
+
+export function testCasesAreNoLinkTarget(language: string | undefined): boolean {
+  return !!language && NO_TEST_TARGET_LANGUAGES.has(language);
+}
+
 /** Languages whose imports name package directories (see `LanguagePluginManifest.importsNameDirectories`). */
 const DIRECTORY_IMPORT_LANGUAGES: ReadonlySet<string> = new Set(
   ALL_MANIFESTS.filter((m) => m.importsNameDirectories).map((m) => m.language),

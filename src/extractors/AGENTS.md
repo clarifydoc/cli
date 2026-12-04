@@ -37,6 +37,7 @@ across member metas) and the hook bundles — `ast`, `calls`, `complexity`, `sec
 `preprocess`, `apiContract`, `schemaFormat`, ….
 
 - `apiContract` (manifest) — the language describes an API rather than implementing it (OpenAPI, GraphQL SDL, WSDL, JSight, Protocol Buffers); `isApiContractLanguage()` is how core asks.
+- `testCasesAreNoLinkTarget` (manifest) — the language's test cases (`FunctionInfo.testCase` kind `case`) are run by a harness, never called (Robot): the symbol linker keeps them out of its definition index and the regex extractor out of the exports, so a keyword of the same title never resolves to one and the test keeps its plain title.
 - `schemaFormat` (manifest) — the language's classes are data shapes (SQL tables, Prisma models, a Core Data model), never types code constructs or calls; with `apiContract` languages they make `declaresSchemaTypes()`, which keeps those classes out of the symbol linker's indexes and type catalogs (functions — a stored procedure, a named query — stay targets).
 - Static data a tool reads on demand belongs on the manifest, never on the meta; manifests and metas are leaf modules (types, their own plugin code, leaf shared helpers — never core or the registry).
 - **Adding a language**: `plugins/<lang>/` with the domain extractors, a `manifest.ts` + `meta.ts` (meta spreads the manifest), the manifest in `ALL_MANIFESTS` and the meta in `LOADERS`; full checklist in [plugins/AGENTS.md](plugins/AGENTS.md).

@@ -238,13 +238,8 @@ export const robotSpec: RegexLangSpec = {
       const head = rowAt(lines, fn.line);
       const body = bodyRows(lines, fn.line, fn.endLine);
       fn.calls = callsOf(body, defs, python);
-      // A test is no keyword: named `suite › title` (as other languages name a test by its title path), so a call of
-      // the keyword of the same title never resolves to it.
-      if (head?.section === "tests") {
-        const title = fn.name;
-        fn.name = suite ? `${suite} › ${title}` : title;
-        fn.testCase = { title, path: suite ? [suite] : [], kind: "case" };
-      }
+      // A test keeps its plain title; its manifest (`testCasesAreNoLinkTarget`) keeps a keyword call off it.
+      if (head?.section === "tests") fn.testCase = { title: fn.name, path: suite ? [suite] : [], kind: "case" };
     }
     // `Suite Setup  Start Server`: a hook calling the keyword it names.
     for (const row of rows) {

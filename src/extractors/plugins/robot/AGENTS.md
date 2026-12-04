@@ -5,7 +5,7 @@ Reads `.robot` and `.resource` files with a regex front end (`RegexLangSpec`, `i
 ## Structure
 
 - `rows.ts` splits a file into sections (`*** Settings ***`, `Variables`, `Test Cases`/`Tasks`, `Keywords`) and rows of cells (a tab or two or more spaces, or ` | `); a `...` row continues the one above; comments and empty lines are no row. Read once per lines array.
-- A column-0 name in Test Cases is a test: a function with `testCase: { kind: "case" }`, named `suite › title` (the file stem and the title, as other languages name a test by its title path) so a call of a keyword with the same title never resolves to it. A column-0 name in Keywords is a user keyword (a plain function); `[Arguments]  ${a}  ${b}=1` are its parameters.
+- A column-0 name in Test Cases is a test: a function with `testCase: { kind: "case" }`, keeping its plain title (`testCase.path` holds the file stem). The manifest says `testCasesAreNoLinkTarget`, so the symbol linker keeps a test out of its definition index and out of the exports: a call of a keyword with the same title never resolves to it. A column-0 name in Keywords is a user keyword (a plain function); `[Arguments]  ${a}  ${b}=1` are its parameters.
 - `Suite Setup`, `Suite Teardown`, `Test Setup`, `Test Teardown` (and templates) in Settings are functions marked `kind: "hook"` calling their keyword.
 
 ## Calls

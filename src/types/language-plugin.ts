@@ -2467,6 +2467,12 @@ export interface LanguagePluginManifest {
    */
   importsNameDirectories?: boolean;
   /**
+   * The language's test cases (`FunctionInfo.testCase` of kind `case`) are run by a harness, never called: a keyword or
+   * call of the same name must not resolve to one (a Robot test titled like the keyword it exercises). The symbol
+   * linker keeps them out of its definition index; they stay rows of the file.
+   */
+  testCasesAreNoLinkTarget?: boolean;
+  /**
    * Migration files of this ecosystem's tools, recognised by path convention
    * (`db/migrate/<version>_<name>.rb`, Flyway's `V2__x.sql`): each rule names
    * the ecosystem and the migration, or returns null. Read for every

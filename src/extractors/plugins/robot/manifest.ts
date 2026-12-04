@@ -16,4 +16,6 @@ export const robotManifest: LanguagePluginManifest = {
   // A keyword of an imported resource or library is called by its bare name, as a Robot suite does.
   importsShareScope: true,
   caseInsensitiveNames: true,
+  // A test is run by Robot, never called: a keyword of the same title must not resolve to it.
+  testCasesAreNoLinkTarget: true,
 };

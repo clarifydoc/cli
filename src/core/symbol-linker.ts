@@ -37,7 +37,7 @@ import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector
 import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
 import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testFilePatternsFor } from "../extractors/registry.js";
+import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -1365,8 +1365,14 @@ function buildSymbolIndex(
     const twins = twinClassNames(analysis.classes);
     const fileSymbols: Map<string, SymbolDef> = twins ? new TwinKeyedMap<SymbolDef>() : new Map<string, SymbolDef>();
 
-    // Functions
+    // Functions (a test case a harness runs is no target of a call, for a language that says so)
+    const casesAreNoTarget = testCasesAreNoLinkTarget(analysis.language);
+    const caseNames = new Set<string>();
     for (const fn of analysis.functions) {
+      if (casesAreNoTarget && fn.testCase?.kind === "case") {
+        caseNames.add(fn.name);
+        continue;
+      }
       const prev = fileSymbols.get(fn.name);
       fileSymbols.set(fn.name, {
         name: fn.name,
@@ -1432,7 +1438,7 @@ function buildSymbolIndex(
     // Exports (fill in symbols not already captured by functions/methods)
     const exported = new Set<string>();
     for (const exp of analysis.exports) {
-      if (!fileSymbols.has(exp.name) && !schemaClasses?.has(exp.name)) {
+      if (!fileSymbols.has(exp.name) && !schemaClasses?.has(exp.name) && !caseNames.has(exp.name)) {
         exported.add(exp.name);
         fileSymbols.set(exp.name, {
           name: exp.name,

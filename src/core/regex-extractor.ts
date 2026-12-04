@@ -10,7 +10,7 @@ import {
   AFTER_CLASS_FUNCTIONS,
   type RegexLangSpec,
 } from "../extractors/plugins/shared/regex-base.js";
-import { regexSpecFor } from "../extractors/registry.js";
+import { regexSpecFor, testCasesAreNoLinkTarget } from "../extractors/registry.js";
 import type { ParsedFunctionSpan, ParsedStructure } from "../types/language-plugin.js";
 import { extractEntities, mergeEntities } from "../extractors/entities/index.js";
 import { isTestFile } from "./test-file-detector.js";
@@ -73,7 +73,9 @@ export function extractWithRegex(
   // The exports were read off the raw candidates: one a post-processor dropped (a call that looked like
   // a definition) must not stay exported, or a link lands on a function the file does not define.
   if (spec.postProcessFunctions || spec.postProcessClasses) {
-    const defined = new Set([...analysis.functions.map((f) => `${f.name}:${f.line}`), ...analysis.classes.map((c) => `${c.name}:${c.line}`)]);
+    // A test case a harness runs is no export either, for a language whose manifest says its cases are no link target.
+    const casesAreNoTarget = testCasesAreNoLinkTarget(analysis.language);
+    const defined = new Set([...analysis.functions.filter((f) => !(casesAreNoTarget && f.testCase?.kind === "case")).map((f) => `${f.name}:${f.line}`), ...analysis.classes.map((c) => `${c.name}:${c.line}`)]);
     analysis.exports = analysis.exports.filter((e) => (e.kind !== "function" && e.kind !== "class") || defined.has(`${e.name}:${e.line}`));
   }
   if (!parsed && spec.markLocalCalls) {
