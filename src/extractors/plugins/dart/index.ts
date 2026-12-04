@@ -1425,6 +1425,7 @@ export const dartSpec: RegexLangSpec = {
   postProcessFunctions: (lines, fns) => {
     // An unnamed extension's members are its type's (extensions.ts).
     applyDartExtensionReceivers(lines, fns);
+    inheritTestLocalTypes(fns);
     // Writes and throws of a free function (a method's are read with its class's fields below).
     for (const fn of fns) applyEffects(fn, dartMemberEffects(lines, fn, null, false));
     // Element types of collections the body builds or is handed, and `is` narrowing.
@@ -1460,3 +1461,25 @@ export const dartSpec: RegexLangSpec = {
   extractUiComponents: (lines, filePath, classes) => flutterUi(lines, filePath, classes).components,
   extractNavigationHelpers: flutterNavigationHelpers,
 };
+
+/**
+ * A test closure sees what the functions around it declare (`late UserService sut;` in `main`, assigned in `setUp`, read in each
+ * `test`): its `localTypes` take the enclosing functions' for the names it does not declare itself, the nearest enclosing first.
+ */
+function inheritTestLocalTypes(fns: FunctionInfo[]): void {
+  for (const fn of fns) {
+    if (!fn.testCase) continue;
+    const owners = fns.filter((o) => o !== fn && o.line <= fn.line && o.endLine >= fn.endLine && (o.line < fn.line || o.endLine > fn.endLine) && o.localTypes?.length).sort((a, b) => b.line - a.line);
+    if (!owners.length) continue;
+    const known = new Set((fn.localTypes ?? []).map((t) => t.name));
+    const inherited: NonNullable<FunctionInfo["localTypes"]> = [];
+    for (const o of owners) {
+      for (const t of o.localTypes!) {
+        if (known.has(t.name)) continue;
+        known.add(t.name);
+        inherited.push(t);
+      }
+    }
+    if (inherited.length) fn.localTypes = [...(fn.localTypes ?? []), ...inherited];
+  }
+}
