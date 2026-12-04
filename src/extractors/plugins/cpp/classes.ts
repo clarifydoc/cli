@@ -78,8 +78,12 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   const scopeAt: Array<string | undefined> = [];
   const nsAt = namespacesByLine(sourceLines, anonymousAt, scopeAt);
   for (const [row, names] of opened) {
+    const outer = nsAt[row] ?? scopeAt[row];
     nsAt[row] = joinNamespaces(nsAt[row], names);
-    if (names.includes("")) anonymousAt[row] = true;
+    if (!names.includes("")) continue;
+    anonymousAt[row] = true;
+    // `namespace league { namespace { … } }` on one line: the named ones around the anonymous one are its scope.
+    scopeAt[row] = joinNamespaces(outer, names.filter((n) => n !== ""));
   }
   qualifyNestedClasses(lines, classes, namespaces, nsAt);
   for (const cls of classes) {
