@@ -71,12 +71,12 @@ describe("a this-call and a function nested in another function", () => {
     expect(links(a)).toEqual([]);
   });
 
-  it("does not link self.read() of a free function through a class's base to the nested function", () => {
+  it("does not link self.lap() of a free function through a class's base to the nested function", () => {
     const a = file([
-      fn("arrayIndexOf", 1, 4), fn("read", 2, 2),
-      fn("tick", 6, 8, [call("self.read", 7)]),
+      fn("squadIndexOf", 1, 4), fn("lap", 2, 2),
+      fn("tick", 6, 8, [call("self.lap", 7)]),
     ]);
-    a.classes = [cls("Stream", 10, 11), cls("Readable", 12, 13, "Stream")];
+    a.classes = [cls("Club", 10, 11), cls("YouthClub", 12, 13, "Club")];
     expect(links(a).filter((l) => l.startsWith("tick"))).toEqual([]);
   });
 });

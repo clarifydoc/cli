@@ -1506,6 +1506,22 @@ function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<st
   };
 }
 
+/** A free function's symbol entry; `prev` is the entry an earlier declaration of the name left (overloads). */
+function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef): SymbolDef {
+  return {
+    name: fn.name,
+    line: fn.line,
+    endLine: fn.endLine,
+    returnType: overloadReturn(prev, fn.returnType),
+    ...(fn.declaredReturnType && !prev ? { declaredReturn: fn.declaredReturnType } : {}),
+    ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
+    ...(fn.generic && !prev ? { generic: fn.generic } : {}),
+    ...(passThroughIndex(fn) >= 0 && !prev ? { passesThrough: passThroughIndex(fn) } : {}),
+    ...(!prev && passThroughIndex(fn) < 0 && passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) >= 0
+      ? { passesElement: passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) } : {}),
+  };
+}
+
 /**
  * Build a per-file symbol index from all analyses.
  * Maps filePath → Map<symbolName → SymbolDef>
@@ -1529,18 +1545,7 @@ function buildSymbolIndex(
         continue;
       }
       const prev = fileSymbols.get(fn.name);
-      fileSymbols.set(fn.name, {
-        name: fn.name,
-        line: fn.line,
-        endLine: fn.endLine,
-        returnType: overloadReturn(prev, fn.returnType),
-        ...(fn.declaredReturnType && !prev ? { declaredReturn: fn.declaredReturnType } : {}),
-        ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
-        ...(fn.generic && !prev ? { generic: fn.generic } : {}),
-        ...(passThroughIndex(fn) >= 0 && !prev ? { passesThrough: passThroughIndex(fn) } : {}),
-        ...(!prev && passThroughIndex(fn) < 0 && passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) >= 0
-          ? { passesElement: passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf) } : {}),
-      });
+      fileSymbols.set(fn.name, functionDef(analysis, fn, prev));
     }
 
     // Class methods (store both qualified and unqualified names). A schema's
@@ -13483,7 +13488,7 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef
   const nested = (n: { parent: { line: number } | null; line: number }) => !!n.parent && n.parent.line < n.line;
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
   const top = named.filter((n) => !nested(n)).at(-1);
-  return top ? { name: top.name, line: top.line, endLine: top.endLine } : undefined;
+  return top ? functionDef(analysis!, top.fn) : undefined;
 }
 
 function symbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
