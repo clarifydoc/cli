@@ -22,6 +22,8 @@ class Match {
   operator std::string() const { return name; }
   operator bool() const;
   operator const Score*() const { return nullptr; }
+  operator unsigned int() const { return 1; }
+  operator long long() const { return 2; }
   std::string name;
 };
 Match::operator Score() const { return Score(); }
@@ -36,6 +38,10 @@ describe.each(Object.entries(readers))("C++ conversion operators (%s)", (_n, rea
     expect(all).toContain("operator std::string");
     expect(all).toContain("operator Score");
     expect(all).toContain("operator bool");
+    expect(all).toContain("operator unsigned int");
+    expect(all).toContain("operator long long");
+    expect(all).not.toContain("int");
+    expect(all).not.toContain("long");
     expect(all).not.toContain("string");
     expect(all).not.toContain("Score");
     expect(all).not.toContain("bool");
