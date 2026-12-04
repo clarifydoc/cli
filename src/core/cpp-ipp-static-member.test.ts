@@ -7,43 +7,41 @@ import { loadReportSummary } from "./report-payload.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
 
 /**
- * A static member called through its class (`garage::Car::loopback()`) is found on the file that declares the class,
- * not stopped at a `.ipp` fragment whose out-of-line constructors state a stub of the same class: the fragment may sit
- * nearer to the caller than the header, which must not decide.
+ * A static member called through a class (`pitch::Ground::home()`) that only its base declares is the base's, whichever
+ * file is nearer the caller: the `.ipp` fragment holding the class's out-of-line constructor states a stub of the same
+ * class (`ClassInfo.extension`), and a translation unit that includes every fragment must not make that stub the file
+ * the lookup stops at with no member.
  */
 const FILES: Record<string, string> = {
-  "include/garage/garage.hpp": [
+  "league/pitch/venue.hpp": [
     `#pragma once`,
-    `namespace garage {`,
-    `class Car {`,
-    ` public:`,
-    `  Car();`,
-    `  static Car loopback();`,
-    `};`,
-    `}  // namespace garage`,
+    `namespace league { namespace pitch {`,
+    `class Venue { public: static Venue home() { return Venue(); } };`,
+    `}}`,
     ``,
   ].join("\n"),
-  "include/garage/impl/garage.ipp": [
-    `#include "garage/garage.hpp"`,
-    `namespace garage {`,
-    `Car::Car()`,
-    `{`,
-    `}`,
-    ``,
-    `Car Car::loopback()`,
-    `{`,
-    `  Car tmp;`,
-    `  return tmp;`,
-    `}`,
-    `}  // namespace garage`,
+  "league/pitch/ground.hpp": [
+    `#pragma once`,
+    `#include "league/pitch/venue.hpp"`,
+    `namespace league { namespace pitch {`,
+    `class Ground : public Venue { public: Ground(); };`,
+    `}}`,
+    `#include "league/pitch/impl/ground.ipp"`,
     ``,
   ].join("\n"),
-  "src/all.cpp": [`#include "garage/impl/garage.ipp"`, ``].join("\n"),
-  "test/drive.cpp": [
-    `#include "garage/garage.hpp"`,
-    `void drive() {`,
-    `  namespace g = garage;`,
-    `  auto c = g::Car::loopback();`,
+  "league/pitch/impl/ground.ipp": [
+    `#include "league/pitch/ground.hpp"`,
+    `namespace league { namespace pitch {`,
+    `Ground::Ground() {}`,
+    `}}`,
+    ``,
+  ].join("\n"),
+  "league/all.cpp": [`#include "league/pitch/impl/ground.ipp"`, ``].join("\n"),
+  "league/pitch/impl/kickoff.cpp": [
+    `#include "league/pitch/ground.hpp"`,
+    `void kickoff() {`,
+    `  namespace pitch = league::pitch;`,
+    `  auto g = pitch::Ground::home();`,
     `}`,
     ``,
   ].join("\n"),
@@ -65,8 +63,8 @@ describe("C++ static member called from beside an .ipp fragment", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("links the static member of the class its header declares, though a translation unit includes the fragment", () => {
-    const t = summary.symbolLinks.filter((l) => l.sourceFile === "test/drive.cpp" && l.relation === "calls" && l.callName.endsWith(".loopback")).map((l) => `${l.targetFile} ${l.targetSymbol}`);
-    expect(t).toEqual(["include/garage/impl/garage.ipp Car.loopback"]);
+  it("links the base's static member through the class, not stopping at the fragment's stub", () => {
+    const t = summary.symbolLinks.filter((l) => l.sourceFile === "league/pitch/impl/kickoff.cpp" && l.relation === "calls" && l.callName.endsWith(".home")).map((l) => `${l.targetFile} ${l.targetSymbol}`);
+    expect(t).toEqual(["league/pitch/venue.hpp Venue.home"]);
   });
 });
