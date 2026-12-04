@@ -18,6 +18,7 @@ import { rustForeignBindings } from "./foreign-bindings.js";
  * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
  */
 export const rustManifest: LanguagePluginManifest = {
+  libraryNamespaces: ["std"],
   docComments: C_STYLE_DOCS,
   testDirectories: rustHarnessDirectories,
   migrationFiles: rustMigrationFiles,

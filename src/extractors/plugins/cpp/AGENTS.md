@@ -4,7 +4,7 @@ Reads C++ (`.h`, `.hpp`, `.hxx`, `.hh`, `.cpp`, `.cc`, `.cxx`, the template and 
 
 ## Files
 
-- `manifest.ts` — static tier: include scope, compilation database, overload ranking, `.h` reading variant (`readingVariant`), vendored banners; the scope rules are documented there.
+- `manifest.ts` — static tier: `libraryNamespaces` (`["std"]`: a name written through it is never a project function or type; Rust states the same), include scope, compilation database, overload ranking, `.h` reading variant (`readingVariant`), vendored banners; the scope rules are documented there.
 - `fragment-includes.ts` — a leaf: the `.def`/`.inc` extensions the plugin reads only where something includes them (`includedFragments`) and `includedFragmentPaths`, the paths a text writes in an `#include` of one; discovery asks it ([../../../core/fragment-files.ts](../../../core/fragment-files.ts)).
 - `index.ts` — the regex `RegexLangSpec` (patterns, `declarationCallPatterns`, direct-init and field-path calls); `meta.ts` wires it.
 - `antlr.ts` — the ANTLR front end: calls, locals, operators, iterators, maps, structured bindings, Qt string connects, callable fields.

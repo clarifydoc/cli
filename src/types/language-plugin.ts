@@ -1873,6 +1873,11 @@ export interface LanguagePluginManifest {
    */
   caseInsensitiveCallables?: boolean;
   /**
+   * Namespaces the language's own library owns (`["std"]`): a name written through one (`std::vector`, `std::fs::File`)
+   * is never a project's, whatever namespace the caller sits in.
+   */
+  libraryNamespaces?: readonly string[];
+  /**
    * A design file (Delphi `.dfm`/`.lfm`/`.fmx`): its root object names the
    * class its code unit declares (`object frmPlayers: TfrmPlayers`) and
    * describes that form's components. The linker never takes such a class as

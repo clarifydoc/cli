@@ -29,6 +29,7 @@ import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
+import { classEncloses } from "./class-nesting.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -1396,15 +1397,11 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
     written.push(part);
   }
   if (written.length > 0 && written[written.length - 1] === leaf && written.length === parts.length) written.pop();
-  const classes = (ctx.analysisAt ??= new Map(ctx.analyses.map((x) => [x.filePath, x]))).get(file)?.classes ?? [];
+  const classes = analysisByFileOf(ctx).get(file)?.classes ?? [];
   for (let n = written.length; n >= 1; n--) {
     // The written name is a class's own, or the last segment of a namespaced one a module alias shortens (`alias A.B.Modal`).
     const named = written[n - 1]!;
-    const head = ctx.classAt.get(memberKey(file, named))
-      ?? (() => {
-        const ends = classes.filter((c) => c.name.endsWith(`.${named}`) || c.name.endsWith(`::${named}`));
-        return ends.length === 1 ? ends[0] : undefined;
-      })();
+    const head = ctx.classAt.get(memberKey(file, named)) ?? classNamedBySuffix(ctx, file, classes, named);
     if (!head) continue;
     const exact = syms.get(`${head.name}.${leaf}`);
     if (exact) return exact;
@@ -1429,6 +1426,17 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
   return undefined;
 }
 
+/** The one class of `file` whose namespaced name ends in `.name` or `::name` (a module alias shortens it); several or none: undefined. */
+function classNamedBySuffix(ctx: LinkContext, file: string, classes: readonly ClassInfo[], name: string): ClassInfo | undefined {
+  const memo = (ctx.memos.classBySuffix ??= new Map());
+  const key = `${file}\0${name}`;
+  if (memo.has(key)) return memo.get(key);
+  const ends = classes.filter((c) => c.name.endsWith(`.${name}`) || c.name.endsWith(`::${name}`));
+  const found = ends.length === 1 ? ends[0] : undefined;
+  memo.set(key, found);
+  return found;
+}
+
 /**
  * For the classes of one file, a lookup of every class a class descends from (through `extends`, and `implements` of an
  * interface the file declares), transitively; built once per file, whatever the order the classes are declared in.
@@ -1446,13 +1454,15 @@ function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<st
   }
   // A type that has every method of an interface of the file answers to it where the language states no `implements`
   // (Go's implicit interfaces): the interface is one more ancestor.
+  const methodNames = new Map<ClassInfo, Set<string>>();
   for (const iface of classes) {
     if (iface.kind !== "interface" || iface.methods.length === 0) continue;
     const wanted = iface.methods.map((m) => m.name);
     for (const c of classes) {
       if (c === iface || c.kind === "interface" || c.name === iface.name) continue;
-      const has = new Set(c.methods.map((m) => m.name));
-      if (wanted.every((n) => has.has(n))) parents.get(c.name)?.push(iface.name);
+      let has = methodNames.get(c);
+      if (!has) methodNames.set(c, (has = new Set(c.methods.map((m) => m.name))));
+      if (wanted.every((n) => has!.has(n))) parents.get(c.name)?.push(iface.name);
     }
   }
   const memo = new Map<string, Set<string>>();
@@ -1463,14 +1473,14 @@ function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<st
     // A class nested in another stands under it: the owner's member is the one the name means from outside.
     const own = byName.get(cls);
     const todo = [...(parents.get(cls) ?? [])];
-    if (own) for (const o of classes) if (o !== own && o.line <= own.line && own.endLine <= o.endLine && !(o.line === own.line && o.endLine === own.endLine)) todo.push(o.name);
+    if (own) for (const o of classes) if (classEncloses(o, own)) todo.push(o.name);
     while (todo.length > 0) {
       const next = todo.pop()!;
       if (up.has(next) || next === cls) continue;
       up.add(next);
       todo.push(...(parents.get(next) ?? []));
       const outer = byName.get(next);
-      if (outer) for (const o of classes) if (o !== outer && o.line <= outer.line && outer.endLine <= o.endLine && !(o.line === outer.line && o.endLine === outer.endLine)) todo.push(o.name);
+      if (outer) for (const o of classes) if (classEncloses(o, outer)) todo.push(o.name);
     }
     memo.set(cls, up);
     return up;
@@ -1521,7 +1531,8 @@ function buildSymbolIndex(
     // The bare-name entries set from a method, and the classes behind each: a name two differently named classes
     // declare has no bare entry (which one a call means is not known; the first declared is no answer).
     const bareFromMethod = new Map<string, SymbolDef>();
-    const declarers = new Map<string, Set<string>>();
+    // The classes behind each bare method name: the first one as a string, a Set once a second one declares it.
+    const declarers = new Map<string, string | Set<string>>();
     for (const cls of schemaClasses ? [] : analysis.classes) {
       // The class itself
       fileSymbols.set(cls.name, {
@@ -1537,7 +1548,12 @@ function buildSymbolIndex(
         // its name does not mark (Dart's `Event.openPage`) is reached through its type only: by its
         // bare name it would be a candidate for every `x.openPage()` on a value.
         const bare = fileSymbols.get(method.name);
-        if (!method.isConstructor) (declarers.get(method.name) ?? declarers.set(method.name, new Set()).get(method.name)!).add(cls.name);
+        if (!method.isConstructor) {
+          const owned = declarers.get(method.name);
+          if (owned === undefined) declarers.set(method.name, cls.name);
+          else if (typeof owned === "string") { if (owned !== cls.name) declarers.set(method.name, new Set([owned, cls.name])); }
+          else owned.add(cls.name);
+        }
         if ((!bare || (bare.explicitOnly && !method.explicitInterface && bare.name === def.name)) && !method.isConstructor) {
           const entry: SymbolDef = {
             name: def.name,
@@ -1587,14 +1603,14 @@ function buildSymbolIndex(
     let ancestors: ((cls: string) => Set<string>) | undefined;
     for (const [name, def] of bareFromMethod) {
       const owners = declarers.get(name);
-      if (!owners || owners.size < 2 || fileSymbols.get(name) !== def) continue;
+      if (!owners || typeof owners === "string" || fileSymbols.get(name) !== def) continue;
       ancestors ??= familyAncestors(analysis.classes);
       let unrelated = 0;
       let root = "";
       for (const owner of owners) {
         const up = ancestors(owner);
         let derived = false;
-        for (const o of owners) if (o !== owner && up.has(o)) { derived = true; break; }
+        for (const u of up) if (u !== owner && owners.has(u)) { derived = true; break; }
         if (!derived) { unrelated++; root = owner; }
       }
       // One family: the entry is the root's member, even where a subclass was declared first.
@@ -2377,7 +2393,8 @@ function buildLeafCatalog(
       return root;
     };
     const several = symbolIndex instanceof SymbolIndexMap ? symbolIndex.several.get(filePath) : undefined;
-    const named: Array<[string, SymbolDef | undefined]> = [...syms].filter(([name]) => !name.includes("."));
+    const named: Array<[string, SymbolDef | undefined]> = [];
+    for (const entry of syms) if (!entry[0].includes(".")) named.push(entry);
     for (const name of several ?? []) named.push([name, undefined]);
     for (const [name, bare] of named) {
       const roots = new Set((methods.get(name) ?? []).map((cls) => rootOf(cls, name)));
@@ -2707,6 +2724,12 @@ interface LinkMemos {
   typeFile: Map<string, string | null>;
   importedFiles: Map<string, string[]>;
   includeClosure: Map<string, Set<string>>;
+  /** `classNamedBySuffix` per (file, name). */
+  classBySuffix?: Map<string, ClassInfo | undefined>;
+  /** `visibleImports` per file (only for `importsShareScope` languages); callers only read the lists. */
+  visibleImports?: Map<string, readonly ImportInfo[]>;
+  /** `namespaceImports` per file. */
+  namespaceImports?: Map<string, { directives: ImportInfo[]; declared: Map<string, ImportInfo> }>;
   callableMembers: Map<string, boolean>;
   /** `importPath` per (importing file, source); the answer reads nothing the run changes. */
   importPath: Map<string, string | null>;
@@ -4874,7 +4897,7 @@ function buildMemberTypes(
           }
         }
         // `other::Valve` beside the file's own anonymous-namespace `Valve`: not that class.
-        if (point.typeFile && type && declaredInOtherNamespace({ typeName: point.typeName, typeFile: point.typeFile }, type, point.typeName, (n) => classToFiles.has(n), (f, n) => declAt.get(memberKey(f, n)))) {
+        if (point.typeFile && type && declaredInOtherNamespace({ typeName: point.typeName, typeFile: point.typeFile }, type, point.typeName, a.language, (n) => classToFiles.has(n), (f, n) => declAt.get(memberKey(f, n)))) {
           const other = fileOf(point.typeName, a.filePath, true);
           point.typeFile = other && other !== a.filePath ? other : null;
         }
@@ -6802,11 +6825,13 @@ function resolveCallToDefinitionBody(
   // previously distinguishable only by `linkConfidence`, which is a different
   // question. Whoever sets `def` sets this.
   let defStrategy: SymbolLinkStrategy = "direct";
+  // The bare name several classes of the target file declare (so the file has no bare entry for it).
+  const severalHere = !isQualified && !reference && severalDeclared(symbolIndex, targetFile, leafName);
   if (!def && !isQualified && !bareIsFunction) {
     def = symbolIn(ctx, targetFile, leafName);
     // Several classes of the file declare the name (so it has no bare entry) and a language lets a free function's body be
     // another class's member: the one declaring class the caller's own test suite (`FunctionInfo.testCase.path`) states is it.
-    if (!def && !reference && call.kind === "internal" && targetFile === sourceFile && severalDeclared(symbolIndex, targetFile, leafName)
+    if (!def && severalHere && call.kind === "internal" && targetFile === sourceFile
       && pluginFor(analysis.language)?.bareCallsHideReceivers) {
       const suite = new Set(findEnclosingCallable(ctx, analysis, sourceSymbol)?.testCase?.path ?? []);
       const named = analysis.classes.filter((c) => suite.has(c.name) && c.methods.some((m) => m.name === leafName && !m.isConstructor));
@@ -6866,7 +6891,7 @@ function resolveCallToDefinitionBody(
   }
   // A bare call in a nested class whose name several classes of the file declare (so no bare entry holds it): the member of the
   // innermost enclosing class that has one, where the language lets an inner class see its owners' members.
-  if (!def && ownerClass && !isQualified && !reference && severalDeclared(symbolIndex, targetFile, leafName)
+  if (!def && ownerClass && severalHere
     && !pluginFor(analysis.language)?.nestedClassesShareNothing) {
     const around = analysis.classes
       .filter((c) => c.name !== ownerClass && c.line <= call.line && call.line <= c.endLine)
@@ -6879,7 +6904,7 @@ function resolveCallToDefinitionBody(
   // A bare call whose name several classes of its own file declare, and nothing above named one of them: it is no member
   // call of any of them, and no function of another file takes it (a namespaced free function of that name elsewhere is
   // what the call writes only when this file has no member of the name).
-  if (!def && !isQualified && !reference && call.kind === "internal" && targetFile === sourceFile && severalDeclared(symbolIndex, sourceFile, leafName)) return null;
+  if (!def && severalHere && call.kind === "internal" && targetFile === sourceFile) return null;
   // `s = attrs` … `s()` in the same module: the function the alias names.
   if ((!def || def.reexport) && call.kind === "internal" && !isQualified) {
     const aliased = aliasedDefinition(ctx, targetFile, call.name, 0, new Set());
@@ -7906,7 +7931,7 @@ function receiverDeclaredType(
   const asDeclared = (type: string | null | undefined): string | null => {
     if (!type) return null;
     const bare = receiverTypeName(type, lang);
-    const path = bare ? writtenTypePath(type, bare) : null;
+    const path = bare ? writtenTypePath(type, bare, lang) : null;
     if (path) return path;
     if (bare && type.includes(".")) {
       const dotted = new RegExp(`(?:^|[^\\w.])((?:[A-Za-z_]\\w*\\.)+${escapeRegex(bare)})(?![\\w.])`).exec(type)?.[1];
@@ -8237,14 +8262,46 @@ function namespacedFunction(
  */
 function visibleImports(ctx: LinkContext, analysis: FileAnalysis): readonly ImportInfo[] {
   if (!manifestFor(analysis.language as Language)?.importsShareScope) return analysis.imports;
+  const memo = (ctx.memos.visibleImports ??= new Map());
+  const known = memo.get(analysis.filePath);
+  if (known) return known;
   const closure = includeClosure(ctx, analysis.filePath);
-  if (closure.size < 2) return analysis.imports;
-  const out = [...analysis.imports];
-  for (const file of closure) {
-    const included = file === analysis.filePath ? undefined : ctx.analysisByFile?.get(file);
-    if (included && included.language === analysis.language) out.push(...included.imports);
+  let out: readonly ImportInfo[] = analysis.imports;
+  if (closure.size >= 2) {
+    const all = [...analysis.imports];
+    for (const file of closure) {
+      const included = file === analysis.filePath ? undefined : ctx.analysisByFile?.get(file);
+      if (included && included.language === analysis.language) all.push(...included.imports);
+    }
+    out = all;
   }
+  memo.set(analysis.filePath, out);
   return out;
+}
+
+/** The namespace directives (`using namespace a::b;`) and the one-name declarations (`using ::a::f;`, by name) among a file's visible imports. */
+function namespaceImports(ctx: LinkContext, analysis: FileAnalysis): { directives: ImportInfo[]; declared: Map<string, ImportInfo> } {
+  const memo = (ctx.memos.namespaceImports ??= new Map());
+  const known = memo.get(analysis.filePath);
+  if (known) return known;
+  const directives: ImportInfo[] = [];
+  const declared = new Map<string, ImportInfo>();
+  for (const i of visibleImports(ctx, analysis)) {
+    if (NAMESPACE_PATH.test(i.source) && (i.source.includes("::") || i.specifiers.join() === i.source)) directives.push(i);
+    const leaf = i.specifiers.length === 1 ? i.specifiers[0]! : undefined;
+    if (leaf === undefined || declared.has(leaf)) continue;
+    const path = i.source.replace(/^::/, "");
+    if (path.endsWith(`::${leaf}`) && path.split("::").length > 1) declared.set(leaf, i);
+  }
+  const out = { directives, declared };
+  memo.set(analysis.filePath, out);
+  return out;
+}
+
+/** Is `path` (`std::vector`) inside a namespace the language's library owns (`LanguagePluginManifest.libraryNamespaces`)? */
+function inLibraryNamespace(language: string | undefined, path: string): boolean {
+  const owned = language ? manifestFor(language as Language)?.libraryNamespaces : undefined;
+  return !!owned && owned.some((ns) => path === ns || path.startsWith(`${ns}::`));
 }
 
 /** `league`, `league::util`: a namespace path as a C++ qualifier or `using namespace` directive writes it. */
@@ -8289,15 +8346,15 @@ function functionThroughNamespace(
   if (isQualified) {
     const path = call.receiverType?.trim().replace(/^::/, "");
     if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
-    // `std` is no project namespace: the caller's scope never makes a `std::` name a project function's.
-    if (path === "std" || path.startsWith("std::")) return null;
+    // A library namespace (`std`) is no project namespace: the caller's scope never makes its names a project function's.
+    if (inLibraryNamespace(analysis.language, path)) return null;
     return namespacedFunction(ctx, analysis, outward(`${path}::${leafName}`));
   }
   // `using namespace league::util;`: an import naming a namespace, not a file.
-  const directives = visibleImports(ctx, analysis).filter((i) => NAMESPACE_PATH.test(i.source) && (i.source.includes("::") || i.specifiers.join() === i.source));
+  const { directives, declared } = namespaceImports(ctx, analysis);
   // `using ::lib::Name;` names the one function the bare call means: the enclosing namespaces are not searched for it.
-  const declared = visibleImports(ctx, analysis).find((i) => i.specifiers.length === 1 && i.specifiers[0] === leafName && i.source.replace(/^::/, "").endsWith(`::${leafName}`) && i.source.replace(/^::/, "").split("::").length > 1);
-  if (declared) return namespacedFunction(ctx, analysis, [declared.source.replace(/^::/, "")]);
+  const declaredImport = declared.get(leafName);
+  if (declaredImport) return namespacedFunction(ctx, analysis, [declaredImport.source.replace(/^::/, "")]);
   const candidates = [...(callerNs ? outward(leafName).slice(0, -1) : []), ...directives.map((d) => `${d.source}::${leafName}`)];
   return candidates.length > 0 ? namespacedFunction(ctx, analysis, candidates) : null;
 }
@@ -10957,7 +11014,7 @@ function typeRefFor(
   const ref = typeRefForInner(ctx, typeName, sourceFile, projectId, watched, written);
   // A type written through a namespace (`other::Valve`) is never a class of an anonymous namespace that is not
   // that namespace's: the file's own `Valve` stays out of it, whatever the bare name resolves to.
-  const answer = ref && written && declaredInOtherNamespace(ref, written, typeName, (n) => ctx.classFiles.has(n), (f, n) => ctx.classAt.get(memberKey(f, n))) ? null : ref;
+  const answer = ref && written && declaredInOtherNamespace(ref, written, typeName, ctx.languageOf.get(sourceFile), (n) => ctx.classFiles.has(n), (f, n) => ctx.classAt.get(memberKey(f, n))) ? null : ref;
   if (!scopeAsked) memo.set(memoKey, answer ? { ...answer } : null);
   return answer;
 }
@@ -10966,10 +11023,11 @@ function declaredInOtherNamespace(
   ref: { typeName: string; typeFile: string },
   written: string,
   typeName: string,
+  language: string | undefined,
   hasClass: (name: string) => boolean,
   classOf: (file: string, name: string) => FileAnalysis["classes"][number] | undefined,
 ): boolean {
-  const path = writtenTypePath(written, typeName);
+  const path = writtenTypePath(written, typeName, language);
   if (!path) return false;
   const segments = path.split("::");
   if (segments.length < 2 || hasClass(path) || !segments.slice(0, -1).every((s) => /^[a-z_]/.test(s))) return false;
@@ -11010,7 +11068,7 @@ function typeRefForInner(
   typeName = dealias(ctx, typeName, sourceFile);
   const reexported = reexportedType(ctx, typeName, sourceFile);
   if (reexported) return reexported;
-  const namespaced = namespacedTypeRef(ctx, writtenTypePath(written, typeName) ?? typeName, sourceFile, scope);
+  const namespaced = namespacedTypeRef(ctx, writtenTypePath(written, typeName, ctx.languageOf.get(sourceFile)) ?? typeName, sourceFile, scope);
   if (namespaced !== undefined) return namespaced;
   const named = written
     ? packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), consumer)
@@ -12218,12 +12276,12 @@ function namespaceScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: 
 }
 
 /** The qualified path a declared type spells for `typeName` (`league::Club` in `const league::Club&`), when it spells one. */
-function writtenTypePath(written: string | null | undefined, typeName: string): string | null {
+function writtenTypePath(written: string | null | undefined, typeName: string, language: string | undefined): string | null {
   if (!written || !written.includes("::")) return null;
   const leaf = typeName.split("::").pop()!;
   for (const m of written.matchAll(/(?<![\w:])(?:::\s*)?((?:[A-Za-z_]\w*\s*::\s*)+[A-Za-z_]\w*)/g)) {
     const path = m[1]!.replace(/\s+/g, "");
-    if (path.split("::").pop() === leaf && !path.startsWith("std::")) return path;
+    if (path.split("::").pop() === leaf && !inLibraryNamespace(language, path)) return path;
   }
   return null;
 }

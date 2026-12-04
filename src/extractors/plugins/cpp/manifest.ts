@@ -55,6 +55,7 @@ export function cppTupleElements(returnType: string): string[] | null {
 }
 
 export const cppManifest: LanguagePluginManifest = {
+  libraryNamespaces: ["std"],
   tupleElementsOf: cppTupleElements,
   bindsStructFields: true,
   docComments: C_STYLE_DOCS,

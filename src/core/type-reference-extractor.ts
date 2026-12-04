@@ -13,6 +13,7 @@ import {
   type TypeRefContext,
 } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
+import { classEncloses } from "./class-nesting.js";
 import { dropShadowed } from "../extractors/shared/type-ref-helpers.js";
 import { declaredSupertypes } from "./typed-receivers.js";
 
@@ -104,7 +105,7 @@ function outerShadows(classes: readonly ClassInfo[]): (cls: ClassInfo) => Readon
   const generic = classes.filter((c) => boundNames(c));
   if (generic.length === 0) return () => undefined;
   const statics = classes.filter((c) => c.seesOuterTypeParameters === false);
-  const holds = (o: ClassInfo, c: ClassInfo): boolean => o !== c && o.line <= c.line && c.endLine <= o.endLine && (o.line < c.line || c.endLine < o.endLine);
+  const holds = classEncloses;
   return (cls) => {
     let out: Set<string> | undefined;
     for (const o of generic) {
