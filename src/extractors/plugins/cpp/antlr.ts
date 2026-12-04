@@ -2,6 +2,7 @@ import { Token, TerminalNode, type ParserRuleContext, type ParseTree } from "ant
 import type { BuildMacros, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { CPP14Lexer } from "../../../parsers/antlr/cpp/CPP14Lexer.js";
 import {
+  AliasDeclarationContext,
   BinaryExpressionContext,
   ClassSpecifierContext,
   CompoundStatementContext,
@@ -327,12 +328,13 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         tokenCalls(stream.slice(first.tokenIndex, ctx.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), CPP_TOKENS, calls);
         continue;
       }
-    } else if (calls && (ctx instanceof DeclaratorContext || ctx instanceof ParameterDeclarationContext || ctx instanceof SimpleDeclarationContext)) {
-      // A parameter or a local the body may call (`auto kick = [](int x) { … };`, `std::function<int(int)> kick`).
+    } else if (calls && (ctx instanceof DeclaratorContext || ctx instanceof ParameterDeclarationContext || ctx instanceof SimpleDeclarationContext || ctx instanceof AliasDeclarationContext)) {
+      // A parameter or a local the body may call (`auto kick = [](int x) { … };`, `std::function<int(int)> kick`), or a type name
+      // the block declares (`using set = …;`, `typedef … set;`): `set(1, 2)` constructs that type, never calls a function `set`.
       const bound = localBinding(ctx);
       if (bound) (bindings.get(calls) ?? bindings.set(calls, []).get(calls)!).push(bound);
       const templates = scopeOf(calls).templates;
-      for (const [name, stated] of declaredValues(ctx)) {
+      for (const [name, stated] of ctx instanceof AliasDeclarationContext ? [] : declaredValues(ctx)) {
         const declared = templates ? withoutTemplateTypes(stated, templates) : stated;
         const map = objects.get(calls) ?? objects.set(calls, new Map()).get(calls)!;
         scopeOf(calls).locals.set(name, declared);
@@ -786,7 +788,7 @@ function macroArgumentCalls(args: MacroArgumentsContext, stream: readonly Token[
  * and a qualified name. Without the headers `Engine kick` may read as two specifiers and no declarator: the name is
  * then the last specifier, after a type.
  */
-function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | SimpleDeclarationContext): LocalBinding | null {
+function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | SimpleDeclarationContext | AliasDeclarationContext): LocalBinding | null {
   let name: Token | null = null;
   let scope: ParserRuleContext | null = null;
   const parameter = (decl: ParameterDeclarationContext): ParserRuleContext | null => {
@@ -796,7 +798,10 @@ function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | Sim
     }
     return null;
   };
-  if (ctx instanceof ParameterDeclarationContext) {
+  if (ctx instanceof AliasDeclarationContext) {
+    name = ctx.Identifier().symbol;
+    scope = blockScope(ctx);
+  } else if (ctx instanceof ParameterDeclarationContext) {
     if (ctx.declarator() || ctx.abstractDeclarator()) return null;
     name = specifierName(ctx.declSpecifierSeq());
     scope = name && parameter(ctx);
@@ -810,7 +815,7 @@ function localBinding(ctx: DeclaratorContext | ParameterDeclarationContext | Sim
     if (parent instanceof InitDeclaratorContext || parent instanceof ConditionContext || parent instanceof ForRangeDeclarationContext || parent instanceof ExceptionDeclarationContext) {
       if (declaresFunction(ctx)) return null;
       for (let up = parent.parent; up; up = up.parent) {
-        if (up instanceof SimpleDeclarationContext && typedefs(up)) return null;
+        // A block-local typedef (`typedef Set set;`) binds its name as an alias does.
         if (up instanceof SimpleDeclarationContext || up instanceof CompoundStatementContext) break;
       }
       scope = blockScope(parent);

@@ -13,6 +13,8 @@ const POINTER = /\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\(/g;
 const LAMBDA = /\bauto\s*[&*]*\s*([A-Za-z_]\w*)\s*=\s*\[/g;
 /** `std::function<int(int)> kick`: a value that is called. */
 const FUNCTION_VALUE = /\b(?:std\s*::\s*)?function\s*<[^;{}]*>\s*[&*]*\s*([A-Za-z_]\w*)\b(?!\s*::)/g;
+/** `using set = std::set<int>;` / `typedef std::set<int> set;`: a type name the block declares; `set(1, 2)` constructs it. */
+const ALIAS_NAME = /\busing\s+([A-Za-z_]\w*)\s*=|\btypedef\b[^;{}]*?\b([A-Za-z_]\w*)\s*;/g;
 
 /**
  * The regex reading of what the ANTLR front end marks `CallInfo.boundLocally`: a bare call of a name the function
@@ -64,6 +66,10 @@ function bindingsOf(code: readonly string[], fn: FunctionInfo): Binding[] {
     for (const re of [POINTER, LAMBDA, FUNCTION_VALUE]) {
       re.lastIndex = 0;
       for (const m of text.matchAll(re)) found.push([m[1]!, m.index + m[0].length - m[1]!.length]);
+    }
+    for (const m of text.matchAll(ALIAS_NAME)) {
+      const name = m[1] ?? m[2]!;
+      found.push([name, m.index + m[0].lastIndexOf(name)]);
     }
     found.sort((a, b) => a[1] - b[1]);
     let at = 0;
