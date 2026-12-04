@@ -941,7 +941,16 @@ export function collectLocalTypes(
         const calls = fromCalls.get(alias.text) ?? fromCalls.set(alias.text, new Map()).get(alias.text)!;
         const from = `${fact.type}.__enter__()`;
         calls.set(from, { from, awaited: false });
-      } else untyped.add(alias.text);
+      } else {
+        // `with open_report(league) as r:` — the factory's declared result is the manager, so `r` is what that
+        // result's `__enter__()` returns; the linker types the chain and leaves it untyped where nothing is declared.
+        const call = initializerCall(expr);
+        if (call && !call.awaited) {
+          const calls = fromCalls.get(alias.text) ?? fromCalls.set(alias.text, new Map()).get(alias.text)!;
+          const from = `${call.from}.__enter__()`;
+          calls.set(from, { from, awaited: false });
+        } else untyped.add(alias.text);
+      }
       return true;
     },
     // `except LeagueError as e:` — the caught class.

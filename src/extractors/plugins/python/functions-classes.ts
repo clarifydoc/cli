@@ -435,6 +435,8 @@ export class PythonExtractor extends FunctionClassExtractor {
 
     if (body) {
       const parsed = this.parseFunctionsIn(body);
+      // `def __enter__(self): return self` states no annotation, yet it is what `with Club() as c` binds: the class.
+      for (const p of parsed) if (!p.fn.returnType && ENTER_METHOD.test(p.fn.name) && returnsOnlySelf(p)) p.fn.returnType = name;
       for (const p of parsed) methods.push(p.fn);
       // Value flow: `self.<attr>` the class assigns (that no method shadows) is a field a call may run.
       const receivers = parsed.map((p) => ({ p, selfName: instanceParam(p, true) }));
@@ -561,6 +563,15 @@ function propertyMembers(parsed: readonly ParsedFunction[], declared: readonly P
 }
 
 const isPropertyMember = (p: ParsedFunction): boolean => p.fn.decorators.some((d) => PROPERTY_DECORATOR.test(d.trim()));
+
+const ENTER_METHOD = /^__a?enter__$/;
+
+/** True when the method has a `return` and every one returns its instance parameter, unwrapped. */
+function returnsOnlySelf(p: ParsedFunction): boolean {
+  const self = instanceParam(p);
+  const returns = self ? p.node.childForFieldName("body")?.descendantsOfType("return_statement").filter((r): r is Node => !!r) ?? [] : [];
+  return returns.length > 0 && returns.every((r) => r.namedChild(0)?.type === "identifier" && r.namedChild(0)?.text === self);
+}
 
 /** The value of a function's last `return`. */
 function lastReturned(p: ParsedFunction): Node | null {
