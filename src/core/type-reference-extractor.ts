@@ -87,8 +87,8 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
     if (!prop.type) continue;
     const at = refs.length;
     emitTypeRefs(prop.type, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${prop.name}` }, refs);
-    // A static member never sees its class's type parameters, as a static method does not.
-    dropShadowed(refs, at, prop.isStatic ? undefined : shadow);
+    // A member the reader says never sees its class's type parameters (a static field) keeps them as project names.
+    dropShadowed(refs, at, prop.seesOuterTypeParameters === false ? undefined : shadow);
   }
 
   for (const method of cls.methods ?? []) {
@@ -98,12 +98,12 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
 
 /**
  * The type parameters of the classes a class is declared inside (a Java inner class reads its outer class's), built
- * once per file. A class a plugin marks `staticNested` sees none of them, and neither do the classes inside it.
+ * once per file. A class a plugin says does not see them (`seesOuterTypeParameters: false`) sees none of them, and neither do the classes inside it.
  */
 function outerShadows(classes: readonly ClassInfo[]): (cls: ClassInfo) => ReadonlySet<string> | undefined {
   const generic = classes.filter((c) => boundNames(c));
   if (generic.length === 0) return () => undefined;
-  const statics = classes.filter((c) => c.staticNested);
+  const statics = classes.filter((c) => c.seesOuterTypeParameters === false);
   const holds = (o: ClassInfo, c: ClassInfo): boolean => o !== c && o.line <= c.line && c.endLine <= o.endLine && (o.line < c.line || c.endLine < o.endLine);
   return (cls) => {
     let out: Set<string> | undefined;
@@ -142,8 +142,8 @@ function emitFunctionRefs(
   }
   if (fn.returnType) emitTypeRefs(fn.returnType, "return", ctx, refs);
   // `pick<Player>(p: Player): Player`: the name is the function's placeholder, whatever class of that name the project has.
-  // A static member never sees its class's type parameters (`class Squad<Player> { static make(p: Player) }`).
-  const outer = fn.isStatic ? undefined : classShadow;
+  // A member the reader says never sees its class's type parameters (`class Squad<Player> { static make(p: Player) }`).
+  const outer = fn.seesOuterTypeParameters === false ? undefined : classShadow;
   dropShadowed(refs, start, own && outer ? new Set([...own, ...outer]) : own ?? outer);
   // A test suite describing a type (`RSpec.describe Club do`) exercises it.
   if (fn.testCase?.subject) emitTypeRefs(fn.testCase.subject, "variable", ctx, refs);

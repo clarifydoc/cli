@@ -1858,6 +1858,8 @@ export interface FunctionInfo {
   reactiveGetter?: "computed" | "watch";
   /** A `static` method of its class: `this` inside it is the class, not an instance. Set by the JS/TS plugin; omitted otherwise. */
   isStatic?: true;
+  /** Whether the member sees the type parameters of its class, stated per language: `false` for a Java or TypeScript `static` method, `true` for a C# one (each closed generic type has its own statics). Omitted: the default, it does. */
+  seesOuterTypeParameters?: boolean;
   /** Declared on a pointer receiver (Go `func (c *Club) Sign()`): only the pointer type's method set holds it. Omitted for a value receiver and for languages without the distinction. */
   pointerReceiver?: true;
   /**
@@ -2219,6 +2221,8 @@ export interface PropertyInfo {
   isReadonly: boolean;
   /**
    * Attributes/annotations on the member, full text with arguments
+  /** As `FunctionInfo.seesOuterTypeParameters`, for a field (a Java, TypeScript or Kotlin companion static is `false`, a C# one `true`). */
+  seesOuterTypeParameters?: boolean;
    * (`Required`, `JsonPropertyName("start_date")`). Optional; populated by
    * plugins that read them (C#), consumed by the request-schema pass.
    */
@@ -2397,7 +2401,8 @@ export interface ClassInfo {
    * A class declared inside another that has no access to the outer class's type parameters (a Java `static` nested
    * class or a nested interface, enum or record; a Kotlin nested class that is not `inner`). Omitted otherwise.
    */
-  staticNested?: true;
+  seesOuterTypeParameters?: boolean;
+  /** What the source wrote above the class (annotations, attributes, decorators, with their arguments); never a plugin's own marker. */
   decorators: string[];
   methods: FunctionInfo[];
   properties: PropertyInfo[];

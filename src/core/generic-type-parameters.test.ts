@@ -63,6 +63,7 @@ public class Generic<Car> {
   public <Player> Player pick(Player p) { Player q = p; return q; }
   public Player real(Player p) { return p; }
   public class Inner { private Car held; }
+  public static Car spare(Car c) { return c; }
   public static class Nested { private Car kept; }
 }
 `,
@@ -139,6 +140,7 @@ func real(_ p: Player) -> Car { return Car() }
   public Car Held;
   public Player Pick<Player>(Player p) { return p; }
   public Player Real(Player p) { return p; }
+  public static Car Spare(Car c) { return c; }
 }
 `,
 };
@@ -184,11 +186,12 @@ describe("generic type parameters are not type references", () => {
   });
 
   it("Java: skips the method's and the class's placeholders", () => {
-    // `Inner` sees the outer `Car`; a `static` `Nested` does not.
-    expect(edges("Generic.java")).toEqual(["Generic->Player", "Nested->Car"]);
+    // `Inner` sees the outer `Car`; a `static` `Nested` does not, and neither does a `static` method.
+    expect(edges("Generic.java")).toEqual(["Generic->Car", "Generic->Player", "Nested->Car"]);
   });
 
   it("C#: skips the method's and the class's placeholders", () => {
+    // Each closed generic type has its own statics: a `static` method sees the class's `Car` too.
     expect(edges("Generic.cs")).toEqual(["Generic->Player"]);
   });
 

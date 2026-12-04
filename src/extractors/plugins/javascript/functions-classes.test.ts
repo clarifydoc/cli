@@ -93,7 +93,7 @@ describe("class properties — decorators, optional marker, parameter properties
       { name: "age", type: "number", visibility: null, isStatic: false, isReadonly: false, decorators: ["IsOptional()", "IsInt()"], isRequired: false },
       { name: "tags", type: "string[]", visibility: null, isStatic: false, isReadonly: false, decorators: [], isRequired: false },
       { name: "secret", type: "string", visibility: "private", isStatic: false, isReadonly: false, decorators: [], isRequired: true },
-      { name: "VERSION", type: null, visibility: null, isStatic: true, isReadonly: false, decorators: [], isRequired: false },
+      { name: "VERSION", type: null, visibility: null, isStatic: true, seesOuterTypeParameters: false, isReadonly: false, decorators: [], isRequired: false },
     ]);
   });
 

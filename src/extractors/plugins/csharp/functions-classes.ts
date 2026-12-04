@@ -188,6 +188,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
             isStatic: this.hasModifier(member, "static"),
             isReadonly: this.hasModifier(member, "readonly"),
           };
+          if (prop.isStatic) prop.seesOuterTypeParameters = true;
           // `[Required]` / `[JsonPropertyName("x")]` and the C# 11 `required`
           // modifier are what a request schema needs; only set when present so
           // the per-file JSON of attribute-less models is unchanged in shape.
@@ -230,6 +231,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
                   isStatic: this.hasModifier(member, "static"),
                   isReadonly: this.hasModifier(member, "readonly"),
                 };
+                if (prop.isStatic) prop.seesOuterTypeParameters = true;
                 properties.push(prop);
                 // CommunityToolkit `[ObservableProperty] private string _clubName;`: the generator adds the public
                 // property `ClubName` (a leading `_` / `m_` dropped, the first letter capitalized) over the field.
@@ -384,6 +386,8 @@ export class CSharpExtractor extends FunctionClassExtractor {
       ...typeParameterNamesField(node),
     };
     if (!body && this.hasModifier(node, "abstract")) fn.abstract = true;
+    // Each closed generic type has its own statics: a `static` method sees its class's type parameters.
+    if (this.hasModifier(node, "static")) fn.seesOuterTypeParameters = true;
     const explicit = node.namedChildren.find((c) => c.type === "explicit_interface_specifier");
     if (explicit) {
       const iface = explicit.text.replace(/<.*$/s, "").replace(/\.\s*$/, "").trim().replace(/^global::/, "").replace(/.*[.:]/, "");

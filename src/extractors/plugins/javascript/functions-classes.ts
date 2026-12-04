@@ -3729,7 +3729,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             line: member.startPosition.row + 1,
             endLine: member.endPosition.row + 1,
             ...(typeParameterNames ? { typeParameterNames } : {}),
-            ...(member.children.some((c) => c.type === "static") ? { isStatic: true as const } : {}),
+            ...(member.children.some((c) => c.type === "static") ? { isStatic: true as const, seesOuterTypeParameters: false as const } : {}),
             // `get size() {…}` / `set size(v) {…}` is one property, never two overloads (`FunctionInfo.accessor`).
             ...(accessorOf(member) ? { accessor: accessorOf(member)! } : {}),
             ...(localTypes ? { localTypes } : {}),
@@ -3923,6 +3923,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
    */
   private parseField(member: Node): PropertyInfo {
     const isJsField = member.type === "field_definition";
+    const isStatic = isJsField ? member.children.some((c) => c.type === "static") : member.text.includes("static ");
     const nameNode = member.childForFieldName(isJsField ? "property" : "name");
     const propName = nameNode?.text ?? "unknown";
     let declared = typeParameterBound(member, member.childForFieldName("type")?.text?.replace(/^:\s*/, "") ?? null);
@@ -3940,7 +3941,8 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       name: propName,
       type,
       visibility: nameNode?.type === "private_property_identifier" ? "private" : this.getVisibility(member),
-      isStatic: isJsField ? member.children.some((c) => c.type === "static") : member.text.includes("static "),
+      isStatic,
+      ...(isStatic ? { seesOuterTypeParameters: false as const } : {}),
       isReadonly: member.text.includes("readonly "),
       // Field decorators are children of the field (unlike a method's,
       // which sit beside it in the class body) — class-validator and

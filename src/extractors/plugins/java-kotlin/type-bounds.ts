@@ -64,6 +64,12 @@ function headType(text: string): string | null {
   return t.length > 0 ? t : null;
 }
 
+/** Whether a Java method or field declares the `static` modifier (annotations on it are not read as one). */
+export function isStaticJavaMember(member: Node): boolean {
+  const modifiers = member.children.find((c) => c.type === "modifiers")?.text ?? "";
+  return /(?:^|\s)static(?:\s|$)/.test(modifiers.replace(/@\w+(?:\([^)]*\))?/g, ""));
+}
+
 /**
  * Whether a nested type reads its outer class's type parameters: a Java inner (non-`static`) class and a Kotlin
  * `inner class` do; a `static` class, a nested interface, enum, record or annotation (implicitly static), anything

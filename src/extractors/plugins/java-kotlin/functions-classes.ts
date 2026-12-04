@@ -19,7 +19,7 @@ import { javalinSparkAccess } from "./routes/javalin-spark.js";
 import { expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
 import { withCallNarrowing } from "./call-hooks.js";
 import { typeVariableArgs } from "./arg-kinds.js";
-import { boundedType, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
+import { boundedType, isStaticJavaMember, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { anonymousBaseOf, anonymousClassName, anonymousRefinesDeclared, isAnonymousClassCreation, mayHoldAnonymousClass } from "./java-anonymous.js";
 import { kotlinDelegationCall, kotlinSuperConstruction } from "./kotlin-delegation.js";
@@ -146,7 +146,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       ) {
         const at = classes.length;
         this.pushClass(member, classes, lang);
-        if (!seesOuterTypeParameters(member, owner, lang)) classes[at]!.staticNested = true;
+        if (!seesOuterTypeParameters(member, owner, lang)) classes[at]!.seesOuterTypeParameters = false;
         this.walkNestedClasses(member, classes, lang);
       }
     }
@@ -413,7 +413,10 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         member.type === "constructor_declaration" ||
         member.type === "secondary_constructor"
       ) {
-        methods.push(this.parseMethod(member, lang, interfaceMembers));
+        const method = this.parseMethod(member, lang, interfaceMembers);
+        // A Java `static` method never sees its class's type parameters.
+        if (lang === "java" && isStaticJavaMember(member)) method.seesOuterTypeParameters = false;
+        methods.push(method);
       } else if (
         member.type === "field_declaration" ||
         member.type === "property_declaration" ||
@@ -446,6 +449,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         // `@JsonProperty("x")` / `@NotNull` — what the request schema reads.
         const attrs = this.extractAnnotations(member).map((a) => a.replace(/\s+/g, " "));
         if (attrs.length > 0) prop.decorators = attrs;
+        if (prop.isStatic) prop.seesOuterTypeParameters = false;
         // The DI key the field is injected by (`@Autowired @Qualifier("disk")`,
         // `@Inject @Named("x")`), and — for an untyped Kotlin property — the
         // type its delegate or initializer states (`by inject<Repo>()`,
@@ -494,8 +498,14 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         const inner = this.findChildByType(member, "class_body");
         const before = methods.length;
         if (inner) this.collectMembers(inner, lang, methods, properties, null, interfaceMembers);
-        // A companion's functions are called on the class (`Logger.create()`), never on an instance.
-        if (member.type === "companion_object") for (let i = before; i < methods.length; i++) methods[i]!.classLevel = true;
+        // A companion's functions are called on the class (`Logger.create()`), never on an instance, and see no type parameter of it.
+        if (member.type === "companion_object") {
+          for (let i = before; i < methods.length; i++) {
+            methods[i]!.classLevel = true;
+            methods[i]!.seesOuterTypeParameters = false;
+          }
+          for (let i = fieldsBefore; i < properties.length; i++) properties[i]!.seesOuterTypeParameters = false;
+        }
       }
     }
   }
