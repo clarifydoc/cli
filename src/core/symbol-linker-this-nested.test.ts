@@ -80,3 +80,28 @@ describe("a this-call and a function nested in another function", () => {
     expect(links(a).filter((l) => l.startsWith("tick"))).toEqual([]);
   });
 });
+
+describe("a this-call between the methods of an object a function returns", () => {
+  // `export default (id) => ({ setLineup(x) { … }, kickoff() { this.setLineup(…) } })`: the methods nest in the
+  // factory by their spans, but the factory returns them as the object's members, which is what `this` is.
+  const factory = (members: FunctionInfo["returnedMembers"]) => {
+    const outer = fn("default", 1, 9);
+    outer.returnedMembers = members;
+    return file([outer, fn("setLineup", 2, 4), fn("kickoff", 5, 8, [call("this.setLineup", 6)])]);
+  };
+
+  it("links this.setLineup() to the sibling method the factory returns inline", () => {
+    const found = links(factory([{ key: "setLineup", kind: "inline" }, { key: "kickoff", kind: "inline" }]));
+    expect(found).toContain("kickoff: this.setLineup -> setLineup:2");
+  });
+
+  it("links it when the factory returns the local function under its own name", () => {
+    const found = links(factory([{ key: "setLineup", local: "setLineup", kind: "function" }]));
+    expect(found).toContain("kickoff: this.setLineup -> setLineup:2");
+  });
+
+  it("does not link a nested function the factory does not return", () => {
+    const found = links(factory([{ key: "kickoff", kind: "inline" }]));
+    expect(found.filter((l) => l.startsWith("kickoff"))).toEqual([]);
+  });
+});

@@ -13587,18 +13587,26 @@ function macroBodyLinks(
  * name's last declaration that is not nested stands (none: no symbol). Nesting is read from the line spans
  * (`nestedScopesOf`) and counts only where the inner function starts on a later line than the outer: a minified
  * file's members share one line, which of them holds the others is a guess, and dropping those lost right links
- * (a one-line `function outer(){ function lap(){} }` keeps its `this.lap()` link knowingly). A file where nothing
- * nests, and a bare entry that is no free function, answer as `symbolIn` does.
+ * (a one-line `function outer(){ function lap(){} }` keeps its `this.lap()` link knowingly). A function its holder
+ * returns as a member of an object (`FunctionInfo.returnedMembers`: `() => ({ lap() {…}, run() { this.lap() } })`)
+ * is a member of that object, which is what `this` is in its siblings. A file where nothing nests, and a bare entry
+ * that is no free function, answer as `symbolIn` does.
  */
 function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
   const def = symbolIn(ctx, file, name);
   if (!def) return def;
   const analysis = analysisByFileOf(ctx).get(file);
   const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
-  const nested = (n: { parent: { line: number } | null; line: number }) => !!n.parent && n.parent.line < n.line;
+  const nested = (n: ScopeNode) => !!n.parent && n.parent.line < n.line && !returnedAsMember(n);
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
   const top = named.filter((n) => !nested(n)).at(-1);
   return top ? functionDef(analysis!, top.fn) : undefined;
+}
+
+/** Whether the function holding `n` returns it as a member of an object literal: inline, or a local under a key. */
+function returnedAsMember(n: ScopeNode): boolean {
+  const name = n.fn.name;
+  return !!n.parent?.fn.returnedMembers?.some((m) => (m.kind === "inline" ? m.key : m.kind === "function" ? (m.local ?? m.key) : null) === name);
 }
 
 /** A symbol of `file` by name — case-insensitively where the file's language names callables so. */
