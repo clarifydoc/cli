@@ -2,6 +2,7 @@ import type { FileAnalysis, ArchLayer, Language, LayerViolation, RuleVerdict } f
 import { isApiContractLanguage } from "../extractors/registry.js";
 import { folderRolePrefix, isTestFile } from "./test-file-detector.js";
 import { matchesAnyGlob, type ArchitectureOverrides } from "./project-config.js";
+import { markersOf } from "./markers.js";
 
 /** A layer token as a path segment — `.` counts as a separator so dotted
  *  .NET-style directories (`League.Models`) and file suffixes (`webpack.config.js`)
@@ -545,7 +546,7 @@ export function layerEvidenceAll(
     // it is still an alternate layer beside its path's, which is what judges its imports.
     out.push({ layer: "ui", reason: `it registers ${n(registered, "route")} other files serve — the top of the stack, as a routes folder is`, agrees: ["ui", "services"] });
   }
-  const entities = a.classes.filter((c) => c.markers?.includes("entity")).map((c) => c.name);
+  const entities = a.classes.filter((c) => markersOf(c).includes("entity")).map((c) => c.name);
   if (entities.length) out.push({ layer: "data", reason: `it defines the ${entities.length === 1 ? "entity" : "entities"} ${entities.slice(0, 3).join(", ")}`, agrees: ["data"], strong: true });
   const queries = a.dataSources.filter((d) => d.kind === "database").length + a.dataMutations.filter((m) => m.kind === "db-write").length;
   // Not evidence on its own for the primary layer (entry and wiring files touch the database too), but it is

@@ -456,7 +456,7 @@ function addIndexedCalls(fn: FunctionInfo, lines: readonly string[], type: (expr
       const name = `${m[1]!.replace(/\s+/g, "").replace(/^self\./, "")}[].${after[1]}`;
       if (have.has(`${ln}:${name}`)) continue;
       have.add(`${ln}:${name}`);
-      fn.calls.push({ name, kind: "internal", target: null, line: ln, column: m.index!, receiverType: cls });
+      fn.calls.push({ name, kind: "internal", target: null, line: ln, column: m.index!, receiverType: cls, receiverIsElement: true });
     }
   }
 }

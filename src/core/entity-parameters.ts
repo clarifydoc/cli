@@ -1,5 +1,6 @@
 import type { DataSourceInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
 import { innermostAt, spansOf } from "./api-route-symbol-links.js";
+import { markersOf } from "./markers.js";
 
 /**
  * A helper whose statement queries the model its caller hands it:
@@ -46,7 +47,7 @@ export function expandEntityParameters(analyses: readonly FileAnalysis[], links:
   const entities = new Set<string>();
   for (const a of analyses) {
     for (const c of a.classes ?? []) {
-      const d = c.markers ?? [];
+      const d = markersOf(c);
       if (d.includes("entity") || d.includes("table")) entities.add(c.name.split(/\.|::/).pop()!);
     }
   }

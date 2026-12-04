@@ -243,6 +243,7 @@ export function addExpressionReceiverCalls(
         line: ln,
         column: f.column,
         receiverType: f.type,
+        receiverIsElement: true,
       };
       fn.calls.push(call);
     }

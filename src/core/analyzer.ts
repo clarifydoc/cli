@@ -2254,7 +2254,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // `.some()` short-circuits, so this is near-free on projects that do have them.
   const hasEntities = allAnalyses.some((a) =>
     a.classes?.some((c) => {
-      const d = c.markers;
+      const d = markersOf(c);
       return !!d && (d.includes("entity") || d.includes("table") || d.includes("enum"));
     }),
   );
@@ -4561,6 +4561,7 @@ import { readSourceRevision } from "./source-revision.js";
 import { importSarif } from "./sarif-import.js";
 import { assessCoverage } from "./coverage.js";
 import { applyExtractPatterns } from "./config-patterns.js";
+import { markersOf } from "./markers.js";
 
 /**
  * The source texts of the analyzed files: what per-file analysis read, else

@@ -197,7 +197,7 @@ function addAccessCalls(fn: FunctionInfo, code: readonly string[], lists: Readon
       const name = `${m[1]}[].${m[2]}`;
       if (have.has(`${ln}:${name}`)) continue;
       have.add(`${ln}:${name}`);
-      fn.calls.push({ name, kind: "internal", target: null, line: ln, column: m.index!, receiverType: type });
+      fn.calls.push({ name, kind: "internal", target: null, line: ln, column: m.index!, receiverType: type, receiverIsElement: true });
     }
   });
 }

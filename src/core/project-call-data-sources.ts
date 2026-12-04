@@ -1,4 +1,5 @@
 import type { FileAnalysis, SymbolLink, SymbolLinkStrategy } from "../types/analysis.js";
+import { markersOf } from "./markers.js";
 
 /**
  * Database data sources (and `db-write` mutations) that are really calls into the project's own code.
@@ -100,6 +101,6 @@ function isPersistenceBoundary(target: FileAnalysis | undefined, symbol: string)
   const cls = target.classes?.find((c) => c.name === className);
   if (!cls) return false;
   if (cls.kind === "interface") return true;
-  const markers = cls.markers ?? [];
+  const markers = markersOf(cls);
   return markers.includes("entity") || markers.includes("table");
 }

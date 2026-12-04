@@ -1,5 +1,6 @@
 import type { DataSourceInfo, FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { innermostAt, SELF_CALL, spansOf } from "./api-route-symbol-links.js";
+import { markersOf } from "./markers.js";
 
 /**
  * A mixin's access on its own receiver:
@@ -49,7 +50,7 @@ export function bindMixinSelfAccess(
   const entities = new Set<string>();
   for (const a of analyses) {
     for (const c of a.classes ?? []) {
-      const d = c.markers ?? [];
+      const d = markersOf(c);
       if (d.includes("entity") || d.includes("table")) entities.add(leafOf(c.name));
     }
   }

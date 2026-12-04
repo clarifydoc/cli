@@ -263,7 +263,7 @@ function callName(node: TSNode, text: string): PatternCallName | null {
   if (!suffix.args && suffix.trailing && steps.every((s) => s.kind === "id")) {
     const ids = steps as Array<Extract<CalleeStep, { kind: "id" }>>;
     if (NOT_A_CALL.has(ids[0]!.name) || /^[A-Z]/.test(leaf.name)) return null;
-    return { name: ids.map((s) => s.name).join("."), leafName: leaf.name, line: ids[0]!.line, column: ids[0]!.column };
+    return markElementReceiver({ name: ids.map((s) => s.name).join("."), leafName: leaf.name, line: ids[0]!.line, column: ids[0]!.column }, steps);
   }
   return markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps);
 }

@@ -49,6 +49,7 @@ import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { markersOf } from "./markers.js";
 
 interface SymbolDef {
   name: string;
@@ -9366,7 +9367,7 @@ function elementHop(ctx: LinkContext, before: InjectionPoint, previous: ChainSeg
 function promotedMemberPoint(ctx: LinkContext, className: string, classFile: string, name: string, searching: Set<string>): InjectionPoint | null {
   const mark = memberKey(classFile, className);
   if (searching.has(mark)) return null;
-  const embedded = (ctx.classAt.get(mark)?.properties ?? []).filter((p) => p.markers?.includes("embedded"));
+  const embedded = (ctx.classAt.get(mark)?.properties ?? []).filter((p) => markersOf(p).includes("embedded"));
   if (embedded.length === 0) return null;
   searching.add(mark);
   try {
@@ -13164,7 +13165,7 @@ function promotedFieldType(
   name: string,
   searching: Set<string>,
 ): { type: string; file: string } | null | undefined {
-  const embedded = (ctx.classAt.get(memberKey(classFile, className))?.properties ?? []).filter((p) => p.markers?.includes("embedded"));
+  const embedded = (ctx.classAt.get(memberKey(classFile, className))?.properties ?? []).filter((p) => markersOf(p).includes("embedded"));
   if (embedded.length === 0) return undefined;
   const mark = memberKey(classFile, className);
   if (searching.has(mark)) return undefined;
@@ -13199,7 +13200,7 @@ function promotedMethod(
   method: string,
   seen: Set<string>,
 ): { file: string; symbol: string; line: number } | null | undefined {
-  const embedded = (ctx.classAt.get(memberKey(classFile, className))?.properties ?? []).filter((p) => p.markers?.includes("embedded"));
+  const embedded = (ctx.classAt.get(memberKey(classFile, className))?.properties ?? []).filter((p) => markersOf(p).includes("embedded"));
   if (embedded.length === 0) return undefined;
   const language = ctx.languageOf.get(classFile);
   const found: Array<{ file: string; symbol: string; line: number }> = [];
