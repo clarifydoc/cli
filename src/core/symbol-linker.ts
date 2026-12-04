@@ -4066,7 +4066,10 @@ function classNameMember(
     // or from a module it extends (`Club.table` for `extend Standings`).
     // (Not through a nested owner path: the base lookup finds a class by its bare name, which namesakes share.)
     if (!methodName.includes(".") && !nestedRange) {
-      for (const filePath of eligible) {
+      // A stub that only extends a class declared elsewhere (a C++ `.ipp` of out-of-line constructors) is no declaration
+      // of it: it comes after the file that declares the class, whatever order the candidates sort in.
+      const declaringFirst = [...eligible.filter((f) => !ctx.classAt.get(memberKey(f, declaredClass))?.extension), ...eligible.filter((f) => ctx.classAt.get(memberKey(f, declaredClass))?.extension)];
+      for (const filePath of declaringFirst) {
         if (!ctx.classAt.has(memberKey(filePath, declaredClass))) continue;
         const inherited = findMethodInClass(ctx, declaredClass, filePath, methodName, undefined, "class");
         if (!inherited) {
