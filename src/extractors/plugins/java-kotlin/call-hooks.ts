@@ -45,7 +45,7 @@ function resolveJvmCallName(node: Node): string | null {
  * superclass's. Named as the construction `new Club` / `new Base` the linker settles by argument kinds. An
  * outer-instance `outer.super(…)`, an enum or record (no `extends`) and a class extending nothing name none.
  */
-function chainedConstructorName(node: Node): string | null {
+export function chainedConstructorName(node: Node): string | null {
   if (node.childForFieldName("object")) return null;
   const keyword = node.childForFieldName("constructor")?.type ?? node.children.find((c) => c.type === "this" || c.type === "super")?.type;
   let cls: Node | null = node.parent;

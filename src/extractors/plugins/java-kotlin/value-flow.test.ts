@@ -749,3 +749,53 @@ describe("a Kotlin constructor field and a builder's element type name the platf
     expect(await flows({ ...project, "cup/Match.kt": body("cup", ["import league.Consumer"]) })).toEqual([]);
   });
 });
+
+describe("a chained constructor hands its arguments on", () => {
+  it("Java: this(…) reaches the field the other constructor stores it in", async () => {
+    const files = {
+      "league/Whistle.java": [
+        "package league;",
+        "public class Whistle {",
+        "    private final Runnable blow;",
+        "    public Whistle(Runnable blow) { this(blow, 1); }",
+        "    public Whistle(Runnable blow, int times) { this.blow = blow; }",
+        "    public void sound() { blow.run(); }",
+        "}",
+      ].join("\n"),
+      "league/Referee.java": [
+        "package league;",
+        "public class Referee {",
+        "    void kickoff() {}",
+        "    void decoy() {}",
+        "    void start() { Whistle w = new Whistle(this::kickoff); w.sound(); }",
+        "}",
+      ].join("\n"),
+    };
+    const out = links(await analyzeAll(files, "java"), "value-flow");
+    expect(out).toContain("Whistle.sound: blow.run -> Referee.java::Referee.kickoff");
+    expect(out.filter((l) => l.includes("decoy"))).toEqual([]);
+  });
+
+  it("Kotlin: a secondary constructor's : this(…) reaches the property the primary one stores it in", async () => {
+    const files = {
+      "league/Whistle.kt": [
+        "package league",
+        "class Whistle(private val blow: () -> Unit, times: Int) {",
+        "    constructor(blow: () -> Unit) : this(blow, 1)",
+        "    fun sound() { blow() }",
+        "}",
+      ].join("\n"),
+      "league/Referee.kt": [
+        "package league",
+        "class Referee {",
+        "    fun kickoff() {}",
+        "    fun decoy() {}",
+        "    fun start() { val w = Whistle(::kickoff); w.sound() }",
+        "}",
+      ].join("\n"),
+    };
+    const out = links(await analyzeAll(files, "kotlin"), "value-flow");
+    expect(out).toContain("Whistle.sound: blow -> Referee.kt::Referee.kickoff");
+    expect(out.filter((l) => l.includes("decoy"))).toEqual([]);
+  });
+});

@@ -33,3 +33,4 @@ Each file's own rules are in its header comment; this page is the map and the ru
 ## Testing
 
 Beside each extractor `<name>.test.ts`; route behaviour in `routes/*.test.ts`. Fixtures: the C# ASP.NET one and `sample-microservices` under `test-fixtures/`.
+- A constructor's `: this(…)` / `: base(…)` is a call row `new Club` (the linker picks the constructor by argument kinds); its value-flow facts state the chained arguments as `arg` facts of that row, so a function handed to the one-argument constructor reaches the field the chained one stores it in.

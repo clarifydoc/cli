@@ -83,7 +83,8 @@ export function unwrapExpression(node: Node): Node {
 
 /** Positional/named argument expressions of a call or construction. */
 export function argumentsOf(call: Node): Array<{ name: string | null; expr: Node }> {
-  const list = call.childForFieldName("arguments");
+  // A constructor initializer (`: this(a, 1)`) states no `arguments` field: its argument list is its one child.
+  const list = call.childForFieldName("arguments") ?? (call.type === "constructor_initializer" ? call.namedChildren.find((c) => c.type === "argument_list") : null);
   if (!list) return [];
   const out: Array<{ name: string | null; expr: Node }> = [];
   for (const arg of list.namedChildren) {

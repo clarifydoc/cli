@@ -320,8 +320,11 @@ export function csharpValueFlow(
   params: readonly ParamInfo[],
   returnType: string | null,
   ctx: ClassValueContext | null,
+  chain?: { node: Node; call: string } | null,
 ): ValueFlowFact[] {
-  return body ? statementsFlow([body], body.text, params, returnType, ctx) : [];
+  if (!body) return [];
+  // `: this(a, 1)` / `: base(a)` runs another constructor: its arguments are those of the call row `chain.call` names.
+  return statementsFlow(chain ? [body, chain.node] : [body], chain ? `${chain.node.text} ${body.text}` : body.text, params, returnType, ctx, chain?.call);
 }
 
 /**
@@ -398,8 +401,9 @@ function statementsFlow(
   params: readonly ParamInfo[],
   returnType: string | null,
   ctx: ClassValueContext | null,
+  chained?: string,
 ): ValueFlowFact[] {
-  return splitSiblingLocals(roots, flowOfStatements(roots, text, params, returnType, ctx));
+  return splitSiblingLocals(roots, flowOfStatements(roots, text, params, returnType, ctx, chained));
 }
 
 function flowOfStatements(
@@ -408,6 +412,7 @@ function flowOfStatements(
   params: readonly ParamInfo[],
   returnType: string | null,
   ctx: ClassValueContext | null,
+  chained?: string,
 ): ValueFlowFact[] {
   if (!mayStateFlow(text, params, ctx, returnType)) return [];
   const body = roots[0]!;
@@ -775,7 +780,7 @@ function flowOfStatements(
   const visitCall = (call: Node): void => {
     const line = call.startPosition.row + 1;
     const fnNode = call.type === "invocation_expression" ? call.childForFieldName("function") : null;
-    const callName = csharpCallHooks.resolveCallName?.(call) ?? null;
+    const callName = call.type === "constructor_initializer" ? chained ?? null : csharpCallHooks.resolveCallName?.(call) ?? null;
 
     if (fnNode) {
       // ── invoke ──
@@ -869,6 +874,7 @@ function flowOfStatements(
       case "invocation_expression":
       case "object_creation_expression":
       case "implicit_object_creation_expression":
+      case "constructor_initializer":
         visitCall(node);
         break;
       case "foreach_statement": {

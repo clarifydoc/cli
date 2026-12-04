@@ -767,7 +767,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     localTypes.push(...outerFieldLocals(node, language, params, localTypes, calls));
     if (language === "kotlin") calls.push(...kotlinInvokeCalls(node, params, localTypes, calls));
     typeVariableArgs(calls, params, body, language);
-    const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library);
+    const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library, delegation ? { node: node.children.find((c) => c.type === "constructor_delegation_call")!, call: delegation } : null);
     const effects = jvmMemberEffects(node, body, language, params, localTypes.filter((l) => l.type).map((l) => l.name));
     const method: FunctionInfo = {
       name,

@@ -46,7 +46,7 @@
  */
 import type { Node } from "web-tree-sitter";
 import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
-import { javaMethodRefName, kotlinReferenceName } from "./call-hooks.js";
+import { chainedConstructorName, javaMethodRefName, kotlinReferenceName } from "./call-hooks.js";
 import { javaManifest } from "./manifest.js";
 import { FN_DEFAULT_IMPORTED, FN_INTERFACES } from "./function-types.js";
 import { wrapsWhole } from "../shared/text-scan.js";
@@ -574,7 +574,9 @@ class Flow {
     const rows = [node.startPosition.row + 1];
     const nameRow = node.childForFieldName("name")?.startPosition.row;
     if (nameRow !== undefined && nameRow + 1 !== rows[0]) rows.push(nameRow + 1);
-    for (const v of [written, written.replace(/\?\./g, "."), written.replace(/!!/g, "")]) {
+    // A Java construction is a call row named `new Club`.
+    const spellings = node.type === "object_creation_expression" ? [`new ${written}`, written] : [written, written.replace(/\?\./g, "."), written.replace(/!!/g, "")];
+    for (const v of spellings) {
       for (const line of rows) if (this.callIndex.has(`${v}@${line}`)) return { call: v, line };
     }
     return null;
@@ -597,6 +599,8 @@ class Flow {
       const obj = node.childForFieldName("object");
       return name ? (obj ? `${norm(obj.text)}.${name}` : name) : null;
     }
+    // `this(…)` / `super(…)`: the construction the call list names (`new Club`).
+    if (node.type === "explicit_constructor_invocation") return chainedConstructorName(node);
     if (node.type === "object_creation_expression") {
       const type = node.childForFieldName("type")?.text.replace(/<[\s\S]*$/, "").replace(/\s+/g, "");
       return type ?? null;
@@ -728,7 +732,7 @@ class Flow {
 
   // ── walking ──────────────────────────────────────────────────────────────
   /** A function body: its parameters, then every statement. */
-  run(params: readonly ParamInfo[], body: Node): void {
+  run(params: readonly ParamInfo[], body: Node | null): void {
     for (const p of params) {
       if (p.isReceiver) continue;
       const verdict = functionTypeVerdict(p.type);
@@ -736,6 +740,7 @@ class Flow {
       this.bind(p.name, verdict !== false, element !== false, typeof verdict === "string" ? verdict : undefined, typeof element === "string" ? element : undefined);
       if (p.type) this.paramTypes.set(p.name, p.type);
     }
+    if (!body) return;
     // Kotlin `fun mk(): () -> Unit = ::load`: the body is the returned expression.
     if (this.lang === "kotlin" && body.type === "function_body" && body.children[0]?.type === "=") {
       this.returned(body.children[1]);
@@ -774,6 +779,7 @@ class Flow {
       case "method_invocation":
       case "call_expression":
       case "object_creation_expression":
+      case "explicit_constructor_invocation":
         this.callSite(node);
         break;
       case "lambda_expression":
@@ -1068,6 +1074,15 @@ class Flow {
     const platform = LIBRARY_CALLS.has(leaf) || KOTLIN_STD.has(leaf);
     // A call into an imported library (a route DSL, a typed client) runs no project function either.
     if (this.libraryCall(call, line)) return;
+    this.bindArguments(args, call, line, platform);
+  }
+
+  /** A Kotlin secondary constructor's `: this(…)` / `: super(…)`: the arguments of the construction `call` the call list holds. */
+  chained(node: Node, call: CallInfo): void {
+    this.bindArguments(this.kotlinArguments(node.children.find((c) => c.type === "value_arguments")), call.name, call.line, false);
+  }
+
+  private bindArguments(args: { nodes: Node[]; named: boolean; labels: Array<string | null> }, call: string, line: number, platform: boolean): void {
     args.nodes.forEach((a, index) => {
       if (platform && Flow.isLambda(a)) return;
       const label = args.labels[index] ?? null;
@@ -1096,11 +1111,16 @@ class Flow {
   }
 
   private argumentsOf(node: Node): { nodes: Node[]; named: boolean; labels: Array<string | null> } {
-    if (node.type === "method_invocation" || node.type === "object_creation_expression") {
+    if (node.type === "method_invocation" || node.type === "object_creation_expression" || node.type === "explicit_constructor_invocation") {
       const nodes = node.childForFieldName("arguments")?.namedChildren ?? [];
       return { nodes, named: false, labels: nodes.map(() => null) };
     }
     const list = node.children.find((c) => c.type === "call_suffix")?.namedChildren.find((c) => c.type === "value_arguments");
+    const trailing = node.children.find((c) => c.type === "call_suffix")?.namedChildren.find((c) => c.type === "annotated_lambda")?.namedChildren.find((c) => c.type === "lambda_literal");
+    return this.kotlinArguments(list, trailing);
+  }
+
+  private kotlinArguments(list: Node | undefined, trailing?: Node): { nodes: Node[]; named: boolean; labels: Array<string | null> } {
     const nodes: Node[] = [];
     const labels: Array<string | null> = [];
     let named = false;
@@ -1117,7 +1137,6 @@ class Flow {
       }
     }
     // A trailing lambda (`wrap { kickOff() }`) is the last argument.
-    const trailing = node.children.find((c) => c.type === "call_suffix")?.namedChildren.find((c) => c.type === "annotated_lambda")?.namedChildren.find((c) => c.type === "lambda_literal");
     // After named arguments a trailing lambda's position is unknown: it is left out.
     if (trailing && !named) { nodes.push(trailing); labels.push(null); }
     return { nodes, named, labels };
@@ -1213,11 +1232,13 @@ export function methodValueFlow(
   classFlow: ClassFlow | null,
   returnType: string | null,
   library?: LibraryContext | null,
+  chain?: { node: Node; call: CallInfo } | null,
 ): ValueFlowFact[] {
-  if (!body) return [];
+  if (!body && !chain) return [];
   const lib = library === undefined ? classFlow?.library ?? null : library;
   const flow = new Flow(lang, classFlow, calls, functionTypeVerdict(returnType) !== false, lib);
   flow.run(params, body);
+  if (chain) flow.chained(chain.node, chain.call);
   return flow.facts;
 }
 

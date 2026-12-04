@@ -871,3 +871,40 @@ describe("C# value flow: same-named locals in sibling scopes", () => {
     ]);
   });
 });
+
+describe("C# value flow: a chained constructor hands its arguments on", () => {
+  const files = {
+    "League/Whistle.cs": lines(
+      "namespace League;",
+      "public class Whistle {",
+      "  private readonly Action _blow;",
+      "  public Whistle(Action blow) : this(blow, 1) { }",
+      "  public Whistle(Action blow, int times) { _blow = blow; }",
+      "  public void Sound() { _blow(); }",
+      "}",
+    ),
+    "League/Horn.cs": lines(
+      "namespace League;",
+      "public class Horn : Whistle {",
+      "  public Horn(Action other) : base(other) { }",
+      "}",
+    ),
+    "League/Referee.cs": lines(
+      "namespace League;",
+      "public class Referee {",
+      "  public void Kickoff() {}",
+      "  public void Decoy() {}",
+      "  public void Start() {",
+      "    var w = new Whistle(Kickoff);",
+      "    w.Sound();",
+      "  }",
+      "}",
+    ),
+  };
+
+  it("reaches the field the chained constructor stores it in", async () => {
+    const links = flowLinks(await analyzeAll(files));
+    expect(links).toContain("Whistle.Sound@6 _blow -> League/Referee.cs::Referee.Kickoff");
+    expect(links.filter((l) => l.includes("Decoy"))).toEqual([]);
+  });
+});
