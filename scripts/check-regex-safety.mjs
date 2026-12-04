@@ -12,7 +12,11 @@
 //               them, or across the join of two iterations (`(?:\s*,?\s*\w+::\*)+`): the run between two items can be
 //               split between the two runs at every position, so a failing match is polynomial in the run. Read the
 //               items one at a time, or make the separator not optional.
-//  4. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
+//  4. trailing — a pattern that starts with an unbounded run of characters and ends right after it at `$`
+//               (`/\s+$/`, `/[\s(]+$/`): nothing fixes where a match starts, so the engine retries the run from every
+//               position of a long run that is not at the end, and the cost is quadratic. Find the run's start with a
+//               backward scan (`trimEnd`, a loop), or put a fixed character in front of it.
+//  5. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
 //               also ends at `--!>`, so write `--!?>`.
 //
 // Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates (a `${…}` reads
@@ -135,7 +139,7 @@ function parseRegex(source, flags = "") {
         node = { kind: "group", alts: inner, min: 1, max: 1 };
       } else if (ch === "[") node = { kind: "set", set: classAt(), min: 1, max: 1 };
       else if (ch === "\\") { const e = escapeAt(); if (!e) { quantifierAt({}); continue; } node = e.assert ? { kind: "assert", min: 1, max: 1 } : { kind: "set", set: e.set, min: 1, max: 1 }; }
-      else if (ch === "^" || ch === "$") { i++; node = { kind: "assert", min: 1, max: 1 }; }
+      else if (ch === "^" || ch === "$") { i++; node = { kind: "assert", at: ch, min: 1, max: 1 }; }
       else if (ch === ".") { i++; node = { kind: "set", set: dotAll ? ALL : setOf((c) => c !== "\n" && c !== "\r"), min: 1, max: 1 }; }
       else { i++; node = { kind: "set", set: lit(ch), min: 1, max: 1 }; }
       alts[alts.length - 1].push(quantifierAt(node));
@@ -235,6 +239,16 @@ function ambiguousSeparator(tree) {
   return visit(tree.alts, []);
 }
 
+/** A pattern whose only unbounded part is a run at its start, directly before `$`: tried from every position of a long run. */
+function trailingRun(tree) {
+  return tree.alts.some((alt) => {
+    const nodes = alt.filter((n) => !(n.kind === "assert" && n.at === undefined && n.min === 0));
+    if (nodes.length !== 2) return false;
+    const [run, end] = nodes;
+    return run.kind === "set" && run.max === Infinity && run.set.size > 0 && end.kind === "assert" && end.at === "$";
+  });
+}
+
 // ── Reading the sources ──
 
 const grammar = createRequire(import.meta.url).resolve("tree-sitter-typescript/tree-sitter-typescript.wasm");
@@ -310,6 +324,7 @@ function check(file, text) {
     try { parsed = parseRegex(source, flags); } catch { return; }
     if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });
     if (ambiguousSeparator(parsed)) found.push({ line, rule: "separator", pattern: source });
+    if (trailingRun(parsed)) found.push({ line, rule: "trailing", pattern: source });
   };
   const stack = [tree.rootNode];
   while (stack.length) {
@@ -352,6 +367,7 @@ const ADVICE = {
   escape: "a hand-rolled escape leaves other metacharacters (a backslash first): use escapeRegex (plugins/shared/path-utils.ts)",
   nested: "a repeated group holds a run that can swallow a whole iteration: exponential backtracking on a failing match",
   separator: "two runs of the same characters with only optional parts between them (across iterations too): the run between two items splits at every position, polynomial on a failing match",
+  trailing: "a run at the start of the pattern right before `$` is retried from every position of a long run: quadratic; scan back from the end instead",
   comment: "an HTML comment also ends at `--!>`: write `--!?>`",
 };
 if (problems.length) {

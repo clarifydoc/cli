@@ -73,6 +73,15 @@ describe("check-regex-safety", () => {
       expect(check(`const SHAPE = ${shape};`).status, shape).toBe(0);
   });
 
+  it("fails on a run at the start of a pattern right before `$`, and passes one with a fixed start", () => {
+    for (const shape of ["/[\\s(]+$/", "/\\s+$/", "/\\s*$/", "/^\\/+|\\/+$/"]) {
+      const run = check(`const TRIM = ${shape};`);
+      expect(run.status, shape).toBe(1);
+      expect(run.report).toContain("trailing");
+    }
+    for (const shape of ["/^\\s+$/", "/\\.\\s+$/", "/^\\/+/", "/[\\s(]+(?=x)/"]) expect(check(`const TRIM = ${shape};`).status, shape).toBe(0);
+  });
+
   it("fails on an HTML comment end written as `-->` only, and leaves Mermaid arrows and `--!?>` alone", () => {
     expect(check("const end = /\\*\\/|-->\\s*$/;").report).toContain("comment");
     expect(check("const strip = /<!--[\\s\\S]*?-->/g;").status).toBe(1);
