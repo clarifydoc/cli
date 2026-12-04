@@ -11,7 +11,7 @@ const FILES: Record<string, string> = {
   "league/__init__.py": "",
   "league/report.py": `import contextlib
 from contextlib import asynccontextmanager, contextmanager
-from typing import AsyncIterator, Generator, Iterator
+from typing import AsyncIterator, Generator, Iterator, Optional
 
 
 class MatchReport:
@@ -86,6 +86,27 @@ def open_generated_untyped(league):
     yield league.pick()
 
 
+@contextmanager
+def open_optional() -> Iterator[Optional[Tally]]:
+    yield Tally()
+
+
+@contextmanager
+def open_quoted() -> Iterator["Tally"]:
+    yield Tally()
+
+
+@traced
+@contextmanager
+def open_stacked() -> Iterator[Tally]:
+    yield Tally()
+
+
+@contextmanager
+def open_nothing() -> Iterator[None]:
+    yield None
+
+
 class Bench:
     @contextmanager
     def open_tally(self) -> Iterator[Tally]:
@@ -124,7 +145,7 @@ def open_sub() -> Sub:
 def open_bare() -> Bare:
     return Bare()
 `,
-  "league/use.py": `from league.report import open_match_report, open_scoreboard, open_untyped, open_bare, open_plain, open_sub, Sub, Both, open_generated, open_generated_pair, open_async, open_generated_untyped, Bench
+  "league/use.py": `from league.report import open_match_report, open_scoreboard, open_untyped, open_bare, open_plain, open_sub, Sub, Both, open_generated, open_generated_pair, open_async, open_generated_untyped, Bench, open_optional, open_quoted, open_stacked, open_nothing
 
 
 def factory_self(league):
@@ -187,6 +208,31 @@ def generated_untyped():
         t.publish()
 
 
+def typed_receiver(bench: Bench):
+    with bench.open_tally() as t:
+        t.publish()
+
+
+def generated_optional():
+    with open_optional() as t:
+        t.publish()
+
+
+def generated_quoted():
+    with open_quoted() as t:
+        t.publish()
+
+
+def generated_stacked():
+    with open_stacked() as t:
+        t.publish()
+
+
+def generated_nothing():
+    with open_nothing() as t:
+        t.publish()
+
+
 def factory_no_enter():
     with open_bare() as thing:
         thing.publish()
@@ -235,6 +281,15 @@ describe("Python with-as over a factory call", () => {
     expect(target("generated_pair", "p.publish")).toEqual(["Plain.publish"]);
     expect(target("generated_async", "t.publish")).toEqual(["Tally.publish"]);
     expect(target("Bench.run", "t.publish")).toEqual(["Tally.publish"]);
+  });
+  it("reads the generator's yielded type through a typed receiver, a stacked decorator, Optional and a quoted name", () => {
+    expect(target("typed_receiver", "t.publish")).toEqual(["Tally.publish"]);
+    expect(target("generated_stacked", "t.publish")).toEqual(["Tally.publish"]);
+    expect(target("generated_optional", "t.publish")).toEqual(["Tally.publish"]);
+    expect(target("generated_quoted", "t.publish")).toEqual(["Tally.publish"]);
+  });
+  it("states no hop for an Iterator[None] generator", () => {
+    expect(target("generated_nothing", "t.publish")).toEqual([]);
   });
   it("leaves a generator's plain call and an untyped generator untyped", () => {
     expect(target("plain_call_of_generator", "t.publish")).toEqual([]);

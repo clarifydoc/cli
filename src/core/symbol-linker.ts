@@ -2649,6 +2649,8 @@ interface LinkContext {
   injectingClasses?: Map<string, ClassInfo[]>;
   /** Whether any file carries a module binding named by a qualified path (`League::SERVICE`); computed on first use. */
   hasQualifiedBindings?: boolean;
+  /** Whether any function of the run states `resultHops`, asked once: no other run looks a call's result hops up. */
+  hasResultHops?: boolean;
   /** File → the files whose scope it is part of (`ImportInfo.inScope.shared`), built on first use. */
   scopeLibraries?: Map<string, string[]>;
   /** Analyzed files by lowercased stem, built on first use (`declarationExtensions`). */
@@ -8989,7 +8991,7 @@ function chainPoint(
     const stated = !self && !consumer && !own.call ? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, `${head.name}.${own.name}`, depth) : null;
     // `self.open_tally().__enter__()`: the method states what entering its result gives.
     const owner = self ?? (consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? { typeName: consumer, typeFile: sourceFile } : null);
-    const hit = own.call && receiver[2]?.call && owner?.typeFile ? findMethodInClass(ctx, owner.typeName, owner.typeFile, own.name) : null;
+    const hit = own.call && receiver[2]?.call && owner?.typeFile && runHasResultHops(ctx) ? findMethodInClass(ctx, owner.typeName, owner.typeFile, own.name) : null;
     const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), receiver[2], consumer) : null;
     point = entered ?? stated ?? (self
       ? own.call ? methodResult(ctx, self, own.name) : ctx.memberTypes.get(memberKey(self.typeFile!, self.typeName))?.get(nameKey(analysis.language, own.name)) ?? readerResult(ctx, self, own.name)
@@ -9009,7 +9011,7 @@ function chainPoint(
     // class — the instance its constructor makes (as Strategy 5 reads a bare
     // class call).
     // `open_tally().__enter__()`: the function states what entering its result gives.
-    const called = receiver[1]?.call ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
+    const called = receiver[1]?.call && runHasResultHops(ctx) ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
     const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
     point = entered ?? ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1)
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
@@ -9083,12 +9085,17 @@ function chainPoint(
   return walkChain(ctx, point, rest, awaited);
 }
 
+/** Whether any function of the run (a method too) states `resultHops`. */
+function runHasResultHops(ctx: LinkContext): boolean {
+  return (ctx.hasResultHops ??= ctx.analyses.some((a) => a.functions.some((f) => f.resultHops) || a.classes.some((c) => c.methods.some((m) => m.resultHops))));
+}
+
 /**
  * A call of `fn` followed by the call `hop` on its result, where the function states what that hop returns
  * (`FunctionInfo.resultHops`: a context-manager generator entered by `with`): the type, read in the function's file.
  */
 function resultHopPoint(ctx: LinkContext, file: string, def: SymbolDef | undefined, hop: ChainSegment | undefined, consumer: string): InjectionPoint | null {
-  if (!def || !hop?.call) return null;
+  if (!def || !hop?.call || !runHasResultHops(ctx)) return null;
   const type = functionOfDef(ctx, file, def)?.fn.resultHops?.[hop.name];
   return type ? returnedPoint(ctx, type, file, { typeName: "", typeFile: null, consumer }) : null;
 }
@@ -9132,7 +9139,7 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
       }
     }
     // `bench.open_tally().__enter__()`: the method states what entering its result gives.
-    if (seg.call && after?.call) {
+    if (seg.call && after?.call && runHasResultHops(ctx)) {
       const hit = findMethodInClass(ctx, point.typeName, point.typeFile, seg.name);
       const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), after, point.consumer) : null;
       if (entered) {
