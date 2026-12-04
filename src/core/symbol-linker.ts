@@ -7498,7 +7498,11 @@ function resolveCallToDefinitionBody(
           if (d) hits.push({ file: filePath, def: d });
         }
         const topLevel = hits.filter((h) => !h.def.name.includes("."));
-        const found = hits.length === 1 ? hits[0] : topLevel.length === 1 && call.name.split(".").length === 2 ? topLevel[0] : undefined;
+        // A member written after a call's `)` (`pkg.Builder().Create`) belongs to that call's result: a package-level
+        // function of the name is never it, only a type's method can be.
+        const afterCall = parts.slice(1, -1).some((p) => p.endsWith("()"));
+        const found = hits.length === 1 ? (afterCall && topLevel.length === 1 ? undefined : hits[0])
+          : topLevel.length === 1 && call.name.split(".").length === 2 ? topLevel[0] : undefined;
         if (found) return mkLink(found.file, found.def.name, found.def.line, "INFERRED", "import-dir");
       }
     } else if (imp) {
@@ -7755,11 +7759,13 @@ function resolveCallToDefinitionBody(
         // A free function is reached through a receiver only when the receiver
         // is its module: `Math.round`, `monkeypatch.setattr` or a `path` local's
         // `read_bytes` never call the project's `round` / `setattr` / `read_bytes`.
-        const freeTargetVetoed = tgtClass === null && !moduleReceiver(analysis, head.replace(/\?$/, ""), entry.file, ctx);
         // A receiver that is itself a call's result (`time.Unix().In`) has a type
         // only its declared return could say; Strategy 2 followed that and failed,
         // so a match by name alone needs the target to be in scope.
         const callReceiver = parts.slice(1, -1).some((p) => p.includes("("));
+        // Where a package-level function is no member of any value (`packageScoped`), the leaf after a call's `)`
+        // (`club.Make().Create`) is a member of that result: a function of the package is never it.
+        const freeTargetVetoed = tgtClass === null && (!moduleReceiver(analysis, head.replace(/\?$/, ""), entry.file, ctx) || (callReceiver && packageScoped(analysis.language)));
         // An element read (Swift: `app.buttons[0].tap`) has the type of the declared element, which the typed
         // strategies read: a match by the method's name alone is never taken for it.
         const elementRead = !!call.receiverIsElement;
