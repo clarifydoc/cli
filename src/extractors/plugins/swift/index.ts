@@ -1,4 +1,5 @@
 import { applySwiftTypeParameters } from "./type-parameters.js";
+import { markSwiftTests } from "./test-cases.js";
 import { isSwiftExtension, swiftDeclaredMembers, swiftMemberEffects } from "./member-effects.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { statePathIds } from "../shared/path-utils.js";
@@ -336,6 +337,7 @@ export const swiftSpec: RegexLangSpec = {
     }
     statePathIds(classes);
     applySwiftTypeParameters(lines, classes, []);
+    markSwiftTests(lines, [], classes);
     return classes;
   },
 
@@ -343,6 +345,7 @@ export const swiftSpec: RegexLangSpec = {
   postProcessFunctions: (lines, fns) => {
     for (const fn of fns) applyEffects(fn, swiftMemberEffects(lines, fn, null));
     applySwiftTypeParameters(lines, [], fns);
+    markSwiftTests(lines, fns, []);
     return fns;
   },
 
