@@ -78,8 +78,8 @@ const TEST_CALLS: ReadonlyMap<string, "case" | "suite" | "hook"> = new Map([
  */
 export function readDartTree(root: TSNode, text: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
-  const walk: Walk = { text, topLevel, functions: [], callRefs: new Map(), file: fileScopeOf(root, text), root, getters: /\bget\s/.test(text) ? getterNames(root) : new Set(), locals: new Map(), tests: TEST_IMPORT.test(text), testPath: [], testNames: new Set(), wrappers: new Set() };
-  if (walk.tests) (walk as { wrappers: ReadonlySet<string> }).wrappers = registrationWrappers(root);
+  const tests = TEST_IMPORT.test(text);
+  const walk: Walk = { text, topLevel, functions: [], callRefs: new Map(), file: fileScopeOf(root, text), root, getters: /\bget\s/.test(text) ? getterNames(root) : new Set(), locals: new Map(), tests, testPath: [], testNames: new Set(), wrappers: tests ? registrationWrappers(root) : new Set() };
   visit(root, topLevel, walk, null);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   const classNodes = new Map<string, TSNode>();
@@ -218,7 +218,8 @@ function readRegistration(id: TSNode, selector: TSNode, owner: PatternCallName[]
   const kind = TEST_CALLS.get(id.text) ?? "case";
   const titleNode = given[0] === closureArg ? null : given[0]?.namedChild(0);
   // A wrapper's own registration (`testWidgets(title, …)` with the title it is handed) is no case: its call sites are.
-  if (!wrapper && kind !== "hook" && titleNode?.type === "identifier" && owner && walk.wrappers.has(walk.functions.find((f) => f.calls === owner)?.span.name ?? "")) return false;
+  const holder = owner ? walk.functions.find((f) => f.calls === owner) : undefined;
+  if (!wrapper && kind !== "hook" && titleNode?.type === "identifier" && owner && walk.wrappers.has(holder?.span.name ?? "")) return false;
   const named = !closure && NAMED_CLOSURES.has(id.text);
   if ((!closure && !named) || (kind !== "hook" && !titleNode)) return false;
   const title = kind === "hook" ? id.text : titleOf(given[0]!);
@@ -233,7 +234,6 @@ function readRegistration(id: TSNode, selector: TSNode, owner: PatternCallName[]
   }
   walk.testNames.add(name);
   // The function that holds this registration runs the statements around it before any case does: a hook of its file's cases.
-  const holder = owner ? walk.functions.find((f) => f.calls === owner) : undefined;
   if (holder && !holder.span.testCase && !walk.wrappers.has(holder.span.name)) holder.span.testCase = { title: holder.span.name, path: [], kind: "hook", scope: "file" };
   const scope = closure ?? args;
   const body = closure ? namedChildren(closure).find((c) => c.type === "function_expression_body") ?? null : null;

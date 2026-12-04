@@ -197,32 +197,42 @@ function comparesToFalse(parent: Node, child: Node): boolean {
 }
 
 /**
+ * The root of `roots` (the first `count`, all by default) whose text covers the joined-condition offset `at` (roots are joined by
+ * `; `, so each starts `len + 2` after the last), with its index, its start offset and its length; null when none does.
+ */
+function rootAt(roots: readonly Node[], at: number, count = roots.length): { root: Node; index: number; base: number; len: number } | null {
+  let base = 0;
+  for (let index = 0; index < count; index++) {
+    const root = roots[index]!;
+    const len = root.text.length;
+    if (at < base + len) return { root, index, base, len };
+    base += len + 2;
+  }
+  return null;
+}
+
+/**
  * Whether the guard matched at text offset `at` (`len` long) of the condition `roots` is negated: an odd number of
  * negating unary nodes (`!`, `not`) between the guard call and the condition's root, flipped by a comparison with
  * `false` and by a `not in` operator. The climb stops at the arguments of an enclosing call (`!f(valid(x))` is not a
  * negated guard). One descent and one climb: no text is scanned.
  */
 function negatedAt(roots: readonly Node[], at: number, isIn: boolean): boolean {
-  let base = 0;
-  for (const root of roots) {
-    const len = root.text.length;
-    if (at < base + len) {
-      let n = deepestAt(root, at - base);
-      let negated = false;
-      for (;;) {
-        if (negates(n)) negated = !negated;
-        else if (isIn && /comparison/.test(n.type) && n.children.some((c) => !c.isNamed && /^not\s+in$/.test(c.text))) negated = !negated;
-        if (n.id === root.id) break;
-        const parent = n.parent;
-        if (!parent || /argument/.test(parent.type)) break;
-        if (comparesToFalse(parent, n)) negated = !negated;
-        n = parent;
-      }
-      return negated;
-    }
-    base += len + 2;
+  const hit = rootAt(roots, at);
+  if (!hit) return false;
+  const { root, base } = hit;
+  let n = deepestAt(root, at - base);
+  let negated = false;
+  for (;;) {
+    if (negates(n)) negated = !negated;
+    else if (isIn && /comparison/.test(n.type) && n.children.some((c) => !c.isNamed && /^not\s+in$/.test(c.text))) negated = !negated;
+    if (n.id === root.id) break;
+    const parent = n.parent;
+    if (!parent || /argument/.test(parent.type)) break;
+    if (comparesToFalse(parent, n)) negated = !negated;
+    n = parent;
   }
-  return false;
+  return negated;
 }
 
 /**
@@ -230,29 +240,23 @@ function negatedAt(roots: readonly Node[], at: number, isIn: boolean): boolean {
  * the guard is the lookup, its answer is `ok`, negated where `ok` is read), or null when the guard is not an initializer's.
  */
 function boundFlagAt(roots: readonly Node[], at: number): number | null {
-  let base = 0;
-  for (let i = 0; i < roots.length - 1; i++) {
-    const root = roots[i]!;
-    const len = root.text.length;
-    if (at < base + len) {
-      for (let n: Node | null = deepestAt(root, at - base); n; n = n.parent) {
-        const left = n.childForFieldName("left");
-        if (left) {
-          const flag = (left.namedChildren.length ? left.namedChildren[left.namedChildren.length - 1]! : left).text;
-          let next = base + len + 2;
-          for (let j = i + 1; j < roots.length; j++) {
-            const r = roots[j]!;
-            const hit = findName(r, flag);
-            if (hit !== null) return next + hit;
-            next += r.text.length + 2;
-          }
-          return null;
-        }
-        if (n.id === root.id) break;
+  const hit = rootAt(roots, at, roots.length - 1);
+  if (!hit) return null;
+  const { root, index, base, len } = hit;
+  for (let n: Node | null = deepestAt(root, at - base); n; n = n.parent) {
+    const left = n.childForFieldName("left");
+    if (left) {
+      const flag = (left.namedChildren.length ? left.namedChildren[left.namedChildren.length - 1]! : left).text;
+      let next = base + len + 2;
+      for (let j = index + 1; j < roots.length; j++) {
+        const r = roots[j]!;
+        const found = findName(r, flag);
+        if (found !== null) return next + found;
+        next += r.text.length + 2;
       }
       return null;
     }
-    base += len + 2;
+    if (n.id === root.id) break;
   }
   return null;
 }
@@ -269,20 +273,14 @@ function findName(root: Node, name: string): number | null {
 
 /** The call (or, for `x in ALLOWED`, the comparison) the guard at `at` belongs to, for reading which names it mentions. */
 function guardNode(roots: readonly Node[], at: number): Node | null {
-  let base = 0;
-  for (const root of roots) {
-    const len = root.text.length;
-    if (at < base + len) {
-      const hit = deepestAt(root, at - base);
-      for (let n: Node | null = hit; n; n = n.parent) {
-        if (/call|invocation/.test(n.type)) return n;
-        if (n.id === root.id) break;
-      }
-      return hit.parent ?? hit;
-    }
-    base += len + 2;
+  const found = rootAt(roots, at);
+  if (!found) return null;
+  const hit = deepestAt(found.root, at - found.base);
+  for (let n: Node | null = hit; n; n = n.parent) {
+    if (/call|invocation/.test(n.type)) return n;
+    if (n.id === found.root.id) break;
   }
-  return null;
+  return hit.parent ?? hit;
 }
 
 /** One guard call of a condition: the call (or comparison) it is, for reading the names it mentions, and whether it is negated. */
@@ -305,6 +303,15 @@ function receiverNegated(call: Node): boolean {
   return flipped;
 }
 
+/** A spec's own guard pattern compiled once with the `g` flag (the spec's regex is a constant, so the cache holds no per-file state). */
+const GLOBAL_GUARD = new WeakMap<RegExp, RegExp>();
+function globalOf(re: RegExp): RegExp {
+  if (re.flags.includes("g")) return re;
+  let g = GLOBAL_GUARD.get(re);
+  if (!g) GLOBAL_GUARD.set(re, (g = new RegExp(re.source, `${re.flags}g`)));
+  return g;
+}
+
 /**
  * Every guard call of the condition `roots` (`cond` is their text joined by `; `) with its polarity, read from the tree in one
  * walk: the parity of negating nodes from the root down is carried along the stack, so a guard costs its own work and not its
@@ -312,7 +319,8 @@ function receiverNegated(call: Node): boolean {
  */
 function readGuards(roots: readonly Node[], cond: string, own: RegExp | undefined): Guard[] {
   let matches = [...cond.matchAll(GUARD_RE_ALL)];
-  if (!matches.length && own) matches = [...cond.matchAll(own.flags.includes("g") ? own : new RegExp(own.source, `${own.flags}g`))];
+  if (!matches.length && own) matches = [...cond.matchAll(globalOf(own))];
+  if (!matches.length) return [];
   const out: Guard[] = new Array<Guard>(matches.length);
   const bases: number[] = [];
   let base = 0;

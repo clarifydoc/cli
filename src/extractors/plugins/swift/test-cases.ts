@@ -15,6 +15,7 @@ import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
  */
 
 const FRAMEWORK_IMPORT = /^\s*(?:@\w+\s+)*import\s+(?:XCTest|Testing)\b/;
+const XCTEST_IMPORT = /^\s*(?:@\w+\s+)*import\s+XCTest\b/;
 /** A base class that makes the class an XCTest case. */
 const TEST_CASE_BASE = /(?:^|\.)\w*TestCase$/;
 const XCTEST_HOOKS: ReadonlySet<string> = new Set(["setUp", "tearDown", "setUpWithError", "tearDownWithError"]);
@@ -69,7 +70,14 @@ function hasTestAttribute(lines: readonly string[], fn: FunctionInfo): boolean {
 
 /** Marks the cases and hooks of one file's free functions and classes, in place. */
 export function markSwiftTests(lines: readonly string[], functions: readonly FunctionInfo[], classes: readonly ClassInfo[]): void {
-  if (!lines.some((l) => FRAMEWORK_IMPORT.test(l))) return;
+  let framework = false;
+  let xctestFile = false;
+  for (const l of lines) {
+    if (!FRAMEWORK_IMPORT.test(l)) continue;
+    framework = true;
+    if (XCTEST_IMPORT.test(l)) { xctestFile = true; break; }
+  }
+  if (!framework) return;
   for (const fn of functions) {
     if (fn.name.includes(".") || fn.name.startsWith("<")) continue;
     if (hasTestAttribute(lines, fn)) fn.testCase = { title: fn.name, path: [], kind: "case" };
@@ -87,20 +95,19 @@ export function markSwiftTests(lines: readonly string[], functions: readonly Fun
       grew = true;
     }
   }
-  const xctestFile = lines.some((l) => /^\s*(?:@\w+\s+)*import\s+XCTest\b/.test(l));
   for (const cls of classes) {
     // How sure the reading is: a class of the file that reaches XCTestCase is firm; a class extending a base of another
     // file, or an extension of a type of another file, is a guess core settles from the class graph.
     let guess = false;
-    let isCase = xctest.has(cls.name) && !cls.extension;
-    if (!isCase && !cls.extension && xctestFile && cls.extends && !declared.has(cls.extends)) { isCase = true; guess = true; }
-    if (!isCase && cls.extension) {
-      if (xctest.has(cls.name)) isCase = true;
-      else if (xctestFile && !declared.has(cls.name)) { isCase = true; guess = !/(?:Tests?|TestCase)$/.test(cls.name); }
+    let isCase = xctest.has(cls.name);
+    if (!isCase && xctestFile) {
+      if (!cls.extension) {
+        if (cls.extends && !declared.has(cls.extends)) { isCase = true; guess = true; }
+      } else if (!declared.has(cls.name)) { isCase = true; guess = !/(?:Tests?|TestCase)$/.test(cls.name); }
     }
+    const base = { path: [cls.name], ...(guess ? { inherited: true as const } : {}) };
     for (const m of cls.methods) {
       if (m.testCase) continue;
-      const base = { path: [cls.name], ...(guess ? { inherited: true as const } : {}) };
       if (hasTestAttribute(lines, m)) m.testCase = { title: m.name, path: [cls.name], kind: "case" };
       else if (isCase && XCTEST_HOOKS.has(m.name)) m.testCase = { title: m.name, kind: "hook", ...base };
       else if (isCase && /^test/.test(m.name) && m.params.length === 0 && !PRIVATE_DECL.test(lines[m.line - 1] ?? "")) m.testCase = { title: m.name, kind: "case", ...base };

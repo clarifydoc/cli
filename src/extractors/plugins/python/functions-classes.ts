@@ -240,7 +240,7 @@ export class PythonExtractor extends FunctionClassExtractor {
         if (funcDef) {
           const parsed = this.parsePythonFunction(funcDef);
           parsed.fn.decorators = decorators;
-          const hops = generatorContextHops(decorators, parsed.fn.returnType);
+          const hops = decorators.length ? generatorContextHops(decorators, parsed.fn.returnType) : null;
           if (hops) parsed.fn.resultHops = hops;
           // An unannotated pytest fixture is typed by what it returns or yields
           // (`return User()`): what a test receives as the parameter of that name.

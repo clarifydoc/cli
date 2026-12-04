@@ -16,6 +16,7 @@ const ALIAS_REQUIRE = /(?:local\s+([A-Za-z_]\w*)\s*=\s*)?require\s*\(\s*([A-Za-z
  * blanked); every require on a line counts; a line that already has an import is left to the import patterns.
  */
 export function luauAliasRequires(analysis: FileAnalysis, lines: readonly string[]): void {
+  if (!lines.some((l) => l.includes("script"))) return;
   const code = luaCodeLines(lines).map((l) => l.replace(/--.*$/, ""));
   const aliases = new Map<string, number>();
   for (const line of code) {
