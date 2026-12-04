@@ -2,10 +2,13 @@ import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 
 /**
  * The functions Swift's two test frameworks run, stated on a file's functions (`FunctionInfo.testCase`):
- * - XCTest: in a class that extends `XCTestCase` (or a `…TestCase` base, or any class of a file importing `XCTest`
- *   that extends something this file cannot follow), a non-private `test*` method with no parameters is a case;
- *   `setUp`, `tearDown`, `setUpWithError` and `tearDownWithError` are hooks.
- * - Swift Testing: a function (free, or a type's method) with an `@Test` attribute on its line or the attribute lines
+ * - XCTest: in a class that reaches `XCTestCase` (a `…TestCase` base, or a class of this file that does), a non-private
+ *   `test*` method with no parameters is a case; `setUp`, `tearDown`, `setUpWithError` and `tearDownWithError` are hooks.
+ *   A class of an XCTest file extending a base this file does not declare gets the same marks as a guess
+ *   (`testCase.inherited`), which core confirms from the class graph, as for the other languages. An `extension` of a
+ *   class of the file reads like the class; one of an undeclared type counts when its name ends in `Tests`/`Test`/`TestCase`,
+ *   else it is a guess too.
+ * - Swift Testing: a function (free, or a type's method) with an `@Test` attribute on its line or among the attribute lines
  *   right above it is a case, titled by its name and nested under the type that holds it.
  * Any other function — a helper, a `testimony()` of a production type — stays unmarked. A file is read only when it
  * imports `XCTest` or `Testing`, which is what a test file does and a production file does not.
@@ -18,10 +21,31 @@ const XCTEST_HOOKS: ReadonlySet<string> = new Set(["setUp", "tearDown", "setUpWi
 const TEST_ATTRIBUTE = /(?:^|\s)@Test\b/;
 const PRIVATE_DECL = /\b(?:private|fileprivate)\s+(?:(?:static|final|override|nonisolated|@\w+)\s+)*func\b/;
 
+/** A line that is only attributes (`@Test`, `@Test("x", .tags(.a))`, the start of a multi-line one): no declaration follows them. */
+function isAttributeLine(text: string): boolean {
+  let rest = text;
+  while (rest.startsWith("@")) {
+    const name = /^@[\w.]+/.exec(rest)?.[0];
+    if (!name) return false;
+    rest = rest.slice(name.length).trimStart();
+    if (rest.startsWith("(")) {
+      let depth = 0;
+      let k = 0;
+      for (; k < rest.length; k++) {
+        if (rest[k] === "(") depth++;
+        else if (rest[k] === ")" && --depth === 0) { k++; break; }
+      }
+      rest = depth > 0 ? "" : rest.slice(k).trimStart();
+    }
+  }
+  return rest === "";
+}
+
 /**
  * Whether the `@Test` attribute is on the function's own line (before `func`) or among the attribute lines right above
  * it: the walk goes up through stacked attributes and through the lines of a multi-line one (`@Test(arguments: [ … ])`),
- * counting brackets from the bottom, and ends at the first line that is neither.
+ * counting brackets from the bottom, and ends at the first line that is not an attribute line (a one-line declaration with
+ * its own `@Test` above is no attribute of the function below it).
  */
 function hasTestAttribute(lines: readonly string[], fn: FunctionInfo): boolean {
   const own = lines[fn.line - 1] ?? "";
@@ -36,7 +60,7 @@ function hasTestAttribute(lines: readonly string[], fn: FunctionInfo): boolean {
     for (const ch of text) open += ch === ")" || ch === "]" ? 1 : ch === "(" || ch === "[" ? -1 : 0;
     if (open <= 0) {
       open = 0;
-      if (!text.startsWith("@")) return false;
+      if (!isAttributeLine(text)) return false;
       if (TEST_ATTRIBUTE.test(text)) return true;
     }
   }
@@ -50,17 +74,36 @@ export function markSwiftTests(lines: readonly string[], functions: readonly Fun
     if (fn.name.includes(".") || fn.name.startsWith("<")) continue;
     if (hasTestAttribute(lines, fn)) fn.testCase = { title: fn.name, path: [], kind: "case" };
   }
-  const cases = new Set(classes.filter((c) => !c.extension && (TEST_CASE_BASE.test(c.extends ?? "") || c.implements.some((b) => TEST_CASE_BASE.test(b)))).map((c) => c.name));
-  const declared = new Set(classes.filter((c) => !c.extension).map((c) => c.name));
+  const named = classes.filter((c) => !c.extension);
+  const declared = new Set(named.map((c) => c.name));
+  // The classes of the file that reach `XCTestCase`, through any chain of the file's own classes.
+  const xctest = new Set<string>();
+  const bases = (c: ClassInfo): string[] => [...(c.extends ? [c.extends] : []), ...c.implements];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of named) {
+      if (xctest.has(c.name) || !bases(c).some((b) => TEST_CASE_BASE.test(b) || xctest.has(b))) continue;
+      xctest.add(c.name);
+      grew = true;
+    }
+  }
   const xctestFile = lines.some((l) => /^\s*(?:@\w+\s+)*import\s+XCTest\b/.test(l));
   for (const cls of classes) {
-    // `extension MatchTests { func testX() }` adds cases to a test class (of this file, or of another one in an XCTest file).
-    const xctest = cases.has(cls.name) || (!cls.extension && (TEST_CASE_BASE.test(cls.extends ?? "") || cls.implements.some((b) => TEST_CASE_BASE.test(b)))) || (!!cls.extension && xctestFile && !declared.has(cls.name));
+    // How sure the reading is: a class of the file that reaches XCTestCase is firm; a class extending a base of another
+    // file, or an extension of a type of another file, is a guess core settles from the class graph.
+    let guess = false;
+    let isCase = xctest.has(cls.name) && !cls.extension;
+    if (!isCase && !cls.extension && xctestFile && cls.extends && !declared.has(cls.extends)) { isCase = true; guess = true; }
+    if (!isCase && cls.extension) {
+      if (xctest.has(cls.name)) isCase = true;
+      else if (xctestFile && !declared.has(cls.name)) { isCase = true; guess = !/(?:Tests?|TestCase)$/.test(cls.name); }
+    }
     for (const m of cls.methods) {
       if (m.testCase) continue;
+      const base = { path: [cls.name], ...(guess ? { inherited: true as const } : {}) };
       if (hasTestAttribute(lines, m)) m.testCase = { title: m.name, path: [cls.name], kind: "case" };
-      else if (xctest && XCTEST_HOOKS.has(m.name)) m.testCase = { title: m.name, path: [cls.name], kind: "hook" };
-      else if (xctest && /^test/.test(m.name) && m.params.length === 0 && !PRIVATE_DECL.test(lines[m.line - 1] ?? "")) m.testCase = { title: m.name, path: [cls.name], kind: "case" };
+      else if (isCase && XCTEST_HOOKS.has(m.name)) m.testCase = { title: m.name, kind: "hook", ...base };
+      else if (isCase && /^test/.test(m.name) && m.params.length === 0 && !PRIVATE_DECL.test(lines[m.line - 1] ?? "")) m.testCase = { title: m.name, kind: "case", ...base };
     }
   }
 }

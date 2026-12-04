@@ -84,6 +84,52 @@ final class RefereeHelper {
 @Test func freeCase() {}
 
 func freeHelper() {}
+
+@Test func oneLiner() {}
+func afterOneLiner() {}
+
+@Test func aboveSuite() {}
+@Suite struct LaterSuite {
+    func notACase() {}
+}
+`,
+  "Tests/LeagueTests/Support/SharedBase.swift": `import XCTest
+
+class SharedBase: XCTestCase {
+    override func setUp() {}
+}
+`,
+  "Tests/LeagueTests/AcrossFilesTests.swift": `import XCTest
+
+final class AcrossFilesTests: SharedBase {
+    func testAcross() {}
+    func helperAcross() {}
+}
+`,
+  "Tests/LeagueTests/ChainTests.swift": `import XCTest
+
+class BaseTests: XCTestCase {
+    func helperInBase() {}
+}
+
+final class ChainTests: BaseTests {
+    func testThroughChain() {}
+    override func setUp() {}
+}
+
+final class UnseenTests: SomeProjectBase {
+    func testGuessed() {}
+}
+
+extension String {
+    func testFoo() {}
+}
+
+struct Outer {
+    final class InnerTests: XCTestCase {
+        func testNested() {}
+    }
+}
 `,
 };
 
@@ -114,12 +160,26 @@ describe("Swift test cases are marked", () => {
     });
   });
   it("marks Swift Testing's @Test functions and leaves helpers alone", () => {
-    expect(rows("Tests/LeagueTests/ClubTests.swift")).toEqual({
+    expect(rows("Tests/LeagueTests/ClubTests.swift")).toMatchObject({
       "ClubTests.scores": "case",
       "ClubTests.ranks": "case",
       "ClubTests.venues": "case",
       freeCase: "case",
     });
+    expect(rows("Tests/LeagueTests/ClubTests.swift")).not.toHaveProperty("ClubTests.helper");
+  });
+  it("reads a one-line declaration as no attribute for the function after it", () => {
+    expect(rows("Tests/LeagueTests/ClubTests.swift")).toMatchObject({ oneLiner: "case", aboveSuite: "case" });
+    expect(rows("Tests/LeagueTests/ClubTests.swift")).not.toHaveProperty("afterOneLiner");
+    expect(rows("Tests/LeagueTests/ClubTests.swift")).not.toHaveProperty(["LaterSuite.notACase"]);
+  });
+  it("follows a subclass chain, guesses for an unseen base and for an undeclared extension, and nests the path", () => {
+    const marks = (summary.testFunctions?.["Tests/LeagueTests/ChainTests.swift"] ?? []).map((r) => `${r.symbol}:${r.kind}:${(r.path ?? []).join(".")}`).sort();
+    // `String.testFoo` (an extension of a type no test class names) and `UnseenTests.testGuessed` (a base of no file) are guesses core drops.
+    expect(marks).toEqual(["ChainTests.setUp:hook:ChainTests", "ChainTests.testThroughChain:case:ChainTests", "Outer.InnerTests.testNested:case:Outer::InnerTests"]);
+  });
+  it("keeps the guessed cases of a class whose base sits in another test file", () => {
+    expect(rows("Tests/LeagueTests/AcrossFilesTests.swift")).toEqual({ "AcrossFilesTests.testAcross": "case" });
   });
   it("marks nothing in a production file", () => {
     expect(rows("Sources/League/Match.swift")).toEqual({});
