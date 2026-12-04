@@ -908,7 +908,8 @@ function unqualifiedName(id: UnqualifiedIdContext, text: string): string {
   if (conversion?.start && conversion.stop) return `operator ${text.slice(conversion.start.start, conversion.stop.stop + 1).replace(/\s+/g, " ").trim()}`;
   const template = id.templateId();
   if (template) return template.simpleTemplateId()?.templateName().getText() ?? template.getText();
-  return id.getText();
+  // `operator new`, `operator delete[]`, `operator co_await`: a word after `operator` is spelled apart from it.
+  return id.getText().replace(/^operator(?=[A-Za-z_])/, "operator ");
 }
 
 const idStep = (token: Token): CalleeStep => ({ kind: "id", name: token.text ?? "", line: token.line, column: token.column });

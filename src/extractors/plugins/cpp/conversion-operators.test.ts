@@ -60,4 +60,40 @@ describe.each(Object.entries(readers))("C++ conversion operators (%s)", (_n, rea
     const a = read(`namespace league {\nint string(int n) { return n; }\nint Score(int n) { return n; }\n}\n`, "league/free.cpp");
     expect(a.functions.map((f) => f.name).sort()).toEqual(["Score", "string"]);
   });
+
+  it("reads `operator T` of a template, `operator new` and `operator delete` as members of their class", () => {
+    const a = read(`class Match {
+ public:
+  template <typename T>
+  operator T() const { return T(); }
+  void* operator new(unsigned long n) { return 0; }
+  void operator delete(void* p) {}
+  void* operator new[](unsigned long n);
+};
+void* Match::operator new[](unsigned long n) { return 0; }
+void* Referee::operator new(unsigned long n) { return 0; }
+`, "league/alloc.cpp");
+    const all = [...a.functions, ...a.classes.flatMap((c) => c.methods)].map((f) => f.name);
+    for (const name of ["operator T", "operator new", "operator delete", "operator new[]"]) expect(all, name).toContain(name);
+    expect(all.filter((n) => /^operator(?=\w)/.test(n))).toEqual([]);
+    expect(all).not.toContain("new");
+    expect(a.classes.find((c) => c.name === "Match")?.methods.map((m) => m.name)).toContain("operator new[]");
+  });
+
+  it("leaves a name that merely starts or ends with `operator` an ordinary function", () => {
+    const a = read(`int operator_type f() { return 1; }\nint cooperator g() { return 2; }\n`, "league/plain.cpp");
+    expect(a.functions.map((f) => f.name).sort()).toEqual(["f", "g"]);
+  });
+
+  it("names a conversion to a global-scope type, a dependent type and a nested template", () => {
+    const a = read(`class Match {
+ public:
+  operator ::league::Score() const { return Score(); }
+  operator std::map<int, std::vector<int>>() const { return {}; }
+};
+`, "league/wide.cpp");
+    const all = a.classes.flatMap((c) => c.methods).map((f) => f.name);
+    expect(all).toContain("operator ::league::Score");
+    expect(all).toContain("operator std::map<int, std::vector<int>>");
+  });
 });
