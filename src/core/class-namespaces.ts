@@ -1,4 +1,5 @@
 import type { ClassInfo, FileAnalysis } from "../types/analysis.js";
+import { pluginFor } from "../extractors/registry.js";
 
 /**
  * Out-of-line definitions written through a namespace their file never opens
@@ -32,9 +33,12 @@ export function placeNamespacedParts(analyses: readonly FileAnalysis[]): number 
   if (!namespaced) return 0;
   let moved = 0;
   for (const a of analyses) {
+    // What the file includes and opens, read once per file for every bare part in it.
+    let scope: FileScope | undefined;
     for (const cls of a.classes) {
       if (cls.extension && !cls.name.includes("::") && !cls.namespace) {
-        const ns = bareExtensionNamespace(a, cls, declarers.get(`${a.language}\0${cls.name}`), declared.get(`${a.language}\0${cls.name}`));
+        scope ??= fileScope(a);
+        const ns = bareExtensionNamespace(scope, cls, declarers.get(`${a.language}\0${cls.name}`), declared.get(`${a.language}\0${cls.name}`));
         if (ns) {
           cls.namespace = ns;
           moved++;
@@ -79,28 +83,46 @@ function fileStem(path: string): string {
   return dot > 0 ? base.slice(0, dot) : base;
 }
 
+interface FileScope {
+  /** The file's own stem: a header of that name is its pair. */
+  ownStem: string;
+  /** The paths its includes are written as, without leading `./` and `../`. */
+  includes: string[];
+  /** Every `using` source: a namespace (`league::cup`) or a name inside one (`league::Club`). */
+  usings: Set<string>;
+  /** The language's separator between a namespace and a name inside it. */
+  separator: string;
+}
+
+function fileScope(a: FileAnalysis): FileScope {
+  const includes: string[] = [];
+  const usings = new Set<string>();
+  for (const imp of a.imports) {
+    if (imp.includeStem) includes.push(imp.source.replace(/^(?:\.{1,2}[\\/])+/, ""));
+    else usings.add(imp.source);
+  }
+  return { ownStem: fileStem(a.filePath), includes, usings, separator: pluginFor(a.language)?.nestedTypeSeparator ?? "::" };
+}
+
 /**
  * The one namespace an unqualified part belongs to: where every declaration of the class sits in a namespace (none
- * at top level), a declaring file is included by the part's file or shares its name, and the file opens that
+ * at top level), a declaring file is included by the part's file (by the path written) or, when it includes none,
+ * shares its name, and the file opens that
  * namespace (`using namespace league;`, or `using league::Club;` naming the class itself).
  */
 function bareExtensionNamespace(
-  a: FileAnalysis,
+  scope: FileScope,
   cls: ClassInfo,
   declarers: ReadonlyArray<{ file: string; namespace: string }> | undefined,
   spaces: ReadonlySet<string> | undefined,
 ): string | null {
   if (!declarers || spaces?.has("")) return null;
-  const opened = new Set<string>();
-  const stems = new Set<string>([fileStem(a.filePath)]);
-  for (const imp of a.imports) {
-    if (imp.includeStem) stems.add(imp.includeStem);
-    else {
-      opened.add(imp.source);
-      if (imp.source.endsWith(`::${cls.name}`)) opened.add(imp.source.slice(0, -cls.name.length - 2));
-    }
-  }
+  // The declaring files the part's file includes by path; only when it includes none of them, the one it is paired
+  // with by file name (`club.cc` beside `club.h`).
+  const included = declarers.filter((d) => scope.includes.some((src) => d.file === src || d.file.endsWith(`/${src}`)));
   const hits = new Set<string>();
-  for (const d of declarers) if (opened.has(d.namespace) && stems.has(fileStem(d.file))) hits.add(d.namespace);
+  for (const d of included.length > 0 ? included : declarers.filter((d) => fileStem(d.file) === scope.ownStem)) {
+    if (scope.usings.has(d.namespace) || scope.usings.has(`${d.namespace}${scope.separator}${cls.name}`)) hits.add(d.namespace);
+  }
   return hits.size === 1 ? [...hits][0]! : null;
 }

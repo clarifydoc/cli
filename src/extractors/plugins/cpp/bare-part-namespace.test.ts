@@ -52,3 +52,41 @@ describe("a part with no namespace joins the header class it opens", () => {
     expect(out.find((a) => a.filePath === "src/lone.cc")!.classes.map((c) => c.namespace)).toEqual([undefined]);
   });
 });
+
+describe("which namespace a bare part names", () => {
+  const joined = (files: Record<string, string>, file: string) => {
+    const out = analyses(files);
+    buildSymbolLinks(out);
+    return out.find((a) => a.filePath === file)!.classes.map((c) => c.namespace);
+  };
+  it("reads a nested namespace opened whole", () => {
+    const files = {
+      "src/club.h": "#pragma once\nnamespace league {\nnamespace cup {\nclass Club {\npublic:\n  void sign();\n};\n}\n}\n",
+      "src/club.cc": '#include "club.h"\nusing namespace league::cup;\nvoid Club::sign() {}\n',
+    };
+    expect(joined(files, "src/club.cc")).toEqual(["league::cup"]);
+  });
+  it("reads a using-declaration that names the class", () => {
+    const files = {
+      "src/club.h": header("league"),
+      "src/club.cc": '#include "club.h"\nusing league::Club;\nvoid Club::sign() {}\n',
+    };
+    expect(joined(files, "src/club.cc")).toEqual(["league"]);
+  });
+  it("does not place a part that opens another namespace's name", () => {
+    const files = {
+      "src/club.h": header("league"),
+      "src/club.cc": '#include "club.h"\nusing referee::Club;\nvoid Club::sign() {}\n',
+    };
+    expect(joined(files, "src/club.cc")).toEqual([undefined]);
+  });
+  it("tells two headers of one name apart by the path included", () => {
+    const files = {
+      "a/club.h": header("league"),
+      "b/club.h": header("referee"),
+      "src/club.cc": '#include "b/club.h"\nusing namespace league;\nvoid Club::sign() {}\n',
+    };
+    // The include names `b/club.h` (referee), which the file does not open: no placement, and no fallback to the stem pair.
+    expect(joined(files, "src/club.cc")).toEqual([undefined]);
+  });
+});
