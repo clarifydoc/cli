@@ -8165,7 +8165,7 @@ function namespacedFunction(
         const def = symbols?.get(fn.name);
         if (!def) continue;
         const ns = fn.namespace ?? a.declaredNamespace;
-        const key = `${a.language}\0${namespaceKey(ns ? `${ns}\\${fn.name}` : fn.name)}`;
+        const key = `${a.language}\0${namespaceKey(ns ? `${ns}\\${fn.name}` : fn.name, a.language)}`;
         // The symbol index holds one definition per name: a namesake in another namespace of the same file is this one's own lines.
         const own = fn.namespace && def.line !== fn.line ? { ...def, line: fn.line, endLine: fn.endLine } : def;
         const list = index.get(key);
@@ -8176,7 +8176,7 @@ function namespacedFunction(
     ctx.namespacedFunctions = index;
   }
   for (const c of candidates) {
-    const hits = ctx.namespacedFunctions.get(`${analysis.language}\0${namespaceKey(c)}`);
+    const hits = ctx.namespacedFunctions.get(`${analysis.language}\0${namespaceKey(c, analysis.language)}`);
     if (hits) return hits.length === 1 ? hits[0]! : null;
   }
   return null;
@@ -8208,9 +8208,11 @@ function hasFunctionNamespaces(ctx: LinkContext, language: string): boolean {
   return ctx.functionNamespaceLanguages.has(language);
 }
 
-/** A namespace-qualified name as the index keys it: `\` and `::` alike, case folded (PHP's names ignore case). */
-function namespaceKey(name: string): string {
-  return name.replace(/::/g, "\\").toLowerCase();
+/** A namespace-qualified name as the index keys it: `\` and `::` alike, case folded only where the language's names ignore case (PHP). */
+function namespaceKey(name: string, language: string): string {
+  const key = name.replace(/::/g, "\\");
+  const manifest = manifestFor(language as Language);
+  return manifest?.caseInsensitiveCallables || manifest?.caseInsensitiveNames ? key.toLowerCase() : key;
 }
 
 /**
@@ -8239,10 +8241,15 @@ function functionThroughNamespace(
   if (isQualified) {
     const path = call.receiverType?.trim().replace(/^::/, "");
     if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
+    // `std` is no project namespace: the caller's scope never makes a `std::` name a project function's.
+    if (path === "std" || path.startsWith("std::")) return null;
     return namespacedFunction(ctx, analysis, outward(`${path}::${leafName}`));
   }
   // `using namespace league::util;`: an import naming a namespace, not a file.
   const directives = visibleImports(ctx, analysis).filter((i) => NAMESPACE_PATH.test(i.source) && (i.source.includes("::") || i.specifiers.join() === i.source));
+  // `using ::lib::Name;` names the one function the bare call means: the enclosing namespaces are not searched for it.
+  const declared = visibleImports(ctx, analysis).find((i) => i.specifiers.length === 1 && i.specifiers[0] === leafName && i.source.replace(/^::/, "").endsWith(`::${leafName}`) && i.source.replace(/^::/, "").split("::").length > 1);
+  if (declared) return namespacedFunction(ctx, analysis, [declared.source.replace(/^::/, "")]);
   const candidates = [...(callerNs ? outward(leafName).slice(0, -1) : []), ...directives.map((d) => `${d.source}::${leafName}`)];
   return candidates.length > 0 ? namespacedFunction(ctx, analysis, candidates) : null;
 }
@@ -13469,7 +13476,7 @@ function outOfLineNamespaceMember(ctx: LinkContext, className: string, classFile
   if (!caller) return null;
   const qualified = cls.namespace ? `${cls.namespace}::${className}::${method}` : `${className}::${method}`;
   namespacedFunction(ctx, caller, [qualified]); // builds the index
-  const hits = (ctx.namespacedFunctions?.get(`${caller.language}\0${namespaceKey(qualified)}`) ?? []).filter((h) => h.file !== classFile && includeClosure(ctx, h.file).has(classFile));
+  const hits = (ctx.namespacedFunctions?.get(`${caller.language}\0${namespaceKey(qualified, caller.language)}`) ?? []).filter((h) => h.file !== classFile && includeClosure(ctx, h.file).has(classFile));
   return hits.length === 1 ? { file: hits[0]!.file, symbol: hits[0]!.def.name, line: hits[0]!.def.line } : null;
 }
 
