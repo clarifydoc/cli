@@ -12,15 +12,6 @@ import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
 const NAME = /^@?\s*([A-Za-z_$][\w$]*)(?![\w$:.-])/;
 /** The longest decorator text a link carries (an argument can be a page long). */
 const MAX_TEXT = 200;
-/**
- * What plugins store in `decorators` that is no source decorator: entity kind and ORM markers (`entity`, `django`),
- * written bare. Markers with a `:` or `-` (`table:users`, `halts-caller`) never read as a name (see `NAME`).
- */
-const MARKERS: ReadonlySet<string> = new Set([
-  "entity", "table", "enum", "view", "typealias", "embedded", "synthetic",
-  "django", "ecto", "diesel", "coredata", "graphql", "openapi", "prisma", "jsight", "laravel", "alembic", "dfm",
-]);
-
 const capped = (text: string): string => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text);
 
 export function buildDecoratorLinks(analyses: readonly FileAnalysis[], links: readonly SymbolLink[]): SymbolLink[] {
@@ -45,7 +36,7 @@ export function buildDecoratorLinks(analyses: readonly FileAnalysis[], links: re
     for (const site of applied) {
       for (const text of site.decorators) {
         const name = NAME.exec(text)?.[1];
-        if (!name || (MARKERS.has(name) && text.trim().replace(/^@/, "") === name)) continue;
+        if (!name) continue;
         const imported = importedAs.get(`${a.filePath}\0${name}`);
         const own = imported ? undefined : local.get(name);
         const target = imported

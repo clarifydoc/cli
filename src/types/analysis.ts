@@ -1914,7 +1914,10 @@ export interface FunctionInfo {
   injected?: true;
   isAsync: boolean;
   isExported: boolean;
+  /** What the source wrote above the function (annotations, attributes, decorators, with their arguments); never a plugin's own marker. */
   decorators: string[];
+  /** What a plugin derived about the function (`halts-caller`, `scope`): never read from source text, in the order the plugin wrote it. */
+  markers?: string[];
   calls: CallInfo[];
   /**
    * Reads of a property that blocks the caller when its receiver is a certain type (C# `task.Result` on a `Task<T>`),
@@ -2218,15 +2221,17 @@ export interface PropertyInfo {
   typePath?: string;
   visibility: "public" | "private" | "protected" | null;
   isStatic: boolean;
+  /** As `FunctionInfo.seesOuterTypeParameters`, for a field (a Java, TypeScript or Kotlin companion static is `false`, a C# one `true`). */
+  seesOuterTypeParameters?: boolean;
   isReadonly: boolean;
   /**
    * Attributes/annotations on the member, full text with arguments
-  /** As `FunctionInfo.seesOuterTypeParameters`, for a field (a Java, TypeScript or Kotlin companion static is `false`, a C# one `true`). */
-  seesOuterTypeParameters?: boolean;
    * (`Required`, `JsonPropertyName("start_date")`). Optional; populated by
    * plugins that read them (C#), consumed by the request-schema pass.
    */
   decorators?: string[];
+  /** What a plugin derived about the member (`embedded`): never read from source text. */
+  markers?: string[];
   /** Language-level "must be set" marker (C# 11 `required` modifier). */
   isRequired?: boolean;
   /** The DI token/key the field is injected by — see `ParamInfo.qualifier`. */
@@ -2398,12 +2403,19 @@ export interface ClassInfo {
    */
   typeParameterNames?: string[];
   /**
-   * A class declared inside another that has no access to the outer class's type parameters (a Java `static` nested
-   * class or a nested interface, enum or record; a Kotlin nested class that is not `inner`). Omitted otherwise.
+   * `false` when the class is declared inside another and has no access to the outer class's type parameters (a Java
+   * `static` nested class or a nested interface, enum or record; a Kotlin nested class that is not `inner`); the
+   * classes inside it see none either. Omitted otherwise.
    */
   seesOuterTypeParameters?: boolean;
   /** What the source wrote above the class (annotations, attributes, decorators, with their arguments); never a plugin's own marker. */
   decorators: string[];
+  /**
+   * What a plugin derived about the class, in the order it wrote it: the kind (`entity`, `table`, `enum`, `view`), then
+   * the ORM or schema language that produced it (`typeorm`, `prisma`), then facts such as `table:users`, `abstract` or
+   * `synthetic`. Core reads the kind and the ORM from it (`ormOf`); a source decorator never lands here.
+   */
+  markers?: string[];
   methods: FunctionInfo[];
   properties: PropertyInfo[];
   /**

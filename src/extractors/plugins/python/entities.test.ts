@@ -23,7 +23,7 @@ async function analyze(src: string, rel = "app/models.py"): Promise<FileAnalysis
   return result!.analysis;
 }
 
-const entities = (a: FileAnalysis) => a.classes.filter((c) => c.decorators?.includes("entity")).map((c) => c.name);
+const entities = (a: FileAnalysis) => a.classes.filter((c) => c.markers?.includes("entity")).map((c) => c.name);
 
 describe("Python entities — SQLAlchemy @declared_attr → relationship", () => {
   it("reads declared_attr methods that return relationship; non-relationship returns stay out", async () => {
@@ -225,7 +225,7 @@ def downgrade() -> None:
     op.drop_table("clubs", schema="cup")
 `, "alembic/versions/a1b2c3d4e5f6_add_clubs.py");
     expect(entities(a)).toEqual([]);
-    const tables = a.classes.filter((c) => c.decorators?.includes("table")).map((c) => c.name).sort();
+    const tables = a.classes.filter((c) => c.markers?.includes("table")).map((c) => c.name).sort();
     expect(tables).toEqual(["clubs", "cup.clubs", "league.clubs"]);
     // Downgrade's drop_table is ignored — it would wipe the same file's creates.
     expect((a.schemaOps ?? []).map((o) => `${o.op} ${o.table}`).sort()).toEqual([

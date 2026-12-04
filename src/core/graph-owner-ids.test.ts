@@ -119,7 +119,7 @@ describe("nested namesakes in sibling files stay apart (end to end)", () => {
 
 describe("entity graph ids of nested namesakes", () => {
   const entity = (name: string, line: number, endLine: number): ClassInfo =>
-    ({ name, kind: "class", extends: null, implements: [], methods: [], properties: [{ name: "id", type: "Long", primaryKey: true }], decorators: ["entity", "jpa"], isExported: true, line, endLine }) as unknown as ClassInfo;
+    ({ name, kind: "class", extends: null, implements: [], methods: [], properties: [{ name: "id", type: "Long", primaryKey: true }], markers: ["entity", "jpa"], isExported: true, line, endLine }) as unknown as ClassInfo;
   const container = (name: string, line: number, endLine: number): ClassInfo =>
     ({ name, kind: "class", extends: null, implements: [], methods: [], properties: [], decorators: [], isExported: true, line, endLine }) as unknown as ClassInfo;
   const file = {

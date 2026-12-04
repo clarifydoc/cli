@@ -17,7 +17,7 @@ export class CobolTableEntities extends EntityExtractor {
   }
 
   reconcileProject(analyses: FileAnalysis[]): void {
-    const isTable = (c: ClassInfo): boolean => (c.decorators ?? []).includes("table");
+    const isTable = (c: ClassInfo): boolean => (c.markers ?? []).includes("table");
     // The members first: a project with no COBOL table has nothing to reconcile (and no other file is read).
     const members = analyses.filter((a) => a.language === "cobol" && (a.classes ?? []).some(isTable));
     if (members.length === 0) return;

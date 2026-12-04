@@ -70,7 +70,7 @@ export class SalesforceEntityExtractor extends EntityExtractor {
       const rel = relationOf(object, field);
       if (rel) relations.push(rel);
       const fragment = this.entity({ name: object, orm: ORM, properties: [column(field)] });
-      fragment.decorators = [FRAGMENT];
+      fragment.markers = [FRAGMENT];
       return { entities: [fragment], relations };
     }
 
@@ -95,15 +95,15 @@ export class SalesforceEntityExtractor extends EntityExtractor {
     const fragments: Array<{ file: FileAnalysis; cls: ClassInfo }> = [];
     for (const file of apex) {
       for (const cls of file.classes) {
-        if (cls.decorators.includes(FRAGMENT)) fragments.push({ file, cls });
-        else if (cls.decorators.includes("entity") && cls.decorators.includes(ORM) && !hosts.has(cls.name.toLowerCase())) hosts.set(cls.name.toLowerCase(), cls);
+        if (cls.markers?.includes(FRAGMENT)) fragments.push({ file, cls });
+        else if (cls.markers?.includes("entity") && cls.markers.includes(ORM) && !hosts.has(cls.name.toLowerCase())) hosts.set(cls.name.toLowerCase(), cls);
       }
     }
     for (const { file, cls } of fragments) {
       const host = hosts.get(cls.name.toLowerCase());
       if (!host) {
         // Fields of an object the project declares no file for: the first fragment becomes its entity.
-        cls.decorators = ["entity", ORM];
+        cls.markers = ["entity", ORM];
         cls.properties = [{ ...this.column("Id", "Id"), primaryKey: true } as PropertyInfo, ...cls.properties];
         hosts.set(cls.name.toLowerCase(), cls);
         continue;

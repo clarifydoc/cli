@@ -2254,7 +2254,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // `.some()` short-circuits, so this is near-free on projects that do have them.
   const hasEntities = allAnalyses.some((a) =>
     a.classes?.some((c) => {
-      const d = c.decorators;
+      const d = c.markers;
       return !!d && (d.includes("entity") || d.includes("table") || d.includes("enum"));
     }),
   );

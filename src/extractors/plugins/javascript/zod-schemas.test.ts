@@ -73,7 +73,7 @@ export const admin = createPlayer.keys({ level: Joi.number().required() });`);
       "login: user:string, password:string",
       "admin extends createPlayer: level:number",
     ]);
-    expect(classes[1]!.decorators).toEqual(["joi-schema"]);
+    expect(classes[1]!.markers).toEqual(["joi-schema"]);
   });
 
   it("takes celebrate's re-exported Joi and a require, and nothing without an import", async () => {
@@ -115,7 +115,7 @@ export const insertGame = createInsertSchema(games);`);
       "updatePlayer: id?:number, email?:string, name?:string | null, age?:number, active?:boolean, createdAt?:string",
       "insertGame: id?:string, title:string",
     ]);
-    expect(classes[0]!.decorators).toEqual(["zod-schema", "drizzle-zod:insert"]);
+    expect(classes[0]!.markers).toEqual(["zod-schema", "drizzle-zod:insert"]);
   });
 
   it("follows refinements and .omit/.pick/.extend/.partial", async () => {

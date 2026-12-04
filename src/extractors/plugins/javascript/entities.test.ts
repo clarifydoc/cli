@@ -24,7 +24,7 @@ async function analyze(src: string, rel = "src/db/schema.ts"): Promise<FileAnaly
 }
 
 
-const entities = (a: FileAnalysis) => a.classes.filter((c) => c.decorators?.includes("entity")).map((c) => c.name);
+const entities = (a: FileAnalysis) => a.classes.filter((c) => c.markers?.includes("entity")).map((c) => c.name);
 
 describe("JS entities — Drizzle tables", () => {
   it("reads pgTable/sqliteTable definitions, their columns and references", async () => {

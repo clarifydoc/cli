@@ -36,8 +36,8 @@ export function replaySchema(chain: FileAnalysis[]): void {
       const st = state.get(key);
       switch (op.op) {
         case "create-table": {
-          const cls = file.classes.find((c) => c.decorators.includes("table") && keyOf(c.name) === key && c.line === op.line)
-            ?? file.classes.find((c) => c.decorators.includes("table") && keyOf(c.name) === key);
+          const cls = file.classes.find((c) => c.markers?.includes("table") && keyOf(c.name) === key && c.line === op.line)
+            ?? file.classes.find((c) => c.markers?.includes("table") && keyOf(c.name) === key);
           if (!cls) break;
           touched.add(cls);
           state.set(key, { origin: cls, file, cls: { ...cls, properties: [...cls.properties], implements: [...cls.implements] }, fks: new Map() });

@@ -57,7 +57,7 @@ final class Ball {
   var cached = 0
 }`;
     const r = new SwiftEntityExtractor().extract({ analysis: { classes: [cls("Note", 1, 5, "NSManagedObject")] } as never, lines: src.split("\n"), sourceText: src } as never);
-    expect(r.entities[0]!.decorators).toContain("coredata");
+    expect(r.entities[0]!.markers).toContain("coredata");
     expect(r.entities[0]!.properties.map((p) => p.name)).toEqual(["body", "folder"]);
   });
 });

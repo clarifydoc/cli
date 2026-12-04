@@ -113,8 +113,8 @@ describe("Haxe routes and data access", () => {
       "  @:relation(cid) public var driver:Driver;",
       "}",
     ].join("\n"), "src/shop/Car.hx");
-    const entity = a.classes.find((c) => c.decorators.includes("entity"))!;
-    expect([entity.name, entity.decorators.find((d) => d.startsWith("table:")), entity.properties.map((p) => p.name)]).toEqual(["Car", "table:cars", ["id", "total"]]);
+    const entity = a.classes.find((c) => c.markers?.includes("entity"))!;
+    expect([entity.name, entity.markers?.find((d) => d.startsWith("table:")), entity.properties.map((p) => p.name)]).toEqual(["Car", "table:cars", ["id", "total"]]);
     expect(a.entityRelations?.map((r) => `${r.fromEntity}.${r.fromField} ${r.cardinality} ${r.toEntity}`)).toEqual(["Car.driver many-to-one Driver"]);
   });
 });

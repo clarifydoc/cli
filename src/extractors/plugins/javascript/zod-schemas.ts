@@ -271,7 +271,8 @@ class ZodReader {
       name,
       extends: base,
       implements: [],
-      decorators: [`${this.dialect}-schema`],
+      decorators: [],
+      markers: [`${this.dialect}-schema`],
       methods: [],
       properties,
       isExported: false,
@@ -488,7 +489,7 @@ function drizzleSchemas(root: Node, factories: ReadonlyMap<string, DrizzleMode>,
           else if (name?.type === "identifier" && mode && args[0]?.type === "identifier" && imported.has(args[0].text)) {
             // The columns, by extending the table's entity; which are required the other file knows, not this one.
             out.push({
-              name: name.text, extends: args[0].text, implements: [], decorators: ["zod-schema", `drizzle-zod:${mode}`], methods: [], properties: [],
+              name: name.text, extends: args[0].text, implements: [], decorators: [], markers: ["zod-schema", `drizzle-zod:${mode}`], methods: [], properties: [],
               isExported: false, line: n.startPosition.row + 1, endLine: n.endPosition.row + 1,
             });
           }
@@ -546,7 +547,8 @@ function drizzleClass(name: string, decl: Node, mode: DrizzleMode, table: readon
     name,
     extends: null,
     implements: [],
-    decorators: ["zod-schema", `drizzle-zod:${mode}`],
+    decorators: [],
+    markers: ["zod-schema", `drizzle-zod:${mode}`],
     methods: [],
     properties,
     isExported: false,

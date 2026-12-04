@@ -280,7 +280,7 @@ export class CSharpEntityExtractor extends EntityExtractor {
       for (const cls of a.classes ?? []) {
         const orm = efEntityNames.has(cls.name) ? "ef-core" : marrTables.has(cls.name) ? "marr" : null;
         if (!orm || (orm === "ef-core" && elsewhere(cls.name, a))) continue;
-        const decs = cls.decorators ?? (cls.decorators = []);
+        const decs = cls.markers ?? (cls.markers = []);
         if (decs.includes("entity")) continue;
         decs.push("entity", orm);
         // The mapper names the table too (`Entity<Trophy>("Trophies")`): carried as Rails and Ecto do.
@@ -296,7 +296,7 @@ export class CSharpEntityExtractor extends EntityExtractor {
     const entityNames = new Set<string>();
     for (const a of analyses) {
       for (const cls of a.classes ?? []) {
-        if (!(cls.decorators ?? []).includes("entity")) continue;
+        if (!(cls.markers ?? []).includes("entity")) continue;
         entityNames.add(cls.name);
         const table = a.language === "csharp" ? fluentTables.get(cls.name) : undefined;
         if (table && !cls.tableName) cls.tableName = table;
@@ -314,7 +314,7 @@ export class CSharpEntityExtractor extends EntityExtractor {
     const navIndex = new Map<string, Map<string, string>>();
     for (const a of analyses) {
       for (const cls of a.classes ?? []) {
-        if (!(cls.decorators ?? []).includes("entity")) continue;
+        if (!(cls.markers ?? []).includes("entity")) continue;
         for (const p of cls.properties ?? []) {
           const target = navTargetOf(p.type);
           if (!target) continue;
@@ -342,7 +342,7 @@ export class CSharpEntityExtractor extends EntityExtractor {
     // still carry them — per-file entities had theirs pruned).
     for (const a of analyses) {
       for (const cls of a.classes ?? []) {
-        if (!(cls.decorators ?? []).includes("entity")) continue;
+        if (!(cls.markers ?? []).includes("entity")) continue;
         const props = cls.properties ?? [];
         if (props.length === 0) continue;
         // Case-insensitive column lookup so a synthesized convention FK
@@ -1229,7 +1229,7 @@ function entityTypedWrites(analyses: readonly FileAnalysis[]): void {
   const entities = new Set<string>();
   for (const a of analyses) {
     if (a.language !== "csharp") continue;
-    for (const cls of a.classes ?? []) if ((cls.decorators ?? []).includes("entity")) entities.add(cls.name);
+    for (const cls of a.classes ?? []) if ((cls.markers ?? []).includes("entity")) entities.add(cls.name);
   }
   for (const a of analyses) {
     if (a.language !== "csharp") continue;

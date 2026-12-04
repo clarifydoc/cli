@@ -321,7 +321,7 @@ private typealias Handler<T> = (T) -> Unit
 `, "kotlin");
     expect(classes.map((c) => `${c.name}[${c.methods.map((m) => m.name)}]`)).toEqual(["Outer[make]", "Inner[go]", "Players[]"]);
     const alias = classes.find((c) => c.name === "Players")!;
-    expect([alias.extends, alias.decorators]).toEqual(["PlayerRepository", ["typealias"]]);
+    expect([alias.extends, alias.markers]).toEqual(["PlayerRepository", ["typealias"]]);
   });
 });
 

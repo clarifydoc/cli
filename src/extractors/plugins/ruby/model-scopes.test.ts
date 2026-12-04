@@ -31,7 +31,7 @@ end`;
 
   it("records each scope as a class method of the model, spanning its lambda", () => {
     const club = analyze(model).classes.find((c) => c.name === "Club")!;
-    const scopes = club.methods.filter((m) => m.decorators.includes("scope")).map((m) => [m.name, m.line, m.endLine]);
+    const scopes = club.methods.filter((m) => m.markers?.includes("scope")).map((m) => [m.name, m.line, m.endLine]);
     expect(scopes).toEqual([["active", 5, 5], ["visible_to", 6, 9]]);
   });
 
@@ -48,7 +48,7 @@ class Club < ApplicationRecord
   enum level: LEVELS
   enum tier: { gold: 0 }, scopes: false
 end`).classes.find((c) => c.name === "Club")!;
-    expect(club.methods.filter((m) => m.decorators.includes("scope")).map((m) => [m.name, m.line, m.endLine])).toEqual([
+    expect(club.methods.filter((m) => m.markers?.includes("scope")).map((m) => [m.name, m.line, m.endLine])).toEqual([
       ["home", 4, 4], ["away", 4, 4],
       // `crest` is the attachment's: a bare `crest` in the model reads it.
       ["photo", 5, 5],

@@ -476,7 +476,8 @@ export function extractDfmEntities(
       implements: [],
       // SYNTHETIC_ENTITY: this is a table read out of the dataset's DML, not a
       // Pascal type — it belongs in the Data Model, not in the class graph.
-      decorators: ["entity", DFM_ORM, SYNTHETIC_ENTITY],
+      decorators: [],
+      markers: ["entity", DFM_ORM, SYNTHETIC_ENTITY],
       methods: [],
       properties,
       isExported: true,
@@ -521,7 +522,7 @@ export class DfmEntityExtractor extends EntityExtractor {
     const byTable = new Map<string, { analysis: FileAnalysis; cls: ClassInfo }[]>();
     for (const a of analyses) {
       for (const cls of a.classes ?? []) {
-        if (!cls.decorators?.includes(DFM_ORM)) continue;
+        if (!cls.markers?.includes(DFM_ORM)) continue;
         const key = cls.name.toLowerCase();
         const list = byTable.get(key) ?? [];
         list.push({ analysis: a, cls });

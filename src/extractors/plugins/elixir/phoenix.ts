@@ -359,8 +359,8 @@ export function attachEctoSchema(lines: string[], cls: ClassInfo): void {
   // A module with a `schema "table"` block IS the table's model: an entity of
   // the Ecto ORM, carrying its table as Rails models do. An `embedded_schema`
   // is a value type, not a table.
-  if (table && !cls.decorators.includes("entity")) {
-    cls.decorators.push("entity", "ecto", `table:${table}`);
+  if (table && !cls.markers?.includes("entity")) {
+    (cls.markers ??= []).push("entity", "ecto", `table:${table}`);
     cls.tableName ??= table;
   }
   const properties: PropertyInfo[] = [];
@@ -389,13 +389,13 @@ export function attachEctoSchema(lines: string[], cls: ClassInfo): void {
  * `many_to_many` carries its `join_through` table.
  */
 export function extractEctoRelations(lines: string[], classes: ClassInfo[], imports: readonly ImportInfo[]): EntityRelation[] {
-  if (!classes.some((c) => c.decorators.includes("ecto"))) return [];
+  if (!classes.some((c) => c.markers?.includes("ecto"))) return [];
   // The file's `alias` directives, as the import extractor read them (multi-line `{A, B}`, `as:`).
   const aliases = new Map<string, string>();
   for (const imp of imports) for (const local of imp.specifiers) aliases.set(local, imp.source);
   const relations: EntityRelation[] = [];
   for (const cls of classes) {
-    if (!cls.decorators.includes("ecto")) continue;
+    if (!cls.markers?.includes("ecto")) continue;
     const namespace = cls.name.includes(".") ? cls.name.slice(0, cls.name.lastIndexOf(".")) : "";
     const resolve = (written: string): string =>
       written.includes(".") ? written : aliases.get(written) ?? (namespace ? `${namespace}.${written}` : written);

@@ -100,6 +100,6 @@ function isPersistenceBoundary(target: FileAnalysis | undefined, symbol: string)
   const cls = target.classes?.find((c) => c.name === className);
   if (!cls) return false;
   if (cls.kind === "interface") return true;
-  const decorators = cls.decorators ?? [];
-  return decorators.includes("entity") || decorators.includes("table");
+  const markers = cls.markers ?? [];
+  return markers.includes("entity") || markers.includes("table");
 }

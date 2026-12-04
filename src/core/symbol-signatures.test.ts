@@ -22,7 +22,7 @@ const cls = (name: string, extra: Record<string, unknown> = {}) =>
 
 describe("buildSymbolSignatures", () => {
   const analyses = [
-    file("src/club.entity.ts", { classes: [cls("Club", { decorators: ["entity", "typeorm"] })] as never }),
+    file("src/club.entity.ts", { classes: [cls("Club", { markers: ["entity", "typeorm"] })] as never }),
     file("src/create-club.dto.ts", { classes: [cls("CreateClubDto")] as never }),
     file("src/club.service.ts", {
       classes: [cls("ClubService", {

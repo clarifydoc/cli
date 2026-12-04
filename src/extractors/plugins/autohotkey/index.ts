@@ -80,7 +80,8 @@ function entryPoints(lines: string[], taken: ReadonlySet<number>): FunctionInfo[
     out.push({
       name: hotkey ? `${hotkey[1]}::` : label![1]!,
       params: [], returnType: null, isAsync: false, isExported: true,
-      decorators: [hotkey ? "hotkey" : "label"],
+      decorators: [],
+      markers: [hotkey ? "hotkey" : "label"],
       calls: dropKeywordCalls(extractCallsFromBody(lines, i + 1, end, [";"], [LABEL_CALL], inline)),
       line: i + 1, endLine: end,
     });

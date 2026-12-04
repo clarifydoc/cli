@@ -204,7 +204,7 @@ export class PhpEntityExtractor extends EntityExtractor {
     const relationTargets = new Map<string, Set<string>>();
     for (const a of php) {
       for (const cls of a.classes) {
-        if (cls.decorators.includes("entity") && cls.decorators.includes("eloquent")) models.add(cls.name);
+        if (cls.markers?.includes("entity") && cls.markers.includes("eloquent")) models.add(cls.name);
       }
       for (const rel of a.entityRelations ?? []) {
         if (rel.orm !== "eloquent") continue;

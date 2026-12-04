@@ -365,7 +365,7 @@ function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassIn
     if (m[3] === "struct") {
       for (const seg of segments) cls.properties.push(...parseGoFields(seg.text));
       // Embedded fields promote their type's methods (the entity pass drops them as columns).
-      const embeds = cls.properties.filter((p) => p.decorators?.includes("embedded")).map((p) => p.name);
+      const embeds = cls.properties.filter((p) => p.markers?.includes("embedded")).map((p) => p.name);
       if (embeds.length > 0) cls.embeds = embeds;
     } else {
       cls.kind = "interface";
@@ -477,8 +477,8 @@ export function parseGoFields(member: string): PropertyInfo[] {
       isStatic: false,
       isReadonly: false,
     };
-    const decorators = embedded ? [...tags, "embedded"] : tags;
-    if (decorators.length > 0) prop.decorators = decorators;
+    if (tags.length > 0) prop.decorators = tags;
+    if (embedded) prop.markers = ["embedded"];
     const bound = boundFromTags(tags);
     if (bound) prop.boundFrom = bound;
     return prop;

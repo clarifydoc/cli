@@ -130,7 +130,7 @@ export function readLaravelMigration(source: string): { tables: ClassInfo[]; ops
     const ops: SchemaOp[] = [];
     for (const block of blocksOf(body)) {
       const cls: ClassInfo | null = block.kind === "create"
-        ? { name: block.table, extends: null, implements: [], decorators: ["table", "laravel"], methods: [], properties: [], isExported: true, line: block.line, endLine: block.line }
+        ? { name: block.table, extends: null, implements: [], decorators: [], markers: ["table", "laravel"], methods: [], properties: [], isExported: true, line: block.line, endLine: block.line }
         : null;
       if (cls) {
         tables.push(cls);
@@ -221,7 +221,7 @@ export function reconcileLaravelMigrations(analyses: FileAnalysis[]): void {
   for (const a of analyses) {
     if (a.language !== "php") continue;
     for (const c of a.classes) {
-      if (!c.decorators.includes("entity") || !c.decorators.includes("eloquent")) continue;
+      if (!c.markers?.includes("entity") || !c.markers.includes("eloquent")) continue;
       const table = (c.tableName ?? pluralize(snake(c.name))).split(".").pop()!.toLowerCase();
       models.set(table, models.has(table) ? null : c);
     }
@@ -230,7 +230,7 @@ export function reconcileLaravelMigrations(analyses: FileAnalysis[]): void {
   for (const a of chain) {
     const kept: ClassInfo[] = [];
     for (const c of a.classes) {
-      const model = c.decorators.includes("laravel") ? modelOf(c.name) : undefined;
+      const model = c.markers?.includes("laravel") ? modelOf(c.name) : undefined;
       if (!model) {
         kept.push({ ...c, implements: c.implements.map((t) => modelOf(t)?.name ?? t) });
         continue;

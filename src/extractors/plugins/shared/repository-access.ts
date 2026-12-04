@@ -49,7 +49,7 @@ export function attributeRepositoryAccesses(analyses: FileAnalysis[], knobs: Rep
       const list = classes.get(cls.name) ?? [];
       list.push(cls);
       classes.set(cls.name, list);
-      if (cls.decorators?.includes("entity")) entities.add(cls.name);
+      if (cls.markers?.includes("entity")) entities.add(cls.name);
     }
   }
   if (classes.size === 0) return;

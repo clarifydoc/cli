@@ -256,10 +256,10 @@ export function flowIdOf(filePath: string): string {
 function fn(name: string, line: number, endLine: number, calls: CallInfo[], kind: string): FunctionInfo {
   return {
     name, params: [], returnType: null, isAsync: false, isExported: false,
-    // The state kind rides along as a decorator (`view-state`, `action-state`,
+    // The state kind rides along as a marker (`view-state`, `action-state`,
     // …) so the dispatch resolver can tell screens from behaviour without
     // re-parsing the XML.
-    decorators: [kind], calls, line, endLine,
+    decorators: [], markers: [kind], calls, line, endLine,
   };
 }
 

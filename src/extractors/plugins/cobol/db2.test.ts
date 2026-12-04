@@ -69,7 +69,7 @@ describe("COBOL DB2 DCLGEN members", () => {
   it("states the table a member declares, with its columns, and nothing for the host structure", async () => {
     const a = await analyze(DCLCLUB, "dcl/DCLCLUB.dcl");
     expect(a.language).toBe("cobol");
-    expect(a.classes.map((c) => [c.name, c.decorators])).toEqual([["LEAGUE.CLUB", ["table"]]]);
+    expect(a.classes.map((c) => [c.name, c.markers])).toEqual([["LEAGUE.CLUB", ["table"]]]);
     expect(a.classes[0]!.properties.map((p) => `${p.name}:${p.type}`)).toEqual(["CLUB_ID:CHAR(4)", "CLUB_NAME:VARCHAR(50)", "BUDGET:DECIMAL(12,2)"]);
     expect(a.classes[0]!.line).toBe(1);
     expect(a.classes[0]!.endLine).toBe(5);

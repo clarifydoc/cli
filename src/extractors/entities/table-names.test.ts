@@ -24,7 +24,7 @@ async function analyze(src: string, rel: string, language: Language): Promise<Fi
 }
 
 const tables = (a: FileAnalysis) =>
-  Object.fromEntries(a.classes.filter((c) => c.decorators?.includes("entity")).map((c) => [c.name, c.tableName ?? null]));
+  Object.fromEntries(a.classes.filter((c) => c.markers?.includes("entity")).map((c) => [c.name, c.tableName ?? null]));
 
 /**
  * The physical table an entity maps to, where the code names one: raw SQL

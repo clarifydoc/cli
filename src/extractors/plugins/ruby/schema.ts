@@ -129,7 +129,7 @@ export function joinSchemaColumns(analyses: FileAnalysis[]): void {
   const entities: ClassInfo[] = [];
   for (const a of analyses) {
     for (const cls of a.classes) {
-      if (!cls.decorators?.includes("entity")) continue;
+      if (!cls.markers?.includes("entity")) continue;
       entities.push(cls);
       if (cls.properties.length > 0) continue; // already populated by some ORM
 
@@ -178,7 +178,7 @@ function tableNameCandidates(cls: ClassInfo, filePath: string): string[] {
   };
 
   // 1. Explicit `self.table_name` override.
-  push(cls.decorators?.find((d) => d.startsWith("table:"))?.slice(6));
+  push(cls.markers?.find((d) => d.startsWith("table:"))?.slice(6));
 
   const bare = cls.name.split("::").pop()!; // demodulized (`A::B` → `B`)
   const bareUnder = railsUnderscore(bare);

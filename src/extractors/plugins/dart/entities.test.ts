@@ -28,7 +28,7 @@ class Asset {
     const lines = src.split("\n");
     const analysis = { filePath: "memory.dart", classes: [cls("MemoryEntity", 3, 10, "Table"), cls("Asset", 13, 17)] } as unknown as FileAnalysis;
     const { entities, relations } = new DartEntityExtractor().extract({ analysis, sourceText: src, lines });
-    expect(entities.map((e) => [e.name, e.decorators[1], e.properties.map((p) => p.name)])).toEqual([
+    expect(entities.map((e) => [e.name, e.markers?.[1], e.properties.map((p) => p.name)])).toEqual([
       ["MemoryEntity", "drift", ["id", "ownerId", "createdAt"]],
       ["Asset", "isar", ["id", "name"]],
     ]);

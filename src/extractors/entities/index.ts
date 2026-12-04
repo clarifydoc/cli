@@ -79,7 +79,7 @@ export function reconcileProjectEntities(analyses: FileAnalysis[]): void {
 /**
  * Merge extracted entities into `analysis.classes` by name. If a class with the
  * entity's name already exists (the general class extractor found it), enrich
- * it — union decorators, add missing columns, union related names. Otherwise
+ * it — union decorators and markers, add missing columns, union related names. Otherwise
  * add the entity as a new node (call-based models with no class declaration).
  */
 export function mergeEntities(analysis: FileAnalysis, result: EntityExtractResult): void {
@@ -87,12 +87,14 @@ export function mergeEntities(analysis: FileAnalysis, result: EntityExtractResul
     // Two namesakes of one file (`Left.Squad`, `Right.Squad`) are told apart by their line.
     const existing = analysis.classes.find((c) => c.name === e.name && c.line === e.line) ?? analysis.classes.find((c) => c.name === e.name);
     if (existing) {
-      for (const d of e.decorators) {
+      for (const d of e.decorators) if (!existing.decorators.includes(d)) existing.decorators.push(d);
+      for (const m of e.markers ?? []) {
         // SYNTHETIC_ENTITY says "no declaration backs this" — a declaration
         // clearly does back this one, and inheriting the marker would drop the
         // real class from the class graph.
-        if (d === SYNTHETIC_ENTITY) continue;
-        if (!existing.decorators.includes(d)) existing.decorators.push(d);
+        if (m === SYNTHETIC_ENTITY) continue;
+        const held = (existing.markers ??= []);
+        if (!held.includes(m)) held.push(m);
       }
       // jOOQ generated tables list EVERY column precisely via `createField`, so
       // those columns are authoritative — REPLACE, dropping the general class
@@ -101,7 +103,8 @@ export function mergeEntities(analysis: FileAnalysis, result: EntityExtractResul
       // UNION to stay safe.
       // SwiftData / Core Data models say which properties are stored (computed and
       // @Transient ones are not) — authoritative too.
-      if ((e.decorators.includes("jooq") || e.decorators.includes("swiftdata") || e.decorators.includes("coredata")) && e.properties.length > 0) {
+      const orms = e.markers ?? [];
+      if ((orms.includes("jooq") || orms.includes("swiftdata") || orms.includes("coredata")) && e.properties.length > 0) {
         existing.properties = e.properties;
       } else {
         const have = new Map(existing.properties.map((p) => [p.name, p]));
@@ -117,7 +120,7 @@ export function mergeEntities(analysis: FileAnalysis, result: EntityExtractResul
         }
         // A static member (a named-query name, a shared predicate) is no column of a table,
         // unless the entity extractor itself returned it.
-        if (!existing.decorators.includes("enum")) {
+        if (!existing.markers?.includes("enum")) {
           const mapped = new Set(e.properties.map((p) => p.name));
           existing.properties = existing.properties.filter((p) => !p.isStatic || mapped.has(p.name));
         }
@@ -156,9 +159,9 @@ function pruneRelationColumns(analysis: FileAnalysis, relations: EntityRelation[
     }
   }
   for (const cls of analysis.classes) {
-    // Only touch ORM entities (carry the "entity" decorator) so non-entity
+    // Only touch ORM entities (carry the "entity" marker) so non-entity
     // classes that happen to share a name are never altered.
-    if (!cls.decorators.includes("entity")) continue;
+    if (!cls.markers?.includes("entity")) continue;
     const own = keyOf(cls.name, cls.line);
     const nav = navByEntity.get(own) ?? navByEntity.get(cls.name);
     const fks = fkByEntity.get(own) ?? fkByEntity.get(cls.name) ?? new Set<string>();

@@ -51,7 +51,7 @@ describe("GraphQL schema entities", () => {
   it("turns object/input types (not root types) into entities", () => {
     const entities = extractGraphqlEntities(SCHEMA.split("\n"));
     expect(entities.map((e) => e.name).sort()).toEqual(["Car", "CreatePlayerInput", "Player"]);
-    expect(entities.find((e) => e.name === "Player")!.decorators).toEqual(["entity", "graphql"]);
+    expect(entities.find((e) => e.name === "Player")!.markers).toEqual(["entity", "graphql"]);
   });
 
   it("derives relations from object-typed fields (list => one-to-many)", () => {

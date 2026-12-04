@@ -497,6 +497,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         // calls and data access still attribute to a trace symbol.
         const inner = this.findChildByType(member, "class_body");
         const before = methods.length;
+        const fieldsBefore = properties.length;
         if (inner) this.collectMembers(inner, lang, methods, properties, null, interfaceMembers);
         // A companion's functions are called on the class (`Logger.create()`), never on an instance, and see no type parameter of it.
         if (member.type === "companion_object") {
@@ -1299,7 +1300,8 @@ function typeAliasClass(node: Node): ClassInfo | null {
     kind: "class",
     extends: target.text.replace(/\s+/g, ""),
     implements: [],
-    decorators: ["typealias"],
+    decorators: [],
+    markers: ["typealias"],
     methods: [],
     properties: [],
     isExported: vis !== "private",

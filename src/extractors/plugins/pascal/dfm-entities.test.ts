@@ -7,7 +7,7 @@ import type { ClassInfo, FileAnalysis } from "../../../types/analysis.js";
 function tablesOf(analysis: FileAnalysis): Map<string, ClassInfo> {
   const out = new Map<string, ClassInfo>();
   for (const c of analysis.classes) {
-    if (c.decorators.includes("dfm")) out.set(c.name, c);
+    if (c.markers?.includes("dfm")) out.set(c.name, c);
   }
   return out;
 }

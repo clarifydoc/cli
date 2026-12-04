@@ -237,8 +237,8 @@ describe("Crystal data access", () => {
       "  has_and_belongs_to_many :games, Game",
       "end",
     ].join("\n"), "src/models.cr");
-    const entities = a.classes.filter((c) => c.decorators.includes("entity"));
-    expect(entities.map((c) => [c.name, c.decorators.find((d) => d.startsWith("table:")), c.properties.map((p) => p.name)])).toEqual([
+    const entities = a.classes.filter((c) => c.markers?.includes("entity"));
+    expect(entities.map((c) => [c.name, c.markers?.find((d) => d.startsWith("table:")), c.properties.map((p) => p.name)])).toEqual([
       ["Car", "table:cars", ["id", "total"]],
       ["Player", "table:players", ["email"]],
       ["Tag", undefined, ["id", "name"]],

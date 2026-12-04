@@ -44,7 +44,7 @@ export class GroovyEntityExtractor extends EntityExtractor {
           extends: cls.extends,
           line: cls.line,
           endLine: cls.endLine,
-          extraDecorators: table ? [`table:${table}`] : undefined,
+          extraMarkers: table ? [`table:${table}`] : undefined,
         }),
       );
 

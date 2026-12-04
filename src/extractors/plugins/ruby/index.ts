@@ -1587,7 +1587,7 @@ export const rubySpec: RegexLangSpec = {
         addImplicitReceiverCalls(code, m, bound);
         // `@club = Club.find(…)` types `@club.update_honours` in the method.
         // A filter whose body stops an unauthorized caller is a guard whatever its name.
-        if (mayFilter && haltsCaller(lines.slice(m.line, Math.max(m.line, m.endLine)))) m.decorators.push(HALTS_CALLER);
+        if (mayFilter && haltsCaller(lines.slice(m.line, Math.max(m.line, m.endLine)))) (m.markers ??= []).push(HALTS_CALLER);
         const fields = assignedFieldTypes(lines, m, bound, mayFilter);
         if (fields.length > 0) (m.localTypes ??= []).push(...fields);
         addReaderHeads(code, m, readers, bound);

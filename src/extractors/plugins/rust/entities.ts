@@ -64,7 +64,7 @@ export class RustEntityExtractor extends EntityExtractor {
     const mapped = new Map<string, ClassInfo[]>();
     for (const a of rust) {
       for (const c of a.classes) {
-        if (c.decorators.some((d) => d.startsWith(DIESEL_TABLE_DECORATOR))) continue;
+        if (c.markers?.some((d) => d.startsWith(DIESEL_TABLE_DECORATOR))) continue;
         // `diesel(table_name = clubs)`, also behind a feature: `cfg_attr(feature = "db", diesel(table_name = clubs))`.
         const table = c.decorators.map((d) => /^(?:cfg_attr\(.*?,\s*)?diesel\(\s*table_name\s*=\s*"?(?:\w+::)*(\w+)"?\s*\)\)?$|^table_name\s*=\s*"(\w+)"$/.exec(d)).find(Boolean);
         const name = table?.[1] ?? table?.[2];
@@ -76,7 +76,7 @@ export class RustEntityExtractor extends EntityExtractor {
     const renamed = new Map<string, string>();
     for (const a of rust) {
       a.classes = a.classes.filter((c) => {
-        const table = c.decorators.find((d) => d.startsWith(DIESEL_TABLE_DECORATOR))?.slice(DIESEL_TABLE_DECORATOR.length);
+        const table = c.markers?.find((d) => d.startsWith(DIESEL_TABLE_DECORATOR))?.slice(DIESEL_TABLE_DECORATOR.length);
         const models = table ? mapped.get(table) : undefined;
         if (!table || !models) return true;
         // A form struct (`#[derive(Insertable)]`, `#[derive(AsChangeset, Identifiable)]`) writes rows the
@@ -84,7 +84,7 @@ export class RustEntityExtractor extends EntityExtractor {
         const read = models.filter((m) => m.decorators.some((d) => /^(?:cfg_attr\(.*?,\s*)?derive\(.*\b(?:Queryable|Selectable|QueryableByName)\b/.test(d)));
         const chosen = read.length > 0 ? read : models;
         for (const model of chosen) {
-          if (!model.decorators.includes("entity")) model.decorators.push("entity", "diesel");
+          if (!model.markers?.includes("entity")) (model.markers ??= []).push("entity", "diesel");
           if (table.toLowerCase() !== model.name.toLowerCase()) model.tableName = table;
         }
         if (chosen.length === 1 && chosen[0]!.name !== c.name) renamed.set(c.name, chosen[0]!.name);
@@ -184,7 +184,7 @@ export class RustEntityExtractor extends EntityExtractor {
           properties: columns,
           line: i + 1,
           endLine: block.closeLine + 1,
-          extraDecorators: [`${DIESEL_TABLE_DECORATOR}${tableName}`],
+          extraMarkers: [`${DIESEL_TABLE_DECORATOR}${tableName}`],
         }),
       );
       i = block.closeLine; // don't re-enter this block

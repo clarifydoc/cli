@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { PythonEntityExtractor } from "./entities.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
-const cls = (name: string, o: { extends?: string | null; implements?: string[]; decorators?: string[]; props?: Array<[string, string]>; methods?: any[] } = {}): any => ({
-  name, extends: o.extends ?? null, implements: o.implements ?? [], decorators: o.decorators ?? [], isExported: true, line: 1, endLine: 50,
+const cls = (name: string, o: { extends?: string | null; implements?: string[]; decorators?: string[]; markers?: string[]; props?: Array<[string, string]>; methods?: any[] } = {}): any => ({
+  name, extends: o.extends ?? null, implements: o.implements ?? [], decorators: o.decorators ?? [], ...(o.markers ? { markers: o.markers } : {}), isExported: true, line: 1, endLine: 50,
   properties: (o.props ?? []).map(([n, t]) => ({ name: n, type: t, visibility: "public", isStatic: false, isReadonly: false })),
   methods: o.methods ?? [],
 });
@@ -15,7 +15,7 @@ const file = (filePath: string, classes: any[], functions: any[] = []): FileAnal
 /** The repository pattern over a generic base, reached through typed members declared in other files. */
 describe("Python generic repository access", () => {
   it("puts the entity-typed argument of the repository's generic base on calls through a typed member chain", () => {
-    const model = file("db/models/tactic.py", [cls("TacticModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] })]);
+    const model = file("db/models/tactic.py", [cls("TacticModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] })]);
     const generic = file("repos/repository_generic.py", [cls("RepositoryGeneric"), cls("LeagueRepositoryGeneric", { extends: "RepositoryGeneric[Schema, Model]" })]);
     const tactics = file("repos/repository_tactics.py", [cls("RepositoryTactics", { extends: "TacticSuggestionMixin", implements: ["LeagueRepositoryGeneric[Tactic, TacticModel]"] })]);
     const factory = file("repos/repository_factory.py", [cls("AllRepositories", { props: [["session", "Session"]], methods: [method("tactics", [], "RepositoryTactics")] })]);
@@ -44,7 +44,7 @@ describe("Python generic repository access", () => {
   });
 
   it("types a local by the free function that builds it (real-repo FP)", () => {
-    const model = file("db/models/player.py", [cls("PlayerModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] })]);
+    const model = file("db/models/player.py", [cls("PlayerModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] })]);
     const generic = file("repos/repository_generic.py", [cls("RepositoryGeneric"), cls("RepositoryPlayers", { extends: "RepositoryGeneric[PlayerOut, PlayerModel]" })]);
     const factory = file("repos/repository_factory.py", [cls("AllRepositories", { methods: [method("players", [], "RepositoryPlayers")] })]);
     // `def get_repositories(session): return AllRepositories(session)` — its return type read off the body.
@@ -59,7 +59,7 @@ describe("Python generic repository access", () => {
   });
 
   it("types a computed member by the chain it returns, and follows a repository handed to a wrapper's constructor", () => {
-    const model = file("db/models/club.py", [cls("ClubModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] })]);
+    const model = file("db/models/club.py", [cls("ClubModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] })]);
     const generic = file("repos/repository_generic.py", [cls("RepositoryGeneric"), cls("GroupRepositoryGeneric", { extends: "RepositoryGeneric[Schema, Model]" })]);
     const clubs = file("repos/repository_clubs.py", [cls("RepositoryClubs", { extends: "GroupRepositoryGeneric[ClubOut, ClubModel]" })]);
     const factory = file("repos/repository_factory.py", [cls("AllRepositories", { methods: [method("clubs", [], "RepositoryClubs")] })]);
@@ -98,7 +98,7 @@ describe("Python generic repository access", () => {
 
 describe("Python repository members assigned from a constructor parameter", () => {
   it("types `self.players = repos.squad_players` by the parameter's type, and prefers the wrapped repository's entity over schema type arguments (real-repo FP)", () => {
-    const model = file("db/models/player.py", [cls("PlayerModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] })]);
+    const model = file("db/models/player.py", [cls("PlayerModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] })]);
     const generic = file("repos/repository_generic.py", [cls("RepositoryGeneric"), cls("SquadRepositoryGeneric", { extends: "RepositoryGeneric[Schema, Model]" })]);
     const factory = file("repos/repository_factory.py", [cls("AllRepositories", { methods: [method("squad_players", [], "SquadRepositoryGeneric[PlayerOut, PlayerModel]")] })]);
     const schemas = file("schema/player.py", [cls("PlayerCreate"), cls("PlayerOut")]);
@@ -130,8 +130,8 @@ describe("Python repository members assigned from a constructor parameter", () =
 
 describe("Python repositories reached through a method or a free function's result (real-repo FP)", () => {
   const model = () => file("db/models/player.py", [
-    cls("PlayerModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] }),
-    cls("ReportModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] }),
+    cls("PlayerModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] }),
+    cls("ReportModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] }),
   ]);
   const generic = () => file("repos/repository_generic.py", [cls("RepositoryGeneric"), cls("LeagueRepositoryGeneric", { extends: "RepositoryGeneric[Schema, Model]" })]);
   const factory = () => file("repos/repository_factory.py", [cls("AllRepositories", { methods: [
@@ -192,8 +192,8 @@ describe("Python model held by an instance attribute", () => {
   const row = (line: number): any => ({ kind: "database", name: "self.session.execute", target: null, entityAttribute: "model", access: "read", calls: [], line });
   const build = (repos: Array<[string, string]>) => {
     const models = file("db/models.py", [
-      cls("MatchModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] }),
-      cls("ClubModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] }),
+      cls("MatchModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] }),
+      cls("ClubModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] }),
     ]);
     const base = cls("RepositoryGeneric", { methods: [ctor(["session", "primary_key", "sql_model", "schema"])] });
     base.properties.push({ name: "model", type: "type[Model]", visibility: "public", isStatic: false, isReadonly: false, assignedFrom: "sql_model" });
@@ -229,7 +229,7 @@ describe("Python model held by an instance attribute", () => {
 
   /** The base's model parameter written without an annotation: a class only because every construction hands one. */
   const untyped = (args: string[][]) => {
-    const models = file("db/models.py", [cls("MatchModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] })]);
+    const models = file("db/models.py", [cls("MatchModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] })]);
     const init = ctor(["session", "model"]);
     init.params[1].assignedTo = "model";
     const base = file("repos/base.py", [at(cls("BaseRepository", { methods: [init] }), 1, 40)]);
@@ -259,7 +259,7 @@ describe("Django's signed-in user saved", () => {
   };
   it("is a row of the user model the project declares, else of Django's own", () => {
     const views = saved("league/views.py");
-    const accounts = file("accounts/models.py", [cls("Manager", { extends: "AbstractUser", decorators: ["entity", "django"] })]);
+    const accounts = file("accounts/models.py", [cls("Manager", { extends: "AbstractUser", markers: ["entity", "django"] })]);
     new PythonEntityExtractor().reconcileProject([accounts, views]);
     expect(views.dataSources[0]!.entity).toBe("Manager");
 
@@ -271,8 +271,8 @@ describe("Django's signed-in user saved", () => {
   it("names none when the project declares two user models", () => {
     const views = saved("league/views.py");
     const models = file("accounts/models.py", [
-      cls("Manager", { extends: "AbstractUser", decorators: ["entity", "django"] }),
-      cls("Scout", { extends: "models.AbstractBaseUser", decorators: ["entity", "django"] }),
+      cls("Manager", { extends: "AbstractUser", markers: ["entity", "django"] }),
+      cls("Scout", { extends: "models.AbstractBaseUser", markers: ["entity", "django"] }),
     ]);
     new PythonEntityExtractor().reconcileProject([models, views]);
     expect(views.dataSources[0]!.entity).toBeUndefined();
@@ -287,8 +287,8 @@ describe("Python repository methods outside the verb list", () => {
 
   it("reaches the type argument's model through a method on `self.model`, a same-instance helper, or a subclass override", () => {
     const models = file("db/models.py", [
-      cls("ClubModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] }),
-      cls("PlayerModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] }),
+      cls("ClubModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] }),
+      cls("PlayerModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] }),
     ]);
     const generic = file("repos/repository_generic.py", [cls("RepositoryGeneric", { methods: [
       at(method("_query_one", []), 10, 12),
@@ -331,7 +331,7 @@ describe("Python repository methods outside the verb list", () => {
   });
 
   it("follows a wrapper whose method calls such a repository method", () => {
-    const models = file("db/models.py", [cls("ClubModel", { extends: "SqlAlchemyBase", decorators: ["entity", "sqlalchemy"] })]);
+    const models = file("db/models.py", [cls("ClubModel", { extends: "SqlAlchemyBase", markers: ["entity", "sqlalchemy"] })]);
     const generic = file("repos/repository_generic.py", [cls("RepositoryGeneric", { methods: [at(method("league_table", []), 14, 17)] })]);
     generic.dataSources = [onModel("self.session.execute", 16)];
     const factory = file("repos/factory.py", [cls("AllRepositories", { methods: [method("clubs", [], "RepositoryGeneric[ClubOut, ClubModel]")] })]);
@@ -358,7 +358,7 @@ describe("Python model a subclass constructor names", () => {
   const ctor = (line: number, endLine: number): any => at(method("__init__", [], null, [{ name: "session", type: null, defaultValue: null }]), line, endLine);
   const assign = (line: number, value: string): any => ({ kind: "assignment", target: "self.model", value, line });
   const row = (line: number): any => ({ kind: "database", name: "self.session.query", target: null, entityAttribute: "model", access: "read", calls: [], line });
-  const models = () => file("app/models.py", [cls("Club", { extends: "Base", decorators: ["entity", "sqlalchemy"] }), cls("Player", { extends: "Base", decorators: ["entity", "sqlalchemy"] })]);
+  const models = () => file("app/models.py", [cls("Club", { extends: "Base", markers: ["entity", "sqlalchemy"] }), cls("Player", { extends: "Base", markers: ["entity", "sqlalchemy"] })]);
 
   it("types the base's self.model from the one subclass that sets it", () => {
     const repo = file("app/repo.py", [at(cls("Repository"), 1, 8), at(cls("ClubRepository", { extends: "Repository", methods: [ctor(11, 13)] }), 10, 14)]);

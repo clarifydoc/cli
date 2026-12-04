@@ -181,7 +181,7 @@ export const railsRouteAnchor: RouteResolver = {
         // An ancestor's filters, and an own one a concern defines whose body halts an unauthorized caller.
         const ancestors = new Set(chainFilters(ref, m![2]!, byName, qualified));
         const guards = activeFilters(chainOf(ref, byName, qualified), m![2]!).flatMap((name) => {
-          const halts = definerOf(ref, name, byName, qualified, modules)?.fn.decorators?.includes(HALTS_CALLER) ?? false;
+          const halts = definerOf(ref, name, byName, qualified, modules)?.fn.markers?.includes(HALTS_CALLER) ?? false;
           if (!ancestors.has(name) && !halts) return [];
           return guardForFilter(name, `before_action :${name}`, halts) ?? [];
         });

@@ -512,7 +512,7 @@ export function extractPrismaModels(lines: string[]): ClassInfo[] {
     const properties: PropertyInfo[] = [];
     const implementsList: string[] = [];
     // Extra decorators carry DB-schema fidelity that PropertyInfo cannot hold.
-    const extraDecorators: string[] = ["entity", "prisma"];
+    const extraDecorators: string[] = [];
     if (model.dbTable) extraDecorators.push(`@@map("${model.dbTable}")`);
     if (model.primaryKey.length) extraDecorators.push(`@@id([${model.primaryKey.join(", ")}])`);
     for (const uc of model.uniqueConstraints) {
@@ -555,6 +555,7 @@ export function extractPrismaModels(lines: string[]): ClassInfo[] {
       extends: null,
       implements: implementsList,
       decorators: extraDecorators,
+      markers: ["entity", "prisma"],
       methods: [],
       properties,
       isExported: true,
@@ -568,7 +569,8 @@ export function extractPrismaModels(lines: string[]): ClassInfo[] {
       name: e.name,
       extends: null,
       implements: [],
-      decorators: ["enum", "prisma"],
+      decorators: [],
+      markers: ["enum", "prisma"],
       methods: [],
       // Encode member @map DB value into the type slot when present.
       properties: e.members.map((member) =>

@@ -31,7 +31,7 @@ import { ownerIndex } from "./owner-paths.js";
  * (e.g. polymorphic placeholders) are skipped so the diagram stays clean.
  */
 
-/** Structural decorators that are NOT the originating ORM tag. */
+/** Structural markers that are NOT the originating ORM tag. */
 const STRUCTURAL = new Set([
   "entity", "table", "enum", "view", "materialized-view",
   "index", "sequence", "schema", "type", "abstract",
@@ -49,8 +49,9 @@ const CONFIDENCE_RANK: Record<Confidence, number> = {
   AMBIGUOUS: 1,
 };
 
-/** The ORM tag on an entity ClassInfo (the decorator after the entity marker). */
-export function ormOf(decs: readonly string[]): string | null {
+/** The ORM tag on an entity ClassInfo (the marker after the entity marker). */
+export function ormOf(markers: readonly string[] | undefined): string | null {
+  const decs = markers ?? [];
   const i = decs.findIndex((d) => d === "entity" || d === "table" || d === "enum");
   const next = i >= 0 ? decs[i + 1] : undefined;
   return next && !STRUCTURAL.has(next) ? next : null;
@@ -105,7 +106,7 @@ export function reconcileEntityInheritance(analyses: FileAnalysis[]): void {
       byBare.set(b, arr);
     }
   }
-  const isEntity = (c: { decorators?: string[] }) => (c.decorators ?? []).includes("entity");
+  const isEntity = (c: { markers?: string[] }) => (c.markers ?? []).includes("entity");
 
   let changed = true;
   let guard = 0;
@@ -116,7 +117,7 @@ export function reconcileEntityInheritance(analyses: FileAnalysis[]): void {
       for (const c of a.classes ?? []) {
         if (isEntity(c)) continue;
         // A schema object ON a table (an index, a sequence) names the table, never a subclass of it.
-        if ((c.decorators ?? []).some((d) => d === "index" || d === "sequence" || d === "schema")) continue;
+        if ((c.markers ?? []).some((d) => d === "index" || d === "sequence" || d === "schema")) continue;
         const parentName = bareName(c.extends);
         if (!parentName) continue;
         // `import com.example.league.api.Address;` names WHICH `Address` is extended: an entity of
@@ -136,11 +137,11 @@ export function reconcileEntityInheritance(analyses: FileAnalysis[]): void {
         // its protected hooks) is a test double, not another model.
         if (!hit || (testFile.get(a.filePath) && !hit.test)) continue;
         const parent = hit.c;
-        const orm = ormOf(parent.decorators ?? []) ?? "active-record";
+        const orm = ormOf(parent.markers) ?? "active-record";
         // jOOQ tables have no real STI — their subclasses are generated
         // artifacts (`XPath`, `XRecord`), not entities. Don't propagate.
         if (orm === "jooq") continue;
-        c.decorators = [...(c.decorators ?? []), "entity", orm];
+        c.markers = [...(c.markers ?? []), "entity", orm];
         changed = true;
       }
     }
@@ -166,7 +167,7 @@ export function reconcileEntityInheritance(analyses: FileAnalysis[]): void {
  * already tagged entities, and before `buildEntityGraph`.
  */
 export function propagateStiRelations(analyses: FileAnalysis[]): void {
-  const isEntity = (c: ClassInfo) => (c.decorators ?? []).includes("entity");
+  const isEntity = (c: ClassInfo) => (c.markers ?? []).includes("entity");
 
   // Index entity classes by bare name (STI parents are named by bare superclass).
   const entityByBare = new Map<string, ClassInfo>();
@@ -260,7 +261,7 @@ export function buildEntityGraph(analyses: FileAnalysis[]): EntityGraph {
   // A repository whose code declares its data model: the API descriptions'
   // schemas are request and response shapes, not more of the model (a spec-only
   // repository keeps them — they are all the model it states).
-  const modelled = analyses.some((a) => !isApiContractLanguage(a.language) && (a.classes ?? []).some((c) => (c.decorators ?? []).includes("entity") || (c.decorators ?? []).includes("table")));
+  const modelled = analyses.some((a) => !isApiContractLanguage(a.language) && (a.classes ?? []).some((c) => (c.markers ?? []).includes("entity") || (c.markers ?? []).includes("table")));
 
   // Table-less entity bases by bare name, and the chain of them above a class.
   const abstractBases = new Map<string, ClassInfo>();
@@ -268,7 +269,7 @@ export function buildEntityGraph(analyses: FileAnalysis[]): EntityGraph {
     if (isApiContractLanguage(a.language)) continue;
     for (const c of a.classes ?? []) {
       const b = bareName(c.name);
-      if (b && (c.decorators ?? []).includes(ABSTRACT_ENTITY) && (c.decorators ?? []).includes("entity") && !abstractBases.has(b)) abstractBases.set(b, c);
+      if (b && (c.markers ?? []).includes(ABSTRACT_ENTITY) && (c.markers ?? []).includes("entity") && !abstractBases.has(b)) abstractBases.set(b, c);
     }
   }
   const abstractAncestors = (cls: ClassInfo): ClassInfo[] => {
@@ -292,7 +293,7 @@ export function buildEntityGraph(analyses: FileAnalysis[]): EntityGraph {
     // A nested entity carries its owner path in its id (`Outer.Row`), as in the class graph; the label stays its name.
     const owners = ownerIndex(a);
     for (const cls of a.classes ?? []) {
-      const decs = cls.decorators ?? [];
+      const decs = cls.markers ?? [];
       const isEntity = decs.includes("entity") || decs.includes("table");
       const isEnum = decs.includes("enum");
       if (!isEntity && !isEnum) continue;
@@ -307,10 +308,9 @@ export function buildEntityGraph(analyses: FileAnalysis[]): EntityGraph {
       projectOf.set(id, a.projectId ?? "root");
       if (decs.includes("table") && !decs.includes("entity")) ddlIds.add(id);
 
-      // The ORM tag is the decorator our entity extractor places immediately
-      // after the lowercase `entity`/`table`/`enum` marker (e.g. ["Entity()",
-      // "entity", "typeorm"]). Picking "first non-structural" would wrongly grab
-      // the language's own raw decorator (`Entity()`, `ORM\Entity`).
+      // The ORM tag is the marker our entity extractor places immediately
+      // after the lowercase `entity`/`table`/`enum` marker (e.g. ["entity",
+      // "typeorm"]).
       const markerIdx = decs.findIndex((d) => d === "entity" || d === "table" || d === "enum");
       const next = markerIdx >= 0 ? decs[markerIdx + 1] : undefined;
       const orm = (next && !STRUCTURAL.has(next)) ? next : (decs.includes("table") ? "sql" : null);

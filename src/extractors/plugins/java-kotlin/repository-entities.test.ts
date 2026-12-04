@@ -21,7 +21,7 @@ public interface RepositoryFan extends JpaRepository<EntityClubFan, Long> {
 
   it("renames a DAO row's implied entity to the one its repository states", () => {
     const entity = javaFile("src/main/java/league/EntityClubFan.java", {
-      classes: [{ name: "EntityClubFan", kind: "class", extends: null, implements: [], decorators: ["Entity", "entity", "jpa"], methods: [], properties: [], isExported: true, line: 1, endLine: 5 }],
+      classes: [{ name: "EntityClubFan", kind: "class", extends: null, implements: [], decorators: ["Entity"], markers: ["entity", "jpa"], methods: [], properties: [], isExported: true, line: 1, endLine: 5 }],
     });
     const repo = javaFile("src/main/java/league/RepositoryFan.java", {
       classes: [{ name: "RepositoryFan", kind: "interface", extends: "JpaRepository<EntityClubFan, Long>", implements: [], decorators: [], methods: [], properties: [], isExported: true, line: 1, endLine: 3 }],
@@ -30,7 +30,7 @@ public interface RepositoryFan extends JpaRepository<EntityClubFan, Long> {
       classes: [{ name: "RepositoryKitConfiguration", kind: "interface", extends: "JpaRepository<EntityKitConfiguration, Integer>", implements: [], decorators: [], methods: [], properties: [], isExported: true, line: 1, endLine: 3 }],
     });
     const kitEntity = javaFile("src/main/java/league/EntityKitConfiguration.java", {
-      classes: [{ name: "EntityKitConfiguration", kind: "class", extends: null, implements: [], decorators: ["Entity", "entity", "jpa"], methods: [], properties: [], isExported: true, line: 1, endLine: 5 }],
+      classes: [{ name: "EntityKitConfiguration", kind: "class", extends: null, implements: [], decorators: ["Entity"], markers: ["entity", "jpa"], methods: [], properties: [], isExported: true, line: 1, endLine: 5 }],
     });
     const field = (name: string, type: string) => ({ name, type, visibility: "private" as const, isStatic: false, isReadonly: true });
     const service = javaFile("src/main/java/league/FanService.java", {

@@ -50,7 +50,7 @@ export class CrystalEntityExtractor extends EntityExtractor {
         ?? (orm === "avram" ? pluralize(underscore(name)) : undefined);
       entities.push(this.entity({
         name, orm, properties: columns, extends: cls.extends, line: cls.line, endLine: cls.endLine,
-        extraDecorators: table ? [`table:${table}`] : undefined,
+        extraMarkers: table ? [`table:${table}`] : undefined,
       }));
 
       // `has_many posts : Post` / `has_many :posts, Post` / `has_many :posts, class_name: Post` / `belongs_to :user`.
@@ -78,7 +78,7 @@ export class CrystalEntityExtractor extends EntityExtractor {
     const crystal = analyses.filter((a) => a.language === "crystal");
     const models = new Set<string>();
     for (const a of crystal) {
-      for (const cls of a.classes) if (cls.decorators.includes("entity") && cls.decorators.some((d) => CRYSTAL_ORMS.has(d))) models.add(cls.name.split("::").pop()!);
+      for (const cls of a.classes) if (cls.markers?.includes("entity") && cls.markers.some((d) => CRYSTAL_ORMS.has(d))) models.add(cls.name.split("::").pop()!);
     }
     if (models.size === 0) return;
     for (const a of crystal) {

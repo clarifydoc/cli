@@ -129,7 +129,7 @@ end`, "app/models/match.rb", "ruby");
     const goal = extractWithRegex(`class Goal < ApplicationRecord
   belongs_to :match
 end`, "app/models/goal.rb", "ruby");
-    const entityNames = (a: typeof match) => a.classes.filter((c) => c.decorators.includes("entity")).map((c) => c.name);
+    const entityNames = (a: typeof match) => a.classes.filter((c) => c.markers?.includes("entity")).map((c) => c.name);
     expect([...entityNames(concern), ...entityNames(base)]).toEqual([]);
     new RubyEntityExtractor().reconcileProject([concern, base, match, goal]);
     expect(concern.entityRelations ?? []).toEqual([]);

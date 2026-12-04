@@ -38,7 +38,7 @@ describe("a stored routine called by name reaches the routine a script declares"
 
 describe("a package's subprograms are reached as package.routine", () => {
   const pkgClass = (name: string, methods: FunctionInfo[]): ClassInfo =>
-    ({ name, methods, properties: [], decorators: ["package-body"], implements: [], extends: null, isExported: true, line: 1, endLine: 30 }) as unknown as ClassInfo;
+    ({ name, methods, properties: [], decorators: [], markers: ["package-body"], implements: [], extends: null, isExported: true, line: 1, endLine: 30 }) as unknown as ClassInfo;
   const feePkg = file("db/fee_pkg.pkb", "sql", [], [], [pkgClass("fee_pkg", [fn("bill_club", 3, 9)])]);
   const decoy = file("db/other_pkg.pkb", "sql", [], [], [pkgClass("other_pkg", [fn("bill_club", 3, 9)])]);
 

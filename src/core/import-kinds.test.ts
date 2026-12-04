@@ -56,7 +56,7 @@ describe("layers from what a file does", () => {
   it("places a file no path rule places by its routes, entities, screens or database access, and says why", () => {
     const facts: Record<string, Partial<FileAnalysis>> = {
       "src/x/cars.ts": { routes: [{ kind: "api" }, { kind: "api" }] as never },
-      "src/x/car.ts": { classes: [{ name: "Car", decorators: ["entity"] }] as never },
+      "src/x/car.ts": { classes: [{ name: "Car", markers: ["entity"] }] as never },
     };
     const reasons: Record<string, string> = {};
     const layers = classifyFileLayers(["src/x/cars.ts", "src/x/car.ts", "src/services/billing.ts", "src/x/misc.ts"], undefined, (f) => {

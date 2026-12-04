@@ -196,7 +196,7 @@ describe("JSight TYPE blocks as classes", () => {
 
   it("emits one class per TYPE with typed, required-by-default properties", () => {
     expect(types.map((t) => t.name)).toEqual(["Car", "CarPart", "CreateCarRequest", "Address", "Note"]);
-    expect(cls("Car").decorators).toEqual(["jsight"]);
+    expect(cls("Car").markers).toEqual(["jsight"]);
     expect(prop("Car", "id")).toMatchObject({ type: "integer", isRequired: true });
     expect(prop("Car", "total").type).toBe("number");
     expect(prop("Car", "status").type).toBe("string");

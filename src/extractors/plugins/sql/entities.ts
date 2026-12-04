@@ -40,7 +40,7 @@ export class SqlMigrationEntities extends EntityExtractor {
       if (a.language !== "sql") continue;
       // A down / undo script restores the schema before its migration: none of its tables is the schema's.
       if (isUndoScript(a.filePath)) {
-        a.classes = a.classes.filter((c) => !c.decorators.includes("table") && !c.decorators.includes("enum"));
+        a.classes = a.classes.filter((c) => !c.markers?.includes("table") && !c.markers?.includes("enum"));
         // Nor is what it queries: the views and tables it puts back are the old schema's.
         a.dataSources = a.dataSources.filter((d) => d.kind !== "database");
         const kept = (a.entityRelations ?? []).filter((r) => r.orm !== "sql");
@@ -76,7 +76,7 @@ export class SqlMigrationEntities extends EntityExtractor {
       chains.sort((x, y) => rank(x) - rank(y));
       for (const other of chains.slice(1)) {
         for (const { a } of byDir.get(other)!) {
-          a.classes = a.classes.filter((c) => !c.decorators.includes("table"));
+          a.classes = a.classes.filter((c) => !c.markers?.includes("table"));
           const kept = (a.entityRelations ?? []).filter((r) => r.orm !== "sql");
           if (kept.length) a.entityRelations = kept;
           else delete a.entityRelations;

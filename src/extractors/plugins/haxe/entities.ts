@@ -24,7 +24,7 @@ export class HaxeEntityExtractor extends EntityExtractor {
       entities.push(this.entity({
         name: cls.name, orm: "record-macros", extends: null, line: cls.line, endLine: cls.endLine,
         properties: columns.filter((p) => !(p.decorators ?? []).some((d) => /^:?relation/.test(d))).map((p) => this.column(p.name, p.type)),
-        extraDecorators: table ? [`table:${table}`] : undefined,
+        extraMarkers: table ? [`table:${table}`] : undefined,
       }));
       for (const p of columns) {
         if (!(p.decorators ?? []).some((d) => /^:?relation/.test(d)) || !p.type || VALUE_TYPE.test(p.type)) continue;

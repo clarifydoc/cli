@@ -1063,7 +1063,7 @@ function resolveEntityAttributes(analyses: FileAnalysis[]): void {
     for (const c of a.classes ?? []) {
       (classes.get(c.name) ?? classes.set(c.name, []).get(c.name)!).push(c);
       fileOfClass.set(c, a);
-      if (c.decorators?.includes("entity")) entities.add(c.name);
+      if (c.markers?.includes("entity")) entities.add(c.name);
       for (const b of basesOf(c)) (subclasses.get(b) ?? subclasses.set(b, new Set()).get(b)!).add(c.name);
     }
   }
@@ -1226,7 +1226,7 @@ function resolveDjangoRelatedManagers(analyses: FileAnalysis[]): void {
   const python = analyses.filter((a) => a.language === "python");
   if (!python.some((a) => a.dataSources.some((d) => d.relatedField))) return;
   const models = new Set<string>();
-  for (const a of python) for (const c of a.classes) if (c.decorators.includes("entity") && c.decorators.includes("django")) models.add(c.name);
+  for (const a of python) for (const c of a.classes) if (c.markers?.includes("entity") && c.markers.includes("django")) models.add(c.name);
   /** model → accessor → related model; accessor → every related model. */
   const onModel = new Map<string, Map<string, string>>();
   const byAccessor = new Map<string, Set<string>>();
@@ -1287,7 +1287,7 @@ function resolveDjangoUserModel(analyses: FileAnalysis[]): void {
   const own = new Set<string>();
   for (const a of python) {
     for (const c of a.classes) {
-      if (c.decorators.includes("entity") && [c.extends, ...c.implements].some((b) => /(?:^|\.)Abstract(?:Base)?User$/.test(b ?? ""))) own.add(c.name);
+      if (c.markers?.includes("entity") && [c.extends, ...c.implements].some((b) => /(?:^|\.)Abstract(?:Base)?User$/.test(b ?? ""))) own.add(c.name);
     }
   }
   if (own.size === 0) return;
@@ -1305,7 +1305,7 @@ function inheritDjangoModels(analyses: FileAnalysis[]): void {
   const python = analyses.filter((a) => a.language === "python");
   const byName = new Map<string, ClassInfo[]>();
   for (const a of python) for (const c of a.classes) (byName.get(c.name) ?? byName.set(c.name, []).get(c.name)!).push(c);
-  const isDjango = (c: ClassInfo) => c.decorators.includes("entity") && c.decorators.includes("django");
+  const isDjango = (c: ClassInfo) => !!c.markers?.includes("entity") && c.markers.includes("django");
   // `implements` also carries the models a class relates to (`ForeignKey(Club)`): those are no bases.
   const relatedTo = new Map<ClassInfo, Set<string>>();
   for (const a of python) {
@@ -1326,7 +1326,7 @@ function inheritDjangoModels(analyses: FileAnalysis[]): void {
         const bases = basesOf(c).map(one).filter((b): b is ClassInfo => b !== null && b !== c && isDjango(b));
         if (bases.length === 0) continue;
         if (!isDjango(c)) {
-          c.decorators.push("entity", "django");
+          (c.markers ??= []).push("entity", "django");
           changed = true;
         }
         const own = new Set(c.properties.map((p) => p.name));

@@ -176,7 +176,7 @@ describe("propagateStiRelations — STI subclasses inherit their base's relation
   const entityClass = (name: string, ext: string | null) => ({
     name,
     extends: ext,
-    decorators: ["entity", "active-record"],
+    markers: ["entity", "active-record"],
     properties: [],
     methods: [],
     implements: [],
@@ -296,8 +296,8 @@ describe("buildEntityGraph — an API contract split into several documents", ()
       language: "openapi",
       projectId: "root",
       classes: [
-        { name: "Club", decorators: ["entity", "openapi"], properties: props.map((p) => ({ name: p, type: "string" })), line: 3 },
-        { name: "Player", decorators: ["entity", "openapi"], properties: [{ name: "id", type: "integer" }], line: 9 },
+        { name: "Club", markers: ["entity", "openapi"], properties: props.map((p) => ({ name: p, type: "string" })), line: 3 },
+        { name: "Player", markers: ["entity", "openapi"], properties: [{ name: "id", type: "integer" }], line: 9 },
       ],
       entityRelations: [{ fromEntity: "Club", fromField: "captain", toEntity: "Player", cardinality: "many-to-one", orm: "openapi" }],
     }) as unknown as FileAnalysis;
@@ -321,12 +321,12 @@ describe("buildEntityGraph — an API contract split into several documents", ()
   });
 
   it("writes no origin on a repository without a contract", () => {
-    const code = { filePath: "Club.cs", language: "csharp", classes: [{ name: "Club", decorators: ["entity", "ef-core"], properties: [], line: 1 }] } as unknown as FileAnalysis;
+    const code = { filePath: "Club.cs", language: "csharp", classes: [{ name: "Club", markers: ["entity", "ef-core"], properties: [], line: 1 }] } as unknown as FileAnalysis;
     expect(buildEntityGraph([code]).nodes.every((n) => !("origin" in n))).toBe(true);
   });
 
   it("leaves the schemas out where the code declares the tables (real-repo FP: 388 of 507 nodes)", () => {
-    const code = { filePath: "League.Database/Entities/Club.cs", language: "csharp", projectId: "league-database", classes: [{ name: "Club", decorators: ["entity", "ef-core"], properties: [], line: 1 }] } as unknown as FileAnalysis;
+    const code = { filePath: "League.Database/Entities/Club.cs", language: "csharp", projectId: "league-database", classes: [{ name: "Club", markers: ["entity", "ef-core"], properties: [], line: 1 }] } as unknown as FileAnalysis;
     const g = buildEntityGraph([spec("openapi.json", ["id", "name"]), code]);
     expect(g.nodes.map((n) => n.id)).toEqual(["League.Database/Entities/Club.cs::Club"]);
   });
@@ -334,7 +334,7 @@ describe("buildEntityGraph — an API contract split into several documents", ()
 
 describe("buildEntityGraph — a schema table and the entity mapping it", () => {
   const cls = (name: string, decorators: string[], props: string[], tableName?: string) =>
-    ({ name, decorators, properties: props.map((p) => ({ name: p, type: null })), line: 1, methods: [], implements: [], ...(tableName ? { tableName } : {}) });
+    ({ name, markers: decorators, properties: props.map((p) => ({ name: p, type: null })), line: 1, methods: [], implements: [], ...(tableName ? { tableName } : {}) });
   const fileOf = (filePath: string, classes: unknown[], entityRelations: EntityRelation[] = []) =>
     ({ filePath, language: filePath.endsWith(".sql") ? "sql" : "rust", projectId: "root", classes, entityRelations }) as unknown as FileAnalysis;
 
@@ -354,8 +354,8 @@ describe("buildEntityGraph — a schema table and the entity mapping it", () => 
 
 describe("reconcileEntityInheritance", () => {
   it("does not make a code DTO an entity because an API schema shares its base's name (real-repo FP: 8 DTO nodes)", () => {
-    const schema = { filePath: "openapi.json", language: "openapi", classes: [{ name: "ClubPublicDto", decorators: ["entity", "openapi"], properties: [], line: 1 }] } as unknown as FileAnalysis;
-    const dto = { name: "ClubDto", extends: "ClubPublicDto", decorators: [] as string[], properties: [], line: 3 };
+    const schema = { filePath: "openapi.json", language: "openapi", classes: [{ name: "ClubPublicDto", markers: ["entity", "openapi"], properties: [], line: 1 }] } as unknown as FileAnalysis;
+    const dto = { name: "ClubDto", extends: "ClubPublicDto", decorators: [] as string[], markers: undefined as string[] | undefined, properties: [], line: 3 };
     const code = { filePath: "League.Models/ClubDto.cs", language: "csharp", classes: [dto] } as unknown as FileAnalysis;
     reconcileEntityInheritance([schema, code]);
     expect(dto.decorators).toEqual([]);
@@ -363,7 +363,7 @@ describe("reconcileEntityInheritance", () => {
 
   it("does not make an index an entity of the table it is on", () => {
     const sql = { filePath: "db/league.sql", language: "sql", classes: [
-      { name: "players", decorators: ["entity", "dfm"], properties: [], line: 1 },
+      { name: "players", markers: ["entity", "dfm"], properties: [], line: 1 },
       { name: "players_by_name", extends: "players", decorators: ["index"], properties: [], line: 9 },
     ] } as unknown as FileAnalysis;
     reconcileEntityInheritance([sql]);
@@ -371,46 +371,46 @@ describe("reconcileEntityInheritance", () => {
   });
 
   it("follows the import naming the base, not a same-named entity in another package (real-repo FP)", () => {
-    const entity = { filePath: "src/main/java/com/example/league/domain/Address.java", language: "java", classes: [{ name: "Address", decorators: ["entity", "jpa"], properties: [], line: 1 }] } as unknown as FileAnalysis;
-    const impl = { name: "StadiumImpl", extends: "Address", decorators: [] as string[], properties: [], line: 9 };
+    const entity = { filePath: "src/main/java/com/example/league/domain/Address.java", language: "java", classes: [{ name: "Address", markers: ["entity", "jpa"], properties: [], line: 1 }] } as unknown as FileAnalysis;
+    const impl = { name: "StadiumImpl", extends: "Address", decorators: [] as string[], markers: undefined as string[] | undefined, properties: [], line: 9 };
     const legacy = { filePath: "src/main/java/com/example/league/api/legacy/StadiumImpl.java", language: "java", classes: [impl],
       imports: [{ source: "com.example.league.api.legacy.Address", specifiers: ["Address"], line: 3 }] } as unknown as FileAnalysis;
-    const sub = { name: "HomeAddress", extends: "Address", decorators: [] as string[], properties: [], line: 5 };
+    const sub = { name: "HomeAddress", extends: "Address", decorators: [] as string[], markers: undefined as string[] | undefined, properties: [], line: 5 };
     const model = { filePath: "src/main/java/com/example/league/domain/HomeAddress.java", language: "java", classes: [sub],
       imports: [{ source: "com.example.league.domain.Address", specifiers: ["Address"], line: 2 }] } as unknown as FileAnalysis;
     reconcileEntityInheritance([entity, legacy, model]);
-    expect(impl.decorators).toEqual([]);
-    expect(sub.decorators).toEqual(["entity", "jpa"]);
+    expect(impl.markers).toBeUndefined();
+    expect(sub.markers).toEqual(["entity", "jpa"]);
   });
 
   it("takes the same-named base the file imports, not a model mixin of that name elsewhere (real-repo FP)", () => {
     const f = (filePath: string, classes: unknown[], imports: unknown[] = []) => ({ filePath, language: "python", classes, imports }) as unknown as FileAnalysis;
-    const modelMixin = f("league/models/mixins.py", [{ name: "SponsorMixin", extends: "models.Model", decorators: ["entity", "django", "abstract"], properties: [], line: 1 }]);
+    const modelMixin = f("league/models/mixins.py", [{ name: "SponsorMixin", extends: "models.Model", markers: ["entity", "django", "abstract"], properties: [], line: 1 }]);
     const formMixin = f("league/forms/mixins.py", [{ name: "SponsorMixin", extends: "forms.Form", decorators: [], properties: [], line: 1 }]);
     const base = { name: "ClubBulkEditForm", extends: "SponsorMixin", decorators: [] as string[], properties: [], line: 4 };
     const form = f("league/forms/bulk_edit.py", [base], [{ source: ".mixins", specifiers: ["SponsorMixin"], line: 1 }]);
-    const club = { name: "Club", extends: "SponsorMixin", decorators: [] as string[], properties: [], line: 3 };
+    const club = { name: "Club", extends: "SponsorMixin", decorators: [] as string[], markers: undefined as string[] | undefined, properties: [], line: 3 };
     const model = f("league/models/clubs.py", [club], [{ source: ".mixins", specifiers: ["SponsorMixin"], line: 1 }]);
     reconcileEntityInheritance([modelMixin, formMixin, form, model]);
     expect(base.decorators).toEqual([]);
-    expect(club.decorators).toEqual(["entity", "django"]);
+    expect(club.markers).toEqual(["entity", "django"]);
   });
 
   it("does not make a test's subclass of a production model an entity (real-repo FP)", () => {
-    const model = { filePath: "src/main/java/com/example/league/TrackedEntity.java", language: "java", classes: [{ name: "TrackedEntity", decorators: ["entity", "jpa", "abstract"], properties: [], line: 1 }] } as unknown as FileAnalysis;
-    const stub = { name: "StubClub", extends: "TrackedEntity", decorators: [] as string[], properties: [], line: 9 };
-    const sub = { name: "Club", extends: "TrackedEntity", decorators: [] as string[], properties: [], line: 3 };
+    const model = { filePath: "src/main/java/com/example/league/TrackedEntity.java", language: "java", classes: [{ name: "TrackedEntity", markers: ["entity", "jpa", "abstract"], properties: [], line: 1 }] } as unknown as FileAnalysis;
+    const stub = { name: "StubClub", extends: "TrackedEntity", decorators: [] as string[], markers: undefined as string[] | undefined, properties: [], line: 9 };
+    const sub = { name: "Club", extends: "TrackedEntity", decorators: [] as string[], markers: undefined as string[] | undefined, properties: [], line: 3 };
     const test = { filePath: "src/test/java/com/example/league/TrackedEntityTest.java", language: "java", classes: [stub] } as unknown as FileAnalysis;
     const main = { filePath: "src/main/java/com/example/league/Club.java", language: "java", classes: [sub] } as unknown as FileAnalysis;
     reconcileEntityInheritance([model, test, main]);
     expect(stub.decorators).toEqual([]);
-    expect(sub.decorators).toEqual(["entity", "jpa"]);
+    expect(sub.markers).toEqual(["entity", "jpa"]);
   });
 });
 
 describe("buildEntityGraph — a schema table in a sub-project of its own", () => {
   const cls = (name: string, decorators: string[], tableName?: string) =>
-    ({ name, decorators, properties: [{ name: "id", type: null }], line: 1, methods: [], implements: [], ...(tableName ? { tableName } : {}) });
+    ({ name, markers: decorators, properties: [{ name: "id", type: null }], line: 1, methods: [], implements: [], ...(tableName ? { tableName } : {}) });
   const fileOf = (filePath: string, projectId: string, classes: unknown[]) =>
     ({ filePath, language: filePath.endsWith(".sql") ? "sql" : "rust", projectId, classes, entityRelations: [] }) as unknown as FileAnalysis;
 
@@ -432,7 +432,7 @@ describe("buildEntityGraph — a schema table in a sub-project of its own", () =
 
 describe("schema-script tables answer their bare name", () => {
   it("joins `REFERENCES Clubs(Id)` to `CREATE TABLE dbo.Clubs`, and two schemas' tables of one name to neither", () => {
-    const table = (name: string, line: number) => ({ name, line, endLine: line + 3, decorators: ["table"], properties: [{ name: "Id", type: "INT" }], methods: [], implements: [], extends: null, isExported: true });
+    const table = (name: string, line: number) => ({ name, line, endLine: line + 3, markers: ["table"], properties: [{ name: "Id", type: "INT" }], methods: [], implements: [], extends: null, isExported: true });
     const fk = (from: string, to: string): EntityRelation => ({ fromEntity: from, fromField: "ClubId", toEntity: to, cardinality: "many-to-one", foreignKey: "ClubId", orm: "sql", confidence: "EXTRACTED" });
     const schema = (classes: unknown[], relations: EntityRelation[]) =>
       ({ filePath: "db/schema.sql", language: "sql", projectId: "root", classes, entityRelations: relations, dataSources: [] }) as unknown as FileAnalysis;

@@ -43,7 +43,7 @@ export class StoredRoutineResolver implements DispatchResolver {
       }
       // A package body's subprograms are reached as `package.routine`, never by the bare routine name.
       for (const cls of a.classes) {
-        if (!cls.decorators.includes("package-body")) continue;
+        if (!cls.markers?.includes("package-body")) continue;
         for (const fn of cls.methods) {
           const symbol = `${cls.name}.${fn.name}`;
           const r: Routine = { file: a.filePath, projectId: a.projectId ?? "root", fn, symbol };

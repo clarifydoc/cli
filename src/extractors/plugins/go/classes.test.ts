@@ -253,7 +253,7 @@ type Pair struct{ a int; b *PgRepo }
       "PlayerRepo:PlayerRepo", "Base:*Base", "Logger:log.Logger",
       "repo:PlayerRepo", "conc:*PgRepo", "a:*PgRepo", "b:*PgRepo", "url:string",
     ]);
-    expect(props[0]!.decorators).toEqual(["embedded"]);
+    expect(props[0]!.markers).toEqual(["embedded"]);
     expect(props[3]!.decorators).toBeUndefined();
     expect(props[4]!.decorators).toEqual(['inject:""']);
     expect(props[7]!.decorators).toEqual(['doc:"http://x"']);
@@ -373,7 +373,7 @@ type Player struct {
 }
 `, "models/player.go", "go");
     const player = a.classes.find((c) => c.name === "Player")!;
-    expect(player.decorators).toContain("entity");
+    expect(player.markers).toContain("entity");
     expect(player.properties.map((p) => p.name)).toEqual(["Name", "Email"]);
   });
 
@@ -396,9 +396,9 @@ type TaskPatch struct {
 }
 `, "pkg/models/tasks.go", "go");
     const task = a.classes.find((c) => c.name === "Task")!;
-    expect(task.decorators).toEqual(["entity", "xorm"]);
+    expect(task.markers).toEqual(["entity", "xorm"]);
     expect(task.tableName).toBe("tasks");
-    expect(a.classes.find((c) => c.name === "TaskPatch")?.decorators ?? []).not.toContain("entity");
+    expect(a.classes.find((c) => c.name === "TaskPatch")?.markers ?? []).not.toContain("entity");
   });
 
   it("a migration step's copy of a table naming it is not an entity", () => {
@@ -413,7 +413,7 @@ func (tasks20190324205606) TableName() string {
 	return "tasks"
 }
 `, "pkg/migration/20190324205606.go", "go");
-    expect(a.classes.find((c) => c.name === "tasks20190324205606")?.decorators ?? []).not.toContain("entity");
+    expect(a.classes.find((c) => c.name === "tasks20190324205606")?.markers ?? []).not.toContain("entity");
   });
 
   it("are left out of a request schema unless a json name makes them a field", async () => {

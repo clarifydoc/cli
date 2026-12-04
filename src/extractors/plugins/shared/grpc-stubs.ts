@@ -93,7 +93,7 @@ export function pythonGrpcService(cls: ClassInfo): string | null {
 /** Go: a struct embedding `pb.UnimplementedOrderServiceServer`, or a type only registered with the service. */
 export function goGrpcService(cls: ClassInfo): string | null {
   for (const p of cls.properties) {
-    if (!p.decorators?.includes("embedded")) continue;
+    if (!p.markers?.includes("embedded")) continue;
     const m = /(?:^|\.)Unimplemented(\w+)Server$/.exec((p.type ?? p.name).replace(/^\*/, ""));
     if (m) return m[1]!;
   }

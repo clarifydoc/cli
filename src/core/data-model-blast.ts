@@ -347,7 +347,7 @@ export function buildClassGraph(
       // Synthesized tables (Delphi DFM dataset DML) are not declared types —
       // they'd add one node per file that queries the table, next to the real
       // class of the same name. The Data Model tab is where they belong.
-      if (cls.decorators?.includes(SYNTHETIC_ENTITY)) {
+      if (cls.markers?.includes(SYNTHETIC_ENTITY)) {
         const names = syntheticByFile.get(a.filePath) ?? new Set<string>();
         names.add(cls.name);
         syntheticByFile.set(a.filePath, names);
@@ -359,11 +359,11 @@ export function buildClassGraph(
       if ((cls.methods?.length ?? 0) > 0) nodeIndex.get(id)!.isInterface = false;
       // Tag ORM entities so the Data Models view can distinguish DB-backed
       // entities (also shown in the ER diagram) from plain models/DTOs.
-      if (cls.decorators?.includes("entity")) {
+      if (cls.markers?.includes("entity")) {
         const node = nodeIndex.get(id);
         if (node) {
           node.isEntity = true;
-          node.orm = ormOf(cls.decorators);
+          node.orm = ormOf(cls.markers);
         }
       }
       const arr = localByName.get(cls.name) ?? [];

@@ -244,7 +244,7 @@ END fee_pkg;
 
   it("reads a package body as a class whose subprograms are its methods", () => {
     const [pkg] = extractSqlClasses(body, []);
-    expect(pkg).toMatchObject({ name: "fee_pkg", decorators: ["package-body"], line: 1, endLine: 19 });
+    expect(pkg).toMatchObject({ name: "fee_pkg", markers: ["package-body"], line: 1, endLine: 19 });
     expect(pkg!.methods.map((m) => [m.name, m.line, m.endLine, m.params.map((p) => p.name), m.returnType])).toEqual([
       ["calc_fee", 3, 8, ["p_club_id"], "NUMBER"],
       ["bill_club", 10, 18, ["p_club_id", "p_note"], null],
@@ -254,7 +254,7 @@ END fee_pkg;
 
   it("reads a package specification as an empty package and its DML as rows", () => {
     const [spec] = extractSqlClasses(["CREATE OR REPLACE PACKAGE fee_pkg AS", "  FUNCTION calc_fee(p IN NUMBER) RETURN NUMBER;", "END fee_pkg;", "/"], []);
-    expect(spec).toMatchObject({ name: "fee_pkg", decorators: ["package"], methods: [] });
+    expect(spec).toMatchObject({ name: "fee_pkg", markers: ["package"], methods: [] });
     expect(rows(body.join("\n")).map((r) => [r.name, r.entity])).toEqual([["SELECT", "transfers"], ["INSERT INTO", "invoices"]]);
   });
 

@@ -59,7 +59,7 @@ describe("WSDL / XSD entities", () => {
     const entities = extractWsdlEntities(WSDL.split("\n"));
     expect(entities.map((e) => e.name).sort()).toEqual(["Car", "Player"]);
     const player = entities.find((e) => e.name === "Player")!;
-    expect(player.decorators).toEqual(["entity", "wsdl"]);
+    expect(player.markers).toEqual(["entity", "wsdl"]);
     expect(player.properties.map((p) => p.name)).toEqual(["id", "name", "cars"]);
   });
 

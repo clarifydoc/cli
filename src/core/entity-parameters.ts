@@ -46,7 +46,7 @@ export function expandEntityParameters(analyses: readonly FileAnalysis[], links:
   const entities = new Set<string>();
   for (const a of analyses) {
     for (const c of a.classes ?? []) {
-      const d = c.decorators ?? [];
+      const d = c.markers ?? [];
       if (d.includes("entity") || d.includes("table")) entities.add(c.name.split(/\.|::/).pop()!);
     }
   }

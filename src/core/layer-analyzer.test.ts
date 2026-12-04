@@ -410,7 +410,7 @@ describe("layers from what a file does — several labels, disagreements recorde
   const withFacts = (filePath: string, facts: { apiRoutes?: number; entity?: string; queries?: number }) => {
     const a = createEmptyAnalysis(filePath, "typescript");
     a.routes = Array.from({ length: facts.apiRoutes ?? 0 }, (_, i) => ({ path: `/api/v2/clubs/${i}`, httpMethod: "GET", kind: "api", line: i + 1 })) as never;
-    if (facts.entity) a.classes = [{ name: facts.entity, decorators: ["entity"] }] as never;
+    if (facts.entity) a.classes = [{ name: facts.entity, markers: ["entity"] }] as never;
     a.dataSources = Array.from({ length: facts.queries ?? 0 }, (_, i) => ({ kind: "database", name: "clubs", target: "clubs", calls: [], line: i + 1 })) as never;
     return a;
   };

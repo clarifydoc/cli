@@ -81,7 +81,7 @@ describe("protobuf messages", () => {
     expect(item.properties.map((p) => `${p.name}:${p.type}`)).toEqual([
       "id:string", "stock:map<string,int64>", "cents:int64", "free_text:string", "tags:Tag[]", "kind:Kind",
     ]);
-    expect(item.decorators).toEqual(["protobuf-message"]);
+    expect(item.markers).toEqual(["protobuf-message"]);
   });
 
   it("reads field types the way proto3's JSON mapping writes them", () => {

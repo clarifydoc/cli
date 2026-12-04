@@ -75,7 +75,7 @@ export abstract class EntityExtractor {
    */
   reconcileProject(_analyses: FileAnalysis[]): void {}
 
-  /** Build an entity ClassInfo with the standard decorator convention. */
+  /** Build an entity ClassInfo with the standard marker convention (`entity`, the ORM, then `extraMarkers`). */
   protected entity(opts: {
     name: string;
     orm: string;
@@ -84,7 +84,7 @@ export abstract class EntityExtractor {
     extends?: string | null;
     line?: number;
     endLine?: number;
-    extraDecorators?: string[];
+    extraMarkers?: string[];
     /** The physical table, when the code names one (`@Table(name = "…")`, `__tablename__`). */
     tableName?: string | null;
     /** The column route binding finds a record by, when not `id` (`ClassInfo.routeKey`). */
@@ -97,7 +97,8 @@ export abstract class EntityExtractor {
       ...(opts.tableName && opts.tableName.toLowerCase() !== opts.name.toLowerCase() ? { tableName: opts.tableName } : {}),
       extends: opts.extends ?? null,
       implements: opts.implementsList ?? [],
-      decorators: ["entity", opts.orm, ...(opts.extraDecorators ?? [])],
+      decorators: [],
+      markers: ["entity", opts.orm, ...(opts.extraMarkers ?? [])],
       methods: [],
       properties: opts.properties ?? [],
       isExported: true,

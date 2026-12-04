@@ -41,7 +41,7 @@ describe("demoteProjectCallDataSources", () => {
 
   it("keeps a call into an ORM entity's method or an interface method — that is where the query is", () => {
     const svc = file("svc.rb", { dataSources: [ds("Player.active", 3), ds("players.findByEmail", 9)] });
-    const model = file("player.rb", { classes: [{ name: "Player", decorators: ["ApplicationRecord", "entity", "activerecord"], methods: [] }] as any });
+    const model = file("player.rb", { classes: [{ name: "Player", decorators: ["ApplicationRecord"], markers: ["entity", "activerecord"], methods: [] }] as any });
     const repo = file("PlayerRepository.java", { classes: [{ name: "PlayerRepository", kind: "interface", decorators: [], methods: [] }] as any });
     const n = demoteProjectCallDataSources([svc, model, repo], [
       link("svc.rb", 3, "Player.active", "player.rb", "Player.active", { strategy: "class-name" }),
@@ -60,7 +60,7 @@ describe("demoteProjectCallDataSources", () => {
       ],
     });
     const store = file("ClubStore.java", { classes: [{ name: "ClubStore", decorators: [], methods: [] }] as any });
-    const player = file("Player.java", { classes: [{ name: "Player", decorators: ["entity"], methods: [] }] as any });
+    const player = file("Player.java", { classes: [{ name: "Player", markers: ["entity"], methods: [] }] as any });
     const n = demoteProjectCallDataSources([coach, store, player], [
       link("Coach.java", 5, "ClubStore.save", "ClubStore.java", "ClubStore.save", { strategy: "class-name", confidence: "INFERRED" }),
       link("Coach.java", 6, "Player.save", "Player.java", "Player.save", { strategy: "class-name", confidence: "INFERRED" }),

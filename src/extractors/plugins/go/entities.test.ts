@@ -3,7 +3,7 @@ import { GoEntityExtractor } from "./entities.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
 const entity = (name: string, orm: string, props: Array<[string, string]>): any => ({
-  name, extends: null, implements: [], decorators: ["entity", orm], methods: [], isExported: true, line: 1, endLine: 9,
+  name, extends: null, implements: [], decorators: [], markers: ["entity", orm], methods: [], isExported: true, line: 1, endLine: 9,
   properties: props.map(([n, t]) => ({ name: n, type: t, visibility: "public", isStatic: false, isReadonly: false })),
 });
 const file = (filePath: string, classes: any[]): FileAnalysis => ({ filePath, language: "go", classes, functions: [], entityRelations: [] } as unknown as FileAnalysis);
@@ -42,7 +42,7 @@ describe("Go entity relations across files", () => {
     const issue = file("models/issues/issue.go", [entity("Issue", "xorm", [["ID", "int64"]])]);
     const follow = file("models/player/follow.go", [entity("Follow", "xorm", [["PlayerID", "int64"], ["FollowID", "int64"]])]);
     const player = file("models/player/player.go", [entity("Player", "xorm", [["ID", "int64"]])]);
-    const migration = file("models/migrations/v1.go", [{ ...entity("Player", "xorm", [["SourceID", "int64"]]), decorators: [] }]);
+    const migration = file("models/migrations/v1.go", [{ ...entity("Player", "xorm", [["SourceID", "int64"]]), markers: [] }]);
     const auth = file("models/auth/source.go", [entity("Source", "xorm", [["ID", "int64"]])]);
     new GoEntityExtractor().reconcileProject([step, task, adminTask, pi, issue, follow, player, migration, auth]);
     expect(step.entityRelations!.map((r) => r.toEntity)).toEqual(["ActionTask"]);

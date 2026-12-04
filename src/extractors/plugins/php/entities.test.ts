@@ -63,7 +63,7 @@ describe("CodeIgniter query-builder join relations", () => {
 describe("Eloquent access resolution across files", () => {
   const db = (name: string, line: number): any => ({ kind: "database", name, target: null, line, calls: [] });
   const model = (name: string): any => ({
-    name, extends: "Model", implements: [], decorators: ["entity", "eloquent"], methods: [], properties: [], isExported: true, line: 1, endLine: 20,
+    name, extends: "Model", implements: [], markers: ["entity", "eloquent"], methods: [], properties: [], isExported: true, line: 1, endLine: 20,
   });
 
   it("sets the entity from the static root, a relation call, a typed receiver or the enclosing model, and drops the rest", () => {
@@ -125,7 +125,7 @@ describe("Laravel route-model binding", () => {
 
   it("filters the model's route key on the action parameter it binds", () => {
     const model = (name: string, extra: object = {}): any => ({
-      name, extends: "BaseModel", implements: [], decorators: ["entity", "eloquent"], methods: [], properties: [], isExported: true, line: 1, endLine: 20, ...extra,
+      name, extends: "BaseModel", implements: [], markers: ["entity", "eloquent"], methods: [], properties: [], isExported: true, line: 1, endLine: 20, ...extra,
     });
     const models = { filePath: "app/Models/All.php", language: "php", functions: [], dataSources: [],
       classes: [{ ...model("BaseModel", { routeKey: "public_id", extends: "Model" }) }, model("Player"), model("Club", { routeKey: "slug" })] } as unknown as FileAnalysis;

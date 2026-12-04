@@ -214,7 +214,7 @@ function chaseEvent(
       for (const c of st.calls) {
         if (!c.name.startsWith("on:") && !c.name.startsWith("subflow:")) out.push(c.name);
       }
-      const kind = st.decorators[0] ?? "";
+      const kind = st.markers?.[0] ?? "";
       if (kind === "view-state" || kind === "end-state") continue;
       for (const t of st.calls) {
         if (t.name.startsWith("on:") && t.target) next.push(t.target);

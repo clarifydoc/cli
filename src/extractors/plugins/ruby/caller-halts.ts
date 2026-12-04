@@ -17,7 +17,7 @@
  * of them), an ivar set from a token lookup (`find_by_token`, `from_token`), or a permission, role or ownership
  * predicate on it (`current_user.admin?`, `can?(…)`, `policy(…).x?`, `<record>.owner == current_user`). Wrong
  * polarity (`redirect_to … if current_user.present?`) and a blank-check on an ivar no token lookup set
- * (`find_by(name: …)`) are no guard. The method carries the `halts-caller` decorator and `guardForFilter` takes it as
+ * (`find_by(name: …)`) are no guard. The method carries the `halts-caller` marker and `guardForFilter` takes it as
  * the check, in the class, in a concern it includes and in an ancestor.
  */
 

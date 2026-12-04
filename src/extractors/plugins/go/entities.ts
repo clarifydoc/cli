@@ -58,7 +58,7 @@ const GO_LINE_COMMENT = ["//"] as const;
  */
 function dropEmbeddedColumns(ctx: EntityExtractContext, name: string): void {
   const own = ctx.analysis.classes.find((c) => c.name === name);
-  if (own) own.properties = own.properties.filter((p) => !p.decorators?.includes("embedded"));
+  if (own) own.properties = own.properties.filter((p) => !p.markers?.includes("embedded"));
 }
 
 /** A file's package: its directory, with the trailing slash. */
@@ -223,9 +223,9 @@ export class GoEntityExtractor extends EntityExtractor {
     const byDir = new Map<string, string[]>();
     for (const a of go) {
       for (const cls of a.classes) {
-        const i = cls.decorators.indexOf("entity");
+        const i = cls.markers?.indexOf("entity") ?? -1;
         if (i < 0) continue;
-        entityOrm.set(cls.name, cls.decorators[i + 1] ?? "gorm");
+        entityOrm.set(cls.name, cls.markers![i + 1] ?? "gorm");
         const dir = dirOf(a.filePath);
         (byDir.get(dir) ?? byDir.set(dir, []).get(dir)!).push(cls.name);
       }
@@ -245,7 +245,7 @@ export class GoEntityExtractor extends EntityExtractor {
       for (const cls of a.classes) {
         // The class itself must be the entity: xorm migrations redeclare a
         // table's struct (`type User struct {…}` in `v*.go`) under the same name.
-        const orm = cls.decorators.includes("entity") ? entityOrm.get(cls.name) : undefined;
+        const orm = cls.markers?.includes("entity") ? entityOrm.get(cls.name) : undefined;
         if (!orm) continue;
         const have = new Set((a.entityRelations ?? []).filter((r) => r.fromEntity === cls.name).map((r) => r.fromField));
         const columns = new Set(cls.properties.map((p) => p.name));
@@ -302,7 +302,7 @@ export class GoEntityExtractor extends EntityExtractor {
       const added: EntityRelation[] = [];
       const dir = dirOf(a.filePath);
       for (const cls of a.classes) {
-        const orm = cls.decorators.includes("entity") ? entityOrm.get(cls.name) : undefined;
+        const orm = cls.markers?.includes("entity") ? entityOrm.get(cls.name) : undefined;
         if (!orm) continue;
         const own = (a.entityRelations ?? []).filter((r) => r.fromEntity === cls.name);
         const keyed = new Set(own.flatMap((r) => [r.foreignKey, r.fromField].filter((x): x is string => !!x)));

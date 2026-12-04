@@ -193,6 +193,7 @@ interface ClsOpts {
   extends?: string | null;
   implements?: string[];
   decorators?: string[];
+  markers?: string[];
   properties?: Array<{ name: string; type: string }>;
   line?: number;
   endLine?: number;
@@ -204,6 +205,7 @@ function cls(name: string, opts: ClsOpts = {}): ClassInfo {
     extends: opts.extends ?? null,
     implements: opts.implements ?? [],
     decorators: opts.decorators ?? [],
+    ...(opts.markers ? { markers: opts.markers } : {}),
     methods: [],
     properties: (opts.properties ?? []).map((p) => ({
       name: p.name, type: p.type, visibility: "public", isStatic: false, isReadonly: false,
@@ -246,8 +248,8 @@ describe("EF Core cross-file entity reconciliation", () => {
     new CSharpEntityExtractor().reconcileProject([ctx, squadFile, instFile]);
 
     // Both POCOs are now tagged as EF entities.
-    expect(squad.decorators).toEqual(expect.arrayContaining(["entity", "ef-core"]));
-    expect(inst.decorators).toEqual(expect.arrayContaining(["entity", "ef-core"]));
+    expect(squad.markers).toEqual(expect.arrayContaining(["entity", "ef-core"]));
+    expect(inst.markers).toEqual(expect.arrayContaining(["entity", "ef-core"]));
 
     const rels = squadFile.entityRelations ?? [];
     // Reference navigation → many-to-one with the convention FK.
@@ -274,7 +276,7 @@ describe("EF Core cross-file entity reconciliation", () => {
     const vmInst = cls("Institution", { properties: [{ name: "Name", type: "string" }] });
     const vmFile = analysis("Application/ViewModel/Institution.cs", [vmInst]);
     new CSharpEntityExtractor().reconcileProject([ctx, vmFile]);
-    expect(vmInst.decorators).not.toContain("entity");
+    expect(vmInst.markers ?? []).not.toContain("entity");
   });
 
   it("does NOT tag a migration class named after an entity (real-repo FP: 14 phantom nodes)", () => {
@@ -286,9 +288,9 @@ describe("EF Core cross-file entity reconciliation", () => {
     const model = cls("FixtureTag", { properties: [{ name: "Title", type: "string" }] });
     const modelFile = { ...analysis("League.Models/Entities/FixtureTag.cs", [model]), projectId: "models" } as FileAnalysis;
     new CSharpEntityExtractor().reconcileProject([{ ...ctx, projectId: "database" } as FileAnalysis, { ...migrationFile, projectId: "database" } as FileAnalysis, modelFile]);
-    expect(migration.decorators).not.toContain("entity");
+    expect(migration.markers ?? []).not.toContain("entity");
     // The model in its own project is still the entity: the migration beside the DbContext is no rival.
-    expect(model.decorators).toContain("entity");
+    expect(model.markers).toContain("entity");
   });
 
   it("establishes entity-ness from IEntityTypeConfiguration<T> alone (no DbSet)", () => {
@@ -298,7 +300,7 @@ describe("EF Core cross-file entity reconciliation", () => {
     const foo = cls("Foo", { properties: [{ name: "Name", type: "string" }] });
     const fooFile = analysis("Domain/Foo.cs", [foo]);
     new CSharpEntityExtractor().reconcileProject([cfg, fooFile]);
-    expect(foo.decorators).toEqual(expect.arrayContaining(["entity", "ef-core"]));
+    expect(foo.markers).toEqual(expect.arrayContaining(["entity", "ef-core"]));
   });
 
   it("of same-named classes, tags the ones in a namespace the DbContext's sub-project imports", () => {
@@ -318,7 +320,7 @@ describe("EF Core cross-file entity reconciliation", () => {
       file("src/League.API/Application/Queries/FixtureViewModel.cs", "api", [viewModel]),
       file("src/MobileApp/Models/Fixtures/Fixture.cs", "mobile", [clientDto]),
     ]);
-    expect([domain, viewModel, clientDto].map((c) => c.decorators.includes("entity"))).toEqual([true, false, false]);
+    expect([domain, viewModel, clientDto].map((c) => !!c.markers?.includes("entity"))).toEqual([true, false, false]);
   });
 
   it("names the entity of a set read through a context another file declares", () => {
@@ -402,7 +404,7 @@ describe("EF Core cross-file entity reconciliation", () => {
       csharp("Log/TransferLogExtensions.cs", [ext]), csharp("Config/KitConfiguration.cs", [cfg]),
       csharp("Log/TransferLogEntry.cs", [entry]), csharp("Domain/Agent.cs", [agent]), csharp("Domain/Kit.cs", [kit]),
     ]);
-    expect([entry, agent, kit].map((c) => `${c.name} ${c.decorators.includes("entity")} ${c.tableName ?? "-"}`)).toEqual([
+    expect([entry, agent, kit].map((c) => `${c.name} ${!!c.markers?.includes("entity")} ${c.tableName ?? "-"}`)).toEqual([
       "TransferLogEntry true TransferLog",
       "Agent true -",
       "Kit true club_kits",
@@ -465,7 +467,7 @@ describe("EF Core cross-file entity reconciliation", () => {
     // Bar was discovered in its own file: already tagged, relation present, nav
     // column already pruned. The reconcile must be a no-op for it.
     const bar = cls("Bar", {
-      decorators: ["entity", "ef-core"],
+      markers: ["entity", "ef-core"],
       properties: [{ name: "BazId", type: "int" }], // nav column already pruned
     });
     const barFile = analysis("Domain/Bar.cs", [
@@ -511,7 +513,7 @@ describe("generic repository access + Marr table mapping (project-level)", () =>
       ["_trophyRepository.Get", "Trophy", "read"],
       ["_trophyRepository.Insert", "Trophy", "write"],
     ]);
-    expect(trophy.classes[0]!.decorators).toEqual(["entity", "marr", "table:Trophies"]);
+    expect(trophy.classes[0]!.markers).toEqual(["entity", "marr", "table:Trophies"]);
     expect(trophy.classes[0]!.tableName).toBe("Trophies");
   });
 

@@ -15,7 +15,7 @@ export class RGenericResolver implements DispatchResolver {
   resolve(analyses: FileAnalysis[]): SymbolLink[] {
     const r = analyses.filter((a) => a.language === "r");
     const generics = new Set<string>();
-    for (const a of r) for (const f of a.functions) if (f.decorators.includes(GENERIC_DECORATOR)) generics.add(f.name);
+    for (const a of r) for (const f of a.functions) if (f.markers?.includes(GENERIC_DECORATOR)) generics.add(f.name);
     if (generics.size === 0) return [];
     const methods = new Map<string, Array<{ file: string; symbol: string; line: number }>>();
     for (const a of r) {

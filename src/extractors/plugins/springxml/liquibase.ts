@@ -92,7 +92,7 @@ function parse(lines: string[]): { tables: ClassInfo[]; ops: SchemaOp[]; include
       case "createTable": {
         const table = attr(t.attrs, "tableName");
         if (!table) break;
-        const cls: ClassInfo = { name: table, extends: null, implements: [], decorators: ["table", "liquibase"], methods: [], properties: [], isExported: true, line: t.line, endLine: t.line };
+        const cls: ClassInfo = { name: table, extends: null, implements: [], decorators: [], markers: ["table", "liquibase"], methods: [], properties: [], isExported: true, line: t.line, endLine: t.line };
         out.tables.push(cls);
         out.ops.push({ op: "create-table", table, line: t.line });
         if (!t.selfClose) change = { name: t.name, table, cls, line: t.line };
@@ -159,7 +159,7 @@ function parse(lines: string[]): { tables: ClassInfo[]; ops: SchemaOp[]; include
   for (const block of sqlBlocks(lines)) {
     const at = (line: number): number => line + block.line - 1;
     for (const c of extractSqlClasses(block.lines, [])) {
-      if (c.decorators.includes("table")) out.tables.push({ ...c, decorators: ["table", "liquibase"], line: at(c.line), endLine: at(c.endLine) });
+      if (c.markers?.includes("table")) out.tables.push({ ...c, decorators: [], markers: ["table", "liquibase"], line: at(c.line), endLine: at(c.endLine) });
     }
     for (const op of schemaOpsOf(block.lines)) sqlOps.push({ ...op, line: at(op.line) });
   }
@@ -249,13 +249,13 @@ function foldMappedTables(analyses: FileAnalysis[], changelogs: FileAnalysis[]):
   for (const a of analyses) {
     if (a.language === "springxml") continue;
     for (const c of a.classes) {
-      if (c.tableName && c.decorators.includes("entity")) entityOf.set(c.tableName.split(".").pop()!.toLowerCase(), c.name);
+      if (c.tableName && c.markers?.includes("entity")) entityOf.set(c.tableName.split(".").pop()!.toLowerCase(), c.name);
     }
   }
   if (entityOf.size === 0) return;
   const mapped = (table: string): string | undefined => entityOf.get(table.split(".").pop()!.toLowerCase());
   for (const a of changelogs) {
-    a.classes = a.classes.filter((c) => !(c.decorators.includes("liquibase") && mapped(c.name)));
+    a.classes = a.classes.filter((c) => !(c.markers?.includes("liquibase") && mapped(c.name)));
     for (const c of a.classes) c.implements = c.implements.map((t) => mapped(t) ?? t);
     if (!a.entityRelations) continue;
     a.entityRelations = a.entityRelations
@@ -266,7 +266,7 @@ function foldMappedTables(analyses: FileAnalysis[], changelogs: FileAnalysis[]):
 
 /** Liquibase changelogs only (a Spring beans file holds no schema ops). */
 function isChangelogPath(a: FileAnalysis): boolean {
-  return a.classes.some((c) => c.decorators.includes("liquibase")) || (a.schemaOps?.length ?? 0) > 0 || a.imports.some((i) => /\.(?:xml|ya?ml|json|sql)$|\/$/i.test(i.source));
+  return a.classes.some((c) => c.markers?.includes("liquibase")) || (a.schemaOps?.length ?? 0) > 0 || a.imports.some((i) => /\.(?:xml|ya?ml|json|sql)$|\/$/i.test(i.source));
 }
 
 /** The changelogs an include names: a file relative to the includer, else one ending with the classpath path; a directory's files in name order. */

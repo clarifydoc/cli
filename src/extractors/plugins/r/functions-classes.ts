@@ -35,7 +35,7 @@ export class RExtractor extends FunctionClassExtractor {
         const def = args.find((a) => a.value?.type === "function_definition")?.value;
         if (name && !functions.some((f) => f.name === name)) {
           const generic = def ? fn(name, def, node) : { ...fn(name, node, node), params: [], calls: [] };
-          generic.decorators = [GENERIC_DECORATOR];
+          generic.markers = [GENERIC_DECORATOR];
           functions.push(generic);
         }
       }

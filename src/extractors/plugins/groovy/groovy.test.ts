@@ -212,7 +212,7 @@ describe("GORM entities", () => {
     // relation holds (scout, publisher) are pruned from it.
     const analysis = analyze(src, "grails-app/domain/app/Stadium.groovy");
     const stadium = analysis.classes.find((c) => c.name === "Stadium")!;
-    expect(stadium.decorators).toEqual(["entity", "gorm", "table:stadiums"]);
+    expect(stadium.markers).toEqual(["entity", "gorm", "table:stadiums"]);
     expect(stadium.properties.filter((p) => !p.isStatic).map((p) => p.name)).toEqual(["title", "displayName"]);
     expect((analysis.entityRelations ?? []).map((r) => `${r.fromField} ${r.cardinality} ${r.toEntity} ${r.confidence}`)).toEqual([
       "reviews one-to-many Review EXTRACTED",

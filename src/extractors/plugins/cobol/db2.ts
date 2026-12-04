@@ -197,7 +197,7 @@ export function cobolTables(lines: readonly string[]): ClassInfo[] {
     // The column list as the SQL plugin reads a `CREATE TABLE`: one column per line, the parenthesis closing last.
     const columns = splitTopLevelCommas(block.text.slice(open + 1, close)).map((c) => c.trim()).filter(Boolean);
     const synthetic = [`CREATE TABLE ${head[1]!.replace(/"/g, "")} (`, ...columns.map((c, k) => (k < columns.length - 1 ? `${c},` : c)), ");"];
-    const read = extractSqlClasses(synthetic, []).find((c) => c.decorators.includes("table"));
+    const read = extractSqlClasses(synthetic, []).find((c) => c.markers?.includes("table"));
     if (!read) continue;
     tables.push({ ...read, line: block.line, endLine: block.endLine });
   }

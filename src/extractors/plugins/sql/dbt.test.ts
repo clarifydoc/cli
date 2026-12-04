@@ -43,7 +43,7 @@ describe("dbt models", () => {
       dataSources: sqlSpec.extractDataSources!(pre.sourceText.split("\n"), []),
     } as unknown as FileAnalysis;
     pre.postExtract!(analysis, MODEL);
-    expect(analysis.classes[0]).toMatchObject({ name: "club_fees", decorators: ["table", "dbt"], implements: ["stg_clubs", "raw.transfers"] });
+    expect(analysis.classes[0]).toMatchObject({ name: "club_fees", markers: ["table", "dbt"], implements: ["stg_clubs", "raw.transfers"] });
     const rows = analysis.dataSources.filter((d) => d.entity).map((d) => `${d.name} ${d.entity} ${d.access}@${d.line}`);
     expect(rows).toContain("SELECT stg_clubs read@3");
     expect(rows).toContain("SELECT transfers read@6");
@@ -91,7 +91,7 @@ models:
     expect(pre).not.toBeNull();
     const analysis = { classes: [], dataSources: [] } as unknown as FileAnalysis;
     pre!.postExtract!(analysis, "");
-    expect(analysis.classes[0]).toMatchObject({ name: "club_totals", decorators: ["table", "dbt"] });
+    expect(analysis.classes[0]).toMatchObject({ name: "club_totals", markers: ["table", "dbt"] });
   });
 
   it("reads the model's columns from its schema.yml onto the dbt entity", () => {

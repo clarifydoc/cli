@@ -152,9 +152,9 @@ export class JavaKotlinEntityExtractor extends EntityExtractor {
             }
           }
 
-          // Inheritance / discriminator metadata becomes entity decorators so a
+          // Inheritance / discriminator metadata becomes entity markers so a
           // downstream consumer can see the hierarchy strategy without re-parsing.
-          const extraDecorators = this.inheritanceDecorators(kind, ctx, cls, body);
+          const extraMarkers = this.inheritanceDecorators(kind, ctx, cls, body);
 
           entities.push(
             this.entity({
@@ -164,7 +164,7 @@ export class JavaKotlinEntityExtractor extends EntityExtractor {
               extends: cls.extends ?? null,
               line: cls.line,
               endLine: cls.endLine,
-              extraDecorators,
+              extraMarkers,
               tableName: jpaTableName(cls.decorators, ctx.sourceText ?? "", cls.name),
             }),
           );
@@ -423,7 +423,7 @@ export class JavaKotlinEntityExtractor extends EntityExtractor {
   }
 
   /**
-   * Build `extraDecorators` describing inheritance strategy / discriminator for
+   * Build the `extraMarkers` describing inheritance strategy / discriminator for
    * an entity, scanning the annotations above the class declaration. Returns an
    * empty array for embeddables or when none are present.
    */
@@ -909,7 +909,7 @@ function jpaTableName(decorators: readonly string[], sourceText: string, classNa
  * every such member agrees. An entity declared in a dependency is the first type argument.
  */
 function statedRepositoryEntities(jvm: readonly FileAnalysis[]): void {
-  const entities = new Set(jvm.flatMap((a) => (a.classes ?? []).filter((c) => c.decorators?.includes("entity")).map((c) => c.name)));
+  const entities = new Set(jvm.flatMap((a) => (a.classes ?? []).filter((c) => c.markers?.includes("entity")).map((c) => c.name)));
   const stated = new Map<string, string>();
   for (const a of jvm) {
     for (const cls of a.classes ?? []) {
@@ -961,7 +961,7 @@ function statedRepositoryEntities(jvm: readonly FileAnalysis[]): void {
  * declared entity.
  */
 function implementedDaoTables(jvm: readonly FileAnalysis[]): void {
-  const entities = new Set(jvm.flatMap((a) => (a.classes ?? []).filter((c) => c.decorators?.includes("entity")).map((c) => c.name)));
+  const entities = new Set(jvm.flatMap((a) => (a.classes ?? []).filter((c) => c.markers?.includes("entity")).map((c) => c.name)));
   const tablesOf = new Map<string, Set<string>>();
   for (const a of jvm) {
     for (const cls of a.classes ?? []) {
@@ -1011,7 +1011,7 @@ function implementedDaoTables(jvm: readonly FileAnalysis[]): void {
  * call graph reaches. Such a row whose name is no entity is dropped.
  */
 function projectDaoMethodCalls(jvm: readonly FileAnalysis[]): void {
-  const entities = new Set(jvm.flatMap((a) => (a.classes ?? []).filter((c) => c.decorators?.includes("entity")).map((c) => c.name)));
+  const entities = new Set(jvm.flatMap((a) => (a.classes ?? []).filter((c) => c.markers?.includes("entity")).map((c) => c.name)));
   // The methods each concrete project class declares.
   const declaring = new Map<string, Set<string>>();
   for (const a of jvm) {

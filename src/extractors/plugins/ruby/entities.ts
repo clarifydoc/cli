@@ -126,7 +126,7 @@ export class RubyEntityExtractor extends EntityExtractor {
           extends: cls.extends ?? null,
           line: cls.line,
           endLine: cls.endLine,
-          extraDecorators: tableName ? [`table:${tableName}`] : undefined,
+          extraMarkers: tableName ? [`table:${tableName}`] : undefined,
           tableName,
         }),
       );
@@ -150,7 +150,8 @@ export class RubyEntityExtractor extends EntityExtractor {
       returnType: rel.toEntity,
       isAsync: false,
       isExported: true,
-      decorators: ["association"],
+      decorators: [],
+      markers: ["association"],
       calls: [],
       line,
       endLine: line,
@@ -682,10 +683,10 @@ function resolveChainAccesses(analyses: FileAnalysis[], concernAssociations: Rea
   const scopes = new Map<string, Set<string>>(); // model name → the scopes it declares (`scope :x`, enum values)
   for (const a of ruby) {
     for (const cls of a.classes) {
-      if (!cls.decorators.includes("entity")) continue;
+      if (!cls.markers?.includes("entity")) continue;
       const bare = cls.name.split("::").pop()!;
       models.set(railsUnderscore(bare), bare);
-      for (const m of cls.methods) if (m.decorators.includes("scope")) (scopes.get(bare) ?? scopes.set(bare, new Set()).get(bare)!).add(m.name);
+      for (const m of cls.methods) if (m.markers?.includes("scope")) (scopes.get(bare) ?? scopes.set(bare, new Set()).get(bare)!).add(m.name);
     }
     for (const rel of a.entityRelations ?? []) {
       const set = associations.get(rel.fromField) ?? new Set<string>();
@@ -804,7 +805,7 @@ function resolveChainAccesses(analyses: FileAnalysis[], concernAssociations: Rea
   for (const { attr, via, association } of viaChains) noteCurrent(attr, ownerTarget(currentModel(via)?.model, association));
   // An association an ancestor model declares belongs to the subclass too; the nearest declaration wins.
   const modelParent = new Map<string, string>();
-  for (const a of ruby) for (const cls of a.classes) if (cls.decorators.includes("entity") && cls.extends) modelParent.set(cls.name.split("::").pop()!, cls.extends.replace(/^::/, "").split("::").pop()!);
+  for (const a of ruby) for (const cls of a.classes) if (cls.markers?.includes("entity") && cls.extends) modelParent.set(cls.name.split("::").pop()!, cls.extends.replace(/^::/, "").split("::").pop()!);
   function ownerTarget(owner: string | undefined, association: string): string | null {
     const seen = new Set<string>();
     for (let m = owner; m && !seen.has(m) && seen.size < 8; m = modelParent.get(m)) {
@@ -963,7 +964,7 @@ function moveConcernRelations(analyses: FileAnalysis[]): void {
   const includers = new Map<string, Array<{ a: FileAnalysis; name: string; line: number; entity: boolean }>>();
   for (const a of ruby) {
     for (const cls of a.classes) {
-      const entity = cls.decorators.includes("entity");
+      const entity = !!cls.markers?.includes("entity");
       if (entity) entities.add(cls.name);
       for (const mixin of cls.implements) {
         const name = mixin.replace(/^::/, "");
@@ -1015,7 +1016,7 @@ function spreadConcernSelfQueries(analyses: FileAnalysis[]): void {
   for (const a of ruby) {
     for (const cls of a.classes) {
       const path = rubyLexicalConstants.pathOf(cls, a.classes);
-      const model = cls.decorators.includes("entity") ? cls.name : null;
+      const model = cls.markers?.includes("entity") ? cls.name : null;
       const nesting = rubyLexicalConstants.nesting(a.classes, cls.line);
       for (const mixin of cls.implements) {
         const written = mixin.replace(/^::/, "");
@@ -1085,7 +1086,7 @@ function dropServiceObjectQueries(analyses: FileAnalysis[]): void {
   const models = new Set<string>();
   const declared = new Set<string>();
   for (const a of ruby) {
-    for (const cls of a.classes) (cls.decorators.includes("entity") ? models : declared).add(cls.name.split("::").pop()!);
+    for (const cls of a.classes) (cls.markers?.includes("entity") ? models : declared).add(cls.name.split("::").pop()!);
   }
   const tables = new Set(analyses.flatMap((a) => (a.railsSchemaTables ?? []).map((t) => t.table)));
   // A gem's model's table is prefixed by its namespace (`ActiveStorage::Blob` → `active_storage_blobs`);

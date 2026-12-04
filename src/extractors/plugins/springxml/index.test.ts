@@ -182,7 +182,7 @@ describe("springxmlSpec hooks", () => {
     const fns = springxmlSpec.postProcessFunctions!(FLOW.split("\n"), []);
     expect(fns[0]!.name).toBe("<flow>");
     const details = fns.find((f) => f.name === "details")!;
-    expect(details.decorators).toEqual(["view-state"]);
+    expect(details.markers).toEqual(["view-state"]);
   });
 
   it("extracts bean id → class constants", () => {

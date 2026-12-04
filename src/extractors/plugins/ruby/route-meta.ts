@@ -208,7 +208,7 @@ export function collectFilters(lines: string[], cls: ClassInfo): FilterDecl[] {
       const { only, except } = actionScope(stmt);
       for (const name of names) {
         const text = `before_action :${name}`;
-        const halts = cls.methods.find((m) => m.name === name)?.decorators?.includes(HALTS_CALLER) ?? false;
+        const halts = cls.methods.find((m) => m.name === name)?.markers?.includes(HALTS_CALLER) ?? false;
         decls.push({ names: [name], text, only, except, kind: "filter", guard: guardForFilter(name, text, halts) });
       }
       continue;
@@ -220,7 +220,7 @@ export function collectFilters(lines: string[], cls: ClassInfo): FilterDecl[] {
       for (const name of names) {
         const text = `skip_before_action :${name}`;
         // Skipping a loader waives nothing; skipping an auth filter opens the action.
-        const halts = cls.methods.find((m) => m.name === name)?.decorators?.includes(HALTS_CALLER) ?? false;
+        const halts = cls.methods.find((m) => m.name === name)?.markers?.includes(HALTS_CALLER) ?? false;
         const guard = guardForFilter(name, text, halts) ? { text, anonymous: true } : null;
         decls.push({ names: [name], text, only, except, kind: "skip", guard });
       }
