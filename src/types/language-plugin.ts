@@ -2196,6 +2196,12 @@ export interface LanguagePluginManifest {
    */
   untypedReceiverMembers?: readonly string[];
   /**
+   * A lowercase receiver the linker cannot type (`whistle.blow(…)`) links by the one project definition of the member's
+   * name only when the file shows the definition's class: declares it, imports it, or names it as a type. Without that
+   * the call is as likely the library's as the project's.
+   */
+  untypedReceiverNeedsClassInSight?: boolean;
+  /**
    * stdlib / well-known package prefixes: an import source equal to a prefix,
    * or starting with `<prefix>.` or `<prefix>/`, never resolves to a project file.
    */

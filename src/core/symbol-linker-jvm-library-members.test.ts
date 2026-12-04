@@ -9,7 +9,7 @@ const fn = (name: string, line: number, endLine: number, calls: CallInfo[] = [])
 const cls = (name: string, line: number, endLine: number, methods: FunctionInfo[]) =>
   ({ name, kind: "class", extends: null, implements: [], methods, properties: [], decorators: [], line, endLine });
 const file = (filePath: string, language: string, opts: { classes?: unknown[] }): FileAnalysis =>
-  ({ filePath, projectId: "root", language, functions: [], classes: opts.classes ?? [], imports: [], exports: [], routes: [], dataSources: [] } as unknown as FileAnalysis);
+  ({ filePath, projectId: "root", language, functions: [], classes: opts.classes ?? [], typeReferences: filePath.includes("ClubCheck") ? [{ rawType: "Monitor", typeName: "Monitor", usageKind: "parameter", sourceFile: filePath, sourceLine: 2, sourceSymbol: "run" }] : [], imports: [], exports: [], routes: [], dataSources: [] } as unknown as FileAnalysis);
 
 describe.each([["kotlin", "kt"], ["scala", "scala"], ["java", "java"]])("library members on an untyped receiver (%s)", (language, ext) => {
   const decl = file(`league/Monitor.${ext}`, language, {
@@ -26,7 +26,7 @@ describe.each([["kotlin", "kt"], ["scala", "scala"], ["java", "java"]])("library
     expect(targets("git.getRepository.resolve")).toEqual([]);
   });
 
-  it("still links an ordinary name that only the project defines (control)", () => {
+  it("still links an ordinary name that only the project defines, its class in sight (control)", () => {
     expect(targets("coach.rename")).toEqual(["Monitor.rename"]);
   });
 });

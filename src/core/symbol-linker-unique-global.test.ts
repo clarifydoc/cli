@@ -143,8 +143,16 @@ describe("symbol-linker — unique-name fallback stays in the caller's language 
     const kt = file("league/Run.kt", "kotlin", {
       functions: [fn("run", 1, 3, [call("e.kickoff", 2)])],
     });
+    // The Kotlin file shows the Java class it calls on an untyped local (a type it names).
+    kt.typeReferences = [{ rawType: "Event", typeName: "Event", usageKind: "parameter", sourceFile: "league/Run.kt", sourceLine: 1, sourceSymbol: "run" } as never];
     const [link] = from(buildSymbolLinks([java, kt]), "run", "e.kickoff");
     expect(link).toMatchObject({ targetFile: "league/Event.java", targetSymbol: "Event.kickoff", strategy: "unique-global" });
+  });
+
+  it("takes no unique name on an untyped JVM local with no class in sight and no naming (control)", () => {
+    const java = file("league/Event.java", "java", { classes: [cls("Event", 1, 6, [fn("kickoff", 2, 5)])] });
+    const kt = file("league/Run.kt", "kotlin", { functions: [fn("run", 1, 3, [call("e.kickoff", 2)])] });
+    expect(from(buildSymbolLinks([java, kt]), "run", "e.kickoff")).toEqual([]);
   });
 });
 

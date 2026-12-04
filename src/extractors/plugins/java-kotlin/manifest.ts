@@ -173,6 +173,7 @@ export const javaManifest: LanguagePluginManifest = {
   activationFiles: ["pom.xml", "build.gradle", "build.gradle.kts"],
   builtinMembers: JVM_BUILTIN_MEMBERS,
   untypedReceiverMembers: JVM_UNTYPED_RECEIVER_MEMBERS,
+  untypedReceiverNeedsClassInSight: true,
   // Kotlin's `object` (`INSTANCE`) and companion (`Companion`) as Java sees them.
   classMemberHolders: ["INSTANCE", "Companion"],
   // Files that mark a sub-project root (core's project detector); a lower `priority` wins a directory holding several kinds.
@@ -225,4 +226,5 @@ export const kotlinManifest: LanguagePluginManifest = {
   frameworkImportHints: { "io.ktor.server.routing": "ktor", "org.springframework.web.bind.annotation": "spring-web", "org.hibernate": "hibernate", "javax.persistence": "hibernate", "jakarta.persistence": "hibernate", "org.eclipse.persistence": "eclipselink", "org.apache.openjpa": "openjpa", "org.springframework.data.jpa": "spring-data-jpa", "org.springframework.data.jdbc": "spring-data-jdbc", "org.springframework.data.relational": "spring-data-jdbc", "org.mybatis": "mybatis", "org.jooq": "jooq", "org.jetbrains.exposed": "exposed" },
   builtinMembers: JVM_BUILTIN_MEMBERS,
   untypedReceiverMembers: JVM_UNTYPED_RECEIVER_MEMBERS,
+  untypedReceiverNeedsClassInSight: true,
 };

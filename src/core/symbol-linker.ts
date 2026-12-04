@@ -2552,6 +2552,8 @@ interface LinkMemos {
   namespacedByLeaf?: Map<string, string[]>;
   /** Per file, the names of the classes declaring a method of each name (a constructor aside): built per file on first ask. */
   memberOwners?: Map<string, Map<string, Set<string>>>;
+  /** Per file, the class names it declares, imports or names as a type: built per file on first ask (`classInSight`). */
+  classesInSight?: Map<string, Set<string>>;
   projectStatic: Map<string, string[]>;
   inScopeBinding: Map<string, Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }>>;
   moduleStem: Map<string, Set<string>>;
@@ -7558,9 +7560,14 @@ function resolveCallToDefinitionBody(
         // parameter is named exactly for the target's class (`|match_report|` → `MatchReport`).
         const untypedReceiver = !(namedType && tgtClass!.split(/::|\./).pop() === namedType) &&
           !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.untypedLocals?.includes(head.replace(/\?$/, ""));
+        // A lowercase receiver nothing types links by name only where the file shows the target's class.
+        const blindToClass = !!manifestFor(analysis.language as Language)?.untypedReceiverNeedsClassInSight && !!tgtClass && declared === null &&
+          !call.receiverType && parts.length === 2 && /^[a-z_$]/.test(head) && !classInSight(ctx, analysis, tgtClass) &&
+          // A receiver named for the class (`clubFixture` of a `ClubFixture`) states its type.
+          !(namesClass(tgtClass.split(/::|\./).pop()!, receiverName));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
         const outOfScope = !!tgtClass && isPathCall(analysis, call) && !pathCallInScope(ctx, analysis, sourceFile, call, tgtClass, entry.file);
-        if (!elementRead && !untypedReceiver && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
+        if (!elementRead && !untypedReceiver && !blindToClass && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
           !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name }))) {
@@ -11895,6 +11902,60 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
   if (!hits || hits.length !== 1) return null;
   const hit = hits[0]!;
   return { ...callLink(sourceFile, sourceSymbol, call, { file: hit.file, symbol: hit.name, line: hit.line }, confidence, "direct"), entry: true };
+}
+
+/** A name's words, split at case changes and `_`: `fixtureList` → `fixture`, `list`; `HTTPServer` → `http`, `server`. */
+function nameWords(name: string): string[] {
+  return (name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z\d]+/g) ?? []).map((w) => w.toLowerCase());
+}
+
+/**
+ * The receiver `receiver` (`clubFixture`) is spelled like the class `leaf` (`ClubFixture`, `ClubFixtureList`): its words
+ * are the class's, or the class's last words, or it has at least two words and opens with the class's first word
+ * (`clubProps` of a `ClubProperties`). A word is never part of another (`set` is not an `Asset`), and one word names a
+ * class only when it is the class's whole name.
+ */
+function namesClass(leaf: string, receiver: string): boolean {
+  const r = nameWords(receiver);
+  const c = nameWords(leaf);
+  if (r.length === 0 || r.length > c.length) return false;
+  if (r.length === 1) return c.length === 1 && r[0] === c[0];
+  return r.every((w, k) => w === c[c.length - r.length + k]) || r[0] === c[0];
+}
+
+/**
+ * Whether `analysis` shows the class `path` (`Referee`, `League.Referee`): declares a class of one of its names, imports
+ * it, or names it as a type. Any segment counts, so a nested class is seen through its outer one.
+ */
+function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string): boolean {
+  const memo = (ctx.memos.classesInSight ??= new Map());
+  let seen = memo.get(analysis.filePath);
+  if (!seen) {
+    seen = new Set();
+    for (const c of analysis.classes) seen.add(c.name.split(/[.:$]+/).pop()!);
+    for (const i of analysis.imports) {
+      for (const s of i.specifiers) seen.add(s);
+      seen.add(i.source.split(/[./]/).pop()!);
+    }
+    for (const t of analysis.typeReferences ?? []) seen.add(t.typeName);
+    // A type in sight serves what it extends or implements (`Striker` shows `Player`'s accessors), up to three levels.
+    let frontier = [...seen];
+    for (let depth = 0; depth < 3 && frontier.length > 0; depth++) {
+      const next: string[] = [];
+      for (const name of frontier) {
+        for (const f of ctx.classFiles.get(name) ?? []) {
+          const c = ctx.classAt.get(memberKey(f, name));
+          for (const base of [...(c?.extends ? [c.extends] : []), ...(c?.implements ?? [])]) {
+            const bare = base.replace(/<.*$/s, "").split(/[.:$]+/).pop()!;
+            if (!seen.has(bare)) { seen.add(bare); next.push(bare); }
+          }
+        }
+      }
+      frontier = next;
+    }
+    memo.set(analysis.filePath, seen);
+  }
+  return path.split(/[.:$]+/).some((n) => seen.has(n));
 }
 
 /**
