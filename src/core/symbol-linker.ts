@@ -7165,6 +7165,8 @@ function resolveCallToDefinitionBody(
       // Club`), not from a binding the file imports: a class member found by the leaf alone is evidenced by the
       // first segment only, while the method is called on the last.
       const headGuessed = parts.length > 2 && !analysis.imports.some((imp) => imp.specifiers.includes(parts[0]!) || defaultBinding(imp, parts[0]!));
+      // The class path's own member (see below), looked up once: it does not depend on the suffix.
+      let ownedMember: SymbolDef | null | undefined;
       for (let i = 1; i < parts.length; i++) {
         const suffix = parts.slice(i).join(".");
         const bySuffix = targetSymbols.get(suffix);
@@ -7172,11 +7174,12 @@ function resolveCallToDefinitionBody(
         // The call writes a class path whose last class owns the member (`League.Club.Kit.builder()`, Lombok's
         // `Kit.builder`): that member is the answer, never the bare entry of a namesake (`Club.builder`) another
         // class of the file, even one around it, owns.
-        if (!bySuffix && suffixDef && parts.length > 2) {
-          const owned = declarerUnderWrittenPath(ctx, targetFile, targetSymbols, parts, leafName, true);
+        if (!bySuffix && suffixDef && parts.length > 2 && !headGuessed) {
+          if (ownedMember === undefined) ownedMember = declarerUnderWrittenPath(ctx, targetFile, targetSymbols, parts, leafName, true) ?? null;
           // The bare entry already names that class's member (another overload of it): which overload is not this rule's to pick.
-          if (owned && owned.name.replace(/\(.*$/, "") !== suffixDef.name.replace(/\(.*$/, "")) {
-            def = owned;
+          if (ownedMember && ownedMember.name.replace(/\(.*$/, "") !== suffixDef.name.replace(/\(.*$/, "")
+            && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: ownedMember.name })) {
+            def = ownedMember;
             defStrategy = "deep-qualified";
             break;
           }
