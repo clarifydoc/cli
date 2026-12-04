@@ -106,7 +106,7 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
   const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language) && !a.localDefinitions);
   const hasLocal = analyses.some((a) => a.localDefinitions);
   const localFiles = hasLocal ? new Set(analyses.filter((a) => a.localDefinitions).map((a) => a.filePath)) : null;
-  const sharedSymbols = localFiles ? new Map([...symbolIndex].filter(([file]) => !localFiles.has(file))) : symbolIndex;
+  const sharedSymbols = localFiles ? withoutFiles(symbolIndex, localFiles) : symbolIndex;
   return { typeDecls, sharedSymbols };
 }
 
@@ -381,7 +381,7 @@ export function buildSymbolLinks(
             ? route.handler.split(".").pop()!
             : route.handler;
 
-        const handlerLink = resolveCallToDefinition(
+        let handlerLink: SymbolLink | null = resolveCallToDefinition(
           sourceFile, sourceSymbol,
           { name: route.handler, kind: "internal", target: null, line: route.line },
           analysis, ctx, true,
@@ -403,10 +403,16 @@ export function buildSymbolLinks(
         // A route declared on a method (a decorator, an annotation) inside a
         // class is THAT class's method: three controllers in one file each
         // define `get_all`, and the name alone found the first.
-        const declaredIn = handlerLink && handlerLink.targetFile === sourceFile && !/[.#]/.test(route.handler)
+        const declaredIn = (!handlerLink || handlerLink.targetFile === sourceFile) && !/[.#]/.test(route.handler)
           ? enclosingMethod(analysis, route.line, route.handler)
           : null;
-        if (handlerLink && declaredIn) {
+        if (!handlerLink && declaredIn) {
+          // Several classes of the file declare the name, so the file's bare entry is none of them: the class around the route is.
+          handlerLink = {
+            sourceFile, sourceSymbol, sourceLine: route.line, callName: route.handler, targetFile: sourceFile,
+            targetSymbol: declaredIn.symbol, targetLine: declaredIn.line, confidence: "EXTRACTED", strategy: "direct", relation: relationForStrategy("direct"),
+          };
+        } else if (handlerLink && declaredIn) {
           handlerLink.targetSymbol = declaredIn.symbol;
           handlerLink.targetLine = declaredIn.line;
         }
@@ -1354,13 +1360,107 @@ function registerReadAccessors(defs: Map<string, SymbolDef>, keyPrefix: string, 
 }
 
 /**
+ * The symbol index, with per file the bare names it has no entry for because several unrelated classes of the file declare
+ * them (still counted as declarations by the leaf catalog).
+ */
+class SymbolIndexMap extends Map<string, Map<string, SymbolDef>> {
+  readonly several = new Map<string, Set<string>>();
+}
+
+/** The index without `files`, keeping what it states of the others (their several-declarer names). */
+function withoutFiles(index: Map<string, Map<string, SymbolDef>>, files: ReadonlySet<string>): Map<string, Map<string, SymbolDef>> {
+  const copy = new SymbolIndexMap();
+  for (const [file, syms] of index) {
+    if (files.has(file)) continue;
+    copy.set(file, syms);
+    const several = index instanceof SymbolIndexMap ? index.several.get(file) : undefined;
+    if (several) copy.several.set(file, several);
+  }
+  return copy;
+}
+
+/** Whether `file`'s index has no bare entry for `name` because several unrelated classes of the file declare it. */
+function severalDeclared(index: Map<string, Map<string, SymbolDef>>, file: string, name: string): boolean {
+  return index instanceof SymbolIndexMap && !!index.several.get(file)?.has(name);
+}
+
+/**
+ * Where two or more classes of `file` declare `leaf` (so the file has no bare entry for it) and the call writes a class path
+ * before its first call (`parts`: `League.Club.builder().name(n).build`): the declarer nested directly under the longest
+ * written path that names a class of the file, or exactly that class's own member. Two equally near declarers, or none, is none (classes are told apart by their lines: a nested class lies inside its owner's).
+ */
+function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<string, SymbolDef>, parts: string[], leaf: string): SymbolDef | undefined {
+  const written: string[] = [];
+  for (const part of parts) {
+    if (!/^\w+$/.test(part)) break;
+    written.push(part);
+  }
+  if (written.length > 0 && written[written.length - 1] === leaf && written.length === parts.length) written.pop();
+  const classes = (ctx.analysisAt ??= new Map(ctx.analyses.map((x) => [x.filePath, x]))).get(file)?.classes ?? [];
+  for (let n = written.length; n >= 1; n--) {
+    const head = ctx.classAt.get(memberKey(file, written[n - 1]!));
+    if (!head) continue;
+    const exact = syms.get(`${head.name}.${leaf}`);
+    if (exact) return exact;
+    const memo = (ctx.memos.writtenPathDeclarer ??= new Map());
+    const memoKey = `${file}\0${head.name}@${head.line}\0${leaf}`;
+    if (memo.has(memoKey)) return memo.get(memoKey) ?? undefined;
+    // The declarers inside the head, then for each how many classes of the file lie between it and the head.
+    const inside = classes.filter((c) => c !== head && c.line >= head.line && c.endLine <= head.endLine);
+    let best: SymbolDef | undefined;
+    let bestDepth = Infinity;
+    let tied = false;
+    for (const cls of inside) {
+      const def = syms.get(`${cls.name}.${leaf}`);
+      if (!def) continue;
+      const depth = inside.filter((o) => o !== cls && o.line <= cls.line && cls.endLine <= o.endLine).length;
+      if (depth < bestDepth) { best = def; bestDepth = depth; tied = false; } else if (depth === bestDepth) tied = true;
+    }
+    const found = tied ? undefined : best;
+    memo.set(memoKey, found ?? null);
+    return found;
+  }
+  return undefined;
+}
+
+/**
+ * For the classes of one file, a lookup of every class a class descends from (through `extends`, and `implements` of an
+ * interface the file declares), transitively; built once per file, whatever the order the classes are declared in.
+ */
+function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<string> {
+  const interfaces = new Set(classes.filter((c) => c.kind === "interface").map((c) => c.name));
+  const parents = new Map<string, string[]>();
+  for (const c of classes) {
+    const list = parents.get(c.name) ?? [];
+    if (c.extends) list.push(bareClassName(c.extends));
+    for (const i of c.implements) if (interfaces.has(bareClassName(i))) list.push(bareClassName(i));
+    parents.set(c.name, list);
+  }
+  const memo = new Map<string, Set<string>>();
+  return (cls) => {
+    let up = memo.get(cls);
+    if (up) return up;
+    up = new Set();
+    const todo = [...(parents.get(cls) ?? [])];
+    while (todo.length > 0) {
+      const next = todo.pop()!;
+      if (up.has(next) || next === cls) continue;
+      up.add(next);
+      todo.push(...(parents.get(next) ?? []));
+    }
+    memo.set(cls, up);
+    return up;
+  };
+}
+
+/**
  * Build a per-file symbol index from all analyses.
  * Maps filePath → Map<symbolName → SymbolDef>
  */
 function buildSymbolIndex(
   analyses: FileAnalysis[],
 ): Map<string, Map<string, SymbolDef>> {
-  const index = new Map<string, Map<string, SymbolDef>>();
+  const index = new SymbolIndexMap();
 
   for (const analysis of analyses) {
     // A file that declares a class name twice also holds that name's declarations (`twinDefs`, below).
@@ -1394,6 +1494,10 @@ function buildSymbolIndex(
     // classes (an API contract's messages, a SQL table, a Prisma model) are
     // data shapes no call runs or constructs: no strategy may land on one.
     const schemaClasses = declaresSchemaTypes(analysis.language) ? new Set(analysis.classes.map((c) => c.name)) : null;
+    // The bare-name entries set from a method, and the classes behind each: a name two differently named classes
+    // declare has no bare entry (which one a call means is not known; the first declared is no answer).
+    const bareFromMethod = new Map<string, SymbolDef>();
+    const declarers = new Map<string, Set<string>>();
     for (const cls of schemaClasses ? [] : analysis.classes) {
       // The class itself
       fileSymbols.set(cls.name, {
@@ -1409,13 +1513,16 @@ function buildSymbolIndex(
         // its name does not mark (Dart's `Event.openPage`) is reached through its type only: by its
         // bare name it would be a candidate for every `x.openPage()` on a value.
         const bare = fileSymbols.get(method.name);
+        if (!method.isConstructor) (declarers.get(method.name) ?? declarers.set(method.name, new Set()).get(method.name)!).add(cls.name);
         if ((!bare || (bare.explicitOnly && !method.explicitInterface && bare.name === def.name)) && !method.isConstructor) {
-          fileSymbols.set(method.name, {
+          const entry: SymbolDef = {
             name: def.name,
             line: method.line,
             endLine: method.endLine,
             ...(method.explicitInterface ? { explicitOnly: true as const } : {}),
-          });
+          };
+          fileSymbols.set(method.name, entry);
+          bareFromMethod.set(method.name, entry);
         }
       }
       registerReadAccessors(fileSymbols, cls.name, cls);
@@ -1451,6 +1558,31 @@ function buildSymbolIndex(
       }
     }
 
+    // A class that descends (extends, or implements an interface of the file) from another declarer overrides its member:
+    // the base's is the one the name means. Only unrelated declarers make the name ambiguous.
+    let ancestors: ((cls: string) => Set<string>) | undefined;
+    for (const [name, def] of bareFromMethod) {
+      const owners = declarers.get(name);
+      if (!owners || owners.size < 2 || fileSymbols.get(name) !== def) continue;
+      ancestors ??= familyAncestors(analysis.classes);
+      let unrelated = 0;
+      let root = "";
+      for (const owner of owners) {
+        const up = ancestors(owner);
+        let derived = false;
+        for (const o of owners) if (o !== owner && up.has(o)) { derived = true; break; }
+        if (!derived) { unrelated++; root = owner; }
+      }
+      // One family: the entry is the root's member, even where a subclass was declared first.
+      const rootDef = unrelated === 1 ? fileSymbols.get(`${root}.${name}`) : undefined;
+      if (rootDef && def.name !== rootDef.name) fileSymbols.set(name, { name: rootDef.name, line: rootDef.line, endLine: rootDef.endLine });
+      if (unrelated > 1) {
+        fileSymbols.delete(name);
+        const set = index.several.get(analysis.filePath);
+        if (set) set.add(name); else index.several.set(analysis.filePath, new Set([name]));
+      }
+    }
+
     // An exported module-level alias (`export const s = attrs`) forwards to
     // another definition, as a re-export does (`forwardedDefinition` follows
     // it); one that is not exported is no symbol of its own.
@@ -1463,28 +1595,6 @@ function buildSymbolIndex(
   }
 
   return index;
-}
-
-/**
- * Whether two or more differently named classes of `file` declare a method called `name` (a constructor aside; a partial class or a merged declaration counts once): the file's bare-name
- * entry for it (`buildSymbolIndex`) is then the first declarer's, a pick by definition order.
- */
-function bareMemberOfSeveralClasses(ctx: LinkContext, file: string, name: string): boolean {
-  const memo = (ctx.memos.memberOwners ??= new Map());
-  let owners = memo.get(file);
-  if (!owners) {
-    owners = new Map();
-    const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
-    for (const c of analysis?.classes ?? []) {
-      for (const m of c.methods) {
-        if (m.isConstructor) continue;
-        const named = owners.get(m.name);
-        if (named) named.add(c.name); else owners.set(m.name, new Set([c.name]));
-      }
-    }
-    memo.set(file, owners);
-  }
-  return (owners.get(name)?.size ?? 0) > 1;
 }
 
 /**
@@ -2242,13 +2352,17 @@ function buildLeafCatalog(
       }
       return root;
     };
-    for (const [name, bare] of syms) {
-      if (name.includes(".")) continue;
+    const several = symbolIndex instanceof SymbolIndexMap ? symbolIndex.several.get(filePath) : undefined;
+    const named: Array<[string, SymbolDef | undefined]> = [...syms].filter(([name]) => !name.includes("."));
+    for (const name of several ?? []) named.push([name, undefined]);
+    for (const [name, bare] of named) {
       const roots = new Set((methods.get(name) ?? []).map((cls) => rootOf(cls, name)));
+      const first = bare ?? syms.get(`${[...roots][0]}.${name}`);
+      if (!first) continue;
       // One method of one hierarchy stands as its root's declaration.
-      const def = bare.name.includes(".") && roots.size === 1 ? syms.get(`${[...roots][0]}.${name}`) ?? bare : bare;
+      const def = first.name.includes(".") && roots.size === 1 ? syms.get(`${[...roots][0]}.${name}`) ?? first : first;
       // A free function (or class) of the name is one more.
-      const count = Math.max(1, roots.size + (bare.name.includes(".") ? 0 : 1));
+      const count = Math.max(1, roots.size + (first.name.includes(".") ? 0 : 1));
       const existing = map.get(name);
       const projectId = projectOf.get(filePath) ?? "root";
       const fresh = (): LeafCatalogEntry => ({ file: filePath, projectId, def, count });
@@ -2558,10 +2672,10 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 interface LinkMemos {
   /** Classes named by their namespace path (`club::Player`), by last name: built on first use. */
   namespacedByLeaf?: Map<string, string[]>;
-  /** Per file, the names of the classes declaring a method of each name (a constructor aside): built per file on first ask. */
-  memberOwners?: Map<string, Map<string, Set<string>>>;
   /** Per file, the class names it declares, imports or names as a type: built per file on first ask (`classInSight`). */
   classesInSight?: Map<string, Set<string>>;
+  /** `declarerUnderWrittenPath` results by file, head class and member name (null: none). */
+  writtenPathDeclarer?: Map<string, SymbolDef | null>;
   projectStatic: Map<string, string[]>;
   inScopeBinding: Map<string, Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }>>;
   moduleStem: Map<string, Set<string>>;
@@ -6666,6 +6780,14 @@ function resolveCallToDefinitionBody(
   let defStrategy: SymbolLinkStrategy = "direct";
   if (!def && !isQualified && !bareIsFunction) {
     def = symbolIn(ctx, targetFile, leafName);
+    // Several classes of the file declare the name (so it has no bare entry) and a language lets a free function's body be
+    // another class's member: the one declaring class the caller's own test suite (`FunctionInfo.testCase.path`) states is it.
+    if (!def && !reference && call.kind === "internal" && targetFile === sourceFile && severalDeclared(symbolIndex, targetFile, leafName)
+      && pluginFor(analysis.language)?.bareCallsHideReceivers) {
+      const suite = new Set(findEnclosingCallable(ctx, analysis, sourceSymbol)?.testCase?.path ?? []);
+      const named = analysis.classes.filter((c) => suite.has(c.name) && c.methods.some((m) => m.name === leafName && !m.isConstructor));
+      if (named.length === 1) def = symbolIn(ctx, sourceFile, `${named[0]!.name}.${leafName}`);
+    }
   }
   // Every function of that name is another function's inner helper, out of the caller's reach.
   if (nested === null && def && memberClassOf(ctx, targetFile, def) === null) def = undefined;
@@ -6939,17 +7061,15 @@ function resolveCallToDefinitionBody(
           (headGuessed && (!bySuffix || i === parts.length - 1)) ||
           receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: suffixDef.name })
         )) break;
-        // A member found through the file's bare-name entry (the whole suffix is the leaf, or no entry spells the suffix and
-        // the leaf stood in) is the FIRST declaring class's. Strategy 2 has already had its say, so no type states the
-        // receiver here: where a second class of the file declares the name, which one the call means is not known.
-        if (suffixDef && suffixDef.name.includes(".") && (suffix === leafName || !bySuffix) && bareMemberOfSeveralClasses(ctx, targetFile, leafName)) {
-          // The head names one of those classes (`Garage.instance().park()`): that class's member, as written.
-          const own = parts.length > 2 && ctx.classAt.has(memberKey(targetFile, parts[0]!)) ? targetSymbols.get(`${parts[0]}.${leafName}`) : undefined;
+        // No bare entry names the leaf (two classes of the file declare it): the call's written class path (`Garage.instance().park()`,
+        // `League.Club.builder().name(n).build()`) names the declarer, the one class lying directly under that path.
+        if (!suffixDef && i === parts.length - 1 && parts.length > 2 && severalDeclared(symbolIndex, targetFile, leafName)) {
+          const own = declarerUnderWrittenPath(ctx, targetFile, targetSymbols, parts, leafName);
           if (own) {
             def = own;
             defStrategy = "deep-qualified";
+            break;
           }
-          break;
         }
         if (suffixDef) {
           // A name the file only imports and passes on (`from .staleness import compute_staleness`): its definition.
@@ -7294,7 +7414,8 @@ function resolveCallToDefinitionBody(
       if (impFile && impFile !== sourceFile) {
         // Import maps to a single file (TS namespace import, Python module)
         const syms = symbolIndex.get(impFile);
-        const d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName);
+        const d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
+          ?? (syms && severalDeclared(symbolIndex, impFile, leafName) ? declarerUnderWrittenPath(ctx, impFile, syms, parts, leafName) : undefined);
         if (d) {
           return mkLink(impFile, d.name, d.line, "INFERRED", "import-file");
         }

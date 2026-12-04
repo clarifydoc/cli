@@ -64,6 +64,36 @@ describe("symbol-linker — unique-global counts definitions, not files", () => 
     expect(from(buildSymbolLinks([decl, caller]), "run", "x.start")).toEqual([]);
   });
 
+  // The name is declared by two classes of one file and by a third class elsewhere: three declarations, never unique.
+  it("leaves `x.start()` unlinked when two classes of one file and a class of another declare `start`", () => {
+    const decl = file("machines.py", "python", {
+      classes: [cls("Engine", 1, 3, [fn("start", 2, 3)]), cls("Pump", 6, 8, [fn("start", 7, 8)])],
+    });
+    const other = file("boats.py", "python", { classes: [cls("Boat", 1, 3, [fn("start", 2, 3)])] });
+    const caller = file("runner.py", "python", { functions: [fn("run", 4, 5, [call("x.start", 5)])] });
+    expect(from(buildSymbolLinks([decl, other, caller]), "run", "x.start")).toEqual([]);
+  });
+
+  it("leaves `x.start()` unlinked when two types of one file and a type of another declare `start` (Go)", () => {
+    const decl = file("hash.go", "go", {
+      classes: [cls("Engine", 1, 3, [fn("start", 2, 3)]), cls("Pump", 6, 8, [fn("start", 7, 8)])],
+    });
+    const other = file("boat.go", "go", { classes: [cls("Boat", 1, 3, [fn("start", 2, 3)])] });
+    const caller = file("runner.go", "go", { functions: [fn("run", 4, 5, [call("x.start", 5)])] });
+    expect(from(buildSymbolLinks([decl, other, caller]), "run", "x.start")).toEqual([]);
+  });
+
+  // A file of file-local definitions makes the catalog read a filtered copy of the index; it keeps what the index states.
+  it("still counts the several declarers of a file when another file holds local definitions", () => {
+    const decl = file("machines.py", "python", {
+      classes: [cls("Engine", 1, 3, [fn("start", 2, 3)]), cls("Pump", 6, 8, [fn("start", 7, 8)])],
+    });
+    const other = file("boats.py", "python", { classes: [cls("Boat", 1, 3, [fn("start", 2, 3)])] });
+    const local = { ...file("scratch.py", "python", { functions: [fn("tmp", 1, 2)] }), localDefinitions: true } as FileAnalysis;
+    const caller = file("runner.py", "python", { functions: [fn("run", 4, 5, [call("x.start", 5)])] });
+    expect(from(buildSymbolLinks([decl, other, local, caller]), "run", "x.start")).toEqual([]);
+  });
+
   it("still links the one class declaring the method (control)", () => {
     const decl = file("League/Coaching.cs", "csharp", {
       classes: [cls("Coach", 1, 3, [fn("Drill", 2, 2)]), cls("Player", 4, 6, [fn("Sprint", 5, 5)])],
