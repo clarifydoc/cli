@@ -3,11 +3,11 @@ import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cppMemberEffects } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
-import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
+import { extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, declaredNamespaces, extractCppClasses } from "./classes.js";
+import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, namespacesByLine } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -351,6 +351,18 @@ export const cppSpec: RegexLangSpec = {
     { pattern: /^\s*typedef\s+union\s+([A-Za-z_]\w*)\s*\{?/, getExtends: () => null },
   ],
 
+  // A using-declaration inside a named namespace (`using detail::rank;`) re-exports the name under it (`ImportInfo.declaredIn`).
+  extractImports: (lines) => {
+    const imports = extractImportsWithSpec(lines, cppSpec);
+    if (!imports.some((i) => i.specifiers.length === 1 && !i.includeStem)) return imports;
+    const inNamespace = namespacesByLine(lines);
+    for (const i of imports) {
+      if (i.includeStem !== undefined || i.specifiers.length !== 1 || !i.source.includes("::")) continue;
+      const ns = inNamespace[i.line - 1];
+      if (ns && !/^\s*using\s+namespace\b/.test(lines[i.line - 1]!)) i.declaredIn = ns;
+    }
+    return imports;
+  },
   importPatterns: [
     {
       pattern: /^\s*#\s*include\s*[<"]([^>"]+)[>"]/,

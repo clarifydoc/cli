@@ -2853,6 +2853,8 @@ interface LinkContext {
   importResolve?: ImportResolveContext;
   /** Free functions by language + namespace-qualified name (lowercased), built on first use. */
   namespacedFunctions?: Map<string, Array<{ file: string; def: SymbolDef }>>;
+  /** The using-declarations by language + the namespace-qualified name they introduce (`ImportInfo.declaredIn`), built on first use. */
+  reexportedNames?: Map<string, ImportInfo[]>;
   symbolIndex: Map<string, Map<string, SymbolDef>>;
   /** Type aliases the files declare, followed for declared receiver types (null: none). */
   typeAliases: TypeAliasIndex | null;
@@ -8291,6 +8293,48 @@ function namespacedFunction(
 }
 
 /**
+ * A function a using-declaration re-exports under a namespace (`ImportInfo.declaredIn`): `using detail::rank;` in
+ * `namespace league` makes `league::rank` the definition `league::detail::rank`. `candidates` are the qualified
+ * names a call may mean, nearest first; the first one a declaration names decides, and the declaration's own
+ * target is read from its namespace outwards, once (a using-declaration of a using-declaration stays unfollowed).
+ * A declaration whose target no file defines, or whose targets differ, names nothing.
+ */
+function reexportedFunction(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  candidates: readonly string[],
+): { file: string; def: SymbolDef } | null {
+  if (!ctx.reexportedNames) {
+    const index = new Map<string, ImportInfo[]>();
+    for (const a of ctx.analyses) {
+      for (const i of a.imports) {
+        const leaf = i.specifiers[0];
+        if (!i.declaredIn || i.specifiers.length !== 1 || leaf === undefined) continue;
+        const key = `${a.language}\0${namespaceKey(`${i.declaredIn}::${leaf}`, a.language)}`;
+        const list = index.get(key);
+        if (list) list.push(i);
+        else index.set(key, [i]);
+      }
+    }
+    ctx.reexportedNames = index;
+  }
+  for (const c of candidates) {
+    const declarations = ctx.reexportedNames.get(`${analysis.language}\0${namespaceKey(c, analysis.language)}`);
+    if (!declarations) continue;
+    const found = new Map<string, { file: string; def: SymbolDef }>();
+    for (const d of declarations) {
+      const segs = d.declaredIn!.split("::");
+      const names: string[] = [];
+      for (let k = segs.length; k >= 0; k--) names.push([...segs.slice(0, k), d.source.replace(/^::/, "")].join("::"));
+      const hit = namespacedFunction(ctx, analysis, d.source.startsWith("::") ? [names.at(-1)!] : names);
+      if (hit) found.set(`${hit.file}\0${hit.def.line}`, hit);
+    }
+    return found.size === 1 ? [...found.values()][0]! : null;
+  }
+  return null;
+}
+
+/**
  * The imports whose names a file's code sees: its own and, where an import puts the imported file's names in scope
  * (`importsShareScope` — a C++ `#include`), those of every header it includes, so `using namespace League;` in a
  * shared header applies to the files including it.
@@ -8383,7 +8427,8 @@ function functionThroughNamespace(
     if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
     // A library namespace (`std`) is no project namespace: the caller's scope never makes its names a project function's.
     if (inLibraryNamespace(analysis.language, path)) return null;
-    return namespacedFunction(ctx, analysis, outward(`${path}::${leafName}`));
+    const qualified = outward(`${path}::${leafName}`);
+    return namespacedFunction(ctx, analysis, qualified) ?? reexportedFunction(ctx, analysis, qualified);
   }
   // `using namespace league::util;`: an import naming a namespace, not a file.
   const { directives, declared } = namespaceImports(ctx, analysis);
@@ -8391,7 +8436,8 @@ function functionThroughNamespace(
   const declaredImport = declared.get(leafName);
   if (declaredImport) return namespacedFunction(ctx, analysis, [declaredImport.source.replace(/^::/, "")]);
   const candidates = [...(callerNs ? outward(leafName).slice(0, -1) : []), ...directives.map((d) => `${d.source}::${leafName}`)];
-  return candidates.length > 0 ? namespacedFunction(ctx, analysis, candidates) : null;
+  if (candidates.length === 0) return null;
+  return namespacedFunction(ctx, analysis, candidates) ?? (callerNs ? reexportedFunction(ctx, analysis, outward(leafName).slice(0, -1)) : null);
 }
 
 /** `from m import *` — every exported name, none spelled out. */

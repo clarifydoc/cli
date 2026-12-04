@@ -1029,6 +1029,12 @@ export interface ImportInfo {
    */
   rewritten?: true;
   /**
+   * The named namespace a C++ using-declaration (`using detail::rank;`) sits in, as the file writes it around the
+   * line (`club::league`): the declaration makes the name a member of that namespace, so `club::league::rank(…)`
+   * reaches what `source` names, read from there outwards. Absent for a directive, an include and any other import.
+   */
+  declaredIn?: string;
+  /**
    * Loaded on demand (`import("./x")`, usually lazy loading), not when the
    * importer loads: a cycle it closes has no load-order consequence.
    * Absent for a static import.
