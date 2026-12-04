@@ -323,6 +323,7 @@ function newStub(name: string, first: FunctionInfo, stubs: Map<string, ClassInfo
     methods: [],
     properties: [],
     isExported: /^[A-Z]/.test(name),
+    memberSpanOnly: true,
     line: first.line,
     endLine: first.endLine,
   };

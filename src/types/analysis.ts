@@ -2525,6 +2525,12 @@ export interface ClassInfo {
    */
   extension?: true;
   /**
+   * The class is a stand-in for a type declared elsewhere (a Go type's methods written in another file), and its
+   * `line`..`endLine` only span the members the file attaches to it: no function the parser read between two of
+   * them is one of its members because of that extent. Absent for a class the file declares.
+   */
+  memberSpanOnly?: true;
+  /**
    * Declared inside an anonymous namespace (C++): internal linkage, so only the declaring file names it, whatever
    * a namesake in a header says. Absent otherwise.
    */

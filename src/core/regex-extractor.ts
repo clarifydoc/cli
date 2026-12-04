@@ -214,7 +214,7 @@ function addDeclarationCalls(lines: readonly string[], spec: RegexLangSpec, func
  * method objects, with pattern-read calls and extents: a method declared on a parsed function's line takes that
  * function's calls and extent (and the locals and request reads found over it), keeping what the class pass knows
  * of its signature — a Dart constructor's return type, a `this.repo` parameter's field type. A parsed function no
- * class pass found (an `override init` the pattern misses) is a member of the innermost class around it, unless it
+ * class pass found (an `override init` the pattern misses) is a member of the innermost class around it (never a `memberSpanOnly` one: its extent only spans its members), unless it
  * is nested in another function. Where the class pass attached the parsed functions themselves (Go, Rust) this
  * changes nothing.
  */
@@ -258,7 +258,7 @@ function adoptParsedMembers(classes: ClassInfo[], functions: FunctionInfo[], spa
     }
     if (!owner) {
       for (const cls of classes) {
-        if (cls.line < fn.line && fn.endLine <= cls.endLine && (!owner || cls.line > owner.line)) owner = cls;
+        if (!cls.memberSpanOnly && cls.line < fn.line && fn.endLine <= cls.endLine && (!owner || cls.line > owner.line)) owner = cls;
       }
     }
     if (!owner) continue;

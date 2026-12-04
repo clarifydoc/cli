@@ -1,9 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import { extractFunctionsWithSpec } from "../shared/regex-base.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { goSpec } from "./index.js";
 import { extractGoLocalTypes } from "./locals.js";
 import { parseGoFields } from "./classes.js";
+import { readGo } from "./antlr.js";
+import { readGoTreeSitter } from "./tree-sitter.js";
+import { ensureLanguagesLoaded } from "../../registry.js";
 
 const lines = (src: string) => src.split("\n");
 const classesOf = (src: string) => {
@@ -458,4 +461,28 @@ describe("Go //line directives in generated code", () => {
     expect(a.functions.map((f) => [f.name, f.line, f.endLine])).toEqual([["Parse", 4, 7], ["helper", 10, 10]]);
     expect(a.functions[0]!.calls.map((c) => [c.name, c.line])).toEqual([["helper", 6]]);
   });
+});
+
+describe("free functions between the methods of a type declared in another file", () => {
+  const src = `package league
+
+func (c *Club) Rename(n string) { c.Name = n }
+
+func Score(p *Club) { p.Name = "x" }
+
+func Fresh() *Club { return &Club{} }
+
+func (c *Club) Total() int { return 0 }
+`;
+  beforeAll(async () => {
+    await ensureLanguagesLoaded(["go"]);
+  });
+
+  for (const [label, read] of [["tree-sitter", readGoTreeSitter], ["ANTLR", readGo], ["patterns only", null]] as const) {
+    it(`${label}: the stub holds its methods, and the free functions stay free`, () => {
+      const a = extractWithRegex(src, "league/ops.go", "go", undefined, read ? read(src) : undefined);
+      expect(a.classes.map((c) => [c.name, c.methods.map((m) => m.name)])).toEqual([["Club", ["Rename", "Total"]]]);
+      expect(a.functions.map((f) => f.name).filter((n) => n === "Score" || n === "Fresh")).toEqual(["Score", "Fresh"]);
+    });
+  }
 });

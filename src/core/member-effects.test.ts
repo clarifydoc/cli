@@ -490,9 +490,9 @@ describe("member effects, Go", () => {
   it("lists struct fields written through the receiver, a typed parameter and a typed local, in the package's own type", () => {
     expect(rows().filter((r) => r.includes("league/club.go") && !r.includes("package"))).toEqual([
       "Base.ID <- Club.Rename:8 this league/club.go",
-      "Club.Name <- Club.Fresh:22 typed league/club.go",
       "Club.Name <- Club.Rename:6 this league/club.go",
-      "Club.Score <- Club.Score:13 typed league/club.go",
+      "Club.Name <- Fresh:22 typed league/club.go",
+      "Club.Score <- Score:13 typed league/club.go",
       "Stats.Goals <- Club.Rename:7 typed league/club.go",
     ]);
   });
@@ -505,9 +505,9 @@ describe("member effects, Go", () => {
   it("joins a bare assignment to the package variable a sibling file declares, and never to a local, a parameter or a result", () => {
     expect(rows().filter((r) => r.includes(" package "))).toEqual([
       "garage.clubCount <- Club.Rename:9 package garage/garage.go",
-      "league.cache <- Club.Score:15 package league/club.go",
+      "league.cache <- Score:15 package league/club.go",
       "league.clubCount <- Club.Rename:9 package league/club.go",
-      "league.ready <- Club.Fresh:23 package league/club.go",
+      "league.ready <- Fresh:23 package league/club.go",
     ]);
     expect((summary.fieldWrites ?? []).some((w) => w.file === "league/more.go" || w.file === "league/ops_test.go")).toBe(false);
   });
