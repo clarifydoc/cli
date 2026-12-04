@@ -96,7 +96,7 @@ export function joinMemberEffects(
       const parts = qualified ? [] : (byName.get(name) ?? []).filter((c) => c.file.slice(0, c.file.lastIndexOf("/") + 1) === dir && analysisByFile.get(c.file)?.language === from.language);
       // Where a type is looked up beyond its directory, parts that only extend it (an `impl` block) do not settle which type it is.
       // ... and with real declarations of the name in several files, none of them the writer's own, nothing says which is meant.
-      const named = beyond ? (byName.get(name.slice(name.search(/[^.:]*$/))) ?? []).filter((c) => analysisByFile.get(c.file)?.language === from.language) : [];
+      const named = beyond ? (byName.get(name.slice(name.search(/(?<![^.:])[^.:]*$/))) ?? []).filter((c) => analysisByFile.get(c.file)?.language === from.language) : [];
       const real = named.filter((c) => !c.cls.extension);
       // (the file's own declaration, or an `impl` block of the type it writes, makes the directory's declaration the one meant)
       if (beyond && real.length > 1 && !named.some((c) => c.file === nearFile) && new Set(real.map((c) => c.file.slice(0, c.file.lastIndexOf("/")))).size > 1) return null;

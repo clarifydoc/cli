@@ -236,7 +236,7 @@ export function inferTrpcEndpointFacts(relativePath: string, sourceText: string,
   const dynamic = /^(.*)\/(?::\w+\??|\*)$/.exec(r.path);
   const base = endpoint ?? (dynamic ? dynamic[1]! : null);
   if (!base) return [];
-  return [{ kind: "trpc-endpoint", line: 1, data: { base: `${base.replace(/\/+$/, "")}/`, router, route: r.path } }];
+  return [{ kind: "trpc-endpoint", line: 1, data: { base: `${base.replace(/(?<!\/)\/+$/, "")}/`, router, route: r.path } }];
 }
 
 /**

@@ -29,7 +29,7 @@ export async function joinConfigFiles(
     if (a.filePathReads?.length) any = true;
   }
   if (!any) return [];
-  const rootOf = new Map(subProjects.map((p) => [p.id, p.root.replace(/^\.$/, "").replace(/\/+$/, "")]));
+  const rootOf = new Map(subProjects.map((p) => [p.id, p.root.replace(/^\.$/, "").replace(/(?<!\/)\/+$/, "")]));
   // The innermost sub-project holding a file nothing analyzed (a config file).
   const innermost = (file: string): string | undefined => {
     let best: SubProject | undefined;

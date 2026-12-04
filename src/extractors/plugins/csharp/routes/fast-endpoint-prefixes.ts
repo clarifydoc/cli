@@ -54,7 +54,7 @@ export const fastEndpointPrefixes: RouteResolver = {
         const global = dontPrefix ? "" : globalFor(a.projectId);
         if (!groupPrefix && !global && !r.prefixUnresolved?.startsWith(FAST_GROUP_MARK)) return r;
         const { prefixUnresolved: _, ...rest } = r;
-        const path = "/" + [global, groupPrefix, r.path].map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/");
+        const path = "/" + [global, groupPrefix, r.path].map((p) => p.replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean).join("/");
         return { ...rest, path };
       });
     }

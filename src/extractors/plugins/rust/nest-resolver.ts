@@ -176,7 +176,7 @@ export const rustNestResolver: RouteResolver = {
         const owner = e.facts.owners[r.line ?? 0];
         if (owner === undefined || owner === "") return [r];
         const adds = totalsFor(e, rootOf(e, owner).root);
-        return adds.map((add) => add === "" ? r : { ...r, path: `${add.replace(/\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/" });
+        return adds.map((add) => add === "" ? r : { ...r, path: `${add.replace(/(?<!\/)\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/" });
       });
     }
   },

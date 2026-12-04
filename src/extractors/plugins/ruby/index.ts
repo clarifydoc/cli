@@ -331,7 +331,7 @@ function boundLocals(lines: readonly string[], fn: FunctionInfo): Set<string> {
     for (const m of code.matchAll(/(?:^|[^\w.@:])([a-z_]\w*)\s*(?:\|\|)?=(?![=~>])/g)) bound.add(m[1]!);
     const multiple = /^\s*\(?\*?([a-z_]\w*(?:\s*(?:\)\s*)?,\s*\(?\*?[a-z_]\w*)+)\s*(?:\)\s*)?=(?![=~>])/.exec(code);
     if (multiple) for (const n of multiple[1]!.split(",")) bound.add(n.replace(/[()*\s]/g, ""));
-    for (const m of code.matchAll(/\|([^|]*)\|/g)) for (const n of m[1]!.split(",")) bound.add(n.trim().replace(/^[*&(]+|[)]+$/g, "").replace(/\s*[=:].*$/, ""));
+    for (const m of code.matchAll(/\|([^|]*)\|/g)) for (const n of m[1]!.split(",")) bound.add(n.trim().replace(/^[*&(]+|(?<![)])[)]+$/g, "").replace(/\s*[=:].*$/, ""));
     const rescued = /\brescue\b[^#]*=>\s*([a-z_]\w*)/.exec(code);
     if (rescued) bound.add(rescued[1]!);
     const loop = /^\s*for\s+([a-z_]\w*(?:\s*,\s*[a-z_]\w*)*)\s+in\b/.exec(code);
@@ -2062,7 +2062,7 @@ export const rubySpec: RegexLangSpec = {
         const open = (t: string) => (t.match(/[{[(]/g)?.length ?? 0) - (t.match(/[}\])]/g)?.length ?? 0);
         while ((open(stmt) > 0 || /,\s*$/.test(stmt)) && i + 1 < lines.length) stmt += " " + lines[++i]!.trim();
         const at = stmt.match(/\bat:\s*['"]([^'"]*)['"]/)?.[1] ?? "auth";
-        const base = currentPrefix() + (at ? "/" + at.replace(/^\/+|\/+$/g, "") : "");
+        const base = currentPrefix() + (at ? "/" + at.replace(/^\/+|(?<!\/)\/+$/g, "") : "");
         const named = new Map<string, string>();
         const controllers = stmt.match(/\bcontrollers:\s*\{([^}]*)\}/)?.[1] ?? "";
         for (const m of controllers.matchAll(/(\w+):\s*['"]([\w/]+)['"]/g)) named.set(m[1]!, m[2]!);
@@ -2260,7 +2260,7 @@ export const rubySpec: RegexLangSpec = {
         const asName = line.match(/(?:\bas:|:as\s*=>)\s*(?::(\w+)|['"](\w+)['"])/)?.slice(1).find(Boolean);
         // A route nothing names, outside a resource, is named for its static path: `get 'gates/a'` → `gates_a`.
         const parents = derivedPrefix();
-        const staticPath = segment.replace(/^\/+|\/+$/g, "");
+        const staticPath = segment.replace(/^\/+|(?<!\/)\/+$/g, "");
         const derived =
           !asName && parents !== null && resource === null && on === null && !pathOption && /^[a-z][\w-]*(?:\/[a-z][\w-]*)*$/i.test(staticPath)
             ? `${parents}${staticPath.replace(/[/-]/g, "_")}`

@@ -101,7 +101,7 @@ function httpCalls(lines: string[]): DataSourceInfo[] {
   const clients = new Map<string, string>();
   for (const line of lines) {
     const m = /(?<![\w.])@?([a-z_]\w*)\s*=\s*(?:HTTP::Client|Halite::Client|Crest::Resource)\.new\s*\(?\s*(?:URI\.parse\s*\(\s*)?"([^"]*)"/.exec(line);
-    if (m) clients.set(m[1]!, /^https?:\/\//.test(m[2]!) ? m[2]!.replace(/\/+$/, "") : `https://${m[2]}`);
+    if (m) clients.set(m[1]!, /^https?:\/\//.test(m[2]!) ? m[2]!.replace(/(?<!\/)\/+$/, "") : `https://${m[2]}`);
   }
   for (let i = 0; i < lines.length; i++) {
     const line = codeOf(lines[i]!);

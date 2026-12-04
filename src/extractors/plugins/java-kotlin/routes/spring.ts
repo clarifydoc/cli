@@ -463,7 +463,7 @@ function functionalNestPrefixes(node: Node, depth = 0): string[] {
     from = cur;
     cur = cur.parent;
   }
-  return levels.reduce<string[]>((acc, level) => acc.flatMap((a) => level.map((l) => a + l)), [""]).map((p) => p.replace(/\/+$/, ""));
+  return levels.reduce<string[]>((acc, level) => acc.flatMap((a) => level.map((l) => a + l)), [""]).map((p) => p.replace(/(?<!\/)\/+$/, ""));
 }
 
 /** The paths a nest predicate names: each `path(…)` alternative, else its first string literal. */

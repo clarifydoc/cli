@@ -162,7 +162,7 @@ function restRequestConstants(objects: { name: string; type: string; propValues:
     const base = stripQuotes(client?.propValues.get("BaseURL") ?? "");
     if (!base) continue;
     const resource = stripQuotes(req.propValues.get("Resource") ?? "");
-    const url = resource ? `${base.replace(/\/+$/, "")}/${resource.replace(/^\/+/, "")}` : base;
+    const url = resource ? `${base.replace(/(?<!\/)\/+$/, "")}/${resource.replace(/^\/+/, "")}` : base;
     const verb = /^rm(\w+)$/i.exec(req.propValues.get("Method") ?? "")?.[1]?.toUpperCase() ?? "GET";
     out[`rest:${req.name}`] = `${verb} ${url}`;
   }

@@ -90,9 +90,9 @@ export function issueSubjects(issue: string, summary: ProjectAnalysis, limit = 5
   }
   // A concrete path (`/api/users/42`) matches the route patterns it fits (`/api/users/:id`).
   const api = (summary.routeMap ?? []).filter((r) => r.kind === "api");
-  const pattern = (path: string) => new RegExp(`^${path.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\\?\{[^}/]+\\?\}|:[\w]+/g, "[^/]+").replace(/\/+$/, "")}/?$`);
+  const pattern = (path: string) => new RegExp(`^${path.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\\?\{[^}/]+\\?\}|:[\w]+/g, "[^/]+").replace(/(?<!\/)\/+$/, "")}/?$`);
   for (const m of text.matchAll(/(?<![\w/])(\/(?:api|v\d)\/[\w/{}:.\-]+)/g)) {
-    const path = m[1]!.replace(/[.,;:]+$/, "");
+    const path = m[1]!.replace(/(?<![.,;:])[.,;:]+$/, "");
     const hit = api.filter((r) => r.path === path || pattern(r.path).test(path));
     const paths = [...new Set(hit.map((r) => r.path))];
     if (hit.length === 1) add({ kind: "route", subject: `${hit[0]!.httpMethod ? `${hit[0]!.httpMethod.toUpperCase()} ` : ""}${hit[0]!.path}`, why: `names the path ${path}` }, "route");

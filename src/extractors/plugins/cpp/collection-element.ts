@@ -64,7 +64,7 @@ export function cppRangeBindings(type: string | null | undefined): readonly (str
 }
 
 function strip(raw: string): string {
-  return raw.replace(/\b(?:const|volatile|struct|class|typename)\b/g, " ").replace(/\bstd\s*::\s*/g, "").replace(/[&*\s]+$/, "").trim();
+  return raw.replace(/\b(?:const|volatile|struct|class|typename)\b/g, " ").replace(/\bstd\s*::\s*/g, "").replace(/(?<![&*\s])[&*\s]+$/, "").trim();
 }
 
 function classElement(raw: string): { name: string; pointer: boolean } | null {

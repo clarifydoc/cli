@@ -1220,7 +1220,7 @@ function applyHonoBasePaths(root: Node, routes: RouteInfo[]): void {
 /** `"/api"` + `"/users"` → `"/api/users"`; `"/api"` + `"/"` → `"/api"`. */
 export function joinPrefix(prefix: string, path: string): string {
   if (!prefix) return path;
-  const head = prefix.replace(/\/+$/, "");
+  const head = prefix.replace(/(?<!\/)\/+$/, "");
   if (path === "/" || path === "") return head || "/";
   if (path === "*") return `${head}/*`;
   return `${head}/${path.replace(/^\/+/, "")}`;

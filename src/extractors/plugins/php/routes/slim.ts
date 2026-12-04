@@ -106,6 +106,6 @@ function handlerOf(node: Node): { handler: string | null; body: Node | null } {
 
 function joinPath(prefix: string, path: string): string {
   if (!prefix) return path.startsWith("/") ? path : `/${path}`;
-  const joined = `${prefix.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+  const joined = `${prefix.replace(/(?<!\/)\/+$/, "")}/${path.replace(/^\/+/, "")}`;
   return joined.startsWith("/") ? joined.replace(/\/$/, "") || "/" : `/${joined}`;
 }

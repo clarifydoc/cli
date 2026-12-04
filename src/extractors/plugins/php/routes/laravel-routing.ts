@@ -24,7 +24,7 @@ export function laravelRoutingFact(source: string): LaravelRoutingFact | null {
   const file = /\bapi\s*:\s*__DIR__\s*\.\s*(['"])([^'"]+)\1/.exec(source.slice(start));
   if (!prefix && !file) return null;
   // No `apiPrefix` is Laravel's default, `api`: it matters for an API file the extractor does not know by name.
-  return { apiFile: file ? file[2]!.replace(/^\//, "") : null, apiPrefix: prefix ? prefix[2]!.replace(/^\/+|\/+$/g, "") : "api" };
+  return { apiFile: file ? file[2]!.replace(/^\//, "") : null, apiPrefix: prefix ? prefix[2]!.replace(/^\/+|(?<!\/)\/+$/g, "") : "api" };
 }
 
 export const laravelRoutingResolver: RouteResolver = {

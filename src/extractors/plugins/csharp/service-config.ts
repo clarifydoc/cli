@@ -166,9 +166,9 @@ const yarp: ProxySourceSpec = {
       let rewriteTo: string | undefined;
       for (const [, t] of asMap(route.Transforms)) {
         if (typeof t.PathRemovePrefix === "string") {
-          const rp = t.PathRemovePrefix.replace(/\/+$/, "");
+          const rp = t.PathRemovePrefix.replace(/(?<!\/)\/+$/, "");
           if (pathPrefix === rp || pathPrefix.startsWith(rp + "/")) rewriteTo = pathPrefix.slice(rp.length);
-        } else if (typeof t.PathPrefix === "string") rewriteTo = t.PathPrefix.replace(/\/+$/, "") + (rewriteTo ?? pathPrefix);
+        } else if (typeof t.PathPrefix === "string") rewriteTo = t.PathPrefix.replace(/(?<!\/)\/+$/, "") + (rewriteTo ?? pathPrefix);
         else if (typeof t.PathPattern === "string") rewriteTo = templatePrefix(t.PathPattern);
         else if (typeof t.PathSet === "string") rewriteTo = templatePrefix(t.PathSet);
       }

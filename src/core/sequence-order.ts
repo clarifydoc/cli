@@ -114,7 +114,7 @@ export function callSitesIn(lines: readonly string[], from: number, to: number, 
     const begin = where(m.index);
     const end = where(close);
     // Awaited: the chain this call ends is introduced by `await` and nothing follows it in the chain.
-    const before = text.slice(0, chainStart(text, m.index)).replace(/[\s(]+$/, "");
+    const before = text.slice(0, chainStart(text, m.index)).replace(/(?<![\s(])[\s(]+$/, "");
     const after = text.slice(close + 1);
     const awaited = (/(^|[^\w$.])await$/.test(before) && !/^\s*\??\.\s*[A-Za-z_$]/.test(after)) || /^\s*\.await\b/.test(after);
     sites.push({ name: m[1]!, line: begin.line, column: begin.column, endLine: end.line, endColumn: end.column, awaited, key: close });

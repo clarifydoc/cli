@@ -36,7 +36,7 @@ export function sbtProjects(text: string): DeclaredProject[] {
         if (ref) references.push(unquote(ref[1]!));
       }
     }
-    out.push({ name, path: path.replace(/^\.\//, "").replace(/\/+$/, "") || ".", references });
+    out.push({ name, path: path.replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "") || ".", references });
   });
   return out;
 }

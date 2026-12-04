@@ -117,7 +117,7 @@ export function restoreExtensionBlocks(analysis: FileAnalysis, blocks: readonly 
 function atMemberPosition(source: string, index: number): boolean {
   let before = source.slice(Math.max(0, index - 2000), index);
   for (;;) {
-    before = before.replace(/\s+$/, "");
+    before = before.replace(/(?<!\s)\s+$/, "");
     const lastLine = before.slice(before.lastIndexOf("\n") + 1);
     const comment = lastLine.indexOf("//");
     if (comment >= 0 && !lastLine.slice(0, comment).includes('"')) {

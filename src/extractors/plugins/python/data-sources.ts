@@ -1432,7 +1432,7 @@ function statedBase(target: string, at: Node): { origin: string; target: string 
   const value = m[1] ? selfAttributeValue(m[2]!, at) : moduleConstantValue(m[2]!, at);
   const url = value ? /^(https?:\/\/[^/?#\s]+)([^?#\s]*)$/i.exec(value) : null;
   if (!url) return null;
-  const path = url[2]!.replace(/\/+$/, "") + rest;
+  const path = url[2]!.replace(/(?<!\/)\/+$/, "") + rest;
   return { origin: url[1]!, target: path.startsWith("/") ? path : `/${path}` };
 }
 

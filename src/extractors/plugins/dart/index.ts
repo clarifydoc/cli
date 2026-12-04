@@ -671,7 +671,7 @@ const FLUTTER_ELEMENT_OF: ReadonlyArray<[RegExp, InteractiveElementInfo["element
  * `null` → null.
  */
 function flutterHandlerName(expr: string): string | null {
-  let t = expr.trim().replace(/[,;)\s]+$/, "");
+  let t = expr.trim().replace(/(?<![,;)\s])[,;)\s]+$/, "");
   if (!t || t === "null") return null;
   // `enable ? onTap : null`, `busy ? null : _save`: the branch that is a handler, not the condition.
   const ternary = /^[^?:]+\?\s*([^:]+?)\s*:\s*(.+)$/.exec(t);

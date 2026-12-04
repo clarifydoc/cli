@@ -988,7 +988,7 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
     // An options object the site wrote (`{onSubmit:=>save,onSuccess:close}`): the member the call reads, then the rest on it.
     if (text.startsWith("{")) {
       const dot = rest.indexOf(".");
-      const key = (dot < 0 ? rest : rest.slice(0, dot)).replace(/\?+$/, "");
+      const key = (dot < 0 ? rest : rest.slice(0, dot)).replace(/(?<!\?)\?+$/, "");
       const value = optionsMember(text, key);
       return value ? resolveStated(file, symbol, value, dot < 0 ? "" : rest.slice(dot + 1).replace(/^\?\.?/, ""), line) : null;
     }
@@ -12201,7 +12201,7 @@ function unboundAcrossModules(ctx: LinkContext, source: FileAnalysis, name: stri
 function importsDirectoryOf(source: FileAnalysis, file: string): boolean {
   const dir = file.slice(0, file.lastIndexOf("/")).replace(/\//g, ".");
   return source.imports.some((i) => {
-    const ns = i.source.replace(/[\\/:]+/g, ".").replace(/^\.+|\.+$/g, "");
+    const ns = i.source.replace(/[\\/:]+/g, ".").replace(/^\.+|(?<!\.)\.+$/g, "");
     return ns.includes(".") && (dir === ns || dir.endsWith(`.${ns}`));
   });
 }

@@ -12,7 +12,7 @@ function parseSwiftPackage(text: string, declaredIn: string): DeclaredPackage[] 
     const args = m[1]!;
     const url = args.match(/url:\s*"([^"]+)"/)?.[1];
     let name = args.match(/name:\s*"([^"]+)"/)?.[1];
-    if (!name && url) name = url.replace(/\.git$/, "").replace(/\/+$/, "").split("/").pop();
+    if (!name && url) name = url.replace(/\.git$/, "").replace(/(?<!\/)\/+$/, "").split("/").pop();
     if (!name) continue;
     const version = args.match(/(?:from|exact|revision|branch):\s*"([^"]+)"/)?.[1] ?? null;
     out.push(declared(name, version, "swiftpm", "prod", declaredIn));

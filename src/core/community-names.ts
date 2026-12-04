@@ -88,7 +88,7 @@ export function nameCommunities(
     }
     const [projectId] = [...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]!;
     const project = projectById.get(projectId);
-    const root = project && project.root ? project.root.replace(/\/+$/, "") : "";
+    const root = project && project.root ? project.root.replace(/(?<!\/)\/+$/, "") : "";
     const rel = (d: string) => (root && (d === root || d.startsWith(root + "/")) ? d.slice(root.length).replace(/^\//, "") : d);
 
     // Deepest folder with ≥60% of the files under it.

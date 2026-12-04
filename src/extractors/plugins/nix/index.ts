@@ -249,7 +249,7 @@ function importOf(code: string, i: number, imports: ImportInfo[]): void {
   const re = /\b(import|callPackages?)\s+(\.{1,2}\/[\w./+-]*)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) {
-    let source = m[2]!.replace(/\/\.$/, "/").replace(/\/+$/, "");
+    let source = m[2]!.replace(/\/\.$/, "/").replace(/(?<!\/)\/+$/, "");
     if (!/\.nix$/.test(source)) source += "/default.nix";
     const before = code.slice(0, m.index);
     const bound = m[1] === "import" ? BOUND.exec(before) : null;

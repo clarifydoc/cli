@@ -217,7 +217,7 @@ export function searchTerm(input: HookInput): string | null {
     .replace(/\\[sSdDwWbB]/g, " ")
     .replace(/[*?[\]{}()^$|+\\.]/g, " ")
     .split(/\s+/)
-    .map((w) => w.replace(/^\/+|\/+$/g, ""))
+    .map((w) => w.replace(/^\/+|(?<!\/)\/+$/g, ""))
     .filter((w) => /^[\w/:-]{3,}$/.test(w));
   const best = words.sort((a, b) => b.length - a.length)[0];
   return best && !/^(?:src|lib|test|tests|ts|js|py|cs|java|kt|go|rb|php|def|function|class|const|import|export|return)$/i.test(best) ? best : null;
@@ -378,7 +378,7 @@ export function readsNoSource(input: HookInput, cwd: string, root: string, analy
   const base = dir ? resolve(cwd, dir) : cwd;
   const paths = named.length ? named : ["."];
   const noSourcePath = (p: string): boolean => {
-    if (NO_SOURCE_FILE.test(p.replace(/[*?]+$/, ""))) return true;
+    if (NO_SOURCE_FILE.test(p.replace(/(?<![*?])[*?]+$/, ""))) return true;
     const abs = resolve(base, p);
     const rel = relative(root, abs);
     if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return true;
@@ -387,7 +387,7 @@ export function readsNoSource(input: HookInput, cwd: string, root: string, analy
     return rel.split(sep).some((part) => NO_SOURCE_DIR.has(part));
   };
   if (paths.length && paths.every(noSourcePath)) return true;
-  return filters.length > 0 && filters.every((f) => NO_SOURCE_FILE.test(f.replace(/[*?}]+$/, "")));
+  return filters.length > 0 && filters.every((f) => NO_SOURCE_FILE.test(f.replace(/(?<![*?}])[*?}]+$/, "")));
 }
 
 const unquote = (w: string) => w.replace(/^(['"])(.*)\1$/, "$2");

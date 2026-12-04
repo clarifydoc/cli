@@ -45,7 +45,7 @@ export async function detectFileBasedRoutes(
 
     const base = key ? `${normalizeSlashes(key).replace(/\/$/, "")}/` : "";
     for (const { folder, named } of folders) {
-    const prefix = `${base}${folder.replace(/^\.?\/+/, "").replace(/\/+$/, "")}/`;
+    const prefix = `${base}${folder.replace(/^\.?\/+/, "").replace(/(?<!\/)\/+$/, "")}/`;
 
     for (const a of analyses) {
       const fp = normalizeSlashes(a.filePath);
@@ -130,7 +130,7 @@ export function fileToRoutePath(relative: string): string | null {
     out.push(convertSegment(seg));
   }
   const path = `/${out.join("/")}`;
-  return path === "/" ? "/" : path.replace(/\/+$/, "") || "/";
+  return path === "/" ? "/" : path.replace(/(?<!\/)\/+$/, "") || "/";
 }
 
 /**

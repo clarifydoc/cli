@@ -108,7 +108,7 @@ export function decodeLsif(text: string): LsifDump {
     else if (e.label === "textDocument/definition") definitionOf.set(key(e.outV), inVs[0]!);
     else if (e.label === "item") items.set(key(e.outV), [...(items.get(key(e.outV)) ?? []), ...inVs]);
   }
-  const rootUri = root.replace(/\/+$/, "") + "/";
+  const rootUri = root.replace(/(?<!\/)\/+$/, "") + "/";
   const relative = (uri: string) => decodeURIComponent(uri.startsWith(rootUri) ? uri.slice(rootUri.length) : uri.replace(/^file:\/\//, ""));
   const documents = new Map<string, Range[]>();
   for (const c of contains) {

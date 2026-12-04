@@ -239,7 +239,7 @@ function serversBasePath(servers: SpecNode | undefined): string | undefined {
       .replace(/\{([^}]+)\}/g, (m, name: string) => get(vars, name, "default")?.value ?? m)
       .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, "")
       .replace(/[?#].*$/, "")
-      .replace(/\/+$/, "");
+      .replace(/(?<!\/)\/+$/, "");
     paths.add(url === "" || (url.startsWith("/") && !url.includes("{")) ? url : null);
   }
   const [only] = paths;

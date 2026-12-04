@@ -148,7 +148,7 @@ function basePath(node: Node | null | undefined): string | null {
         ? right.text.slice(1, -1) : null;
       if (tail === null || !tail.startsWith("/")) return null;
       const head = left && (left.type === "string" || left.type === "binary_expression") ? basePath(left) : "";
-      return head === null ? null : (head + tail).replace(/\/+$/, "");
+      return head === null ? null : (head + tail).replace(/(?<!\/)\/+$/, "");
     }
     return null;
   }
@@ -160,5 +160,5 @@ function basePath(node: Node | null | undefined): string | null {
   if (text === null) return null;
   const path = /^[a-z][a-z0-9+.-]*:\/\/[^/]*(.*)$/i.exec(text)?.[1] ?? text;
   if (path !== "" && !path.startsWith("/")) return null;
-  return path.replace(/\/+$/, "");
+  return path.replace(/(?<!\/)\/+$/, "");
 }

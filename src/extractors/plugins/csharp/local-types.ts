@@ -114,7 +114,7 @@ export function keyText(expr: Node): string | null {
     case "verbatim_string_literal":
       return text.slice(2, -1);
     case "raw_string_literal":
-      return text.replace(/^"{3,}|"{3,}$/g, "").trim();
+      return text.replace(/^"{3,}|(?<!")"{3,}$/g, "").trim();
     case "invocation_expression": {
       const fn = node.childForFieldName("function");
       if (fn?.type === "identifier" && fn.text === "nameof") {

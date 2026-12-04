@@ -16,7 +16,7 @@ export const APEX_REST_BASE = "/services/apexrest";
 /** The path a `urlMapping` serves. */
 export function restPath(mapping: string): string {
   const segments = mapping.replace(/^\/+/, "").split("/").filter((s, i, all) => s !== "" || i === all.length - 1);
-  return joinRoutePath(APEX_REST_BASE, segments.map((s) => (s === "*" ? "{wildcard}" : s)).join("/")).replace(/\/+$/, "") || APEX_REST_BASE;
+  return joinRoutePath(APEX_REST_BASE, segments.map((s) => (s === "*" ? "{wildcard}" : s)).join("/")).replace(/(?<!\/)\/+$/, "") || APEX_REST_BASE;
 }
 
 export function extractApexRoutes(classes: readonly ClassInfo[]): RouteInfo[] {

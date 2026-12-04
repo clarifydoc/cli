@@ -1112,7 +1112,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const routeScopeOf = (relativePath: string, projectId: string): FileTask["routeScope"] => {
     const sp = subProjectById.get(projectId);
     if (!sp?.root) return undefined;
-    const root = sp.root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const root = sp.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "");
     const rel = relativePath.replace(/\\/g, "/");
     if (!rel.startsWith(root + "/")) return undefined;
     const own = sp.frameworks?.map((f) => f.id);
@@ -1352,7 +1352,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const starReexports = starReexportTargets(allAnalyses, importIndex);
   const knownFiles = new Set(allAnalyses.map((a) => a.filePath));
   const analysisByPath = new Map(allAnalyses.map((a) => [a.filePath, a]));
-  const subProjectRoots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/\/+$/, "")]));
+  const subProjectRoots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")]));
   const classIndex = buildClassIndex(allAnalyses, importIndex);
   // The directory each package import names (Go: by its go.mod module path).
   const importDirectory = buildImportDirectoryResolver(allAnalyses, subProjects);
@@ -3151,16 +3151,16 @@ function extractNavigationTargets(raw: string, fromBase = false): string[] {
   for (const m of source.matchAll(/(?:\brouter\.navigate\(\s*\[\s*|\[routerLink\]\s*=\s*"\[\s*)(['"`])([\w/:.-]+)\1([^\]]*)\]/g)) {
     const rest = m[3]!.split(",").slice(1).map((seg) => {
       const lit = /^\s*(['"`])([^'"`$]*)\1\s*$/.exec(seg);
-      return lit ? lit[2]!.replace(/^\/+|\/+$/g, "") : "{}";
+      return lit ? lit[2]!.replace(/^\/+|(?<!\/)\/+$/g, "") : "{}";
     });
-    targets.add(["/" + m[2]!.replace(/^\/+|\/+$/g, ""), ...rest.filter(Boolean)].join("/").replace(/\/{2,}/g, "/"));
+    targets.add(["/" + m[2]!.replace(/^\/+|(?<!\/)\/+$/g, ""), ...rest.filter(Boolean)].join("/").replace(/\/{2,}/g, "/"));
   }
   for (const m of source.matchAll(/\bnavigate\(\s*\[\s*(['"`])(\/[^'"`]*)\1([^\]]*)\]/g)) {
     const rest = m[3]!.split(",").slice(1).map((seg) => {
       const lit = /^\s*(['"`])([^'"`$]*)\1\s*$/.exec(seg);
-      return lit ? lit[2]!.replace(/^\/+|\/+$/g, "") : "{}";
+      return lit ? lit[2]!.replace(/^\/+|(?<!\/)\/+$/g, "") : "{}";
     });
-    targets.add(["/" + m[2]!.replace(/^\/+|\/+$/g, ""), ...rest.filter(Boolean)].join("/").replace(/\/{2,}/g, "/"));
+    targets.add(["/" + m[2]!.replace(/^\/+|(?<!\/)\/+$/g, ""), ...rest.filter(Boolean)].join("/").replace(/\/{2,}/g, "/"));
   }
   // A screen named rather than routed (`navigation.navigate("Profile")`,
   // `navigation.push("Details", …)`, Compose's `navController.navigate("home")`):

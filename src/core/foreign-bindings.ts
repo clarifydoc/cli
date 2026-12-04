@@ -47,7 +47,7 @@ export function collectForeignBindingRules(projectRoot: string, subProjects: rea
       return undefined;
     }
   };
-  const roots = new Set(["", ...subProjects.map((p) => p.root.replace(/\\/g, "/").replace(/\/+$/, ""))]);
+  const roots = new Set(["", ...subProjects.map((p) => p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, ""))]);
   const out: ForeignBindingRule[] = [];
   const seen = new Set<string>();
   for (const root of roots) {

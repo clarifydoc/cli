@@ -57,7 +57,7 @@ function envOf(vars: SpecNode | undefined, root: SpecNode): Record<string, strin
 }
 
 const join = (dir: string | null, file: string): string => {
-  const d = (dir ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+  const d = (dir ?? "").replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "");
   return d && d !== "." ? `${d}/${file}` : file;
 };
 

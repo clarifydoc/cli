@@ -25,7 +25,7 @@ export function staticMountFacts(sourceText: string): RouteFact[] {
   const out: RouteFact[] = [];
   for (const m of sourceText.matchAll(STATIC_USE_RE)) {
     const prefix = m[2] ?? "/";
-    const dir = (m[4] ?? m[6] ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+    const dir = (m[4] ?? m[6] ?? "").replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "");
     if (!dir || /^[a-z]+:|^\//i.test(dir)) continue;
     out.push({ kind: STATIC_MOUNT_FACT, line: sourceText.slice(0, m.index).split("\n").length, data: { prefix, dir } satisfies StaticMount });
   }

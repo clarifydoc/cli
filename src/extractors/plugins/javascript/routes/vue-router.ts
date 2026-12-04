@@ -223,7 +223,7 @@ function isNested(obj: Node): boolean {
 
 export function joinChild(parent: string, child: string): string {
   if (child.startsWith("/") || isHelperHole(child)) return child;
-  const head = parent.replace(/\/+$/, "");
+  const head = parent.replace(/(?<!\/)\/+$/, "");
   if (child === "") return parent;
   // Under a component-less root (`path: ""`) a child keeps its own spelling,
   // like a top-level Angular path (`"dashboard"`).

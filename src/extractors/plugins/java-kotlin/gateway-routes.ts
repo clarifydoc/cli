@@ -44,7 +44,7 @@ function rewrite(prefix: string, filters: readonly string[]): string | undefined
         break;
       }
       case "PrefixPath": {
-        const p = args.trim().replace(/\/+$/, "");
+        const p = args.trim().replace(/(?<!\/)\/+$/, "");
         if (!/^\/[\w./~-]*$/.test(p)) return undefined;
         path = p + path;
         break;
@@ -55,9 +55,9 @@ function rewrite(prefix: string, filters: readonly string[]): string | undefined
         const head = /^\^?((?:\\?\/[\w.~-]*)*?)\/?\((?:\?<(\w+)>)?\/?\.\*\)\$?$/.exec(pattern);
         const out = /^((?:\/[\w.~-]*)*?)\/?\$(?:\\?\{(\w+)\}|(\d))$/.exec(replacement);
         if (!head || !out) return undefined;
-        const from = head[1]!.replace(/\\\//g, "/").replace(/\/+$/, "");
+        const from = head[1]!.replace(/\\\//g, "/").replace(/(?<!\/)\/+$/, "");
         if (!(path === from || path.startsWith(from + "/"))) return undefined;
-        path = out[1]!.replace(/\/+$/, "") + path.slice(from.length);
+        path = out[1]!.replace(/(?<!\/)\/+$/, "") + path.slice(from.length);
         break;
       }
       case "SetPath":
@@ -192,7 +192,7 @@ function zuulRules(keys: ReadonlyArray<{ key: string; value: string; line: numbe
     routes.set(m[1]!, r);
     r.set(m[2]!, { value: k.value.trim(), line: k.line });
   }
-  const zuulPrefix = (global.get("zuul.prefix") ?? "").replace(/\/+$/, "");
+  const zuulPrefix = (global.get("zuul.prefix") ?? "").replace(/(?<!\/)\/+$/, "");
   const stripGlobal = global.get("zuul.stripprefix") !== "false";
   const out: Rule[] = [];
   for (const [name, r] of routes) {

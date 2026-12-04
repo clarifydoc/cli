@@ -144,3 +144,33 @@ describe("a guard condition's polarity is read in one pass", () => {
     });
   }
 });
+
+/**
+ * A run directly before `$` with nothing fixing where it starts is retried from every position of a long run
+ * that does not reach the end (`/[^/]+$/` on `xxxx…/y`). Each of these reads the run once.
+ */
+describe("a trailing run is read once", () => {
+  const run = 100_000;
+  const timed = (fn: () => unknown) => {
+    const t = Date.now();
+    fn();
+    return Date.now() - t;
+  };
+  it("reads a long folder name before a slash once (PHP page paths)", async () => {
+    const { plainPagePath, resolvePageTarget } = await import("../extractors/plugins/php/plain-pages.js");
+    const path = `${"d".repeat(run)}/club.php`;
+    expect(timed(() => plainPagePath(path))).toBeLessThan(1000);
+    expect(timed(() => resolvePageTarget(path, "match.php"))).toBeLessThan(1000);
+  });
+  it("reads a long punctuation run before a word once (suppression markers)", async () => {
+    const { suppressionOf } = await import("./security-rules.js");
+    const line = `// clarifydoc-ignore sql-injection${"!".repeat(run)}x`;
+    expect(timed(() => suppressionOf(line))).toBeLessThan(1000);
+  });
+  it("reads a long slash run before a character once", async () => {
+    const { trimTrailingSlashes } = await import("../extractors/plugins/shared/path-utils.js");
+    const s = `a${"/".repeat(run)}x`;
+    expect(timed(() => s.replace(/(?<!\/)\/+$/, ""))).toBeLessThan(1000);
+    expect(trimTrailingSlashes(s)).toBe(s);
+  });
+});

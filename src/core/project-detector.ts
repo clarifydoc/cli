@@ -161,7 +161,7 @@ async function addDeclaredProjects(
     const declared = spec.declaredProjects!(text);
     const idByName = new Map<string, string>();
     for (const d of declared) {
-      const dir = posix.normalize(posix.join(host.root, d.path)).replace(/\/+$/, "");
+      const dir = posix.normalize(posix.join(host.root, d.path)).replace(/(?<!\/)\/+$/, "");
       if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
       const rel = dir === "." ? "" : dir;
       let project = byRoot.get(rel);
@@ -264,7 +264,7 @@ async function declaredReferences(root: string, project: SubProject, subProjects
             const hits = subProjects.filter((p) => p.id !== project.id && looseKey(p.root.replace(/\\/g, "/")) === want);
             if (hits.length === 1) target = hits[0];
           } else {
-            const dir = posix.normalize(posix.join(from, ref.path)).replace(/\/+$/, "");
+            const dir = posix.normalize(posix.join(from, ref.path)).replace(/(?<!\/)\/+$/, "");
             if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
             target = subProjects.find((p) => p.root.replace(/\\/g, "/") === (dir === "." ? "" : dir));
           }
@@ -325,7 +325,7 @@ async function declaredPackages(
           named = true;
         }
         for (const pkg of spec.localPackages?.(text) ?? []) {
-          const dir = posix.normalize(posix.join(project.root.replace(/\\/g, "/"), posix.dirname(file), pkg.path)).replace(/\/+$/, "");
+          const dir = posix.normalize(posix.join(project.root.replace(/\\/g, "/"), posix.dirname(file), pkg.path)).replace(/(?<!\/)\/+$/, "");
           if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
           local.push({ name: pkg.name, ecosystem: manager.ecosystem, root: dir === "." ? "" : dir });
         }

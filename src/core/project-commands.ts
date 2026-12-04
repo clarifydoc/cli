@@ -100,7 +100,7 @@ export function collectTestDirectories(projectRoot: string, subProjects: readonl
   if (TEST_DIRECTORY_READERS.length === 0) return [];
   const out = new Set<string>();
   for (const sp of subProjects) {
-    const rootPath = sp.root === "." ? "" : sp.root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const rootPath = sp.root === "." ? "" : sp.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "");
     const view = projectRootView(join(projectRoot, sp.root));
     if (!view) continue;
     for (const read of TEST_DIRECTORY_READERS) {

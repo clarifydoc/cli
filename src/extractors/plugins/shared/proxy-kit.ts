@@ -17,7 +17,7 @@ export function prefixOfPattern(pattern: string): string | null {
   p = p.replace(/\$$/, "").replace(/\/?(?:\.\*|\*\*?)$/, "");
   if (/[()[\]|+?*\\{}]/.test(p)) return null;
   if (p !== "" && !p.startsWith("/")) p = "/" + p;
-  return p.replace(/\/+$/, "");
+  return p.replace(/(?<!\/)\/+$/, "");
 }
 
 /**
@@ -27,7 +27,7 @@ export function prefixOfPattern(pattern: string): string | null {
  */
 export function templatePrefix(template: string): string {
   const literal = template.split("{")[0]!.trim();
-  const p = literal.replace(/\/+$/, "");
+  const p = literal.replace(/(?<!\/)\/+$/, "");
   return p === "" || p.startsWith("/") ? p : "/" + p;
 }
 
@@ -40,7 +40,7 @@ export function rewritePrefix(pathPrefix: string, pattern: string, replacement: 
   const from = prefixOfPattern(pattern);
   if (from === null || !(pathPrefix === from || pathPrefix.startsWith(from + "/") || from === "")) return undefined;
   const to = (replacement + pathPrefix.slice(from.length)).replace(/\/{2,}/g, "/");
-  return to === "/" ? "" : to.replace(/\/+$/, "");
+  return to === "/" ? "" : to.replace(/(?<!\/)\/+$/, "");
 }
 
 /** An absolute http(s) address, the only proxy targets a route can sit behind. */

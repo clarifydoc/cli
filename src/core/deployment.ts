@@ -145,7 +145,7 @@ export function parseInlineArray(v: string): YamlValue[] | null {
 export function parseSimpleYaml(text: string): YamlMap {
   const lines: YamlLine[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const cut = stripComment(raw).replace(/\s+$/, "");
+    const cut = stripComment(raw).replace(/(?<!\s)\s+$/, "");
     if (!cut.trim()) continue;
     const indent = cut.length - cut.trimStart().length;
     lines.push({ indent, text: cut.trim() });
@@ -961,7 +961,7 @@ export async function detectDeployment(
     while (owner.length > 0 && CONTAINER_DIR_RE.test(owner[owner.length - 1]!)) owner.pop();
     const name = (owner.length ? owner[owner.length - 1]! : posix.basename(absRoot)).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
     // The compose service that runs this image (`image: registry/league-api`) is the same container.
-    const runs = [...merged.values()].find((s) => !s.build && (s.name.toLowerCase() === name || imageTail(s.image)?.replace(/[}\s]+$/, "").toLowerCase() === name));
+    const runs = [...merged.values()].find((s) => !s.build && (s.name.toLowerCase() === name || imageTail(s.image)?.replace(/(?<![}\s])[}\s]+$/, "").toLowerCase() === name));
     if (runs) {
       runs.docker = facts;
       if (!runs.entrypoint) runs.entrypoint = facts.command;

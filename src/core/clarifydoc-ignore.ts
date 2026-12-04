@@ -214,7 +214,7 @@ export function parseIgnorePattern(cleaned: string, anchor: string): IgnorePatte
  * Returns null for blank lines and full-line comments.
  */
 export function parseIgnoreLine(raw: string): string | null {
-  let line = raw.replace(/[\r\n]+$/, "");
+  let line = raw.replace(/(?<![\r\n])[\r\n]+$/, "");
   line = line.replace(/^\s+/, "");
   if (!line || line.startsWith("#")) return null;
   // Strip inline comments: whitespace + `#` + rest, but only when # is unescaped

@@ -52,7 +52,7 @@ async function loadComposerAutoload(readAtRoot: (rel: string) => Promise<string 
       const block = autoload[key] as Record<string, unknown> | undefined;
       if (!block || typeof block !== "object") continue;
       for (const ns of Object.keys(block)) {
-        const norm = ns.replace(/\\+$/, "").toLowerCase();
+        const norm = ns.replace(/(?<!\\)\\+$/, "").toLowerCase();
         if (norm && !map.has(norm)) map.set(norm, name);
       }
     }

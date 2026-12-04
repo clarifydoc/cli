@@ -24,7 +24,7 @@ const DEF_RE = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:(?:override|final|prot
 export const JAXRS_SCALA_GATE_RE = /\b(?:javax|jakarta)\.ws\.rs\b/;
 
 const join = (a: string, b: string): string => {
-  const parts = [a, b].map((s) => s.replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  const parts = [a, b].map((s) => s.replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean);
   return "/" + parts.join("/");
 };
 

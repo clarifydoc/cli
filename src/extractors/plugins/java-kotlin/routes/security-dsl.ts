@@ -70,7 +70,7 @@ const ruleText = (name: string, args: string): string => (args.trim() ? `${name}
 
 /** An Ant path pattern as a test on route paths: `**` any segments, `*` one segment's text, `{x}` a segment. */
 function antMatcher(pattern: string): (path: string) => boolean {
-  const norm = (p: string) => p.replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, "{}").replace(/\/+$/, "") || "/";
+  const norm = (p: string) => p.replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, "{}").replace(/(?<!\/)\/+$/, "") || "/";
   const src = norm(pattern)
     .split(/(\*\*|\*|\{\})/)
     .map((part) => (part === "**" ? "\u0000" : part === "*" ? "[^/]*" : part === "{}" ? "[^/]+" : part.replace(/[.+?^$()|[\]\\]/g, "\\$&")))

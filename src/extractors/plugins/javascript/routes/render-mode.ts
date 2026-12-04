@@ -206,8 +206,8 @@ const NUXT_CONFIG = /(?:^|\/)nuxt\.config\.[cm]?[jt]s$/;
 
 /** Whether a Nitro pattern (`/blog/**`, `/blog/*`, `/about`) covers a page route (`/blog/:id`). */
 function patternCovers(pattern: string, path: string): boolean {
-  const p = pattern.replace(/\/+$/, "") || "/";
-  const route = path.replace(/\/+$/, "") || "/";
+  const p = pattern.replace(/(?<!\/)\/+$/, "") || "/";
+  const route = path.replace(/(?<!\/)\/+$/, "") || "/";
   if (p === "/**") return true;
   if (p.endsWith("/**")) {
     const base = p.slice(0, -3);
@@ -330,7 +330,7 @@ export const renderModeResolver: RouteResolver = {
       }
     }
     if (facts.size === 0) return;
-    const rootOf = (a: FileAnalysis) => (a.projectId ? (ctx.projectRootOf?.(a.projectId) ?? "") : "").replace(/\/+$/, "");
+    const rootOf = (a: FileAnalysis) => (a.projectId ? (ctx.projectRootOf?.(a.projectId) ?? "") : "").replace(/(?<!\/)\/+$/, "");
     const relOf = (a: FileAnalysis) => {
       const root = rootOf(a);
       return root && a.filePath.startsWith(`${root}/`) ? a.filePath.slice(root.length + 1) : a.filePath;

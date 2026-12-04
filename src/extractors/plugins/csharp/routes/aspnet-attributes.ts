@@ -166,7 +166,7 @@ export function csExpr(node: Node): CsExpr | null {
     }
     case "integer_literal":
     case "real_literal":
-      return { n: node.text.replace(/[fFdDmMlLuU]+$/, "") };
+      return { n: node.text.replace(/(?<![fFdDmMlLuU])[fFdDmMlLuU]+$/, "") };
     case "identifier":
       return { ref: node.text };
     case "member_access_expression": {

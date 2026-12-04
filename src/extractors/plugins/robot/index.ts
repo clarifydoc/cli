@@ -178,7 +178,7 @@ function robotHttp(lines: readonly string[]): DataSourceInfo[] {
     if (SESSION.test(kw)) {
       const alias = row.cells[i + 1];
       const base = row.cells[i + 2];
-      if (alias && base) bases.set(alias, pathOf(base, vars)?.replace(/\/+$/, "") ?? "");
+      if (alias && base) bases.set(alias, pathOf(base, vars)?.replace(/(?<!\/)\/+$/, "") ?? "");
       continue;
     }
     const verb = VERB.exec(kw);

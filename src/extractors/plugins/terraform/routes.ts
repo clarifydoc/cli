@@ -75,7 +75,7 @@ export const terraformRoutes: RouteResolver = {
         const archive = ref(fn.attrs.filename, "data.archive_file") ?? ref(fn.attrs.source_code_hash, "data.archive_file") ?? ref(s3?.attrs.source, "data.archive_file");
         const src = archive ? hclPath(archive.attrs.source_dir, ".") ?? (hclPath(archive.attrs.source_file, ".")?.replace(/\/[^/]*$/, "") ?? null) : null;
         // Relative to the module: the handler kit joins it onto the module's directory (`..` included).
-        return src ? `${src.replace(/\/+$/, "")}/${handler}` : null;
+        return src ? `${src.replace(/(?<!\/)\/+$/, "")}/${handler}` : null;
       };
       const emit = (decl: Block, method: string | null, path: string, fn: Block | undefined, extra: Partial<RouteInfo>) => {
         const spec = handlerOf(fn);

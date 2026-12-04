@@ -38,7 +38,7 @@ const DOC_ROOT = /^(?:.*?\/)?(?:public|public_html|htdocs|www|wwwroot|webroot)\/
 /** `site/public/admin/edit.php` → `/admin/edit.php`; null for a file no web server would serve as a page. */
 export function plainPagePath(filePath: string): string | null {
   if (!/\.php$/i.test(filePath) || /\.blade\.php$/i.test(filePath) || PARTIAL.test(filePath)) return null;
-  if (NOT_SERVED.test(filePath.replace(/[^/]+$/, ""))) return null;
+  if (NOT_SERVED.test(filePath.replace(/(?<![^/])[^/]+$/, ""))) return null;
   return "/" + filePath.replace(DOC_ROOT, "");
 }
 
@@ -66,7 +66,7 @@ export function hasPageMarkup(source: string): boolean {
 
 /** Resolve `value` against the directory of `pagePath`; null when it escapes the root. */
 function resolveRelative(pagePath: string, value: string): string | null {
-  const dir = pagePath.replace(/[^/]*$/, "").split("/").filter(Boolean);
+  const dir = pagePath.replace(/(?<![^/])[^/]*$/, "").split("/").filter(Boolean);
   for (const seg of value.split("/")) {
     if (seg === "..") {
       if (dir.length === 0) return null;

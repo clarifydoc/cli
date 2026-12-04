@@ -225,7 +225,7 @@ const CLIENT_REQUEST_RE = /\.\s*request\s*\(/g;
 export function rustClientRequests(rc: RustCode): DataSourceInfo[] {
   const out: DataSourceInfo[] = [];
   for (const m of rc.code.matchAll(CLIENT_REQUEST_RE)) {
-    const before = rc.code.slice(Math.max(0, m.index - 200), m.index).replace(/\s+$/, "");
+    const before = rc.code.slice(Math.max(0, m.index - 200), m.index).replace(/(?<!\s)\s+$/, "");
     // The receiver: a name ending in `client`, or `Client::new()` / `client()`.
     if (!/(?:\b\w*client|Client::new\s*\(\s*\)|\bclient\s*\(\s*\))$/i.test(before)) continue;
     const open = m.index + m[0].length - 1;

@@ -168,7 +168,7 @@ function concatUrl(a: string, b: string): string {
 
 /** A route path as the route map shows it: leading `/`, no trailing one. */
 function tidy(path: string): string {
-  const p = (path.startsWith("/") ? path : `/${path}`).replace(/\/+$/, "");
+  const p = (path.startsWith("/") ? path : `/${path}`).replace(/(?<!\/)\/+$/, "");
   return p || "/";
 }
 

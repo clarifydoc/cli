@@ -148,8 +148,8 @@ function parseGitmodules(text: string, declaredIn: string): DeclaredPackage[] {
   let url: string | null = null;
   const flush = () => {
     if (!path && !url) return;
-    const fromUrl = url?.replace(/\/+$/, "").split("/").pop()?.replace(/\.git$/i, "");
-    const fromPath = path?.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop();
+    const fromUrl = url?.replace(/(?<!\/)\/+$/, "").split("/").pop()?.replace(/\.git$/i, "");
+    const fromPath = path?.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "").split("/").pop();
     const name = fromUrl || fromPath;
     if (name) out.push({ name, version: null, ecosystem: "git", scope: "prod", declaredIn });
     path = null;

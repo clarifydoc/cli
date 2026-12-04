@@ -261,7 +261,7 @@ export function typeVarBounds(root: Node, sourceText: string): Map<string, strin
     for (const arg of call.childForFieldName("arguments")?.namedChildren ?? []) {
       if (arg.type !== "keyword_argument" || arg.childForFieldName("name")?.text !== "bound") continue;
       const value = arg.childForFieldName("value");
-      const text = value?.type === "string" ? value.text.replace(/^[rRbBuUfF]*["']+|["']+$/g, "") : value?.text;
+      const text = value?.type === "string" ? value.text.replace(/^[rRbBuUfF]*["']+|(?<!["'])["']+$/g, "") : value?.text;
       if (text && /^[A-Za-z_][\w.]*$/.test(text.trim())) out.set(name.text, text.trim());
     }
   }

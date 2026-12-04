@@ -323,7 +323,7 @@ export const railsDeviseRoutes: RouteResolver = {
         if (unlockStrategy !== "both" && unlockStrategy !== "email") groups = groups.filter((g) => g !== "unlocks");
         const scopeAs = o.as ? `${o.as}_` : d.namePrefix;
         const singular = `${scopeAs}${singularize(resource)}`;
-        const base = `${d.prefix}/${(o.path ?? resource).replace(/^\/+|\/+$/g, "")}`.replace(/\/+$/, "").replace(/\/{2,}/g, "/");
+        const base = `${d.prefix}/${(o.path ?? resource).replace(/^\/+|(?<!\/)\/+$/g, "")}`.replace(/(?<!\/)\/+$/, "").replace(/\/{2,}/g, "/");
         const names = { ...DEFAULT_PATH_NAMES, ...o.pathNames };
         const signOutVia = o.signOutVia ?? config?.signOutVia ?? ["delete"];
         const providers = model.providers ?? config?.providers ?? [];
@@ -331,7 +331,7 @@ export const railsDeviseRoutes: RouteResolver = {
         for (const group of groups) {
           const own = o.controllers[group];
           const controller = own ? controllerClass(own) : module.length > 0 ? `${module.join("::")}::${camelize(group)}Controller` : `Devise::${camelize(group)}Controller`;
-          const omniauthBase = (config?.omniauthPathPrefix ?? `${base}/auth`).replace(/\/+$/, "");
+          const omniauthBase = (config?.omniauthPathPrefix ?? `${base}/auth`).replace(/(?<!\/)\/+$/, "");
           for (const row of groupRows(group, base, singular, names, signOutVia, providers, omniauthBase)) {
             const handler = `${controller}#${row.action}`;
             const route: RouteInfo = { path: row.path, httpMethod: row.method, kind: "api", handler, calls: [], middleware: [], line: f.line, name: row.name };

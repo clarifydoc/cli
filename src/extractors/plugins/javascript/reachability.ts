@@ -288,7 +288,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
         continue;
       }
       const value = (key: string): string | undefined => (typeof options[key] === "string" ? (options[key] as string) : undefined);
-      const rootDir = value("rootDir")?.replace(/^\.\//, "").replace(/\/+$/, "");
+      const rootDir = value("rootDir")?.replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "");
       for (const dir of [value("outDir"), value("declarationDir")]) {
         const out = dir ? normalize(dir) : "";
         if (!out || out.startsWith("..")) continue;
@@ -455,7 +455,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
       const all = (viteRuby.all && typeof viteRuby.all === "object" ? viteRuby.all : {}) as Record<string, unknown>;
       const src = typeof all.sourceCodeDir === "string" ? all.sourceCodeDir : "app/frontend";
       const entryDir = typeof all.entrypointsDir === "string" ? all.entrypointsDir : "entrypoints";
-      const dir = under(root, `${src.replace(/\/+$/, "")}/${entryDir.replace(/^\/+|\/+$/g, "")}`) + "/";
+      const dir = under(root, `${src.replace(/(?<!\/)\/+$/, "")}/${entryDir.replace(/^\/+|(?<!\/)\/+$/g, "")}`) + "/";
       for (const f of files) {
         if (f.startsWith(dir) && STRIP_EXT_RE.test(f)) manifestEntries.push({ file: f, reason: "vite_ruby entrypoint" });
       }
@@ -552,7 +552,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
     if (!text) continue;
     try {
       const dirs = (JSON.parse(stripJsonc(text)) as { packageDirectories?: Array<{ path?: string }> } | null)?.packageDirectories;
-      sfdxPackages.set(root, (dirs ?? []).map((d) => (d.path ?? "").replace(/^\.?\/+|\/+$/g, "")).filter(Boolean));
+      sfdxPackages.set(root, (dirs ?? []).map((d) => (d.path ?? "").replace(/^\.?\/+|(?<!\/)\/+$/g, "")).filter(Boolean));
     } catch { sfdxPackages.set(root, []); }
   }
   const platformBundle = (file: string): string | null => {

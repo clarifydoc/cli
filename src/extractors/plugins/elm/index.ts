@@ -242,7 +242,7 @@ const KEYWORDS = new Set([
 function appliedAt(line: string, call: { name: string; column?: number }): boolean {
   const at = call.column ?? line.indexOf(call.name);
   if (at < 0) return false;
-  const before = line.slice(0, at).replace(/\s+$/, "");
+  const before = line.slice(0, at).replace(/(?<!\s)\s+$/, "");
   const head = before === "" || /[=(,>|\[{]$/.test(before) || /(?:^|\W)(?:then|else|in|of)$/.test(before);
   return head && /^[ \t]+[\w("\[{'_]/.test(line.slice(at + call.name.length));
 }

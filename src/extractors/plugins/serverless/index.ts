@@ -63,7 +63,7 @@ function readPathVariables(path: string, root: SpecNode, depth = 0): string {
     if (self && depth < 3) {
       let node: SpecNode | undefined = root;
       for (const key of self[1]!.split(".")) node = childOf(node, key);
-      if (node?.value) return readPathVariables(node.value, root, depth + 1).replace(/^\/+|\/+$/g, "");
+      if (node?.value) return readPathVariables(node.value, root, depth + 1).replace(/^\/+|(?<!\/)\/+$/g, "");
     }
     const name = ref.replace(/^[\w-]+:/, "").split(/[.:/{}]/).filter(Boolean).pop();
     return `{${name && /^[\w-]+$/.test(name) ? name : "var"}}`;
@@ -147,7 +147,7 @@ function serverlessRoutes(root: SpecNode): RouteInfo[] {
 }
 
 const join = (dir: string | null, file: string): string => {
-  const d = (dir ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+  const d = (dir ?? "").replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "");
   return d && d !== "." ? `${d}/${file}` : file;
 };
 

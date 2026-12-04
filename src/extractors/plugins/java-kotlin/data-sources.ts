@@ -660,7 +660,7 @@ function feignBaseRef(args: string): CallBaseRef | null {
 
 /** Join an optional client base path with a call path, with one leading `/`. */
 function joinUrl(base: string | null, path: string): string {
-  const parts = [base ?? "", path].map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  const parts = [base ?? "", path].map((p) => p.replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean);
   return "/" + parts.join("/");
 }
 
@@ -1568,7 +1568,7 @@ export class JavaKotlinDataSourceExtractor extends DataSourceExtractor {
       }
     }
     const baseText = base ? (urlExpression(base, node, 0) ?? "${" + base.text.replace(/\s+/g, " ").replace(/^this\./, "") + "}") : base === null ? "" : variable ? "${" + variable + "}" : "";
-    const joined = baseText ? `${baseText.replace(/\/+$/, "")}${path.startsWith("/") ? "" : "/"}${path}` : path;
+    const joined = baseText ? `${baseText.replace(/(?<!\/)\/+$/, "")}${path.startsWith("/") ? "" : "/"}${path}` : path;
     return { verb, target: REQUEST_URL_RE.test(joined) ? joined : null };
   }
 
@@ -1618,8 +1618,8 @@ export class JavaKotlinDataSourceExtractor extends DataSourceExtractor {
     const render = (n: Node): string => urlExpression(n, node, 0) ?? "${" + n.text.replace(/\s+/g, " ") + "}";
     const baseNode = base as Node | null;
     const baseText = baseNode ? render(baseNode) : "${" + (variable ?? "client") + "}";
-    const path = segments.map((s) => render(s).replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/");
-    return { verb, target: path ? `${baseText.replace(/\/+$/, "")}/${path}` : baseText };
+    const path = segments.map((s) => render(s).replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean).join("/");
+    return { verb, target: path ? `${baseText.replace(/(?<!\/)\/+$/, "")}/${path}` : baseText };
   }
 
   /** A JDBC/JPA handle by its last segment, unless it is named or declared as a service-layer object. */
@@ -2575,7 +2575,7 @@ function stringLiteralValue(node: Node | null): string | null {
   if (node.type !== "string_literal") return null;
   const raw = node.text;
   if (raw.includes("$")) return null; // interpolated — not a stable table name
-  return raw.replace(/^["']+|["']+$/g, "");
+  return raw.replace(/^["']+|(?<!["'])["']+$/g, "");
 }
 
 /**

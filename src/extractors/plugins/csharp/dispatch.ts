@@ -259,7 +259,7 @@ function collectDispatch(
 
 /** Strip generics / nullable / array / namespace → bare identifier. */
 function bareType(type: string): string {
-  let t = type.trim().replace(/\?+$/, "").replace(/\[\]$/, "").replace(/<.*$/, "");
+  let t = type.trim().replace(/(?<!\?)\?+$/, "").replace(/\[\]$/, "").replace(/<.*$/, "");
   const dot = t.lastIndexOf(".");
   if (dot >= 0) t = t.slice(dot + 1);
   return t.trim();

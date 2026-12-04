@@ -315,7 +315,7 @@ function templateTokens(body: string): Array<{ text?: string; action?: string }>
   for (const m of body.matchAll(re)) {
     let text = body.slice(last, m.index);
     if (trimNext) text = text.replace(/^\s+/, "");
-    if (m[1]) text = text.replace(/\s+$/, "");
+    if (m[1]) text = text.replace(/(?<!\s)\s+$/, "");
     if (text) out.push({ text });
     out.push({ action: m[2]! });
     trimNext = !!m[3];
@@ -410,7 +410,7 @@ export function chartDefines(texts: readonly string[]): Map<string, string> {
           // The body, with the define's own trim markers: `-}}` after the name, `{{-` before its end.
           let body = text.slice(open.from, m.index);
           if (/-\}\}$/.test(text.slice(0, open.from))) body = body.replace(/^\s+/, "");
-          if (m[0].startsWith("{{-")) body = body.replace(/\s+$/, "");
+          if (m[0].startsWith("{{-")) body = body.replace(/(?<!\s)\s+$/, "");
           if (!out.has(open.name)) out.set(open.name, body);
           open = null;
         } else depth--;

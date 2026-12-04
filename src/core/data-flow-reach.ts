@@ -234,7 +234,7 @@ interface Seed {
 
 /** `List<Club>?`, `League.Club[]` → `Club`; null when not a plain type name. */
 function boundTypeName(arg: string): string | null {
-  const bare = arg.replace(/<.*$/s, "").replace(/[?\[\]\s]+$/, "").split(/\.|::/).pop() ?? "";
+  const bare = arg.replace(/<.*$/s, "").replace(/(?<![?\[\]\s])[?\[\]\s]+$/, "").split(/\.|::/).pop() ?? "";
   return /^[A-Z]\w*$/.test(bare) ? bare : null;
 }
 

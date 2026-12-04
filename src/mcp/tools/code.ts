@@ -741,7 +741,7 @@ const verdictContexts = new WeakMap<object, TestVerdictContext>();
 
 /** The analysed files under a folder, when the argument names one (a trailing `/`, or no file of that name). */
 function directoryOf(loaded: LoadedAnalysis, arg: string): { dir: string; files: string[] } | null {
-  const dir = arg.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  const dir = arg.trim().replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "");
   const files = loaded.summary.files ?? [];
   if (!dir || (files.includes(dir) && !arg.endsWith("/"))) return null;
   const under = files.filter((f) => f.startsWith(`${dir}/`));

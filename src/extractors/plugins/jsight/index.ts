@@ -94,7 +94,7 @@ function tokenType(token: string): string | null {
   if (t.startsWith('"')) return "string";
   if (t.startsWith("{")) return "object";
   if (t.startsWith("[")) return null; // arrays are resolved by the caller (element type)
-  const head = t.replace(/[\s,}\]]+$/, "");
+  const head = t.replace(/(?<![\s,}\]])[\s,}\]]+$/, "");
   if (/^-?\d+$/.test(head)) return "integer";
   if (/^-?\d*\.\d+(?:e[+-]?\d+)?$/i.test(head)) return "number";
   if (/^(true|false)\b/.test(head)) return "boolean";

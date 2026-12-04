@@ -139,7 +139,7 @@ function serverFact(expr: string, consts: Map<string, string>): HumaServerFact {
     if (!url.startsWith("/")) url = null;
   }
   const path = url === null ? null : url.replace(/^[a-z]+:\/\/[^/]+/i, "") || "/";
-  return { path: path === null ? null : path.replace(/\/+$/, "") || "", name };
+  return { path: path === null ? null : path.replace(/(?<!\/)\/+$/, "") || "", name };
 }
 
 /**

@@ -254,7 +254,7 @@ export const nextMiddlewareGuards: RouteResolver = {
   priority: 26,
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     const guards: Array<{ project: string | undefined; root: string; fact: NextMiddlewareFact }> = [];
-    const rootOf = (a: FileAnalysis) => (a.projectId ? (ctx.projectRootOf?.(a.projectId) ?? "") : "").replace(/\/+$/, "");
+    const rootOf = (a: FileAnalysis) => (a.projectId ? (ctx.projectRootOf?.(a.projectId) ?? "") : "").replace(/(?<!\/)\/+$/, "");
     const relOf = (a: FileAnalysis, root: string) => (root && a.filePath.startsWith(`${root}/`) ? a.filePath.slice(root.length + 1) : a.filePath);
     for (const a of analyses) {
       for (const f of a.routeFacts ?? []) if (f.kind === NEXT_MIDDLEWARE) guards.push({ project: a.projectId, root: rootOf(a), fact: f.data as NextMiddlewareFact });

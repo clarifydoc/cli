@@ -46,7 +46,7 @@ export function azureRouteBase(entries: ReadonlyArray<ConfigEntry & { file: stri
   const hits = entries.filter((e) => e.key.startsWith(ROUTE_PREFIX_KEY) && /(?:^|\/)host\.json$/.test(e.file));
   if (hits.length !== 1) return null;
   const hit = hits[0]!;
-  const v = hit.value.trim().replace(/^\/+|\/+$/g, "");
+  const v = hit.value.trim().replace(/^\/+|(?<!\/)\/+$/g, "");
   if (!v || !/^[\w.~-]+(?:\/[\w.~-]+)*$/.test(v)) return null;
   return { path: `/${v}`, key: hit.key, file: hit.file, ...(hit.line ? { line: hit.line } : {}) };
 }

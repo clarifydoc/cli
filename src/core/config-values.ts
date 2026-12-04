@@ -70,7 +70,7 @@ export async function readAtRoots<S extends RootFileSpec, T>(
   if (specs.length === 0) return out;
   const root = resolve(projectRoot);
   for (const sp of subProjects) {
-    const rel = sp.root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const rel = sp.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "");
     const absRoot = rel ? join(root, rel) : root;
     const values: T[] = [];
     for (const spec of specs) {

@@ -403,7 +403,7 @@ export function keepTypeScopes(text: string): string {
  */
 export function cFamilyTypeName(raw: string): string | null {
   const text = keepTypeScopes(raw.replace(/\b(?:const|volatile|struct|class|enum|union|typename)\b/g, " "))
-    .replace(/[*&\s]+$/, "")
+    .replace(/(?<![*&\s])[*&\s]+$/, "")
     .replace(/\s+/g, " ")
     .trim();
   return /^[A-Za-z_]\w*/.test(text) ? text.replace(/\s*([<>,])\s*/g, "$1") : null;

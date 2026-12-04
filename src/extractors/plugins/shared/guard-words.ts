@@ -22,7 +22,7 @@ const SWITCH_WORD = /^(?:feature|features|enabled|disabled|available|configured|
 
 /** `get_current_user_authorizer` → [get, current, user, authorizer]; `deps.verifyToken` → [verify, token]; `authorize!` → [authorize]. */
 export function nameWords(name: string): string[] {
-  const leaf = name.replace(/^.*\./, "").replace(/[?!]+$/, "");
+  const leaf = name.replace(/^.*\./, "").replace(/(?<![?!])[?!]+$/, "");
   return leaf.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/_+/).filter(Boolean);
 }
 

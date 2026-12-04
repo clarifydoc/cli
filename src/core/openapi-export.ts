@@ -122,7 +122,7 @@ export function openApiPath(path: string): { path: string; params: string[] } | 
     }
     return seg;
   });
-  const p = segs.join("/").replace(/\/+$/, "") || "/";
+  const p = segs.join("/").replace(/(?<!\/)\/+$/, "") || "/";
   return { path: p.startsWith("/") ? p : `/${p}`, params };
 }
 

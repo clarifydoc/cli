@@ -87,7 +87,7 @@ function handlerShaped(params: ReadonlyArray<{ name: string; type: string | null
 function projectOfPath(path: string, projects: readonly SubProject[]): string | undefined {
   let best: SubProject | undefined;
   for (const p of projects) {
-    const root = p.root === "." || p.root === "" ? "" : `${p.root.replace(/\/+$/, "")}/`;
+    const root = p.root === "." || p.root === "" ? "" : `${p.root.replace(/(?<!\/)\/+$/, "")}/`;
     if ((root === "" || path.startsWith(root)) && (!best || p.root.length > best.root.length)) best = p;
   }
   return best?.id;
@@ -133,7 +133,7 @@ export function assessCoverage(input: {
   const routesIn = new Set(input.routeMap.map((r) => r.projectId ?? ""));
   const screensIn = new Set(input.screens.map((s) => input.fileProjects[s.filePath] ?? ""));
   const want = new Map<string, { routes: Set<string>; screens: Set<string>; ecosystems: Set<string> }>();
-  const rootOf = new Map(input.subProjects.map((sp) => [sp.id, sp.root === "." ? "" : sp.root.replace(/\/+$/, "")]));
+  const rootOf = new Map(input.subProjects.map((sp) => [sp.id, sp.root === "." ? "" : sp.root.replace(/(?<!\/)\/+$/, "")]));
   /** `inner` is a sub-project nested under `outer`'s root (a workspace member under the workspace). */
   const nestedUnder = (inner: string, outer: string): boolean => {
     const i = rootOf.get(inner);

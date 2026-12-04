@@ -18,7 +18,7 @@ function formatPath(path: string): string {
 }
 
 function join(prefix: string, path: string): string {
-  const joined = (prefix.replace(/\/+$/, "") + "/" + path.replace(/^\/+/, "")).replace(/\/+$/, "");
+  const joined = (prefix.replace(/(?<!\/)\/+$/, "") + "/" + path.replace(/^\/+/, "")).replace(/(?<!\/)\/+$/, "");
   return joined === "" ? "/" : joined;
 }
 

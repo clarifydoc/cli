@@ -40,5 +40,5 @@ export function cxfAddressPath(address: string): string | null {
   }
   if (rest.includes("${") || /[?#\s]/.test(rest)) return null;
   if (rest && !rest.startsWith("/")) return null;
-  return rest.replace(/\/+$/, "");
+  return rest.replace(/(?<!\/)\/+$/, "");
 }

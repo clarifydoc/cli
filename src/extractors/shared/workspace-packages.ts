@@ -186,7 +186,7 @@ export async function workspaceRootOf(
 function globRegex(glob: string): RegExp {
   const body = glob
     .replace(/^\.\//, "")
-    .replace(/\/+$/, "")
+    .replace(/(?<!\/)\/+$/, "")
     .split("/")
     .map((seg) => (seg === "**" ? "(?:.*)" : seg.replace(/[.+^$(){}|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")))
     .join("/")

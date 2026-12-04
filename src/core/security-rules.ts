@@ -45,7 +45,7 @@ export function suppressionOf(line: string, next = false): "all" | Set<SecurityC
   }
   const named = new Set<SecurityCategory>();
   for (const word of m[1]!.split(/[\s,:;]+/)) {
-    const c = word ? ruleCategory(word.replace(/[^\w/-]+$/, "")) : null;
+    const c = word ? ruleCategory(word.replace(/(?<![^\w/-])[^\w/-]+$/, "")) : null;
     if (c) named.add(c);
   }
   return named.size ? named : "all";

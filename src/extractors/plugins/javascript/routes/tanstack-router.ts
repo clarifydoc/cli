@@ -165,7 +165,7 @@ export function collectTanstackCodeRoutes(root: Node, sourceText: string, routes
     if (memo.has(r.name)) return memo.get(r.name)!;
     const parent = r.parent ? byName.get(r.parent) : undefined;
     const base = parent && depth < 32 ? full(parent, depth + 1) : null;
-    const own = r.path === null ? "" : r.path.replace(/^\/+|\/+$/g, "");
+    const own = r.path === null ? "" : r.path.replace(/^\/+|(?<!\/)\/+$/g, "");
     const out = base === null ? null : own ? `${base}/${own}` : base;
     memo.set(r.name, out);
     return out;

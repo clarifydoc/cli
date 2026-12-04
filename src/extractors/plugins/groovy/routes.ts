@@ -86,13 +86,13 @@ function grailsPath(raw: string): string {
     .replace(/\(\.\$\{?format\}?\)\??/g, "")
     .replace(/\$\{(\w+)\}\??/g, "{$1}")
     .replace(/\$(\w+)\??/g, "{$1}")
-    .replace(/\/+$/, "");
+    .replace(/(?<!\/)\/+$/, "");
   return path === "" ? "/" : path;
 }
 
 function joinPath(prefix: string, path: string): string {
   if (!prefix) return path;
-  return (prefix.replace(/\/+$/, "") + (path === "/" ? "" : path)) || "/";
+  return (prefix.replace(/(?<!\/)\/+$/, "") + (path === "/" ? "" : path)) || "/";
 }
 
 /** `key: "value"` / `key: 'value'` arguments of one mapping. */
@@ -225,7 +225,7 @@ function annotationRoutes(lines: string[], cls: ClassInfo): RouteInfo[] {
       const method = METHOD_ANNOTATIONS[ann.name] ?? /RequestMethod\.(\w+)/.exec(ann.args ?? "")?.[1]?.toUpperCase() ?? null;
       for (const prefix of prefixes) {
         for (const path of annotationPaths(ann.args)) {
-          const joined = ("/" + [prefix, path].map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/"));
+          const joined = ("/" + [prefix, path].map((p) => p.replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean).join("/"));
           routes.push({
             path: joined,
             httpMethod: method,

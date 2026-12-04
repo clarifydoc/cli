@@ -121,7 +121,7 @@ const HOLE_ANY_RE = /\$\{[^}\n]*\}/;
 function computedGlob(prefix: string, suffix: string, needsExtension: boolean): string | null {
   const slash = prefix.lastIndexOf("/");
   if (slash < 0) return null;
-  const dir = prefix.slice(0, slash).replace(/\/+$/, "");
+  const dir = prefix.slice(0, slash).replace(/(?<!\/)\/+$/, "");
   const head = prefix.slice(slash + 1);
   if (/[*?{}[\]]/.test(prefix + suffix)) return null;
   const hasExt = /\.[A-Za-z0-9]+$/.test(suffix);
@@ -156,7 +156,7 @@ function computedLoadGlobs(sourceText: string): string[] {
       for (const a of args) {
         const t = a.trim();
         const lit = /^(["'])([^"'\n]*)\1$/.exec(t);
-        if (lit) base.push(lit[2]!.replace(/^\.\//, "").replace(/\/+$/, ""));
+        if (lit) base.push(lit[2]!.replace(/^\.\//, "").replace(/(?<!\/)\/+$/, ""));
         else if (/^__dirname$|^import\.meta\.dirname$/.test(t) && base.length === 0) fromHere = true;
         else ok = false;
       }
@@ -192,7 +192,7 @@ export function extractPathReferences(sourceText: string): string[] {
 
   if (sourceText.includes("require.context")) {
     for (const m of sourceText.matchAll(REQUIRE_CONTEXT_RE)) {
-      const dir = m[2]!.replace(/\/+$/, "");
+      const dir = m[2]!.replace(/(?<!\/)\/+$/, "");
       // The second argument defaults to recursive.
       out.add(`${dir}/${m[3] === "false" ? "*" : "**/*"}`);
     }

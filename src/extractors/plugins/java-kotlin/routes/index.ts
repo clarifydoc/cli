@@ -127,7 +127,7 @@ export const javaKotlinRouteExtractor: RouteExtractor = {
     for (const r of routes) {
       const m = /^\/?(\$\{[^}]+\})\/?/.exec(r.path);
       if (!m || r.prefixUnresolved) continue;
-      r.path = `/${r.path.slice(m[0].length)}`.replace(/\/+$/, "") || "/";
+      r.path = `/${r.path.slice(m[0].length)}`.replace(/(?<!\/)\/+$/, "") || "/";
       r.prefixUnresolved = `property:${m[1]}`;
     }
 

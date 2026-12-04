@@ -606,7 +606,7 @@ export class RustEntityExtractor extends EntityExtractor {
     if (!raw) return { type: null, optional: false };
     let t = raw.trim();
     // Drop a trailing comma residue.
-    t = t.replace(/,+$/, "").trim();
+    t = t.replace(/(?<!,),+$/, "").trim();
     // Strip leading + inner references.
     t = t.replace(/^&\s*(?:mut\s+)?/, "").trim();
     t = t.replace(/&\s*(?:mut\s+)?/g, "").trim();

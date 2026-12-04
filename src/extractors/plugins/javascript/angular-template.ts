@@ -184,7 +184,7 @@ export function routerLinkTarget(attrs: string): string | null {
     const lit = /^'([^']*)'$|^`([^`$]*)`$/.exec(item.trim());
     const text = lit ? (lit[1] ?? lit[2])! : null;
     if (i === 0 && (text === null || !text.startsWith("/"))) return null;
-    segments.push(text === null ? "{}" : text.replace(/^\/+|\/+$/g, ""));
+    segments.push(text === null ? "{}" : text.replace(/^\/+|(?<!\/)\/+$/g, ""));
   }
   const path = "/" + segments.filter(Boolean).join("/");
   return path;

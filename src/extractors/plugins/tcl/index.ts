@@ -110,7 +110,7 @@ function blockEnds(lines: readonly string[]): ReadonlyMap<number, number> {
  * braced word's opening. A line ending in `{` opens a multi-line body and has none on its line.
  */
 function inlineBody(line: string, from: number): number {
-  const code = line.replace(/\s+$/, "");
+  const code = line.replace(/(?<!\s)\s+$/, "");
   if (!code.endsWith("}")) return -1;
   let depth = 0;
   for (let c = code.length - 1; c >= from; c--) {

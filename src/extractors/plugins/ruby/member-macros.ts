@@ -129,10 +129,10 @@ export function addMacroMembers(lines: readonly string[], cls: ClassInfo, classe
     if (macro === "delegate") {
       const to = option(args, "to");
       if (!to || /^(?:true|false|nil)$/.test(to)) continue;
-      const target = to.replace(/^[:"']+|["']+$/g, "").replace(/^@/, "");
+      const target = to.replace(/^[:"']+|(?<!["'])["']+$/g, "").replace(/^@/, "");
       if (!/^[a-z_]\w*$/.test(target)) continue;
       const prefixOpt = option(args, "prefix");
-      const prefix = prefixOpt === "true" ? target : prefixOpt && prefixOpt !== "false" && prefixOpt !== "nil" ? prefixOpt.replace(/^[:"']+|["']+$/g, "") : "";
+      const prefix = prefixOpt === "true" ? target : prefixOpt && prefixOpt !== "false" && prefixOpt !== "nil" ? prefixOpt.replace(/^[:"']+|(?<!["'])["']+$/g, "") : "";
       const ivar = to.replace(/^[:"']+/, "").startsWith("@");
       for (const n of listedNames(args.replace(/,?\s*(?:\w+:|:\w+\s*=>).*$/, ""))) {
         delegating(add, ivar, target, n, prefix ? `${prefix}_${n}` : n, line, endLine, macro);

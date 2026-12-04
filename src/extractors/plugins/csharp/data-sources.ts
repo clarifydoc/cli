@@ -566,7 +566,7 @@ export class CSharpDataSourceExtractor extends DataSourceExtractor {
     const segment = (arg: Node): string => {
       const text = arg.text.trim().replace(NAMED_ARG_RE, "").trim();
       const lit = /^[@$]*"/.test(text) ? this.evalUri(text, line, 0) : null;
-      return (lit ?? `{${text}}`).replace(/^\/+|\/+$/g, "");
+      return (lit ?? `{${text}}`).replace(/^\/+|(?<!\/)\/+$/g, "");
     };
     let cur = expr;
     while (cur?.type === "invocation_expression") {
@@ -589,7 +589,7 @@ export class CSharpDataSourceExtractor extends DataSourceExtractor {
       root = first ? this.evalUri(first, line, 0) : null;
     } else return null;
     if (root === null) return { target: null };
-    return { target: [root.replace(/\/+$/, ""), ...segments].join("/") };
+    return { target: [root.replace(/(?<!\/)\/+$/, ""), ...segments].join("/") };
   }
 
   /** The nearest string local named `name` assigned at or before `line`. */
@@ -701,7 +701,7 @@ export class CSharpDataSourceExtractor extends DataSourceExtractor {
       return v ?? `{${arg.replace(/^this\./, "")}}`;
     });
     if (!stated) return null;
-    return parts.map((part, i) => (i === 0 ? part.replace(/\/+$/, "") : part.replace(/^\/+|\/+$/g, ""))).join("/");
+    return parts.map((part, i) => (i === 0 ? part.replace(/(?<!\/)\/+$/, "") : part.replace(/^\/+|(?<!\/)\/+$/g, ""))).join("/");
   }
 
   /**

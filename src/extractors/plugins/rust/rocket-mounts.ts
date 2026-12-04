@@ -155,7 +155,7 @@ export const rocketMountResolver: RouteResolver = {
       a.routes = a.routes.map((r) => {
         const base = r.kind === "api" && r.handler ? handlers.get(r.handler) : undefined;
         if (base === undefined || base === "" || base === "/") return r;
-        return { ...r, path: `${base.replace(/\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/$/, "") || "/" };
+        return { ...r, path: `${base.replace(/(?<!\/)\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/$/, "") || "/" };
       });
     }
   },

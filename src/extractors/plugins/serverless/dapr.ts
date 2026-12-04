@@ -37,7 +37,7 @@ const clean = (v: string | null | undefined): string | null => {
   const t = v?.trim().replace(/^["']|["']$/g, "");
   return t ? t : null;
 };
-const normalizePath = (p: string): string => (p.startsWith("/") ? p : `/${p}`).replace(/\/+$/, "") || "/";
+const normalizePath = (p: string): string => (p.startsWith("/") ? p : `/${p}`).replace(/(?<!\/)\/+$/, "") || "/";
 
 /** Each `kind: Subscription` document of the file → a `dapr-subscription` fact. */
 export function extractDaprSubscriptions(lines: string[], facts?: RouteFact[]): void {

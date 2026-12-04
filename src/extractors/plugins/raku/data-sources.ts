@@ -18,7 +18,7 @@ export function extractRakuDataSources(lines: string[]): DataSourceInfo[] {
   const bases = new Map<string, string>();
   for (const line of lines) {
     const m = /my\s+\$([\w-]+)\s*=\s*Cro::HTTP::Client\.new\s*\(?.*?base-uri\s*=>\s*['"]([^'"]+)['"]/.exec(line);
-    if (m) bases.set(m[1]!, m[2]!.replace(/\/+$/, ""));
+    if (m) bases.set(m[1]!, m[2]!.replace(/(?<!\/)\/+$/, ""));
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.replace(/\s#.*$/, "");

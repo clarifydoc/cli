@@ -239,8 +239,8 @@ function walkForPascalRoutes(node: Node, routes: RouteInfo[], radClasses: Map<st
       const methodAttrs = rad?.methods.get(methodName.toLowerCase());
       if (rad && (methodAttrs || rad.attrs.resourceName) && (methodAttrs || radServerVerb(methodName, undefined))) {
         // RAD Server endpoint: `/` + ResourceName + ResourceSuffix.
-        const resource = (rad.attrs.resourceName ?? className.replace(/^T/, "")).replace(/^\/+|\/+$/g, "");
-        const suffix = (methodAttrs?.resourceSuffix ?? "").replace(/^\/+|\/+$/g, "");
+        const resource = (rad.attrs.resourceName ?? className.replace(/^T/, "")).replace(/^\/+|(?<!\/)\/+$/g, "");
+        const suffix = (methodAttrs?.resourceSuffix ?? "").replace(/^\/+|(?<!\/)\/+$/g, "");
         const path = "/" + resource + (suffix ? `/${suffix}` : "");
         const route: RouteInfo = {
           path,

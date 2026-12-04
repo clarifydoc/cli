@@ -231,7 +231,7 @@ function argumentNodes(inv: Node): Node[] {
 function literal(node: Node | undefined): string | null {
   if (!node) return null;
   if (node.type === "string_literal" || node.type === "verbatim_string_literal" || node.type === "raw_string_literal") {
-    return node.text.replace(/^@?"+/, "").replace(/"+$/, "");
+    return node.text.replace(/^@?"+/, "").replace(/(?<!")"+$/, "");
   }
   return null;
 }
@@ -251,5 +251,5 @@ function guardText(inv: Node): string {
 
 function joinPrefix(outer: string, inner: string): string {
   if (!outer) return inner;
-  return outer.replace(/\/+$/, "") + "/" + inner.replace(/^\/+/, "");
+  return outer.replace(/(?<!\/)\/+$/, "") + "/" + inner.replace(/^\/+/, "");
 }

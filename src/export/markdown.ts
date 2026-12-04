@@ -25,7 +25,7 @@ const ACCESSOR_CAP = 12;
 const ROW_CAP = 50;
 
 export function projectName(summary: Summary): string {
-  const root = (summary.projectRoot ?? "").replace(/[\\/]+$/, "");
+  const root = (summary.projectRoot ?? "").replace(/(?<![\\/])[\\/]+$/, "");
   const cut = Math.max(root.lastIndexOf("/"), root.lastIndexOf("\\"));
   return (cut === -1 ? root : root.slice(cut + 1)) || "project";
 }

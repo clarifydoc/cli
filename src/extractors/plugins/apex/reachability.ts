@@ -114,7 +114,7 @@ export const apexReachability: ReachabilityHooks = conventionReachability({
       const text = await kit.readText(root ? `${root}/sfdx-project.json` : "sfdx-project.json");
       try {
         const dirs = (JSON.parse(text ?? "null") as { packageDirectories?: Array<{ path?: string }> } | null)?.packageDirectories;
-        const paths = (dirs ?? []).map((d) => (d.path ?? "").replace(/^\.?\/+|\/+$/g, "")).filter(Boolean);
+        const paths = (dirs ?? []).map((d) => (d.path ?? "").replace(/^\.?\/+|(?<!\/)\/+$/g, "")).filter(Boolean);
         if (paths.length > 0) packaged.set(root, paths);
       } catch { /* not JSON: no rule */ }
     }

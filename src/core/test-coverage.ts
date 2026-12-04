@@ -124,7 +124,7 @@ function parseCoveragePyJson(text: string): { hits: LineHits; tests?: TestRuns }
 
 export function parseCobertura(text: string): LineHits {
   const hits: LineHits = new Map();
-  const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => m[1]!.trim().replace(/\\/g, "/").replace(/\/+$/, ""));
+  const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => m[1]!.trim().replace(/\\/g, "/").replace(/(?<!\/)\/+$/, ""));
   for (const m of text.matchAll(/<class\b([^>]*)>([\s\S]*?)<\/class>/g)) {
     const filename = attr(m[1]!, "filename");
     if (!filename) continue;

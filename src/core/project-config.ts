@@ -231,7 +231,7 @@ export function loadProjectConfig(projectRoot: string): LoadedProjectConfig {
         const noCycles = rule.noCycles === true;
         let each: string | undefined;
         if (rule.each !== undefined) {
-          const pattern = typeof rule.each === "string" ? rule.each.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") : "";
+          const pattern = typeof rule.each === "string" ? rule.each.trim().replace(/\\/g, "/").replace(/^\/+|(?<!\/)\/+$/g, "") : "";
           if (!pattern || pattern.includes("**") || !pattern.includes("*")) {
             warnings.push(`${PROJECT_CONFIG_RELATIVE_PATH}: rules[${i}] (${rule.name}) "each" must be a directory pattern with a "*" segment and no "**" (features/*); ignored`);
             return;

@@ -212,7 +212,7 @@ const VALUE = "[^/\\s\"'`?#]+";
  * `"/clubs/" + id`. Null when no segment is static — `/` and `/:id` match everything.
  */
 export function routeLiteralPattern(path: string): RegExp | null {
-  const clean = path.split(/[?#]/)[0]!.replace(/\/+$/, "");
+  const clean = path.split(/[?#]/)[0]!.replace(/(?<!\/)\/+$/, "");
   const segments = clean.split("/").filter((s) => s !== "");
   if (!segments.some((s) => !PARAM.test(s))) return null;
   const parts = segments.map((s) => (PARAM.test(s) ? VALUE : escape(s)));

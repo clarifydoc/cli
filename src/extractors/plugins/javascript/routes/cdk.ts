@@ -137,7 +137,7 @@ export function collectCdkRoutes(root: Node, sourceText: string, facts: RouteFac
       const method = fn?.type === "member_expression" ? fn.childForFieldName("property")?.text : undefined;
       const seg = str(args(n)[0]);
       const parent = fn?.type === "member_expression" ? resourcePath(fn.childForFieldName("object")) : null;
-      if (parent !== null && seg !== null && (method === "addResource" || method === "resourceForPath")) return `${parent}/${seg.replace(/^\/+|\/+$/g, "")}`;
+      if (parent !== null && seg !== null && (method === "addResource" || method === "resourceForPath")) return `${parent}/${seg.replace(/^\/+|(?<!\/)\/+$/g, "")}`;
     }
     return null;
   };

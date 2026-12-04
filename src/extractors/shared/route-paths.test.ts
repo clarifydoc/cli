@@ -11,22 +11,22 @@ const PAIRS: Array<[string, string]> = [
 /** The bodies the plugins carried before they were merged, kept here as the reference. */
 const legacy = {
   ktor: (prefixes: string[], path: string | null) =>
-    "/" + [...prefixes, path ?? ""].map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/"),
+    "/" + [...prefixes, path ?? ""].map((p) => p.replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean).join("/"),
   symfony: (prefix: string, path: string) => "/" + (prefix + "/" + path).split("/").filter(Boolean).join("/"),
   grape: (...parts: Array<string | undefined>) => "/" + parts.flatMap((p) => (p ?? "").split("/")).filter(Boolean).join("/"),
   crystal: (prefix: string, path: string) => {
-    const joined = `${prefix.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
-    return joined.length > 1 ? joined.replace(/\/+$/, "") : "/";
+    const joined = `${prefix.replace(/(?<!\/)\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+    return joined.length > 1 ? joined.replace(/(?<!\/)\/+$/, "") : "/";
   },
   powershell: (prefix: string, path: string) => {
-    const joined = (prefix.replace(/\/+$/, "") + "/" + path.replace(/^\/+/, "")).replace(/\/+$/, "");
+    const joined = (prefix.replace(/(?<!\/)\/+$/, "") + "/" + path.replace(/^\/+/, "")).replace(/(?<!\/)\/+$/, "");
     return joined === "" ? "/" : joined;
   },
-  rust: (prefix: string, path: string) => (prefix + "/" + path).replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/",
+  rust: (prefix: string, path: string) => (prefix + "/" + path).replace(/\/{2,}/g, "/").replace(/(?<!\/)\/+$/, "") || "/",
   ocaml: (prefix: string, path: string) => {
     if (!prefix) return path;
-    const joined = `${prefix.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
-    return joined.length > 1 ? joined.replace(/\/+$/, "") : "/";
+    const joined = `${prefix.replace(/(?<!\/)\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+    return joined.length > 1 ? joined.replace(/(?<!\/)\/+$/, "") : "/";
   },
 };
 

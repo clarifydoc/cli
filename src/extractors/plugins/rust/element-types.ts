@@ -298,7 +298,7 @@ export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string
       if (lp) {
         // `if let Some(c) = maybe`, `while let Ok(c) = r`, `let (a, b) = …`
         const some = /^(?:Some|Ok)\(\s*(?:ref\s+|mut\s+)?&?([a-z_]\w*)\s*\)$/.exec(lp[1]!.trim());
-        const payload = some ? type(lp[2]!.replace(/\s*$/, "")) : null;
+        const payload = some ? type(lp[2]!.replace(/(?<!\s)\s*$/, "")) : null;
         const g = payload ? generic(deref(payload)) : null;
         const item = g && (g.name === "Option" || g.name === "Result") ? g.args[0] ?? null : null;
         for (const n of patternNames(lp[1]!)) bind(n, some && n === some[1] ? item : null);

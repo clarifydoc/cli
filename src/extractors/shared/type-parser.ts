@@ -438,7 +438,7 @@ function stripDecoration(input: string, _language: Language): string {
     if (s.endsWith("[]")) { s = s.slice(0, -2).trim(); continue; }
 
     // Trailing C-style pointer `User*` / `User&`
-    if (/[*&]+$/.test(s)) { s = s.replace(/[*&]+$/, "").trim(); continue; }
+    if (/(?<![*&])[*&]+$/.test(s)) { s = s.replace(/(?<![*&])[*&]+$/, "").trim(); continue; }
 
     // Surrounding parentheses
     if (s.startsWith("(") && s.endsWith(")") && bracketsBalanced(s.slice(1, -1))) {

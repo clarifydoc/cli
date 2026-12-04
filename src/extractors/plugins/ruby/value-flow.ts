@@ -392,7 +392,7 @@ class Reader {
     // Block variables: `handlers.each { |h| … }` / `… do |h|`.
     const each = /^(@?[a-z_]\w*)(?:\.values)?\.(each|map|each_value|flat_map|select|reject|each_with_index|each_with_object)\b[^|]*\|\s*([^|]*)\|/.exec(text);
     if (each) {
-      const params = each[3]!.split(",").map((p) => p.trim().replace(/^[*(]+|[)]+$/g, "")).filter(Boolean);
+      const params = each[3]!.split(",").map((p) => p.trim().replace(/^[*(]+|(?<![)])[)]+$/g, "")).filter(Boolean);
       const pick = each[2] === "each_with_index" || each[2] === "each_with_object" ? params[0] : (params.length > 1 && each[2] === "each" ? params[params.length - 1] : params[0]);
       const src = this.cellOf(each[1]!);
       if (src && pick && /^[a-z_]\w*$/.test(pick)) {

@@ -55,7 +55,7 @@ function erName(nodeId: string, name: string, id: (key: string, hint?: string) =
 }
 
 function word(raw: string | null | undefined, fallback: string): string {
-  const cleaned = String(raw ?? "").replace(/[^A-Za-z0-9_]/g, "_").replace(/^_+|_+$/g, "");
+  const cleaned = String(raw ?? "").replace(/[^A-Za-z0-9_]/g, "_").replace(/^_+|(?<!_)_+$/g, "");
   return cleaned || fallback;
 }
 

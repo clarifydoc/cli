@@ -169,7 +169,7 @@ function appPath(raw: string): string | null {
     .split(/[?#]/)[0]!
     .trim();
   if (!p.startsWith("/") || p.startsWith("//")) return null;
-  return p.length > 1 ? p.replace(/\/+$/, "") : p;
+  return p.length > 1 ? p.replace(/(?<!\/)\/+$/, "") : p;
 }
 
 /** A route named rather than spelled: `url_for("table")`, `RedirectToAction("Index", "Clubs")`, `action: "list"`. */

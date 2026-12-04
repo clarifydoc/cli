@@ -144,7 +144,7 @@ interface Flow {
 function slugger() {
   const taken = new Set<string>();
   return (text: string): string => {
-    const base = text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|-+$/g, "").slice(0, 80) || "screen";
+    const base = text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|(?<!-)-+$/g, "").slice(0, 80) || "screen";
     let slug = base;
     for (let n = 2; taken.has(slug.toLowerCase()); n++) slug = `${base}-${n}`;
     taken.add(slug.toLowerCase());

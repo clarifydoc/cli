@@ -38,7 +38,7 @@ export const htmlProjectRootPages: RouteResolver = {
           if (seg === "..") parts.pop();
           else if (seg && seg !== ".") parts.push(seg);
         }
-        mounts.push({ dir: parts.join("/"), prefix: m.prefix.replace(/\/+$/, "") });
+        mounts.push({ dir: parts.join("/"), prefix: m.prefix.replace(/(?<!\/)\/+$/, "") });
       }
     }
     const served = new Map<string, "vite" | "bundler" | null>();

@@ -70,7 +70,7 @@ const WEBFLUX_BASE_KEYS = new Set(["spring.webflux.basepath"]);
 
 /** A base as configured → `/league`; "" for the root `/`; null for an unresolved placeholder or anything not a path. */
 function basePathValue(value: string): string | null {
-  const v = value.trim().replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+  const v = value.trim().replace(/^["']|["']$/g, "").replace(/(?<!\/)\/+$/, "");
   if (!v) return "";
   if (v.includes("${")) return null;
   const path = v.startsWith("/") ? v : `/${v}`;
@@ -107,7 +107,7 @@ export const jvmServiceConfig: ServiceConfigSpec = {
   sources: [springConfig],
   // Spring Cloud Gateway / Zuul routes in the same files.
   proxySources: [springGatewayProxies],
-  envNamesFor: (key) => [key.replace(/[.\-[\]]+/g, "_").replace(/_+$/, "").toUpperCase()],
+  envNamesFor: (key) => [key.replace(/[.\-[\]]+/g, "_").replace(/(?<!_)_+$/, "").toUpperCase()],
   routeBaseOf: springRouteBase,
   // Spring relaxed binding: `league.match-day`, `league.matchDay` and `league.match_day` are one key.
   normalizeKey: (key) => key.toLowerCase().replace(/[-_]/g, ""),

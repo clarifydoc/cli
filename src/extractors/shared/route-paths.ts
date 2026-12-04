@@ -6,7 +6,7 @@
  * mounts, nested react-router `<Route>`s, …).
  */
 export function joinRoutePath(prefix: string, path: string): string {
-  const head = prefix.replace(/\/+$/, "");
+  const head = prefix.replace(/(?<!\/)\/+$/, "");
   const tail = path === "/" ? "" : path;
   if (!head) return tail || "/";
   const joined = tail === "" || tail.startsWith("/") ? head + tail : `${head}/${tail}`;
@@ -24,7 +24,7 @@ export function joinRootedPath(parts: ReadonlyArray<string | null | undefined>, 
   const collapse = opts.collapse ?? true;
   const segments = collapse
     ? parts.flatMap((p) => (p ?? "").split("/")).filter(Boolean)
-    : parts.map((p) => (p ?? "").replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    : parts.map((p) => (p ?? "").replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean);
   return "/" + segments.join("/");
 }
 
@@ -41,7 +41,7 @@ export function joinTrimmedPath(
   opts: { collapse?: boolean; prefixOptional?: boolean } = {},
 ): string {
   if (opts.prefixOptional && !prefix) return path;
-  if (opts.collapse) return (prefix + "/" + path).replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
-  const joined = `${prefix.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
-  return joined.length > 1 ? joined.replace(/\/+$/, "") : "/";
+  if (opts.collapse) return (prefix + "/" + path).replace(/\/{2,}/g, "/").replace(/(?<!\/)\/+$/, "") || "/";
+  const joined = `${prefix.replace(/(?<!\/)\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+  return joined.length > 1 ? joined.replace(/(?<!\/)\/+$/, "") : "/";
 }

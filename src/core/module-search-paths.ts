@@ -45,7 +45,7 @@ export async function applyModuleSearchPaths(
     if (![...byStem.values()].some((list) => list.length > 1)) continue;
 
     // What each sub-project's build files say, as paths from the analysis root.
-    const roots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/\/+$/, "")]));
+    const roots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")]));
     const read = await readAtRoots(projectRoot, subProjects, [spec], (s, text, path, file) => {
       const { dirs, files: named, conditionalDirs } = s.parse(text, path);
       const base = dirOf(file);
@@ -164,7 +164,7 @@ function dirOf(path: string): string {
 
 /** `base` + a relative path as written, normalized; "" for the root. */
 function join(base: string, rel: string): string {
-  const joined = posix.normalize(base ? `${base}/${rel.replace(/\\/g, "/")}` : rel.replace(/\\/g, "/")).replace(/^\.\/?/, "").replace(/\/+$/, "");
+  const joined = posix.normalize(base ? `${base}/${rel.replace(/\\/g, "/")}` : rel.replace(/\\/g, "/")).replace(/^\.\/?/, "").replace(/(?<!\/)\/+$/, "");
   return joined === "." ? "" : joined;
 }
 

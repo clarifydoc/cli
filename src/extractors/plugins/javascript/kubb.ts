@@ -50,7 +50,7 @@ function pathOf(node: Node | undefined): string | null {
 }
 
 function joinPath(...parts: string[]): string {
-  return posix.normalize(posix.join(...parts)).replace(/\/+$/, "").replace(/^\.\/?$/, "");
+  return posix.normalize(posix.join(...parts)).replace(/(?<!\/)\/+$/, "").replace(/^\.\/?$/, "");
 }
 
 /** Every config object in a `kubb.config.ts`: an object literal stating both `input` and `output`. */
@@ -120,7 +120,7 @@ const MODULE_EXT = /\.(?:[cm]?[jt]sx?|vue)$/;
 
 /** An import source as the project path it names (extension and `/index` dropped). */
 function moduleOf(importer: string, source: string): string {
-  const raw = source.startsWith(".") ? joinPath(posix.dirname(importer), source) : source.replace(/\/+$/, "");
+  const raw = source.startsWith(".") ? joinPath(posix.dirname(importer), source) : source.replace(/(?<!\/)\/+$/, "");
   return raw.replace(MODULE_EXT, "").replace(/\/index$/, "");
 }
 

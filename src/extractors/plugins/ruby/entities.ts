@@ -188,7 +188,7 @@ export class RubyEntityExtractor extends EntityExtractor {
       const prevTrailingComma = prev !== undefined && /,\s*$/.test(prev.text.trim());
       const leadsWithContinuation = /^[,.]/.test(trimmed);
       if (prev !== undefined && (prevTrailingComma || leadsWithContinuation)) {
-        prev.text = prev.text.replace(/\s*$/, "") + " " + trimmed;
+        prev.text = prev.text.replace(/(?<!\s)\s*$/, "") + " " + trimmed;
       } else {
         out.push({ text: stmt.text, line: stmt.line });
       }

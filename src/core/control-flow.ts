@@ -587,7 +587,7 @@ class Builder {
       // A catch-all spelled as a label (`default:`, `case _:`, `else ->`) is
       // still a default, and marking it stops the switch gaining an edge for
       // a value that cannot go unmatched.
-      if (!isDefault && wildcards.has(text.replace(/[:\s]+$/, ""))) sawDefault = true;
+      if (!isDefault && wildcards.has(text.replace(/(?<![:\s])[:\s]+$/, ""))) sawDefault = true;
       const armEntry: Pending[] = [{ id, label: text }, ...fallthrough];
 
       const statements = this.named(arm).filter(

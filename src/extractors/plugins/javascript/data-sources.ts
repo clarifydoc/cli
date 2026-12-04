@@ -981,7 +981,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
       }
       if (paths.length === 0) return false;
       const method = stated?.toUpperCase() ?? (fnName === "mutation" ? "POST" : "GET");
-      const targets = [...new Set(paths.map((path) => rtk.base ? `${rtk.base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}` : path.startsWith("/") ? path : `/${path}`))];
+      const targets = [...new Set(paths.map((path) => rtk.base ? `${rtk.base.replace(/(?<!\/)\/+$/, "")}/${path.replace(/^\/+/, "")}` : path.startsWith("/") ? path : `/${path}`))];
       sources.push(this.ds({
         kind: "api-call", name: method, target: targets[0]!, line, column, endpoint: stripQuotes(endpoint),
         ...(targets.length > 1 ? { targetAlternatives: targets.slice(1) } : {}),

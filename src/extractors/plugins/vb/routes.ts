@@ -185,7 +185,7 @@ function routeTemplate(attr: string): string | null {
 
 function joinPath(base: string, template: string): string {
   const tmpl = template.startsWith("~/") ? template.slice(1) : template;
-  const merged = tmpl.startsWith("/") ? tmpl : base.replace(/\/+$/, "") + "/" + tmpl.replace(/^\/+/, "");
+  const merged = tmpl.startsWith("/") ? tmpl : base.replace(/(?<!\/)\/+$/, "") + "/" + tmpl.replace(/^\/+/, "");
   let path = merged.replace(/\{\*{0,2}([^}:=?]+)[^}]*\}/g, "{$1}");
   if (!path.startsWith("/")) path = "/" + path;
   path = path.replace(/\/{2,}/g, "/");

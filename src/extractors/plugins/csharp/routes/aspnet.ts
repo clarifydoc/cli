@@ -906,7 +906,7 @@ export function buildPath(
   } else if (!tmpl) {
     merged = prefix;
   } else {
-    merged = prefix.replace(/\/+$/, "") + "/" + tmpl.replace(/^\/+/, "");
+    merged = prefix.replace(/(?<!\/)\/+$/, "") + "/" + tmpl.replace(/^\/+/, "");
   }
 
   let path = stripConstraints(merged);

@@ -30,7 +30,7 @@ export const pascalSearchPaths: ModuleSearchPathSpec = {
 
 /** `a;b\c;$(X)` → `["a", "b/c"]`. */
 function splitPaths(value: string): string[] {
-  return value.split(";").map((p) => p.trim().replace(/\\/g, "/").replace(/\/+$/, "")).filter((p) => p && !p.includes("$("));
+  return value.split(";").map((p) => p.trim().replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")).filter((p) => p && !p.includes("$("));
 }
 
 function attr(tag: string, name: string): string | null {

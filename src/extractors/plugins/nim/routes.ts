@@ -180,6 +180,6 @@ function callArguments(lines: string[], i: number, from: number): string {
 
 function joinPath(prefix: string, path: string): string {
   if (!prefix || prefix === "/") return path || "/";
-  const joined = prefix.replace(/\/+$/, "") + (path === "/" ? "" : path.startsWith("/") ? path : `/${path}`);
+  const joined = prefix.replace(/(?<!\/)\/+$/, "") + (path === "/" ? "" : path.startsWith("/") ? path : `/${path}`);
   return joined || "/";
 }
