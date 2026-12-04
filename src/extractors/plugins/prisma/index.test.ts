@@ -18,3 +18,19 @@ model Player {
     expect(classes.find((c) => c.name === "Player")!.tableName).toBe("players");
   });
 });
+
+describe("Prisma model attributes", () => {
+  it("states @@map, @@id and @@unique as markers after the entity kind, with no decorator", () => {
+    const classes = extractPrismaModels(`model Lineup {
+  clubId   Int
+  playerId Int
+  shirt    Int
+  @@id([clubId, playerId])
+  @@unique([clubId, shirt])
+  @@map("lineups")
+}`.split("\n"));
+    const lineup = classes.find((c) => c.name === "Lineup")!;
+    expect(lineup.decorators).toEqual([]);
+    expect(lineup.markers).toEqual(["entity", "prisma", '@@map("lineups")', "@@id([clubId, playerId])", "@@unique([clubId, shirt])"]);
+  });
+});

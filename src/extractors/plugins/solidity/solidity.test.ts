@@ -143,3 +143,15 @@ describe("Solidity contracts, functions and imports", () => {
     expect(method(a, "ILeague", "ghost")).toBeUndefined();
   });
 });
+
+describe("a public variable's getter", () => {
+  it("is marked `view` while a written `view` function keeps its decorator", () => {
+    const a = analyze(["pragma solidity ^0.8.20;", "contract Table {", "  uint256 public score;", "  function total() external view returns (uint256) { return score; }", "}"].join("\n"));
+    const getter = method(a, "Table", "score")!;
+    expect(getter.markers).toEqual(["view"]);
+    expect(getter.decorators).toEqual([]);
+    const total = method(a, "Table", "total")!;
+    expect(total.decorators).toContain("view");
+    expect(total.markers ?? []).toEqual([]);
+  });
+});

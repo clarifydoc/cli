@@ -4,6 +4,9 @@ import { isTestFile } from "./test-file-detector.js";
 import { vendoredMinoritySet } from "./security-scanner.js";
 
 /** Common/idiomatic function names that are expected to repeat across files */
+/** A file's `<setup>` (its top-level code and bindings) and a generated member are no function an author copied: neither pass compares them. */
+const isSetupOrSynthetic = (fn: { name: string; synthetic?: boolean }): boolean => fn.name === "<setup>" || fn.synthetic === true;
+
 const IDIOMATIC_NAMES = new Set([
   // Lifecycle
   "constructor", "ngOnInit", "ngOnDestroy", "ngOnChanges", "ngAfterViewInit",
@@ -191,7 +194,7 @@ export function detectDuplicates(analyses: FileAnalysis[]): DuplicateGroup[] {
 
   for (const a of authored) {
     for (const fn of a.functions) {
-      if (fn.synthetic) continue;
+      if (isSetupOrSynthetic(fn)) continue;
       if (IDIOMATIC_NAMES.has(fn.name)) continue;
       if (fn.name.length < 3) continue;
       if (fn.name.startsWith("_") && fn.name.endsWith("_")) continue;
@@ -235,7 +238,7 @@ export function detectDuplicates(analyses: FileAnalysis[]): DuplicateGroup[] {
 
   for (const a of authored) {
     for (const fn of a.functions) {
-      if (fn.name === "<setup>" || fn.synthetic) continue;
+      if (isSetupOrSynthetic(fn)) continue;
       if (fn.endLine - fn.line < 5) continue; // skip very short functions
       if (fn.calls.length < 2) continue; // need some structure to compare
 

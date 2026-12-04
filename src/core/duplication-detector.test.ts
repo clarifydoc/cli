@@ -145,3 +145,16 @@ describe("detectDuplicates — structural duplicates by shape", () => {
     expect(groups.filter((x) => x.kind === "structural")).toHaveLength(0);
   });
 });
+
+describe("detectDuplicates — a file's <setup>", () => {
+  it("never groups the <setup> of three pages that bind a controller and make alike calls", () => {
+    const calls = ["clubs", "players", "canEdit"];
+    const setup = () => ({ ...fn("<setup>", calls), decorators: [] as string[], markers: ["Controller(ClubController)"] });
+    const groups = detectDuplicates([
+      file("pages/ClubList.page", [setup()]),
+      file("pages/ClubEdit.page", [setup()]),
+      file("pages/ClubView.page", [setup()]),
+    ]);
+    expect(groups.filter((g) => g.functionName === "<setup>")).toHaveLength(0);
+  });
+});
