@@ -522,10 +522,12 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
 }
 
 /** A call dropped as noise by its leaf name, and where it would have stood. */
-interface HeldCall {
+export interface HeldCall {
   /** Position in the result array it was dropped from (before later insertions). */
   index: number;
   call: CallInfo;
+  /** A bare name a regex-style scan dropped as noise (`holdBareNoiseCall`), not a member call. */
+  bare?: true;
 }
 
 /**
@@ -549,21 +551,18 @@ export function holdNoiseCall(results: CallInfo[], call: CallInfo): void {
 }
 
 /**
- * The held calls that are a BARE name a regex-style scan dropped as noise (`format(…)`, `open(…)`). They come back
- * only as a member of the enclosing type, never because an import binds the name (a library's `format` is no
- * function of the project).
+ * `holdNoiseCall` for a BARE name a regex-style scan dropped as noise (`format(…)`, `open(…)`), marked on its record so
+ * `isHeldBareCall` tells it from a member call held back. It comes back only as a member of the enclosing type, never
+ * because an import binds the name (a library's `format` is no function of the project).
  */
-const HELD_BARE = new WeakSet<CallInfo>();
-
-/** `holdNoiseCall` for a bare name: marked, so `isHeldBareCall` tells it from a member call held back. */
 export function holdBareNoiseCall(results: CallInfo[], call: CallInfo): void {
-  HELD_BARE.add(call);
   holdNoiseCall(results, call);
+  HELD_NOISE_CALLS.get(results)!.at(-1)!.bare = true;
 }
 
-/** Is `call` a bare noise-named call held by `holdBareNoiseCall`? */
-export function isHeldBareCall(call: CallInfo): boolean {
-  return HELD_BARE.has(call);
+/** Is the held call a bare noise-named call held by `holdBareNoiseCall`? */
+export function isHeldBareCall(held: Pick<HeldCall, "bare">): boolean {
+  return held.bare === true;
 }
 
 /** The calls held back from `calls`, not yet restored (to adjust them in place; restoring stays `restoreHeldCalls`'s). */
@@ -575,13 +574,13 @@ export function heldCallsOf(calls: CallInfo[]): readonly CallInfo[] {
  * Put back the held calls of `calls` that `keep` accepts, at the position the
  * walk found them. Returns how many were restored. Consumes the held set.
  */
-export function restoreHeldCalls(calls: CallInfo[], keep: (call: CallInfo) => boolean): number {
+export function restoreHeldCalls(calls: CallInfo[], keep: (call: CallInfo, held: Pick<HeldCall, "bare">) => boolean): number {
   const held = HELD_NOISE_CALLS.get(calls);
   if (!held) return 0;
   HELD_NOISE_CALLS.delete(calls);
   let inserted = 0;
   for (const h of held) {
-    if (!keep(h.call)) continue;
+    if (!keep(h.call, h)) continue;
     calls.splice(h.index + inserted, 0, h.call);
     inserted++;
   }

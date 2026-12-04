@@ -1355,11 +1355,16 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
       return;
     }
     seen.add(seenKey);
-    const keep = (call: CallInfo): void => {
+    // What the pattern says of the receiver, on a call kept or held back.
+    const flagged = (call: CallInfo): CallInfo => {
       if (receiver?.receiverCut) call.receiverCut = true;
       if (receiver?.receiverIsElement) call.receiverIsElement = true;
       if (receiver?.fallbackName) call.fallbackName = receiver.fallbackName;
       if (receiver?.globalScope) call.globalScope = true;
+      return call;
+    };
+    const keep = (call: CallInfo): void => {
+      flagged(call);
       kept.set(seenKey, call);
       calls.push(call);
     };
@@ -1380,11 +1385,7 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
       // stdlib noise — held back until the receiver's type is known (see
       // `holdNoiseCall`). A bare `delete(x)` / `print(x)` is held too: it comes back only as a member of the type
       // that declares that name (`restoreTypedReceiverCalls`), so a suite's `format(…)` helper keeps its callers.
-      const held = withArgs({ name, kind: "internal", target: null, line, column });
-      if (receiver?.receiverCut) held.receiverCut = true;
-      if (receiver?.receiverIsElement) held.receiverIsElement = true;
-      if (receiver?.fallbackName) held.fallbackName = receiver.fallbackName;
-      if (receiver?.globalScope) held.globalScope = true;
+      const held = flagged(withArgs({ name, kind: "internal", target: null, line, column }));
       (name.includes(".") ? holdNoiseCall : holdBareNoiseCall)(calls, held);
       return;
     }

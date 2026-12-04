@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
-import { isHandedOnName, isHeldBareCall, restoreHeldCalls } from "../extractors/shared/call-graph.js";
+import { heldCallsOf, isHandedOnName, isHeldBareCall, restoreHeldCalls } from "../extractors/shared/call-graph.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { manifestFor, pluginFor } from "../extractors/registry.js";
 
@@ -93,13 +93,14 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
   };
 
   const restore = (fn: FunctionInfo, members: ReadonlySet<string>, own: ReadonlySet<string>, owner?: ClassInfo): void => {
+    if (heldCallsOf(fn.calls).length === 0) return;
     const scope = scopeOf(fn, members);
     // A parameter of that name is a value handed in, not the import.
     const params = new Set(fn.params.map((p) => fold(p.name)));
     // A class method's bare call runs on the class: an instance method of the name is not what it calls.
     const reachable = fn.classLevel && owner ? methodsOf(owner, true) : own;
-    restoreHeldCalls(fn.calls, (call) => {
-      if (isHeldBareCall(call)) {
+    restoreHeldCalls(fn.calls, (call, held) => {
+      if (isHeldBareCall(held)) {
         // A bare name a scan dropped as noise: a member of the enclosing type or nothing. The import that binds the
         // name is a library's (`format`), `::format(…)` names the global one, and the linker resolves the member
         // among the type's overloads (`receiverType`), never among global functions.
