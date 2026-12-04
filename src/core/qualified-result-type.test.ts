@@ -61,4 +61,25 @@ describe("a result written with its package", () => {
     const hit = summary.symbolLinks.filter((l) => l.sourceSymbol === "Copy" && l.callName.endsWith(".Clone")).map((l) => `${l.targetFile}:${l.targetSymbol}`);
     expect(hit).toEqual(["pkg/models/label.go:Label.Clone"]);
   });
+
+  it("still links across one language family (TypeScript naming a JavaScript module's class)", async () => {
+    const d2 = await mkdtemp(join(tmpdir(), "cd-qualified-family-"));
+    try {
+      const files: Record<string, string> = {
+        "models/club.js": "export class Club { rename() {} }\n",
+        "svc/reader.ts": 'import * as models from "../models";\nexport interface Reader { get(): models.Club }\n',
+        "svc/use.ts": 'import { Reader } from "./reader";\nexport function run(r: Reader) { r.get().rename(); }\n',
+      };
+      for (const [rel, text] of Object.entries(files)) {
+        await mkdir(dirname(join(d2, rel)), { recursive: true });
+        await writeFile(join(d2, rel), text);
+      }
+      await analyze({ projectRoot: d2, outputDir: join(d2, "out"), lsp: false, gitHistory: false });
+      const s2 = await loadReportSummary(join(d2, "out"));
+      const hit = s2.symbolLinks.filter((l) => l.callName.endsWith(".rename")).map((l) => l.targetFile);
+      expect(hit).toEqual(["models/club.js"]);
+    } finally {
+      await rm(d2, { recursive: true, force: true });
+    }
+  });
 });
