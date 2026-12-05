@@ -4834,6 +4834,9 @@ function nestedDefinition(
   return null;
 }
 
+/** Detected frameworks whose components carry a template (a script's `<setup>` then also holds the template's calls). */
+const TEMPLATE_FRAMEWORKS = new Set(["vue", "nuxt", "svelte", "sveltekit", "angular"]);
+
 /**
  * Whether a call is written by a template: from a top-level handler pseudo-function (a `<…@…>` name, `<Comp@open@660>`) or from
  * the `<setup>` of a file that may carry a template (it has interactive elements, a component tree or a detected
@@ -4842,7 +4845,7 @@ function nestedDefinition(
  */
 function callsFromTemplate(analysis: FileAnalysis, sourceSymbol: string, caller: ScopeNode | null): boolean {
   if (!sourceSymbol.startsWith("<") || caller?.parent) return false;
-  if (!sourceSymbol.includes("@") && !(sourceSymbol === "<setup>" && (analysis.interactiveElements?.length || analysis.templateTree?.length || analysis.frameworks?.length))) return false;
+  if (!sourceSymbol.includes("@") && !(sourceSymbol === "<setup>" && (analysis.interactiveElements?.length || analysis.templateTree?.length || analysis.frameworks?.some((f) => TEMPLATE_FRAMEWORKS.has(f))))) return false;
   return true;
 }
 
@@ -10545,7 +10548,9 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
     const want = typeKey(param.type);
     if (!types.ancestors(want)) return false;
     const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null);
-    return kind !== "?" && !kind.startsWith("@") && !aliases.has(kind) && !calls?.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
+    // A capitalised name that is no project class (a macro `#define PTR Boot*`, a function-local `using Held = Boot*`) may stand for anything: unknown. A lowercase library type (`iterator`) is a fact.
+    const known = types.ancestors(kind) !== null || !/^[A-Z]/.test(kind);
+    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !calls?.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
   });
 }
 

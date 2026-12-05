@@ -31,6 +31,10 @@ struct Garage {
 };
 void Garage::tidy(Garage::Shelf shelf) { next(shelf); }
 
+#define BOOTPTR Boot*
+void macroTyped(BOOTPTR boot) { next(boot); }
+void localAlias(Boot* boot) { using Local = Boot*; Local held = boot; next(held); }
+
 struct Lace { Lace(const std::string& text); };
 void tieLace(const Lace& lace) { }
 void convert(std::string text) { tieLace(text); }
@@ -63,8 +67,8 @@ describe("a bare call whose arguments misfit the project function of its name", 
     expect(callers("play.cpp")).toContain("ownWalk");
   });
 
-  it("keeps the link for an argument of unknown type or of a type alias the project declares", () => {
-    expect(callers("boot.cpp")).toEqual(expect.arrayContaining(["deduced", "unknownLocal", "generic", "aliased", "tidy"]));
+  it("keeps the link for an argument of unknown type or of a type alias, macro or local alias", () => {
+    expect(callers("boot.cpp")).toEqual(expect.arrayContaining(["deduced", "unknownLocal", "generic", "aliased", "tidy", "macroTyped", "localAlias"]));
   });
 
   it("keeps the link where a converting constructor lets another type pass", () => {
