@@ -603,7 +603,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
 
     isAmbient: (filePath) => /\.d\.[cm]?ts$/.test(filePath),
 
-    withoutComments: (source) => blankStringAwareComments(source, { quotes: "\"'`", strings: "keep", stringsEndAtLine: true }),
+    withoutComments: (source) => blankStringAwareComments(source, { quotes: "\"'`", strings: "keep", stringsEndAtLine: true, lineCommentAtBoundary: true }),
 
     resolve,
 

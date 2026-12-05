@@ -288,4 +288,13 @@ describe("JS reachability — withoutComments", () => {
       ["/** Use `transferFee`. */", "// transferFee again", "const url = `https://x/${transferFee}`; // tail", "const k = 'transferFee';", "const o = \"http://x\" + kickoff;"].join("\n").length,
     );
   });
+
+  it("keeps code after a `//` inside a regex literal or a template line", async () => {
+    const m = await model(["src/club.ts"]);
+    const out = m.withoutComments!(["const re = /\\/\\//; const q = Player;", "const t = `a", "Visit http://club.example/${Match}`;", "const z = 1; // Referee"].join("\n"));
+    const lines = out.split("\n");
+    expect(lines[0]).toContain("Player");
+    expect(lines[2]).toContain("${Match}");
+    expect(lines[3]).not.toContain("Referee");
+  });
 });

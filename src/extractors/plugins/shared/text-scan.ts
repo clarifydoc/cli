@@ -156,6 +156,11 @@ export interface BlankCommentsOptions {
   stringsEndAtLine?: boolean;
   /** Line-comment openers. Default: `["//"]`. */
   lineComments?: readonly string[];
+  /**
+   * A line comment opens only at the start of the text or after whitespace or one of `;,{}()[]` — so the `//` in a
+   * regex literal (`/\/\//`) or in a URL on a later line of a template literal is code, not a comment.
+   */
+  lineCommentAtBoundary?: boolean;
   /** A `/*` never closed is text, not a comment running to the end. */
   unclosedBlockIsText?: boolean;
 }
@@ -205,7 +210,10 @@ export function blankStringAwareComments(text: string, options: BlankCommentsOpt
       parts.push(blank(text.slice(i, stop)));
       plainFrom = stop;
       i = stop - 1;
-    } else if (lineOpeners.some((o) => text.startsWith(o, i))) {
+    } else if (
+      lineOpeners.some((o) => text.startsWith(o, i)) &&
+      (!options.lineCommentAtBoundary || i === 0 || /[\s;,{}()[\]]/.test(text[i - 1]!))
+    ) {
       flush(i);
       const eol = text.indexOf("\n", i);
       const stop = eol < 0 ? text.length : eol;
