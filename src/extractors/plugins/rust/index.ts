@@ -2,7 +2,7 @@ import { rustStaticMuts } from "./member-effects.js";
 import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { markRustTests } from "./inline-tests.js";
 import type { FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
-import { qualifiedSelfOpen, type RegexLangSpec } from "../shared/regex-base.js";
+import type { RegexLangSpec } from "../shared/regex-base.js";
 import { parseRustParam, stripRustTypeModifiers } from "./params.js";
 import { collectRocketFacts } from "./rocket-mounts.js";
 import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
@@ -18,7 +18,7 @@ import { extractRustTypeAliases } from "./type-aliases.js";
 import { braceCodeHooks } from "../shared/brace-code.js";
 import { RUST_LEXICON } from "./lexicon.js";
 import { callChainPatterns } from "../shared/call-chains.js";
-import { qualifiedSelfCall, splitQualifiedSelf } from "./qualified-self.js";
+import { qualifiedSelfCall, qualifiedSelfLeafAt, qualifiedSelfOpen, splitQualifiedSelf } from "./qualified-self.js";
 
 /** A turbofish `::<T, Vec<u8>>`, blanked so `x.parse::<T>(` reads as the call `x.parse(`. */
 const TURBOFISH = /::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>/g;
@@ -145,6 +145,7 @@ export const rustSpec: RegexLangSpec = {
     {
       // A qualified-self path (`<Club as Ranked>::rank(`, `<[u8]>::chunks(`): the trait's or the type's member, or no call.
       pattern: />\s*::\s*([a-zA-Z_]\w*)\s*\(/g,
+      claimsLeafAt: qualifiedSelfLeafAt,
       buildName: (m) => {
         const line = m.input;
         const open = qualifiedSelfOpen(line, m.index);

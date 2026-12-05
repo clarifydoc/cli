@@ -239,7 +239,7 @@ export function namesDependentAlias(type: string, names: readonly string[], decl
   if (open < 0) return false;
   const head = t.slice(0, open).replace(/\s+/g, "").replace(/^::/, "");
   if (!/(?:^|::)[A-Za-z]\w*_t$/.test(head) || declaresClass?.(head.split("::").pop()!)) return false;
-  return names.some((n) => new RegExp(String.raw`(?<![\w:.])${n}(?!\w)`).test(t.slice(open)));
+  return names.some((n) => new RegExp(String.raw`(?<![\w:.])${escapeRegex(n)}(?!\w)`).test(t.slice(open)));
 }
 
 /**

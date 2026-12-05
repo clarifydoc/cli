@@ -44,7 +44,7 @@ export function qualifiedSelfCall(selfType: string, trait: string | null, leaf: 
   return call;
 }
 
-/** The text of `<…>` between the `<` at `open` and its `>`: the self type, and the trait after a top-level ` as `. */
+/** The text between a qualified-self path's `<` and `>`, split into the self type and the trait after a top-level ` as `. */
 export function splitQualifiedSelf(inner: string): { selfType: string; trait: string | null } {
   let depth = 0;
   for (let i = 0; i < inner.length; i++) {
@@ -56,4 +56,28 @@ export function splitQualifiedSelf(inner: string): { selfType: string; trait: st
     }
   }
   return { selfType: inner.trim(), trait: null };
+}
+
+/**
+ * Where the qualified-self path `<Type as Trait>` / `<[u8]>` that ends in the `>` at `close` opens, or -1 when the `>`
+ * closes something else (a generic list after a name, `Foo<T>`): the `<` stands where a path begins, not after a name.
+ */
+export function qualifiedSelfOpen(line: string, close: number): number {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    const ch = line[i];
+    if (ch === ">") {
+      if (i === close || line[i - 1] !== "-") depth++; // the `>` of a `->` arrow closes nothing
+    } else if (ch === "<" && --depth === 0) {
+      let before = i - 1;
+      while (before >= 0 && line[before] === " ") before--;
+      return before < 0 || !/[\w>:]/.test(line[before]!) ? i : -1;
+    }
+  }
+  return -1;
+}
+
+/** Whether the name starting at `at` is the leaf of a qualified-self path (`<Club as Ranked>::rank(`): the path's own pattern names it, never the baseline. */
+export function qualifiedSelfLeafAt(line: string, at: number): boolean {
+  return at >= 3 && line.startsWith(">::", at - 3) && qualifiedSelfOpen(line, at - 3) >= 0;
 }

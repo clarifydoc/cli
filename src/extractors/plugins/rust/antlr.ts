@@ -393,8 +393,8 @@ function pathCallName(callee: ParseTree): PatternCallName | null {
       // `<Val as Export>::Untrusted::import(` is a function of an associated type: nothing a name here spells.
       const segments = qualified.pathExprSegment();
       const last = segments.length === 1 ? segments[0]!.pathIdentSegment() : null;
-      const type = qualified.qualifiedPathType();
       if (!last) return null;
+      const type = qualified.qualifiedPathType();
       const target = qualifiedSelfCall(type.type_().getText(), type.typePath()?.getText() ?? null, last.getText());
       if (!target) return null;
       const named = call(target.name, target.leafName, last.start!, target.receiverType);

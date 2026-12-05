@@ -57,6 +57,7 @@ export const javascriptFrameworkRules: readonly FrameworkRule[] = [
     name: "Vue",
     check: (info) => hasDep(info, "vue"),
     detectedVia: "package.json dependency",
+    carriesTemplate: true,
   },
   {
     id: "vue-router",
@@ -69,12 +70,14 @@ export const javascriptFrameworkRules: readonly FrameworkRule[] = [
     name: "Angular",
     check: (info) => hasDep(info, "@angular/core"),
     detectedVia: "package.json dependency",
+    carriesTemplate: true,
   },
   {
     id: "svelte",
     name: "Svelte",
     check: (info) => hasDep(info, "svelte") || hasDep(info, "@sveltejs/kit"),
     detectedVia: "package.json dependency",
+    carriesTemplate: true,
   },
   {
     // The file router: `src/routes/(group)/albums/+page.svelte` is the page at `/albums`.
@@ -82,6 +85,7 @@ export const javascriptFrameworkRules: readonly FrameworkRule[] = [
     name: "SvelteKit",
     check: (info) => hasDep(info, "@sveltejs/kit"),
     detectedVia: "package.json dependency",
+    carriesTemplate: true,
   },
   {
     // The file router: `src/pages/clubs/[id].astro` is the page at `/clubs/:id`.
@@ -119,6 +123,7 @@ export const javascriptFrameworkRules: readonly FrameworkRule[] = [
     name: "Nuxt",
     check: (info) => hasDep(info, "nuxt") || hasDep(info, "nuxt3") || hasDep(info, "nuxt-edge"),
     detectedVia: "package.json dependency",
+    carriesTemplate: true,
   },
   // State management
   {

@@ -67,25 +67,6 @@ export interface KeywordEndConfig {
   endRe: RegExp;
 }
 
-/**
- * Where the qualified-self path `<Type as Trait>` / `<[u8]>` that ends in the `>` at `close` opens, or -1 when the `>`
- * closes something else (a generic list after a name, `Foo<T>`): the `<` stands where a path begins, not after a name.
- */
-export function qualifiedSelfOpen(line: string, close: number): number {
-  let depth = 0;
-  for (let i = close; i >= 0; i--) {
-    const ch = line[i];
-    if (ch === ">") {
-      if (i === close || line[i - 1] !== "-") depth++; // the `>` of a `->` arrow closes nothing
-    } else if (ch === "<" && --depth === 0) {
-      let before = i - 1;
-      while (before >= 0 && line[before] === " ") before--;
-      return before < 0 || !/[\w>:]/.test(line[before]!) ? i : -1;
-    }
-  }
-  return -1;
-}
-
 /** Additional call patterns beyond the baseline `name(` matcher. */
 export interface CallPattern {
   /** A regex with capture groups — the resolver turns them into a qualified call name. */
@@ -115,6 +96,11 @@ export interface CallPattern {
    * call nothing.
    */
   replacesBaseline?: boolean;
+  /**
+   * Whether a bare `name(` the baseline matched at `at` is part of what this pattern reads (Rust's qualified-self path
+   * `<Club as Ranked>::rank(` names its leaf itself), so the baseline does not record it.
+   */
+  claimsLeafAt?: (line: string, at: number) => boolean;
 }
 
 /** Additional property detector for class bodies. */
@@ -1442,6 +1428,7 @@ export function extractCallsFromBody(
   const calls: CallInfo[] = [];
   const add = callRecorder(calls, bareSelf);
   const noBaseline = extraCallPatterns.some((cp) => cp.replacesBaseline);
+  const leafClaims = extraCallPatterns.flatMap((cp) => (cp.claimsLeafAt ? [cp.claimsLeafAt] : []));
   // Each pattern as a global one, made once per pattern and not once a body or a line: a search that runs to its
   // end leaves the pattern where the next line starts, so `lastIndex` is reset at every use. A pattern's
   // `buildName` that re-enters this scan (the global one is busy) gets a private copy.
@@ -1497,9 +1484,9 @@ export function extractCallsFromBody(
       // the receiver records it instead.)
       if (m.index >= 2 && line[m.index - 1] === "." && /[)\]]/.test(line[m.index - 2]!)) continue;
       // A noise-named leaf of a path through a type (`<[u8]>::len(self)`, `Vec::<u8>::new()`) is that type's member, never a bare call.
-      if (m.index >= 3 && CALL_NOISE.has(m[1]) && line[m.index - 3] === ">" && line[m.index - 2] === ":" && line[m.index - 1] === ":") continue;
-      // Any leaf of a qualified-self path (`<Club as Ranked>::rank(`): the language pattern names it by trait or type, or it calls nothing.
-      if (m.index >= 3 && line[m.index - 3] === ">" && line[m.index - 2] === ":" && line[m.index - 1] === ":" && qualifiedSelfOpen(line, m.index - 3) >= 0) continue;
+      if (m.index >= 3 && CALL_NOISE.has(m[1]) && line.startsWith(">::", m.index - 3)) continue;
+      // A leaf a language pattern reads itself (`CallPattern.claimsLeafAt`: Rust's qualified-self path).
+      if (leafClaims.length > 0 && leafClaims.some((claims) => claims(line, m!.index))) continue;
       // The member half of a path a language pattern recorded whole
       // (`read` of `CommentView::read(`, `Club` of Dart's `make$Club(`): a bare `read` would let any
       // same-named function capture it.

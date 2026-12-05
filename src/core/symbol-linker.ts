@@ -41,7 +41,7 @@ import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector
 import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
 import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
+import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, TEMPLATE_FRAMEWORK_IDS, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -2407,7 +2407,7 @@ function servesRoutes(file: string, def: SymbolDef, specFile: string, name: stri
   // supertype named like the spec file (`club-ui-api.jsight` → `ClubUiApi`).
   const owner = def.name.includes(".") ? def.name.slice(0, def.name.indexOf(".")) : null;
   const cls = owner ? a.classes.find((c) => c.name === owner) : undefined;
-  const stem = looseName(specFile.slice(specFile.lastIndexOf("/") + 1).replace(/\.[^.]*$/, ""));
+  const stem = cls ? looseName(specFile.slice(specFile.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "")) : "";
   if (cls && stem && [cls.extends, ...cls.implements].some((t) => !!t && looseName(t.replace(/<.*$/, "").split(".").pop()!) === stem)) return true;
   if (!verb) return false;
   // The route's handler is this definition: a route in the same file, an unqualified handler for a plain function, or one qualified by the
@@ -3003,6 +3003,8 @@ interface LinkMemos {
   importedLibrary?: Map<string, Map<string, boolean>>;
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
   functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
+  /** Per file, the names its classes' methods carry (`directCallMisfit`). */
+  methodNames?: Map<FileAnalysis, Set<string>>;
   /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
   linkedHeads?: Map<string, SymbolDef | null>;
   /** `usingTarget` per using-declaration (null: it names nothing). */
@@ -3843,8 +3845,7 @@ function ownImportFile(ctx: LinkContext, source: string, fromFile: string): stri
 
 /** Does the file `target`, found by an import's name alone, declare a package the import's `source` does not spell? */
 function importsOtherPackage(ctx: LinkContext, source: string, target: string): boolean {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const declared = ctx.analysisByFile.get(target)?.packageName;
+  const declared = analysisByFileOf(ctx).get(target)?.packageName;
   return !!declared && source !== declared && !source.startsWith(`${declared}.`);
 }
 
@@ -4834,9 +4835,6 @@ function nestedDefinition(
   return null;
 }
 
-/** Detected frameworks whose components carry a template (a script's `<setup>` then also holds the template's calls). */
-const TEMPLATE_FRAMEWORKS = new Set(["vue", "nuxt", "svelte", "sveltekit", "angular"]);
-
 /**
  * Whether a call is written by a template: from a top-level handler pseudo-function (a `<…@…>` name, `<Comp@open@660>`) or from
  * the `<setup>` of a file that may carry a template (it has interactive elements, a component tree or a detected
@@ -4845,8 +4843,9 @@ const TEMPLATE_FRAMEWORKS = new Set(["vue", "nuxt", "svelte", "sveltekit", "angu
  */
 function callsFromTemplate(analysis: FileAnalysis, sourceSymbol: string, caller: ScopeNode | null): boolean {
   if (!sourceSymbol.startsWith("<") || caller?.parent) return false;
-  if (!sourceSymbol.includes("@") && !(sourceSymbol === "<setup>" && (analysis.interactiveElements?.length || analysis.templateTree?.length || analysis.frameworks?.some((f) => TEMPLATE_FRAMEWORKS.has(f))))) return false;
-  return true;
+  // A detected framework whose components carry a template (`FrameworkRule.carriesTemplate`): a script's `<setup>` then also holds the template's calls.
+  return sourceSymbol.includes("@") || (sourceSymbol === "<setup>"
+    && (!!analysis.interactiveElements?.length || !!analysis.templateTree?.length || !!analysis.frameworks?.some((f) => TEMPLATE_FRAMEWORK_IDS.has(f))));
 }
 
 /**
@@ -5227,9 +5226,16 @@ function buildMemberTypes(
     declOf: (f, n) => declAt.get(memberKey(f, n)),
   });
   // A single-type import of a library class means that class, never a project namesake.
+  const libraryImports = new Map<string, boolean>();
   const importedLibraryAt = (typeName: string, consumerFile: string): boolean => {
-    const consumer = analysisOf.get(consumerFile);
-    return !!consumer && importedLibraryClass(consumer, typeName, (f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f));
+    const key = `${consumerFile}\0${typeName}`;
+    let hit = libraryImports.get(key);
+    if (hit === undefined) {
+      const consumer = analysisOf.get(consumerFile);
+      hit = !!consumer && importedLibraryClass(consumer, typeName, (f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f));
+      libraryImports.set(key, hit);
+    }
+    return hit;
   };
   // A class inside an anonymous namespace (`fileLocal`) is its own file's: the consumer's own one stands, another file's never.
   const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false): string | null =>
@@ -7209,7 +7215,11 @@ function resolveCallToDefinitionBody(
   // `const { remove: removeCar } = useGarage()`: the call names the local, the factory's module defines the member.
   const exported = !isQualified && call.kind === "cross-file" ? ownValue(analysis.imports.find((i) => ownValue(i.aliases, call.name))?.aliases, call.name) ?? call.member : undefined;
   // A receiver the call site rebinds (`function run(cache) { cache.get(k) }`) is no namesake object's member.
-  let def = isQualified ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name)) : targetFile !== sourceFile && call.member === undefined ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
+  // An imported name is the target file's top-level declaration, never a nested namesake; a factory result's member may be nested.
+  const imported = targetFile !== sourceFile && call.member === undefined;
+  let def = isQualified
+    ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name))
+    : imported ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
   // `use crate::util::pitch::helper` into `mod pitch { fn helper }` of a file that also has a `helper`: the function
   // the path names, which the plugin gave the module's path.
   if (!isQualified && !reference && call.kind === "cross-file" && call.target && !call.moduleMember) {
@@ -9554,8 +9564,7 @@ function directoryFunction(
 function ownDirectoryFunction(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, name: string): boolean {
   const hit = directoryFunction(ctx, analysis, sourceFile, name);
   if (!hit) return false;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  return !!ctx.analysisByFile.get(hit.file)?.functions.some((f) => f.name === hit.def.name);
+  return !!analysisByFileOf(ctx).get(hit.file)?.functions.some((f) => f.name === hit.def.name);
 }
 
 function directoryFunctionUncached(
@@ -10519,6 +10528,24 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   }));
 }
 
+/** How many of a file's functions carry the name, counted once per file. */
+function functionNameCount(ctx: LinkContext, analysis: FileAnalysis, name: string): number {
+  let counts = (ctx.memos.functionNameCounts ??= new Map()).get(analysis);
+  if (!counts) {
+    counts = new Map();
+    for (const f of analysis.functions) counts.set(f.name, (counts.get(f.name) ?? 0) + 1);
+    ctx.memos.functionNameCounts.set(analysis, counts);
+  }
+  return counts.get(name) ?? 0;
+}
+
+/** The names a file's classes' methods carry, once per file. */
+function methodNamesOf(ctx: LinkContext, analysis: FileAnalysis): Set<string> {
+  let names = (ctx.memos.methodNames ??= new Map()).get(analysis);
+  if (!names) ctx.memos.methodNames.set(analysis, (names = new Set(analysis.classes.flatMap((c) => c.methods.map((m) => m.name)))));
+  return names;
+}
+
 /**
  * Whether a bare call plainly cannot be a call of the one free function `def` of the target file: an argument that is a
  * variable of a type `argFit` finds impossible (`next(it)`, `it` a library iterator) for a parameter written as a pointer
@@ -10530,13 +10557,12 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
 function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, targetFile: string, def: SymbolDef): boolean {
   const calls = pluginFor(analysis.language as Language)?.calls;
   const typeKey = calls?.overloadTypeKey;
-  if (!typeKey || !calls.misfitCheckedParam || def.name.includes(".") || !call.argKinds) return false;
+  if (!typeKey || !calls.misfitCheckedParam || def.name.includes(".") || !call.argKinds?.some((arg) => arg.startsWith("@"))) return false;
   const target = functionOfDef(ctx, targetFile, def);
   if (!target) return false;
   const params = target.fn.params.filter((p) => !p.isReceiver);
   if (call.argKinds.length > params.length || params.some((p) => p.variadic)) return false;
-  const named = (f: FunctionInfo): boolean => f.name === def.name;
-  if (target.analysis.functions.filter(named).length !== 1 || target.analysis.classes.some((c) => c.methods.some(named))) return false;
+  if (functionNameCount(ctx, target.analysis, def.name) !== 1 || methodNamesOf(ctx, target.analysis).has(def.name)) return false;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (!callable) return false;
   const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
@@ -10670,13 +10696,7 @@ function linkedHeadDef(ctx: LinkContext, analysis: FileAnalysis, sourceFile: str
   const named = symbolIn(ctx, sourceFile, name);
   if (!named || named.name !== name) return undefined;
   // Only a name the file declares more than once can pick another declaration than the index's.
-  let counts = (ctx.memos.functionNameCounts ??= new Map()).get(analysis);
-  if (!counts) {
-    counts = new Map();
-    for (const f of analysis.functions) counts.set(f.name, (counts.get(f.name) ?? 0) + 1);
-    ctx.memos.functionNameCounts.set(analysis, counts);
-  }
-  if ((counts.get(name) ?? 0) < 2) return undefined;
+  if (functionNameCount(ctx, analysis, name) < 2) return undefined;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const written = callable?.calls.filter((c) => c.name === name && (c.kind === "internal" || c.kind === "cross-file"));
   if (!callable || !written?.length) return undefined;
@@ -12943,7 +12963,9 @@ function importedLibraryClass(
 
 /** `importedLibraryClass` over the link context, answered once per file and type name. */
 function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName: string): boolean {
-  const perFile = ((ctx.memos.importedLibrary ??= new Map()).get(source.filePath) ?? (ctx.memos.importedLibrary.set(source.filePath, new Map()), ctx.memos.importedLibrary.get(source.filePath)!));
+  const memo = (ctx.memos.importedLibrary ??= new Map());
+  let perFile = memo.get(source.filePath);
+  if (!perFile) memo.set(source.filePath, (perFile = new Map()));
   let hit = perFile.get(typeName);
   if (hit === undefined) {
     const byFile = analysisByFileOf(ctx);
@@ -15017,13 +15039,14 @@ function buildReverseReferenceLinks(
 
   // Build import usage: for each file, which specifiers are imported from which sources
   for (const analysis of analyses) {
+    const declaredPackages = !!manifestFor(analysis.language as Language)?.importsDeclaredPackages;
     for (const imp of analysis.imports) {
       if (imp.isType) continue;
 
       const targetFile = resolveTarget(imp.source, analysis.filePath, filePathMap);
       if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, imp.source, analysis.filePath, targetFile)) continue;
       // A single-type import of another package's class is no reference to a project namesake found by file name.
-      if (manifestFor(analysis.language as Language)?.importsDeclaredPackages && importsOtherPackage(ctx, imp.source, targetFile)) continue;
+      if (declaredPackages && importsOtherPackage(ctx, imp.source, targetFile)) continue;
 
       const targetSymbols = symbolIndex.get(targetFile);
       if (!targetSymbols) continue;
