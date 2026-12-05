@@ -445,7 +445,7 @@ describe("symbol-linker — spec-route → impl-method name join", () => {
 
   it("joins GET /grantable-club-entity-types to the verb-prefixed method", () => {
     const impl = file("api/ClubUiApiImpl.cs", "app", {
-      classes: [{ ...cls("ClubUiApiImpl"), methods: [fn("getGrantableClubEntityTypes", [])] }],
+      classes: [{ ...cls("ClubUiApiImpl"), implements: ["ClubUiApi"], methods: [fn("getGrantableClubEntityTypes", [])] }],
     });
     const links = buildSymbolLinks([specFile("/grantable-club-entity-types", "GET"), impl]);
     const l = links.find((x) => x.sourceSymbol === "route:GET /grantable-club-entity-types");
@@ -455,10 +455,26 @@ describe("symbol-linker — spec-route → impl-method name join", () => {
 
   it("joins the bare camel form when no verb-prefixed method exists", () => {
     const impl = file("api/ClubUiApiImpl.cs", "app", {
-      classes: [{ ...cls("ClubUiApiImpl"), methods: [fn("findPlayers", [])] }],
+      classes: [{ ...cls("ClubUiApiImpl"), implements: ["ClubUiApi"], methods: [fn("findPlayers", [])] }],
     });
     const links = buildSymbolLinks([specFile("/find-players", "GET"), impl]);
     expect(links.some((l) => l.targetSymbol === "ClubUiApiImpl.findPlayers")).toBe(true);
+  });
+
+  it("does not join a path-derived name to a class whose supertype is no interface of the spec", () => {
+    const parser = file("api/ClubParser.cs", "app", {
+      classes: [{ ...cls("ClubParser"), extends: "BaseParser", methods: [fn("findPlayers", [])] }],
+    });
+    const links = buildSymbolLinks([specFile("/find-players", "GET"), parser]);
+    expect(links.some((l) => String(l.sourceSymbol).startsWith("route:"))).toBe(false);
+  });
+
+  it("does not join a path-derived name to a class that states no supertype and holds no route", () => {
+    const record = file("api/ClubRecord.cs", "app", {
+      classes: [{ ...cls("ClubRecord"), methods: [fn("findPlayers", [])] }],
+    });
+    const links = buildSymbolLinks([specFile("/find-players", "GET"), record]);
+    expect(links.some((l) => String(l.sourceSymbol).startsWith("route:"))).toBe(false);
   });
 
   it("never binds a test file, and stays silent on ambiguity", () => {

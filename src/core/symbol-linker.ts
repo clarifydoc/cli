@@ -2383,9 +2383,31 @@ function specRouteHandlerLink(
     // A function that sends the operation's own request is its client (a frontend wrapper named after the
     // operationId), not the code that serves it.
     if (sendsRequestTo(files[0]!, def, route.path, ctx)) continue;
+    // A name derived from the path alone (`GET /tag` → `tag`) joins only code of the service: a file holding a code
+    // route, or the function a code route of the same verb names as its handler. A model, a record, a backend
+    // trait's accessor or a client generated from the spec is not it.
+    if (cand !== opId && cand !== opIdLower && !servesRoutes(files[0]!, def, sourceFile, cand, verb, ctx)) continue;
     return link(cand, files[0]!, def);
   }
   return null;
+}
+
+/**
+ * Whether `file` is code of a service: written, not generated from a spec, and holding a code API route, or
+ * declaring the function `name` that a code route of the same verb names as its handler, or a method of a class whose
+ * supertype is named like the spec file `specFile`.
+ */
+function servesRoutes(file: string, def: SymbolDef, specFile: string, name: string, verb: string, ctx: LinkContext): boolean {
+  const a = analysisByFileOf(ctx).get(file);
+  if (!a || a.generated) return false;
+  if (a.routes.some((r) => r.kind === "api")) return true;
+  // A contract-first backend's class implements the interface generated from the spec and holds no route: a
+  // supertype named like the spec file (`club-ui-api.jsight` → `ClubUiApi`).
+  const owner = def.name.includes(".") ? def.name.slice(0, def.name.indexOf(".")) : null;
+  const cls = owner ? a.classes.find((c) => c.name === owner) : undefined;
+  const stem = looseName(specFile.slice(specFile.lastIndexOf("/") + 1).replace(/\.[^.]*$/, ""));
+  if (cls && stem && [cls.extends, ...cls.implements].some((t) => !!t && looseName(t.replace(/<.*$/, "").split(".").pop()!) === stem)) return true;
+  return !!verb && (codeHandlerRoutes(ctx).get(`${verb} ${name.toLowerCase()}`)?.length ?? 0) > 0;
 }
 
 /** A path's top-level folder (`""` for a file at the root). */

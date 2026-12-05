@@ -74,13 +74,19 @@ function createTransfer(req, res) { res.send("ok"); }
 seed.post("/test/transfers/:id/seed", createTransfer);
 module.exports = seed;
 `,
+  // A handler of a route elsewhere in the service, the row's path-derived name.
+  "server/players.js": `const express = require("express");
+const legacy = express();
+function getPlayers(req, res) { res.send("ok"); }
+legacy.get("/legacy/players", getPlayers);
+module.exports = legacy;
+`,
   "web/clubs.js": `export function deleteClubs(ids) { return ids.length; }
 export function deleteSeasons(ids) { return ids.length; }
 export function listStadiums() { return []; }
 export function postApprove() { return 1; }
 export function postRun() { return 1; }
 export function loadReferee() { return 1; }
-export function getPlayers() { return []; }
 `,
 };
 
