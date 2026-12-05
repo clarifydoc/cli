@@ -24,6 +24,7 @@ import {
   type ImportInfo,
   type InteractiveElementInfo,
   type ModuleBindingInfo,
+  type NamespaceAliasInfo,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
@@ -2783,6 +2784,14 @@ interface LinkMemos {
   visibleImports?: Map<string, readonly ImportInfo[]>;
   /** `namespaceImports` per file. */
   namespaceImports?: Map<string, { directives: ImportInfo[]; declared: Map<string, ImportInfo> }>;
+  /** Per language, every namespace path some file declares a function or class in, with each of its prefixes (`aliasTarget`). */
+  knownNamespaces?: Map<string, Set<string>>;
+  /** Whether any file of the run declares a namespace alias (`FileAnalysis.namespaceAliases`). */
+  namespaceAliasesSeen?: boolean;
+  /** `aliasTarget` per namespace alias. */
+  aliasTargets?: Map<NamespaceAliasInfo, string>;
+  /** Per file, the namespace-scope aliases of the other files its includes reach, by name (`aliasedQualifier`). */
+  includedAliases?: Map<string, Map<string, Array<{ holder: FileAnalysis; alias: NamespaceAliasInfo }>>>;
   callableMembers: Map<string, boolean>;
   /** `importPath` per (importing file, source); the answer reads nothing the run changes. */
   importPath: Map<string, string | null>;
@@ -7626,6 +7635,8 @@ function resolveCallToDefinitionBody(
     if (fn && !(fn.file === sourceFile && fn.def.name === sourceSymbol)) {
       return mkLink(fn.file, fn.def.name, fn.def.line, fn.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
     }
+    const built = isQualified ? constructionThroughAlias(ctx, analysis, sourceSymbol, call, leafName) : null;
+    if (built) return mkLink(built.file, built.symbol, built.line, "INFERRED", "constructor");
   }
 
   // ── Strategy 6b: a bare call into a file whose import shares its scope ──
@@ -8338,13 +8349,26 @@ function namespacedFunction(
   for (const c of candidates) {
     const key = `${analysis.language}\0${namespaceKey(c, analysis.language)}`;
     const hits = ctx.namespacedFunctions.get(key);
-    if (hits) return hits.length === 1 ? hits[0]! : null;
+    if (hits) return hits.length === 1 ? hits[0]! : oneFileOverloads(ctx, hits);
     if (withReexports) {
       const through = reexportedFunction(ctx, analysis, key);
       if (through !== undefined) return through;
     }
   }
   return null;
+}
+
+/**
+ * Several definitions of one namespace-qualified name in ONE file are its overloads (`convert(const Card&)`,
+ * `convert(int)`): the name is that file's, and the overload pass picks the body by the call's arguments
+ * (`pickOverloads`), as for a name an import reaches. The symbol index's own entry stands for them. Definitions in
+ * two files decide nothing (null).
+ */
+function oneFileOverloads(ctx: LinkContext, hits: ReadonlyArray<{ file: string; def: SymbolDef }>): { file: string; def: SymbolDef } | null {
+  const file = hits[0]!.file;
+  if (hits.some((h) => h.file !== file)) return null;
+  const indexed = ctx.symbolIndex.get(file)?.get(hits[0]!.def.name);
+  return hits.find((h) => h.def === indexed) ?? hits[0]!;
 }
 
 /**
@@ -8400,6 +8424,102 @@ function outwardNames(ns: string | undefined, path: string): string[] {
   const out: string[] = [];
   const segs = ns ? ns.split("::") : [];
   for (let k = segs.length; k >= 0; k--) out.push([...segs.slice(0, k), path].join("::"));
+  return out;
+}
+
+/**
+ * A call's qualifier whose first segment is a namespace alias the call sees (`FileAnalysis.namespaceAliases`), with
+ * that segment replaced by the namespace the alias names: `fixtures::detail` → `club::league_internal::fixtures::detail`. The
+ * caller's own file first — the latest alias declared before the call, one in a block only up to the block's end, one
+ * in a namespace only for code inside it — else one at namespace scope of a file its includes reach
+ * (`importsShareScope`). `depth` is how many namespaces enclose the alias (Infinity in a block: nothing hides it).
+ * Undefined when the head is no alias there; null when the included ones name different namespaces.
+ */
+function aliasedQualifier(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  call: CallInfo,
+  path: string,
+  callerNs: string | undefined,
+): { path: string; depth: number } | null | undefined {
+  if (!(ctx.memos.namespaceAliasesSeen ??= ctx.analyses.some((a) => a.namespaceAliases !== undefined))) return undefined;
+  const head = path.split("::")[0]!;
+  const seenFrom = (a: NamespaceAliasInfo): boolean =>
+    a.name === head && (a.endLine !== undefined || !a.declaredIn || (!!callerNs && (callerNs === a.declaredIn || callerNs.startsWith(`${a.declaredIn}::`))));
+  const rewrite = (holder: FileAnalysis, a: NamespaceAliasInfo) => ({
+    path: aliasTarget(ctx, holder.language, a) + path.slice(head.length),
+    depth: a.endLine !== undefined ? Infinity : a.declaredIn ? a.declaredIn.split("::").length : 0,
+  });
+  let own: NamespaceAliasInfo | undefined;
+  for (const a of analysis.namespaceAliases ?? []) {
+    if (!seenFrom(a) || a.line > call.line || (a.endLine !== undefined && call.line > a.endLine)) continue;
+    if (!own || a.line > own.line) own = a;
+  }
+  if (own) return rewrite(analysis, own);
+  const included = includedAliases(ctx, analysis).get(head)?.filter((h) => seenFrom(h.alias));
+  if (!included || included.length === 0) return undefined;
+  const answers = new Map(included.map((h) => [aliasTarget(ctx, h.holder.language, h.alias), h]));
+  return answers.size === 1 ? rewrite(included[0]!.holder, included[0]!.alias) : null;
+}
+
+/** The namespace-scope aliases of the other files `analysis`'s includes reach, by name; empty where imports share no scope. */
+function includedAliases(ctx: LinkContext, analysis: FileAnalysis): Map<string, Array<{ holder: FileAnalysis; alias: NamespaceAliasInfo }>> {
+  const memo = (ctx.memos.includedAliases ??= new Map());
+  const known = memo.get(analysis.filePath);
+  if (known) return known;
+  const out = new Map<string, Array<{ holder: FileAnalysis; alias: NamespaceAliasInfo }>>();
+  if (manifestFor(analysis.language as Language)?.importsShareScope) {
+    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+    for (const file of includeClosure(ctx, analysis.filePath)) {
+      const holder = file === analysis.filePath ? undefined : ctx.analysisByFile.get(file);
+      if (!holder?.namespaceAliases || holder.language !== analysis.language) continue;
+      for (const alias of holder.namespaceAliases) {
+        if (alias.endLine !== undefined) continue;
+        const list = out.get(alias.name);
+        if (list) list.push({ holder, alias });
+        else out.set(alias.name, [{ holder, alias }]);
+      }
+    }
+  }
+  memo.set(analysis.filePath, out);
+  return out;
+}
+
+/**
+ * The namespace an alias names, qualified: its target read from the namespace the alias is declared in outwards
+ * (`namespace standings = table::detail;` inside `league` is `league::table::detail` when the project declares
+ * that), the first path some file declares a function or class under; a rooted target as written; else as written.
+ */
+function aliasTarget(ctx: LinkContext, language: string, alias: NamespaceAliasInfo): string {
+  const memo = (ctx.memos.aliasTargets ??= new Map());
+  const known = memo.get(alias);
+  if (known !== undefined) return known;
+  let target = alias.target.replace(/^::/, "");
+  if (!alias.target.startsWith("::") && alias.declaredIn) {
+    const declared = knownNamespaces(ctx, language);
+    target = outwardNames(alias.declaredIn, target).find((n) => declared.has(n)) ?? target;
+  }
+  memo.set(alias, target);
+  return target;
+}
+
+/** Every namespace path some `language` file declares a function or class in, with each of its prefixes. */
+function knownNamespaces(ctx: LinkContext, language: string): Set<string> {
+  const memo = (ctx.memos.knownNamespaces ??= new Map());
+  const known = memo.get(language);
+  if (known) return known;
+  const out = new Set<string>();
+  const add = (ns: string | undefined): void => {
+    if (!ns || out.has(ns)) return;
+    const segs = ns.split("::");
+    for (let k = 1; k <= segs.length; k++) out.add(segs.slice(0, k).join("::"));
+  };
+  for (const a of ctx.analyses) {
+    if (a.language !== language) continue;
+    for (const f of a.functions) add(f.namespace ?? f.scopeNamespace);
+    for (const c of a.classes) add(c.namespace);
+  }
+  memo.set(language, out);
   return out;
 }
 
@@ -8483,8 +8603,7 @@ function functionThroughNamespace(
   leafName: string,
   isQualified: boolean,
 ): { file: string; def: SymbolDef } | null {
-  const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
-  const callerNs = callerFn?.namespace ?? callerFn?.scopeNamespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
+  const callerNs = callerNamespace(ctx, analysis, sourceSymbol);
   const outward = (path: string): string[] => outwardNames(callerNs, path);
   if (isQualified) {
     const path = call.receiverType?.trim().replace(/^::/, "");
@@ -8492,6 +8611,16 @@ function functionThroughNamespace(
     // A library namespace (`std`) is no project namespace: the caller's scope never makes its names a project function's.
     if (inLibraryNamespace(analysis.language, path)) return null;
     const qualified = outward(`${path}::${leafName}`);
+    // `fixtures::rank(c)` after `namespace fixtures = club::league_internal::fixtures;` is read in that one namespace (a namespace
+    // nested in the caller's own, inside the alias's scope, still hides the alias, as the compiler looks up).
+    const aliased = aliasedQualifier(ctx, analysis, call, path, callerNs);
+    if (aliased === null) return null;
+    if (aliased) {
+      if (inLibraryNamespace(analysis.language, aliased.path)) return null;
+      // `qualified` runs from the caller's namespace (depth length − 1) out to the global one (depth 0).
+      const hiding = qualified.slice(0, Math.max(0, qualified.length - 1 - aliased.depth));
+      return namespacedFunction(ctx, analysis, [...hiding, `${aliased.path}::${leafName}`], true);
+    }
     return namespacedFunction(ctx, analysis, qualified, true);
   }
   // `using namespace league::util;`: an import naming a namespace, not a file.
@@ -8501,6 +8630,38 @@ function functionThroughNamespace(
   if (declaredImport) return declaredImport.declaredIn ? usingTarget(ctx, analysis, declaredImport) : namespacedFunction(ctx, analysis, [declaredImport.source.replace(/^::/, "")]);
   const candidates = [...(callerNs ? outward(leafName).slice(0, -1) : []), ...directives.map((d) => `${d.source}::${leafName}`)];
   return candidates.length > 0 ? namespacedFunction(ctx, analysis, candidates, true) : null;
+}
+
+/** The named namespace a caller's code sits in (an anonymous namespace's enclosing one), else the file's first. */
+function callerNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string): string | undefined {
+  const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  return callerFn?.namespace ?? callerFn?.scopeNamespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
+}
+
+/**
+ * `fixtures::card(c)` after `namespace fixtures = club::league_internal::fixtures;`: a qualified call whose qualifier is a
+ * namespace alias and whose last name is a class of the namespace the alias names constructs that class — its
+ * constructor's definition, else the class's own constructor, else the class (one declaring none, as a bare
+ * construction links it). Null when the alias names no such class.
+ */
+function constructionThroughAlias(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceSymbol: string,
+  call: CallInfo,
+  leafName: string,
+): { file: string; symbol: string; line: number } | null {
+  const path = call.receiverType?.trim().replace(/^::/, "");
+  if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
+  const aliased = aliasedQualifier(ctx, analysis, call, path, callerNamespace(ctx, analysis, sourceSymbol));
+  if (!aliased || inLibraryNamespace(analysis.language, aliased.path)) return null;
+  const ref = namespacedTypeRef(ctx, `${aliased.path}::${leafName}`, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol));
+  const cls = ref ? ctx.classAt.get(memberKey(ref.typeFile, ref.typeName)) : undefined;
+  if (!ref || !cls) return null;
+  const defined = findMethodInClass(ctx, ref.typeName, ref.typeFile, leafName, analysis.filePath);
+  if (defined) return defined;
+  const ctor = ownConstructor(cls, ctx.languageOf.get(ref.typeFile), true);
+  return ctor ? { file: ref.typeFile, symbol: `${ref.typeName}.${ctor.name}`, line: ctor.line } : { file: ref.typeFile, symbol: ref.typeName, line: cls.line };
 }
 
 /** `from m import *` — every exported name, none spelled out. */

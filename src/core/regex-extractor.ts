@@ -98,6 +98,8 @@ export function extractWithRegex(
   if (typeAliases && typeAliases.length > 0) analysis.typeAliases = typeAliases;
   const collectionTypes = spec.extractCollectionTypes?.(lines);
   if (collectionTypes && collectionTypes.length > 0) analysis.collectionTypes = collectionTypes;
+  const namespaceAliases = spec.extractNamespaceAliases?.(lines);
+  if (namespaceAliases && namespaceAliases.length > 0) analysis.namespaceAliases = namespaceAliases;
   const macros = spec.extractMacros?.(lines, analysis);
   if (macros && macros.length > 0) analysis.macros = macros;
   const packageName = spec.extractPackageName?.(lines, filePath);

@@ -1,0 +1,66 @@
+import type { NamespaceAliasInfo } from "../../../types/analysis.js";
+import { blankStringLiterals } from "../shared/regex-base.js";
+
+/** `namespace lib = home;`, `namespace standings = ::club::table;` — the alias and the namespace path as written. */
+const NAMESPACE_ALIAS = /^\s*namespace\s+([A-Za-z_]\w*)\s*=\s*((?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)\s*;/;
+const NAMESPACE_HEAD = /^\s*(?:inline\s+)?namespace\b(?:\s*([A-Za-z_][\w:]*))?/;
+
+interface Scope {
+  /** A namespace's name (`""` when anonymous); null for any other brace (a class, a function body, a block). */
+  namespace: string | null;
+  /** Aliases declared directly in this block (never a namespace), waiting for its closing line. */
+  aliases?: NamespaceAliasInfo[];
+}
+
+/**
+ * The namespace aliases a C++ file declares (`namespace fixtures = club::league_internal::fixtures;`), each with the named
+ * namespace around it (`declaredIn`, where core looks the target up from, outwards) and, for one inside a function
+ * body or block, the line that block closes on (`endLine`): the alias names the namespace there only. The target
+ * stays as written; core resolves it against the namespaces the project declares.
+ */
+export function extractCppNamespaceAliases(lines: readonly string[]): NamespaceAliasInfo[] {
+  if (!lines.some((l) => /\bnamespace\s+\w+\s*=/.test(l))) return [];
+  const out: NamespaceAliasInfo[] = [];
+  const stack: Scope[] = [];
+  let pending: string | null | undefined;
+  let comment = false;
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    if (comment) {
+      const end = line.indexOf("*/");
+      if (end < 0) continue;
+      line = " ".repeat(end + 2) + line.slice(end + 2);
+      comment = false;
+    }
+    line = blankStringLiterals(line.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+    const open = line.indexOf("/*");
+    if (open >= 0) { line = line.slice(0, open); comment = true; }
+    if (/^\s*#/.test(line)) continue;
+
+    const alias = NAMESPACE_ALIAS.exec(line);
+    if (alias) {
+      const named = stack.filter((s) => s.namespace).map((s) => s.namespace!);
+      const row: NamespaceAliasInfo = { name: alias[1]!, target: alias[2]!.replace(/\s+/g, ""), line: i + 1 };
+      if (named.length > 0) row.declaredIn = named.join("::");
+      out.push(row);
+      const inner = stack.at(-1);
+      if (inner && inner.namespace === null) (inner.aliases ??= []).push(row);
+    }
+    const head = alias ? null : NAMESPACE_HEAD.exec(line);
+    let at = 0;
+    if (head) {
+      pending = head[1] ?? "";
+      at = head.index + head[0].length;
+    }
+    for (let k = at; k < line.length; k++) {
+      const ch = line[k];
+      if (ch === "{") {
+        stack.push({ namespace: pending === undefined ? null : pending });
+        pending = undefined;
+      } else if (ch === "}") {
+        for (const a of stack.pop()?.aliases ?? []) a.endLine = i + 1;
+      } else if (ch === ";" && pending !== undefined) pending = undefined;
+    }
+  }
+  return out;
+}

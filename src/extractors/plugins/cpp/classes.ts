@@ -707,11 +707,11 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
   return out;
 }
 
-/** `namespace app {` / `namespace app::detail {` — names that qualify free functions. */
+/** `namespace app {` / `namespace app::detail {` — names that qualify free functions (an alias, `namespace lib = app;`, names none here). */
 export function declaredNamespaces(lines: string[]): Set<string> {
   const out = new Set<string>();
   for (const line of lines) {
-    const m = /^\s*(?:inline\s+)?namespace\s+([\w:]+)/.exec(line);
+    const m = /^\s*(?:inline\s+)?namespace\s+([\w:]+)(?![\w:]|\s*=)/.exec(line);
     if (m) for (const seg of m[1]!.split("::")) if (seg) out.add(seg);
   }
   return out;

@@ -1,4 +1,4 @@
-import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportInfo, ParamInfo, PropertyInfo, RouteInfo, RouteParamInfo, RouteResponseInfo, ScreenInfo, DataSourceInfo, EntityRelation, Language, SubComponentInfo, InteractiveElementInfo, DiBinding, EntryPointInfo, HttpClientRegistration, PathArgCall, TypeAliasInfo, MacroInfo, FileAnalysis, UiComponentInfo } from "../../../types/analysis.js";
+import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportInfo, ParamInfo, PropertyInfo, RouteInfo, RouteParamInfo, RouteResponseInfo, ScreenInfo, DataSourceInfo, EntityRelation, Language, SubComponentInfo, InteractiveElementInfo, DiBinding, EntryPointInfo, HttpClientRegistration, PathArgCall, TypeAliasInfo, NamespaceAliasInfo, MacroInfo, FileAnalysis, UiComponentInfo } from "../../../types/analysis.js";
 
 import { holdBareNoiseCall, holdNoiseCall } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
@@ -332,6 +332,8 @@ export interface RegexLangSpec {
   extractTypeAliases?: (lines: string[]) => TypeAliasInfo[];
   /** The types the file declares as a collection of another type (`FileAnalysis.collectionTypes`). */
   extractCollectionTypes?: (lines: string[]) => TypeAliasInfo[];
+  /** Namespace aliases the file declares (C++ `namespace lib = club::lib;`) → `FileAnalysis.namespaceAliases`. */
+  extractNamespaceAliases?: (lines: string[]) => NamespaceAliasInfo[];
   /** Function-like macros the file defines outside function bodies (C family `#define`) → `FileAnalysis.macros`. */
   extractMacros?: (lines: string[], analysis: FileAnalysis) => MacroInfo[];
   /**

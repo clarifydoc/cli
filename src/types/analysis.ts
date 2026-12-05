@@ -777,6 +777,12 @@ export interface FileAnalysis {
    */
   collectionTypes?: TypeAliasInfo[];
   /**
+   * The namespace aliases the file declares (C++ `namespace fixtures = club::league_internal::fixtures;`), the target as
+   * written. The linker reads a call qualified by the alias (`fixtures::rank(c)`) in the one namespace it names, resolved
+   * from `declaredIn` outwards against the namespaces the project declares. Omitted when the file declares none.
+   */
+  namespaceAliases?: NamespaceAliasInfo[];
+  /**
    * The function-like macros a C-family file `#define`s outside any function body (`#define for_each_club(c, l) \`),
    * which a call of that name in a file that includes this one, or in this one, resolves to when no function of the
    * name is in scope. Not functions: a macro has no body to judge, so dead code, complexity and health never see
@@ -1214,6 +1220,18 @@ export interface MacroInfo {
 }
 
 /** A type alias a file declares: `name` stands for `type`, as written. */
+export interface NamespaceAliasInfo {
+  /** The alias (`fixtures`). */
+  name: string;
+  /** The namespace path it names, as written (`club::league_internal::fixtures`, `table::detail`, a rooted `::club`). */
+  target: string;
+  line: number;
+  /** The named namespace the alias is declared in (`club::league`), where a relative target is looked up from, outwards; absent at file scope. */
+  declaredIn?: string;
+  /** For an alias inside a function body or block, the line that block closes on: the alias names the namespace up to there only. */
+  endLine?: number;
+}
+
 export interface TypeAliasInfo {
   name: string;
   type: string;

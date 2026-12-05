@@ -14,6 +14,7 @@ import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
 import { extractCFamilyLocalTypes, keepTypeScopes } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppRangeBindings } from "./collection-element.js";
 import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
+import { extractCppNamespaceAliases } from "./namespace-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-family-code.js";
 import { callChainPatterns } from "../shared/call-chains.js";
@@ -414,6 +415,8 @@ export const cppSpec: RegexLangSpec = {
   extractLocalTypes: (body, fn) => extractCFamilyLocalTypes(body, fn.params, cppCollectionElement, cppRangeBindings),
   // `using Ride = Car;`, `typedef struct car car_t;`: core types a receiver declared with the alias by what it names.
   extractTypeAliases: extractCFamilyTypeAliases,
+  // `namespace fixtures = club::league_internal::fixtures;`: core reads a call qualified by the alias in the namespace it names.
+  extractNamespaceAliases: extractCppNamespaceAliases,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition (and, through
   // `MacroInfo.calls`, to the calls its body makes).
   extractMacros: (lines, analysis) => extractCFamilyMacros(lines, analysis, true),
