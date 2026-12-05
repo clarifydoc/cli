@@ -417,13 +417,15 @@ export class Top {}`);
     expect(classes.map((c: { name: string; methods: { name: string }[] }) => `${c.name}[${c.methods.map((m) => m.name)}]`).sort()).toEqual(["Bill[total]", "InNs[run]", "Top[]"]);
   });
 
-  it("gives a class in a legacy `module` block or a `declare namespace` the owner, and a string-named module none", async () => {
+  it("gives a class in a legacy `module` block or a `declare namespace` the owner, and reads no augmentation", async () => {
+    // `declare module "league" { … }` merges into the module it names (real-repo FP: an augmented interface in a
+    // type test shadowed the model's own and cost its type-argument links), so it declares no class here.
     const classes = await classesOf(`
 module Kit { export class Club {} }
 declare namespace Pit { class Car {} }
-declare module "league" { class Match {} }
+declare module "league" { class Match {} interface MatchFields { extra?: boolean } }
 class Player {}`);
-    expect(classes.map((c: { name: string; owner?: string }) => `${c.owner ? c.owner + "." : ""}${c.name}`).sort()).toEqual(["Kit.Club", "Match", "Pit.Car", "Player"]);
+    expect(classes.map((c: { name: string; owner?: string }) => `${c.owner ? c.owner + "." : ""}${c.name}`).sort()).toEqual(["Kit.Club", "Pit.Car", "Player"]);
   });
 });
 

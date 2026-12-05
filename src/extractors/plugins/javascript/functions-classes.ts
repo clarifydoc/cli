@@ -3509,7 +3509,11 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     // or exported) holds classes like a module does.
     if (node.type === "ambient_declaration") {
       // `declare namespace Kit { … }` / `declare module Kit { … }`: the block is read as the one without `declare`.
-      for (const inner of node.namedChildren) if (inner.type === "internal_module" || inner.type === "module") this.collectJsClassLike(inner, classes, isExported);
+      // `declare module "league" { interface Club {…} }` augments another module's declarations (they merge into
+      // the ones it names), so it declares no class of this file.
+      for (const inner of node.namedChildren) {
+        if ((inner.type === "internal_module" || inner.type === "module") && inner.childForFieldName("name")?.type !== "string") this.collectJsClassLike(inner, classes, isExported);
+      }
       return;
     }
     const ns = node.type === "expression_statement" && node.namedChild(0)?.type === "internal_module" ? node.namedChild(0)! : node;
