@@ -104,6 +104,8 @@ export function extractWithRegex(
   if (macros && macros.length > 0) analysis.macros = macros;
   const packageName = spec.extractPackageName?.(lines, filePath);
   if (packageName) analysis.packageName = packageName;
+  const projectGlobals = spec.extractProjectGlobals?.(lines, analysis.classes, analysis.functions, filePath);
+  if (projectGlobals && projectGlobals.length > 0) analysis.projectGlobals = projectGlobals;
   const packageClause = spec.extractPackageClause?.(lines);
   if (packageClause) analysis.packageClause = packageClause;
   const messageHandlers = spec.extractMessageHandlers?.(lines);

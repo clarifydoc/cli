@@ -10,7 +10,7 @@ import { VB_DOCS } from "../../shared/doc-comment-specs.js";
  * Extensions `.vb`, `.bas`, `.cls`, `.frm`, `.vbs`; `parsing: "regex"`; `family: "dotnet"`;
  * `caseInsensitiveNames: true` (`_repo.save` calls the declared `Save`); `typesSpanFiles: true` (`Partial Class`
  * splits one type across files); `packageEcosystems: ["nuget"]`; `projectMarkers` `**\/*.vbproj` (kind `dotnet`,
- * priority 30); generated files `*.Designer.vb`; `externalNamespaceRoots` `System`, `Microsoft`. Member effects:
+ * priority 30) and `**\/*.vbp` (kind `vb6`, priority 35); generated files `*.Designer.vb`; `externalNamespaceRoots` `System`, `Microsoft`. Member effects:
  * Visual Basic types found only in the writer's directory (`typesSpanFiles` without `typesBeyondDirectory`) are
  * looked up as written.
  *
@@ -39,5 +39,7 @@ export const vbManifest: LanguagePluginManifest = {
   // Files that mark a sub-project root (core's project detector); a lower `priority` wins a directory holding several kinds.
   projectMarkers: [
     { pattern: "**/*.vbproj", kind: "dotnet", priority: 30 },
+    // VB6: a project file lists the forms and modules whose procedures share one global scope.
+    { pattern: "**/*.vbp", kind: "vb6", priority: 35 },
   ],
 };

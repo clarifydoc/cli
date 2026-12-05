@@ -165,6 +165,8 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
  *   files sharing its stem, `declarationExtensions`; a `static` body never), a wildcard import's exports, the
  *   caller's package directory (`directoryScope`: the one non-test sibling declaring it), a module named by its
  *   DECLARED name.
+ * - A procedure of the project's global scope (`FileAnalysis.projectGlobals`: a VB6 standard module's, a VB.NET `Module`'s),
+ *   bare or through its module's name, when no scope of the caller answers.
  * - Unique-global-leaf, evidenced and import-blind. Imported files come from the language's
  *   `resolveImport`/`importedFile` rule, else the generic path rules; a barrel hands on what it imports, three
  *   deep; a loader finding files by the constants they define adds them (`autoloadedFiles`); where imports name
@@ -2929,6 +2931,8 @@ interface LinkContext {
   samePackageIndex?: Map<string, string[]>;
   /** Files per directory (with trailing `/`), built on first use by `directoryScope` languages. */
   directoryFiles?: Map<string, string[]>;
+  /** `FileAnalysis.projectGlobals` by sub-project, language and (folded) name, built on first use. */
+  projectGlobalIndex?: Map<string, Array<{ file: string; symbol: string; module?: string }>>;
   /** Names some project function or method bears, built on first use. */
   callableNames?: Set<string>;
   /** `${family}\0${package}` → the files declaring it (`importsNamePackages`), built on first use. */
@@ -7891,6 +7895,14 @@ function resolveCallToDefinitionBody(
     if (hit) return mkLink(hit.file, hit.def.name, hit.def.line, hit.named ? "EXTRACTED" : "INFERRED", "import-file");
   }
 
+  // ── Strategy 6d2: a procedure the project's global scope holds ──
+  // A VB6 standard module's `Public Sub LogIt` and a VB.NET `Module`'s member are callable from any file of the
+  // project, bare or through the module's name (`FileAnalysis.projectGlobals`), when no scope of the caller answers.
+  if (!def && !reference && !call.withMember && call.kind === "internal" && analysis.projectId !== undefined) {
+    const hit = projectGlobalMember(ctx, analysis, sourceSymbol, isQualified ? (parts.length === 2 ? parts[0]!.trim() : null) : "", leafName, call.line);
+    if (hit) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "direct");
+  }
+
   // ── Strategy 6e: a bare call of a function-like macro (`#define for_each_club(c, l) …`) ──
   // After every real function: a macro is only what a call falls back on when no function of the name is in scope,
   // and only through the file itself or the headers it includes (`importsShareScope`) — never by name project-wide.
@@ -9378,6 +9390,50 @@ function directoryFunctionUncached(
     found = { file, def };
   }
   return found;
+}
+
+/**
+ * The one procedure of the caller's sub-project and language that `FileAnalysis.projectGlobals` puts in the global
+ * scope under `name` (bare call, `head` ""), or in module `head` (`Helpers.LogIt`). Two procedures of the name, a
+ * caller whose own class (or a base) declares the name, and a parameter, local or field of the head's name decide
+ * nothing: the caller's scopes come before the project's.
+ */
+function projectGlobalMember(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceSymbol: string,
+  head: string | null,
+  name: string,
+  line: number,
+): { file: string; symbol: string; line: number } | null {
+  if (head === null) return null;
+  const fold = callablesFoldCase(analysis.language);
+  const key = (n: string) => (fold ? n.toLowerCase() : n);
+  if (!ctx.projectGlobalIndex) {
+    const index = new Map<string, Array<{ file: string; symbol: string; module?: string }>>();
+    for (const a of ctx.analyses) {
+      for (const g of a.projectGlobals ?? []) {
+        const k = `${a.projectId}\0${a.language}\0${callablesFoldCase(a.language) ? g.name.toLowerCase() : g.name}`;
+        const list = index.get(k) ?? index.set(k, []).get(k)!;
+        if (!list.some((e) => e.file === a.filePath && e.symbol === g.symbol)) list.push({ file: a.filePath, symbol: g.symbol, ...(g.module ? { module: g.module } : {}) });
+      }
+    }
+    ctx.projectGlobalIndex = index;
+  }
+  const entries = ctx.projectGlobalIndex.get(`${analysis.projectId}\0${analysis.language}\0${key(name)}`)?.filter((e) => head === "" || (e.module !== undefined && key(e.module) === key(head)));
+  if (!entries || entries.length !== 1) return null;
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const bound = (n: string) => !!callable && (callable.params.some((p) => key(p.name) === key(n)) || !!callable.localTypes?.some((l) => key(l.name) === key(n)));
+  if (head === "" ? bound(name) : bound(head)) return null;
+  const owner = callerClass(ctx, analysis, sourceSymbol, line);
+  if (owner) {
+    const cls = analysis.classes.find((c) => c.name === owner);
+    const holds = (n: string) => !!cls && (cls.methods.some((m) => key(m.name) === key(n)) || cls.properties.some((p) => key(p.name) === key(n)));
+    if (head === "" ? holds(name) || !!findMethodInClass(ctx, owner, analysis.filePath, name) : holds(head)) return null;
+  }
+  const [entry] = entries;
+  const def = symbolIn(ctx, entry!.file, entry!.symbol);
+  return def ? { file: entry!.file, symbol: def.name, line: def.line } : null;
 }
 
 /** The other files of `analysis`'s sub-project that declare its package (`packageScope`), whatever their folder. */

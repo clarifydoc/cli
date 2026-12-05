@@ -5,6 +5,7 @@ import { vbMemberEffects } from "./member-effects.js";
 import { extractWinFormsScreens } from "./winforms-screens.js";
 import { extractVbDataSources } from "./data-sources.js";
 import { extractVbRoutes } from "./routes.js";
+import { extractVbProjectGlobals, markVbLocalCalls } from "./module-members.js";
 import { readVbType, splitVbAttributes } from "./request-schema.js";
 import {
   extractVbDiBindings,
@@ -292,6 +293,10 @@ const vbBase: RegexLangSpec = {
       },
     },
   ],
+
+  extractProjectGlobals: extractVbProjectGlobals,
+  // A local or parameter of a procedure's name is what a bare call of it names, never a module procedure.
+  markLocalCalls: markVbLocalCalls,
 
   extractRoutes: (lines, classes) => extractVbRoutes(lines, classes, vbBase),
 

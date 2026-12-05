@@ -8,12 +8,14 @@ Reads Visual Basic — VB.NET (`.vb`), VB6 (`.bas`, `.cls`, `.frm`) and VBScript
 - [index.ts](index.ts) — the `RegexLangSpec`: `.vbs` `topLevelCalls`, `notAfter` call patterns, attribute reading, logical statements.
 - [control-flow.ts](control-flow.ts) — `blockDelta`/`blockClose`/`inlineGuard` for the shared regex CFG scanner.
 - [routes.ts](routes.ts) — ASP.NET attribute routing in VB. [request-schema.ts](request-schema.ts) — wire shapes. [winforms-screens.ts](winforms-screens.ts) — designer-code screens. [data-sources.ts](data-sources.ts) — API call sites. [di.ts](di.ts) — container registrations and typed locals. [reachability.ts](reachability.ts) — C#-shaped model.
+- [module-members.ts](module-members.ts) — `FileAnalysis.projectGlobals` (the public members of a VB.NET `Module`, the public procedures of a VB6 `.bas`, with `Attribute VB_Name` as the module name) and `markVbLocalCalls` (`CallInfo.boundLocally` for a call of a name the procedure declares or takes, `CallInfo.withMember` for `.Name(` in a `With` block; a type after `New` is never marked). Core decides which call reaches which.
 - [meta.ts](meta.ts) — runtime tier.
 
 Each file's header comment holds its rules.
 
 ## Rules
 
+- A VB6 project file (`*.vbp`) is a sub-project root (kind `vb6`): module procedures are global to one project only.
 - A VB project loads the C# plugin (its `dispatchLanguages`) so the UI-bridge resolver runs.
 - A `CallPattern` anchored at a statement start sets `notAfter` so continuation lines are not calls; keywords are case-insensitive everywhere.
 

@@ -858,6 +858,13 @@ export interface FileAnalysis {
    */
   serverListens?: ServerListen[];
   /**
+   * Procedures this file puts in its project's global scope, callable from any file of the same project without an
+   * import (a VB.NET `Module`'s public members, a VB6 standard module's public procedures). A bare call no scope
+   * of the caller answers reaches the one project-wide procedure of that name, and `Module.Name(…)` the one the
+   * module of that name holds. Omitted for a file that declares none.
+   */
+  projectGlobals?: ProjectGlobal[];
+  /**
    * State-store modules this file registers by name (Vuex `modules: { contacts }`
    * in `createStore({…})` or in a module's own definition): the namespace a
    * dispatch key starts with → the identifier holding the module, as written.
@@ -1198,6 +1205,15 @@ export interface InlineModuleSpan {
 }
 
 /** A name a module binds at its top level and the lines it owns (`FileAnalysis.moduleNames`). */
+/** A procedure in the project-wide scope (`FileAnalysis.projectGlobals`): the name a bare call writes, the symbol it is, and the module that also names it. */
+export interface ProjectGlobal {
+  name: string;
+  /** The symbol as the file's `functions` / class methods spell it (`LogIt` for a free function, `Helpers.LogIt` for a member). */
+  symbol: string;
+  /** The module's own name, which a qualified call may write before the procedure (`Helpers.LogIt`). */
+  module?: string;
+}
+
 /** A server a file starts (`FileAnalysis.serverListens`): its line, and its port when a literal states it. */
 export interface ServerListen {
   line: number;
@@ -1453,6 +1469,12 @@ export interface CallInfo {
    * function of that name. Only a function nested in reach may answer it.
    */
   boundLocally?: true;
+  /**
+   * The call is written with its receiver left out, `.Name(…)` inside a `With` block: a member of the block's
+   * object. The name is not a bare call, so no procedure of the project's global scope
+   * (`FileAnalysis.projectGlobals`) answers it.
+   */
+  withMember?: true;
   /**
    * The head of a dotted call is a parameter, local, loop or catch binding at this site (`function run(cache) {
    * cache.get(k) }` beside a module-level `const cache = { get() {} }`): the call is on that value, so the member

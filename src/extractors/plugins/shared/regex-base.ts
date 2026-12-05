@@ -305,6 +305,8 @@ export interface RegexLangSpec {
   extractModuleBindings?: (lines: string[]) => import("../../../types/analysis.js").ModuleBindingInfo[];
   /** Variables the file declares at its package's top level, typed or not (`FileAnalysis.packageVariables`). */
   extractPackageVariables?: (lines: string[]) => Array<{ name: string; line: number }>;
+  /** Procedures the file puts in its project's global scope (`FileAnalysis.projectGlobals`). Runs after the functions and classes are known. */
+  extractProjectGlobals?: (lines: string[], classes: ClassInfo[], functions: FunctionInfo[], filePath: string) => import("../../../types/analysis.js").ProjectGlobal[];
   /** The name in the file's package clause, where it splits a directory's files into packages (`FileAnalysis.packageClause`). */
   extractPackageClause?: (lines: string[]) => string | null;
   /** Function values the file's module-level code holds (`HANDLERS = { save: method(:save) }`) → `FileAnalysis.moduleValueFlow`. Runs after the functions and classes are known. */
