@@ -73,6 +73,16 @@ describe("ranked conversions (C++)", () => {
   });
 });
 
+describe("string class and string view (C++)", () => {
+  it("takes a string argument by its own class first, then by the view it converts to", () => {
+    expect(argFit("basic_string", "basic_string", types, true)).toBe(4);
+    expect(argFit("basic_string", "string_view", types, true)).toBe(3);
+    expect(argFit("string_view", "basic_string", types, true)).toBe(1);
+    expect(bestOverload(["basic_string"], [{ types: ["string_view"], variadic: false }, { types: ["basic_string"], variadic: false }], types, true)).toBe(1);
+    expect(bestOverload(["basic_string"], [{ types: ["string_view"], variadic: false }, { types: ["Club"], variadic: false }], types, true)).toBe(0);
+  });
+});
+
 describe("possibleOverloads", () => {
   const one = (...t: (string | null)[]) => ({ types: t, variadic: false });
   it("keeps every overload no argument misfits where the arguments cannot tell them apart", () => {

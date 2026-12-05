@@ -60,6 +60,8 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
   const fit = plainFit(arg, param, types);
   if (!ranked) return fit;
   if (fit === 3) return 4;
+  // A string class converts to a string view (C++ `std::string` to `std::string_view`): assignable, below an exact match.
+  if (arg === "basic_string" && param === "string_view") return 3;
   if (fit !== 2) return fit;
   // A value kind assignable to another value kind: a promotion, else a conversion.
   return isValueKey(arg) && isValueKey(param!) && !PROMOTES_TO[arg]?.includes(param!) ? 2 : 3;

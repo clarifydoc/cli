@@ -1216,7 +1216,7 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
   // `*club` is `@*club` (a dereferenced variable: the linker takes it only when the variable's type is a class of the project, never an iterator or smart pointer) and `this->club` is the variable `club`.
   if (body.length === 2 && body[0]!.type === CPP14Lexer.Star && body[1]!.type === CPP14Lexer.Identifier) return deref?.(body[1]!.text ?? "") ?? `@*${body[1]!.text}`;
   if (body.length === 3 && body[0]!.type === CPP14Lexer.This && body[1]!.type === CPP14Lexer.Arrow && body[2]!.type === CPP14Lexer.Identifier) return `@${body[2]!.text}`;
-  if (body.length !== 1) return "?";
+  if (body.length !== 1) return convertedKind(body);
   const token = body[0]!;
   const t = (token.text ?? "").toLowerCase();
   switch (token.type) {
@@ -1228,4 +1228,41 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
     case CPP14Lexer.Identifier: return tokens.length === 1 ? `@${token.text}` : "?";
     default: return "?";
   }
+}
+
+/**
+ * What an expression that names its own type states: `static_cast<const char*>(x)` (and the other three casts) is the string
+ * type between the angle brackets (an integer type folds too many spellings to one key and a class name may be a template parameter, so those state nothing), `std::string(x)` / `std::string_view(x)` the string class — a construction of a standard class the call
+ * cannot mean a function of the project's, unlike a bare `Club(x)`, which may be one. `?` for anything else.
+ */
+function convertedKind(body: readonly Token[]): string {
+  const last = body[body.length - 1]!;
+  if (last.type !== CPP14Lexer.RightParen) return "?";
+  const text = body.map((t) => t.text ?? "");
+  // The `(` after the head must close at the last token: `f(a)(b)` and `std::string(a) + b` are not one conversion.
+  const closes = (open: number): boolean => {
+    let depth = 0;
+    for (let i = open; i < text.length; i++) {
+      if (text[i] === "(") depth++;
+      else if (text[i] === ")" && --depth === 0) return i === text.length - 1;
+    }
+    return false;
+  };
+  if (/^(?:static|reinterpret|const|dynamic)_cast$/.test(text[0]!) && text[1] === "<") {
+    let depth = 0;
+    for (let i = 1; i < text.length; i++) {
+      if (text[i] === "<") depth++;
+      else if (text[i] === ">" && --depth === 0) {
+        if (text[i + 1] !== "(" || !closes(i + 1)) return "?";
+        // Only a string type: any other name may be a template parameter (`static_cast<Buffer&&>(b)`), which stands for
+        // anything, and an integer type folds signed and unsigned, widths and aliases to one key (`static_cast<uint64_t>(v)`
+        // inside a wrapper of `int64_t` and `uint64_t` overloads would settle on the wrapper itself).
+        const key = cppOverloadTypeKey(text.slice(2, i).join(" "));
+        return /^(?:string|basic_string|string_view)$/.test(key) ? key : "?";
+      }
+    }
+    return "?";
+  }
+  const head = text[0] === "std" && text[1] === "::" ? text.slice(2, 3).join("") : "";
+  return /^(?:string|string_view|wstring|u8string)$/.test(head) && text[3] === "(" && closes(3) ? cppOverloadTypeKey(head) : "?";
 }

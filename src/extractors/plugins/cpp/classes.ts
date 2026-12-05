@@ -159,6 +159,18 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
 
 /** The type-parameter names of a template head's `<…>` text: `class Player, typename... Ts, int N` → Player, Ts. */
 export function templateParameterNames(params: string): string[] {
+  // Only the name each parameter declares — never a `class X` inside a default argument; a template template parameter's own head is skipped.
+  return templateParameterParts(params).flatMap((part) => {
+    const m = TYPE_PARAMETER.exec(part);
+    return m ? [m[1]!] : [];
+  });
+}
+
+/** One type parameter's declaration (`class Player`, `typename Ts`; a pack's `...` is allowed) — its name is group 1. */
+const TYPE_PARAMETER = /^\s*(?:template\s*<(?:[^<>]|<[^<>]*>)*>\s*)?(?:typename|class)\s*(?:\.\.\.)?\s*(\w+)/;
+
+/** The parameters of a template head's `<…>` text, split at its top-level commas. */
+function templateParameterParts(params: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let current = "";
@@ -168,11 +180,7 @@ export function templateParameterNames(params: string): string[] {
     if (c === "," && depth === 0) { parts.push(current); current = ""; } else current += c;
   }
   parts.push(current);
-  // Only the name each parameter declares — never a `class X` inside a default argument; a template template parameter's own head is skipped.
-  return parts.flatMap((part) => {
-    const m = /^\s*(?:template\s*<(?:[^<>]|<[^<>]*>)*>\s*)?(?:typename|class)\s*(?:\.\.\.)?\s*(\w+)/.exec(part);
-    return m ? [m[1]!] : [];
-  });
+  return parts;
 }
 
 /** The wrappers a type passes through to what it holds: a pointer's pointee, a container's element, a pair's members. */
@@ -246,7 +254,7 @@ function scopedTail(type: string): string {
  * `endLine`), and the type parameters it binds. A head closes at the `>` that balances its `<`, never one inside
  * parentheses (`template<int N = (A > B), class Player>`).
  */
-interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean }
+interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean; /** Every parameter is a plain type parameter (no pack, non-type or template template one), so a name's index is its argument's position. */ positional: boolean }
 
 function templateHeads(lines: readonly string[]): TemplateHead[] {
   const heads: TemplateHead[] = [];
@@ -273,7 +281,7 @@ function templateHeads(lines: readonly string[]): TemplateHead[] {
       }
       text += line.slice(0, closed + 1);
       const names = templateParameterNames(text.slice(1, -1));
-      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)) });
+      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)), positional: templateParameterParts(text.slice(1, -1)).every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
       i = k;
       break;
     }
@@ -389,6 +397,7 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
       if (/\b(?:class|struct)\b/.test(lines[c.line - 1] ?? "") && bound(head, c.line, /\b(?:class|struct)\b/)) owner = c;
     }
     if (owner) {
+      if (head.positional && !head.nested) owner.typeParameterNames = [...head.names];
       const bodyText = lines.slice(owner.line - 1, owner.endLine).join("\n");
       const dependent = dependentTypes(bodyText, head.names, owner.name);
       const word = { test: (type: string) => namesTemplateParameter(type, head.names, declaresClass) || (dependent.size > 0 && dependent.has(scopedTail(type))) };

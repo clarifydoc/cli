@@ -1807,7 +1807,7 @@ function buildSymbolIndex(
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: boolean; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; span?: [number, number] };
+  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: boolean; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -1826,6 +1826,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(owner?.typeParameters?.length ? { typeParameters: new Set(owner.typeParameters) } : {}),
+      // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
+      ...(owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
       ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number] } : {}) });
   };
@@ -1912,6 +1914,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const first = JSON.stringify(results[0]);
     return results.every((r) => JSON.stringify(r) === first) ? results[0] : undefined;
   };
+  /** The type a call's receiver variable is declared with, as a class and its template arguments (`ops.push(x)` on `Queue<match> ops`). */
+  const receiverArguments = (site: Site): { name: string; args: string[] } | null => {
+    const head = /^(?:this(?:\.|->))?(\w+)(?:\.|->)\w+$/.exec(site.call.name)?.[1];
+    const declared = head ? declaredVariableType(head, site, (t) => typesOf().ancestors(t) !== null) : null;
+    const parsed = declared ? parseGenericType(declared) : null;
+    return parsed && parsed.args.length > 0 ? parsed : null;
+  };
   const chooseAt = (list: Overload[], site: Site): { line: number } | { tie: number; lines: number[] } | undefined => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
@@ -1930,14 +1939,28 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
       const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, typeKey, (t) => typesOf().ancestors(t) !== null) : k));
+      const received = receiverArguments(site);
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
         // `T` (the same letter passed on, `Save(t)` inside the class, still matches exactly).
         types: o.params.map((p, a) => {
+          // A class template's parameter, bound by the receiver's declared type (`Queue<match> ops; ops.push(item)`): its argument.
+          const bound = !p.type && received && o.classParameters && received.name === o.owner && received.args.length === o.classParameters.length ? boundParameter(p.typeAsWritten, o.classParameters, received.args) : null;
+          // The binding is an inference from the receiver: it ranks the overload when the argument is that type or a known subtype of it,
+          // and never counts against one (an argument class the hierarchy cannot place, a nested class, may well derive from it).
+          if (bound) {
+            const boundKey = typeKey(bound);
+            return kinds[a] === boundKey || typesOf().ancestors(kinds[a] ?? "")?.names.has(boundKey) ? boundKey : null;
+          }
           // A parameter a template head left untyped but writes as a type over another (`std::unique_ptr<Base>&&`) still
           // says what it takes, outermost: a pointer to a class is no such wrapper. Its arguments stay unread.
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
           const key = typeKey(p.type);
+          // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
+          // parameter's own type parameters may stand for. Unknown, never a misfit.
+          // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
+          const headOf = (k: string): string => k.replace(/<.*$/s, "");
+          if (kinds[a] && kinds[a] !== key && (key.includes("<") || kinds[a]!.includes("<")) && headOf(kinds[a]!) === headOf(key)) return null;
           return o.typeParameters?.has(p.type.trim().replace(/\?$/, "")) && kinds[a] !== key ? null : key;
         }),
         variadic: o.variadic,
@@ -2048,15 +2071,30 @@ function constructedType(locals: readonly { type: string; from?: string }[] | un
   return name && isProjectClass(name) ? name : undefined;
 }
 
+/**
+ * What a class template's parameter, written bare as a parameter's type (`Item*`, `const Item&`), is bound to by the
+ * receiver's template arguments; null for any other spelling (`Item<int>`, `Item**`, a name the class does not bind).
+ */
+function boundParameter(written: string | undefined, names: readonly string[], args: readonly string[]): string | null {
+  const bare = written?.replace(/\b(?:const|volatile)\b/g, " ").replace(/\s*[&*]\s*/g, " ").trim();
+  const at = bare ? names.indexOf(bare) : -1;
+  return at >= 0 && !/[&*]\s*[&*]/.test(written!) ? args[at]! : null;
+}
+
+/** The type a variable is declared with, as written: the calling function's parameter, typed local, then its class's field. */
+function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, isProjectClass: (t: string) => boolean): string | null | undefined {
+  return site.fn.params.find((p) => p.name === name && !p.isReceiver)?.type
+    ?? site.fn.localTypes?.find((l) => l.name === name && l.type)?.type
+    ?? constructedType(site.fn.localTypes?.filter((l) => l.name === name), isProjectClass)
+    ?? site.cls?.properties.find((p) => p.name === name)?.type;
+}
+
 /** A variable argument's type key, from the calling function's parameters and typed locals, then its class's fields; `?` when none declares it. */
 function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, typeKey: (t: string) => string, isProjectClass: (t: string) => boolean): string {
   // `*name`: what a pointer to a class points at; an iterator or a smart pointer states nothing the overloads compare.
   const dereferenced = written.startsWith("*");
   const name = dereferenced ? written.slice(1) : written;
-  const declared = site.fn.params.find((p) => p.name === name && !p.isReceiver)?.type
-    ?? site.fn.localTypes?.find((l) => l.name === name && l.type)?.type
-    ?? constructedType(site.fn.localTypes?.filter((l) => l.name === name), isProjectClass)
-    ?? site.cls?.properties.find((p) => p.name === name)?.type;
+  const declared = declaredVariableType(name, site, isProjectClass);
   const key = declared ? typeKey(declared) : "?";
   return dereferenced && !isProjectClass(key) ? "?" : key;
 }

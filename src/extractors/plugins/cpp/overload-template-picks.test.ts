@@ -3,6 +3,7 @@ import { readCpp } from "./antlr.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
+import { scanFiles } from "../../../core/scan-testkit.js";
 
 beforeAll(async () => {
   await ensureLanguagesLoaded(["cpp"]);
@@ -124,4 +125,152 @@ describe("C++ fixed-arity overload beside a parameter pack", () => {
     const links = buildSymbolLinks([read(PACK_BESIDE_FIXED, "league/blow.h")]).filter((l) => l.callName.endsWith("blow") && l.sourceSymbol === "match");
     expect(links.map((l) => [l.sourceLine, l.targetLine])).toEqual([[8, 4], [9, 6]]);
   });
+});
+
+// (real-repo FP) a queue template whose `push` takes its own parameter's pointer, beside a member template taking another queue.
+const QUEUE_HEADER = `#pragma once
+namespace league {
+typedef Fixture match;
+template <typename Item>
+class Queue {
+public:
+  void push(Item* item) { last_ = item; }
+  template <typename OtherMatch>
+  void push(Queue<OtherMatch>& other) { last_ = 0; }
+  Item* last_;
+};
+class Friendly : public match {};
+class Cup : public match {};
+}
+`;
+
+const QUEUE_USER = `#include "queue.h"
+namespace league {
+void fromPointer(Queue<match>& ops, Friendly* f) {
+  ops.push(f);
+}
+void fromLocal(Queue<match>& ops) {
+  while (Cup* c = ops.last_) {
+    ops.push(c);
+  }
+}
+void fromQueue(Queue<match>& ops, Queue<Friendly>& other) {
+  ops.push(other);
+}
+void unknown(Queue<match>& ops) {
+  ops.push(next());
+}
+}
+`;
+
+describe("C++ overloads of a class template, bound by the receiver's declared type", () => {
+  it("binds the class parameters in order and states them on the class", () => {
+    const queue = read(QUEUE_HEADER, "league/queue.h").classes.find((c) => c.name === "Queue");
+    expect(queue?.typeParameterNames).toEqual(["Item"]);
+  });
+
+  it("takes the pointer overload for a pointer argument and the template one for a queue", async () => {
+    const scan = await scanFiles({ "league/queue.h": QUEUE_HEADER, "league/use.cc": QUEUE_USER });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "league/use.cc" && l.callName.endsWith("push"));
+      const at = (line: number) => links.filter((l) => l.sourceLine === line);
+      // The argument's class derives from a name the project does not declare (a typedef): its fit to a queue is unknown, to the bound `match` a subtype.
+      for (const line of [4, 8]) expect(at(line).map((l) => [l.targetLine, l.confidence !== "AMBIGUOUS"])).toEqual([[7, true]]);
+      expect(at(12).map((l) => l.targetLine)).toEqual([9]);
+      // Nothing is known of the argument: both overloads stay the family.
+      expect(at(15).map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
+    } finally {
+      await scan.done();
+    }
+  }, 60000);
+});
+
+// (real-repo FP) overloads taking `const char*`, `const std::string&` and `std::string_view`, the first calling the next with a conversion.
+const CONVERT_HEADER = `#pragma once
+#include <string>
+#include <string_view>
+namespace league {
+struct Kickoff {};
+Kickoff parse(const char* text);
+Kickoff parse(const std::string& text);
+Kickoff parse(std::string_view text);
+}
+`;
+
+const CONVERT_SOURCE = `#include "parse.h"
+namespace league {
+Kickoff parse(const char* text)
+{
+  return parse(std::string(text));
+}
+
+Kickoff parse(const std::string& text)
+{
+  Kickoff k;
+  return k;
+}
+
+Kickoff parse(std::string_view text)
+{
+  return parse(std::string(text));
+}
+
+Kickoff cast(int n)
+{
+  return parse(static_cast<const char*>(nullptr));
+}
+
+template <typename Buffer>
+Kickoff forward(Buffer& b)
+{
+  return parse(static_cast<Buffer&&>(b));
+}
+}
+`;
+
+describe("C++ argument that states its own type", () => {
+  it("reads a std::string construction and a cast as that type, so a call never lands on the function it is made from", () => {
+    const links = buildSymbolLinks([read(CONVERT_HEADER, "league/parse.h"), read(CONVERT_SOURCE, "league/parse.cc")]).filter((l) => l.sourceFile === "league/parse.cc" && l.callName === "parse");
+    const at = (line: number) => links.filter((l) => l.sourceLine === line);
+    expect(at(5).map((l) => l.targetLine)).toEqual([8]);
+    expect(at(16).map((l) => l.targetLine)).toEqual([8]);
+    expect(at(21).map((l) => l.targetLine)).toEqual([3]);
+    // A cast to a template parameter states no type: the call stays the family of all three.
+    expect(at(27).map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 3]]);
+  });
+});
+
+// (real-repo FP) a copy constructor beside a converting one taking the same template under other arguments.
+const BOX_HEADER = `#pragma once
+namespace league {
+template <typename Item>
+class Box {
+public:
+  Box(const Box& other) {}
+  template <typename Other>
+  Box(const Box<Other>& other) {}
+};
+struct Garage {};
+}
+`;
+
+const BOX_USER = `#include "box.h"
+namespace league {
+void copyBox(Box<Garage>& first) {
+  Box<Garage> second(first);
+  Box<Garage> third = Box<Garage>(first);
+}
+}
+`;
+
+describe("C++ copy and converting constructors of a class template", () => {
+  it("never settles on the converting constructor for an argument of the class's own instantiation", async () => {
+    const scan = await scanFiles({ "league/box.h": BOX_HEADER, "league/use.cc": BOX_USER });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "league/use.cc" && l.targetFile === "league/box.h" && l.sourceLine >= 4);
+      expect(links.filter((l) => l.targetLine === 8 && l.confidence !== "AMBIGUOUS")).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  }, 60000);
 });
