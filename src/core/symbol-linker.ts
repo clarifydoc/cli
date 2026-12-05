@@ -2839,6 +2839,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
+  /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
+  functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
   /** `usingTarget` per using-declaration (null: it names nothing). */
   usingTargets?: Map<ImportInfo, { file: string; def: SymbolDef } | null>;
   /** `qualifiedTypeRef`: per declaring file and package, each directory's matching depth with the file's imports of that package. */
@@ -9804,7 +9806,7 @@ function chainPoint(
     // `open_tally().__enter__()`: the function states what entering its result gives.
     const called = receiver[1]?.call && runHasResultHops(ctx) ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
     const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
-    point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1, literalsFor(literals, head)))
+    point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1, literalsFor(literals, head), { analysis, symbol: sourceSymbol }))
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
       ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
@@ -9870,7 +9872,7 @@ function chainPoint(
         resolvingPackageCalls.delete(guard);
       }
       if (link && link.relation === "calls") {
-        point = returnedPoint(ctx, instanceReturn(symbolIn(ctx, link.targetFile, link.targetSymbol)), link.targetFile, { typeName: "", typeFile: null, consumer });
+        point = returnedPoint(ctx, instanceReturn(linkedDef(ctx, link)), link.targetFile, { typeName: "", typeFile: null, consumer });
         rest = rest.slice(1);
       }
     }
@@ -10254,7 +10256,7 @@ function importedFunctionResult(
 ): InjectionPoint | null {
   const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
   if (!link) return null;
-  const def = symbolIn(ctx, link.targetFile, link.targetSymbol);
+  const def = linkedDef(ctx, link);
   return returnedPoint(ctx, instanceReturn(def), link.targetFile, { typeName: "", typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, link.targetFile, def, consumer, awaited);
 }
@@ -10265,7 +10267,7 @@ function importedFunctionResult(
  * member of the name ({@link ownClassLacks}).
  */
 function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, name: string, awaited: boolean): InjectionPoint | null {
-  const def = symbolIn(ctx, sourceFile, name);
+  const def = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, name) ?? symbolIn(ctx, sourceFile, name);
   if (!def || def.name !== name) return null;
   // The enclosing class's own member of that name is the call's target, however little its return type says; a parameter or local of the name is no function of the file.
   if (consumer && symbolIn(ctx, sourceFile, `${consumer}.${name}`)) return null;
@@ -10401,11 +10403,70 @@ function returnedMemberPoint(ctx: LinkContext, file: string, def: SymbolDef | un
 
 /** The definition a bare call reaches: a function of the caller's file, else the one it imports. */
 function calledFunction(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, name: string): { file: string; def: SymbolDef } | null {
-  const own = symbolIn(ctx, sourceFile, name);
+  const own = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, name) ?? symbolIn(ctx, sourceFile, name);
   if (own && own.name === name) return { file: sourceFile, def: own };
   const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
-  const def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+  const def = link ? linkedDef(ctx, link) : undefined;
   return link && def ? { file: link.targetFile, def } : null;
+}
+
+/**
+ * The definition a resolved link lands on, for reading what the function returns. The symbol index keeps one entry
+ * per name (the last declaration, its result merged with the others'); where the link names another declaration of
+ * that name (a nested namesake, one overload the arguments chose) that declaration's own entry stands, so a function
+ * declared later never types a call that links to an earlier one. A link that fits several overloads
+ * (`overloadsFit`), or lands on a method, keeps the name's entry.
+ */
+function linkedDef(ctx: LinkContext, link: Pick<SymbolLink, "targetFile" | "targetSymbol" | "targetLine" | "overloadsFit">): SymbolDef | undefined {
+  const named = symbolIn(ctx, link.targetFile, link.targetSymbol);
+  if (!named || named.line === link.targetLine || link.overloadsFit) return named;
+  const dot = link.targetSymbol.lastIndexOf(".");
+  if (dot > 0 && ctx.classAt.has(memberKey(link.targetFile, link.targetSymbol.slice(0, dot)))) return named;
+  const analysis = analysisByFileOf(ctx).get(link.targetFile);
+  const fn = analysis?.functions.find((f) => f.line === link.targetLine && (f.name === link.targetSymbol || f.name === link.targetSymbol.slice(dot + 1)));
+  return analysis && fn && fn.name === named.name ? functionDef(analysis, fn) : named;
+}
+
+/**
+ * The function of the caller's own file the bare call `name(…)` at the head of a chain links to, as the call's
+ * link states it ({@link linkedDef}): where the file declares the name twice (a function nested in another, one
+ * overload of several) the call's target is the declaration the link chose, which the name's last entry may not be.
+ * The calls written for the name are those on the chain's line, else any in the caller; they must agree on one
+ * target. Undefined where the call is unlinked, links elsewhere or to several overloads, or the calls disagree: the
+ * name's entry then answers, as it does for any unlinked call.
+ */
+function linkedHeadDef(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, name: string): SymbolDef | undefined {
+  const named = symbolIn(ctx, sourceFile, name);
+  if (!named || named.name !== name) return undefined;
+  // Only a name the file declares more than once can pick another declaration than the index's.
+  let counts = (ctx.memos.functionNameCounts ??= new Map()).get(analysis);
+  if (!counts) {
+    counts = new Map();
+    for (const f of analysis.functions) counts.set(f.name, (counts.get(f.name) ?? 0) + 1);
+    ctx.memos.functionNameCounts.set(analysis, counts);
+  }
+  if ((counts.get(name) ?? 0) < 2) return undefined;
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const written = callable?.calls.filter((c) => c.name === name && (c.kind === "internal" || c.kind === "cross-file"));
+  if (!callable || !written?.length) return undefined;
+  const site = ctx.chainSite;
+  const atLine = site && site.file === sourceFile && site.symbol === sourceSymbol ? written.filter((c) => c.line === site.line) : [];
+  const guard = `${sourceFile}\0${sourceSymbol}\0${name}()`;
+  if (resolvingPackageCalls.has(guard)) return undefined;
+  resolvingPackageCalls.add(guard);
+  try {
+    let found: SymbolDef | undefined;
+    for (const call of atLine.length > 0 ? atLine : written) {
+      const link = resolveCallToDefinition(sourceFile, sourceSymbol, call, analysis, ctx);
+      if (!link || (link.relation !== undefined && link.relation !== "calls") || link.targetFile !== sourceFile) return undefined;
+      const def = linkedDef(ctx, link);
+      if (!def || def.name !== name || (found && found.line !== def.line)) return undefined;
+      found = def;
+    }
+    return found;
+  } finally {
+    resolvingPackageCalls.delete(guard);
+  }
 }
 
 /** The definition a bare call of an imported function (or one an include puts in scope) reaches, in another file. */
@@ -10467,12 +10528,12 @@ function passThroughResult(
   depth: number,
 ): InjectionPoint | null {
   if (head.args === undefined) return null;
-  const own = symbolIn(ctx, sourceFile, head.name);
+  const own = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, head.name) ?? symbolIn(ctx, sourceFile, head.name);
   const def = own && own.name === head.name && own.passesThrough !== undefined
     ? own
     : (() => {
         const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, head.name);
-        return link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+        return link ? linkedDef(ctx, link) : undefined;
       })();
   if (def?.passesThrough === undefined && def?.passesElement === undefined) return null;
   // A returned name that is a class is already a type: the plain return-type rule decides.
@@ -10678,14 +10739,14 @@ function genericResult(
   let calleeFile = sourceFile;
   if (qualified) {
     const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, name);
-    def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+    def = link ? linkedDef(ctx, link) : undefined;
     if (!link || !(def?.name === last!.name || def?.name.endsWith(`.${last!.name}`))) return null;
     calleeFile = link.targetFile;
   } else {
-    def = symbolIn(ctx, sourceFile, name);
+    def = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, name) ?? symbolIn(ctx, sourceFile, name);
     if (def?.name !== name) {
       const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name) ?? packageFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
-      def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+      def = link ? linkedDef(ctx, link) : undefined;
       file = link?.targetFile ?? "";
     }
   }
@@ -10853,10 +10914,10 @@ function chainDeclaredType(
     if (last.call) {
       const own = ownClass ? methodDeclaredReturn(ctx, ownClass, last.name) : null;
       if (own) return own;
-      const def = symbolIn(ctx, sourceFile, last.name);
+      const def = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, last.name) ?? symbolIn(ctx, sourceFile, last.name);
       if (def && def.name === last.name && (def.declaredReturn ?? def.returnType)) return { type: (def.declaredReturn ?? def.returnType)!, file: sourceFile };
       const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, last.name) ?? packageFunctionLink(ctx, analysis, sourceFile, sourceSymbol, last.name);
-      const imported = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+      const imported = link ? linkedDef(ctx, link) : undefined;
       const written = imported?.declaredReturn ?? imported?.returnType;
       return link && written ? { type: written, file: link.targetFile } : null;
     }
@@ -10875,7 +10936,7 @@ function chainDeclaredType(
     // `squad.Roster()`: a function an imported package declares, its result as that package's file writes it.
     if (!owner?.typeFile && last.call && prefix.length === 1 && !prefix[0]!.call && typesSpanFiles(analysis.language)) {
       const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, `${prefix[0]!.name}.${last.name}`);
-      const def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
+      const def = link ? linkedDef(ctx, link) : undefined;
       const written = def?.name === last.name ? def.declaredReturn ?? def.returnType : undefined;
       return link && written ? { type: written, file: link.targetFile } : null;
     }
@@ -11302,11 +11363,11 @@ function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, d
  * What the caller's own method `name()` returns: a method of the enclosing
  * class (own or inherited), else a top-level function of the same file.
  */
-function ownMethodResult(ctx: LinkContext, sourceFile: string, consumer: string, name: string, awaited = false, literals?: ChainLiterals): InjectionPoint | null {
+function ownMethodResult(ctx: LinkContext, sourceFile: string, consumer: string, name: string, awaited = false, literals?: ChainLiterals, from?: { analysis: FileAnalysis; symbol: string }): InjectionPoint | null {
   if (consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) {
     return methodResult(ctx, { typeName: consumer, typeFile: sourceFile, member: "", consumer }, name, awaited, undefined, literals);
   }
-  const def = symbolIn(ctx, sourceFile, name);
+  const def = (from ? linkedHeadDef(ctx, from.analysis, sourceFile, from.symbol, name) : undefined) ?? symbolIn(ctx, sourceFile, name);
   if (!def || def.name !== name) return null;
   return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: consumer, typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
