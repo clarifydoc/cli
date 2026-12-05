@@ -9780,7 +9780,7 @@ function wrappedHead(
   hop: ChainSegment | undefined,
   viaSelf: boolean,
 ): InjectionPoint | null {
-  if (!hop || hop.ctor || !valueOutOf(analysis.language)?.takes(hop)) return null;
+  if (!hop || hop.ctor || !(isElementHop(hop) || valueOutOf(analysis.language)?.takes(hop))) return null;
   const key = nameKey(analysis.language, name);
   let type: string | undefined;
   if (!viaSelf) {
@@ -9792,7 +9792,7 @@ function wrappedHead(
       if (locals[0]!.from) {
         // `var c = repo.find(1); c.get().save()`: the call the local is initialized from DECLARES the wrapper.
         const declared = wrapperFromInitializer(ctx, analysis, sourceFile, sourceSymbol, consumer, locals[0]!);
-        return declared ? unwrappedDeclared(ctx, declared, hop, consumer) : null;
+        return declared ? heldOrElement(ctx, declared, hop, consumer) : null;
       }
       if (!locals[0]!.type) return null;
       type = locals[0]!.type;
@@ -9804,10 +9804,27 @@ function wrappedHead(
       }
     }
   }
-  if (type !== undefined) return unwrappedDeclared(ctx, { type, file: sourceFile }, hop, consumer);
+  if (type !== undefined) return heldOrElement(ctx, { type, file: sourceFile }, hop, consumer);
   if (!consumer || !ctx.classAt.has(memberKey(sourceFile, consumer))) return null;
   const field = fieldDeclaredType(ctx, { typeName: consumer, typeFile: sourceFile }, name);
-  return field ? unwrappedDeclared(ctx, field, hop, consumer) : null;
+  return field ? heldOrElement(ctx, field, hop, consumer) : null;
+}
+
+/** Whether a chain segment is the `@element()` hop a plugin writes in a `from` text. */
+const isElementHop = (hop: ChainSegment): boolean => hop.call && hop.name === ELEMENT_HOP;
+
+/**
+ * What `hop` takes out of a declared type: the value a wrapper holds (`unwrappedDeclared`), or for `@element()` the
+ * element of the declared collection (`clubs.@element().league()` over a parameter `List<Club> clubs`), only the
+ * class the hop names when it names one.
+ */
+function heldOrElement(ctx: LinkContext, declared: { type: string; file: string }, hop: ChainSegment, consumer: string): InjectionPoint | null {
+  if (!isElementHop(hop)) return unwrappedDeclared(ctx, declared, hop, consumer);
+  const language = (ctx.languageOf.get(declared.file) ?? "") as Language;
+  const element = declaredElementIn(ctx, language, declared.type, declared.file);
+  const point = element ? returnedPoint(ctx, element.element, element.file, { typeName: "", typeFile: null, consumer }) : null;
+  const named = hop.args?.trim();
+  return point && (!named || receiverTypeName(named, language) === point.typeName) ? point : null;
 }
 
 /**

@@ -87,11 +87,17 @@ const JAVA_RULES: ChainRules = {
     ["mapToDouble", [0]], ["forEachOrdered", [0]], ["sorted", [0, 1]], ["max", [0, 1]], ["min", [0, 1]], ["doOnNext", [0]],
     ["flatMapMany", [0]], ["concatMap", [0]], ["doOnSuccess", [0]], ["subscribe", [0]], ["thenApply", [0]], ["thenAccept", [0]],
     ["thenCompose", [0]], ["ifPresent", [0]], ["ifPresentOrElse", [0]],
+    // Reactor: each hands its lambda the element (`handle`'s second parameter is the sink).
+    ["mapNotNull", [0]], ["filterWhen", [0]], ["flatMapSequential", [0]], ["flatMapIterable", [0]], ["concatMapIterable", [0]],
+    ["switchMap", [0]], ["handle", [0]], ["delayUntil", [0]], ["takeUntil", [0]], ["skipUntil", [0]], ["skipWhile", [0]],
+    ["expand", [0]], ["expandDeep", [0]], ["zipWhen", [0]], ["collectMap", [0]], ["collectMultimap", [0]], ["groupBy", [0]],
+    ["any", [0]], ["all", [0]],
   ]),
   mapCallbacks: new Map<string, readonly number[]>([["forEach", [1]], ["computeIfPresent", [1]], ["replaceAll", [1]]]),
   optionalCallbacks: set(
     "ifPresent", "ifPresentOrElse", "map", "filter", "flatMap", "flatMapMany", "concatMap", "doOnNext", "doOnSuccess", "subscribe",
-    "thenApply", "thenAccept", "thenCompose",
+    "thenApply", "thenAccept", "thenCompose", "mapNotNull", "filterWhen", "flatMapIterable", "delayUntil", "zipWhen", "handle",
+    "expand",
   ),
   valueCallbacks: set(),
 };
@@ -135,6 +141,39 @@ const KOTLIN_RULES: ChainRules = {
 };
 
 export const jvmRules = (language: JkLang): ChainRules => (language === "java" ? JAVA_RULES : KOTLIN_RULES);
+
+/**
+ * Reactor and `Optional` operators whose result holds the same element as their receiver (`switchIfEmpty`,
+ * `blockOptional`, `onErrorResume`): peeled off the source a lambda's parameter is read from, never a chain step of
+ * `ChainRules.keeps` (a project method of one of these names on a typed value keeps its own declared result).
+ */
+const REACTIVE_KEEPS = set(
+  "switchIfEmpty", "defaultIfEmpty", "onErrorResume", "onErrorReturn", "onErrorMap", "onErrorContinue", "doOnError", "doFinally",
+  "doOnSubscribe", "doOnTerminate", "doAfterTerminate", "doOnComplete", "doOnCancel", "doOnRequest", "doOnEach", "doOnDiscard",
+  "cache", "retry", "retryWhen", "timeout", "delayElement", "delayElements", "delaySubscription", "log", "publishOn",
+  "subscribeOn", "share", "hide", "checkpoint", "contextWrite", "metrics", "limitRate", "filterWhen", "sort", "mergeWith",
+  "concatWith", "distinctUntilChanged", "onBackpressureBuffer", "onBackpressureDrop", "blockOptional", "toStream", "toIterable",
+  "flux", "takeUntil", "takeUntilOther", "skipUntil", "skipWhile", "skipLast", "repeat", "delayUntil", "or", "asFlux",
+  "startWith", "onTerminateDetach", "take", "takeLast",
+);
+/** Java's `Flux` to `Mono` of one of its elements; Kotlin's names of these are element reads, so Java only. */
+const JAVA_REACTIVE_PICKS = set("next", "last", "single", "singleOrEmpty", "elementAt");
+
+/**
+ * Static factories wrapping their one argument (`Optional.ofNullable(club)`, `Mono.just(club)`) or the elements of
+ * it (`Flux.fromIterable(clubs)`): the element of the result is that value, or that collection's element.
+ */
+const WRAP_VALUE: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["Optional", set("of", "ofNullable")], ["Mono", set("just", "justOrEmpty")], ["Flux", set("just")], ["Stream", set("of")],
+]);
+const WRAP_ELEMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["Flux", set("fromIterable", "fromStream")]]);
+/** Operators handing on the value their lambda returns, and those handing on the elements of it. */
+const KOTLIN_NOT_PEELED = set("sort", "or", "take", "takeLast", "repeat");
+/** Whether `name` is an operator peeled off a lambda's source in `language` (see {@link REACTIVE_KEEPS}). */
+const peeledOperator = (name: string, language: JkLang): boolean =>
+  language === "java" ? REACTIVE_KEEPS.has(name) || JAVA_REACTIVE_PICKS.has(name) : REACTIVE_KEEPS.has(name) && !KOTLIN_NOT_PEELED.has(name);
+const MAP_LIKE = set("map", "mapNotNull");
+const FLATMAP_LIKE = set("flatMap", "flatMapSequential", "concatMap", "flatMapMany", "switchMap", "flatMapIterable", "concatMapIterable");
 
 const CLASS_NODES: ReadonlySet<string> = set("class_declaration", "enum_declaration", "object_declaration", "record_declaration", "interface_declaration");
 
@@ -417,12 +456,22 @@ export function jvmElementFacts(
     // Kotlin `let`/`also` on a call's result: `it` is the receiver's own type, not an element.
     const scoped = !found && !open && callee && language === "kotlin" && (callee.method === "let" || callee.method === "also");
     names.forEach((n, i) => {
-      const openHere = !n.type && !!open && !!callee && rules.callbacks.get(callee.method)!.includes(i);
-      const type = n.type ?? (found && found.positions.includes(i) ? found.type : null);
+      let openHere = !n.type && !!open && !!callee && rules.callbacks.get(callee.method)!.includes(i);
+      let type = n.type ?? (found && found.positions.includes(i) ? found.type : null);
       let source: LambdaSource | null = null;
+      let resolved = false;
       if (!n.type && callee && i === 0 && (openHere || scoped)) {
         source = openHere ? elementSourceOf(callee.node) : valueSourceOf(callee.node);
-        if (source) bindSource(n.name, source);
+        // A name the method declares (`Optional.ofNullable(club)`, `Flux.fromIterable(clubs)`): its declared type.
+        const bare = source && /^[A-Za-z_$][\w$]*$/.test(source.from) ? table.get(source.from) : undefined;
+        if (source && bare) {
+          const held = !source.element ? bare : bare.kind === "coll" ? elementState(bare, rules) : null;
+          type = held?.kind === "value" && (source.element || bare.kind === "value") ? held.type : null;
+          source = null;
+          openHere = false;
+          resolved = true;
+          bind(n.name, type);
+        } else if (source) bindSource(n.name, source);
         else if (openHere) bindFrom(n.name, keptSource(callee.node), null);
         else bind(n.name, null);
       } else if (openHere) bindFrom(n.name, keptSource(callee!.node), null);
@@ -430,7 +479,7 @@ export function jvmElementFacts(
       if (n.name) {
         lambdaScopes.push({
           name: n.name,
-          type: openHere || scoped ? null : type,
+          type: (openHere || scoped) && !resolved ? null : type,
           ...(source ? { source } : {}),
           from: [lambda.startPosition.row, lambda.startPosition.column],
           to: [lambda.endPosition.row, lambda.endPosition.column],
@@ -505,15 +554,77 @@ export function jvmElementFacts(
     if (!node || depth > 6) return null;
     const n = keptSource(unbang(node));
     const step = callParts(n);
-    if (step?.lambda && (step.method === "map" || step.method === "flatMap")) {
-      const base = elementSourceOf(step.object, depth + 1);
+    if (step?.lambda && (MAP_LIKE.has(step.method) || FLATMAP_LIKE.has(step.method))) {
+      const element = FLATMAP_LIKE.has(step.method);
       const lt = lambdaTail(step.lambda);
-      if (!base || !lt || (lt.named && !base.element)) return null;
+      // `ids.flatMap(id -> repo.findById(id))`: a body that is a call on no parameter hands on that call's result.
+      if (!lt) {
+        const body = bodyCallSource(step.lambda);
+        return body ? { ...body, element } : null;
+      }
+      const base = elementSourceOf(step.object, depth + 1);
+      if (!base || (lt.named && !base.element)) return null;
       const value = base.element ? `${base.from}.${ELEMENT_HOP}(${lt.named ?? ""})` : base.from;
-      return { from: `${value}.${lt.tail}`, element: step.method === "flatMap" };
+      return { from: `${value}.${lt.tail}`, element };
     }
+    const wrapped = wrappedSourceOf(n, depth);
+    if (wrapped !== undefined) return wrapped;
+    // A collection the method declares (`clubs.stream()`, peeled to `clubs`): its elements.
+    if (isName(n)) return table.get(n.text)?.kind === "coll" && !lambdaBound().has(n.text) ? { from: n.text, element: true } : null;
     const from = elementSource(n);
     return from ? { from, element: true } : null;
+  };
+  const isName = (n: Node): boolean => n.type === "identifier" || n.type === "simple_identifier";
+  /**
+   * The source of `Optional.ofNullable(club)` / `Mono.just(club.league())` (the value handed in) and of
+   * `Flux.fromIterable(clubs)` (its elements); undefined for any other node, null when the argument cannot be read.
+   */
+  const wrappedSourceOf = (n: Node, depth: number): LambdaSource | null | undefined => {
+    const step = callParts(n);
+    const owner = step?.object.text;
+    if (!step || !owner || step.lambda) return undefined;
+    const value = WRAP_VALUE.get(owner)?.has(step.method);
+    if (!value && !WRAP_ELEMENTS.get(owner)?.has(step.method)) return undefined;
+    const args = language === "java"
+      ? n.childForFieldName("arguments")?.namedChildren ?? []
+      : n.children.find((c) => c.type === "call_suffix")?.namedChildren.find((c) => c.type === "value_arguments")?.namedChildren ?? [];
+    if (args.length !== 1) return null;
+    const arg = unbang(language === "kotlin" ? args[0]!.namedChildren[0] ?? args[0]! : args[0]!);
+    if (!value) return elementSourceOf(arg, depth + 1);
+    if (isName(arg)) return table.get(arg.text)?.kind === "value" && !lambdaBound().has(arg.text) ? { from: arg.text, element: false } : null;
+    const from = callChainText(arg, language);
+    return from ? { from, element: false } : null;
+  };
+  /**
+   * The call a lambda's one-expression body is, as `localTypes[].from` spells it, when its head is no name a lambda of
+   * the method binds (that name is typed only inside its own lambda): a bare call, `this.x()`, a class's static call, or
+   * a call on a parameter, field or local of the method.
+   */
+  const bodyCallSource = (lambda: Node): { from: string } | null => {
+    if (lambda.type === "method_reference") return null;
+    let body: Node | null | undefined;
+    if (language === "java") body = lambda.childForFieldName("body");
+    else {
+      const statements = lambda.namedChildren.find((c) => c.type === "statements");
+      body = statements?.namedChildren.length === 1 ? statements.namedChildren[0] : null;
+    }
+    const call = body ? unbang(body) : null;
+    const text = call ? callChainText(call, language) : null;
+    const head = text ? /^[A-Za-z_$][\w$]*/.exec(text)?.[0] : undefined;
+    if (!call || !text || !head || lambdaBound().has(head)) return null;
+    return { from: text };
+  };
+  /** Every name a lambda of the method binds (`it` included), read once. */
+  let boundByLambdas: Set<string> | null = null;
+  const lambdaBound = (): Set<string> => {
+    if (boundByLambdas) return boundByLambdas;
+    const out = new Set<string>(["it"]);
+    const walk = (n: Node): void => {
+      if (n.type === "lambda_expression" || n.type === "lambda_literal") for (const p of lambdaNames(n)) if (p.name) out.add(p.name);
+      for (const c of n.namedChildren) walk(c);
+    };
+    walk(body);
+    return (boundByLambdas = out);
   };
   /** The parameter a Kotlin `let`/`also` lambda gets: the value of the call its receiver is, through earlier `let`s. */
   const valueSourceOf = (node: Node | null | undefined, depth = 0): LambdaSource | null => {
@@ -545,7 +656,9 @@ export function jvmElementFacts(
         name = last?.type === "navigation_suffix" ? last.namedChildren.find((c) => c.type === "simple_identifier")?.text : undefined;
         inner = callee?.type === "navigation_expression" ? callee.child(0) : null;
       }
-      if (!inner || !name || !rules.keeps.has(name)) return cur;
+      if (!inner || !name || !(rules.keeps.has(name) || peeledOperator(name, language))) return cur;
+      // `clubs.iterator().next()` is an element, not the Flux-to-Mono step of that name.
+      if (JAVA_REACTIVE_PICKS.has(name) && /\b(?:list)?[iI]terator\s*\(\s*\)$/.test(inner.text)) return cur;
       cur = inner;
     }
     return cur;
