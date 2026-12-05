@@ -266,3 +266,41 @@ describe("Rust ureq and surf calls", () => {
     ]);
   });
 });
+
+describe("Rust HTTP calls through a URL helper that is a method, ends in `?` or joins onto a base", () => {
+  const impl = `impl LeagueClient {
+    fn make_url(&self, path: &str) -> Result<Url, url::ParseError> { self.base.join(path) }
+    fn fmt_url(&self, path: &str) -> String { format!("{}/{}", self.root, path) }
+    fn fmt_pair(&self, club: &str, path: &str) -> String { format!("{}/{}/{}", self.root, club, path) }
+    pub fn a(&self) { self.client.post(self.make_url("v2/clubs")?).send(); }
+    pub fn b(&self) { self.client.post(self.fmt_url("v2/clubs")).send(); }
+    pub fn c(&self, id: &str) { self.client.post(self.fmt_url(&format!("v2/players/{id}/suspend"))).send(); }
+    pub fn c2(&self) { self.client.get(Self::fmt_url(self, "v2/leagues/me")).send(); }
+    pub fn g(&self, path: &str) {
+        self.client.get(self.fmt_url(path)).send();
+    }
+    pub fn h(&self) { self.client.get(self.make_url("https://other.example.com/x")?).send(); }
+    pub fn i(&self, id: &str) { self.client.get(self.fmt_url("v2/clubs").join(id)).send(); }
+    pub fn j(&self) { self.client.get(self.unknown_url("v2/clubs")).send(); }
+}
+fn api_q(path: &str) -> Result<String, E> { Ok(format!("{}/{}", ROOT, path)) }
+fn joined(path: &str) -> Url { BASE.join(path).unwrap() }
+pub fn e(client: &Client) { client.post(api_q("v2/clubs")?).send(); }
+pub fn k(client: &Client) { client.post(joined("v2/clubs")).send(); }`;
+
+  it("reads the method, `Self::` and `?` forms and a join as base + path (the real-repo shape)", () => {
+    const calls = extractRustDataSources(impl.split("\n")).filter((d) => d.kind === "api-call");
+    expect(calls.map((c) => `${c.line}: ${c.target}`)).toEqual([
+      "5: ${self.base}/v2/clubs",
+      "6: ${self.root}/v2/clubs",
+      "7: ${self.root}/v2/players/${id}/suspend",
+      "8: ${self.root}/v2/leagues/me",
+      "10: ${path}",
+      "12: null",
+      "13: null",
+      "14: null",
+      "18: ${ROOT}/v2/clubs",
+      "19: ${BASE}/v2/clubs",
+    ]);
+  });
+});

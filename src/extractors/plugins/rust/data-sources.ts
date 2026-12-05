@@ -204,13 +204,21 @@ const joinedText = new WeakMap<string[], string>();
  * this file declares with a lone `format!` as its body: its template with the arguments in place (a literal as
  * written, any other a `${…}` hole). `undefined` when the verb's argument is no call; null when it is one this
  * file cannot read (another file's helper, a body that does more than format).
+ *
+ * The helper may be a method of this file's types, called `self.fmt_url("v2/clubs")` or `Self::fmt_url(self, "v2/clubs")`
+ * (its `self` is no argument), with its call followed by `?`; its body may be `Ok(format!(…))` or a join onto a base,
+ * `self.base.join(path)` (the base, a `/`, then the path; a path that is an absolute URL builds none). A method
+ * call fills only from literal arguments — a literal or a `format!` of literals and variables — so `self.fmt_url(path)`
+ * reads as it always did.
  */
 function urlOfHelperCall(lines: string[], line: string, verbAt: number): string | null | undefined {
-  const call = /^\s*&?\s*((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(/.exec(line.slice(line.indexOf("(", verbAt) + 1));
+  const call = /^\s*&?\s*(?:(self)\.)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(/.exec(line.slice(line.indexOf("(", verbAt) + 1));
   if (!call) return undefined;
+  // `Self::fmt_url(self, …)` and `self.fmt_url(…)` call a method of this file's types.
+  const viaSelf = call[1] !== undefined || call[2] === "Self::";
   // A path (`urls::club_url(id)`) names a function of another module: this file's namesake is not it.
-  const modulePath = call[1]!.replace(/::$/, "").split("::").filter((s) => s && s !== "self");
-  const callee = call[2]!;
+  const modulePath = call[2]!.replace(/::$/, "").split("::").filter((s) => s && s !== "self" && !(viaSelf && s === "Self"));
+  const callee = call[3]!;
   const rest = line.slice(line.indexOf("(", verbAt) + 1 + call[0].length);
   let depth = 1;
   let end = -1;
@@ -219,7 +227,13 @@ function urlOfHelperCall(lines: string[], line: string, verbAt: number): string 
     else if (rest[k] === ")" && --depth === 0) end = k;
   }
   if (end < 0) return null;
-  const args = splitRustArgs(rest.slice(0, end)).map((a) => a.trim().replace(/^&\s*(?:mut\s+)?/, ""));
+  const written = splitRustArgs(rest.slice(0, end)).map((a) => a.trim().replace(/^&\s*(?:mut\s+)?/, ""));
+  const args = viaSelf && call[1] === undefined && written[0] === "self" ? written.slice(1) : written;
+  // A method call reads only what the call itself states: a literal, or a `format!` of one.
+  // The call is the whole argument (`)` or `?` then `,`/`)`): `.join(id)` or a method after it builds more than the template.
+  const wholeArgument = /^\s*\??\s*(?:[,)]|$)/.test(rest.slice(end + 1));
+  if (viaSelf && !wholeArgument) return undefined;
+  if (viaSelf && !args.every((a) => /^"[^"]*"$/.test(a) || /^format!\s*\(\s*"/.test(a))) return undefined;
   const name = callee;
   let text = joinedText.get(lines);
   if (text === undefined) joinedText.set(lines, (text = lines.join("\n")));
@@ -244,18 +258,38 @@ function urlOfHelperCall(lines: string[], line: string, verbAt: number): string 
   const open = paramsEnd + bodyStart;
   const close = closingAt(text, open);
   if (close < 0) return null;
-  const body = text.slice(open + 1, close);
+  const body = unwrapOk(text.slice(open + 1, close));
   const fmt = /^\s*(?:return\s+)?format!\s*\(\s*"([^"]*)"\s*,?([\s\S]*)\)\s*;?\s*$/.exec(body);
-  if (!fmt) return null;
-  const rendered = renderFormat(fmt[1]!, splitRustArgs(fmt[2]!));
+  // `self.base.join(path)`: the base, a `/`, then the path (`Url::join`); an absolute URL as the path replaces the base.
+  const join = fmt ? null : /^\s*(?:return\s+)?(?:&\s*)?((?:self\.)?[A-Za-z_]\w*)\.join\(\s*&?\s*([A-Za-z_]\w*)\s*\)(?:\s*\?|\.unwrap\(\)|\.expect\("[^"]*"\)|\.to_string\(\)|\.as_str\(\))*\s*;?\s*$/.exec(body);
+  if (!fmt && !join) return null;
+  if (join && !wholeArgument) return null;
+  const rendered = fmt ? renderFormat(fmt[1]!, splitRustArgs(fmt[2]!)) : `\${${join![1]!}}/\${${join![2]!}}`;
   if (rendered === null) return null;
-  return rendered.replace(/\$\{([A-Za-z_]\w*)\}/g, (hole, v: string) => {
+  let absolute = false;
+  const filled = rendered.replace(/\$\{([A-Za-z_]\w*)\}/g, (hole, v: string) => {
     const at = params.indexOf(v);
     if (at < 0) return hole;
     const a = args[at]!;
     const lit = /^"([^"]*)"$/.exec(a);
-    return lit ? lit[1]! : /^\d+$/.test(a) ? a : `\${${a.replace(/\s+/g, "")}}`;
+    const inline = lit ? null : renderInlineFormat(a);
+    const value = lit ? lit[1]! : inline ?? (/^\d+$/.test(a) ? a : `\${${a.replace(/\s+/g, "")}}`);
+    if (join && v === join[2] && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(value)) absolute = true;
+    return join && v === join[2] ? value.replace(/^\//, "") : value;
   });
+  return absolute ? null : filled;
+}
+
+/** A helper's body `Ok(expr)`: the expression a `Result`-returning helper wraps; any other body as it is. */
+function unwrapOk(body: string): string {
+  const m = /^(\s*(?:return\s+)?)Ok\s*\(([\s\S]*)\)(\s*;?\s*)$/.exec(body);
+  return m && closingAt(`(${m[2]})`, 0) === m[2]!.length + 1 ? `${m[1]}${m[2]}${m[3]}` : body;
+}
+
+/** A `format!("…", args)` handed as an argument, rendered as the call states it (null when it is none or renders no literal). */
+function renderInlineFormat(arg: string): string | null {
+  const m = /^format!\s*\(\s*"([^"]*)"\s*,?([\s\S]*)\)$/.exec(arg);
+  return m ? renderFormat(m[1]!, splitRustArgs(m[2]!)) : null;
 }
 
 /** The index of the bracket closing the one at `open` (`(`, `{` or `[`), string literals skipped; -1 when none. */
