@@ -193,7 +193,7 @@ export function boundAtSite(site: Node, name: string): boolean {
  * Where the nearest binding of a name is at a site: a scope below the top level, the module's own, or none. With
  * `stop`, the walk ends at that node (exclusive) and answers "inner" or "none" only.
  */
-function bindingScopeAt(site: Node, name: string, stop?: Node): "inner" | "module" | "none" {
+export function bindingScopeAt(site: Node, name: string, stop?: Node): "inner" | "module" | "none" {
   for (let p = site.parent; p; p = p.parent) {
     if (stop && p.id === stop.id) return "none";
     if (p.type === "program") return topLevelNames(p).has(name) ? "module" : "none";

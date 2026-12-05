@@ -4528,7 +4528,7 @@ function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes 
   if (cached !== undefined) return cached;
   const byFunction = callableNesting(analysis);
   let out: NestedScopes | null = null;
-  if ([...byFunction.values()].some((n) => n.parent || n.fn.iifeLocal)) {
+  if ([...byFunction.values()].some((n) => n.parent || n.fn.iifeLocal || n.fn.localTo)) {
     const free = new Set(analysis.functions);
     const functionsByName = new Map<string, ScopeNode[]>();
     for (const n of byFunction.values()) {
@@ -4575,6 +4575,13 @@ function callableNesting(analysis: FileAnalysis): Map<FunctionInfo, ScopeNode> {
   return new Map(nodes.map((n) => [n.fn, n]));
 }
 
+/** Whether a call sits inside a span (`FunctionInfo.localTo`): by column on the span's first and last lines. */
+function spanHolds(span: NonNullable<FunctionInfo["localTo"]>, call: CallInfo): boolean {
+  if (call.line < span.line || call.line > span.endLine) return false;
+  if (call.column === undefined) return true;
+  return !(call.line === span.line && call.column < span.column) && !(call.line === span.endLine && call.column >= span.endColumn);
+}
+
 /**
  * The function a bare call names where functions nest in its file: one
  * declared inside the caller (the shallowest), else the one in the innermost
@@ -4595,7 +4602,13 @@ function nestedDefinition(
   const scopes = nestedScopesOf(ctx, analysis);
   // A function value bound by a block (`FunctionInfo.blockScope`) is read only from inside that block.
   const named = scopes?.functionsByName.get(call.name);
-  const candidates = named?.filter((c) => !c.fn.blockScope || (c.fn.blockScope.line <= call.line && call.line <= c.fn.blockScope.endLine));
+  // A function declared in an anonymous function's body (`FunctionInfo.localTo`) is that body's name alone.
+  // A function a callable of the file holds by its span is placed by that (an identical twin listed first is no holder).
+  const held = (c: ScopeNode): boolean => c.parent !== null && !(c.parent.line === c.line && c.parent.endLine === c.endLine);
+  const reachable = (c: ScopeNode): boolean => held(c) || !c.fn.localTo || spanHolds(c.fn.localTo, call);
+  const candidates = named?.filter((c) => (!c.fn.blockScope || (c.fn.blockScope.line <= call.line && call.line <= c.fn.blockScope.endLine)) && reachable(c));
+  // Every one of the name is such a body's, and the call is outside them all: no function of the file is meant.
+  if (named && candidates?.length === 0 && named.every((c) => !reachable(c) && c.fn.localTo)) return null;
   if (!scopes || !candidates?.some((c) => c.parent)) {
     // Every nested one is a block's, out of reach of this site: the top-level function of the name is what it calls.
     const top = named && candidates && candidates.length < named.length && call.kind !== "cross-file" && !call.boundLocally ? candidates.filter((c) => !c.parent) : [];

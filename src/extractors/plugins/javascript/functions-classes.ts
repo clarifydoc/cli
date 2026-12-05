@@ -61,6 +61,7 @@ import { callbackTarget } from "./call-hooks.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
 import { typeParameterNamesOf } from "../shared/type-parameter-bounds.js";
 import { aliasTypeNames, functionTypeNames } from "./type-binders.js";
+import { anonymousHolder } from "./anonymous-scopes.js";
 import { iifeLocal } from "./iife-locals.js";
 
 /** A local variable whose type the body states (see `FunctionInfo.localTypes`). */
@@ -2180,6 +2181,10 @@ function interfaceInfo(name: string, bases: string[], methods: FunctionInfo[], p
   };
 }
 
+function localToOf(localTo: FunctionInfo["localTo"]): { localTo?: NonNullable<FunctionInfo["localTo"]> } {
+  return localTo ? { localTo } : {};
+}
+
 /** Where a callable's span starts on its first line and ends on its last (`FunctionInfo.column`/`endColumn`). */
 function spanColumns(node: Node): { column: number; endColumn: number } {
   return { column: node.startPosition.column, endColumn: node.endPosition.column };
@@ -2964,6 +2969,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       endLine: node.endPosition.row + 1,
       ...spanColumns(node),
       ...(iifeLocal(node, name) ? { iifeLocal: true as const } : {}),
+      ...localToOf(anonymousHolder(node, name)),
       ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(accessor ? { accessor } : {}),
       ...(localTypes ? { localTypes } : {}),
@@ -3042,6 +3048,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       endLine: funcNode.endPosition.row + 1,
       ...spanColumns(funcNode),
       ...(declarator?.type === "variable_declarator" && declarator.childForFieldName("name")?.text === name && iifeLocal(declarator, name) ? { iifeLocal: true as const } : {}),
+      ...(declarator?.type === "variable_declarator" && declarator.childForFieldName("name")?.text === name ? localToOf(anonymousHolder(declarator, name)) : {}),
       ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(localTypes ? { localTypes } : {}),
       ...(valueFlow ? { valueFlow } : {}),

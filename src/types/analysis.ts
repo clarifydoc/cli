@@ -2021,6 +2021,13 @@ export interface FunctionInfo {
    * hands the function on.
    */
   iifeLocal?: true;
+  /**
+   * Declared in the body of an anonymous function expression (an AMD `define(function () {…})`, a ready handler, an
+   * IIFE): the span of that function, 1-based lines and 0-based columns (the end exclusive). A bare call reaches the
+   * function only from inside the span; no function of the file holds it by its own span. JavaScript/TypeScript;
+   * absent where the body reads the function's name as a value (stores, returns or hands it on).
+   */
+  localTo?: { line: number; endLine: number; column: number; endColumn: number };
   /** The first sentence of its doc comment or docstring, capped (core/doc-comments.ts). Absent when it has none. */
   doc?: string;
   /**
