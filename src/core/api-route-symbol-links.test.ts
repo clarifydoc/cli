@@ -212,6 +212,29 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     expect(joined.some((l) => "viaType" in l)).toBe(false);
   });
 
+  it("lists a call once when an HTTP link exists but matches no subclass, and keeps the retargeted one apart", () => {
+    const base = {
+      sourceFile: "web/Club.vue", sourceSymbol: "load", sourceLine: 9, callName: "api.getAll",
+      targetFile: "web/api/base.ts", targetSymbol: "BaseCRUDAPI.getAll", targetLine: 5, confidence: "INFERRED" as const, strategy: "injection" as const,
+    };
+    const mk = (): SymbolLink[] => [
+      { ...base, viaType: "ClubAPI", viaTypeFile: "web/api/clubs.ts" },
+      { ...base, viaType: "GuestClubApi", viaTypeFile: "web/api/guest.ts" },
+      { ...base, viaType: "RefereeAPI", viaTypeFile: "web/api/referees.ts" },
+    ];
+    const http = (file: string, symbol: string): SymbolLink => ({
+      sourceFile: file, sourceSymbol: symbol, sourceLine: 3, callName: "POST /api/x",
+      targetFile: "srv/x.py", targetSymbol: "X.create", targetLine: 4, confidence: "INFERRED", strategy: "injection",
+    } as SymbolLink);
+    // The HTTP link's member is on no subclass of the call: only `viaType` goes, one row stays.
+    const unmatched = joinInheritedAndHttpLinks(mk(), [http("web/api/other.ts", "OtherAPI.getAll")], []);
+    expect(unmatched.filter((l) => l.sourceSymbol === "load").map((l) => l.targetSymbol)).toEqual(["BaseCRUDAPI.getAll"]);
+    // One subclass has its own request: that link moves there, the other two collapse to one base row.
+    const moved = joinInheritedAndHttpLinks(mk(), [http("web/api/clubs.ts", "ClubAPI.getAll")], []);
+    expect(moved.filter((l) => l.sourceSymbol === "load").map((l) => l.targetSymbol)).toEqual(["ClubAPI.getAll", "BaseCRUDAPI.getAll"]);
+    expect(moved.some((l) => "viaType" in l)).toBe(false);
+  });
+
   it("skips AMBIGUOUS links and top-level (unanchored) calls", () => {
     const backend = fa("server/Controllers/CarsController.cs", {
       classes: [{ name: "CarsController", methods: [fn("GetAll", 18, 25)] }] as any,
