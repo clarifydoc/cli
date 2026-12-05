@@ -1475,7 +1475,10 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
     if (ownOnly && syms instanceof TwinKeyedMap) {
       for (let from = 0; from < n - 1; from++) {
         const path = written.slice(from, n).join(".");
-        if (syms.nestedClasses.has(path)) return syms.qualified.get(`${path}.${leaf}`);
+        if (syms.nestedClasses.has(path)) {
+          const own = syms.qualified.get(`${path}.${leaf}`);
+          if (own) return own;
+        }
       }
     }
     // The written name is a class's own, or the last segment of a namespaced one a module alias shortens (`alias A.B.Modal`).

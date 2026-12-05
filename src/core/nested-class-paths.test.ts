@@ -63,3 +63,37 @@ public class Shop {
     expect(reached(summary, "Garage.Car.make")).toEqual(["Garage.Car.make@7"]);
   });
 });
+
+describe("a call written through a namespace-nested class path (TypeScript)", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "src/garage.ts": `export namespace Garage {
+  export class Car {
+    static make() {}
+  }
+  export namespace Inner {
+    export class Car {
+      static park() {}
+      static make() {}
+    }
+  }
+}
+export function run() {
+  Garage.Inner.Car.park();
+  Garage.Inner.Car.make();
+  Garage.Car.make();
+}
+`,
+    }));
+  });
+  afterAll(() => done());
+
+  it("lands each path on the Car of that namespace", () => {
+    expect(reached(summary, "Garage.Inner.Car.park")).toHaveLength(1);
+    expect(reached(summary, "Garage.Inner.Car.make")).toHaveLength(1);
+    expect(reached(summary, "Garage.Car.make")).toHaveLength(1);
+    expect(reached(summary, "Garage.Inner.Car.make")[0]).not.toEqual(reached(summary, "Garage.Car.make")[0]);
+  });
+});
