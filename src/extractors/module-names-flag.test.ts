@@ -13,3 +13,16 @@ describe("statesModuleNames", () => {
     expect(mismatched).toEqual([]);
   });
 });
+
+describe("statesServerListens", () => {
+  beforeAll(async () => {
+    await loadAllPlugins();
+  });
+
+  it("is set on exactly the manifests whose plugin has the serverListens hook", () => {
+    const mismatched = allPluginMetas()
+      .filter((m) => !!m.ast?.serverListens !== !!manifestFor(m.language)?.statesServerListens)
+      .map((m) => m.language);
+    expect(mismatched).toEqual([]);
+  });
+});

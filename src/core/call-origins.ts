@@ -11,7 +11,7 @@ import type {
 import { serviceForLoopbackPort, serviceOfHost } from "./external-services.js";
 import type { ImportIndex } from "../types/project.js";
 import type { ProjectConfigValue } from "./config-values.js";
-import { serviceConfigFor } from "../extractors/registry.js";
+import { manifestFor, serviceConfigFor } from "../extractors/registry.js";
 import { isLoopbackHost, parseAddress, urlValue } from "./url-values.js";
 import { resolveHost } from "./service-addresses.js";
 
@@ -79,6 +79,9 @@ export function resolveCallOrigins(input: {
   const byFile = new Map(analyses.map((a) => [a.filePath, a]));
   const rulesByProject = new Map<string, ProxyRule[]>();
   for (const r of input.proxyRules ?? []) (rulesByProject.get(r.project) ?? rulesByProject.set(r.project, []).get(r.project)!).push(r);
+
+  const listenPorts = closedListenPorts(analyses, importIndex);
+  const allRules = input.proxyRules ?? [];
 
   type Based = HttpClientRegistration & { base: CallBaseRef };
   const projectRegs = new Map<string, Array<{ reg: Based; file: string; project: string }>>();
@@ -227,6 +230,10 @@ export function resolveCallOrigins(input: {
       } else if (r.kind === "unknown" && serviceForLoopbackPort(addr.port)) {
         // A vendor's server on its default port that no project here listens on (a local Ollama).
         outside.push({ host: hostLabel, origin: `http://${hostLabel}`, path: addr.path });
+      } else if (r.kind === "unknown" && addr.port !== undefined && listenPorts && !listenPorts.has(addr.port) &&
+        !(call.target && matchProxyRule(allRules, rebase(call.target, addr.path)))) {
+        // A port no server here listens on, that no address maps and no proxy forwards: another service's.
+        outside.push({ host: hostLabel, origin: `http://${hostLabel}`, path: addr.path });
       } else if (r.kind === "unknown") {
         unknownLoopback ??= hostLabel;
       } else {
@@ -371,6 +378,47 @@ export function matchProxyRule(rules: ReadonlyArray<ProxyRule>, target: string):
 }
 
 /** `target` with any origin stripped and `basePath` in front (once). */
+/**
+ * The ports the project's routes are served on, when every project with an API route says: each of its route files
+ * is in a language that states its servers (`statesServerListens`), every server listens on a literal port, and every
+ * route file is a server's file or one it imports, directly or through others. Null when any server's port is open
+ * (the environment, a flag), or a route file no server reaches (a file-routed framework, a serverless handler, a
+ * router loaded by a computed path) — that route may be served on any port.
+ */
+function closedListenPorts(analyses: readonly FileAnalysis[], importIndex: ImportIndex): Set<number> | null {
+  const routeFiles: FileAnalysis[] = [];
+  for (const a of analyses) {
+    if (!a.routes?.some((r) => r.kind === "api")) continue;
+    if (!manifestFor(a.language as Parameters<typeof manifestFor>[0])?.statesServerListens) return null;
+    routeFiles.push(a);
+  }
+  if (routeFiles.length === 0) return null;
+  const byFile = new Map(analyses.map((a) => [a.filePath, a]));
+  const ports = new Set<number>();
+  const reached = new Set<string>();
+  const queue: string[] = [];
+  for (const a of analyses) {
+    if (!a.serverListens?.length) continue;
+    for (const l of a.serverListens) {
+      if (l.port === undefined) return null;
+      ports.add(l.port);
+    }
+    reached.add(a.filePath);
+    queue.push(a.filePath);
+  }
+  while (queue.length > 0) {
+    const file = queue.pop()!;
+    for (const imp of byFile.get(file)?.imports ?? []) {
+      const to = importIndex.fileForSource?.(file, imp.source);
+      if (to && !reached.has(to)) {
+        reached.add(to);
+        queue.push(to);
+      }
+    }
+  }
+  return routeFiles.every((a) => reached.has(a.filePath)) ? ports : null;
+}
+
 function rebase(target: string, basePath: string): string {
   let t = target.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "");
   if (!t.startsWith("/")) t = "/" + t;

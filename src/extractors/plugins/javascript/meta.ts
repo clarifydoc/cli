@@ -81,6 +81,7 @@ import { markdownPagesPreprocess } from "./markdown-pages.js";
 import { bundlePreprocess } from "./bundles.js";
 import { npmPackages } from "./packages.js";
 import { typescriptManifest, javascriptManifest } from "./manifest.js";
+import { extractServerListens } from "./server-listens.js";
 import { DEFAULT_COMPLEXITY } from "../../shared/complexity-defaults.js";
 import {
   DEFAULT_CONTROL_FLOW,
@@ -302,6 +303,7 @@ function astHooks(language: Language, manifest: LanguagePluginManifest): AstExtr
     customElements: (sourceText) => extractCustomElements(sourceText),
     globalMembers: (sourceText) => extractGlobalMembers(sourceText),
     httpClientBases: extractHttpClientBases,
+    ...(manifest.statesServerListens ? { serverListens: extractServerListens } : {}),
     storeModules: extractStoreModules,
     storeShapes: extractStoreShapes,
     httpClientRegistrations: extractHttpClientRegistrations,

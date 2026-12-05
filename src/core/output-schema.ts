@@ -106,6 +106,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   packageName: "optional",
   packageClause: "optional",
   httpClientBases: "optional",
+  serverListens: "optional",
   storeModules: "optional",
   storeShapes: "optional",
   messageHandlers: "optional",

@@ -816,6 +816,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // the project pass prepends the base to calls made through them.
     const clientBases = hooks?.httpClientBases?.(tree, sourceText);
     if (clientBases && Object.keys(clientBases).length > 0) analysis.httpClientBases = clientBases;
+    const serverListens = hooks?.serverListens?.(tree, sourceText);
+    if (serverListens && serverListens.length > 0) analysis.serverListens = serverListens;
     const storeModules = hooks?.storeModules?.(tree, sourceText);
     if (storeModules && storeModules.length > 0) analysis.storeModules = storeModules;
     const storeShapes = hooks?.storeShapes?.(tree, sourceText, analysis.filePath);

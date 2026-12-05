@@ -851,6 +851,13 @@ export interface FileAnalysis {
    */
   httpClientBases?: Record<string, string>;
   /**
+   * The HTTP servers this file starts and the port each listens on (`app.listen(4142)`), when its language states
+   * them (`LanguagePluginManifest.statesServerListens`). A port read from the environment, a flag or anything but a
+   * literal is open (`port` absent). Call origins read it: a loopback request to a literal port no server of a
+   * project listens on, and nothing maps or forwards, reaches none of its routes. Omitted when the file starts none.
+   */
+  serverListens?: ServerListen[];
+  /**
    * State-store modules this file registers by name (Vuex `modules: { contacts }`
    * in `createStore({…})` or in a module's own definition): the namespace a
    * dispatch key starts with → the identifier holding the module, as written.
@@ -1191,6 +1198,12 @@ export interface InlineModuleSpan {
 }
 
 /** A name a module binds at its top level and the lines it owns (`FileAnalysis.moduleNames`). */
+/** A server a file starts (`FileAnalysis.serverListens`): its line, and its port when a literal states it. */
+export interface ServerListen {
+  line: number;
+  port?: number;
+}
+
 export interface ModuleNameSpan {
   name: string;
   line: number;

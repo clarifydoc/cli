@@ -874,6 +874,8 @@ export interface AstExtractorHooks {
   globalMembers?(sourceText: string): GlobalMemberDef[];
   /** HTTP client instances created with a base URL → `FileAnalysis.httpClientBases`. */
   httpClientBases?(tree: Tree, sourceText: string): Record<string, string>;
+  /** The HTTP servers the file starts, with their listen ports → `FileAnalysis.serverListens`. Present exactly where `statesServerListens` is set. */
+  serverListens?(tree: Tree, sourceText: string): import("./analysis.js").ServerListen[];
   /** State-store module registrations → `FileAnalysis.storeModules`. */
   storeModules?(tree: Tree, sourceText: string): Array<{ name: string; ref: string; line: number }>;
   /** What store-building code returns, as written → `FileAnalysis.storeShapes`. */
@@ -1845,6 +1847,13 @@ export interface LanguagePluginManifest {
    * the hook by a test.
    */
   statesModuleNames?: boolean;
+  /**
+   * The plugin states every HTTP server its files start (`FileAnalysis.serverListens`, its `ast.serverListens` hook),
+   * so a project whose route files are all in such languages, and whose servers all listen on literal ports, serves
+   * its routes on those ports only: call origins send a loopback request to any other port, that no address, mapping
+   * or proxy bridges, to another service. Held equal to the hook by a test.
+   */
+  statesServerListens?: boolean;
   /**
    * A type named by a path call (`Garage::park()`, `Garage::new()`) is in scope only where the language says
    * so: through an import (`use`, a glob, a re-export), the module path written before it
