@@ -9,7 +9,8 @@ import { loadReportSummary } from "./report-payload.js";
  * A local copied in one step from a property with a declared type (`const r = this.repo`, `this.deps.repo`,
  * `ports.repo`; Python `r = self.repo`; Go `r := s.repo`) takes that type, and a TypeScript parameter typed by an
  * inline object type states its members' types. A local written again, or a property with no declared type, stays
- * untyped; the decoy `Shed` declares the same members and is never a target.
+ * untyped, and so does a copy of a global's member chain (`var Dom = Kit.util.Dom`); the decoy `Shed` declares the
+ * same members and is never a target.
  */
 const FILES: Record<string, string> = {
   "ts/club.ts": `export interface Deps { repo: ClubRepo }
@@ -30,6 +31,11 @@ export const viaInlineCopy = (ports: { repo: ClubRepo }) => { const q = ports.re
 export function viaPassed(ports: { repo: ClubRepo }) { audit(ports); return ports.repo.save(); }
 export function negInlineRewritten(ports: { repo: ClubRepo }, other: Shed) { ports = { repo: other } as never; return ports.repo.save(); }
 export function negInlineFunction(ports: { repo: () => ClubRepo }) { return ports.repo().save(); }
+`,
+  "js/gauge.js": `(function(){ var Gauge = function(el){ this.el = el; }; Gauge.prototype = { setStyle: function(p, v){ this.el.style[p] = v; } }; Kit.Gauge = Gauge; }());
+`,
+  "js/fade.js": `(function(){ var B = Kit.util.Dom; Kit.Fade = function(){ var h = {}; h.negStart = function(el){ B.setStyle(el, "opacity", 0); }; return h; }; }());
+function negGlobalChain() { var Dom = Kit.util.Dom; return Dom.setStyle("a", "width", 1); }
 `,
   "py/club.py": `class ClubRepo:
     def save(self): return 1
@@ -74,7 +80,7 @@ describe("a local copied from a typed property", () => {
     }
     await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
     const summary = await loadReportSummary(join(dir, "out"));
-    links = summary.symbolLinks.filter((l) => /save|inspect/i.test(l.callName)).map((l) => `${l.sourceSymbol} -> ${l.targetFile.split("/")[0]}::${l.targetSymbol}`);
+    links = summary.symbolLinks.filter((l) => /save|inspect|setStyle/i.test(l.callName)).map((l) => `${l.sourceSymbol} -> ${l.targetFile.split("/")[0]}::${l.targetSymbol}`);
   }, 120_000);
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -92,6 +98,10 @@ describe("a local copied from a typed property", () => {
     ["go", "ClubService.CopyOwn", "ClubRepo.Save"],
   ])("%s: %s links %s", (lang, caller, target) => {
     expect(links).toContain(`${caller} -> ${lang}::${target}`);
+  });
+
+  it("a local copied from a global's member chain stays untyped and links no namesake (real-repo FP)", () => {
+    expect(links.filter((l) => /neg(GlobalChain|Start)/.test(l))).toEqual([]);
   });
 
   it("a rewritten local, an untyped property and a function member link nothing, and Shed is never a target", () => {

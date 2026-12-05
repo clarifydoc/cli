@@ -984,6 +984,29 @@ const LOOP_STATEMENTS: ReadonlySet<string> = new Set(["for_statement", "for_in_s
 /** `this.repo`, `this.deps.repo`, `ports.repo`: plain names joined by dots, no call, index or optional hop. */
 const PLAIN_MEMBER_CHAIN = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 
+const PARAM_HOLDERS: ReadonlySet<string> = new Set([
+  "function_declaration", "function_expression", "function", "arrow_function", "method_definition",
+  "generator_function_declaration", "generator_function",
+]);
+
+/** Is `head` `this`, or a parameter of a function around `node` (the nearest that declares one of that name)? */
+function headIsThisOrParam(node: Node, head: string): boolean {
+  if (head === "this") return true;
+  for (let n = node.parent; n; n = n.parent) {
+    if (!PARAM_HOLDERS.has(n.type)) continue;
+    const params = n.childForFieldName("parameters") ?? n.childForFieldName("parameter");
+    if (params?.type === "identifier") {
+      if (params.text === head) return true;
+      continue;
+    }
+    for (const p of params?.namedChildren ?? []) {
+      const id = p.type === "identifier" ? p : p.childForFieldName("pattern");
+      if (id?.type === "identifier" && id.text === head) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The type one `variable_declarator` states for its name: the TypeScript
  * annotation, else a JSDoc `@type` on the declaration, else what the
@@ -1025,7 +1048,11 @@ function declaredLocal(
     if (value.type === "identifier" && value.text !== name && !NOT_AN_ALIAS.has(value.text)) return { local: { name, type: "", aliasOf: value.text }, annotated: false };
     // `const r = this.repo`, `this.deps.repo`, `ports.repo`: a plain member chain, copied in one step. The linker types the
     // local by the declared type of the last property, as it does a member a pattern reads off the same chain.
-    if (value.type === "member_expression" && PLAIN_MEMBER_CHAIN.test(value.text)) return { local: { name, type: "", from: value.text, member: true }, annotated: false };
+    // Only off `this` or a parameter, whose type the function states: a chain off a global (`var Dom = Lib.util.Dom`)
+    // types nothing, and as a typed-looking local it would only hand the call to the name guesses.
+    if (value.type === "member_expression" && PLAIN_MEMBER_CHAIN.test(value.text) && headIsThisOrParam(declarator, value.text.slice(0, value.text.indexOf(".")))) {
+      return { local: { name, type: "", from: value.text, member: true }, annotated: false };
+    }
     return initializerLocal(value, name);
   }
   return { local: qualifier ? { name, type, qualifier } : { name, type }, annotated: annotation !== null };
