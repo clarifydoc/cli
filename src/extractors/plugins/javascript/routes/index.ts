@@ -5,6 +5,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { RouteFact, RouteInfo } from "../../../../types/analysis.js";
 import type { RouteExtractor } from "../../../routes/base.js";
 import { visitExpressRoute, applyRouterLevelGuards } from "./express.js";
+import { registrationsOf } from "./verb-shapes.js";
 import { collectMountedRouters } from "./express-mounted-routers.js";
 import { collectPathHelperCalls } from "./path-helpers.js";
 import { collectRouteArrays, resolveRouteWrappers, visitReactRouterRoute } from "./react-router.js";
@@ -45,6 +46,8 @@ export const javascriptRouteExtractor: RouteExtractor = {
 
   extractRoutes(tree: Tree, sourceText: string, _filePath?: string, facts?: RouteFact[]): RouteInfo[] {
     const express: RouteInfo[] = [];
+    // Stated before the walk: a tree the route reader has seen keeps a table of its registrations, even with no route in it.
+    registrationsOf(tree);
     const routeObjects: RouteInfo[] = [];
     const maybeRouteObjects = mayDeclareRouteObjects(sourceText);
     const maybeAzure = mayDeclareAzureFunctions(sourceText);

@@ -1,5 +1,7 @@
 import type { Node } from "web-tree-sitter";
-import { clientShapedReceiver, isClaimedRoute, isPluginInstanceCall, isServerRouteDef, serverRouterReceivers } from "./verb-shapes.js";
+import type { RouteInfo } from "../../../../types/analysis.js";
+import { applyRouterLevelGuards, visitExpressRoute } from "./express.js";
+import { clientShapedReceiver, isClaimedRoute, isPluginInstanceCall, isServerRouteDef, registrationsOf, routeReaderRan, serverRouterReceivers } from "./verb-shapes.js";
 
 /** What a call of an HTTP verb (`x.get("/p", ...)`) is: a route it registers, a request it sends, or not told. */
 export type VerbCallKind = "route" | "request" | "unknown";
@@ -12,9 +14,24 @@ export type VerbCallKind = "route" | "request" | "unknown";
  * project import in a file that imports no server framework) and a payload ends the arguments; otherwise unknown.
  */
 export function classifyVerbCall(call: Node): VerbCallKind {
+  // A caller that asks before the route reader ran over this tree gets the same answer: the registrations are read here.
+  if (!routeReaderRan(call.tree)) readRegistrations(call);
   if (isClaimedRoute(call)) return "route";
   const fn = call.childForFieldName("function");
   if (fn && (isServerRouteDef(fn, call, serverRouterReceivers(call.tree)) || isPluginInstanceCall(fn, call))) return "route";
   if (fn?.type === "member_expression" && clientShapedReceiver(fn.childForFieldName("object"), call)) return "request";
   return "unknown";
+}
+
+/** Reads the route registrations of the call's tree into the table the route reader keeps (the routes themselves are dropped). */
+function readRegistrations(call: Node): void {
+  const root = call.tree.rootNode;
+  const routes: RouteInfo[] = [];
+  const walk = (node: Node): void => {
+    visitExpressRoute(node, routes);
+    for (const child of node.children) walk(child);
+  };
+  registrationsOf(call.tree);
+  walk(root);
+  applyRouterLevelGuards(root, routes, root.text);
 }

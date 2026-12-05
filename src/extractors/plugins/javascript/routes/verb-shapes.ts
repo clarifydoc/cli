@@ -25,7 +25,7 @@ export const NON_ROUTER_RECEIVERS: ReadonlySet<string> = new Set([
   // Browser globals & common config/collection/getter objects
   "window", "document", "navigator", "localstorage", "sessionstorage",
   "options", "opts", "config", "settings", "params", "searchparams",
-  "headers", "cache", "store", "map", "req", "res", "response", "ctx",
+  "headers", "cache", "store", "map", "req", "res", "response", "ctx", "context",
 ]);
 
 export const FUNCTION_NODE_TYPES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "function"]);
