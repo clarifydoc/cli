@@ -316,6 +316,8 @@ export function buildSymbolLinks(
   // helper is not the route's implementation). Built lazily — most repos
   // have no spec-file routes.
   let specTestFiles: Set<string> | null = null;
+  let frontendProjects: Set<string> | null = null;
+  const projectOfFile = new Map(analyses.map((a) => [a.filePath, a.projectId]));
   const isSpecJoinExcluded = (filePath: string): boolean => {
     if (SPEC_JOIN_CLASS_SUFFIX_RE.test(filePath)) return true;
     // A test file, or a file of a language that serves no endpoint (`clientOnly`), never implements a contract row.
@@ -323,6 +325,14 @@ export function buildSymbolLinks(
       analyses.filter((a) => isTestFile(a.filePath, a.language) || CLIENT_ONLY_LANGUAGES.has(a.language)).map((a) => a.filePath),
     );
     return specTestFiles.has(filePath);
+  };
+  // A file of a frontend project (no code route of its own, screens or UI components) calls an endpoint, never serves
+  // it: the join by the operation's name never picks it, yet a namesake there still makes the name ambiguous (the one
+  // function left in a client library is not the handler either).
+  const isFrontendFile = (filePath: string): boolean => {
+    frontendProjects ??= frontendProjectIds(analyses);
+    const project = projectOfFile.get(filePath);
+    return project !== undefined && frontendProjects.has(project);
   };
 
   // The production code API routes a contract row can be paired with, built on the first spec route that asks:
@@ -626,7 +636,7 @@ export function buildSymbolLinks(
       // (`pairContractTwins`) says so — so a name derived from the path (a client's `deleteClubs`) is not tried;
       // the operation's own id still is.
       if (route.kind === "api" && isSpecFile) {
-        const specLink = specRouteHandlerLink(route, sourceFile, sourceSymbol, ctx, isSpecJoinExcluded, codeTwinFile(route), requiresServiceTie(analysis.language));
+        const specLink = specRouteHandlerLink(route, sourceFile, sourceSymbol, ctx, isSpecJoinExcluded, codeTwinFile(route), requiresServiceTie(analysis.language), isFrontendFile);
         if (specLink) links.push(specLink);
       }
 
@@ -2182,6 +2192,22 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): S
  *  (e.g. Kotest `*Spec.kt`) — supplements `isTestFile` for spec-route joins. */
 const SPEC_JOIN_CLASS_SUFFIX_RE = /(Test|Tests|Spec|IT)\.\w+$/;
 
+/**
+ * The sub-projects that are a frontend: none of their files declares a code API route (a contract language's rows
+ * state an API, they do not serve it) and some file holds a frontend route, a screen or a UI component. What a
+ * contract row names in such a project is a client method or a page's function, not the handler.
+ */
+function frontendProjectIds(analyses: readonly FileAnalysis[]): Set<string> {
+  const serves = new Set<string>();
+  const screens = new Set<string>();
+  for (const a of analyses) {
+    if (a.projectId === undefined) continue;
+    if (!isApiContractLanguage(a.language) && a.routes.some((r) => r.kind === "api")) serves.add(a.projectId);
+    if (a.routes.some((r) => r.kind === "frontend") || a.screens?.length || a.subComponents?.length || a.interactiveElements?.length || a.uiComponents?.length) screens.add(a.projectId);
+  }
+  return new Set([...screens].filter((p) => !serves.has(p)));
+}
+
 /** Whether `def` (in `file`) makes an API call to `path` — the caller of an endpoint, never its handler. */
 function sendsRequestTo(file: string, def: SymbolDef, path: string, ctx: LinkContext): boolean {
   const rows = analysisByFileOf(ctx).get(file)?.dataSources;
@@ -2212,6 +2238,8 @@ function specRouteHandlerLink(
   codeTwin: string | null = null,
   /** The contract's rows are served only by a class tied to the service: no join by the operation's name alone. */
   serviceTied = false,
+  /** A file of a frontend project: counted among a name's namesakes, never the join's answer. */
+  isFrontendFile: (filePath: string) => boolean = () => false,
 ): SymbolLink | null {
   const segment = route.path.split("/").filter((s) => s && !/[{:}]/.test(s)).pop();
   const words = segment ? segment.split(/[-_]/).filter(Boolean) : [];
@@ -2307,6 +2335,8 @@ function specRouteHandlerLink(
     const files = (ctx.classNameIndex.get(cand) ?? []).filter((f) => !isExcluded(f));
     if (files.length !== 1) continue;
     if (codeTwin && files[0] !== codeTwin) continue;
+    // The operation's own name leads to a frontend's function: a client or a page's, so a weaker name does not stand in for it.
+    if (isFrontendFile(files[0]!)) return null;
     const def = ctx.symbolIndex.get(files[0]!)?.get(cand);
     if (!def) continue;
     // A function that sends the operation's own request is its client (a frontend wrapper named after the

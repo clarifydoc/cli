@@ -27,6 +27,9 @@ const GENERIC_TEST_PATTERNS: readonly RegExp[] = [
   // Browser/e2e test harness directories.
   /(^|[\\/])cypress[\\/]/i,
   /(^|[\\/])e2e[\\/]/i,
+  // Playwright's harness folders (`playwright/fixtures/api.ts`): its fixtures and page objects drive the app, they are no code of it.
+  // The folder name alone is a package name in the library's own repository, so only a harness folder under it counts.
+  /(^|[\\/])playwright[\\/](?:fixtures?|factories|tests?|specs?|e2e|support|pages|page-objects|utils|helpers)[\\/]/i,
   // `foo.test.ts`, `foo.spec.js` — the near-universal suffix convention.
   /\.(test|spec)\.[^.\\/]+$/i,
 ];
