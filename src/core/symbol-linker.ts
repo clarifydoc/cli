@@ -2999,6 +2999,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
+  /** `importedLibraryClassIn`: per file, the type names a single-type library import binds. */
+  importedLibrary?: Map<string, Map<string, boolean>>;
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
   functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
   /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
@@ -8149,7 +8151,7 @@ function resolveCallToDefinitionBody(
         const evidenceRefused = classHead && !!manifestFor(analysis.language as Language)?.classNamesByEvidence;
         // A receiver declared as the library class a single-type import names (`import org.thirdparty.Club;`) is no
         // project class of that simple name, whatever unique member the project's namesake declares.
-        const importedLibraryType = !!declared && importedLibraryClass(analysis, declared, (f, n) => ctx.classAt.has(memberKey(f, n)), (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisByFile!.get(f));
+        const importedLibraryType = !!declared && importedLibraryClassIn(ctx, analysis, declared);
         const contradicted = foreignModule || evidenceRefused || libraryClassHead || importedLibraryType || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
@@ -12885,6 +12887,18 @@ function importedLibraryClass(
   });
 }
 
+/** `importedLibraryClass` over the link context, answered once per file and type name. */
+function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName: string): boolean {
+  const perFile = ((ctx.memos.importedLibrary ??= new Map()).get(source.filePath) ?? (ctx.memos.importedLibrary.set(source.filePath, new Map()), ctx.memos.importedLibrary.get(source.filePath)!));
+  let hit = perFile.get(typeName);
+  if (hit === undefined) {
+    const byFile = analysisByFileOf(ctx);
+    hit = importedLibraryClass(source, typeName, (f, n) => ctx.classAt.has(memberKey(f, n)), (n) => ctx.classFiles.get(n) ?? [], (f) => byFile.get(f));
+    perFile.set(typeName, hit);
+  }
+  return hit;
+}
+
 function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
   // `League::Club` where constants are looked up lexically: the class at that path, or none.
   const path = lexicalPathRef(ctx, typeName, sourceFile, projectId);
@@ -12898,7 +12912,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   if (source) {
     // A single-type import of a class no project file declares binds the name to that library class, which beats the
     // caller's own package's namesake (JLS 6.4.1): the name links no project class.
-    if (importedLibraryClass(source, typeName, (f, n) => ctx.classAt.has(memberKey(f, n)), (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisByFile!.get(f))) return null;
+    if (importedLibraryClassIn(ctx, source, typeName)) return null;
     // An import renaming it (`import { Engine as Motor }`) names the module's `Engine` too.
     const named = source.imports.filter((i) => i.specifiers.includes(typeName) || i.source.split(/[\\/.:]+/).pop() === typeName
       || Object.values(i.aliases ?? {}).includes(typeName));
