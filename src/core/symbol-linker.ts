@@ -6874,12 +6874,45 @@ function declaredLeafNames(ctx: LinkContext): Set<string> {
  * and a dispatch-map key or a record entry (asked before this) is no declared name.
  */
 function namesNothingDeclared(ctx: LinkContext, call: CallInfo): boolean {
-  if (call.kind !== "internal" || call.passed || call.read || call.withSubjects || call.mapMember || call.syntax || call.fallbackName
+  if (call.kind !== "internal" || call.passed || call.read || call.withSubjects || call.mapMember || call.syntax || call.fallbackName || call.fallbackTrait
     || call.alternative || call.via || call.construction || call.moduleMember || call.boundLocally) return false;
   // A type argument written in the name (`Set<Club>().Add`) is a reference to that type, whatever the member is.
   if (call.name.includes("<")) return false;
   const leaf = dottedLeaf(call.name);
   return leaf !== null && !declaredLeafNames(ctx).has(leaf.toLowerCase());
+}
+
+/** The member the caller's own type declares for the trait `call.fallbackTrait` names, other than the caller itself. */
+function traitImplOnCallerType(
+  sourceFile: string,
+  sourceSymbol: string,
+  call: CallInfo,
+  analysis: FileAnalysis,
+  ctx: LinkContext,
+): SymbolLink | null {
+  const leaf = dottedLeaf(call.name.replace(/::/g, "."));
+  const owner = callerClass(ctx, analysis, sourceSymbol, call.line);
+  if (!leaf || !owner || !ctx.classAt.has(memberKey(sourceFile, owner))) return null;
+  // The impl of the named trait (`impl FromRequestParts<S> for Club` is the impl of `FromRequestParts`), never the
+  // caller's own definition: the same-named member whose body holds the call (a type has one per trait).
+  const methods = ctx.classAt.get(memberKey(sourceFile, owner))?.methods ?? [];
+  const hit = methods.find((m) => m.name === leaf && m.traitImpl !== undefined && bareSupertypeName(m.traitImpl) === call.fallbackTrait
+    && !(`${owner}.${m.name}` === sourceSymbol && call.line >= m.line && call.line <= m.endLine));
+  if (!hit) return null;
+  return {
+    sourceFile,
+    sourceSymbol,
+    sourceLine: call.line,
+    callName: call.name,
+    targetFile: sourceFile,
+    targetSymbol: `${owner}.${leaf}`,
+    targetLine: hit.line,
+    confidence: "INFERRED",
+    strategy: "direct",
+    relation: relationForStrategy("direct"),
+    viaType: owner,
+    viaTypeFile: sourceFile,
+  };
 }
 
 function resolveCallToDefinition(
@@ -6901,6 +6934,8 @@ function resolveCallToDefinition(
     link = resolveCallUnscoped(sourceFile, sourceSymbol, { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) }, analysis, ctx, reference);
     if (link) link = { ...link, callName: call.name };
   }
+  // `<Self as Ranked>::rank(self)` with `Ranked` no project trait: the caller's own type's impl of that trait.
+  if (!link && call.fallbackTrait) link = traitImplOnCallerType(sourceFile, sourceSymbol, call, analysis, ctx);
   // A binding of a factory's result keeps its factory link: the function values its literal holds (`warmup.run`) are what
   // the factory runs, not what a call of the binding invokes.
   if (invoke === "same-file" && link && link.targetFile !== sourceFile && link.strategy !== "factory-via") return null;

@@ -30,7 +30,7 @@ import {
 } from "../../../parsers/antlr/rust/RustParser.js";
 import { normalizeSource, parseSll, parseWithAntlr } from "../../../parsers/antlr/run.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
-import { qualifiedSelfCall } from "./qualified-self.js";
+import { isLibraryTypePath, qualifiedSelfCall } from "./qualified-self.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { rustValueFlow, type RustFlowHooks } from "./value-flow.js";
 
@@ -397,7 +397,8 @@ function pathCallName(callee: ParseTree): PatternCallName | null {
       const type = qualified.qualifiedPathType();
       const target = qualifiedSelfCall(type.type_().getText(), type.typePath()?.getText() ?? null, last.getText());
       if (!target) return null;
-      const named = call(target.name, target.leafName, last.start!, target.receiverType);
+      const named = call(target.name, target.leafName, last.start!, target.receiverType || undefined);
+      if (target.fallbackTrait) return { ...named, fallbackTrait: target.fallbackTrait };
       return target.fallbackName ? { ...named, fallbackName: target.fallbackName, fallbackReceiverType: target.fallbackReceiverType } : named;
     }
     return null;
@@ -408,6 +409,8 @@ function pathCallName(callee: ParseTree): PatternCallName | null {
   // `Self::new(` too: the patterns' `Type::f` rule reads `Self` as a type.
   // The module path written before the type stays on `receiverType` (`crate::garage::Garage`): it is what binds the type.
   if (/^[A-Z]/.test(owner.name)) {
+    // A trait or type of the standard library (`std::error::Error::source(`) binds no project type of that name.
+    if (LIBRARY_ROOTS.has(names[0]!.name) && names.length > 2 && /^[a-z_]/.test(names[1]!.name)) return call(names.map((n) => n.name).join("::"), leaf.name, names[0]!.token);
     return call(`${owner.name}.${leaf.name}`, leaf.name, owner.token, [...names.slice(0, -2).map((n) => n.name), owner.name].join("::"));
   }
   // `self::helper(` is the module's own function, by its name; so is a type built through a path (`core::NodeId(1)`).

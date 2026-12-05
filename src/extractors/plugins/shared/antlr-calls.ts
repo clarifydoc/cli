@@ -33,6 +33,8 @@ export interface PatternCallName {
   fallbackName?: string;
   /** The receiver type the fallback name is resolved with (`CallInfo.fallbackReceiverType`). */
   fallbackReceiverType?: string;
+  /** The trait whose impl on the caller's own type is the fallback (`CallInfo.fallbackTrait`). */
+  fallbackTrait?: string;
   /** A bare name the function binds itself — a parameter or a local it calls (`CallInfo.boundLocally`). */
   boundLocally?: true;
   /** A path call into a project module (`util::format()`): its leaf is no stdlib noise (`callRecorder`'s `keepNoise`). */
@@ -149,7 +151,7 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.fallbackName || c.keepNoise || c.globalScope
+    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope
       ? {
         ...(c.receiverType ? { receiverType: c.receiverType } : {}),
         ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
@@ -157,6 +159,7 @@ export function recordPatternCalls(
         ...(c.receiverIsElement ? { receiverIsElement: true } : {}),
         ...(c.fallbackName ? { fallbackName: c.fallbackName } : {}),
         ...(c.fallbackReceiverType ? { fallbackReceiverType: c.fallbackReceiverType } : {}),
+        ...(c.fallbackTrait ? { fallbackTrait: c.fallbackTrait } : {}),
         ...(c.keepNoise ? { keepNoise: true } : {}),
         ...(c.globalScope ? { globalScope: true } : {}),
       }

@@ -18,7 +18,7 @@ import { extractRustTypeAliases } from "./type-aliases.js";
 import { braceCodeHooks } from "../shared/brace-code.js";
 import { RUST_LEXICON } from "./lexicon.js";
 import { callChainPatterns } from "../shared/call-chains.js";
-import { qualifiedSelfCall, qualifiedSelfLeafAt, qualifiedSelfOpen, splitQualifiedSelf } from "./qualified-self.js";
+import { isLibraryTypePath, qualifiedSelfCall, qualifiedSelfLeafAt, qualifiedSelfOpen, splitQualifiedSelf } from "./qualified-self.js";
 
 /** A turbofish `::<T, Vec<u8>>`, blanked so `x.parse::<T>(` reads as the call `x.parse(`. */
 const TURBOFISH = /::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>/g;
@@ -140,7 +140,12 @@ export const rustSpec: RegexLangSpec = {
       // associated-type path, which no scope binds.
       pattern: /(?:(?<![\w:.])((?:[A-Za-z_]\w*\s*::\s*)+))?\b([A-Z]\w*)\s*::\s*([a-zA-Z_]\w*)\s*\(/g,
       // The path names the type, so a noise-named associated function (`Invoice::open`, `Club::new`) is still kept.
-      buildName: (m) => ({ name: `${m[2]}.${m[3]}`, leafName: m[3]!, receiverType: `${(m[1] ?? "").replace(/\s+/g, "")}${m[2]}` }),
+      buildName: (m) => {
+        const path = `${(m[1] ?? "").replace(/\s+/g, "")}${m[2]}`;
+        // A trait or type of the standard library (`std::error::Error::source(`) binds no project type of that name.
+        if (isLibraryTypePath(path) && path.includes("::")) return { name: `${path}::${m[3]}`, leafName: m[3]! };
+        return { name: `${m[2]}.${m[3]}`, leafName: m[3]!, receiverType: path };
+      },
     },
     {
       // A qualified-self path (`<Club as Ranked>::rank(`, `<[u8]>::chunks(`): the trait's or the type's member, or no call.

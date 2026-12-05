@@ -80,7 +80,7 @@ export interface CallPattern {
    * contents blanked; `rawLine` is the original (same columns), for a key
    * written as a string (`resolve(Repo.self, name: "mem")`).
    */
-  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; fallbackName?: string; fallbackReceiverType?: string };
+  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
   /**
    * Skip a line that continues the statement above it: the previous line
    * (strings blanked, comment dropped) matches this. For a pattern anchored
@@ -1317,7 +1317,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; keepNoise?: boolean; globalScope?: boolean },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean },
 ) => void;
 
 /**
@@ -1377,6 +1377,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder 
       if (receiver?.receiverIsElement) call.receiverIsElement = true;
       if (receiver?.fallbackName) call.fallbackName = receiver.fallbackName;
       if (receiver?.fallbackReceiverType) call.fallbackReceiverType = receiver.fallbackReceiverType;
+      if (receiver?.fallbackTrait) call.fallbackTrait = receiver.fallbackTrait;
       if (receiver?.globalScope) call.globalScope = true;
       return call;
     };

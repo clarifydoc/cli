@@ -1648,6 +1648,12 @@ export interface CallInfo {
    */
   fallbackReceiverType?: string;
   /**
+   * The trait whose impl on the caller's own type answers the call when nothing else does (a Rust
+   * `<Self as Ranked>::rank(self)` where `Ranked` is no project trait): the member that type's `impl Ranked for …`
+   * declares, never the calling method itself.
+   */
+  fallbackTrait?: string;
+  /**
    * The string a call dispatches by, when the callee routes on a name rather
    * than calling it (`store.dispatch('contacts/get')`). A dispatch resolver
    * joins it to the handler registered under that name. Set by the plugin's

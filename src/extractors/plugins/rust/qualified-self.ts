@@ -4,7 +4,7 @@
  * as the path call `Ranked::rank` is, never a bare call of the method's name. A named self type is the fallback
  * (`fallbackName`, `fallbackReceiverType`): where the trait is no project trait (`<Packet as ::protobuf::Message>::
  * default_instance()`), the type's own impl of the method links. `Self` (one type may implement the method for several
- * traits) and a generic parameter by Rust's naming (`T`, `SF`: one or two capitals) state no fallback. A self type no
+ * traits: `fallbackTrait` names the trait, and the linker takes the enclosing type's impl of it, never the caller) and a generic parameter by Rust's naming (`T`, `SF`: one or two capitals) state no fallback. A self type no
  * name spells (a slice, a primitive, a tuple, a reference) has no member a project declares, so with no trait it is no call.
  */
 export interface QualifiedSelfCall {
@@ -13,6 +13,8 @@ export interface QualifiedSelfCall {
   receiverType: string;
   fallbackName?: string;
   fallbackReceiverType?: string;
+  /** `<Self as Ranked>::rank`: the trait whose impl on the enclosing type is the fallback (`CallInfo.fallbackTrait`). */
+  fallbackTrait?: string;
 }
 
 /** `Vec<u8>` → `Vec`: generic arguments (any nesting) are no part of the owner's name. */
@@ -27,6 +29,14 @@ function withoutGenerics(text: string): string {
   return out;
 }
 
+/**
+ * A path into the standard library (`std::error::Error`, `::core::fmt::Display`): no project type is named by its last
+ * segment. A module of the library follows the root (`core::Club` is a crate renamed `core` by `use league::club as core`).
+ */
+export function isLibraryTypePath(path: string): boolean {
+  return /^(?:::)?(?:std|core|alloc)\s*::\s*[a-z_]\w*\s*::/.test(path);
+}
+
 const OWNER_PATH = /^(?:[A-Za-z_]\w*::)*[A-Z]\w*$/;
 
 /** `selfType` and `trait` are the texts between `<` and `>` (the trait null when there is no `as`). */
@@ -36,10 +46,15 @@ export function qualifiedSelfCall(selfType: string, trait: string | null, leaf: 
   const path = trait ? clean(trait) : selfPath;
   if (!OWNER_PATH.test(path)) return null;
   const ownerOf = (p: string): string => p.slice(p.lastIndexOf(":") + 1);
-  const call: QualifiedSelfCall = { name: `${ownerOf(path)}.${leaf}`, leafName: leaf, receiverType: path };
+  // A standard-library trait is named as the path call of its module path, which no project type of that last name answers.
+  const call: QualifiedSelfCall = isLibraryTypePath(path)
+    ? { name: `${path}::${leaf}`, leafName: leaf, receiverType: "" }
+    : { name: `${ownerOf(path)}.${leaf}`, leafName: leaf, receiverType: path };
   if (trait && OWNER_PATH.test(selfPath) && selfPath !== "Self" && !/^[A-Z][A-Z0-9]?$/.test(selfPath)) {
     call.fallbackName = `${ownerOf(selfPath)}.${leaf}`;
     call.fallbackReceiverType = selfPath;
+  } else if (trait && selfPath === "Self") {
+    call.fallbackTrait = ownerOf(path);
   }
   return call;
 }

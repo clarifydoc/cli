@@ -83,6 +83,22 @@ describe("Rust qualified-self calls are no bare calls (E-587)", () => {
     }
   });
 
+  it("`<Self as Ranked>::rank` names the trait as the fallback; a std path binds no project type (E-599)", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const { readRust } = await import("./antlr.js");
+    const src = `fn f(e: &dyn Error) -> u8 { std::error::Error::source(e); <Self as Ranked>::rank(e); <T as core::fmt::Display>::fmt(e); Club::new(); core::Match::new() }\n`;
+    for (const fn of [extractWithRegex(src, "src/league.rs", "rust").functions[0]!, readRust(src).functions[0]!]) {
+      const byName = new Map(fn.calls.map((c) => [c.name, c]));
+      expect(byName.get("Ranked.rank")?.fallbackTrait).toBe("Ranked");
+      expect(byName.get("std::error::Error::source")?.receiverType).toBeUndefined();
+      expect(byName.get("core::fmt::Display::fmt")?.receiverType).toBeUndefined();
+      expect(byName.has("Error.source")).toBe(false);
+      expect(byName.get("Club.new")?.receiverType).toBe("Club");
+      // `use league::game as core;`: a crate renamed `core` is no library path.
+      expect(byName.get("Match.new")?.receiverType).toBe("core::Match");
+    }
+  });
+
   it("regex reading: an arrow inside the self type does not hide the path", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");
     const fn = extractWithRegex(`fn f() { <fn() -> u8>::helper(); }\n`, "src/league.rs", "rust").functions.find((x) => x.name === "f")!;
