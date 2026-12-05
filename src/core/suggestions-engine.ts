@@ -363,7 +363,7 @@ export function generateSuggestions(input: SuggestionInput): Suggestion[] {
       category: "Dead Code",
       message: `${dead.exports.length} export(s) no other file imports (e.g. ${topCount} in ${fileName(topFile)})`,
       filePath: topFile,
-      actionable: "Delete the unused declarations; for the ones still used inside their own file, drop the `export` keyword.",
+      actionable: "Delete the unused declarations; make the ones still used inside their own file private to it.",
       evidence: [`${dead.exports.length - local} unused anywhere`, `${local} used only in their own file`],
     });
   }
