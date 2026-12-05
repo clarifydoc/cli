@@ -4,7 +4,7 @@ import { parseVueSfc, blankExceptScripts } from "../../../parsers/vue-sfc.js";
 import { extractSlotFunctions, extractVueFunctionProps, extractVueInteractiveElements } from "./interactive-elements.js";
 import { screenSwitchFacts } from "./routes/screen-tables.js";
 import { addReactiveTriggers } from "./reactive-triggers.js";
-import { withMarkupExpressions } from "./markup-expressions.js";
+import { markTemplateCalls, withMarkupExpressions } from "./markup-expressions.js";
 import { templateLoopVariables } from "./template-scopes.js";
 import { addTemplateRefs } from "./template-refs.js";
 import { dynamicEmitFacts, tagEventLiterals } from "./events.js";
@@ -34,13 +34,16 @@ export function vuePreprocess(
   // Skipping it hid all of that — and made a dead one impossible to report.
   // The blanked source parses as an empty program.
 
+  const scriptsOnly = blankExceptScripts(rawSource);
+  const sourceText = withMarkupExpressions(rawSource, scriptsOnly, "vue");
   return {
     // Full source with non-script blanked out, so extracted line/column numbers
     // are absolute to the .vue file (not relative to a sliced-out script).
-    sourceText: withMarkupExpressions(rawSource, blankExceptScripts(rawSource), "vue"),
+    sourceText,
     language: sfc.scriptLang,
     embedded: true,
     postExtract(analysis, raw) {
+      markTemplateCalls(analysis, scriptsOnly, sourceText);
       // A `<script setup>` SFC has no literal `export default`, but the file IS
       // a component with an implicit default export. Record it so dynamic
       // imports of the component (`import("./dlg.vue")`) and default imports

@@ -8,7 +8,7 @@ import { extractScriptBlocks } from "../../../parsers/template-tree.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 import { writtenImportedBindings } from "./dispatch-map-props.js";
 import { routeFromSegments } from "./routes/file-routes.js";
-import { withMarkupExpressions } from "./markup-expressions.js";
+import { markTemplateCalls, withMarkupExpressions } from "./markup-expressions.js";
 import { blankExceptScripts } from "../../../parsers/vue-sfc.js";
 
 /**
@@ -28,13 +28,16 @@ export function sveltePreprocess(
   // Skipping it hid all of that — and made a dead one impossible to report.
   // The blanked source parses as an empty program.
 
+  const scriptsOnly = blankExceptScripts(rawSource);
+  const sourceText = withMarkupExpressions(rawSource, withAwaitedExpressions(rawSource, scriptsOnly), "svelte");
   return {
     // Full source with non-script blanked out, so extracted line/column numbers
     // are absolute to the .svelte file (not relative to a sliced-out script).
-    sourceText: withMarkupExpressions(rawSource, withAwaitedExpressions(rawSource, blankExceptScripts(rawSource)), "svelte"),
+    sourceText,
     language: sfc.scriptLang,
     embedded: true,
     postExtract(analysis) {
+      markTemplateCalls(analysis, scriptsOnly, sourceText);
       // A .svelte file is a component with an implicit default export.
       if (!analysis.exports.some((e) => e.name === "default")) {
         analysis.exports.push({ name: "default", kind: "default", line: 1 });

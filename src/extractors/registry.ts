@@ -918,9 +918,6 @@ export const FRAMEWORK_RULES: readonly FrameworkRule[] = (() => {
   return rules;
 })();
 
-/** The ids of the framework rules whose components carry a template (`FrameworkRule.carriesTemplate`). */
-export const TEMPLATE_FRAMEWORK_IDS: ReadonlySet<string> = new Set(FRAMEWORK_RULES.filter((r) => r.carriesTemplate).map((r) => r.id));
-
 /**
  * Union of every plugin's vendored-framework marker paths, checked with a
  * cheap existsSync per project root while building `ProjectInfo.markerFiles`.

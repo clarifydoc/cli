@@ -41,7 +41,7 @@ import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector
 import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
 import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, TEMPLATE_FRAMEWORK_IDS, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
+import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -4828,26 +4828,28 @@ function nestedDefinition(
     const scopes = [caller, ...ancestors];
     const handed = (n: ScopeNode): boolean =>
       n.fn.params.some((p) => p.name === call.name || (p.name.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(call.name));
-    if (scopes.some((n) => handed(n) || n.fn.calls.some((c) => c.name === factory.name))) return { node: candidates[0]!, confidence: "INFERRED" };
+    // A parameter hands the helper down only through a call of the function holding it from a function declaring the helper
+    // (`parse` calls `validate(report)`); a parameter nothing of the declaring chain calls is its own value.
+    const declarers: ScopeNode[] = [];
+    for (let d = candidates[0]!.parent; d; d = d.parent) declarers.push(d);
+    const handsDown = (n: ScopeNode): boolean => handed(n) && declarers.some((d) => d.fn.calls.some((c) => c.name === n.name));
+    if (scopes.some((n) => handsDown(n) || n.fn.calls.some((c) => c.name === factory.name))) return { node: candidates[0]!, confidence: "INFERRED" };
   }
-  // A call in a template handler's pseudo-function (`<CollapsedBar@open@660>`, or the `<setup>` of a file that carries a
-  // template) reaching the ONE inner function of that name: a template using what its component's `setup()` returns
+  // A call in a template handler's pseudo-function (`<CollapsedBar@open@660>`, or a `<setup>` call the template wrote) reaching the ONE inner function of that name: a template using what its component's `setup()` returns
   // (`@open="revealBench"`). Module code cannot reach it otherwise — nor can the `<setup>` of a plain script.
-  if (one && callsFromTemplate(analysis, sourceSymbol, caller)) return { node: candidates[0]!, confidence: "INFERRED" };
+  if (one && callsFromTemplate(call, sourceSymbol, caller)) return { node: candidates[0]!, confidence: "INFERRED" };
   return null;
 }
 
 /**
- * Whether a call is written by a template: from a top-level handler pseudo-function (a `<…@…>` name, `<Comp@open@660>`) or from
- * the `<setup>` of a file that may carry a template (it has interactive elements, a component tree or a detected
- * framework — a template's expression calls leave no other mark) — never the `<setup>` of a script with none of them.
+ * Whether a call is written by a template: from a top-level handler pseudo-function (a `<…@…>` name, `<Comp@open@660>`) or a
+ * `<setup>` call the plugin marked as a template's (`CallInfo.fromTemplate`) — never the script's own top-level call.
  * (A function handed a parameter of the called name is the earlier rule's.)
  */
-function callsFromTemplate(analysis: FileAnalysis, sourceSymbol: string, caller: ScopeNode | null): boolean {
+function callsFromTemplate(call: CallInfo, sourceSymbol: string, caller: ScopeNode | null): boolean {
   if (!sourceSymbol.startsWith("<") || caller?.parent) return false;
-  // A detected framework whose components carry a template (`FrameworkRule.carriesTemplate`): a script's `<setup>` then also holds the template's calls.
-  return sourceSymbol.includes("@") || (sourceSymbol === "<setup>"
-    && (!!analysis.interactiveElements?.length || !!analysis.templateTree?.length || !!analysis.frameworks?.some((f) => TEMPLATE_FRAMEWORK_IDS.has(f))));
+  // A script's own top-level call is none: only the calls the plugin marked (`CallInfo.fromTemplate`) are a template's.
+  return sourceSymbol.includes("@") || (sourceSymbol === "<setup>" && call.fromTemplate === true);
 }
 
 /**

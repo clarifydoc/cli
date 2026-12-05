@@ -1,7 +1,7 @@
 import type { PreprocessOutcome } from "../../../types/language-plugin.js";
 import { astroAssetRefs, blankExceptAstroCode, parseAstro } from "../../../parsers/astro-sfc.js";
 import { extractHtmlInteractiveElements } from "../html/index.js";
-import { withMarkupExpressions } from "./markup-expressions.js";
+import { markTemplateCalls, withMarkupExpressions } from "./markup-expressions.js";
 import { keepSourceColumns, materializeElementRequests } from "../shared/element-requests.js";
 
 /**
@@ -12,11 +12,14 @@ import { keepSourceColumns, materializeElementRequests } from "../shared/element
 export function astroPreprocess(rawSource: string, relativePath: string): PreprocessOutcome | { skip: string } | null {
   if (!relativePath.endsWith(".astro")) return null;
   const parsed = parseAstro(rawSource);
+  const codeOnly = blankExceptAstroCode(rawSource);
+  const sourceText = withMarkupExpressions(rawSource, codeOnly, "astro");
   return {
-    sourceText: withMarkupExpressions(rawSource, blankExceptAstroCode(rawSource), "astro"),
+    sourceText,
     language: "typescript",
     embedded: true,
     postExtract(analysis) {
+      markTemplateCalls(analysis, codeOnly, sourceText);
       // A `.astro` file is a component with an implicit default export.
       if (!analysis.exports.some((e) => e.name === "default")) analysis.exports.push({ name: "default", kind: "default", line: 1 });
       // `getStaticPaths` runs when the page is built, for the page: what it calls is the page's own.

@@ -66,7 +66,7 @@ export function markupCalls(elements: readonly InteractiveElementInfo[], filePat
     if (bound?.slot && head === name) return;
     // `a.action()` over an imported array: the member of whichever of its objects (`clubActions[].action`).
     if (bound?.elementOf && head !== name) name = `${bound.elementOf}[]${name.slice(head.length)}`;
-    out.push({ name, kind: "internal", target: null, line, ...(bound?.type && head !== name ? { receiverType: bound.type } : {}) });
+    out.push({ name, kind: "internal", target: null, line, fromTemplate: true, ...(bound?.type && head !== name ? { receiverType: bound.type } : {}) });
   };
   for (const el of elements) {
     const handler = el.handler ? plainChains(el.handler.trim()) : undefined;

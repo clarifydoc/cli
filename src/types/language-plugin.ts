@@ -92,8 +92,6 @@ export interface FrameworkRule {
   check: (info: ProjectInfo) => boolean;
   /** Human-readable evidence string surfaced in the report ("package.json dependency"). */
   detectedVia: string;
-  /** The framework's components carry a template whose expression calls the scan files under the script's `<setup>`. */
-  carriesTemplate?: true;
 }
 
 /** A dependency as a manifest declares it — core adds its `category`. */

@@ -268,7 +268,7 @@ describe("symbol-linker — nested functions of one name resolve to the nearest 
         fn("revealBench", 3, 3),
         // The SFC reader lists a setup-scoped function twice.
         fn("revealBench", 3, 3),
-        fn("<setup>", 1, 1, [call("revealBench", 12)]),
+        fn("<setup>", 1, 1, [call("revealBench", 12, { fromTemplate: true })]),
         fn("<BenchBar@open@14>", 14, 14, [call("revealBench", 14)]),
       ],
     });
@@ -277,6 +277,23 @@ describe("symbol-linker — nested functions of one name resolve to the nearest 
     const links = buildSymbolLinks([vue]);
     expect(links.find((l) => l.sourceSymbol === "<setup>" && l.callName === "revealBench")).toMatchObject({ targetLine: 3, confidence: "INFERRED" });
     expect(links.find((l) => l.sourceSymbol === "<BenchBar@open@14>" && l.callName === "revealBench")).toMatchObject({ targetLine: 3, confidence: "INFERRED" });
+  });
+
+  it("hands a parameter's namesake to a function only when the declaring function calls it (real-repo FP)", () => {
+    // `function parse(text) { function position() {} … }` beside `function report({ position }) { return position(); }`:
+    // `report` takes its own `position`; `parse` never calls it, so nothing hands it the helper.
+    const script = file("src/worker.js", "javascript", {
+      functions: [
+        fn("parse", 1, 3, [call("position", 2), call("deliver", 3)]),
+        fn("position", 2, 2),
+        fn("report", 4, 4, [call("position", 4)], { params: [{ name: "{ position }", type: null } as never] }),
+        fn("deliver", 5, 5, [call("position", 5)], { params: [{ name: "position", type: null } as never] }),
+      ],
+    });
+    const links = buildSymbolLinks([script]);
+    expect(links.find((l) => l.sourceSymbol === "report" && l.callName === "position")).toBeUndefined();
+    // The declaring function calls `deliver`: it hands the helper down.
+    expect(links.find((l) => l.sourceSymbol === "deliver" && l.callName === "position")).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
   });
 
   it("links the one inner function to a template's pseudo-caller only (real-repo FP)", () => {

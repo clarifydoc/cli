@@ -37,6 +37,31 @@ export function withMarkupExpressions(raw: string, blanked: string, kind: "vue" 
   return out;
 }
 
+/**
+ * The lines the template statements of `withMarkupExpressions` (and a Svelte `{#await}`) took: where the parsed text
+ * differs from the file with only its scripts kept. A script statement sharing a line with a template one is read
+ * as the template's (a one-line component).
+ */
+function templateLines(scriptsOnly: string, parsed: string): Set<number> {
+  const a = scriptsOnly.split("\n");
+  const b = parsed.split("\n");
+  const lines = new Set<number>();
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) lines.add(i + 1);
+  return lines;
+}
+
+/**
+ * Marks the `<setup>` calls a template wrote (`CallInfo.fromTemplate`): those on a line `withMarkupExpressions` filled.
+ * `scriptsOnly` is the file with everything but its scripts blanked, `parsed` the text the scan read.
+ */
+export function markTemplateCalls(analysis: { functions: readonly { name: string; calls: { line: number; fromTemplate?: true }[] }[] }, scriptsOnly: string, parsed: string): void {
+  const setup = analysis.functions.find((f) => f.name === "<setup>");
+  if (!setup || setup.calls.length === 0) return;
+  const lines = templateLines(scriptsOnly, parsed);
+  if (lines.size === 0) return;
+  for (const c of setup.calls) if (lines.has(c.line)) c.fromTemplate = true;
+}
+
 interface Span { start: number; end: number; expr: string; /** Written in place of the statement: a comment the reactive-cell reader finds. */ mark?: string }
 
 /** The comment a template write leaves in the parsed text: what the reactive-cell reader looks for. */

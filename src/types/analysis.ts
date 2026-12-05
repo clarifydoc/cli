@@ -1490,6 +1490,13 @@ export interface CallInfo {
    */
   boundLocally?: true;
   /**
+   * A template writes the call (a Vue/Svelte/Astro expression, a handler, a prop-bound function) though the scan
+   * files it under the component's `<setup>`: the script's own top-level calls never carry it. Set by the plugin
+   * where template calls reach `<setup>`; the linker lets only such a call reach the ONE inner function the
+   * component's `setup()` returns.
+   */
+  fromTemplate?: true;
+  /**
    * The call is written with its receiver left out, `.Name(…)` inside a `With` block: a member of the block's
    * object. The name is not a bare call, so no procedure of the project's global scope
    * (`FileAnalysis.projectGlobals`) answers it.

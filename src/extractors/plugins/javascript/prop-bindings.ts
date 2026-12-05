@@ -438,7 +438,7 @@ export function vuePassedFunctionProps(bindings: readonly FunctionPropBinding[])
     const key = `${b.line}\0${name}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ name, kind: "internal", target: null, line: b.line, column: 0, passed: "attribute" });
+    out.push({ name, kind: "internal", target: null, line: b.line, column: 0, passed: "attribute", fromTemplate: true });
   }
   return out;
 }
