@@ -231,7 +231,7 @@ type (
 	Handler func(int)
 )
 `);
-    expect(classes.map((c) => [c.name, c.kind ?? "class"])).toEqual([["Finder", "interface"], ["PgFinder", "class"]]);
+    expect(classes.map((c) => [c.name, c.kind ?? "class"])).toEqual([["Finder", "interface"], ["PgFinder", "class"], ["Handler", "type"]]);
     expect(classes[1]!.properties.map((p) => p.name)).toEqual(["db"]);
   });
 });

@@ -150,7 +150,7 @@ export interface ChangedSymbol {
 export interface ChangedClass {
   file: string;
   name: string;
-  kind: "class" | "interface" | "enum";
+  kind: "class" | "interface" | "enum" | "type";
   /** Declared for its subclasses to complete (`ClassInfo.abstract`, or an interface). */
   interfaceLike: boolean;
   line: number;

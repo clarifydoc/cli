@@ -334,6 +334,42 @@ function newStub(name: string, first: FunctionInfo, stubs: Map<string, ClassInfo
 /** `type X struct {` / `type X[T any] interface {`, or the same inside a `type ( … )` group. */
 const TYPE_DECL_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[([^\]]*)\])?\s+(struct|interface)\s*\{/;
 
+const NAMED_TYPE_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[([^\]]*)\])?\s+(=\s*)?(\S.*)$/;
+
+/**
+ * `type Status int`, `type Clubs []Club`, `type Handler func(c Club) error`, `type Level pkg.Base`: a defined type over
+ * something that is neither a struct nor an interface, as a class of kind `type` whose methods are the ones declared on
+ * it. An alias (`type A = B`) is no new type and a bracket that is no type-parameter list (`type Grid [3]Club`) is the
+ * type's own text. The declaration ends where its brackets close (a func type's parameters may wrap lines). An alias
+ * whose body spans lines (`type ( A = struct { … } )`) answers where it ends, so its fields are not read as declarations.
+ */
+function namedTypeDeclaration(lines: string[], i: number, line: string): ClassInfo | { skipTo: number } | null {
+  const m = NAMED_TYPE_RE.exec(line);
+  if (!m) return null;
+  const alias = m[3] !== undefined;
+  if (!alias && /^(?:struct|interface)\b/.test(m[4]!)) return null;
+  let endLine = i + 1;
+  let depth = bracketDelta(line);
+  while (depth > 0 && endLine < lines.length) depth += bracketDelta(stripGoComment(lines[endLine++]!));
+  if (alias) return { skipTo: endLine };
+  const arrayLength = m[2] !== undefined && !/[\s,]/.test(m[2].trim());
+  const cls: ClassInfo = {
+    name: m[1]!,
+    extends: null,
+    implements: [],
+    decorators: [],
+    methods: [],
+    properties: [],
+    isExported: /^[A-Z]/.test(m[1]!),
+    kind: "type",
+    line: i + 1,
+    endLine,
+  };
+  const typeParameterNames = m[2] !== undefined && !arrayLength ? goTypeParameterNames(m[2]) : [];
+  if (typeParameterNames.length > 0) cls.typeParameterNames = typeParameterNames;
+  return cls;
+}
+
 /** Struct and interface declarations, top-level and in `type ( … )` groups. */
 function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassInfo[] {
   const out: ClassInfo[] = [];
@@ -346,7 +382,15 @@ function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassIn
     // local types and a struct's inline-struct fields are not package types.
     if (!inGroup && !line.startsWith("type")) continue;
     const m = TYPE_DECL_RE.exec(line);
-    if (!m) continue;
+    if (!m) {
+      const named = namedTypeDeclaration(lines, i, line);
+      if (named) {
+        const endLine = "endLine" in named ? named.endLine : named.skipTo;
+        if ("endLine" in named) out.push(named);
+        i = Math.max(i, endLine - 1);
+      }
+      continue;
+    }
     const endLine = findEndLine(lines, i, "brace");
     const open = line.indexOf("{", m.index + m[0].length - 1);
     const cls: ClassInfo = {

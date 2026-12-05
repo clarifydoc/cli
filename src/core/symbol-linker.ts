@@ -2686,8 +2686,11 @@ function buildLeafCatalog(
     const named: Array<[string, SymbolDef | undefined]> = [];
     for (const entry of syms) if (!entry[0].includes(".")) named.push(entry);
     for (const name of several ?? []) named.push([name, undefined]);
-    for (const [name, bare] of named) {
+    for (const [name, bareEntry] of named) {
       const roots = new Set((methods.get(name) ?? []).map((cls) => rootOf(cls, name)));
+      // A defined type over a basic, collection or func type (`ClassInfo.kind: "type"`) is converted to, never reached by a
+      // member call `x.Name(…)`: it is no namesake of a method of that name (`func (r Ref) Kind() Kind`).
+      const bare = bareEntry && classAt.get(memberKey(filePath, name))?.kind === "type" && bareEntry.name === name ? undefined : bareEntry;
       const first = bare ?? syms.get(`${[...roots][0]}.${name}`);
       if (!first) continue;
       // One method of one hierarchy stands as its root's declaration.
@@ -7997,8 +8000,12 @@ function resolveCallToDefinitionBody(
         // A member written after a call's `)` (`pkg.Builder().Create`) belongs to that call's result: a package-level
         // function of the name is never it, only a type's method can be.
         const afterCall = parts.slice(1, -1).some((p) => p.endsWith("()"));
+        // A type declared in one file and given methods in others leaves a stand-in class in each of those
+        // (`memberSpanOnly`): the file that declares it is the one `pkg.Name(x)` (a conversion) names.
+        const declaring = topLevel.length > 1 && !afterCall ? topLevel.filter((h) => !ctx.classAt.get(memberKey(h.file, h.def.name))?.memberSpanOnly) : [];
         const found = hits.length === 1 ? (afterCall && topLevel.length === 1 ? undefined : hits[0])
-          : topLevel.length === 1 && call.name.split(".").length === 2 ? topLevel[0] : undefined;
+          : topLevel.length === 1 && call.name.split(".").length === 2 ? topLevel[0]
+          : declaring.length === 1 && declaring.length < topLevel.length && topLevel.every((h) => ctx.classAt.has(memberKey(h.file, h.def.name))) && call.name.split(".").length === 2 ? declaring[0] : undefined;
         if (found) return mkLink(found.file, found.def.name, found.def.line, "INFERRED", "import-dir");
       }
     } else if (imp) {

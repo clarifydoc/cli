@@ -2592,9 +2592,10 @@ export interface ClassInfo {
    * "interface" marks abstract types so the linker can route calls to concrete
    * implementations; "enum" marks a closed set of named values (its members
    * are the `properties`), which the request-schema pass renders as a string
-   * enum instead of an object.
+   * enum instead of an object; "type" is a Go defined type over a basic, slice, map, func
+   * or named type (`type Status int`): a class that holds the methods declared on it.
    */
-  kind?: "class" | "interface" | "enum";
+  kind?: "class" | "interface" | "enum" | "type";
   /**
    * A class declared abstract (Java/Kotlin/C#/TS/PHP `abstract`, Kotlin `sealed`) that keeps `kind: "class"`
    * because it has behaviour of its own: never instantiated itself, so a value of its type is one of the
