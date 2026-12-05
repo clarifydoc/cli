@@ -16,6 +16,9 @@ paths:
   /api/v1/stadium:
     get:
       responses: { "200": { description: ok } }
+  /api/v1/linesman:
+    get:
+      responses: { "200": { description: ok } }
   /api/v1/kickoff:
     post:
       responses: { "200": { description: ok } }
@@ -39,6 +42,21 @@ export function stadium(id: string): string {
   res.json({});
 }
 `,
+  // A plain function sharing its leaf name with an unrelated route's method handler in another file.
+  "server/src/staff.ts": `export function linesman(id: string): string {
+  return "linesman-" + id;
+}
+`,
+  "server/src/crew.ts": `import express from "express";
+export class Crew {
+  linesman(req: unknown, res: { json(v: unknown): void }) {
+    res.json({});
+  }
+}
+const app = express();
+const crew = new Crew();
+app.get("/api/v2/crew", crew.linesman);
+`,
   "server/src/routes.ts": `import express from "express";
 import { kickoff } from "./kickoff";
 const app = express();
@@ -59,6 +77,10 @@ describe("spec join by a name derived from the path — only code of the service
 
   it("joins no path-derived name to a function of a file with no route and no handler", () => {
     expect(joins().filter((j) => j.startsWith("referee"))).toEqual([]);
+  });
+
+  it("does not join a plain function to a route whose handler is another class's method of that name", () => {
+    expect(joins().filter((j) => j.startsWith("linesman"))).toEqual([]);
   });
 
   it("still joins a path-derived name inside a file holding a code route", () => {

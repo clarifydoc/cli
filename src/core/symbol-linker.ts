@@ -2407,7 +2407,16 @@ function servesRoutes(file: string, def: SymbolDef, specFile: string, name: stri
   const cls = owner ? a.classes.find((c) => c.name === owner) : undefined;
   const stem = looseName(specFile.slice(specFile.lastIndexOf("/") + 1).replace(/\.[^.]*$/, ""));
   if (cls && stem && [cls.extends, ...cls.implements].some((t) => !!t && looseName(t.replace(/<.*$/, "").split(".").pop()!) === stem)) return true;
-  return !!verb && (codeHandlerRoutes(ctx).get(`${verb} ${name.toLowerCase()}`)?.length ?? 0) > 0;
+  if (!verb) return false;
+  // The route's handler is this definition: a route in the same file, an unqualified handler for a plain function, or one qualified by the
+  // definition's own class (`ctrl.referee` does not name a plain function `referee` elsewhere).
+  const defLeaf = def.name.slice(def.name.lastIndexOf(".") + 1).toLowerCase();
+  return (codeHandlerRoutes(ctx).get(`${verb} ${name.toLowerCase()}`) ?? []).some((r) => {
+    if (r.file === file) return true;
+    const parts = r.handler.split(/[.#:]+/);
+    if (parts.length === 1) return !owner;
+    return !!owner && parts[parts.length - 1]!.toLowerCase() === defLeaf && parts[parts.length - 2] === owner;
+  });
 }
 
 /** A path's top-level folder (`""` for a file at the root). */
