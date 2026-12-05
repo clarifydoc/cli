@@ -2091,6 +2091,8 @@ export interface FunctionInfo {
   localTo?: { line: number; endLine: number; column: number; endColumn: number };
   /** The first sentence of its doc comment or docstring, capped (core/doc-comments.ts). Absent when it has none. */
   doc?: string;
+  /** The type aliases (`using Al = Second;`, `typedef Second Al;`) the body declares, as `FileAnalysis.typeAliases` spells them: in this function a name that is one stands for its type, never for a class of the project it happens to share a name with. */
+  localAliases?: TypeAliasInfo[];
   /**
    * Local variables whose type this body states: assigned a constructed
    * instance (`$x = new Foo()` → `{ name: "x", type: "Foo" }`), declared with

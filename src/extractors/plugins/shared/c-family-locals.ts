@@ -75,7 +75,8 @@ export function extractCFamilyLocalTypes(
   const mayAlias = bodyLines.some((l) => /\b(?:using|typedef)\b/.test(l));
   const record = (d: Declared, outside = false): void => {
     if (d.type !== null && localAliases.length > 0) {
-      const alias = [...localAliases].reverse().find((a) => a.name === d.type);
+      // Only an unqualified written name is the alias: `typename std::iterator_traits<T>::value_type` is not `value_type`.
+      const alias = d.qualified ? undefined : [...localAliases].reverse().find((a) => a.name === d.type);
       // An alias inside a template argument (`unique_ptr<Ride>`) stands for its type as well.
       const inner = alias ? alias.type : substituteAliases(d.type, localAliases);
       if (inner !== d.type) d = { ...d, type: inner };
@@ -279,6 +280,8 @@ interface Declared {
   name: string;
   /** The type written or constructed; null when the declaration states none the reading can tell. */
   type: string | null;
+  /** The type is written through a scope (`std::list<T>::value_type`, `::Ride`): its last name is no local alias. */
+  qualified?: true;
   /** The call that initializes it, when that is all that says its type. */
   from?: string;
   /** The plain name that initializes it (`auto& q = p`, `= *p`, `= &p`). */
@@ -378,7 +381,39 @@ function declarator(part: string, typeText: string, needsInit: boolean): Declare
     return alias && alias !== name && !NOT_A_TYPE.has(alias) && alias !== "nullptr" && alias !== "true" && alias !== "false" ? [{ name, type: null, alias }] : [{ name, type: null }];
   }
   const type = cFamilyTypeName(typeText);
-  return type ? [{ name, type }] : null;
+  return type ? [{ name, type, ...(scopedWithin(typeText) ? { qualified: true as const } : {}) }] : null;
+}
+
+/** Whether a written type has a `::` outside its template arguments (`a::B`, `X<T>::Y`, `::B`). */
+function scopedWithin(typeText: string): boolean {
+  let angle = 0;
+  for (let i = 0; i < typeText.length; i++) {
+    const c = typeText[i];
+    if (c === "<") angle++;
+    else if (c === ">") angle = Math.max(0, angle - 1);
+    else if (angle === 0 && c === ":" && typeText[i + 1] === ":") return true;
+  }
+  return false;
+}
+
+/**
+ * The aliases a function body declares (`using Al = Second;`, `typedef Second Al;`), with the line of the body each
+ * is on (0-based) and as the file-level reading spells them. A name declared twice is listed twice; where one
+ * ends is the linker's no business, it only asks whether a name is an alias in the function.
+ */
+export function extractCFamilyLocalAliases(bodyLines: readonly string[]): Array<{ name: string; type: string; index: number }> {
+  const out: Array<{ name: string; type: string; index: number }> = [];
+  for (let index = 0; index < bodyLines.length; index++) {
+    const raw = bodyLines[index]!;
+    if (!/\b(?:using|typedef)\b/.test(raw)) continue;
+    const line = blankStringLiterals(raw.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+    const m = LOCAL_ALIAS.exec(line);
+    if (!m) continue;
+    const name = m[2] ?? m[5]!;
+    const type = cFamilyTypeName(m[3] ?? m[4]!);
+    if (type && type !== name) out.push({ name, type, index });
+  }
+  return out;
 }
 
 /**

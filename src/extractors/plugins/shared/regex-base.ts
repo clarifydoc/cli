@@ -384,6 +384,8 @@ export interface RegexLangSpec {
    */
   extractValueFlow?: (lines: readonly string[], analysis: FileAnalysis) => void;
   extractLocalTypes?: (bodyLines: string[], fn: { name: string; params: ParamInfo[] }) => NonNullable<FunctionInfo["localTypes"]>;
+  /** The type aliases a body declares, `index` the 0-based line of `bodyLines` (`FunctionInfo.localAliases`). */
+  extractLocalAliases?: (bodyLines: string[]) => Array<{ name: string; type: string; index: number }>;
   /**
    * The parameters of the function declared at `lines[i]`, for a language whose signature is not `name(a, b)`
    * (Objective-C's `- (void)sign:(Player *)p fee:(int)f`). Undefined reads the parenthesised list as usual.
@@ -822,11 +824,15 @@ export function inlineBodyColumn(line: string, from: number): number {
 }
 
 function attachLocalTypes(fn: FunctionInfo, lines: string[], declLine: number, inline: number, to: number, spec: RegexLangSpec): void {
-  if (!spec.extractLocalTypes) return;
+  if (!spec.extractLocalTypes && !spec.extractLocalAliases) return;
   const body = lines.slice(declLine + 1, Math.min(to, lines.length));
   if (inline >= 0) body.unshift(lines[declLine]!.slice(inline));
-  const locals = spec.extractLocalTypes(body, fn);
+  const locals = spec.extractLocalTypes?.(body, fn) ?? [];
   if (locals.length > 0) fn.localTypes = locals;
+  // The first body line is the declaration's own where the body starts on it.
+  const first = declLine + (inline >= 0 ? 1 : 2);
+  const aliases = spec.extractLocalAliases?.(body) ?? [];
+  if (aliases.length > 0) fn.localAliases = aliases.map((a) => ({ name: a.name, type: a.type, line: first + a.index }));
 }
 
 function attachRequestAccess(fn: FunctionInfo, lines: string[], from: number, to: number, spec: RegexLangSpec): void {

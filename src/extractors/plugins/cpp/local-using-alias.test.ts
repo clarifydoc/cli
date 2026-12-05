@@ -149,4 +149,25 @@ inline void set(int n) { n++; }
     expect(setLinks(src).length).toBeLessThanOrEqual(1);
     if (_n === "antlr") expect(setLinks(src)).toEqual([]);
   });
+
+  const typesOf = (src: string) => Object.fromEntries((read(src, "src/run.cpp").functions.find((f) => f.name === "run")?.localTypes ?? []).map((l) => [l.name, l.type]));
+
+  it("a local alias types only an unqualified written name", () => {
+    const types = typesOf(`void run() {
+  using value_type = range_value_t<T>;
+  value_type first;
+  typename std::iterator_traits<T>::value_type fourth;
+  Garage<T>::value_type fifth;
+}
+`);
+    expect(types.first).toBe("range_value_t<T>");
+    expect(types.fourth).not.toBe("range_value_t<T>");
+    expect(types.fifth).not.toBe("range_value_t<T>");
+  });
+
+  it("a function records the aliases its body declares", () => {
+    const fns = read("using Pit = Car;\nvoid run(Car c) {\n  using Ride = Car;\n  typedef Boot* Shelf;\n  Ride r;\n}\nvoid idle() { }\n", "src/run.cpp").functions;
+    expect(fns.find((f) => f.name === "run")?.localAliases).toEqual([{ name: "Ride", type: "Car", line: 3 }, { name: "Shelf", type: "Boot", line: 4 }]);
+    expect(fns.find((f) => f.name === "idle")?.localAliases).toBeUndefined();
+  });
 });

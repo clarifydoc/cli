@@ -23,6 +23,27 @@ function pointeeOf(type: string): string {
   return m[1]!.replace(/^(?:(?:const|volatile)\s+)+/, "");
 }
 
+/** A class whose whole body is on one line: `struct Garage { typedef Boot* Shelf; void tidy(Shelf); };` (its name, its body without nested braces). */
+const ONE_LINE_CLASS = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct|union)\s+(?:[A-Z][A-Z0-9_]+\s+)?([A-Za-z_]\w*)\s*(?::[^{};]*)?\{([^{}]*)\}/;
+
+/** The name an alias gets inside the classes `classPath` names (`Garage::Shelf`); null inside an anonymous one. */
+function scoped(classPath: readonly string[], name: string): string | null {
+  return classPath.some((n) => !n) ? null : [...classPath, name].join("::");
+}
+
+/** The alias one statement declares (`using` / `typedef` / `namespace x = y;`), added to `out`. */
+function readAliasStatement(line: string, classPath: readonly string[], lineNo: number, out: TypeAliasInfo[]): void {
+  const using = /^\s*template\b/.test(line) ? null : USING_ALIAS.exec(line);
+  const typedef = using ? null : TYPEDEF.exec(line);
+  const nsAlias = using || typedef ? null : NAMESPACE_ALIAS.exec(line);
+  const alias = using ? { name: using[1]!, type: using[2]! } : typedef ? { name: typedef[2]!, type: typedef[1]! }
+    : nsAlias ? { name: nsAlias[1]!, type: nsAlias[2]!.replace(/\s+/g, "") } : null;
+  if (!alias) return;
+  const type = nsAlias ? alias.type : pointeeOf(alias.type.replace(/\b(?:struct|class|union|enum|typename)\s+/g, "").replace(/\s+/g, " ").trim());
+  const name = scoped(classPath, alias.name);
+  if (name && type && type !== alias.name) out.push({ name, type, line: lineNo });
+}
+
 interface Scope {
   kind: "namespace" | "class" | "block";
   /** A class's name (empty for an anonymous one). */
@@ -66,21 +87,19 @@ export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasIn
     if (/^\s*#/.test(line)) continue;
 
     const outsideBodies = stack.every((s) => s.kind !== "block");
-    if (outsideBodies && !/^\s*template\b/.test(previous)) {
+    // A template head still waiting for its declaration: a one-line `template <class T> void f(T v) { … }` is whole.
+    if (outsideBodies && !/^\s*template\b[^;{}]*$/.test(previous)) {
       const classPath = stack.filter((s) => s.kind === "class").map((s) => s.name);
-      const named = (name: string): string | null => (classPath.some((n) => !n) ? null : [...classPath, name].join("::"));
-      const using = /^\s*template\b/.test(line) ? null : USING_ALIAS.exec(line);
-      const typedef = using ? null : TYPEDEF.exec(line);
-      const nsAlias = using || typedef ? null : NAMESPACE_ALIAS.exec(line);
-      const alias = using ? { name: using[1]!, type: using[2]! } : typedef ? { name: typedef[2]!, type: typedef[1]! }
-        : nsAlias ? { name: nsAlias[1]!, type: nsAlias[2]!.replace(/\s+/g, "") } : null;
-      const type = alias ? (nsAlias ? alias.type : pointeeOf(alias.type.replace(/\b(?:struct|class|union|enum|typename)\s+/g, "").replace(/\s+/g, " ").trim())) : undefined;
-      const name = alias ? named(alias.name) : null;
-      if (alias && name && type && type !== alias.name) out.push({ name, type, line: i + 1 });
+      readAliasStatement(line, classPath, i + 1, out);
       // `typedef struct car { int speed; } car_t;` on one line.
       const whole = /^\s*typedef\s+(?:struct|union)\s+([A-Za-z_]\w*)\s*\{[^{}]*\}\s*([A-Za-z_]\w*)\s*;/.exec(line);
-      const wholeName = whole && whole[1] !== whole[2] ? named(whole[2]!) : null;
+      const wholeName = whole && whole[1] !== whole[2] ? scoped(classPath, whole[2]!) : null;
       if (whole && wholeName) out.push({ name: wholeName, type: whole[1]!, line: i + 1 });
+      // A class whose body sits on this line: `struct Garage { typedef Boot* Shelf; void tidy(Shelf); };`.
+      const oneLine = ONE_LINE_CLASS.exec(line);
+      if (oneLine && !whole) {
+        for (const piece of oneLine[2]!.split(";")) readAliasStatement(`${piece};`, [...classPath, oneLine[1]!], i + 1, out);
+      }
     }
 
     // A `typedef struct car {` block closing on this line with the alias: `} car_t;`.

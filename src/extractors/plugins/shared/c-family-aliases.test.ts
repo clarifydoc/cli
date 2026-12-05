@@ -77,4 +77,18 @@ typedef struct club_gear {
 #endif
 `)).toEqual(["club_gear_t = club_gear"]);
   });
+
+  it("reads an alias after a one-line template function, and one inside a one-line struct", () => {
+    expect(aliases(`template <class T> void tune(T car) { car.go(); }
+using Ride = Car;
+struct Garage { typedef Boot* Shelf; using Bay = Car; void tidy(Shelf shelf); };
+template <class T>
+using Box = std::vector<T>;
+using Motor = Car;
+`)).toEqual(["Ride = Car", "Garage::Shelf = Boot", "Garage::Bay = Car", "Motor = Car"]);
+  });
+
+  it("leaves an alias template and a one-line struct's methods out", () => {
+    expect(aliases("template <class T> struct Box { using Item = T; };\nstruct Pit { void f() { using Gear = Car; } };\n")).toEqual(["Box::Item = T"]);
+  });
 });
