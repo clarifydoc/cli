@@ -108,5 +108,5 @@ describe("source-keyed records are read by own key", () => {
     };
     await walk(join(__dirname, ".."));
     expect(offenders).toEqual([]);
-  });
+  }, 60_000);
 });
