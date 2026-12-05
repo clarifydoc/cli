@@ -8,25 +8,10 @@ import { applyRouteMeta, buildAuth, filterKind, pathParamNames, type GuardAttr }
 import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
 import { requiredSource } from "../imports-exports.js";
+import { FUNCTION_NODE_TYPES, NON_ROUTER_RECEIVERS, clientShapedReceiver, registrationsOf } from "./verb-shapes.js";
 
-/**
- * Receivers whose `.get()/.post()/...` are NOT route definitions: HTTP clients
- * (jQuery/axios/fetch — these are *outbound* requests) and common getter
- * objects (`res.get('etag')`, `options.get('minSpotColor')`, `map.get(k)`).
- * Compared lowercased against the immediate object of the member expression.
- * Overlaps with the JS plugin's `apiCallRoots` by design — both describe
- * "this isn't an Express router" — but kept local to avoid a meta→plugin cycle.
- */
-export const NON_ROUTER_RECEIVERS: ReadonlySet<string> = new Set([
-  // jQuery / HTTP clients (outbound calls)
-  "$", "jquery", "jq", "$http", "$ajax", "ajax",
-  "axios", "fetch", "ky", "got", "superagent", "request", "http", "https",
-  "xhr", "client", "apiclient", "httpclient", "fetchclient",
-  // Browser globals & common config/collection/getter objects
-  "window", "document", "navigator", "localstorage", "sessionstorage",
-  "options", "opts", "config", "settings", "params", "searchparams",
-  "headers", "cache", "store", "map", "req", "res", "response", "ctx",
-]);
+export { NON_ROUTER_RECEIVERS };
+
 
 /**
  * A real Express/router path starts with "/" (`/users/:id`) or is the "*"
@@ -64,7 +49,6 @@ export function receiverName(memberExpr: Node): string | null {
   return null;
 }
 
-const FUNCTION_NODE_TYPES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "function"]);
 
 /**
  * A middleware name that guards access rather than parsing, logging or
@@ -277,127 +261,11 @@ interface ExpressRouteMeta {
   clientShaped?: true;
   /** The path is a parameter of the function registering it (`mountProgress(app, routePath)`): its calls bind it. */
   pathParam?: { fn: string; index: number; routerIsParam: boolean };
-  /** The registration call this route stands on, and the per-tree counts it is part of (`registrations`). */
+  /** The registration call this route stands on, and the per-tree counts it is part of (`registrationsOf`). */
   registration?: { calls: Map<number, number>; id: number };
 }
 const routeMeta = new WeakMap<RouteInfo, ExpressRouteMeta>();
 
-/** Per tree: how many kept routes stand on each registration call (by node id); a dropped route gives its count back. */
-const registrations = new WeakMap<object, Map<number, number>>();
-
-/**
- * The call is a route registration this reader states (`app.get("/clubs", list)`, one link of a Hono chain): the data-source
- * reader states no API call there. Read after the route reader ran over the same tree.
- */
-export function isRouteRegistration(call: Node): boolean {
-  return registrations.get(call.tree)?.has(call.id) ?? false;
-}
-
-/** Package names that serve routes: a file importing one of them registers routes, a client wrapper of the project does not. */
-const SERVER_FRAMEWORK = /(?:^|[/@-])(?:express|fastify|koa|hono|hapi|restify|polka|h3|elysia|connect|itty-router|nestjs|adonisjs|sails|feathers|nitro|micro)(?:$|[/.-])/;
-interface ImportShape { projectNames: Set<string>; fnNames: Set<string>; valueNames: Set<string>; server: boolean }
-const importShapes = new WeakMap<object, ImportShape>();
-
-/** The names a file binds from modules of the project (relative or an `@/`, `~/`, `#` alias), and whether it imports a server framework. */
-function importShape(root: Node): ImportShape {
-  let found = importShapes.get(root.tree);
-  if (found) return found;
-  const projectNames = new Set<string>();
-  /** Functions the file declares at its top level: a handler named by one is a handler, not a payload. */
-  const fnNames = new Set<string>();
-  /** Values (not functions) the file declares at its top level: a payload when handed on. */
-  const valueNames = new Set<string>();
-  let server = false;
-  const hasRequire = root.text.includes("require(");
-  const isProject = (src: string) => src.startsWith(".") || /^(?:@|~|#)\//.test(src);
-  const names = (n: Node | null) => { for (const c of n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) projectNames.add(c.text); };
-  for (const top of root.namedChildren) {
-    const stmt = top.type === "export_statement" ? top.childForFieldName("declaration") ?? top : top;
-    if (stmt.type === "function_declaration") { const n = stmt.childForFieldName("name")?.text; if (n) fnNames.add(n); continue; }
-    if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") {
-      for (const d of stmt.namedChildren) {
-        const v = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
-        const n = d.childForFieldName("name");
-        if (v && n?.type === "identifier" && FUNCTION_NODE_TYPES.has(v.type)) fnNames.add(n.text);
-        else for (const i of n?.type === "identifier" ? [n] : n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (i) valueNames.add(i.text);
-      }
-    }
-    if (stmt.type === "import_statement") {
-      const src = stmt.childForFieldName("source")?.text.slice(1, -1) ?? "";
-      if (isProject(src)) names(stmt.namedChildren.find((c) => c.type === "import_clause") ?? null);
-      else if (SERVER_FRAMEWORK.test(src)) server = true;
-    } else if (hasRequire && stmt.text.includes("require(")) {
-      for (const m of stmt.text.matchAll(/\brequire\(\s*['"]([^'"]*)['"]\s*\)/g)) if (SERVER_FRAMEWORK.test(m[1]!)) server = true;
-      for (const d of stmt.type === "lexical_declaration" || stmt.type === "variable_declaration" ? stmt.namedChildren : []) {
-        const value = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
-        const src = value ? requiredSource(value) : null;
-        if (src && isProject(src)) names(d.childForFieldName("name"));
-      }
-    }
-  }
-  importShapes.set(root.tree, (found = { projectNames, fnNames, valueNames, server }));
-  return found;
-}
-
-const boundNamesOf = new WeakMap<object, Map<number, Set<string>>>();
-
-/** The parameters of a function and the names its declarations bind (a destructured `[form, setForm] = useState()` too), once per function. */
-function boundNames(fn: Node): Set<string> {
-  let perTree = boundNamesOf.get(fn.tree);
-  if (!perTree) boundNamesOf.set(fn.tree, (perTree = new Map()));
-  let names = perTree.get(fn.id);
-  if (names) return names;
-  names = new Set(paramNames(fn));
-  for (const d of fn.descendantsOfType("variable_declarator")) {
-    const target = d?.childForFieldName("name");
-    if (target?.type === "identifier") names.add(target.text);
-    else for (const i of target?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (i) names.add(i.text);
-  }
-  perTree.set(fn.id, names);
-  return names;
-}
-
-/**
- * A verb call on a receiver that reads as a client: `axios.create({…}).post(…)` (an HTTP client built in place), or a
- * project import in a file that imports no server framework — never a parameter of the function the call sits in.
- */
-function clientShapedReceiver(receiverNode: Node | null, at: Node): boolean {
-  if (!receiverNode) return false;
-  if (receiverNode.type === "call_expression") {
-    const callee = receiverNode.childForFieldName("function");
-    if (callee?.type !== "member_expression" || !/^(?:create|extend|instance)$/.test(callee.childForFieldName("property")?.text ?? "")) return false;
-    const head = callee.childForFieldName("object");
-    const name = head?.type === "identifier" ? head.text.toLowerCase() : "";
-    return NON_ROUTER_RECEIVERS.has(name) || /client$/.test(name);
-  }
-  if (receiverNode.type !== "identifier") return false;
-  const shape = importShape(at.tree.rootNode);
-  if (shape.server || !shape.projectNames.has(receiverNode.text) || enclosingFunction(at)?.params.includes(receiverNode.text)) return false;
-  // Client evidence: the last argument is a payload. A function, a function the file declares or imports, or a
-  // `controller.method` is a handler, and `app.get("/clubs", list)` on an imported `app` stays a route.
-  const args = at.childForFieldName("arguments")?.namedChildren.filter((a) => a.type !== "comment") ?? [];
-  const last = args[args.length - 1];
-  if (!last) return false;
-  if (FUNCTION_NODE_TYPES.has(last.type)) return false;
-  // A name bound to a value here (a parameter, a local or top-level variable) is a payload; any other name is a function declared or imported elsewhere.
-  const payloadName = (name: string): boolean => {
-    if (shape.fnNames.has(name) || shape.projectNames.has(name)) return false;
-    // Every function the call sits in: its parameters and the names its declarations bind (a destructured `[form, setForm] = useState()` too).
-    for (let encl = enclosingFunctionNode(at); encl; encl = enclosingFunctionNode(encl)) if (boundNames(encl).has(name)) return true;
-    return shape.valueNames.has(name);
-  };
-  if (last.type === "identifier") return payloadName(last.text);
-  if (last.type === "call_expression") {
-    // A plain callee only: `Object.keys(x).map((k) => …)` is a payload built by a chain.
-    if (last.childForFieldName("function")?.type !== "identifier") return true;
-    return !(last.childForFieldName("arguments")?.namedChildren ?? []).some((a) => FUNCTION_NODE_TYPES.has(a.type) || (a.type === "identifier" && !payloadName(a.text)));
-  }
-  if (last.type === "member_expression") {
-    const obj = last.childForFieldName("object");
-    return !(obj?.type === "identifier" && last.childForFieldName("property")?.text !== "value");
-  }
-  return true;
-}
 
 /** A route another reader built (AdonisJS resources) takes part in the router-level guard pass like one read here. */
 export function adoptExpressRoute(route: RouteInfo, receiver: string | null): void {
@@ -680,8 +548,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               if (mountModule !== null) route.mountModule = mountModule;
               const needsRouter = constant !== null || factoryHandler;
               const clientShaped = !needsRouter && method !== "use" && !chain && routerChain === undefined && clientShapedReceiver(receiverNode, node);
-              let registered = registrations.get(node.tree);
-              if (!registered) registrations.set(node.tree, (registered = new Map()));
+              const registered = registrationsOf(node.tree);
               registered.set(node.id, (registered.get(node.id) ?? 0) + 1);
               routeMeta.set(route, {
                 registration: { calls: registered, id: node.id },

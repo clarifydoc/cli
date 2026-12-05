@@ -10,7 +10,8 @@
 import { convexDbAccess, convexReference } from "./convex-data.js";
 import { VUE_MACROS } from "./vue-macros.js";
 import { namesConvex } from "./routes/convex.js";
-import { isRouteRegistration } from "./routes/express.js";
+import { classifyVerbCall } from "./routes/verb-call.js";
+import { HTTP_RECEIVER_RE, SERVER_ROUTER_OBJECTS } from "./routes/verb-shapes.js";
 import { DYNAMO_FILE_RE, dynamoAccess } from "./dynamodb.js";
 import { responseReadsOf, type BodyStyle } from "./response-reads.js";
 import { expectedResponseFieldsOf } from "./expected-response.js";
@@ -1048,7 +1049,6 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     this.httpResourceFile = null;
     this.rtkTriggers = null;
     this.collectionReceivers = null;
-    this.routerReceivers = null;
     this.clientKinds = null;
     this.instances = null;
     this.fetchHeld = null;
@@ -1686,19 +1686,6 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     return this.collectionReceivers.has(name);
   }
 
-  /** Receivers this file makes a server router or app: `const reports = Router()`, `const app = new Hono()`. */
-  private routerReceivers: Set<string> | null = null;
-
-  private serverRouterReceivers(): Set<string> {
-    if (!this.routerReceivers) {
-      this.routerReceivers = new Set();
-      if (/Router|express|Hono|Koa|fastify|Elysia/.test(this.sourceText)) {
-        for (const m of this.sourceText.matchAll(SERVER_ROUTER_INIT_RE)) this.routerReceivers.add(m[1]!);
-      }
-    }
-    return this.routerReceivers;
-  }
-
   /**
    * Whether a call's callee is a local, or a `this.` field, that this file binds to a fetch root
    * through `??` / `||` — an injected implementation with the global as its default
@@ -1969,7 +1956,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
         // `app.get("/x", handler)` / `router.post(...)` are inbound route
         // definitions (already captured as routes), not outbound calls — exclude.
         // So is a route decorator: NestJS `@Get('public/:id')` is a call too.
-        if ((isRoot || isVerb) && fn && (!!jqueryVerb || (!isServerRouteDef(fn, node, this.serverRouterReceivers()) && !isPluginInstanceCall(fn, node))) && node.parent?.type !== "decorator" && !isRouteRegistration(node)) {
+        if ((isRoot || isVerb) && fn && (!!jqueryVerb || classifyVerbCall(node) !== "route") && node.parent?.type !== "decorator") {
           const args = node.childForFieldName("arguments");
           let firstArg = args && args.childCount > 1 ? args.child(1) : null;
           // Bare HTTP verbs (`get`/`post`/...) collide with `Map.get`,
@@ -3234,8 +3221,6 @@ function isJQueryAjax(fn: Node | null): boolean {
   return obj?.type === "identifier" && (obj.text === "$" || obj.text === "jQuery");
 }
 
-/** A receiver named like an HTTP client: `http`, `$http`, `httpClient`, `axios`, `$axios`, `api`, `apiService`, `requests`. */
-const HTTP_RECEIVER_RE = /^\$?(http|axios|ky|got|api|request|requests|needle)(client|service)?$/i;
 /** A root that names an outbound client (never `request`, an incoming request as often as not). */
 const CLIENT_ROOT_RE = /^\$?(http|axios|ky|got|api|needle)(client|service)?$/i;
 /** A property of a request's data, not a client setting: `http.params.get('x')` reads a parameter. */
@@ -3311,75 +3296,6 @@ function calleeLeaf(fn: Node | null): string | null {
   return null;
 }
 
-/** Object names that denote a server router, not an HTTP client. */
-const SERVER_ROUTER_OBJECTS = new Set(["app", "router", "route", "server", "Router"]);
-
-/** `const x = Router()`, `express.Router()`, `new Router()`, `express()`, `new Hono()`, `new Koa()`, `fastify()`, `new Elysia()`, `require("fastify")()`. */
-const SERVER_ROUTER_INIT_RE = /(?:^|[\s,;({])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*(?:new\s+)?(?:(?:express|koa|Koa)\s*\.\s*)?(?:Router|express|Hono|Koa|fastify|Fastify|Elysia|require\s*\(\s*['"](?:fastify|express|koa)['"]\s*\))\s*(?:<[^>\n]*>)?\s*\(/g;
-
-/**
- * Whether a verb call is a server-side route/middleware registration
- * (`app.get("/x", handler)`, `router.post(...)`) rather than an outbound call.
- * Signals: the receiver is a known router object, or a handler function is
- * passed as an argument (route handler / middleware).
- */
-/** Client modules whose verb calls are always outbound, whatever callback follows the URL. */
-const OUTBOUND_CLIENT_MODULES = new Set(["needle", "https", "superagent"]);
-
-function isServerRouteDef(fn: Node, callNode: Node, routers: Set<string>): boolean {
-  if (fn.type !== "member_expression") return false;
-  const objRoot = (fn.childForFieldName("object")?.text ?? "").split(/[.[]/)[0]!;
-  if (SERVER_ROUTER_OBJECTS.has(objRoot) || routers.has(objRoot)) return true;
-  // A receiver named like an Express router/route (`productRouter.post(...)`,
-  // `userRoute.get(...)`, `apiRoutes.delete(...)`) is an inbound route
-  // registration even when the handler is an imported identifier
-  // (`router.post("/x", authSeller, addProduct)`) rather than an inline function
-  // — the literal `router` name is too narrow for the common `<name>Router`
-  // convention, so the whole route file was being mis-read as outbound calls.
-  if (/route(r|s)?$/i.test(objRoot)) return true;
-  // An outbound client module never registers a route: `needle.get(url, (err, res) => …)`,
-  // Node's `https.get(url, (res) => …)` take a response callback.
-  if (OUTBOUND_CLIENT_MODULES.has(objRoot)) return false;
-  const args = callNode.childForFieldName("arguments");
-  if (args) {
-    for (const a of args.namedChildren) {
-      if (isFunctionNode(a)) return true;
-      // A wrapped handler: `asyncHandler(async (req, res) => …)`, `catchAsync(function (…) {…})`.
-      if (a.type === "call_expression" && (a.childForFieldName("arguments")?.namedChildren ?? []).some(isFunctionNode)) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * A route registered on the server instance a plugin function is handed:
- * Fastify's `async function clubRoutes(instance, opts) { instance.get('/clubs', listClubs) }`
- * (also `fastify: FastifyInstance`, `(app, options, done)`). The receiver is the
- * enclosing function's first parameter, typed as a Fastify instance — or, followed
- * by the plugin's options parameter, not named like a client and handed a
- * handler last (`apiClient.get('/x', options)` stays a request).
- */
-function isPluginInstanceCall(fn: Node, callNode: Node): boolean {
-  if (fn.type !== "member_expression") return false;
-  const recv = fn.childForFieldName("object");
-  if (recv?.type !== "identifier") return false;
-  let scope: Node | null = callNode.parent;
-  while (scope && !isFunctionNode(scope) && scope.type !== "function_declaration" && scope.type !== "method_definition") scope = scope.parent;
-  const params = scope?.childForFieldName("parameters")?.namedChildren.filter((p) => p.type !== "comment") ?? [];
-  const nameOf = (p: Node | undefined): string => (p?.childForFieldName("pattern") ?? p)?.text ?? "";
-  if (params.length < 1 || nameOf(params[0]) !== recv.text) return false;
-  const type = params[0]!.childForFieldName("type")?.text ?? "";
-  if (/\bFastify(?:Instance|PluginInstance)?\b/.test(type)) return true;
-  // Untyped, the signature alone: an instance not named like a client, handed a handler last.
-  if (!/^_?(?:opts|options)$/.test(nameOf(params[1])) || HTTP_RECEIVER_RE.test(recv.text) || /client$/i.test(recv.text)) return false;
-  const args = callNode.childForFieldName("arguments")?.namedChildren.filter((a) => a.type !== "comment") ?? [];
-  const last = args[args.length - 1];
-  return args.length >= 2 && !!last && (last.type === "identifier" || last.type === "member_expression" || isFunctionNode(last));
-}
-
-function isFunctionNode(n: Node): boolean {
-  return n.type === "arrow_function" || n.type === "function_expression" || n.type === "function";
-}
 
 /** Packages whose clients call an API (LLM, payment, cloud, chat), never a database. */
 const API_SDK_RE = /^(?:openai|@anthropic-ai\/|@modelcontextprotocol\/|stripe|@aws-sdk\/client-(?!dynamodb|rds|s3\b)|twilio|@slack\/|googleapis|@google\/genai|@google-cloud\/(?!firestore|spanner|bigquery|datastore)|@octokit\/|octokit|@sendgrid\/|resend|ollama|cohere-ai|@mistralai\/|groq-sdk|@huggingface\/|replicate)/;
