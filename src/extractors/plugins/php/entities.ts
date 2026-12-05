@@ -11,6 +11,7 @@ import type {
   Language,
   PropertyInfo,
 } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Extracts ORM entities + relations from PHP source for two ecosystems:
@@ -1151,7 +1152,7 @@ function resolveEloquentEntity(
   const enclosingModel = cls && models.has(cls.name) ? cls.name : null;
 
   // `use App\Models\Player as Footballer;`: the file's `Footballer` is the model `Player`.
-  const unaliased = (short: string): string => (a.imports ?? []).find((i) => i.aliases?.[short])?.aliases?.[short] ?? short;
+  const unaliased = (short: string): string => ownValue((a.imports ?? []).find((i) => ownValue(i.aliases, short))?.aliases, short) ?? short;
   const staticRoot = /^([A-Za-z_\\]\w*(?:\\\w+)*)::/.exec(name)?.[1] ?? null;
   if (staticRoot) {
     if (RELATIVE_SCOPE_RE.test(staticRoot)) return enclosingModel;

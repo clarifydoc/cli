@@ -224,7 +224,7 @@ export function buildModuleValueLookup(
     const source = importIndex.localFor(fromFile, head);
     if (imp && source && source !== fromFile) {
       const mod = byFile.get(source)?.moduleValues;
-      const exported = imp.aliases?.[head];
+      const exported = ownValue(imp.aliases, head);
       const key = exported ? (rest ? `${exported}.${rest}` : exported) : expr;
       // `import urls from "./urls"; urls.garages`: a default binding names the module's `default` value, whatever it is called here.
       const byDefault = !exported && rest && imp.isDefault && imp.specifiers[0] === head ? mod?.[`default.${rest}`] : undefined;

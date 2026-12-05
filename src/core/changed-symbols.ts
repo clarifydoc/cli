@@ -8,6 +8,7 @@ import { dependentsOf, importersOf } from "./importers.js";
 import { manifestFor } from "../extractors/registry.js";
 import { functionIds } from "./owner-paths.js";
 import { stateNode, usageGate } from "./symbol-graph.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** New-side line ranges a diff changed, per project-relative file (1-based, inclusive). */
 export type ChangedHunks = Map<string, Array<[number, number]>> & {
@@ -868,7 +869,7 @@ export async function starForwarders(
     if (!stars.length) continue;
     const targets = new Set<string>();
     for (const e of stars) {
-      const resolved = summary.starReexports?.[f]?.[e.source!];
+      const resolved = ownValue(summary.starReexports?.[f], e.source!);
       if (resolved) targets.add(resolved);
       else if (old) stale = true;
     }

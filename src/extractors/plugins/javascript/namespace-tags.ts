@@ -2,6 +2,7 @@ import { posix } from "path";
 import type { FileAnalysis, SubComponentInfo } from "../../../types/analysis.js";
 import type { DispatchResolver } from "../../dispatch/base.js";
 import { buildFilePathMap, resolveTarget } from "../../shared/link-scoring.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * A tag written through a namespace import — `<UI.ConfirmDialog onConfirm={save} />` after
@@ -108,7 +109,7 @@ function importedName(a: FileAnalysis, local: string, source: string): string | 
   for (const imp of a.imports) {
     if (imp.source !== source || imp.isNamespace || imp.dynamic || imp.isType || !imp.specifiers.includes(local)) continue;
     // `import Foo, { Bar }`: the default binding is the first specifier.
-    return imp.aliases?.[local] ?? (imp.isDefault && imp.specifiers[0] === local ? "default" : local);
+    return ownValue(imp.aliases, local) ?? (imp.isDefault && imp.specifiers[0] === local ? "default" : local);
   }
   return null;
 }

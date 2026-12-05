@@ -7,6 +7,7 @@ import { WHOLE_SLOT_PROPS } from "./template-scopes.js";
 import { dispatchMapHoldersOf, importedBindings, type MapHeld } from "./dispatch-map-props.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { destructuredArrayProps, destructuredProps, destructuredRest } from "../../shared/destructuring.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Component-event dispatch: wire a child component's `emit('save')` to the
@@ -833,7 +834,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
           }
           const local = propLocalOf(child, head, line);
           // A Svelte component's `let { onClose: close } = $props()` runs the prop as `close`.
-          const renamed = local === undefined ? child.propLocals?.[head] : undefined;
+          const renamed = local === undefined ? ownValue(child.propLocals, head) : undefined;
           if (renamed) return name === renamed + member;
           // `actions.map((a) => a.run())` over the prop: the element's member is the prop's `actions.run`.
           if (member && propElementsOf(child, local ? [local] : [`props.${head}`, `this.props.${head}`], line).some((e) => name === e + member)) return true;
@@ -862,7 +863,7 @@ export class JsPropCallbackResolver implements DispatchResolver {
           if (!el.handler || (within && (el.line < within.line || el.line > within.endLine))) return false;
           const handler = cleanHandler(el.handler);
           if (!handler) return false;
-          if (childFile.endsWith(".svelte")) return handler === (child.propLocals?.[prop] ?? prop);
+          if (childFile.endsWith(".svelte")) return handler === (ownValue(child.propLocals, prop) ?? prop);
           // `x.run()` in a loop `v-for="x in extra"` over the prop: its `extra.run`.
           if (member && el.scope?.some((sc) => sc.fromProp === head && el.handler!.replace(/\(.*$/s, "").trim() === `${sc.name}${member}`)) return true;
           // `onClick={actions.sellCar}`: a member of an object prop handed on whole, the prop's `actions.sellCar` as a call of it is.

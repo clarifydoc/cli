@@ -277,7 +277,7 @@ export function foreignMutations(stores: VuexStores, mod: Module): { tables: Set
       const key = `${at.filePath}\0${held}`;
       if (tables.has(key)) return;
       tables.add(key);
-      if (depth < 3) for (const inner of at.storeShapes?.spreads?.[held] ?? []) take(at, inner, depth + 1);
+      if (depth < 3) for (const inner of ownValue(at.storeShapes?.spreads, held) ?? []) take(at, inner, depth + 1);
     };
     for (const name of f.storeShapes?.spreads?.mutations ?? []) take(f, name, 0);
   }
@@ -471,7 +471,7 @@ export class VuexDispatchResolver implements DispatchResolver {
       // or the file's `export default {…}`), or one the file declares itself.
       for (const f of filesOf(mod)) {
         if (f !== mod && registered.has(f.filePath)) continue;
-        for (const name of f.storeShapes?.spreads?.[section] ?? []) {
+        for (const name of ownValue(f.storeShapes?.spreads, section) ?? []) {
           const hit = spreadMember(f, name, act, 0);
           if (hit) return hit;
         }
@@ -491,7 +491,7 @@ export class VuexDispatchResolver implements DispatchResolver {
         ?? (from?.name === "default" && file.exports.some((e) => e.name === "default" && !e.sourceName && !e.source) ? file.functions.find((x) => x.name === act || x.name === `default.${act}`) : undefined);
       if (fn) return { file, fn };
       if (depth >= 3) return null;
-      for (const inner of file.storeShapes?.spreads?.[held] ?? []) {
+      for (const inner of ownValue(file.storeShapes?.spreads, held) ?? []) {
         const hit = spreadMember(file, inner, act, depth + 1);
         if (hit) return hit;
       }
@@ -804,7 +804,7 @@ export function constantValue(file: FileAnalysis, ref: string, ctx: FactoryConte
     if (!rest) return null;
     key = rest;
   } else {
-    const exported = imp.aliases?.[head] ?? (imp.isDefault ? "default" : head);
+    const exported = ownValue(imp.aliases, head) ?? (imp.isDefault ? "default" : head);
     key = rest ? `${exported}.${rest}` : exported;
   }
   return declaredConstant(target, key, ctx, depth + 1);

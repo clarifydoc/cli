@@ -786,7 +786,7 @@ function fieldResolver(ctx: ProjectContext): (file: string, line: number, name: 
     const up = [cls, ...ctx.classes.ancestors(cls).flatMap((s) => (s.ref ? [s.ref] : []))];
     const k = up.findIndex((c) => ownValue(c.cls.fieldValues, name) !== undefined);
     if (k < 0) return null;
-    let value = up[k]!.cls.fieldValues![name]!;
+    let value = ownValue(up[k]!.cls.fieldValues, name)!;
     let index = paramIndex(up[k]!, value);
     for (let j = k - 1; j >= 0 && index >= 0; j--) {
       value = up[j]!.cls.superArgs?.[index] ?? "${}";

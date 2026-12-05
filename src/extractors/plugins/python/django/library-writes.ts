@@ -5,6 +5,7 @@ import { type ClassAt, declaredAlong, DRF_GENERIC_VIEW, PythonClassIndex } from 
 import type { UrlEntry } from "./facts.js";
 import { serializerSites } from "./serializer-dispatch.js";
 import { routeSymbolName } from "../../../../core/route-symbol.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * The tables DRF's own code writes where the project writes no code of its own.
@@ -92,9 +93,9 @@ function allauthAccountView(a: FileAnalysis, handler: string, projectFiles: Read
   }
   const [head, ...rest] = handler.split(".");
   if (!head || rest.length > 1) return null;
-  const imp = a.imports.find((i) => !i.isType && (i.specifiers.includes(head) || i.aliases?.[head] !== undefined));
+  const imp = a.imports.find((i) => !i.isType && (i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined));
   if (!imp) return null;
-  const exported = imp.aliases?.[head] ?? head;
+  const exported = ownValue(imp.aliases, head) ?? head;
   // `from allauth.account import views as v` + `v.login`, or `from allauth.account.views import SignupView` + `SignupView`.
   const module = rest.length === 1 ? `${imp.source}.${exported}` : imp.source;
   const view = rest.length === 1 ? rest[0]! : exported;

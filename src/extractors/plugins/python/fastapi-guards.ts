@@ -3,6 +3,7 @@ import type { CallInfo, FileAnalysis } from "../../../types/analysis.js";
 import type { ClassRef, ProjectContext } from "../../../types/project.js";
 import type { RouteResolver } from "../../route-resolvers/base.js";
 import { withInheritedGuards, type GuardAttr } from "../../shared/route-metadata.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** `class ClubRouter(APIRouter)` whose `__init__` hands `dependencies=[Depends(x)]` to the router it builds. */
 export const PY_ROUTER_CLASS = "py:router-class";
@@ -161,9 +162,9 @@ function dependencyCall(dependency: string, declFile: string, routeFile: string,
   let written: string | null = null;
   if (decl.functions.some((f) => f.name === head) || decl.classes.some((c) => c.name === head)) file = declFile;
   else {
-    const imp = decl.imports.find((i) => !i.isType && (i.specifiers.includes(head!) || i.aliases?.[head!] !== undefined));
+    const imp = decl.imports.find((i) => !i.isType && (i.specifiers.includes(head!) || ownValue(i.aliases, head!) !== undefined));
     if (!imp) return null;
-    const exported = imp.aliases?.[head!];
+    const exported = ownValue(imp.aliases, head!);
     if (exported && exported !== "default") name = [exported, ...rest].join(".");
     file = ctx.resolveModule(declFile, imp.source);
     written = imp.source;

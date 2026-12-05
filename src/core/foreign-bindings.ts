@@ -2,6 +2,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { FOREIGN_BINDING_READERS } from "../extractors/registry.js";
 import type { ClassInfo, FileAnalysis, ForeignBindingRule, FunctionInfo, SubProject, SymbolLink } from "../types/analysis.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Calls across a generated language bridge: a module a code generator writes
@@ -342,7 +343,7 @@ export function foreignBindingLinks(analyses: readonly FileAnalysis[], rules: re
       const names = modules.get(mod)!.names;
       if (imp.inScope) scopes.push({ mod, ...(imp.inScope.names ? { names: imp.inScope.names } : {}), ...(imp.inScope.except ? { except: imp.inScope.except } : {}) });
       for (const spec of imp.specifiers) {
-        const exported = imp.aliases?.[spec] ?? spec;
+        const exported = ownValue(imp.aliases, spec) ?? spec;
         // A name the module binds is that function; any other name an import binds is the module's prefix.
         if (!imp.isNamespace && !imp.isDefault && names.has(exported)) named.set(spec, { mod, exported });
         else if (imp.isNamespace || (!imp.inScope && !imp.isDefault && /^[a-z_]/.test(spec))) prefixes.set(spec, mod);

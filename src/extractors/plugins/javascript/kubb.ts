@@ -5,6 +5,7 @@ import { literalString } from "../../shared/node-helpers.js";
 import type { ProjectContext } from "../../../types/project.js";
 import type { ProjectApiCall } from "../../data-sources/base.js";
 import { pairsOf } from "./node-utils.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Kubb-generated API clients.
@@ -168,7 +169,7 @@ export function resolveKubbClientCalls(calls: ProjectApiCall[], analyses: readon
       const specs = imp.specifiers;
       for (let i = 0; i < specs.length; i++) {
         // `{ getClub as fetchClub }`: the local name calls the operation the export is named for.
-        const route = single && (imp.isDefault && i === 0) ? single : routeNamed(out.names, imp.aliases?.[specs[i]!] ?? specs[i]!, single);
+        const route = single && (imp.isDefault && i === 0) ? single : routeNamed(out.names, ownValue(imp.aliases, specs[i]!) ?? specs[i]!, single);
         if (route) bind(bound, own, specs[i]!, route);
       }
     }

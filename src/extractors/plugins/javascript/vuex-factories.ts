@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { FileAnalysis, FunctionInfo, ShapeEntry, ShapeExpr, ShapeFunction, StoreShapes } from "../../../types/analysis.js";
 import { resolveTarget } from "../../shared/link-scoring.js";
 import { objectAssignArgs } from "./functions-classes.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * A Vuex module a project factory builds: `export default createStore({ name:
@@ -57,7 +58,7 @@ export function extractStoreShapes(tree: Tree, sourceText: string, filePath: str
     } else if (value.type === "call_expression" && (isSection(name.text) || isTableName(name.text)) && objectAssignArgs(value).length > 0) {
       // `const actions = Object.assign({}, baseActions, { save() {…} })`.
       const spread = mergedActionNames(value);
-      if (spread.length > 0) spreads[name.text] = [...new Set([...(spreads[name.text] ?? []), ...spread])];
+      if (spread.length > 0) spreads[name.text] = [...new Set([...(ownValue(spreads, name.text) ?? []), ...spread])];
     } else if (value.type === "call_expression" && hasObjectArg(value)) {
       const s = shape(value, 0);
       if (s) values[name.text] = s;
@@ -93,7 +94,7 @@ export function extractStoreShapes(tree: Tree, sourceText: string, filePath: str
       const names = value.type === "object"
         ? value.namedChildren.filter((c) => c?.type === "spread_element").map((c) => unwrap(c!.namedChildren[0])).filter((v) => v?.type === "identifier").map((v) => v!.text)
         : mergedActionNames(value);
-      if (names.length > 0) spreads[section] = [...new Set([...(spreads[section] ?? []), ...names])];
+      if (names.length > 0) spreads[section] = [...new Set([...(ownValue(spreads, section) ?? []), ...names])];
     }
   }
   const out: StoreShapes = {};
@@ -379,7 +380,7 @@ function evaluate(e: ShapeExpr | null | undefined, scope: Scope, ctx: FactoryCon
   if ("ref" in e) {
     const bound = scope.env.get(e.ref);
     if (bound) return bound;
-    if (e.ref in scope.locals) {
+    if (Object.hasOwn(scope.locals, e.ref)) {
       const key = `${scope.depth}\0${e.ref}`;
       if (resolving.has(key)) return [];
       resolving.add(key);
@@ -434,7 +435,7 @@ export function importedName(file: FileAnalysis, name: string, ctx: FactoryConte
   const path = resolveTarget(imp.source, file.filePath, ctx.filePathMap);
   const target = path ? ctx.byPath.get(path) : undefined;
   if (!target) return null;
-  return { file: target, name: imp.aliases?.[name] ?? (imp.isDefault ? "default" : name) };
+  return { file: target, name: ownValue(imp.aliases, name) ?? (imp.isDefault ? "default" : name) };
 }
 
 /** A local name for an exported one: `export default createStore` → createStore. */
@@ -445,7 +446,7 @@ function localName(file: FileAnalysis, exported: string): string {
 
 function shapeFunctionNamed(file: FileAnalysis, name: string, ctx: FactoryContext): { file: FileAnalysis; shape: ShapeFunction } | null {
   for (let hop = 0, f = file, n = name; hop < 3; hop++) {
-    const own = f.storeShapes?.functions?.[n];
+    const own = ownValue(f.storeShapes?.functions, n);
     if (own) return { file: f, shape: own };
     if (f.functions.some((x) => x.name === n)) return null;
     const imp = importedName(f, n, ctx);

@@ -17,6 +17,7 @@ import type { ReachabilityModel } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { folderRolePrefix } from "./test-file-detector.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Detect generated/library "barrel" roots and the unused files within them.
@@ -521,7 +522,7 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
           }
           if (imp.isDefault) requests.push([t, "default"]);
           // An aliased import requests the name the module exports.
-          for (const s of imp.specifiers) requests.push([t, imp.aliases?.[s] ?? s]);
+          for (const s of imp.specifiers) requests.push([t, ownValue(imp.aliases, s) ?? s]);
           // An include asks for what its header's stem names (`Club.h` → `Club`), never for every export.
           if (imp.includeStem !== undefined) requests.push([t, imp.includeStem]);
         }

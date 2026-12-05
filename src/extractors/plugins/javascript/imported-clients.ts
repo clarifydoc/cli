@@ -1,6 +1,7 @@
 import type { FileAnalysis } from "../../../types/analysis.js";
 import type { ProjectContext } from "../../../types/project.js";
 import type { ProjectApiCall } from "../../data-sources/base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** What a module-level binding is initialized from when it is an HTTP client instance (`localTypes[].from`). */
 const CLIENT_FACTORY_FROM = /^(?:axios|ky|got|wretch|ofetch)\.(?:create|extend)\(\)$/;
@@ -53,11 +54,11 @@ function importsClientInstance(importer: FileAnalysis, local: string, ctx: Proje
   if (!source) return false;
   const imp = importer.imports.find((i) => !i.isType && !i.isNamespace && i.specifiers.includes(local));
   if (!imp) return false;
-  const exported = imp.aliases?.[local] ?? (imp.isDefault && imp.specifiers[0] === local ? "default" : local);
+  const exported = ownValue(imp.aliases, local) ?? (imp.isDefault && imp.specifiers[0] === local ? "default" : local);
   const exp = source.exports.find((e) => e.name === exported && !e.source);
   if (!exp) return false;
   const binding = exp.sourceName ?? exp.name;
-  if (source.httpClientBases?.[binding] !== undefined) return true;
+  if (ownValue(source.httpClientBases, binding) !== undefined) return true;
   if (source.httpClientRegistrations?.some((r) => r.client === binding && !r.proxyOf)) return true;
   const setup = source.functions.find((f) => f.name === "<setup>");
   return !!setup?.localTypes?.some((l) => l.name === binding && CLIENT_FACTORY_FROM.test(l.from ?? ""));

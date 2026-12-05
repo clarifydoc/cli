@@ -9,6 +9,7 @@ import { stateParamReads } from "./vuex-state-reads.js";
 import { piniaStoreOf, type PiniaStore } from "./functions-classes.js";
 import { FALSY, MUTATORS, argumentsOf, getterOf, importSources, innermost, reactiveCellsOf, readPath } from "./reactive-cells.js";
 import { homeOf, type Files } from "./prop-flows.js";
+import { ownValue } from "../../shared/own-value.js";
 
 
 /**
@@ -549,7 +550,7 @@ export class JsStoreWatchResolver implements DispatchResolver {
       if (!home && imp) {
         const target = resolveTarget(imp.source, file.filePath, files.filePathMap);
         const at = target ? files.byPath.get(target) : undefined;
-        if (at) home = forwarded(at, imp.aliases?.[factory] ?? factory, 4);
+        if (at) home = forwarded(at, ownValue(imp.aliases, factory) ?? factory, 4);
       } else if (!home) {
         const all = declaring(factory, file);
         if (all.length === 1) home = { file: all[0]!, name: factory };

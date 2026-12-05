@@ -6,6 +6,7 @@ import { isTestOrStory } from "../../../core/test-file-detector.js";
 import { inConstructor, injectedLocals, memberTypes, reactiveCellsOf } from "./reactive-cells.js";
 import { exposedMember } from "./subject-listens.js";
 import { innermost } from "./node-utils.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const SUBJECT_CLASSES = /^(?:Subject|ReplaySubject|BehaviorSubject|AsyncSubject)$/;
 const CLASS_NODES: ReadonlySet<string> = new Set(["class_declaration", "class", "abstract_class_declaration"]);
@@ -159,12 +160,12 @@ export class JsSubjectResolver implements DispatchResolver {
     const byPath = new Map(analyses.map((a) => [a.filePath, a]));
     /** The file declaring the class a file's member names, with the class's name there. */
     const serviceOf = (a: FileAnalysis, cls: string, via: string): { file: string; type: string } | null => {
-      const written = a.subjectFlows?.types?.[cls]?.[via];
+      const written = ownValue(ownValue(a.subjectFlows?.types, cls), via);
       if (!written) return null;
       const imp = a.imports.find((i) => i.specifiers.includes(written) && !i.isType);
       if (!imp) return a.subjectFlows?.subjects?.some((s) => s.class === written) ? { file: a.filePath, type: written } : null;
       const file = resolveTarget(imp.source, a.filePath, filePathMap);
-      const type = imp.aliases?.[written] ?? written;
+      const type = ownValue(imp.aliases, written) ?? written;
       return file && byPath.has(file) ? { file, type } : null;
     };
     /** The subject a member of a service class is: its own, or the one an `asObservable` member exposes. */

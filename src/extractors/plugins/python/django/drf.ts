@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../../../../types/analysis.js";
 import { resolvePythonImport } from "../module-resolver.js";
 import { DJ_VIEW_CLASS, DRF_SERIALIZER_FIELDS, type DjViewClassFact, type DrfSerializerFieldsFact } from "./facts.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * What Django REST Framework's own code calls on a project's classes — the view
@@ -164,7 +165,7 @@ export class PythonClassIndex {
     const head = parts[0] ?? name;
     for (const imp of near.imports) {
       const local = Object.keys(imp.aliases ?? {}).find((l) => l === head);
-      const exported = local ? imp.aliases![local]! : head;
+      const exported = local ? ownValue(imp.aliases, local)! : head;
       let target: string | null = null;
       if (imp.specifiers.includes(head) || local) {
         // `from league.checks import no_reserved_name`, or `from league import checks` + `checks.no_reserved_name`.

@@ -1,6 +1,7 @@
 import type { FileAnalysis, InteractiveElementInfo, Language, SymbolLink } from "../../../types/analysis.js";
 import { newDispatchRun, type DispatchResolver, type DispatchRun } from "../../dispatch/base.js";
 import { sharedImportResolver } from "./dom-binding-resolver.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const SCRIPT_LANGUAGES = new Set<Language>(["javascript", "typescript"]);
 
@@ -80,7 +81,7 @@ function buildScoped(analyses: FileAnalysis[], run: DispatchRun): Resolved {
     for (const r of componentsByName.get(scope) ?? []) {
       if (!r.value) continue;
       // The module the factory comes from: an import of the registering file, else wherever it is declared.
-      const imp = r.file.imports.find((i) => i.specifiers.includes(r.value!) || i.aliases?.[r.value!] !== undefined);
+      const imp = r.file.imports.find((i) => i.specifiers.includes(r.value!) || ownValue(i.aliases, r.value!) !== undefined);
       owners.set(r.value, imp ? resolveImport(imp.source, r.file) : null);
     }
     const found = new Map<string, Target>();

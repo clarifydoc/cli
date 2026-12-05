@@ -1,5 +1,6 @@
 import type { FileAnalysis, FunctionInfo } from "../types/analysis.js";
 import type { ImportIndex } from "../types/project.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * One import-resolved index behind both wrapper lookups — a request wrapper
@@ -54,8 +55,8 @@ export function buildWrapperIndex(analyses: readonly FileAnalysis[], importIndex
     importedFrom(file, name) {
       const target = importIndex.localFor(file, name);
       if (!target || !byFile.has(target)) return null;
-      const imp = byFile.get(file)?.imports?.find((i) => i.aliases?.[name] !== undefined && (importIndex.fileForSource?.(file, i.source) ?? target) === target);
-      return { file: target, exported: imp?.aliases?.[name] ?? name };
+      const imp = byFile.get(file)?.imports?.find((i) => ownValue(i.aliases, name) !== undefined && (importIndex.fileForSource?.(file, i.source) ?? target) === target);
+      return { file: target, exported: ownValue(imp?.aliases, name) ?? name };
     },
     declarationsInProject(file, name) {
       return tops().get(`${byFile.get(file)?.projectId}\0${name}`) ?? [];

@@ -15,6 +15,7 @@ import { resolveTarget, buildFilePathMap } from "../../shared/link-scoring.js";
 import { isTestOrStory } from "../../../core/test-file-detector.js";
 import { EMITTER_NAME_RE } from "./data-sources.js";
 import { innermostAt, spansOf, type SymbolSpan } from "./dispatch.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** A bus call: `emitter.emit(…)`, `bus.$on(…)`, `events.once(…)`. */
 const BUS_METHODS = new Map([["emit", "emit"], ["$emit", "emit"], ["on", "listen"], ["$on", "listen"], ["once", "listen"], ["$once", "listen"], ["addListener", "listen"]] as const);
@@ -219,7 +220,7 @@ export class JsEventBusResolver implements DispatchResolver {
       if (!imp) return `${a.filePath}#${name}`;
       const file = resolveTarget(imp.source, a.filePath, filePathMap);
       if (!file || !byPath.has(file)) return null;
-      return `${file}#${imp.isNamespace ? rest.slice(1) : `${imp.aliases?.[head] ?? head}${rest}`}`;
+      return `${file}#${imp.isNamespace ? rest.slice(1) : `${ownValue(imp.aliases, head) ?? head}${rest}`}`;
     };
     const eventId = (a: FileAnalysis, ref: string): string | null => (ref.startsWith("'") ? ref : ref.startsWith("#") ? null : identity(a, ref));
     /** The function of `a` a handler names. */
@@ -253,7 +254,7 @@ export class JsEventBusResolver implements DispatchResolver {
         if (s.kind !== "call" || !wrappers.size) continue;
         const imp = a.imports.find((i) => i.specifiers.includes(s.bus) && !i.isType);
         const file = imp ? resolveTarget(imp.source, a.filePath, filePathMap) : null;
-        const w = file ? wrappers.get(`${file}#${imp!.aliases?.[s.bus] ?? s.bus}`) : undefined;
+        const w = file ? wrappers.get(`${file}#${ownValue(imp!.aliases, s.bus) ?? s.bus}`) : undefined;
         if (!w) continue;
         listen(w.bus, eventId(a, s.args?.[w.event] ?? ""), a, s.args?.[w.handler] || undefined);
       }

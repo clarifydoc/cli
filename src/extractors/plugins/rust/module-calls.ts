@@ -1,6 +1,7 @@
 import type { CallInfo, FileAnalysis } from "../../../types/analysis.js";
 import { CALL_NOISE, blockEndLine } from "../shared/regex-base.js";
 import { rustSpec } from "./index.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Calls through a module path, named as written (`tools::wrench`,
@@ -24,7 +25,7 @@ export function promoteModuleCalls(analysis: FileAnalysis, lines: string[]): voi
   for (const imp of analysis.imports) {
     for (const s of imp.specifiers) {
       if (imported.has(s)) continue;
-      const name = imp.aliases?.[s] ?? s;
+      const name = ownValue(imp.aliases, s) ?? s;
       imported.set(s, imp.source === "self" ? `self::${name}` : `${imp.source}::${name}`);
     }
   }

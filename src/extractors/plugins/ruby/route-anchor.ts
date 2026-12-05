@@ -362,7 +362,7 @@ function readerType(
   const owner = chain.find((c) => ownValue(c.cls.fieldValues, ivar) !== undefined);
   if (!owner) return null;
   const found = new Set<string>();
-  for (const rhs of owner.cls.fieldValues![ivar]!.split("\n")) {
+  for (const rhs of ownValue(owner.cls.fieldValues, ivar)!.split("\n")) {
     const alias = /^@([a-z_]\w*)$/.exec(rhs)?.[1];
     if (alias) {
       const t = alias === ivar ? null : readerType(chain, alias, assoc, modules, depth + 1);

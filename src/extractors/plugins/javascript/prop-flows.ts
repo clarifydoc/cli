@@ -8,6 +8,7 @@ import { enclosingFunctionNode } from "../../shared/node-helpers.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 import { autoImportedComponents, globalComponentFiles, spansOf, tagKey, type SymbolSpan } from "./dispatch.js";
 import { escapeRegex } from "../shared/path-utils.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How a prop's value moves between components, from both sides (`FileAnalysis.propFlows`):
@@ -280,7 +281,7 @@ export function homeOf(file: FileAnalysis, name: string, kind: "class" | "functi
   if (declares(file, name)) return { file, name };
   const imp = file.imports.find((i) => i.specifiers.includes(name));
   if (!imp) return null;
-  let exported = imp.aliases?.[name] ?? name;
+  let exported = ownValue(imp.aliases, name) ?? name;
   const target = resolveTarget(imp.source, file.filePath, files.filePathMap);
   const at = target ? files.byPath.get(target) : undefined;
   // A default import is whatever the module exports by default (`export default function useClubApi`).
@@ -681,5 +682,5 @@ function declarationOf(file: FileAnalysis, name: string, files: Files): string |
   const imp = file.imports.find((i) => i.specifiers.includes(name));
   if (!imp) return `${file.filePath}#${name}`;
   const target = resolveTarget(imp.source, file.filePath, files.filePathMap);
-  return target ? `${target}#${imp.aliases?.[name] ?? name}` : null;
+  return target ? `${target}#${ownValue(imp.aliases, name) ?? name}` : null;
 }

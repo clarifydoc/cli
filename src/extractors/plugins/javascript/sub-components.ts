@@ -4,6 +4,7 @@ import type {
   ImportInfo,
   Language,
 } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Extract sub-component usage from JSX/TSX files.
@@ -274,7 +275,7 @@ function namespaceMap(imports: ImportInfo[]): Map<string, NamespaceHead> {
     if (imp.isType || imp.dynamic) continue;
     for (const spec of imp.specifiers) {
       if (imp.isNamespace || (imp.commonJs && imp.isDefault)) map.set(spec, { source: imp.source });
-      else if (/^\.{1,2}\//.test(imp.source)) map.set(spec, { source: imp.source, through: imp.aliases?.[spec] ?? (imp.isDefault ? "default" : spec) });
+      else if (/^\.{1,2}\//.test(imp.source)) map.set(spec, { source: imp.source, through: ownValue(imp.aliases, spec) ?? (imp.isDefault ? "default" : spec) });
     }
   }
   return map;

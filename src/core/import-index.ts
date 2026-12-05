@@ -6,6 +6,7 @@ import { EXTENSION_TO_LANGUAGE, PARTIAL_PREFIX_BY_LANGUAGE, extensionsOfFamily, 
 import type { ImportResolveContext } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
 import { isExternalPackage } from "../extractors/shared/link-scoring.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Project-wide import index, built once after per-file extraction. Works
@@ -382,14 +383,14 @@ export function importResolveContext(analyses: readonly FileAnalysis[], knownFil
     globImportsOf: (file) => (byPath.get(file)?.imports ?? []).filter((i) => ((i.specifiers ?? []).length === 0 && i.includeStem === undefined) || i.specifiers.includes("*")).map((i) => i.source),
     namedImportOf: (file, name) => {
       const imp = (byPath.get(file)?.imports ?? []).find((i) => !i.isType && (i.specifiers.includes(name) || i.includeStem === name));
-      return imp ? { source: imp.source, name: imp.aliases?.[name] ?? name } : null;
+      return imp ? { source: imp.source, name: ownValue(imp.aliases, name) ?? name } : null;
     },
   };
 }
 
 /** The name an import binds `spec` from (`from pkg import items as legacy` → `items`); a default import's local name stays. */
 function exportedName(imp: { aliases?: Record<string, string> }, spec: string): string {
-  const exported = imp.aliases?.[spec];
+  const exported = ownValue(imp.aliases, spec);
   return exported && exported !== "default" ? exported : spec;
 }
 

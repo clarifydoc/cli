@@ -373,7 +373,7 @@ export function expandRequestFactories(
       const bound = wrappers.importedFrom(a.filePath, site.callee);
       const source = importIndex.localFor(a.filePath, site.callee);
       // `import { request as send } from './http'`: the file declares the exported name, not the local one.
-      const exported = bound?.exported ?? (a.imports ?? []).find((i) => i.aliases?.[site.callee] !== undefined && (!source || (importIndex.fileForSource?.(a.filePath, i.source) ?? source) === source))?.aliases?.[site.callee] ?? site.callee;
+      const exported = bound?.exported ?? ownValue((a.imports ?? []).find((i) => ownValue(i.aliases, site.callee) !== undefined && (!source || (importIndex.fileForSource?.(a.filePath, i.source) ?? source) === source))?.aliases, site.callee) ?? site.callee;
       let rows = factories.get(ownKey) ?? (source ? factories.get(`${source}::${exported}`) : undefined);
       // A bare call from inside a class, of a name no import brings in, is a
       // method of that class's own chain — never another class's helper.
@@ -673,7 +673,7 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
   const awaitsSubclass = (target: string, self: ClassRef): boolean => {
     for (const m of target.matchAll(/\$\{this\.([\w$]+)\}/g)) {
       const owner = chainOf(self).find(({ c }) => ownValue(c.cls.fieldValues, m[1]!) !== undefined)?.c;
-      if (owner && ctorParamIndex(owner, owner.cls.fieldValues![m[1]!]!) >= 0) return true;
+      if (owner && ctorParamIndex(owner, ownValue(owner.cls.fieldValues, m[1]!)!) >= 0) return true;
     }
     return false;
   };
@@ -1062,7 +1062,7 @@ export function bindsModule(byFile: ReadonlyMap<string, FileAnalysis>, file: str
   const imp = byFile.get(file)?.imports.find((i) => i.specifiers.includes(head));
   if (!imp || imp.isDefault) return false;
   if (imp.isNamespace) return true;
-  const declared = imp.aliases?.[head] ?? head;
+  const declared = ownValue(imp.aliases, head) ?? head;
   const parts = source.split("/");
   const stem = parts[parts.length - 1]!.replace(/\.[^.]*$/, "");
   // A directory imported by name is its index module: `routes/__init__.py` for `from league.utils import routes`.

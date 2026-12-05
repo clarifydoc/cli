@@ -8,6 +8,7 @@ import { ROUTER_CALL, joinRoutePrefix, type RouterCall } from "../../shared/rout
 import { requiredSource } from "../imports-exports.js";
 import { escapeRegex } from "../../shared/path-utils.js";
 import { NOT_HELPERS, relativeBindings } from "./path-helpers.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * An Express router another module owns, mounted by a function or by a call that yields it:
@@ -390,7 +391,7 @@ export function collectMountedRouters(root: Node, sourceText: string, facts: Rou
 /** The name a local binding was imported as in the file the module declares it (`import { init as clubInit }` → `init`). */
 function declaredName(a: FileAnalysis, local: string): string {
   for (const imp of a.imports ?? []) {
-    const declared = imp.aliases?.[local];
+    const declared = ownValue(imp.aliases, local);
     if (declared) return declared;
   }
   return local;

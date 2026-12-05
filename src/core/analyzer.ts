@@ -4265,7 +4265,7 @@ export function buildComponentGraph(
         if (imp.specifiers.length > 0) {
           const modules = new Set<string>();
           for (const local of imp.specifiers) {
-            const hit = resolveImportSource(a.filePath, imp.source, knownFiles, imp.aliases?.[local] ?? local);
+            const hit = resolveImportSource(a.filePath, imp.source, knownFiles, ownValue(imp.aliases, local) ?? local);
             if (hit && hit !== a.filePath) modules.add(hit);
           }
           for (const m of modules) addRef(m);
@@ -4324,7 +4324,7 @@ export function buildComponentGraph(
         ownResolveCtx ??= importResolveContext(analyses, knownFiles, subProjects);
         const targets = new Set<string>();
         for (const spec of imp.specifiers.length > 0 ? imp.specifiers : [undefined]) {
-          const hit = ownResolver(a.filePath, imp.source, spec && (imp.aliases?.[spec] ?? spec), ownResolveCtx);
+          const hit = ownResolver(a.filePath, imp.source, spec && (ownValue(imp.aliases, spec) ?? spec), ownResolveCtx);
           if (hit && hit !== a.filePath) targets.add(hit);
         }
         if (targets.size > 0) {
@@ -4346,7 +4346,7 @@ export function buildComponentGraph(
       // An include's header stem is guessed as an exported name too (`Club.h` → the `Club` it declares).
       for (const local of guessNames ? (imp.includeStem ? [...imp.specifiers, imp.includeStem] : imp.specifiers) : []) {
         // An aliased import names the module's own export.
-        const spec = imp.aliases?.[local] ?? local;
+        const spec = ownValue(imp.aliases, local) ?? local;
         if (!spec) continue;
         // A NAMESPACE import's specifier is a module/unit name, not a symbol
         // binding — matching it against exported SYMBOL names is a category
@@ -4561,6 +4561,7 @@ import { importSarif } from "./sarif-import.js";
 import { assessCoverage } from "./coverage.js";
 import { applyExtractPatterns } from "./config-patterns.js";
 import { hasMarker } from "./markers.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * The source texts of the analyzed files: what per-file analysis read, else

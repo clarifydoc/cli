@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, FunctionPropBinding, ImportInfo } from "../../../types/analysis.js";
 import { dispatchMapEntries } from "./dispatch-maps.js";
 import { importedBinding } from "./library-callbacks.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * A project dispatch map handed down as a prop: `const ACTIONS = { save: saveClub, remove: removeClub }` with
@@ -27,7 +28,7 @@ const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
 function importOfName(imports: readonly ImportInfo[], name: string): { source: string; name: string } | undefined {
   for (const imp of imports) {
     if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !imp.specifiers.includes(name)) continue;
-    return { source: imp.source, name: imp.aliases?.[name] ?? name };
+    return { source: imp.source, name: ownValue(imp.aliases, name) ?? name };
   }
   return undefined;
 }
@@ -59,7 +60,7 @@ function bindingsWhere(imports: readonly ImportInfo[], isProject: (imp: ImportIn
   const out = new Map<string, { source: string; name: string }>();
   for (const imp of imports) {
     if (imp.isType || imp.executes || imp.isDefault || imp.isNamespace || !isProject(imp)) continue;
-    for (const local of imp.specifiers) if (!out.has(local)) out.set(local, { source: imp.source, name: imp.aliases?.[local] ?? local });
+    for (const local of imp.specifiers) if (!out.has(local)) out.set(local, { source: imp.source, name: ownValue(imp.aliases, local) ?? local });
   }
   return out;
 }

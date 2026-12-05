@@ -869,12 +869,12 @@ export async function detectDeployment(
         merged.set(key, { ...svc, name: existing.name, env: { ...svc.env }, dependsOn: [...svc.dependsOn] });
         for (const [k, v] of Object.entries(prevEnv)) {
           const cur = merged.get(key)!;
-          if (!(k in cur.env)) cur.env[k] = v;
+          if (!Object.hasOwn(cur.env, k)) cur.env[k] = v;
         }
         continue;
       }
       for (const [k, v] of Object.entries(svc.env)) {
-        if (!(k in existing.env)) existing.env[k] = v;
+        if (!Object.hasOwn(existing.env, k)) existing.env[k] = v;
         else if (HOSTED_DBS_KEY_RE.test(k) && existing.env[k] !== v) {
           // Different stacks can seed different database lists — union them.
           existing.env[k] = existing.env[k] + "," + v;
@@ -948,7 +948,7 @@ export async function detectDeployment(
     if (!facts) continue;
     svc.docker = facts;
     if (!svc.entrypoint && facts.command) svc.entrypoint = facts.command;
-    for (const [k, v] of Object.entries(facts.env)) if (!(k in svc.env)) svc.env[k] = v;
+    for (const [k, v] of Object.entries(facts.env)) if (!Object.hasOwn(svc.env, k)) svc.env[k] = v;
   }
   // A Dockerfile no compose file builds is a deployable unit of its own, named after its directory.
   for (const df of await standaloneDockerfiles(absRoot)) {
@@ -965,7 +965,7 @@ export async function detectDeployment(
     if (runs) {
       runs.docker = facts;
       if (!runs.entrypoint) runs.entrypoint = facts.command;
-      for (const [k, v] of Object.entries(facts.env)) if (!(k in runs.env)) runs.env[k] = v;
+      for (const [k, v] of Object.entries(facts.env)) if (!Object.hasOwn(runs.env, k)) runs.env[k] = v;
       continue;
     }
     if (merged.has(name)) continue;

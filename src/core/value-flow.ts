@@ -50,6 +50,7 @@
 import { BLOCK_ARG, type ClassInfo, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
 import { overloadsFitting, type FitDef } from "./overload-fit.js";
 import { resolveImportSource } from "./import-index.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
@@ -227,9 +228,9 @@ export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: Cal
   const heldWritten = (a: FileAnalysis, name: string, member: string): boolean => {
     const key = member.split(".")[0];
     if (writtenPairs.get(`${name}\0${key}`)?.includes(a.filePath)) return true;
-    const from = (a.imports ?? []).find((i) => !i.isType && (i.specifiers.includes(name) || i.aliases?.[name] !== undefined));
+    const from = (a.imports ?? []).find((i) => !i.isType && (i.specifiers.includes(name) || ownValue(i.aliases, name) !== undefined));
     const target = from ? resolveImportSource(a.filePath, from.source, knownFiles) : null;
-    return !!target && !!writtenPairs.get(`${from!.aliases?.[name] ?? name}\0${key}`)?.includes(target);
+    return !!target && !!writtenPairs.get(`${ownValue(from!.aliases, name) ?? name}\0${key}`)?.includes(target);
   };
   for (const a of analyses) {
     // A path through an imported name (`kit.Bench.label()`, `Garage.methods.park()`) names a declaration the

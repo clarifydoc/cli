@@ -1038,7 +1038,7 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
     const head = name.split(".")[0]!;
     const scopes = [analysis.functions.find((f) => f.name === symbol), analysis.functions.find((f) => f.name === "<setup>")];
     let synth: CallInfo = { name, kind: "internal", target: null, line };
-    const imported = analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || i.aliases?.[head] !== undefined));
+    const imported = analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined));
     if (imported) synth = { ...synth, kind: "cross-file", target: imported.source };
     else {
       // A local holding a factory's result (`const playerActions = usePlayers()`): the call is on that factory's module.
@@ -3540,7 +3540,7 @@ function moduleReceiver(analysis: FileAnalysis, head: string, targetFile: string
       if (resolved === targetFile) return true;
       continue;
     }
-    const binds = names.some((spec) => spec === head || spec.startsWith(head + ".")) || (!!imp.aliases && head in imp.aliases);
+    const binds = names.some((spec) => spec === head || spec.startsWith(head + ".")) || ownValue(imp.aliases, head) !== undefined;
     if (!binds) continue;
     if (!resolved) {
       const project = ctx.projectOf.get(targetFile);
@@ -4014,7 +4014,7 @@ function classNameMember(
   if (candidateFiles && !imported) {
     // Only a registered candidate can be dropped, so the caller's imports are read only then.
     const own = candidateFiles.filter((f) => !ctx.classAt.get(memberKey(f, declaredClass))?.registered);
-    if ((own.length < candidateFiles.length || own.length === 0) && analysis.imports.some((i) => i.specifiers.includes(className) || i.aliases?.[className] !== undefined)) {
+    if ((own.length < candidateFiles.length || own.length === 0) && analysis.imports.some((i) => i.specifiers.includes(className) || ownValue(i.aliases, className) !== undefined)) {
       if (own.length === 0) return null;
       candidateFiles = own;
     }
@@ -4917,7 +4917,7 @@ function buildMemberTypes(
     if (!typeName) return typeName;
     for (const imp of a.imports) {
       if (!defaultBinding(imp, typeName)) {
-        const exported = imp.aliases?.[typeName];
+        const exported = ownValue(imp.aliases, typeName);
         if (exported) return exported;
         continue;
       }
@@ -5717,7 +5717,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       }
       const head = name.split(/[.:]/)[0]!;
       let call: CallInfo = { name, kind: "internal", target: null, line, passed: "argument" };
-      const imported = NAME.test(head) ? analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || i.aliases?.[head] !== undefined)) : undefined;
+      const imported = NAME.test(head) ? analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined)) : undefined;
       if (imported) call = { ...call, kind: "cross-file", target: imported.source };
       const link = resolvePassedName(file, symbol, call, analysis, ctx);
       return link ? { file: link.targetFile, symbol: link.targetSymbol, line: link.targetLine } : null;
@@ -5739,11 +5739,11 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     importedBinding(file, name) {
       const analysis = analysisAt.get(file);
       // An include states no binding (`ImportInfo.includeStem`): `#include "club_ops.h"` never hides a struct `club_ops` the header declares.
-      const imp = analysis?.imports.find((i) => !i.isType && !i.executes && (i.aliases?.[name] !== undefined || i.specifiers.includes(name)));
+      const imp = analysis?.imports.find((i) => !i.isType && !i.executes && (ownValue(i.aliases, name) !== undefined || i.specifiers.includes(name)));
       if (!analysis || !imp) return null;
       const files = importFiles(ctx, imp, file);
       if (files.length !== 1) return null;
-      return { file: files[0]!, name: imp.aliases?.[name] ?? name, namespace: imp.isNamespace === true };
+      return { file: files[0]!, name: ownValue(imp.aliases, name) ?? name, namespace: imp.isNamespace === true };
     },
     sharedModuleFiles(file) {
       const language = ctx.languageOf.get(file);
@@ -5911,7 +5911,7 @@ function judgePlatformFunctionType(ctx: LinkContext, file: FileAnalysis, name: s
     ctx.fnTypePackages!.set(family, held);
     return held;
   })());
-  const explicit = file.imports.find((i) => !i.isNamespace && !i.executes && i.specifiers.includes(name) && !i.aliases?.[name] && i.source.endsWith(`.${name}`));
+  const explicit = file.imports.find((i) => !i.isNamespace && !i.executes && i.specifiers.includes(name) && !ownValue(i.aliases, name) && i.source.endsWith(`.${name}`));
   if (explicit) return !packages.get(explicit.source.slice(0, -name.length - 1))?.has(name);
   if (file.packageName && packages.get(file.packageName)?.has(name)) return false;
   return file.imports.some((i) => i.isNamespace && !i.inScope && !packages.has(i.source));
@@ -6321,7 +6321,7 @@ function recordCall(
     // As a call on a local the entry's call initialized: `stores[].actions.createOne` made through `useClubStore`'s module.
     const factory = FACTORY_CALL.exec(entry.from!)?.[1];
     const head = factory?.split(".")[0];
-    const imported = head ? analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || i.aliases?.[head] !== undefined)) : undefined;
+    const imported = head ? analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined)) : undefined;
     if (!factory || !imported) continue;
     const synth: CallInfo = { name: `${holder}[].${rest}`, kind: "cross-file", target: imported.source, line: call.line, confidence: "INFERRED", ...(factory === head ? { via: factory } : {}) };
     RECORD_ENTRY_CALLS.add(synth);
@@ -6835,7 +6835,7 @@ function resolveCallToDefinitionBody(
       ? analysis.imports.find((i) => i.source === call.target && !i.isType && i.specifiers.includes(parts[0]!))
       : undefined;
     if (moduleImport && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
-      const moduleName = moduleImport.aliases?.[parts[0]!] ?? parts[0]!;
+      const moduleName = ownValue(moduleImport.aliases, parts[0]!) ?? parts[0]!;
       const subSource = `${call.target}${call.target.endsWith(".") ? "" : "."}${moduleName}`;
       const sub = ownResolver ? ownResolver(sourceFile, subSource, leafName, importResolveContext(ctx)) : resolveTarget(subSource, sourceFile, filePathMap);
       // Only a file that IS that module — named so, or the entry of a directory named so — never one a re-export leads to.
@@ -6902,7 +6902,7 @@ function resolveCallToDefinitionBody(
   // (`handler.render` is not `Handler.render`).
   // `import { addPlayer as signPlayer }`: the call names the local alias, the module defines the export.
   // `const { remove: removeCar } = useGarage()`: the call names the local, the factory's module defines the member.
-  const exported = !isQualified && call.kind === "cross-file" ? analysis.imports.find((i) => i.aliases?.[call.name])?.aliases?.[call.name] ?? call.member : undefined;
+  const exported = !isQualified && call.kind === "cross-file" ? ownValue(analysis.imports.find((i) => ownValue(i.aliases, call.name))?.aliases, call.name) ?? call.member : undefined;
   // A receiver the call site rebinds (`function run(cache) { cache.get(k) }`) is no namesake object's member.
   let def = isQualified ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name)) : symbolIn(ctx, targetFile, exported ?? call.name);
   // `use crate::util::pitch::helper` into `mod pitch { fn helper }` of a file that also has a `helper`: the function
@@ -8359,7 +8359,7 @@ function importedDefinition(ctx: LinkContext, file: string, local: string, depth
   const target = resolveTarget(imp.source, file, ctx.filePathMap);
   if (!target || target === file) return null;
   if (imp.isNamespace) return { file: target, def: { name: "*", line: imp.line, endLine: imp.line }, namespace: true };
-  return definitionIn(ctx, target, defaultBinding(imp, local) ? "default" : imp.aliases?.[local] ?? local, depth, seen);
+  return definitionIn(ctx, target, defaultBinding(imp, local) ? "default" : ownValue(imp.aliases, local) ?? local, depth, seen);
 }
 
 /**
@@ -8367,7 +8367,7 @@ function importedDefinition(ctx: LinkContext, file: string, local: string, depth
  * `import { default as pump }`, `const { default: pump } = require("./tyre")`).
  */
 function defaultBinding(imp: { isDefault: boolean; specifiers: readonly string[]; aliases?: Record<string, string> }, local: string): boolean {
-  return (imp.isDefault && imp.specifiers[0] === local) || imp.aliases?.[local] === "default";
+  return (imp.isDefault && imp.specifiers[0] === local) || ownValue(imp.aliases, local) === "default";
 }
 
 /**
@@ -8880,7 +8880,7 @@ function inScopeMember(
         for (const imp of ctx.analysisByFile.get(file)?.imports ?? []) if (imp.inScope?.transitive) scopes.push({ scope: imp.inScope, from: file });
       }
     }
-    const exported = aliases?.[name] ?? name;
+    const exported = ownValue(aliases, name) ?? name;
     if (scope.names && !scope.names.includes(exported)) continue;
     if (scope.except?.includes(exported)) continue;
     for (const hit of moduleMembers(ctx, analysis, scope.module, from, exported)) {
@@ -9198,7 +9198,7 @@ function injectedAlias(ctx: LinkContext, analysis: FileAnalysis, head: string, l
     for (const m of cls.mixins ?? []) {
       if (!m.injectedOnly) continue;
       for (const mod of injectedModules(ctx, m.name, analysis.filePath)) {
-        const full = mod.cls.injectedAliases?.[head];
+        const full = ownValue(mod.cls.injectedAliases, head);
         if (full) return full;
       }
     }
@@ -9697,7 +9697,7 @@ function runHasResultHops(ctx: LinkContext): boolean {
  */
 function resultHopPoint(ctx: LinkContext, file: string, def: SymbolDef | undefined, hop: ChainSegment | undefined, consumer: string): InjectionPoint | null {
   if (!def || !hop?.call) return null;
-  const type = functionOfDef(ctx, file, def)?.fn.resultHops?.[hop.name];
+  const type = ownValue(functionOfDef(ctx, file, def)?.fn.resultHops, hop.name);
   return type ? returnedPoint(ctx, type, file, { typeName: "", typeFile: null, consumer }) : null;
 }
 
@@ -11618,7 +11618,7 @@ function moduleQualifiedType(ctx: LinkContext, written: string, typeName: string
     if (imp.isNamespace) file = resolve(imp.source);
     else {
       // `from league import models as lm`: the package's file of the name the alias stands for.
-      const moduleName = imp.aliases?.[qualifier] ?? qualifier;
+      const moduleName = ownValue(imp.aliases, qualifier) ?? qualifier;
       const sub = resolve(`${imp.source}${imp.source.endsWith(".") ? "" : "."}${moduleName}`);
       const isModule = !!sub && (sub.slice(sub.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") === moduleName || sub.split("/").at(-2) === moduleName);
       file = isModule ? sub : null;
@@ -11730,7 +11730,7 @@ function importRename(ctx: LinkContext, local: string, sourceFile: string): { im
       if (own && own !== local) return { imp, exported: own };
       continue;
     }
-    const exported = imp.aliases?.[local];
+    const exported = ownValue(imp.aliases, local);
     if (exported && exported !== local) return { imp, exported };
   }
   return null;
@@ -12353,7 +12353,7 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
   if (!sep || typeName.includes(sep)) return undefined;
   ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const source = ctx.analysisByFile.get(sourceFile);
-  const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(typeName) && !i.aliases?.[typeName]);
+  const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(typeName) && !ownValue(i.aliases, typeName));
   if (!source || !imp) return undefined;
   const candidates = nameableClassFiles(ctx, typeName, sourceFile).filter((f) => ctx.languageOf.get(f) === language && !ctx.classAt.get(memberKey(f, typeName))?.extension);
   if (candidates.length === 0) return undefined;
@@ -12675,7 +12675,7 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
     for (const f of files) {
       const a = ctx.analysisByFile.get(f);
       if (a?.ambiguousModuleValues?.includes(written)) return null;
-      const value = a?.moduleValues?.[written];
+      const value = ownValue(a?.moduleValues, written);
       if (value !== undefined) found.add(value);
     }
     return found.size === 1 ? [...found][0]! : null;
@@ -13616,7 +13616,7 @@ function findMethodInClass(
  * the class renamed it (`aliases`), null where the class excluded it from this module (`excludes`).
  */
 function mixinMethodName(mixin: { excludes?: string[]; aliases?: Record<string, string> }, method: string): string | null {
-  const own = mixin.aliases && Object.prototype.hasOwnProperty.call(mixin.aliases, method) ? mixin.aliases[method] : undefined;
+  const own = ownValue(mixin.aliases, method);
   if (own) return own;
   return mixin.excludes?.includes(method) ? null : method;
 }
@@ -14380,7 +14380,7 @@ function buildReverseReferenceLinks(
         const own = defaultBinding(imp, spec)
           ? analysisAt.get(targetFile)?.exports.find((e) => e.kind === "default")?.sourceName
           : undefined;
-        const name = own ?? imp.aliases?.[spec] ?? spec;
+        const name = own ?? ownValue(imp.aliases, spec) ?? spec;
         let def = targetSymbols.get(name);
         let defFile = targetFile;
         const forwarded = !def || def.reexport

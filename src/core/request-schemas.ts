@@ -409,7 +409,7 @@ class SchemaBuilder {
       for (const c of [...chain].reverse()) {
         for (const prop of c.cls.properties ?? []) {
           const wire = this.hooks.serializedName(prop);
-          if (wire in properties && !(wire in ordered)) ordered[wire] = properties[wire]!;
+          if (Object.hasOwn(properties, wire) && !Object.hasOwn(ordered, wire)) ordered[wire] = properties[wire]!;
         }
       }
       const node: JsonSchemaNode = { type: "object", properties: ordered };

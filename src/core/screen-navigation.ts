@@ -20,6 +20,7 @@
  */
 import type { FileAnalysis, UiComponentInfo } from "../types/analysis.js";
 import { isTestFile } from "./test-file-detector.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** How many files deep a screen's components are followed. */
 const MAX_DEPTH = 4;
@@ -100,7 +101,7 @@ export function composeScreenNavigation(analyses: FileAnalysis[], importGraph: R
               screen.navigatesTo.push(t);
               added++;
             }
-            next.push({ file: d.file, project: d.project, component: d.component, passed: from.component.passes?.[name] ?? [] });
+            next.push({ file: d.file, project: d.project, component: d.component, passed: ownValue(from.component.passes, name) ?? [] });
           }
         }
         frontier = next;

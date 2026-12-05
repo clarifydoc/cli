@@ -3,6 +3,7 @@ import type { DispatchResolver } from "../../dispatch/base.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { matchingParen } from "../shared/text-scan.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Spring AOP / AspectJ advice on its join points. An `@Aspect` class's `@Before`, `@After`, `@AfterReturning`,
@@ -252,7 +253,7 @@ function resolveSimpleName(file: FileAnalysis, name: string, index?: ProjectInde
   for (const imp of file.imports) {
     if (imp.isNamespace || (imp.inScope && !index?.classByFqn(imp.source))) continue;
     const aliased = imp.aliases && Object.keys(imp.aliases).length > 0;
-    if (aliased ? imp.aliases![name] === simpleName(imp.source) : simpleName(imp.source) === name) return imp.source;
+    if (aliased ? ownValue(imp.aliases, name) === simpleName(imp.source) : simpleName(imp.source) === name) return imp.source;
   }
   // A wildcard import names the type only when exactly one imported package of the project declares it.
   if (index) {

@@ -2,6 +2,7 @@ import type { FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { EffectsCollector, addRegexReads, type Effects } from "../shared/member-effects-kit.js";
 import { extractRustImports } from "./imports.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const STATIC_MUT_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+mut\s+([A-Z_][A-Z0-9_]*)\s*:/;
 const OP = String.raw`(?:<<|>>|[-+*/%^&|])?`;
@@ -44,7 +45,7 @@ function expandModulePath(lines: readonly string[], path: string): string {
   if (!imports) importsOfLines.set(lines, (imports = extractRustImports(lines as string[])));
   for (const imp of imports) {
     if (!imp.specifiers.includes(segs[0]!)) continue;
-    return [imp.source, imp.aliases?.[segs[0]!] ?? segs[0]!, ...segs.slice(1)].join("::");
+    return [imp.source, ownValue(imp.aliases, segs[0]!) ?? segs[0]!, ...segs.slice(1)].join("::");
   }
   return path;
 }
@@ -53,7 +54,7 @@ function expandModulePath(lines: readonly string[], path: string): string {
 function importedFrom(lines: readonly string[], name: string): string | null {
   let imports = importsOfLines.get(lines);
   if (!imports) importsOfLines.set(lines, (imports = extractRustImports(lines as string[])));
-  const imp = imports.find((i) => i.source !== "self" && i.specifiers.includes(name) && (i.aliases?.[name] ?? name) === name);
+  const imp = imports.find((i) => i.source !== "self" && i.specifiers.includes(name) && (ownValue(i.aliases, name) ?? name) === name);
   return imp?.source ?? null;
 }
 
