@@ -55,7 +55,7 @@ import { optionsWatchers } from "./reactive-cells.js";
 import { isMemberLoaderBody, loadedDefaultSource, loadedMemberCall } from "./loaded-members.js";
 import { recordEntries, recordIndexOrigin, recordMemberChain, switchRecordEntries } from "./dispatch-maps.js";
 import { ELEMENT_CALLBACKS, KEEPS_ELEMENTS, collectionElement } from "./element-types.js";
-import { destructuredParamTypes, objectTypesOf, paramNameSet, type ObjectTypes } from "./destructured-params.js";
+import { destructuredParamTypes, inlineParamMembers, objectTypesOf, paramNameSet, type ObjectTypes } from "./destructured-params.js";
 import { awaitedCall } from "./node-utils.js";
 import { callbackTarget } from "./call-hooks.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
@@ -182,6 +182,9 @@ function finishBody(
   const scan = scanBody(body, paramNames, ctx, params, skip);
   // `({ table }: { table: Table })`: the parameter's annotation types the names it binds.
   for (const local of destructuredParamTypes(params, ctx.objectTypes, body)) {
+    if (!scan.localTypes.some((l) => l.name === local.name)) scan.localTypes.push(local);
+  }
+  for (const local of inlineParamMembers(params, body)) {
     if (!scan.localTypes.some((l) => l.name === local.name)) scan.localTypes.push(local);
   }
   const returnedMembers = returnedMembersOf(body);
@@ -967,6 +970,9 @@ function scanBody(
 /** Statements that run their body more than once. */
 const LOOP_STATEMENTS: ReadonlySet<string> = new Set(["for_statement", "for_in_statement", "while_statement", "do_statement"]);
 
+/** `this.repo`, `this.deps.repo`, `ports.repo`: plain names joined by dots, no call, index or optional hop. */
+const PLAIN_MEMBER_CHAIN = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+
 /**
  * The type one `variable_declarator` states for its name: the TypeScript
  * annotation, else a JSDoc `@type` on the declaration, else what the
@@ -1006,6 +1012,9 @@ function declaredLocal(
     if (annotation || !value) return null;
     // `const q = p`: the name another name was assigned from; the linker types it as that name.
     if (value.type === "identifier" && value.text !== name && !NOT_AN_ALIAS.has(value.text)) return { local: { name, type: "", aliasOf: value.text }, annotated: false };
+    // `const r = this.repo`, `this.deps.repo`, `ports.repo`: a plain member chain, copied in one step. The linker types the
+    // local by the declared type of the last property, as it does a member a pattern reads off the same chain.
+    if (value.type === "member_expression" && PLAIN_MEMBER_CHAIN.test(value.text)) return { local: { name, type: "", from: value.text, member: true }, annotated: false };
     return initializerLocal(value, name);
   }
   return { local: qualifier ? { name, type, qualifier } : { name, type }, annotated: annotation !== null };

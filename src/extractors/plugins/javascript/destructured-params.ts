@@ -4,6 +4,7 @@
 import type { Node } from "web-tree-sitter";
 import type { FunctionInfo, ParamInfo } from "../../functions-classes/base.js";
 import { escapeRegex } from "../shared/path-utils.js";
+import { namesReceiverType } from "./di.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
 
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -288,5 +289,28 @@ export function destructuredParamTypes(params: readonly ParamInfo[], namedTypes:
       }
     }
   });
+  return out;
+}
+
+/**
+ * The members a plain parameter's inline object type states (`(ports: { repo: ClubRepo }) => …`), as locals named
+ * `ports.repo` — the way a Vue `data()` member is `this.club`: the linker reads a `ports.repo.save()` receiver or a
+ * `const r = ports.repo` copy through the entry. Only a member typed by one nameable class counts (never a function,
+ * a primitive, a union or a nested literal), and a parameter the body writes again or declares anew states nothing.
+ */
+export function inlineParamMembers(params: readonly ParamInfo[], body: Node | null): LocalType[] {
+  const out: LocalType[] = [];
+  const text = body?.text ?? "";
+  for (const p of params) {
+    if (!/^[A-Za-z_$][\w$]*$/.test(p.name) || !p.type) continue;
+    const type = unwrapAnnotation(p.type);
+    if (!type.startsWith("{") || !type.endsWith("}")) continue;
+    const n = escapeRegex(p.name);
+    // Written again (`ports = …`, `ports += …`), declared anew, or the parameter of a closure inside: not the member holder.
+    if (new RegExp(`(?<![\\w$.])${n}\\s*(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?![=>])|\\b(?:const|let|var)\\s+${n}\\b|\\(\\s*${n}\\s*(?::[^,)]*)?\\)\\s*=>|(?<![\\w$.])${n}\\s*=>`).test(text)) continue;
+    for (const [key, memberType] of objectTypeMembers(type)) {
+      if (namesReceiverType(memberType)) out.push({ name: `${p.name}.${key}`, type: memberType });
+    }
+  }
   return out;
 }

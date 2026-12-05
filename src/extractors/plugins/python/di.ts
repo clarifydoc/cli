@@ -626,6 +626,8 @@ export function collectLocalTypes(
   const untyped = new Set<string>();
   // `q = p` / `(q := p)`: names assigned from another plain name, which the linker types as that name.
   const aliasFroms = new Map<string, Set<string>>();
+  // `r = self.repo`: names assigned from an attribute chain, which the linker types by the attribute's declared type.
+  const memberFroms = new Map<string, Set<string>>();
   const aliasFrom = (name: string, head: string): void => {
     (aliasFroms.get(name) ?? aliasFroms.set(name, new Set()).get(name)!).add(head);
   };
@@ -922,7 +924,14 @@ export function collectLocalTypes(
           return;
         }
         if (right?.type === "identifier" && right.text !== name) aliasAt(name, right.text, stmt);
-        else untyped.add(name);
+        else {
+          // `r = self.repo`, `r = self.deps.repo`, `r = ports.repo`: one step off an attribute chain; the linker types it by the attribute's declared type.
+          const chain = right?.type === "attribute" ? attributeChainText(right) : null;
+          if (chain && chain.split(".").length >= 2 && chain.split(".")[0] !== name) {
+            (memberFroms.get(name) ?? memberFroms.set(name, new Set()).get(name)!).add(chain);
+            table.assign(name, UNKNOWN);
+          } else untyped.add(name);
+        }
         return;
       }
       const calls = fromCalls.get(name) ?? fromCalls.set(name, new Map()).get(name)!;
@@ -978,8 +987,10 @@ export function collectLocalTypes(
       // A stated type wins (handled above); only calls, or calls and `None`, remain.
       const calls = fromCalls.get(name);
       const heads = aliasFroms.get(name);
-      if (heads && !calls && !untyped.has(name) && heads.size === 1) out.push({ name, type: "", aliasOf: [...heads][0]! });
-      if (!calls || untyped.has(name) || heads) continue;
+      if (heads && !calls && !untyped.has(name) && heads.size === 1 && !memberFroms.has(name)) out.push({ name, type: "", aliasOf: [...heads][0]! });
+      const members = memberFroms.get(name);
+      if (members && !calls && !heads && !untyped.has(name) && members.size === 1) out.push({ name, type: "", from: [...members][0]!, member: true });
+      if (!calls || untyped.has(name) || heads || members) continue;
       for (const c of calls.values()) {
         out.push({ name, type: "", from: c.from, ...(c.awaited ? { awaited: true as const } : {}), ...(c.index !== undefined ? { fromIndex: c.index } : {}), ...(c.element ? { element: true as const } : {}), ...(c.choice !== undefined ? { choice: c.choice } : {}) });
       }

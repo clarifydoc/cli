@@ -48,6 +48,8 @@ const LOCAL_TYPE_GATE = /^[^\S\r\n\u2028\u2029]*[A-Za-z_]\w*\s*:\s*[^\s#]|^[^\S\
  * call has its own gate above), so a function with none skips it.
  */
 const ALIAS_GATE = /^[^\S\r\n\u2028\u2029]*[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\s*(?:#.*)?$/m;
+/** A name assigned from an attribute chain (`r = self.repo`): typed through the attribute's declared type, so it needs the walk too. */
+const MEMBER_GATE = /^[^\S\r\n\u2028\u2029]*[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\s*(?:#.*)?$/m;
 /** An assignment expression binding a name to a name or a construction: `(q := p)`, `if (q := Club()):`. */
 const WALRUS_GATE = /:=\s*[A-Za-z_][\w.]*\s*[(:)]/;
 
@@ -327,7 +329,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       if (access.length > 0) fn.requestAccess = access;
     }
     let collections: ReturnType<typeof collectionParams> | undefined;
-    if (body && (LOCAL_TYPE_GATE.test(bodyText) || (params.some((p) => p.type) && ALIAS_GATE.test(bodyText)) || WALRUS_GATE.test(bodyText) || ((collections = collectionParams(params)), LOOP_GATE.test(bodyText)))) {
+    if (body && (LOCAL_TYPE_GATE.test(bodyText) || (params.some((p) => p.type) && ALIAS_GATE.test(bodyText)) || MEMBER_GATE.test(bodyText) || WALRUS_GATE.test(bodyText) || ((collections = collectionParams(params)), LOOP_GATE.test(bodyText)))) {
       const locals = collectLocalTypes(body, params, typeComments, collections);
       if (locals.length > 0) fn.localTypes = locals;
     }

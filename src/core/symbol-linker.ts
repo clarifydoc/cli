@@ -9760,8 +9760,10 @@ function chainPoint(
   } else {
     // `provider.get().save()`, `_lazy.Value.Save()`: a head declared as a wrapper, then the hop out of it.
     const wrapped = wrappedHead(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, receiver[1], false);
-    point = wrapped ?? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, depth, branches);
-    rest = receiver.slice(wrapped ? 2 : 1);
+    // `ports.repo.save()`: a member of the parameter's inline object type, stated as a local named `ports.repo`.
+    const statedMember = !wrapped && receiver.length >= 2 && !receiver[1]!.call && statedMemberLocal(ctx, analysis, sourceSymbol, head.name, receiver[1]!.name);
+    point = statedMember ? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, `${head.name}.${receiver[1]!.name}`, depth) : wrapped ?? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, depth, branches);
+    rest = receiver.slice(wrapped ? 2 : statedMember ? 2 : 1);
     // `League::SERVICE.process` — a variable a namespace declares, written by its qualified name
     // (`ModuleBindingInfo.name` of a binding inside a namespace).
     ctx.hasQualifiedBindings ??= ctx.analyses.some((a) => a.moduleBindings?.some((b) => b.name.includes("::") || b.lexical?.name.includes("::")));
@@ -10761,6 +10763,12 @@ function bindTypeParameters(param: string, arg: string, typeParams: readonly str
   }
 }
 
+/** Does the enclosing callable state the type of `head.member` itself (a local named so: a member of an inline object type)? */
+function statedMemberLocal(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, head: string, member: string): boolean {
+  const name = `${head}.${member}`;
+  return !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.some((l) => l.name === name && l.type);
+}
+
 /**
  * The declared type, as written, of the LAST segment of a receiver chain — a method's return type or a field's
  * type — with the file that declares it. `this.clubs` (a field of the caller's class), `self.repo.load()`, `all()`
@@ -10799,6 +10807,10 @@ function chainDeclaredType(
     return field ?? moduleVariableType(ctx, analysis, last.name);
   } else if (prefix.length === 1 && !prefix[0]!.call && SELF_HEADS.has(prefix[0]!.name)) {
     owner = ownClass;
+  } else if (prefix.length === 1 && !prefix[0]!.call && !last.call && statedMemberLocal(ctx, analysis, sourceSymbol, prefix[0]!.name, last.name)) {
+    // `const r = ports.repo`: the member the parameter's inline object type states.
+    const stated = findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.find((l) => l.name === `${prefix[0]!.name}.${last.name}`);
+    return stated ? { type: stated.type, file: sourceFile } : null;
   } else {
     owner = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, prefix, depth + 1, false);
     // `squad.Roster()`: a function an imported package declares, its result as that package's file writes it.

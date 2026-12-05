@@ -241,8 +241,11 @@ export function extractGoLocalTypes(
   for (const [name, calls] of fromCalls) {
     if (unknown.has(name) || seen.has(name) || params.some((p) => p.name === name)) continue;
     for (const from of calls) {
+      // `r := s.repo`: a field read, typed by the field's declared type; a name written again is no longer that field.
+      const field = FIELD_ALIAS_RE.test(from);
+      if (field && bodyLines.some((l) => !/^\s*var\s/.test(l) && statements(blankStringLiterals(stripGoComment(l))).some((st) => assignsTo(st, name)))) continue;
       const generic = genericCalls.get(`${name}\0${from}`);
-      out.push({ name, type: "", from, ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
+      out.push({ name, type: "", from, ...(field ? { member: true as const } : {}), ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
     }
   }
   for (const [name, froms] of elementFroms) {
@@ -355,6 +358,7 @@ function assignsTo(line: string, name: string): boolean {
 }
 
 /** `s.ordersClient` — a local standing for a field of a value, which a pass may type through the field. */
+const FIELD_ALIAS_RE = /^[a-z_]\w*\.[A-Za-z_]\w*$/;
 function fieldAlias(rhs: string): string | null {
   const m = /^\s*([a-z_]\w*\.[A-Za-z_]\w*)\s*;?\s*$/.exec(rhs);
   return m ? m[1]! : null;
