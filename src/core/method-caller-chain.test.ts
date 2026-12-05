@@ -11,7 +11,7 @@ import type { ProjectAnalysis } from "../types/analysis.js";
  * the method's class, with its ancestors, declares no member of the name: the chain links on that function's declared
  * result, as it does from a free function. A member of the name, inherited too, is still the call's target; an argument
  * that cannot be the function's declared parameter (an `Int` where a `String` is declared) leaves the call to another
- * function of the name.
+ * function of the name; the same holds for a free function's call (a C++ `next(it)` over an iterator).
  */
 const FILES: Record<string, string> = {
   "ts/club.ts": `export class Kind {
@@ -40,6 +40,24 @@ def kit_type(player) -> Kind:
 class Club:
     def find_kit(self, player):
         return kit_type(player).label()
+`,
+  "cpp/club.cpp": `#include <vector>
+
+struct Boot {
+  int lace();
+};
+
+Boot* next(Boot* boot) { return boot; }
+
+int Boot::lace() { return 1; }
+
+int libraryNext(std::vector<int>::iterator it) {
+  return next(it)->lace();
+}
+
+int ownNext(Boot* boot) {
+  return next(boot)->lace();
+}
 `,
   "kt/build.gradle.kts": `plugins { kotlin("jvm") version "1.9.0" }\n`,
   "kt/src/main/kotlin/Club.kt": `package com.example.league
@@ -89,7 +107,7 @@ describe("a method's chain headed by a top-level function of its file", () => {
   });
 
   const target = (file: string, from: string) =>
-    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === from && l.callName.endsWith(".label")).map((l) => `${l.targetFile}:${l.targetSymbol}`);
+    summary.symbolLinks.filter((l) => l.sourceFile === file && l.sourceSymbol === from && /\.(label|lace)$/.test(l.callName)).map((l) => `${l.targetFile}:${l.targetSymbol}`);
 
   it("links the chain on the function's declared result", () => {
     expect(target("ts/club.ts", "Club.findKit")).toEqual(["ts/club.ts:Kind.label"]);
@@ -99,6 +117,11 @@ describe("a method's chain headed by a top-level function of its file", () => {
 
   it("types nothing where the call's argument cannot be the function's parameter", () => {
     expect(target("kt/src/main/kotlin/Club.kt", "Stadium.findKit")).toEqual([]);
+  });
+
+  it("types nothing from a free function whose argument cannot be the function's parameter, and keeps a fitting one", () => {
+    expect(target("cpp/club.cpp", "libraryNext")).toEqual([]);
+    expect(target("cpp/club.cpp", "ownNext")).toEqual(["cpp/club.cpp:Boot.lace"]);
   });
 
   it("keeps an inherited member of the name as the call's target", () => {

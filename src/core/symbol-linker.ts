@@ -9720,7 +9720,7 @@ function chainPoint(
     // `open_tally().__enter__()`: the function states what entering its result gives.
     const called = receiver[1]?.call && runHasResultHops(ctx) ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
     const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
-    point = entered ?? ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1)
+    point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1))
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
       ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
@@ -10174,6 +10174,11 @@ function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, source
   if (callable?.params.some((p) => p.name === name) || callable?.localTypes?.some((l) => l.name === name)) return null;
   return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: "", typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
+}
+
+/** Whether `consumer` names a class of the file: the caller is a method, and `ownMethodResult` reads that class's members, not a free function. */
+function ownClass(ctx: LinkContext, sourceFile: string, consumer: string): boolean {
+  return !!consumer && ctx.classAt.has(memberKey(sourceFile, consumer));
 }
 
 /**
