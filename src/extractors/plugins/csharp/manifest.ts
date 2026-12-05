@@ -33,6 +33,10 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * (`League.Left.Builder`, `Left.Builder`), and a path no class bears out (`Example.League.Club`, a namespace-qualified
  * type) is read by its leaf as before, never refused.
  *
+ * `enclosingTypesFirst: true`: a bare type name is looked up in the classes around the use before the namespace, so
+ * in a file declaring `Mower` twice, `Mower` inside `Pitch.Keeper` is `Pitch.Mower`, not the top-level one the file
+ * declares last; a class outside `Pitch` keeps the top-level `Mower`.
+ *
  * Receivers: `bareMemberReceivers` makes a member win over a type of the same name — in `Color.Darken()` inside a
  * class with a `Shade Color` property the head is the property (`Shade.Darken`), a same-file class `Color` takes
  * no link; a member typed as the head itself (`Color Color`) leaves it to the type. A parameter or local of the
@@ -92,6 +96,7 @@ export const csharpManifest: LanguagePluginManifest = {
   overloadedMembers: true,
   lexicalClassRanges: true,
   ownerPathTypes: true,
+  enclosingTypesFirst: true,
   ownerPathNamespaces: true,
   callPathsFromHead: true,
   collectionElementOf: collectionElementText,

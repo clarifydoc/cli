@@ -1670,6 +1670,13 @@ export interface LanguagePluginManifest {
    */
   ownerPathTypes?: boolean;
   /**
+   * A bare type name is looked up in the classes around the place it is written before the namespace, innermost
+   * first (C#: inside `Pitch.Keeper` a bare `Mower` is `Pitch.Keeper.Mower`, then `Pitch.Mower`, then a top-level
+   * `Mower`). Read only where the type's file declares the name twice: the linker then takes the twin at the first
+   * owner path that holds one instead of whichever the file declares last. Leaf data.
+   */
+  enclosingTypesFirst?: boolean;
+  /**
    * With `ownerPathTypes`: namespaces are capitalized too, so a written path (`Example.League.Left.Builder`) may lead
    * with names no class bears. The linker tries each tail of it (`League.Left.Builder`, `Left.Builder`) and a path no
    * class owner bears out reads as the namespace-qualified leaf, as before — never refused, which `ownerPathTypes`

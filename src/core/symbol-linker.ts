@@ -1869,6 +1869,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return fits.length > 1 ? { tie: fits.length, lines: fits.map((o) => o.line) } : undefined;
   };
   /** Whether the arguments chose one body; a tie is said (`SymbolLink.overloadsFit`) and left on the link the caller keeps. */
+  const spanOwnerIndexes = new Map<string, OwnerIndex>();
   const settle = (link: SymbolLink, choice: ReturnType<typeof choose>): choice is { line: number } => {
     if (choice && "tie" in choice) link.overloadsFit = choice.tie;
     return !!choice && "line" in choice;
@@ -1880,6 +1881,20 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // overloads inside the class the link reaches (a link written otherwise may have named the wrong twin: the
     // overloads of both stay candidates, as ever).
     if (list?.some((o) => o.span) && link.strategy === "class-name" && link.callName.split(".").length >= 3) list = list.filter((o) => !o.span || (link.targetLine >= o.span[0] && link.targetLine <= o.span[1]));
+    // A bare type the caller's own owners settle on one twin (`enclosingTypesFirst`, C#): when the link reached that
+    // twin, only its overloads are candidates. A link that took the other twin keeps both, as above.
+    else if (list?.some((o) => o.span)) {
+      const reached = list.find((o) => o.span && link.targetLine >= o.span[0] && link.targetLine <= o.span[1])?.span;
+      const source = reached ? analysisAt.get(link.sourceFile) : undefined;
+      const target = source && manifestFor(source.language as Language)?.enclosingTypesFirst ? analysisAt.get(link.targetFile) : undefined;
+      const dot = link.targetSymbol.lastIndexOf(".");
+      const twin = target && dot > 0 ? enclosingTwin(source!, link.sourceLine, link.targetSymbol.slice(0, dot), target, (f) => {
+        let ix = spanOwnerIndexes.get(f.filePath);
+        if (!ix) spanOwnerIndexes.set(f.filePath, (ix = ownerIndex(f)));
+        return ix;
+      }) : null;
+      if (twin && reached && twin.line === reached[0] && twin.endLine === reached[1]) list = list.filter((o) => !o.span || (o.span[0] === reached[0] && o.span[1] === reached[1]));
+    }
     if (list?.length) {
       // `Club(3)` → `Club.constructor` (Kotlin): the call names the class, the overloads its constructors.
       const dot = link.targetSymbol.lastIndexOf(".");
@@ -3877,8 +3892,10 @@ function simpleClassName(analysis: FileAnalysis, written: string): string {
  * names no declaration of this file or two (a class reopened) — the plain name stands then.
  */
 function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, filePath: string, className: string): string | null {
-  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
-  if (!lexical || !line || written.split("::").pop() !== className) return null;
+  const manifest = manifestFor(analysis.language as Language);
+  const lexical = manifest?.lexicalConstants;
+  if (!lexical) return manifest?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
+  if (!line || written.split("::").pop() !== className) return null;
   const target = analysisByFileOf(ctx).get(filePath);
   if (!target || !twinClassNames(target.classes)?.has(className)) return null;
   ctx.typePaths ??= buildTypePaths(ctx.analyses);
@@ -3889,6 +3906,48 @@ function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, 
     if (!decls?.length) continue;
     const cls = twinAtPath(decls, filePath, className, target.classes);
     return cls ? classKey(cls) : null;
+  }
+  return null;
+}
+
+/**
+ * The key of the declaration a bare type name written at `line` of `analysis` reaches in `filePath`, where that file
+ * declares the name twice and the language looks a bare type up in the classes around the use first
+ * (`enclosingTypesFirst`, C#): the twin nested in each class open at `line`, innermost first, then the one at the top
+ * level. The owner paths are the ones the links spell (`ownerIndex`), so a `partial` owner split across files still
+ * matches. Null where the file holds no twin, the name is not bare, or the first owner path holding one holds two.
+ */
+function enclosingTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, filePath: string, className: string): string | null {
+  if (written !== className) return null;
+  const target = analysisByFileOf(ctx).get(filePath);
+  if (!target) return null;
+  const memo = (ctx.memos.twinOwnerIndex ??= new Map());
+  const twin = enclosingTwin(analysis, line, className, target, (a) => {
+    let ix = memo.get(a.filePath);
+    if (!ix) memo.set(a.filePath, (ix = ownerIndex(a)));
+    return ix;
+  });
+  return twin ? classKey(twin) : null;
+}
+
+/**
+ * `enclosingTwinKey`'s lookup without the link context: of the classes `target` declares named `className` (a twin
+ * there, else null), the one at the first owner path of the classes open at `line` of `analysis`, innermost first,
+ * then the top level. Null when that path holds none or two.
+ */
+function enclosingTwin(analysis: FileAnalysis, line: number, className: string, target: FileAnalysis, indexOf: (a: FileAnalysis) => OwnerIndex): ClassInfo | null {
+  if (!line || !twinClassNames(target.classes)?.has(className)) return null;
+  const here = indexOf(analysis);
+  const there = indexOf(target);
+  const twins = target.classes.filter((c) => c.name === className && !c.synthetic).map((c) => ({ cls: c, path: there.classSymbol(c.name, c.line) }));
+  const open = analysis.classes
+    .filter((c) => !c.synthetic && c.line <= line && line <= c.endLine)
+    .map((c) => here.classSymbol(c.name, c.line))
+    .sort((x, y) => y.split(".").length - x.split(".").length);
+  for (const scope of [...open, ""]) {
+    const path = scope ? `${scope}.${className}` : className;
+    const hits = twins.filter((t) => t.path === path);
+    if (hits.length > 0) return hits.length === 1 ? hits[0]!.cls : null;
   }
   return null;
 }
@@ -4843,6 +4902,7 @@ function buildMemberTypes(
   // in sibling namespaces (`Auth\AuthenticationService`, `Subsonic\…`) tie on
   // directory distance, and the `use` statement says which one is meant.
   const analysisOf = new Map(analyses.map((a) => [a.filePath, a]));
+  const ownerIndexes = new Map<string, OwnerIndex>();
   let pathMap: Map<string, string> | null = null;
   // The files a file reaches through its includes, transitively (itself included), once per file.
   const closures = new Map<string, Set<string>>();
@@ -4978,6 +5038,8 @@ function buildMemberTypes(
         importer: FileAnalysis = a,
         /** The namespace path the type is written through (`PropertyInfo.typePath`), where the plugin states one. */
         typePath?: string,
+        /** The class whose body writes the type (a base's, a part's): where a bare name is looked up from. */
+        declaring?: ClassInfo,
       ): void => {
         const name = nameKey(a.language, rawName);
         if (!overwrite && members.has(name)) return;
@@ -5046,6 +5108,18 @@ function buildMemberTypes(
           if (named) point.typeFile = named;
           else if (named === null && !inPackage?.length) point.typeFile = null;
         }
+        // A bare type inside an owner that nests a class of that name, in a file declaring the name twice
+        // (`enclosingTypesFirst`, C#): the twin the member's class reaches, never the one the file declares last.
+        if (point.typeFile && typeName && point.typeName === typeName && !typeName.includes(".") && manifestFor(a.language)?.enclosingTypesFirst) {
+          const target = analysisOf.get(point.typeFile);
+          const scope = declaring ?? (importer === a ? cls : importer.classes.find((c) => c.name === cls.name));
+          const twin = target && scope ? enclosingTwin(importer, scope.line, typeName, target, (f) => {
+            let ix = ownerIndexes.get(f.filePath);
+            if (!ix) ownerIndexes.set(f.filePath, (ix = ownerIndex(f)));
+            return ix;
+          }) : null;
+          if (twin) point.typeName = classKey(twin);
+        }
         if (qualifier) point.qualifier = qualifier;
         if (type && type.includes("<")) point.written = type;
         members.set(name, point);
@@ -5057,7 +5131,7 @@ function buildMemberTypes(
       for (const prop of cls.properties) add(prop.name, prop.type, prop.qualifier, true, undefined, undefined, prop.typePath);
       for (const partner of partners.get(`${dir}\0${cls.name}`) ?? []) {
         if (partner.cls === cls || partner.a.language !== a.language || partner.cls.fileLocal || cls.fileLocal) continue;
-        for (const prop of partner.cls.properties) add(prop.name, prop.type, prop.qualifier, false, a.filePath, partner.a);
+        for (const prop of partner.cls.properties) add(prop.name, prop.type, prop.qualifier, false, a.filePath, partner.a, undefined, partner.cls);
       }
       // A part that only extends a class declared elsewhere (C++ bodies in a `.cc`, the class in its header):
       // the declaration's fields are the part's own — the one declaration of that name in the sub-project.
@@ -5065,7 +5139,7 @@ function buildMemberTypes(
         const decls = inSpace(classToFiles.get(cls.name) ?? [], a.filePath).filter((f) =>
           f !== a.filePath && !declAt.get(memberKey(f, cls.name))?.extension && analysisOf.get(f)?.projectId === a.projectId);
         const decl = decls.length === 1 ? declAt.get(memberKey(decls[0]!, cls.name)) : undefined;
-        for (const prop of decl?.properties ?? []) add(prop.name, prop.type, prop.qualifier, false, decls[0], analysisOf.get(decls[0]!) ?? a);
+        for (const prop of decl?.properties ?? []) add(prop.name, prop.type, prop.qualifier, false, decls[0], analysisOf.get(decls[0]!) ?? a, undefined, decl);
       }
 
       // Base classes as located from the class that names them (its import,
@@ -5080,7 +5154,7 @@ function buildMemberTypes(
         for (const prop of baseCls.properties) {
           // A type the subclass hands its base is written in the subclass's file; the base's own, in the base's.
           const handed = child ? handedType(child, baseCls, prop.name) : null;
-          add(prop.name, handed ?? prop.type, prop.qualifier, false, a.filePath, handed ? a : analysisOf.get(baseFile) ?? a);
+          add(prop.name, handed ?? prop.type, prop.qualifier, false, a.filePath, handed ? a : analysisOf.get(baseFile) ?? a, undefined, handed ? cls : baseCls);
         }
         const from: string = baseFile;
         base = renamedType(analysisOf.get(from)!, bareClassName(baseCls.extends));
@@ -7555,7 +7629,9 @@ function resolveCallToDefinitionBody(
       }
     }
     // `new Garage(4)` beside `class Garage` (or inside it): the calling file's own class, by name alone.
-    const own = ctorMatch && className && !(literal && qualifier) ? ctx.classAt.get(memberKey(sourceFile, className)) : undefined;
+    // A file declaring the name twice: the declaration the caller's nesting reaches (`lexicalTwinKey`), not the last one.
+    const ownTwin = ctorMatch && className && !(literal && qualifier) ? lexicalTwinKey(ctx, analysis, call.line, className, sourceFile, className) : null;
+    const own = ctorMatch && className && !(literal && qualifier) ? ctx.classAt.get(memberKey(sourceFile, ownTwin ?? className)) : undefined;
     if (own) {
       const ctor = ownConstructor(own, analysis.language, !!ctorMatch && !literal);
       return mkLink(sourceFile, ctor ? `${className}.${ctor.name}` : className!, ctor?.line ?? own.line, "EXTRACTED", "constructor");
