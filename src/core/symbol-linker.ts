@@ -30,7 +30,7 @@ import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
-import { classEncloses } from "./class-nesting.js";
+import { classEncloses, classesOpenAt } from "./class-nesting.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -3980,8 +3980,7 @@ function enclosingTwin(analysis: FileAnalysis, line: number, className: string, 
   const here = indexOf(analysis);
   const there = indexOf(target);
   const twins = target.classes.filter((c) => c.name === className && !c.synthetic).map((c) => ({ cls: c, path: there.classSymbol(c.name, c.line) }));
-  const open = analysis.classes
-    .filter((c) => !c.synthetic && c.line <= line && line <= c.endLine)
+  const open = classesOpenAt(analysis.classes, line, true)
     .map((c) => here.classSymbol(c.name, c.line))
     .sort((x, y) => y.split(".").length - x.split(".").length);
   for (const scope of [...open, ""]) {
@@ -4240,11 +4239,7 @@ function classNameMember(
     if (!methodName.includes(".") && !nestedRange) {
       // A stub that only extends a class declared elsewhere (a C++ `.ipp` of out-of-line constructors) is no declaration
       // of it: it comes after the file that declares the class, whatever order the candidates sort in.
-      const stubs: string[] = [];
-      const declaring: string[] = [];
-      for (const f of eligible) (ctx.classAt.get(memberKey(f, declaredClass))?.extension ? stubs : declaring).push(f);
-      const declaringFirst = stubs.length > 0 ? [...declaring, ...stubs] : eligible;
-      for (const filePath of declaringFirst) {
+      for (const filePath of declarationCandidates(ctx.classAt, declaredClass, eligible, "parts-last")) {
         if (!ctx.classAt.has(memberKey(filePath, declaredClass))) continue;
         const inherited = findMethodInClass(ctx, declaredClass, filePath, methodName, undefined, "class");
         if (!inherited) {
@@ -4370,7 +4365,7 @@ function lexicallyNamedFiles(
 ): string[] {
   // A class of the caller's inheritance chain is named by the declaration's `<` (an inherited
   // `before_action` called on the class defining it), whatever the namespaces open here.
-  const open = analysis.classes.filter((c) => c.line <= line && line <= c.endLine);
+  const open = classesOpenAt(analysis.classes, line);
   if (inheritanceChainNames(ctx, open).has(className)) return [...candidateFiles];
   ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const pathsIn = new Map<string, Set<string>>();
@@ -4420,12 +4415,7 @@ function callerClass(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: str
       return type && ctx.classAt.has(memberKey(file, type)) ? type : undefined;
     }
   }
-  let best: ClassInfo | null = null;
-  for (const cls of analysis.classes) {
-    if (line < cls.line || line > cls.endLine) continue;
-    if (!best || cls.endLine - cls.line < best.endLine - best.line) best = cls;
-  }
-  return best?.name ?? "";
+  return classesOpenAt(analysis.classes, line)[0]?.name ?? "";
 }
 
 /** Whether the caller's own class (or a base in the file) has a property or field named `name` whose declared type is not `name` itself. */
@@ -5042,10 +5032,7 @@ function buildMemberTypes(
     return aliasedType(a, typeName);
   };
   // The type's name means its declaration, not a part that only extends it (as `typeFileFor` reads it).
-  const declaredFirst = (typeName: string, fs: string[]): string[] => {
-    const declared = fs.filter((f) => !declAt.get(memberKey(f, typeName))?.extension);
-    return declared.length > 0 ? declared : fs;
-  };
+  const declaredFirst = (typeName: string, fs: string[]): string[] => declarationCandidates(declAt, typeName, fs, "all");
   let pathEnv: LexicalPathEnv | null = null;
   const lexicalEnv = (): LexicalPathEnv => (pathEnv ??= {
     typePaths: buildTypePaths(analyses),
@@ -5189,8 +5176,8 @@ function buildMemberTypes(
       // A part that only extends a class declared elsewhere (C++ bodies in a `.cc`, the class in its header):
       // the declaration's fields are the part's own — the one declaration of that name in the sub-project.
       if (cls.extension && typesSpanFiles(a.language)) {
-        const decls = inSpace(classToFiles.get(cls.name) ?? [], a.filePath).filter((f) =>
-          f !== a.filePath && !declAt.get(memberKey(f, cls.name))?.extension && analysisOf.get(f)?.projectId === a.projectId);
+        const decls = declarationCandidates(declAt, cls.name, inSpace(classToFiles.get(cls.name) ?? [], a.filePath), "declared").filter((f) =>
+          f !== a.filePath && analysisOf.get(f)?.projectId === a.projectId);
         const decl = decls.length === 1 ? declAt.get(memberKey(decls[0]!, cls.name)) : undefined;
         for (const prop of decl?.properties ?? []) add(prop.name, prop.type, prop.qualifier, false, decls[0], analysisOf.get(decls[0]!) ?? a, undefined, decl);
       }
@@ -7149,9 +7136,7 @@ function resolveCallToDefinitionBody(
   // innermost enclosing class that has one, where the language lets an inner class see its owners' members.
   if (!def && ownerClass && severalHere
     && !pluginFor(analysis.language)?.nestedClassesShareNothing) {
-    const around = analysis.classes
-      .filter((c) => c.name !== ownerClass && c.line <= call.line && call.line <= c.endLine)
-      .sort((a, b) => (a.endLine - a.line) - (b.endLine - b.line));
+    const around = classesOpenAt(analysis.classes, call.line).filter((c) => c.name !== ownerClass);
     for (const outer of around) {
       const hit = findMethodInClass(ctx, outer.name, sourceFile, leafName, undefined, callerSide());
       if (hit) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", hit.file === sourceFile && hit.symbol.startsWith(`${outer.name}.`) ? "direct" : "inheritance");
@@ -11892,8 +11877,7 @@ function typeRefForInner(
     : undefined;
   if (inPackage?.length) {
     const declOf = (f: string, n: string) => ctx.classAt.get(memberKey(f, n));
-    const declared = inPackage.filter((f) => !declOf(f, typeName)?.extension);
-    const pick = pickDefinition(typeName, declared.length > 0 ? declared : inPackage, sourceFile, declOf, (f) => ctx.languageOf.get(f), (f) => includeClosure(ctx, sourceFile).has(f));
+    const pick = pickDefinition(typeName, declarationCandidates(ctx.classAt, typeName, inPackage, "all"), sourceFile, declOf, (f) => ctx.languageOf.get(f), (f) => includeClosure(ctx, sourceFile).has(f));
     if (pick) return { typeName, typeFile: pick };
   }
   const inModule = written?.includes(".") ? moduleQualifiedType(ctx, written, typeName, sourceFile) : null;
@@ -12676,7 +12660,7 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
   const source = ctx.analysisByFile.get(sourceFile);
   const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(typeName) && !ownValue(i.aliases, typeName));
   if (!source || !imp) return undefined;
-  const candidates = nameableClassFiles(ctx, typeName, sourceFile).filter((f) => ctx.languageOf.get(f) === language && !ctx.classAt.get(memberKey(f, typeName))?.extension);
+  const candidates = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, sourceFile).filter((f) => ctx.languageOf.get(f) === language), "declared");
   if (candidates.length === 0) return undefined;
   const named = filesNamedByEvidence(ctx, source, sep, typeName, candidates);
   if (named.length === 1) return named[0]!;
@@ -12762,10 +12746,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // A module reaches another module's class only through an import (`importsBindNames`).
   const reachable = (f: string): boolean => !source || !unboundAcrossModules(ctx, source, typeName, f);
   // The type's name means its declaration, not a part that only extends it (a Rust `impl` block elsewhere).
-  const declaredFirst = (fs: string[]): string[] => {
-    const declared = fs.filter((f) => !declOf(f, typeName)?.extension);
-    return declared.length > 0 ? declared : fs;
-  };
+  const declaredFirst = (fs: string[]): string[] => declarationCandidates(ctx.classAt, typeName, fs, "all");
   // Where the package is the scope (`packageScope`), a bare name is the class the caller's own package declares — in
   // any folder, and before a namesake of another package that happens to sit nearer.
   if (source?.packageName && manifestFor(source.language as Language)?.packageScope) {
@@ -14275,6 +14256,26 @@ function storedOnReceiver(n: ScopeNode): boolean {
     && (f.to.name === "this" || f.to.name === "self") && f.to.member === name);
 }
 
+/**
+ * Which of `files` hold the declaration of `typeName`, which only a part that extends it (`ClassInfo.extension`: a C++
+ * body in a `.cc` beside the header's class, a Rust `impl` block elsewhere) — the one step every lookup of "the files
+ * a type's name means" asks, so a part is never read as the type. `declared`: the declaring files, none when every file
+ * is a part. `all`: the declaring files, else every file (the name's parts then stand in for it). `parts-last`: the
+ * declaring files, then the parts. A file without the class counts as declaring, as `ClassInfo.extension` is absent there.
+ */
+export function declarationCandidates(
+  classAt: { get(key: string): ClassInfo | undefined },
+  typeName: string,
+  files: readonly string[],
+  keep: "declared" | "all" | "parts-last",
+): string[] {
+  const parts = files.filter((f) => classAt.get(memberKey(f, typeName))?.extension);
+  if (parts.length === 0) return files as string[];
+  const declared = files.filter((f) => !classAt.get(memberKey(f, typeName))?.extension);
+  if (keep === "parts-last") return [...declared, ...parts];
+  return keep === "all" && declared.length === 0 ? files as string[] : declared;
+}
+
 /** A symbol of `file` by name — case-insensitively where the file's language names callables so. */
 function symbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
   const exact = ctx.symbolIndex.get(file)?.get(name);
@@ -14431,7 +14432,7 @@ function methodBesideClass(
     const seeing = hits.length > 1 ? hits.filter(sees) : [];
     const declaring = ctx.classAt.get(memberKey(classFile, className));
     const rivals = declaring && !declaring.extension
-      ? (ctx.classFiles.get(className) ?? []).filter((d) => d !== classFile && !ctx.classAt.get(memberKey(d, className))?.extension)
+      ? declarationCandidates(ctx.classAt, className, ctx.classFiles.get(className) ?? [], "declared").filter((d) => d !== classFile)
       : [];
     if (seeing.length > 0) hits = seeing;
     else if (rivals.length > 0) {

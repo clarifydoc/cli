@@ -4,6 +4,7 @@ import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { pluginFor } from "../extractors/registry.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { classesOpenAt } from "./class-nesting.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 
@@ -193,12 +194,7 @@ function callResult(file: FileAnalysis, line: number, chain: readonly string[], 
 
 /** The innermost class whose body contains `line`. */
 function enclosingClass(file: FileAnalysis, line: number): ClassInfo | null {
-  let best: ClassInfo | null = null;
-  for (const cls of file.classes) {
-    if (cls.line > line || line > cls.endLine) continue;
-    if (!best || cls.endLine - cls.line < best.endLine - best.line) best = cls;
-  }
-  return best;
+  return classesOpenAt(file.classes, line)[0] ?? null;
 }
 
 /** The type a member of `held` is declared with: a property of the class its type names (or an ancestor), or of an inline object type. */
