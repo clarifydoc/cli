@@ -46,7 +46,7 @@ import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type I
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { argFit, bestOverload, possibleOverloads, type TypeHierarchy } from "./overload-args.js";
+import { argFit, bestOverload, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -1807,14 +1807,14 @@ function buildSymbolIndex(
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: boolean; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
+  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
-  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: boolean; explicit?: boolean }, owner?: ClassInfo): void => {
+  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo): void => {
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
@@ -1822,7 +1822,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
     list.push({ line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
-      ...(flags?.ranked ? { ranked: true } : {}),
+      ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(owner?.typeParameters?.length ? { typeParameters: new Set(owner.typeParameters) } : {}),
@@ -1838,7 +1838,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (calls?.noOverloads) continue;
     const typeKey = calls?.overloadTypeKey;
     const strict = calls?.strictArity;
-    const flags = calls?.conversionRanks || calls?.explicitSpecializations ? { ranked: calls.conversionRanks, explicit: calls.explicitSpecializations } : undefined;
+    const flags = calls?.conversionRanks || calls?.explicitSpecializations ? { ranked: rankingOf(calls), explicit: calls.explicitSpecializations } : undefined;
     // A function nested in another is its own scope's, never an overload of a namesake elsewhere in the file.
     const names = new Set<string>();
     const twins = a.functions.some((fn) => names.size === names.add(fn.name).size);
@@ -1981,7 +1981,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * variable-arity ones, only the fixed ones are the family. One left is the choice; several are a tie, said as such. Where it
    * does not (Java and C#, whose variable-arity call may pass an array whole) the family is every overload that fits.
    */
-  const tied = (family: Overload[], ranked: boolean | undefined): { line: number } | { tie: number; lines: number[] } | undefined => {
+  const tied = (family: Overload[], ranked: Ranking | undefined): { line: number } | { tie: number; lines: number[] } | undefined => {
     const fixed = ranked ? family.filter((o) => !o.variadic) : family;
     const left = fixed.length > 0 ? fixed : family;
     if (left.length === 1 && family.length > 1) return { line: left[0]!.line };
@@ -10434,7 +10434,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
     const param = params[i];
     if (!param?.type || param.variadic) return false;
     const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null) : arg;
-    return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, calls.conversionRanks) === 0;
+    return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
   }));
 }
 

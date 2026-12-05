@@ -73,13 +73,18 @@ describe("ranked conversions (C++)", () => {
   });
 });
 
-describe("string class and string view (C++)", () => {
+describe("a conversion the plugin states (convertsTo)", () => {
+  // The C++ manifest states `basic_string` → `string_view`; core knows no string class by name.
+  const viaView = { convertsTo: { basic_string: ["string_view"] } } as const;
   it("takes a string argument by its own class first, then by the view it converts to", () => {
-    expect(argFit("basic_string", "basic_string", types, true)).toBe(4);
-    expect(argFit("basic_string", "string_view", types, true)).toBe(3);
-    expect(argFit("string_view", "basic_string", types, true)).toBe(1);
-    expect(bestOverload(["basic_string"], [{ types: ["string_view"], variadic: false }, { types: ["basic_string"], variadic: false }], types, true)).toBe(1);
-    expect(bestOverload(["basic_string"], [{ types: ["string_view"], variadic: false }, { types: ["Club"], variadic: false }], types, true)).toBe(0);
+    expect(argFit("basic_string", "basic_string", types, viaView)).toBe(4);
+    expect(argFit("basic_string", "string_view", types, viaView)).toBe(3);
+    expect(argFit("string_view", "basic_string", types, viaView)).toBe(1);
+    expect(bestOverload(["basic_string"], [{ types: ["string_view"], variadic: false }, { types: ["basic_string"], variadic: false }], types, viaView)).toBe(1);
+    expect(bestOverload(["basic_string"], [{ types: ["string_view"], variadic: false }, { types: ["Club"], variadic: false }], types, viaView)).toBe(0);
+  });
+  it("ranks no conversion the plugin does not state", () => {
+    expect(argFit("basic_string", "string_view", types, true)).toBe(1);
   });
 });
 

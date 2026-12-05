@@ -48,6 +48,6 @@ export const cppMeta: LanguagePluginMeta = {
   // file only.
   // The parse states each call's argument count and kinds (`CallInfo.argCount`/`argKinds`); the linker chooses among
   // same-named definitions by them. No tree-sitter reading, so no call node types.
-  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: cppOverloadTypeKey, conversionRanks: true, explicitSpecializations: true },
+  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: cppOverloadTypeKey, conversionRanks: true, convertsTo: { basic_string: ["string_view"] }, explicitSpecializations: true },
   projectPasses: [cppHeaderPairsPass],
 };

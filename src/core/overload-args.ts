@@ -32,6 +32,18 @@ const PROMOTES_TO: Readonly<Record<string, readonly string[]>> = {
   float: ["double"],
 };
 
+/**
+ * How a language ranks an argument's conversions to a parameter: `false` (every widening equal), `true` (exact >
+ * promotion > conversion), or that plus the keys a plugin states one converts to (`convertsTo`, ranked assignable).
+ */
+export type Ranking = boolean | { readonly convertsTo: Readonly<Record<string, readonly string[]>> };
+
+/** The ranking a language's call manifest states (`conversionRanks`, `convertsTo`). */
+export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Readonly<Record<string, readonly string[]>> } | undefined): Ranking {
+  if (!calls?.conversionRanks) return false;
+  return calls.convertsTo ? { convertsTo: calls.convertsTo } : true;
+}
+
 /** A key no class can stand for: a primitive or the string type. */
 function isValueKey(key: string): boolean {
   return key in WIDENS_TO || key === "string";
@@ -56,12 +68,12 @@ export interface TypeHierarchy {
  * the parameter is the top type), 0 impossible. With `ranked` (the language ranks conversions: C++), the scale is one
  * wider — 4 exact, 3 assignable or a promotion, 2 a conversion between primitives (`int` to `double`), 1 unknown.
  */
-export function argFit(arg: string, param: string | null, types: TypeHierarchy, ranked = false): number {
+export function argFit(arg: string, param: string | null, types: TypeHierarchy, ranked: Ranking = false): number {
   const fit = plainFit(arg, param, types);
   if (!ranked) return fit;
   if (fit === 3) return 4;
-  // A string class converts to a string view (C++ `std::string` to `std::string_view`): assignable, below an exact match.
-  if (arg === "basic_string" && param === "string_view") return 3;
+  // A key the plugin states converts to the parameter's (`convertsTo`): assignable, below an exact match.
+  if (typeof ranked === "object" && param && ranked.convertsTo[arg]?.includes(param)) return 3;
   if (fit !== 2) return fit;
   // A value kind assignable to another value kind: a promotion, else a conversion.
   return isValueKey(arg) && isValueKey(param!) && !PROMOTES_TO[arg]?.includes(param!) ? 2 : 3;
@@ -112,7 +124,7 @@ export interface OverloadParams {
  * which accept the call's arity), or -1 when the kinds cannot tell: every
  * argument unknown, no overload possible, or a tie at the top.
  */
-export function bestOverload(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked = false): number {
+export function bestOverload(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking = false): number {
   return rank(argKinds, candidates, types, ranked).best;
 }
 
@@ -120,11 +132,11 @@ export function bestOverload(argKinds: readonly string[], candidates: readonly O
  * The overloads (indexes into `candidates`) none of the arguments is known to misfit: where `bestOverload` finds a tie, the
  * family the call can mean. Every candidate when no argument's kind is known.
  */
-export function possibleOverloads(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked = false): number[] {
+export function possibleOverloads(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking = false): number[] {
   return rank(argKinds, candidates, types, ranked).possible;
 }
 
-function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: boolean): { best: number; possible: number[] } {
+function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking): { best: number; possible: number[] } {
   const all = candidates.map((_, i) => i);
   if (!argKinds.some((k) => k !== "?" && !k.startsWith("@"))) return { best: -1, possible: all };
   let best = -1;

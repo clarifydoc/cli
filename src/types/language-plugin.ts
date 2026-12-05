@@ -1335,6 +1335,11 @@ export interface CallExtractionHooks {
    */
   conversionRanks?: boolean;
   /**
+   * With `conversionRanks`: the overload keys an argument converts to besides the widenings core knows (a user-defined
+   * conversion, such as C++ `basic_string` to `string_view`), ranked assignable, below an exact match.
+   */
+  convertsTo?: Readonly<Record<string, readonly string[]>>;
+  /**
    * A call states the template arguments of its callee (`CallInfo.templateArgs`) and a definition the ones it
    * specializes (`FunctionInfo.specializedOn`): the linker chooses the specialization they name, the keys compared
    * through `overloadTypeKey`.
