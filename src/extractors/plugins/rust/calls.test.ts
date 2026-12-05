@@ -73,6 +73,12 @@ describe("Rust qualified-self calls are no bare calls (E-587)", () => {
     for (const bare of ["rank", "chunk", "chunks", "blow", "import"]) expect(names).not.toContain(bare);
   });
 
+  it("regex reading: an arrow inside the self type does not hide the path", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const fn = extractWithRegex(`fn f() { <fn() -> u8>::helper(); }\n`, "src/league.rs", "rust").functions.find((x) => x.name === "f")!;
+    expect(fn.calls.map((c) => c.name)).not.toContain("helper");
+  });
+
   it("links neither to a free function of the method's name", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");
     const fn = extractWithRegex(`fn chunk(v: &[u8]) -> usize { v.len() }\nfn f(b: &[u8]) -> usize { <[u8]>::chunk(b) }\n`, "src/league.rs", "rust").functions.find((x) => x.name === "f")!;

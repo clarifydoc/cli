@@ -75,8 +75,9 @@ export function qualifiedSelfOpen(line: string, close: number): number {
   let depth = 0;
   for (let i = close; i >= 0; i--) {
     const ch = line[i];
-    if (ch === ">") depth++;
-    else if (ch === "<" && --depth === 0) {
+    if (ch === ">") {
+      if (i === close || line[i - 1] !== "-") depth++; // the `>` of a `->` arrow closes nothing
+    } else if (ch === "<" && --depth === 0) {
       let before = i - 1;
       while (before >= 0 && line[before] === " ") before--;
       return before < 0 || !/[\w>:]/.test(line[before]!) ? i : -1;
