@@ -1430,10 +1430,12 @@ export interface CallInfo {
   column?: number;
   confidence?: Confidence;
   /**
-   * The call stands for the code that runs after a dialog the function awaits answers (a closure that pops a value gives
-   * the way on to the method awaiting it): the link is `INFERRED`, strategy `dialog-result`.
+   * How the link this call yields is stated, when it differs from a plain call (a Dart closure that pops a dialog's
+   * answer, calling the method that awaits it: `{ strategy: "dialog-result", confidence: "INFERRED" }`). The linker
+   * stamps each field on whatever link the call resolves to: `strategy` and `relation` replace the link's, `confidence`
+   * only ever weakens it (a link already weaker keeps its own). An unresolved call yields no link, so nothing is stamped.
    */
-  resumes?: boolean;
+  linkAs?: { strategy?: SymbolLinkStrategy; confidence?: Confidence; relation?: SymbolLinkRelation };
   /**
    * One of several calls the source offers for the same place (a descriptor key two literals hold with
    * different values, so `task.api.subscribe()` runs either): every link it yields is AMBIGUOUS, whichever

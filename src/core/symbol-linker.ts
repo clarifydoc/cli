@@ -366,7 +366,7 @@ export function buildSymbolLinks(
         if (!call.entry && textualInclude(analysis.language)) links.push(...includedByLinks(ctx, analysis, sourceSymbol, call));
         return;
       }
-      links.push(call.resumes ? { ...link, confidence: "INFERRED", strategy: "dialog-result" } : link);
+      links.push(call.linkAs ? stampLinkAs(link, call.linkAs) : link);
       macroBodyLinks(ctx, analysis, sourceFile, sourceSymbol, call, link, links);
     };
 
@@ -12867,6 +12867,15 @@ function includersOf(ctx: LinkContext, file: string): readonly string[] {
  * is the includer's, so each file that includes it and defines the name is reached — one link per such file, never
  * one for a file that merely includes it without defining the name. Only a call nothing else resolved.
  */
+/** `CallInfo.linkAs` on the link its call yielded: strategy and relation replace, confidence only weakens. */
+export function stampLinkAs(link: SymbolLink, as: NonNullable<CallInfo["linkAs"]>): SymbolLink {
+  const stamped: SymbolLink = { ...link };
+  if (as.strategy) stamped.strategy = as.strategy;
+  if (as.relation) stamped.relation = as.relation;
+  if (as.confidence && CONFIDENCE_RANK[as.confidence] < CONFIDENCE_RANK[link.confidence ?? "EXTRACTED"]) stamped.confidence = as.confidence;
+  return stamped;
+}
+
 function includedByLinks(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): SymbolLink[] {
   if (call.kind !== "internal" || call.entry || call.passed || call.read || call.name.includes(".") || !textualInclude(analysis.language)) return [];
   // The includers that define the name depend on the file and the name only; a copybook called from many paragraphs asks once.

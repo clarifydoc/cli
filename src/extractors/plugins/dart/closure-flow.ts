@@ -149,7 +149,7 @@ export function dialogResultContinuations(lines: readonly string[], analysis: Fi
     // Written in the method itself, not in another closure it holds.
     if (awaitLine < 0 || smallestContaining(all, awaitLine, awaitLine) !== enclosing) continue;
     if (closure.calls.some((c) => c.name === enclosing.name)) continue;
-    closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED", resumes: true });
+    closure.calls.push({ name: enclosing.name, kind: "internal", target: null, line: closure.line, column: 0, confidence: "INFERRED", linkAs: { strategy: "dialog-result", confidence: "INFERRED" } });
   }
 }
 
