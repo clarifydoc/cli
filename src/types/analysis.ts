@@ -1436,7 +1436,7 @@ export interface CallInfo {
    * call loses the mark.
    */
   noiseNamed?: true;
-  kind: "cross-file"| "database" | "api-call" | "internal";
+  kind: "cross-file" | "database" | "api-call" | "internal";
   target: string | null;
   line: number;
   column?: number;

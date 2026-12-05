@@ -136,4 +136,16 @@ impl Gauge for &[u16] {
     const gate = analyses.find((a) => a.filePath.endsWith("Gate.swift"))!;
     expect(gate.classes[0]!.methods[0]!.calls.map((c) => [c.name, c.noiseNamed])).toEqual([["open", undefined]]);
   }, 120_000);
+
+  it("takes a rspec helper's own `def` line for no call (real-repo FP)", async () => {
+    const scan = await scanFiles({
+      "spec/club_spec.rb": 'describe "Club" do\n  def format(goals)\n    goals.to_s\n  end\n\n  it "prints" do\n    format(3)\n  end\nend\n',
+    });
+    try {
+      const lines = scan.summary.symbolLinks.filter((l) => l.callName === "format").map((l) => l.sourceLine);
+      expect(lines).not.toContain(2);
+    } finally {
+      await scan.done();
+    }
+  }, 120_000);
 });
