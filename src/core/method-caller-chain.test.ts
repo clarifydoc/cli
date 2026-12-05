@@ -58,6 +58,11 @@ int libraryNext(std::vector<int>::iterator it) {
 int ownNext(Boot* boot) {
   return next(boot)->lace();
 }
+
+int mixedNext(std::vector<int>::iterator it, Boot* boot) {
+  next(it);
+  return next(boot)->lace();
+}
 `,
   "kt/build.gradle.kts": `plugins { kotlin("jvm") version "1.9.0" }\n`,
   "kt/src/main/kotlin/Club.kt": `package com.example.league
@@ -122,6 +127,7 @@ describe("a method's chain headed by a top-level function of its file", () => {
   it("types nothing from a free function whose argument cannot be the function's parameter, and keeps a fitting one", () => {
     expect(target("cpp/club.cpp", "libraryNext")).toEqual([]);
     expect(target("cpp/club.cpp", "ownNext")).toEqual(["cpp/club.cpp:Boot.lace"]);
+    expect(target("cpp/club.cpp", "mixedNext")).toEqual(["cpp/club.cpp:Boot.lace"]);
   });
 
   it("keeps an inherited member of the name as the call's target", () => {

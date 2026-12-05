@@ -2919,6 +2919,8 @@ interface LinkContext {
   filePathMap: Map<string, string>;
   /** The run's caches (`LinkMemos`), empty at the start. */
   memos: LinkMemos;
+  /** The call whose receiver chain is being typed (`argumentsMisfit` reads the head call written on its line). */
+  chainSite?: { file: string; symbol: string; line: number };
   /** The project's classes and their supertypes (`projectTypeHierarchy`), built on first use by `argumentsMisfit`. */
   typeHierarchy?: TypeHierarchy;
   /** `packageTest` per file, filled on first use. */
@@ -9521,7 +9523,13 @@ function resolveThroughDeclaredType(
   const branches: InjectionPoint[] = [];
   const firstCall = call.chainArgTypes ? receiver.find((seg) => seg.call && !seg.ctor) : undefined;
   const literals = firstCall ? { seg: firstCall, types: call.chainArgTypes!, file: sourceFile, language: analysis.language } : undefined;
-  const point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false, branches, literals);
+  ctx.chainSite = { file: sourceFile, symbol: sourceSymbol, line: call.line };
+  let point: InjectionPoint | null;
+  try {
+    point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false, branches, literals);
+  } finally {
+    ctx.chainSite = undefined;
+  }
   if (point) return linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink);
   if (branches.length === 0) return collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, leafName, mkLink);
   if (branches.length < 2) return null;
@@ -10209,7 +10217,7 @@ function ownClassLacks(ctx: LinkContext, sourceFile: string, consumer: string, n
 
 /**
  * Whether the arguments of a chain head's call (`next(it)->lace()`) plainly cannot be passed to the same-file function
- * of the name: some call of the name in the caller states an argument (`CallInfo.argKinds`, a variable typed as the
+ * of the name: the call of the name written on the chain's line (any call of it in the caller where none sits there) states an argument (`CallInfo.argKinds`, a variable typed as the
  * overload pass types it) whose kind, folded by the plugin's `calls.overloadTypeKey`, fits the declared parameter not at
  * all (`argFit` 0) — the call then reaches another function of the name (one its argument's type brings in, a
  * library's), so that function's result says nothing. Where the plugin folds no types, or either side is unknown,
@@ -10226,11 +10234,15 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   const params = def ? functionOfDef(ctx, sourceFile, def)?.fn.params.filter((p) => !p.isReceiver) : undefined;
   if (!params) return false;
   const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
-  const site = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, consumer)) ?? null };
-  return written.some((call) => call.argKinds!.some((arg, i) => {
+  const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, consumer)) ?? null };
+  // Only the call this head writes: the one on the line of the chain being linked (a plain `next(it)` beside it is another call).
+  const site = ctx.chainSite;
+  const atLine = site && site.file === sourceFile && site.symbol === sourceSymbol ? written.filter((c) => c.line === site.line) : [];
+  const own = atLine.length > 0 ? atLine : written;
+  return own.some((call) => call.argKinds!.some((arg, i) => {
     const param = params[i];
     if (!param?.type || param.variadic) return false;
-    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), site, typeKey, (t) => types.ancestors(t) !== null) : arg;
+    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null) : arg;
     return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, calls.conversionRanks) === 0;
   }));
 }
