@@ -4827,12 +4827,23 @@ function nestedDefinition(
       n.fn.params.some((p) => p.name === call.name || (p.name.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(call.name));
     if (scopes.some((n) => handed(n) || n.fn.calls.some((c) => c.name === factory.name))) return { node: candidates[0]!, confidence: "INFERRED" };
   }
-  // A call outside every function of the file — or in a template handler's pseudo-function
-  // (`<CollapsedBar@open@660>`) — reaching the ONE inner function of that name: a template using what
-  // its component's `setup()` returns (`@open="revealBench"`). Module code cannot reach it otherwise.
-  const outside = !caller || (!caller.parent && caller.name.startsWith("<"));
-  if (one && outside) return { node: candidates[0]!, confidence: "INFERRED" };
+  // A call in a template handler's pseudo-function (`<CollapsedBar@open@660>`, or the `<setup>` of a file that carries a
+  // template) reaching the ONE inner function of that name: a template using what its component's `setup()` returns
+  // (`@open="revealBench"`). Module code cannot reach it otherwise — nor can the `<setup>` of a plain script.
+  if (one && callsFromTemplate(analysis, sourceSymbol, caller)) return { node: candidates[0]!, confidence: "INFERRED" };
   return null;
+}
+
+/**
+ * Whether a call is written by a template: from a top-level handler pseudo-function (a `<…@…>` name, `<Comp@open@660>`) or from
+ * the `<setup>` of a file that may carry a template (it has interactive elements, a component tree or a detected
+ * framework — a template's expression calls leave no other mark) — never the `<setup>` of a script with none of them.
+ * (A function handed a parameter of the called name is the earlier rule's.)
+ */
+function callsFromTemplate(analysis: FileAnalysis, sourceSymbol: string, caller: ScopeNode | null): boolean {
+  if (!sourceSymbol.startsWith("<") || caller?.parent) return false;
+  if (!sourceSymbol.includes("@") && !(sourceSymbol === "<setup>" && (analysis.interactiveElements?.length || analysis.templateTree?.length || analysis.frameworks?.length))) return false;
+  return true;
 }
 
 /**

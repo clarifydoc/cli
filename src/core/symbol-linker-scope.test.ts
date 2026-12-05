@@ -272,9 +272,27 @@ describe("symbol-linker — nested functions of one name resolve to the nearest 
         fn("<BenchBar@open@14>", 14, 14, [call("revealBench", 14)]),
       ],
     });
+    // The file has a framework, so it may carry a template and its `<setup>` holds the calls the template writes.
+    (vue as { frameworks?: string[] }).frameworks = ["vue"];
     const links = buildSymbolLinks([vue]);
     expect(links.find((l) => l.sourceSymbol === "<setup>" && l.callName === "revealBench")).toMatchObject({ targetLine: 3, confidence: "INFERRED" });
     expect(links.find((l) => l.sourceSymbol === "<BenchBar@open@14>" && l.callName === "revealBench")).toMatchObject({ targetLine: 3, confidence: "INFERRED" });
+  });
+
+  it("links the one inner function to a template's pseudo-caller only (real-repo FP)", () => {
+    // `function parse(text) { function position() {} … }` beside `position();` at the top of the script.
+    const script = file("src/worker.js", "javascript", {
+      functions: [
+        fn("parse", 1, 1, [call("position", 1)]),
+        fn("position", 1, 1),
+        fn("<setup>", 1, 1, [call("position", 3)]),
+        fn("<MatchBar@open@4>", 4, 4, [call("position", 4)]),
+      ],
+    });
+    const links = buildSymbolLinks([script]);
+    expect(links.find((l) => l.sourceSymbol === "<setup>" && l.callName === "position")).toBeUndefined();
+    // A pseudo-caller written for a template keeps its link.
+    expect(links.find((l) => l.sourceSymbol === "<MatchBar@open@4>" && l.callName === "position")).toMatchObject({ targetLine: 1, confidence: "INFERRED" });
   });
 });
 
