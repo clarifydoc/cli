@@ -120,6 +120,22 @@ function varsOf(fn: Node): Set<string> {
   return out;
 }
 
+/**
+ * The hook `CallExtractionHooks.declaredFunctionNames`: the functions the statements directly in a function's body
+ * declare (`function lap() {}`). Such a name is that function throughout the body, whatever an outer scope binds.
+ */
+export function declaredFunctionNames(fn: Node): Set<string> {
+  const out = new Set<string>();
+  const body = fn.childForFieldName("body");
+  if (body?.type !== "statement_block") return out;
+  for (const stmt of body.namedChildren) {
+    if (stmt.type !== "function_declaration" && stmt.type !== "generator_function_declaration") continue;
+    const name = stmt.childForFieldName("name");
+    if (name) out.add(name.text);
+  }
+  return out;
+}
+
 /** Whether the loop head or catch clause `p` binds `name` for its body. */
 function headBinds(p: Node, name: string): boolean {
   const out = new Set<string>();
@@ -154,6 +170,8 @@ export function boundInFunctionAt(site: Node, name: string): boolean {
       if (headBinds(p, name)) return true;
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
       if (varsOf(p).has(name)) return true;
+      // A function this scope declares is that name here, though a scope outside it binds a `var` of it.
+      if (declaredFunctionNames(p).has(name)) return false;
       if (SYMBOL_BOUNDARIES.has(p.type) || p.parent?.type === "variable_declarator") return false;
     }
   }

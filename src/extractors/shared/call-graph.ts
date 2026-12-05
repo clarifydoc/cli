@@ -429,11 +429,18 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   // (`seconds`, a decorator's `func`), never a function of the project of that name.
   // Its locals too: a name an enclosing function binds in its body is that value where a closure calls it
   // (`def run(): return kickoff()` inside the function holding `kickoff = compute()`), never a module function's.
+  // A nearer scope that declares a function of the name hides the locals of the scopes outside it.
   const ancestorLocals = new Set<string>();
+  const declaredNearer = new Set<string>();
   for (let p = bodyNode.parent?.parent ?? null; p; p = p.parent) {
     if (!nested.has(p.type)) continue;
     collectBoundNames(p, boundHere, nested, bindings);
-    if (isFunctionLike(p.type, bindings)) collectLocalsOf(p, ancestorLocals, nested, anonymous, bindings, hooks.callNodeTypes);
+    if (isFunctionLike(p.type, bindings)) {
+      const own = new Set<string>();
+      collectLocalsOf(p, own, nested, anonymous, bindings, hooks.callNodeTypes);
+      for (const name of own) if (!declaredNearer.has(name)) ancestorLocals.add(name);
+    }
+    if (hooks.declaredFunctionNames) for (const name of hooks.declaredFunctionNames(p)) declaredNearer.add(name);
   }
   for (const name of hooks.bodyBoundNames?.(bodyNode) ?? []) localHere.add(name);
   walk(bodyNode, true);

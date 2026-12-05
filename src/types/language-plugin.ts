@@ -1098,6 +1098,12 @@ export interface CallExtractionHooks {
    */
   bodyBoundNames?(body: Node): Iterable<string>;
   /**
+   * The names of the functions a scope's own body declares (JavaScript `function lap() {}`). A name an enclosing
+   * scope declares as a function is that function at a call inside it, so a local an outer scope binds under the
+   * same name (`var lap = window`) is not what the call names (`CallInfo.boundLocally` stays unset).
+   */
+  declaredFunctionNames?(scope: Node): Iterable<string>;
+  /**
    * Declaration node types whose declarators are locals (Java `local_variable_declaration`). A function
    * expression bound there is a value the plugin does not extract as a function, so it is anonymous: its
    * calls are the enclosing function's (`Runnable r = () -> club.save();`). Unset, a declarator names it.

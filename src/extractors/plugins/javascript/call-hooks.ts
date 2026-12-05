@@ -1,5 +1,5 @@
 import { argOriginsOf } from "./arg-origins.js";
-import { blockFunctionAt, boundAtSite, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
+import { blockFunctionAt, boundAtSite, declaredFunctionNames, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -122,6 +122,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
     for_in_statement: ["left"],
     catch_clause: ["parameter"],
   },
+  declaredFunctionNames,
   bindingPatterns: {
     formal_parameters: ["*"],
     required_parameter: ["pattern"],
