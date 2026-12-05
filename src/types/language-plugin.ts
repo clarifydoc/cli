@@ -2997,6 +2997,12 @@ export interface ReachabilityModel {
    */
   judgeExports?: boolean;
   /**
+   * The file's text with comments blanked (offsets and lines kept), for the own-file scan that tells an unused export
+   * from one only its own file uses: a doc comment naming the export is no use. Strings stay (a name in a string may
+   * be a property key). Absent: the raw source is scanned.
+   */
+  withoutComments?(source: string): string;
+  /**
    * The exports to judge in a file, for a language whose files declare no `exports` (a Go package's capitalized
    * functions and types). Used with `exportUses`; `unit` is the non-test files of the file's compilation unit,
    * for rules that read the whole unit (a package that loads code by reflection is never judged: return []).

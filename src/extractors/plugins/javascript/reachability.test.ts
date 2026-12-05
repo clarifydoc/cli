@@ -270,3 +270,22 @@ describe("JS reachability — Lightning and Aura bundles", () => {
     expect(passive(m, "src/lwc/clubList/clubList.js")).toBeNull();
   });
 });
+
+describe("JS reachability — withoutComments", () => {
+  it("blanks comments for the own-file scan and keeps code, strings and a URL's slashes", async () => {
+    const m = await model(["src/club.ts"]);
+    const out = m.withoutComments!(
+      ["/** Use `transferFee`. */", "// transferFee again", "const url = `https://x/${transferFee}`; // tail", "const k = 'transferFee';", "const o = \"http://x\" + kickoff;"].join("\n"),
+    );
+    const lines = out.split("\n");
+    expect(lines[0]!.trim()).toBe("");
+    expect(lines[1]!.trim()).toBe("");
+    expect(lines[2]).toContain("${transferFee}");
+    expect(lines[2]).not.toContain("tail");
+    expect(lines[3]).toContain("'transferFee'");
+    expect(lines[4]).toContain("kickoff");
+    expect(out.length).toBe(
+      ["/** Use `transferFee`. */", "// transferFee again", "const url = `https://x/${transferFee}`; // tail", "const k = 'transferFee';", "const o = \"http://x\" + kickoff;"].join("\n").length,
+    );
+  });
+});

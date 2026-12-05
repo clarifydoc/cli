@@ -472,6 +472,31 @@ describe("unused export confidence and reasons", () => {
     expect(row(r, "helper")).toMatchObject({ confidence: "AMBIGUOUS", reasons: ["own-file-only", "name-referenced"] });
   });
 
+  it("reads a name in a comment as no use when the model blanks comments, and keeps a real same-file use", () => {
+    const withoutComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
+    const analyses = [
+      file({ filePath: "main.ts", imports: [{ source: "./club", specifiers: ["keep"], isDefault: false, isNamespace: false, isType: false, line: 1 } as never] }),
+      file({ filePath: "club.ts", exports: [exp("keep", 2), exp("transferFee", 5), exp("kickoff", 8)] }),
+    ];
+    const source = [
+      "/** Use `transferFee` for the fee. */", "export function keep() {}", "kickoff();", "// transferFee is documented above",
+      "export function transferFee() { return 1; }", "", "", "export function kickoff() { return 2; }", "",
+    ].join("\n");
+    const blanking = analyzeReachability({
+      analyses, componentGraph: {}, symbolLinks: [], models: new Map([["typescript", { ...model, withoutComments }]]), frameworks: new Set(),
+      projectRoots: new Map([["root", ""]]), isTest: () => false, isUnauthored: () => false, readSource: () => source,
+    })!;
+    expect(row(blanking, "transferFee")).not.toHaveProperty("reasons");
+    expect(row(blanking, "kickoff").reasons).toEqual(["own-file-only"]);
+    // A name read on another export's line (`export const A: B = …`) is a use, with or without the hook.
+    const typed = [...analyses.slice(0, 1), file({ filePath: "club.ts", exports: [exp("keep", 1), exp("Squad", 3), exp("SQUAD", 4)] })];
+    const typedSource = "export function keep() {}\n\nexport interface Squad {}\nexport const SQUAD: Squad = {};\n";
+    expect(row(run(typed, {}, typedSource), "Squad").reasons).toEqual(["own-file-only"]);
+    expect(row(run(typed, {}, typedSource), "SQUAD")).not.toHaveProperty("reasons");
+    // Without the hook the raw text is scanned: the comment counts.
+    expect(row(run(analyses, {}, source), "transferFee").reasons).toEqual(["own-file-only"]);
+  });
+
   it("is ambiguous when the project has an import it cannot resolve", () => {
     const r = run([
       file({ filePath: "main.ts", imports: [
