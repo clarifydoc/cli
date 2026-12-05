@@ -1,5 +1,5 @@
 import type { Node, Tree } from "web-tree-sitter";
-import { enclosingFunction } from "./path-helpers.js";
+import { enclosingFunction, patternBindingNames } from "./path-helpers.js";
 import { enclosingFunctionNode, paramNames } from "../../../shared/node-helpers.js";
 import { requiredSource } from "../imports-exports.js";
 
@@ -28,6 +28,11 @@ export const NON_ROUTER_RECEIVERS: ReadonlySet<string> = new Set([
   "headers", "cache", "store", "map", "req", "res", "response", "ctx", "context",
 ]);
 
+/** A receiver named like an outbound client: a {@link NON_ROUTER_RECEIVERS} name or a `*client` one (`accountApiClient`), lowercased. */
+export function isNonRouterReceiver(lowerName: string): boolean {
+  return NON_ROUTER_RECEIVERS.has(lowerName) || /client$/.test(lowerName);
+}
+
 export const FUNCTION_NODE_TYPES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "function"]);
 
 /** A receiver named like an HTTP client: `http`, `$http`, `httpClient`, `axios`, `$axios`, `api`, `apiService`, `requests`. */
@@ -53,7 +58,7 @@ function importShape(root: Node): ImportShape {
   let server = false;
   const hasRequire = root.text.includes("require(");
   const isProject = (src: string) => src.startsWith(".") || /^(?:@|~|#)\//.test(src);
-  const names = (n: Node | null) => { for (const c of n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) projectNames.add(c.text); };
+  const names = (n: Node | null) => { for (const c of patternBindingNames(n)) projectNames.add(c); };
   for (const top of root.namedChildren) {
     const stmt = top.type === "export_statement" ? top.childForFieldName("declaration") ?? top : top;
     if (stmt.type === "function_declaration") { const n = stmt.childForFieldName("name")?.text; if (n) fnNames.add(n); continue; }
@@ -62,7 +67,7 @@ function importShape(root: Node): ImportShape {
         const v = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
         const n = d.childForFieldName("name");
         if (v && n?.type === "identifier" && FUNCTION_NODE_TYPES.has(v.type)) fnNames.add(n.text);
-        else for (const i of n?.type === "identifier" ? [n] : n?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (i) valueNames.add(i.text);
+        else for (const i of n?.type === "identifier" ? [n.text] : patternBindingNames(n)) valueNames.add(i);
       }
     }
     if (stmt.type === "import_statement") {
@@ -94,7 +99,7 @@ function boundNames(fn: Node): Set<string> {
   for (const d of fn.descendantsOfType("variable_declarator")) {
     const target = d?.childForFieldName("name");
     if (target?.type === "identifier") names.add(target.text);
-    else for (const i of target?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (i) names.add(i.text);
+    else for (const i of patternBindingNames(target)) names.add(i);
   }
   perTree.set(fn.id, names);
   return names;
@@ -111,7 +116,7 @@ export function clientShapedReceiver(receiverNode: Node | null, at: Node): boole
     if (callee?.type !== "member_expression" || !/^(?:create|extend|instance)$/.test(callee.childForFieldName("property")?.text ?? "")) return false;
     const head = callee.childForFieldName("object");
     const name = head?.type === "identifier" ? head.text.toLowerCase() : "";
-    return NON_ROUTER_RECEIVERS.has(name) || /client$/.test(name);
+    return isNonRouterReceiver(name);
   }
   if (receiverNode.type !== "identifier") return false;
   const shape = importShape(at.tree.rootNode);
@@ -149,10 +154,10 @@ const SERVER_ROUTER_INIT_RE = /(?:^|[\s,;({])(?:const|let|var)\s+([A-Za-z_$][\w$
 const OUTBOUND_CLIENT_MODULES = new Set(["needle", "https", "superagent"]);
 
 /**
- * Whether a verb call is a server-side route/middleware registration
- * (`app.get("/x", handler)`, `router.post(...)`) rather than an outbound call.
- * Signals: the receiver is a known router object, or a handler function is
- * passed as an argument (route handler / middleware).
+ * Whether the receiver or the arguments show a router registration
+ * (`app.get("/x", handler)`, `router.post(...)`): the receiver is a known router
+ * object or named like one, or a handler function is passed as an argument.
+ * `classifyVerbCall` (verb-call.ts) asks this beside the claimed routes and plugin instances.
  */
 export function isServerRouteDef(fn: Node, callNode: Node, routers: Set<string>): boolean {
   if (fn.type !== "member_expression") return false;
@@ -171,9 +176,9 @@ export function isServerRouteDef(fn: Node, callNode: Node, routers: Set<string>)
   const args = callNode.childForFieldName("arguments");
   if (args) {
     for (const a of args.namedChildren) {
-      if (isFunctionNode(a)) return true;
+      if (FUNCTION_NODE_TYPES.has(a.type)) return true;
       // A wrapped handler: `asyncHandler(async (req, res) => …)`, `catchAsync(function (…) {…})`.
-      if (a.type === "call_expression" && (a.childForFieldName("arguments")?.namedChildren ?? []).some(isFunctionNode)) return true;
+      if (a.type === "call_expression" && (a.childForFieldName("arguments")?.namedChildren ?? []).some((x) => FUNCTION_NODE_TYPES.has(x.type))) return true;
     }
   }
   return false;
@@ -192,7 +197,7 @@ export function isPluginInstanceCall(fn: Node, callNode: Node): boolean {
   const recv = fn.childForFieldName("object");
   if (recv?.type !== "identifier") return false;
   let scope: Node | null = callNode.parent;
-  while (scope && !isFunctionNode(scope) && scope.type !== "function_declaration" && scope.type !== "method_definition") scope = scope.parent;
+  while (scope && !FUNCTION_NODE_TYPES.has(scope.type) && scope.type !== "function_declaration" && scope.type !== "method_definition") scope = scope.parent;
   const params = scope?.childForFieldName("parameters")?.namedChildren.filter((p) => p.type !== "comment") ?? [];
   const nameOf = (p: Node | undefined): string => (p?.childForFieldName("pattern") ?? p)?.text ?? "";
   if (params.length < 1 || nameOf(params[0]) !== recv.text) return false;
@@ -202,11 +207,7 @@ export function isPluginInstanceCall(fn: Node, callNode: Node): boolean {
   if (!/^_?(?:opts|options)$/.test(nameOf(params[1])) || HTTP_RECEIVER_RE.test(recv.text) || /client$/i.test(recv.text)) return false;
   const args = callNode.childForFieldName("arguments")?.namedChildren.filter((a) => a.type !== "comment") ?? [];
   const last = args[args.length - 1];
-  return args.length >= 2 && !!last && (last.type === "identifier" || last.type === "member_expression" || isFunctionNode(last));
-}
-
-function isFunctionNode(n: Node): boolean {
-  return n.type === "arrow_function" || n.type === "function_expression" || n.type === "function";
+  return args.length >= 2 && !!last && (last.type === "identifier" || last.type === "member_expression" || FUNCTION_NODE_TYPES.has(last.type));
 }
 
 const routerReceiversOf = new WeakMap<Tree, Set<string>>();

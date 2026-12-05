@@ -2,7 +2,8 @@ import type { Node } from "web-tree-sitter";
 import type { FileAnalysis, RouteFact, RouteInfo } from "../../../../types/analysis.js";
 import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
-import { composedMiddleware, middlewareCalleeNames, NON_ROUTER_RECEIVERS } from "./express.js";
+import { composedMiddleware, middlewareCalleeNames } from "./express.js";
+import { NON_ROUTER_RECEIVERS } from "./verb-shapes.js";
 
 /** Koa bootstrap: named `app.use` middleware on a `new Koa()` app reaches every API route of the sub-project. */
 export const KOA_APP_MIDDLEWARE = "koa-app-middleware";

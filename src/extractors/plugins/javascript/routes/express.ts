@@ -8,10 +8,7 @@ import { applyRouteMeta, buildAuth, filterKind, pathParamNames, type GuardAttr }
 import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
 import { requiredSource } from "../imports-exports.js";
-import { FUNCTION_NODE_TYPES, NON_ROUTER_RECEIVERS, SERVER_ROUTER_OBJECTS, clientShapedReceiver, registrationsOf } from "./verb-shapes.js";
-
-export { NON_ROUTER_RECEIVERS };
-
+import { FUNCTION_NODE_TYPES, NON_ROUTER_RECEIVERS, SERVER_ROUTER_OBJECTS, clientShapedReceiver, isNonRouterReceiver, registrationsOf } from "./verb-shapes.js";
 
 /**
  * A real Express/router path starts with "/" (`/users/:id`) or is the "*"
@@ -48,7 +45,6 @@ export function receiverName(memberExpr: Node): string | null {
   }
   return null;
 }
-
 
 /**
  * A middleware name that guards access rather than parsing, logging or
@@ -266,7 +262,6 @@ interface ExpressRouteMeta {
 }
 const routeMeta = new WeakMap<RouteInfo, ExpressRouteMeta>();
 
-
 /** A route another reader built (AdonisJS resources) takes part in the router-level guard pass like one read here. */
 export function adoptExpressRoute(route: RouteInfo, receiver: string | null): void {
   routeMeta.set(route, { receiver, guards: [], params: [...pathParamNames(route.path)].map((name) => ({ name, type: null, binding: "route" as const, inferred: true })) });
@@ -407,7 +402,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
       // Outbound HTTP clients are excluded both by the denylist and by a
       // `*Client` suffix (`accountApiClient`, `licenseApiClient`, …) that no
       // fixed list could enumerate — these carry a body/config arg, not a handler.
-      const isClientReceiver = !!receiver && (NON_ROUTER_RECEIVERS.has(receiver) || /client$/.test(receiver));
+      const isClientReceiver = !!receiver && isNonRouterReceiver(receiver);
       if (method && HTTP_METHODS.has(method) && !isClientReceiver) {
         const args = node.childForFieldName("arguments");
         if (args) {

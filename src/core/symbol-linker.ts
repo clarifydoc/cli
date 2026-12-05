@@ -317,7 +317,6 @@ export function buildSymbolLinks(
   // have no spec-file routes.
   let specTestFiles: Set<string> | null = null;
   let frontendProjects: Set<string> | null = null;
-  const projectOfFile = new Map(analyses.map((a) => [a.filePath, a.projectId]));
   const isSpecJoinExcluded = (filePath: string): boolean => {
     if (SPEC_JOIN_CLASS_SUFFIX_RE.test(filePath)) return true;
     // A test file, or a file of a language that serves no endpoint (`clientOnly`), never implements a contract row.
@@ -331,7 +330,7 @@ export function buildSymbolLinks(
   // function left in a client library is not the handler either).
   const isFrontendFile = (filePath: string): boolean => {
     frontendProjects ??= frontendProjectIds(analyses);
-    const project = projectOfFile.get(filePath);
+    const project = projectOf.get(filePath);
     return project !== undefined && frontendProjects.has(project);
   };
 

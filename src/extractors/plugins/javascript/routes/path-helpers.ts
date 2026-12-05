@@ -140,6 +140,13 @@ export function readsAsExpress(root: Node): boolean {
   return false;
 }
 
+/** The names a binding pattern declares (`x`, `{ a, b: c }`, `[x, y]`, an import clause): its identifiers and shorthand keys. */
+export function patternBindingNames(pattern: Node | null): string[] {
+  const out: string[] = [];
+  for (const c of pattern?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) out.push(c.text);
+  return out;
+}
+
 interface RelativeBindings { names: Set<string>; modules: Set<string> }
 const bindingsOf = new WeakMap<object, RelativeBindings>();
 
@@ -152,7 +159,7 @@ function readRelativeBindings(root: Node): RelativeBindings {
   const names = new Set<string>();
   const modules = new Set<string>();
   const patternNames = (p: Node | null) => {
-    for (const c of p?.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"]) ?? []) if (c) names.add(c.text);
+    for (const n of patternBindingNames(p)) names.add(n);
   };
   for (const stmt of root.namedChildren) {
     if (stmt.type === "import_statement") {

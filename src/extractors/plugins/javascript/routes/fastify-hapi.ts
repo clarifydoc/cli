@@ -6,7 +6,6 @@ import { collectCallNames } from "../../../routes/base.js";
 import { responsesOf } from "../responses.js";
 import { requiredSource } from "../imports-exports.js";
 import {
-  NON_ROUTER_RECEIVERS,
   guardFromMiddleware,
   handlerParamNames,
   inlineHandlerParams,
@@ -16,6 +15,7 @@ import {
   receiverName,
   validatedBody,
 } from "./express.js";
+import { isNonRouterReceiver } from "./verb-shapes.js";
 
 /**
  * Fastify and hapi: routes declared as objects, and plugins registered under a prefix.
@@ -144,7 +144,7 @@ export function visitRouteObjects(node: Node, routes: RouteInfo[]): void {
   const fn = node.childForFieldName("function");
   if (fn?.type !== "member_expression" || fn.childForFieldName("property")?.text !== "route") return;
   const receiver = receiverName(fn);
-  if (receiver && (NON_ROUTER_RECEIVERS.has(receiver) || /client$/.test(receiver))) return;
+  if (receiver && isNonRouterReceiver(receiver)) return;
   const arg = node.childForFieldName("arguments")?.namedChildren[0];
   const objects = arg?.type === "object" ? [arg] : arg?.type === "array" ? arg.namedChildren.filter((n) => n.type === "object") : [];
   for (const obj of objects) routes.push(...routesOfObject(obj));

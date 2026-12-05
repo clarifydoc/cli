@@ -3296,7 +3296,6 @@ function calleeLeaf(fn: Node | null): string | null {
   return null;
 }
 
-
 /** Packages whose clients call an API (LLM, payment, cloud, chat), never a database. */
 const API_SDK_RE = /^(?:openai|@anthropic-ai\/|@modelcontextprotocol\/|stripe|@aws-sdk\/client-(?!dynamodb|rds|s3\b)|twilio|@slack\/|googleapis|@google\/genai|@google-cloud\/(?!firestore|spanner|bigquery|datastore)|@octokit\/|octokit|@sendgrid\/|resend|ollama|cohere-ai|@mistralai\/|groq-sdk|@huggingface\/|replicate)/;
 /** Vector-store client packages and classes: their collections are data. */

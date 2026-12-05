@@ -54,11 +54,11 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
     const declared = functions!.get(scopeKey(a));
     const types = classes!.get(projectKey(a));
     // A call on the line a function of its name is declared on is the declaration read as a call (a `def format` line).
-    const declaredAt = new Set(a.functions.map((f) => `${nameOf(a, f.name)}@${f.line}`));
+    const declaredAt = (name: string, line: number): boolean => a.functions.some((f) => f.line === line && nameOf(a, f.name) === name);
     const kept = calls.filter((c) => {
       if (!c.noiseNamed) return true;
       const name = nameOf(a, c.name);
-      if (!declared?.has(name) || types?.has(name) || declaredAt.has(`${name}@${c.line}`)) {
+      if (!declared?.has(name) || types?.has(name) || declaredAt(name, c.line)) {
         total.dropped++;
         return false;
       }

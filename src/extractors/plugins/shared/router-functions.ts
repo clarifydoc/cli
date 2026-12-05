@@ -215,8 +215,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     const asWritten = unplaced.has(key);
     for (const a of files) {
       a.routes = a.routes.flatMap((r): RouteInfo[] => {
-        if (r.owner !== owner) return [r];
-        if (asWritten) return [r];
+        if (r.owner !== owner || asWritten) return [r];
         return at.map((m) => (rules.keepRootPlacement && m.prefix === "" && m.guards.length === 0 ? r : withMount(r, m, rules)));
       });
     }
