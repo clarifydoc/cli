@@ -362,6 +362,13 @@ func Use() { r := NewPg(); r.Find(1) }
 `, "u.go", "go");
     expect(a.functions[1]!.localTypes).toEqual([{ name: "r", type: "*PgRepo" }]);
   });
+
+  it("types a field copy by the field only while the local is never written again", () => {
+    expect(extractGoLocalTypes(lines(`	r := s.repo\n	return r.Save()`), [])).toEqual([{ name: "r", type: "", from: "s.repo", member: true }]);
+    // Written again (`r = pb.NewClubClient(c)`): the plain alias stays for the passes that follow a field's client.
+    expect(extractGoLocalTypes(lines(`	r := s.repo\n	if bad {\n		r = pb.NewClubClient(c)\n	}\n	return r.Save()`), []))
+      .toEqual([{ name: "r", type: "", from: "s.repo" }]);
+  });
 });
 
 describe("Go embedded fields downstream", () => {

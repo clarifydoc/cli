@@ -241,9 +241,10 @@ export function extractGoLocalTypes(
   for (const [name, calls] of fromCalls) {
     if (unknown.has(name) || seen.has(name) || params.some((p) => p.name === name)) continue;
     for (const from of calls) {
-      // `r := s.repo`: a field read, typed by the field's declared type; a name written again is no longer that field.
-      const field = FIELD_ALIAS_RE.test(from);
-      if (field && bodyLines.some((l) => !/^\s*var\s/.test(l) && statements(blankStringLiterals(stripGoComment(l))).some((st) => assignsTo(st, name)))) continue;
+      // `r := s.repo`: a field read, typed by the field's declared type (`member`); a name written again may hold
+      // something else, so it keeps only the plain alias the passes that follow a field's client read.
+      const field = FIELD_ALIAS_RE.test(from) &&
+        !bodyLines.some((l) => !/^\s*var\s/.test(l) && statements(blankStringLiterals(stripGoComment(l))).some((st) => assignsTo(st, name)));
       const generic = genericCalls.get(`${name}\0${from}`);
       out.push({ name, type: "", from, ...(field ? { member: true as const } : {}), ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
     }
