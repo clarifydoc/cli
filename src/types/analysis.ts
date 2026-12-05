@@ -1554,8 +1554,10 @@ export interface CallInfo {
    * element of the declared type before it), `element` says the name is the element of what `from` declares. Scoped to
    * this call, so two lambdas of one method binding one name from different sources type each. The linker types the
    * receiver by declared types only; when it cannot, the call is resolved as if the fact were absent (the method-wide `localTypes`).
+   * `argTypes` is the type of each argument of the call `from` starts with, null where unread, as `localTypes[].argTypes`
+   * (`client.fetch(Club.class, id).map(c -> …)`: `["Club", null]` binds the generic result `Mono<T>` of `fetch(Class<T>, …)`).
    */
-  receiverFrom?: { from: string; element?: true };
+  receiverFrom?: { from: string; element?: true; argTypes?: Array<string | null> };
   /** The DI token/key that lookup named, when it named one (`container.get(TYPES.Mailer)`). */
   receiverQualifier?: string;
   /**

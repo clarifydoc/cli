@@ -16,7 +16,7 @@ import { callChainText, extractCalls } from "../../shared/call-graph.js";
 import { ownerTypePath, simpleTypeName } from "../../shared/type-parser.js";
 import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from "./di-annotations.js";
 import { javalinSparkAccess } from "./routes/javalin-spark.js";
-import { callArguments, expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
+import { callArguments, classLiteralArgTypes, expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
 import { withCallNarrowing } from "./call-hooks.js";
 import { typeVariableArgs } from "./arg-kinds.js";
 import { boundedType, isStaticJavaMember, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
@@ -1216,25 +1216,6 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   visit(body);
   for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member, argTypes } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
   return out;
-}
-
-/** The class a class-literal argument names, as written without `.class` (`Club`, `League.Club`); null for any other argument. */
-function classLiteralName(a: Node): string | null {
-  if (!classRefName(a)) return null;
-  const written = a.type === "class_literal" ? a.namedChildren[0]?.text : a.text.split("::")[0];
-  const text = written?.replace(/<[\s\S]*$/, "").replace(/\s+/g, "");
-  return text && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(text) ? text : null;
-}
-
-/**
- * The type of each argument of a call initializer where it is a class literal (`vault.fetch("k", Club.class)` →
- * `[null, "Club"]`), as `localTypes[].argTypes`; undefined when no argument is one. Core binds a type parameter from a
- * literal only through the callee's `generic.params` entry at that position (see {@link classLiteralSignature}).
- */
-function classLiteralArgTypes(init: Node | null | undefined): Array<string | null> | undefined {
-  if (!init || (init.type !== "method_invocation" && init.type !== "call_expression")) return undefined;
-  const types = callArguments(init).map(classLiteralName);
-  return types.some((t) => t) ? types : undefined;
 }
 
 /**

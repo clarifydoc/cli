@@ -115,3 +115,64 @@ public class Season {
     expect(decoy).toEqual([]);
   });
 });
+
+describe("a lambda over a reactive result a Class<T> argument binds (Java and Kotlin)", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      ...MODEL,
+      [`${PKG}/Vault.java`]: `package com.example.league;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+public interface Vault {
+  <T> Mono<T> fetch(Class<T> type, String name);
+  <T> Flux<T> listAll(Class<T> type);
+  Mono<Object> raw(Class<?> type);
+}
+`,
+      [`${PKG}/Season.java`]: `package com.example.league;
+import reactor.core.publisher.Mono;
+public class Season {
+  private Vault vault;
+  public void direct() { vault.fetch(Club.class, "x").map(c -> c.league()).subscribe(l -> l.relegate()); }
+  public void listed() { vault.listAll(Club.class).filter(c -> c.eligible() != null).doOnNext(c -> c.rename()); }
+  public void optional() { vault.fetch(Club.class, "x").blockOptional().ifPresent(c -> c.rename()); }
+  public void deferred() { Mono.defer(() -> vault.fetch(Club.class, "x").flatMap(c -> c.eligible())); }
+  public void inBody(Mono<String> name) { name.flatMap(n -> vault.fetch(Club.class, n)).map(c -> c.league()).subscribe(l -> l.relegate()); }
+  // Another class literal binds another class; a Class<?> binds none.
+  public void other() { vault.fetch(Player.class, "x").map(p -> p.league()).subscribe(q -> q.retire()); }
+  public void wildcard() { vault.raw(Club.class).doOnNext(o -> o.rename()); }
+}
+`,
+      "src/main/kotlin/league/Fixtures.kt": `package com.example.league
+class Fixtures(private val vault: Vault) {
+  fun kotlinDirect() { vault.fetch(Club::class.java, "x").map { it.league() }.subscribe { l -> l.relegate() } }
+}
+`,
+    }));
+  });
+  afterAll(async () => done());
+
+  it("types the parameter of a lambda on the generic call's result", () => {
+    expect(targets(summary, "Season.direct", "c.league")).toEqual(["Club.league"]);
+    expect(targets(summary, "Season.listed", "c.eligible")).toEqual(["Club.eligible"]);
+    expect(targets(summary, "Season.listed", "c.rename")).toEqual(["Club.rename"]);
+    expect(targets(summary, "Season.optional", "c.rename")).toEqual(["Club.rename"]);
+    expect(targets(summary, "Season.deferred", "c.eligible")).toEqual(["Club.eligible"]);
+  });
+
+  it("follows the chain on from the generic call", () => {
+    expect(targets(summary, "Season.direct", "l.relegate")).toEqual(["League.relegate"]);
+    expect(targets(summary, "Season.inBody", "c.league")).toEqual(["Club.league"]);
+    expect(targets(summary, "Season.inBody", "l.relegate")).toEqual(["League.relegate"]);
+    expect(targets(summary, "Fixtures.kotlinDirect", "it.league")).toEqual(["Club.league"]);
+    expect(targets(summary, "Fixtures.kotlinDirect", "l.relegate")).toEqual(["League.relegate"]);
+  });
+
+  it("binds the class the literal names, and nothing through Class<?>", () => {
+    expect(targets(summary, "Season.other", "p.league")).toEqual(["Player.league"]);
+    expect(targets(summary, "Season.other", "q.retire")).toEqual(["Player.retire"]);
+    expect(targets(summary, "Season.wildcard", "o.rename")).toEqual([]);
+  });
+});

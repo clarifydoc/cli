@@ -9378,7 +9378,9 @@ function resolveThroughDeclaredType(
   // A name a lambda around the call binds, typed by what the lambda is handed (`CallInfo.receiverFrom`): this
   // call's own scope, so another lambda binding the same name elsewhere in the method decides nothing here.
   if (call.receiverFrom && !receiver[0]!.call && !receiver[0]!.ctor) {
-    const bound = initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: call.receiverFrom.from, ...(call.receiverFrom.element ? { element: true as const } : {}) }, 0);
+    const { from, element, argTypes } = call.receiverFrom;
+    const bound = (argTypes ? genericHeadChainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, from, argTypes, element === true) : null)
+      ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from, ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) }, 0);
     const p = bound ? walkChain(ctx, bound, receiver.slice(1), false) : null;
     const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink) : null;
     if (link) return link;
@@ -10323,6 +10325,47 @@ function initializerPoint(
   const chain = receiverChainOf(`${local.from}.x`, analysis.language);
   if (!chain || chain.length === 0 || chain.length > MAX_RECEIVER_CHAIN + 1 || !chain.some((seg) => seg.call)) return null;
   return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, local.awaited === true);
+}
+
+/**
+ * A `from` chain that starts with a generic call and goes on (`client.fetch().@element().spec()`, `argTypes` the
+ * head call's): the head typed by {@link genericResult}, an `@element()` right after it the element of that result,
+ * then each further segment by declared types; with `element`, the element of what the last segment declares. Null
+ * when the chain is the generic call alone (initializerPoint reads that) or any step is not declared.
+ */
+function genericHeadChainPoint(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  consumer: string,
+  from: string,
+  argTypes: Array<string | null>,
+  element: boolean,
+): InjectionPoint | null {
+  const chain = receiverChainOf(`${from}.x`, analysis.language);
+  if (!chain || chain.length > MAX_RECEIVER_CHAIN + 1) return null;
+  const segments = chain;
+  const head = segments[0]?.call ? 1 : !segments[0]?.call && segments[1]?.call ? 2 : 0;
+  if (head === 0 || segments.length <= head || segments.slice(0, head).some((s) => s.ctor)) return null;
+  const headText = head === 1 ? `${segments[0]!.name}()` : `${segments[0]!.name}.${segments[1]!.name}()`;
+  const result = genericResult(ctx, analysis, sourceFile, sourceSymbol, headText, undefined, argTypes);
+  if (!result) return null;
+  let rest = segments.slice(head);
+  let point: InjectionPoint | null;
+  if (rest[0]!.call && rest[0]!.name === ELEMENT_HOP) {
+    const held = declaredElementIn(ctx, (ctx.languageOf.get(result.file) ?? analysis.language) as Language, result.type, result.file);
+    point = held ? returnedPoint(ctx, held.element, held.file, { typeName: "", typeFile: null, consumer }) : null;
+    const named = rest[0]!.args?.trim();
+    if (point && named && receiverTypeName(named, analysis.language) !== point.typeName) return null;
+    rest = rest.slice(1);
+  } else point = returnedPoint(ctx, result.type, result.file, { typeName: "", typeFile: null, consumer });
+  if (element) {
+    // The element of what the last segment declares: the same `@element()` hop after it.
+    if (rest.length === 0) return null;
+    rest = [...rest, { name: ELEMENT_HOP, call: true }];
+  }
+  return walkChain(ctx, point, rest, false);
 }
 
 /**

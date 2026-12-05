@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { callChainText } from "../../shared/call-graph.js";
 import { ELEMENT_HOP } from "../../shared/collection-element.js";
+import { classLiteralArgTypes } from "./di-expressions.js";
 import type { CallInfo, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import {
   type ChainRules,
@@ -18,7 +19,12 @@ import {
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
 type JkLang = "java" | "kotlin";
 /** What a lambda parameter is handed, spelled as `localTypes[].from` (see `CallInfo.receiverFrom`). */
-interface LambdaSource { from: string; element: boolean }
+interface LambdaSource {
+  from: string;
+  element: boolean;
+  /** The class literals handed to the call `from` starts with (`CallInfo.receiverFrom.argTypes`). */
+  argTypes?: Array<string | null>;
+}
 
 const set = (...names: string[]): ReadonlySet<string> => new Set(names);
 
@@ -134,9 +140,12 @@ const KOTLIN_RULES: ChainRules = {
     ["associateBy", [0]], ["associate", [0]], ["flatMap", [0]], ["takeWhile", [0]], ["dropWhile", [0]], ["partition", [0]],
     ["onEach", [0]], ["distinctBy", [0]], ["removeIf", [0]], ["forEachIndexed", [1]], ["mapIndexed", [1]], ["filterIndexed", [1]],
     ["onEachIndexed", [1]], ["sortedWith", [0, 1]], ["collect", [0]],
+    // Reactor from Kotlin.
+    ["subscribe", [0]], ["doOnNext", [0]], ["doOnSuccess", [0]], ["flatMapMany", [0]], ["concatMap", [0]], ["filterWhen", [0]],
+    ["flatMapSequential", [0]], ["flatMapIterable", [0]],
   ]),
   mapCallbacks: new Map<string, readonly number[]>([["forEach", [1]]]),
-  optionalCallbacks: set("ifPresent", "map", "filter", "flatMap"),
+  optionalCallbacks: set("ifPresent", "map", "filter", "flatMap", "subscribe", "doOnNext", "doOnSuccess", "flatMapMany", "filterWhen"),
   valueCallbacks: set("let", "also", "takeIf", "takeUnless"),
 };
 
@@ -362,7 +371,7 @@ export function jvmElementFacts(
     else bind(name, element);
   };
   const bindSource = (name: string | null | undefined, src: LambdaSource): void => {
-    if (name) fromElements.push({ name, type: "", from: src.from, ...(src.element ? { element: true as const } : {}) });
+    if (name) fromElements.push({ name, type: "", from: src.from, ...(src.element ? { element: true as const } : {}), ...(src.argTypes ? { argTypes: src.argTypes } : {}) });
   };
   /** Binds `name` to a map entry the loop's collection states (`for (var en : m.entrySet())`), when it does. */
   const bindEntry = (name: string | null | undefined, iterable: Node | null | undefined, written?: string | null): boolean => {
@@ -565,14 +574,14 @@ export function jvmElementFacts(
       const base = elementSourceOf(step.object, depth + 1);
       if (!base || (lt.named && !base.element)) return null;
       const value = base.element ? `${base.from}.${ELEMENT_HOP}(${lt.named ?? ""})` : base.from;
-      return { from: `${value}.${lt.tail}`, element };
+      return { from: `${value}.${lt.tail}`, element, ...(base.argTypes ? { argTypes: base.argTypes } : {}) };
     }
     const wrapped = wrappedSourceOf(n, depth);
     if (wrapped !== undefined) return wrapped;
     // A collection the method declares (`clubs.stream()`, peeled to `clubs`): its elements.
     if (isName(n)) return table.get(n.text)?.kind === "coll" && !lambdaBound().has(n.text) ? { from: n.text, element: true } : null;
     const from = elementSource(n);
-    return from ? { from, element: true } : null;
+    return from ? { from, element: true, ...headArgTypes(n) } : null;
   };
   const isName = (n: Node): boolean => n.type === "identifier" || n.type === "simple_identifier";
   /**
@@ -593,14 +602,14 @@ export function jvmElementFacts(
     if (!value) return elementSourceOf(arg, depth + 1);
     if (isName(arg)) return table.get(arg.text)?.kind === "value" && !lambdaBound().has(arg.text) ? { from: arg.text, element: false } : null;
     const from = callChainText(arg, language);
-    return from ? { from, element: false } : null;
+    return from ? { from, element: false, ...headArgTypes(arg) } : null;
   };
   /**
    * The call a lambda's one-expression body is, as `localTypes[].from` spells it, when its head is no name a lambda of
    * the method binds (that name is typed only inside its own lambda): a bare call, `this.x()`, a class's static call, or
    * a call on a parameter, field or local of the method.
    */
-  const bodyCallSource = (lambda: Node): { from: string } | null => {
+  const bodyCallSource = (lambda: Node): { from: string; argTypes?: Array<string | null> } | null => {
     if (lambda.type === "method_reference") return null;
     let body: Node | null | undefined;
     if (language === "java") body = lambda.childForFieldName("body");
@@ -612,7 +621,24 @@ export function jvmElementFacts(
     const text = call ? callChainText(call, language) : null;
     const head = text ? /^[A-Za-z_$][\w$]*/.exec(text)?.[0] : undefined;
     if (!call || !text || !head || lambdaBound().has(head)) return null;
-    return { from: text };
+    return { from: text, ...headArgTypes(call) };
+  };
+  /** The class literals handed to the first call of the chain `node` is (`client.fetch(Club.class, id).next()` → `["Club", null]`). */
+  const headArgTypes = (node: Node): { argTypes?: Array<string | null> } => {
+    let cur = node;
+    for (let guard = 0; guard < 32; guard++) {
+      let inner: Node | null | undefined = null;
+      if (language === "java" && cur.type === "method_invocation") inner = cur.childForFieldName("object");
+      else if (language === "kotlin" && cur.type === "call_expression") {
+        const callee = cur.child(0);
+        inner = callee?.type === "navigation_expression" ? callee.child(0) : null;
+      }
+      inner = inner ? unbang(inner) : null;
+      if (!inner || (inner.type !== "method_invocation" && inner.type !== "call_expression")) break;
+      cur = inner;
+    }
+    const argTypes = classLiteralArgTypes(cur);
+    return argTypes ? { argTypes } : {};
   };
   /** Every name a lambda of the method binds (`it` included), read once. */
   let boundByLambdas: Set<string> | null = null;
@@ -635,10 +661,10 @@ export function jvmElementFacts(
       const base = valueSourceOf(step.object, depth + 1);
       if (!base || step.method === "also") return base;
       const lt = lambdaTail(step.lambda);
-      return lt && !lt.named ? { from: `${base.from}.${lt.tail}`, element: false } : null;
+      return lt && !lt.named ? { from: `${base.from}.${lt.tail}`, element: false, ...(base.argTypes ? { argTypes: base.argTypes } : {}) } : null;
     }
     const from = callChainText(node, language);
-    return from ? { from, element: false } : null;
+    return from ? { from, element: false, ...headArgTypes(node) } : null;
   };
 
   /** The call a chain's element comes from: trailing element-keeping operators (`filter`, `stream`, `doOnNext`) peeled off. */
@@ -908,7 +934,7 @@ export function jvmElementFacts(
     const split = splitCallName(call.name);
     if (!split || !/^[A-Za-z_$][\w$]*$/.test(split.receiver)) return null;
     const source = scopeAt(split.receiver, call)?.source;
-    return source ? { from: source.from, ...(source.element ? { element: true as const } : {}) } : null;
+    return source ? { from: source.from, ...(source.element ? { element: true as const } : {}), ...(source.argTypes ? { argTypes: source.argTypes } : {}) } : null;
   };
   const narrowedOf = (call: CallInfo): string | null => {
     if (call.receiverType) return null;
