@@ -16,7 +16,8 @@ import { HASH_DOCS } from "../../shared/doc-comment-specs.js";
  * this module must stay a leaf: types, frameworks.ts, package-manifests.ts and the other leaf rules it imports.
  */
 export const rubyManifest: LanguagePluginManifest = {
-  bareCallsAreMembers: true,
+  // Bare stdlib names this language predeclares; every other bare noise name is read against the project.
+  predeclaredCalls: ["puts", "p", "print", "printf", "sprintf", "raise", "require", "include", "extend", "String", "Array", "Float", "to_s", "to_i", "to_f", "to_h", "to_a", "to_json", "nil?", "empty?", "present?", "blank?"],
   docComments: HASH_DOCS,
   migrationFiles: rubyMigrationFiles,
   testCommand: rubyTestCommand,

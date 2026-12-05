@@ -8,8 +8,8 @@ import type { ProjectAnalysis } from "../types/analysis.js";
 
 /**
  * A Swift Testing `@Suite` struct's cases call its private helper by a bare name that is also a stdlib-noise name
- * (`format`, `print`): the helper is the struct's own member, so the cases link to it. A global function of the
- * same name in another file stays unlinked from a type that declares none.
+ * (`format`, `print`): the helper is the struct's own member, so the cases link to it. A type that declares none
+ * reaches the module's global function of the name.
  */
 const FILES: Record<string, string> = {
   "Package.swift": `// swift-tools-version:5.9
@@ -66,8 +66,8 @@ describe("Swift suite helper called bare", () => {
     expect(linkOf("MatchTests.fullTime", "format")).toBe("Tests/LeagueTests/MatchTests.swift MatchTests.format");
   });
 
-  it("leaves a bare call of a type that declares no such member unlinked from the global namesake", () => {
-    expect(linkOf("Referee.report", "format")).toBeNull();
+  it("links a bare call of a type that declares no such member to the module's global function of the name", () => {
+    expect(linkOf("Referee.report", "format")).toBe("Sources/League/Global.swift format");
   });
 });
 

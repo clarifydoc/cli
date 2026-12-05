@@ -33,8 +33,9 @@ export function isConstructor(method: FunctionInfo, cls: ClassInfo): boolean {
 export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitive = false, factoryHeads: ReadonlySet<string> = new Set()): void {
   const language = analysis.language;
   const bareIsMember = pluginFor(language)?.explicitSelfMembers !== true;
-  const bareCallsAreMembers = manifestFor(language)?.bareCallsAreMembers === true;
   const fold = (n: string): string => (caseInsensitive ? n.toLowerCase() : n);
+  const predeclared = manifestFor(language)?.predeclaredCalls;
+  const predeclaredNames = predeclared ? new Set(predeclared.map(fold)) : undefined;
   const declared = (type: string | null | undefined): boolean => receiverTypeName(type, language) !== null;
   const classByName = new Map(analysis.classes.map((c) => [c.name, c]));
   // Where a dotted path is always a path of values, a member called through fields of a typed head (`c.Status.String(`)
@@ -101,11 +102,19 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
     const reachable = fn.classLevel && owner ? methodsOf(owner, true) : own;
     restoreHeldCalls(fn.calls, (call, held) => {
       if (isHeldBareCall(held)) {
-        // A bare name a scan dropped as noise: a member of the enclosing type or nothing. The import that binds the
-        // name is a library's (`format`), `::format(…)` names the global one, and the linker resolves the member
-        // among the type's overloads (`receiverType`), never among global functions.
-        if (!bareCallsAreMembers || call.globalScope || !owner || !ownMethodCall(call.name, reachable, bareIsMember, fold)) return false;
-        call.receiverType = owner.name;
+        // A bare name a scan dropped as noise. Where the front end states `bareSelf` and the enclosing type declares the
+        // name, it is that member (`receiverType`: the linker picks among the type's overloads, never among global
+        // functions). Otherwise it may be a function of the project: kept as `noiseNamed` for `dropUnseenNoiseCalls`,
+        // unless the language predeclares the name, `::format(…)` names the global one, a parameter or typed local
+        // holds the name, or an import binds it (a library's `format`).
+        if (call.bareSelf && !call.globalScope && owner && ownMethodCall(call.name, reachable, bareIsMember, fold)) {
+          call.receiverType = owner.name;
+          return true;
+        }
+        if (!predeclaredNames || call.globalScope || /[.:>]/.test(call.name)) return false;
+        const key = fold(call.name);
+        if (predeclaredNames.has(key) || params.has(key) || scope.has(key) || importedFns.has(key)) return false;
+        call.noiseNamed = true;
         return true;
       }
       return (!call.name.includes(".") && importedFns.has(fold(call.name)) && !params.has(fold(call.name))) || factoryProduct(call.name, factoryHeads, params) || receiverIn(call.name, scope, fold, valuePaths) || ownMethodCall(call.name, own, bareIsMember, fold) || classReceiver(call.name, scope, fold, namesClass);

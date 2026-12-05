@@ -109,9 +109,9 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
         initFacts = typeNode ? propertyInitFacts(f.cls, typeNode, file, callRefs) : undefined;
       }
       const flow = functionFacts({ node: f.node, cls: f.cls, isInit: f.isInit, ...(initFacts?.length ? { initFacts } : {}) }, file, callRefs);
-      return { ...f.span, calls: recordPatternCalls(f.calls), ...(flow ? { valueFlow: flow.facts } : {}) };
+      return { ...f.span, calls: recordPatternCalls(f.calls, undefined, true), ...(flow ? { valueFlow: flow.facts } : {}) };
     }),
-    topLevelCalls: recordPatternCalls(topLevel),
+    topLevelCalls: recordPatternCalls(topLevel, undefined, true),
     ...(moduleFlow.length ? { moduleValueFlow: moduleFlow } : {}),
     ...(file.functionAliases.length ? { functionTypeAliases: file.functionAliases } : {}),
     syntaxErrors: countSyntaxErrors(root),

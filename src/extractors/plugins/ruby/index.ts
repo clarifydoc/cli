@@ -1381,6 +1381,7 @@ function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] =
 
 export const rubySpec: RegexLangSpec = {
   language: "ruby",
+  bareCallsAreSelf: true,
   extensions: [".rb", ".rake", ".jbuilder"],
   indentBased: true,
   // Blocks end at their `end`, read by keyword — not where the indentation drops (see blocks.ts).
@@ -1754,7 +1755,7 @@ export const rubySpec: RegexLangSpec = {
     const routes: RouteInfo[] = [];
 
     // Grape's nested block DSL (see grape.ts); a Rails router's `mount X => '/'` places a Grape root.
-    if (isGrapeFile(lines)) routes.push(...extractGrapeRoutes(lines, classes, (start, end) => extractCallsFromBody(lines, start, end, ["#"], rubySpec.callPatterns), routeFacts));
+    if (isGrapeFile(lines)) routes.push(...extractGrapeRoutes(lines, classes, (start, end) => extractCallsFromBody(lines, start, end, ["#"], rubySpec.callPatterns, undefined, true), routeFacts));
     extractRackMounts(lines, routeFacts);
     extractGemRoutedControllers(lines, routeFacts);
     extractActionExits(lines, classes, routeFacts);
@@ -1763,7 +1764,7 @@ export const rubySpec: RegexLangSpec = {
 
     // Sinatra's block DSL — gated on the gem being required / subclassed so a
     // `get '/x' do` in a request spec or a Rails router never counts.
-    if (isSinatraFile(lines)) routes.push(...extractSinatraRoutes(lines, (start, end) => extractCallsFromBody(lines, start, end, ["#"], rubySpec.callPatterns)));
+    if (isSinatraFile(lines)) routes.push(...extractSinatraRoutes(lines, (start, end) => extractCallsFromBody(lines, start, end, ["#"], rubySpec.callPatterns, undefined, true)));
 
     // ActiveAdmin DSL. `ActiveAdmin.register Model do … end` mounts the standard
     // admin CRUD routes under `/admin/<pluralized_resource>`; the generated

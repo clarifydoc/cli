@@ -163,6 +163,11 @@ export interface RegexLangSpec {
   callSourceLines?: (lines: readonly string[]) => readonly string[];
   lineCommentPrefixes: string[]; // e.g. ["//", "#", "--"]
   /**
+   * The language writes a member call without a receiver (Swift, Dart, Scala, Ruby): a bare call named like stdlib noise
+   * (`delete(…)`, `format(…)`) states `CallInfo.bareSelf`, and reads as the enclosing type's own method when it declares one.
+   */
+  bareCallsAreSelf?: boolean;
+  /**
    * Branch keywords and logical operators for the regex-path complexity count
    * (core/complexity-regex.ts). Omitted: the shared C-family + script table.
    */
@@ -553,7 +558,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const endLine = blockEndLine(lines, i, spec);
         const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(line, line.indexOf(m[1], m.index ?? 0) + m[1].length);
         const callLines = (spec.callSourceLines?.(lines) ?? lines) as string[];
-        const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined);
+        const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
           params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam),
@@ -669,7 +674,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
     const endLine = i + blockEndLine(view, 0, spec);
     const at = tail.indexOf(m[1], m.index ?? 0);
     const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(tail, at + m[1].length);
-    const calls = extractCallsFromBody(view, 1, endLine - i, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: 0, column: inline } : undefined)
+    const calls = extractCallsFromBody(view, 1, endLine - i, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: 0, column: inline } : undefined, spec.bareCallsAreSelf)
       .map((c) => ({ ...c, line: c.line + i }));
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
@@ -858,7 +863,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const methodEnd = blockEndLine(lines, methodStart, spec);
               const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0) + fm[1].length);
               const callLines = (spec.callSourceLines?.(lines) ?? lines) as string[];
-              const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined);
+              const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
                 params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam),
@@ -1325,7 +1330,7 @@ export interface CallArguments {
  * first occurrence), and a stdlib-noise name stays only as a member call held for its receiver's type. The
  * regex scan and an ANTLR front end's walk both record through this, so the two read calls by one rule.
  */
-export function callRecorder(calls: CallInfo[]): CallRecorder {
+export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder {
   const seen = new Set<string>();
   // The call kept under each name: one whose receiver a later occurrence spells only in part (`receiverCut`) is
   // marked, since the one record stands for both.
@@ -1392,6 +1397,7 @@ export function callRecorder(calls: CallInfo[]): CallRecorder {
       // `holdNoiseCall`). A bare `delete(x)` / `print(x)` is held too: it comes back only as a member of the type
       // that declares that name (`restoreTypedReceiverCalls`), so a suite's `format(…)` helper keeps its callers.
       const held = flagged(withArgs({ name, kind: "internal", target: null, line, column }));
+      if (bareSelf && !/[.:>]/.test(name) && !held.globalScope) held.bareSelf = true;
       (name.includes(".") ? holdNoiseCall : holdBareNoiseCall)(calls, held);
       return;
     }
@@ -1410,9 +1416,11 @@ export function extractCallsFromBody(
   commentPrefixes: string[],
   extraCallPatterns: CallPattern[] = [],
   inline?: { line: number; column: number },
+  /** The language writes a member call without a receiver (`RegexLangSpec.bareCallsAreSelf`): a bare noise-named call states `bareSelf`. */
+  bareSelf?: boolean,
 ): CallInfo[] {
   const calls: CallInfo[] = [];
-  const add = callRecorder(calls);
+  const add = callRecorder(calls, bareSelf);
   const noBaseline = extraCallPatterns.some((cp) => cp.replacesBaseline);
   // Each pattern as a global one, made once per pattern and not once a body or a line: a search that runs to its
   // end leaves the pattern where the next line starts, so `lastIndex` is reset at every use. A pattern's
@@ -1468,6 +1476,8 @@ export function extractCallsFromBody(
       // same-named function capture it. (A language call pattern that types
       // the receiver records it instead.)
       if (m.index >= 2 && line[m.index - 1] === "." && /[)\]]/.test(line[m.index - 2]!)) continue;
+      // A noise-named leaf of a path through a type (`<[u8]>::len(self)`, `Vec::<u8>::new()`) is that type's member, never a bare call.
+      if (m.index >= 3 && CALL_NOISE.has(m[1]) && line[m.index - 3] === ">" && line[m.index - 2] === ":" && line[m.index - 1] === ":") continue;
       // The member half of a path a language pattern recorded whole
       // (`read` of `CommentView::read(`, `Club` of Dart's `make$Club(`): a bare `read` would let any
       // same-named function capture it.
@@ -1536,7 +1546,7 @@ export function headerLineMethods(line: string, row: number, spec: RegexLangSpec
     const segment = line.slice(s.at, s.to ?? starts[k + 1]?.at ?? line.length);
     const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(segment, segment.indexOf(s.name) + s.name.length);
     const calls = inline >= 0
-      ? extractCallsFromBody([segment], 1, 1, spec.lineCommentPrefixes, spec.callPatterns, { line: 0, column: inline }).map((c) => ({ ...c, line: row + 1 }))
+      ? extractCallsFromBody([segment], 1, 1, spec.lineCommentPrefixes, spec.callPatterns, { line: 0, column: inline }, spec.bareCallsAreSelf).map((c) => ({ ...c, line: row + 1 }))
       : [];
     return {
       name: s.name,

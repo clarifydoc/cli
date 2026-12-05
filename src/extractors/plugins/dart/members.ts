@@ -138,7 +138,7 @@ function memberAt(
   const line = lines[j]!;
   const inline = hasBody ? inlineBodyColumn(line, line.indexOf(name, m.index ?? 0) + name.length) : -1;
   const calls = hasBody
-    ? extractCallsFromBody(lines, j + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: j, column: inline } : undefined)
+    ? extractCallsFromBody(lines, j + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: j, column: inline } : undefined, spec.bareCallsAreSelf)
     : [];
   const fn: FunctionInfo = {
     name,

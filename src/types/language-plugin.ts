@@ -2062,12 +2062,14 @@ export interface LanguagePluginManifest {
    */
   explicitSelfMembers?: boolean;
   /**
-   * A bare call of a name the scan drops as stdlib noise (`format(…)`, `open(…)`, `select(…)`) inside a type that
-   * declares a method of that name calls that method: the language writes a member call without a receiver and its
-   * scan names no other call this way (a path or builtin call — `::format`, `diesel::delete(…)`, `delete(map, k)` —
-   * is read as a bare name too in the languages that leave this unset, where it must stay dropped).
+   * The bare names of stdlib noise (`CALL_NOISE`: `print`, `len`, `Some`) this language predeclares — a bare call of one
+   * reaches no function of the project (Go's `delete(m, k)`, Rust's `Ok(x)`, Ruby's `puts`), so it is never held. Stating
+   * the list, even an empty one, keeps every OTHER bare noise-named call (`format(…)`, `open(…)`, `select(…)`) as
+   * `CallInfo.noiseNamed` until the project says whether a top-level function of the name exists in its sub-project
+   * (`dropUnseenNoiseCalls`). Unset: such a call is dropped at extraction, except as the enclosing type's own method
+   * where the front end states `bareSelf`.
    */
-  bareCallsAreMembers?: boolean;
+  predeclaredCalls?: readonly string[];
   /**
    * Every member call is named by its receiver from the head the source writes (`club.league.relegate`,
    * `items[0].league.relegate`, `this.club.x`), or says it is not (`CallInfo.receiverCut`): a name's first part is

@@ -172,6 +172,7 @@ function oneLineProperties(line: string): PropertyInfo[] {
 
 export const swiftSpec: RegexLangSpec = {
   language: "swift",
+  bareCallsAreSelf: true,
   extensions: [".swift"],
   indentBased: false,
   lineCommentPrefixes: ["//"],

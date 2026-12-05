@@ -13,7 +13,8 @@ import { JVM_UNTYPED_RECEIVER_MEMBERS } from "../shared/jvm-untyped-receiver-mem
  * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
  */
 export const scalaManifest: LanguagePluginManifest = {
-  bareCallsAreMembers: true,
+  // Bare stdlib names this language predeclares; every other bare noise name is read against the project.
+  predeclaredCalls: ["print", "println", "printf", "String", "Int", "Float", "Array", "Set", "Some", "None", "require"],
   docComments: C_STYLE_DOCS,
   language: "scala",
   overloadedMembers: true,

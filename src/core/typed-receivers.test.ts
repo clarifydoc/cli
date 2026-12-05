@@ -73,7 +73,7 @@ class Svc {
     expect(callsOf(a, "Svc", "run")).toEqual(["this.a", "this.repo.find", "this.b"]);
   });
 
-  it("regex path: a declared field's `delete` comes back, a bare `delete(x)` does not", async () => {
+  it("regex path: a declared field's `delete` comes back, a bare `delete(x)` waits for the project pass", async () => {
     await ensureLanguagesLoaded(["dart"]);
     const a = extractWithRegex(`
 class Svc {
@@ -86,7 +86,9 @@ class Svc {
 }`, "lib/svc.dart", "dart");
     restoreTypedReceiverCalls(a);
     expect(callsOf(a, "Svc", "run")).toContain("_repo.delete");
-    expect(callsOf(a, "Svc", "run")).not.toContain("delete");
+    // Held for `dropUnseenNoiseCalls`: kept only where the project declares a function `delete`.
+    const run = a.classes.find((c) => c.name === "Svc")!.methods.find((m) => m.name === "run")!;
+    expect(run.calls.find((c) => c.name === "delete")?.noiseNamed).toBe(true);
   });
 
   it("Java: a static call on a class comes back whatever its leaf; a constant's or a builtin's does not", async () => {

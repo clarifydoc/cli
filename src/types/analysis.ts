@@ -1424,7 +1424,19 @@ export interface CallInfo {
   name: string;
   /** C/C++ `::bind(…)`: the call names the global namespace's function; a class or namespace member of the name is never its target. */
   globalScope?: true;
-  kind: "cross-file" | "database" | "api-call" | "internal";
+  /**
+   * The front end states this bare call can only be a member of the enclosing type (a language that writes a member call
+   * without a receiver: Swift, Dart, Scala, Ruby). Set on a bare call named like stdlib noise (`delete(…)`, `format(…)`),
+   * which is read as the type's own method only when the type declares one.
+   */
+  bareSelf?: true;
+  /**
+   * A bare call named like stdlib noise (`format(…)`, `open(…)`) that a function of the project may declare: kept until
+   * `dropUnseenNoiseCalls` finds no top-level function of the name in the call's sub-project, which removes it; a kept
+   * call loses the mark.
+   */
+  noiseNamed?: true;
+  kind: "cross-file"| "database" | "api-call" | "internal";
   target: string | null;
   line: number;
   column?: number;

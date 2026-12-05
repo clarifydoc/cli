@@ -30,6 +30,7 @@ import {
 } from "../../../parsers/antlr/rust/RustParser.js";
 import { normalizeSource, parseSll, parseWithAntlr } from "../../../parsers/antlr/run.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
+import { CALL_NOISE } from "../shared/regex-base.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { rustValueFlow, type RustFlowHooks } from "./value-flow.js";
 
@@ -385,12 +386,13 @@ const call = (name: string, leaf: string, token: Token, receiverType?: string): 
 function pathCallName(callee: ParseTree): PatternCallName | null {
   const names = pathNames(callee);
   if (!names) {
-    // `<T as Trait>::method(`: the patterns read only the method.
+    // `<T as Trait>::method(`: the patterns read only the method, but a noise-named one (`<[u8]>::len(x)`) is the
+    // type's member, never a bare call of a function of that name.
     const inner = single(callee);
     const qualified = inner instanceof PathExpressionContext ? inner.children[0] : null;
     if (qualified instanceof QualifiedPathInExpressionContext) {
       const last = qualified.pathExprSegment().at(-1)?.pathIdentSegment();
-      return last ? call(last.getText(), last.getText(), last.start!) : null;
+      return last && !CALL_NOISE.has(last.getText()) ? call(last.getText(), last.getText(), last.start!) : null;
     }
     return null;
   }

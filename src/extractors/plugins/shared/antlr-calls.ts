@@ -121,6 +121,8 @@ export function recordPatternCalls(
   found: PatternCallName[],
   /** Names the language's own patterns give (C++'s `Club::create(`, `std::find(`): the scan records them before the baseline's. */
   patternNamed?: (c: PatternCallName) => boolean,
+  /** The language writes a member call without a receiver: a bare noise-named call states `CallInfo.bareSelf`. */
+  bareSelf = false,
 ): CallInfo[] {
   const rank = (c: PatternCallName): number => {
     const depth = chainDepthOf(c.name);
@@ -128,7 +130,7 @@ export function recordPatternCalls(
   };
   found.sort((a, b) => a.line - b.line || rank(a) - rank(b) || a.column - b.column);
   const calls: CallInfo[] = [];
-  const add = callRecorder(calls);
+  const add = callRecorder(calls, bareSelf);
   // A name called once as a local's and once as the file's function (`{ auto kick = …; kick(1); } kick(2);`) is two
   // calls: each recorded once, the local's marked.
   const bound: CallInfo[] = [];

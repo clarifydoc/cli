@@ -80,7 +80,7 @@ export function callsOver(code: readonly string[], from: number, to: number, own
   // The registration itself (`it`, `describe`) is the enclosing block's statement, not a call of this one.
   // Removed in place: the member calls held back as noise (`League::Club.new`) are kept against
   // this array, and come back once the file's classes are known (`restoreTypedReceiverCalls`).
-  const calls = extractCallsFromBody(body, 0, to - from + 1, prefixes, patterns);
+  const calls = extractCallsFromBody(body, 0, to - from + 1, prefixes, patterns, undefined, true);
   if (from) {
     calls.forEach((c) => { c.line += from; });
     heldCallsOf(calls).forEach((c) => { c.line += from; });

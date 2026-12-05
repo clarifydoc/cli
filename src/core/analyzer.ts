@@ -139,6 +139,7 @@ import { attachRiskVerdicts } from "./risk-verdict.js";
 import { computeImpactDiff } from "./impact-diff.js";
 import { collectGitHistory, computeHotspots, type GitHistoryResult } from "./git-history.js";
 import { analyzeUnusedCode, analyzeReachability, dropVendoredFacts } from "./dead-code.js";
+import { dropUnseenNoiseCalls } from "./noise-calls.js";
 import { dropYieldedClasses } from "./yielded-classes.js";
 import { computeHealthScore, failingImportCycles } from "./health-scorer.js";
 import { generateSuggestions } from "./suggestions-engine.js";
@@ -1326,6 +1327,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   if (vendoredPaths.size > 0 && verbose) progress.detail(`  vendored files (no screens, calls or data): ${vendoredPaths.size}`);
 
   dropYieldedClasses(allAnalyses);
+
+  // Bare calls named like stdlib noise stay only where the project declares a function of the name.
+  dropUnseenNoiseCalls(allAnalyses);
 
   // Step 4: Post-analysis
 

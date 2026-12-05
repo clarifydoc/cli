@@ -105,11 +105,11 @@ export function readDartTree(root: TSNode, text: string): ParsedStructure {
       const flow = functionFacts({ ...shape, ...(initFacts?.length ? { initFacts } : {}) }, walk.file, walk.callRefs);
       return {
         ...span,
-        calls: recordPatternCalls(calls),
+        calls: recordPatternCalls(calls, undefined, true),
         ...(flow ? { valueFlow: flow.facts } : {}),
       };
     }),
-    topLevelCalls: recordPatternCalls(topLevel),
+    topLevelCalls: recordPatternCalls(topLevel, undefined, true),
     ...(moduleFlow.length ? { moduleValueFlow: moduleFlow } : {}),
     ...(walk.file.functionTypedefs.length ? { functionTypeAliases: walk.file.functionTypedefs } : {}),
     syntaxErrors: countSyntaxErrors(root),

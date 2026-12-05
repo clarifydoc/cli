@@ -18,6 +18,8 @@ import { rustForeignBindings } from "./foreign-bindings.js";
  * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
  */
 export const rustManifest: LanguagePluginManifest = {
+  // Bare stdlib names this language predeclares; every other bare noise name is read against the project.
+  predeclaredCalls: ["Ok", "Err", "Some", "None", "Box", "Arc", "Rc", "vec", "print", "println"],
   libraryNamespaces: ["std"],
   docComments: C_STYLE_DOCS,
   testDirectories: rustHarnessDirectories,

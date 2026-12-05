@@ -211,6 +211,7 @@ function memberOf(m: RegExpMatchArray, type: string | null): PropertyInfo {
 
 export const scalaSpec: RegexLangSpec = {
   language: "scala",
+  bareCallsAreSelf: true,
   extensions: [".scala", ".sc"],
   indentBased: false,
   lineCommentPrefixes: ["//"],

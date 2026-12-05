@@ -17,6 +17,8 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * this module must stay a leaf: types, frameworks.ts, package-manifests.ts and leaf rules only.
  */
 export const goManifest: LanguagePluginManifest = {
+  // Bare stdlib names this language predeclares; every other bare noise name is read against the project.
+  predeclaredCalls: ["len", "print", "println", "make", "new", "delete", "close", "append"],
   docComments: C_STYLE_DOCS,
   migrationFiles: goMigrationFiles,
   testCommand: goTestCommand,

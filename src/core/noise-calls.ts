@@ -1,0 +1,75 @@
+import type { CallInfo, FileAnalysis } from "../types/analysis.js";
+import { pluginFor } from "../extractors/registry.js";
+
+/**
+ * A bare call named like stdlib noise (`format(…)`, `open(…)`, `delete(…)`) stays on its function as
+ * `CallInfo.noiseNamed`: per file nothing says whether the project declares a function of that name. This project-level
+ * pass, run before the linker, settles it. A call stays when
+ *  - a top-level function of its name is declared in the call's sub-project and language (a method needs a receiver, so
+ *    only the enclosing type's own method counts, which extraction already settled) — in the call's own directory where
+ *    the language's files share a scope by directory (Go's package) —, and
+ *  - no class of the sub-project and language bears the name (`Bool("t")` beside a `Bool` type elsewhere: the linker
+ *    would read the call as that type's construction).
+ * A kept call loses the mark and links like any bare call, by the scopes the linker already reads (the file, the package
+ * directory, an import). A call nothing declares is a library's or the language's and leaves the output.
+ *
+ * In memory only: a file's own JSON keeps what the file says. Returns how many calls were kept and dropped.
+ */
+export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept: number; dropped: number } {
+  const total = { kept: 0, dropped: 0 };
+  const foldsCase = (a: FileAnalysis): boolean => pluginFor(a.language)?.caseInsensitiveNames === true;
+  const nameOf = (a: FileAnalysis, name: string): string => (foldsCase(a) ? name.toLowerCase() : name);
+  const projectKey = (a: FileAnalysis): string => `${a.language}\0${a.projectId ?? ""}`;
+  const scopeKey = (a: FileAnalysis): string =>
+    `${projectKey(a)}\0${pluginFor(a.language)?.directoryScope ? a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1) : ""}`;
+
+  // The names top-level functions declare per scope, and the class names per sub-project; built when the first marked
+  // call asks.
+  let functions: Map<string, Set<string>> | undefined;
+  let classes: Map<string, Set<string>> | undefined;
+  const index = (): void => {
+    functions = new Map();
+    classes = new Map();
+    const into = (map: Map<string, Set<string>>, key: string): Set<string> => {
+      let names = map.get(key);
+      if (!names) map.set(key, (names = new Set()));
+      return names;
+    };
+    for (const a of analyses) {
+      if (a.functions.length > 0) {
+        const names = into(functions, scopeKey(a));
+        for (const f of a.functions) names.add(nameOf(a, f.name));
+      }
+      if (a.classes.length > 0) {
+        const names = into(classes, projectKey(a));
+        for (const c of a.classes) names.add(nameOf(a, c.name));
+      }
+    }
+  };
+
+  const settle = (a: FileAnalysis, calls: CallInfo[]): void => {
+    if (!calls.some((c) => c.noiseNamed)) return;
+    if (!functions) index();
+    const declared = functions!.get(scopeKey(a));
+    const types = classes!.get(projectKey(a));
+    const kept = calls.filter((c) => {
+      if (!c.noiseNamed) return true;
+      const name = nameOf(a, c.name);
+      if (!declared?.has(name) || types?.has(name)) {
+        total.dropped++;
+        return false;
+      }
+      delete c.noiseNamed;
+      total.kept++;
+      return true;
+    });
+    calls.length = 0;
+    calls.push(...kept);
+  };
+
+  for (const a of analyses) {
+    for (const f of a.functions) settle(a, f.calls);
+    for (const c of a.classes) for (const m of c.methods) settle(a, m.calls);
+  }
+  return total;
+}
