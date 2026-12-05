@@ -246,7 +246,7 @@ function scopedTail(type: string): string {
  * `endLine`), and the type parameters it binds. A head closes at the `>` that balances its `<`, never one inside
  * parentheses (`template<int N = (A > B), class Player>`).
  */
-interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[] }
+interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean }
 
 function templateHeads(lines: readonly string[]): TemplateHead[] {
   const heads: TemplateHead[] = [];
@@ -273,7 +273,7 @@ function templateHeads(lines: readonly string[]): TemplateHead[] {
       }
       text += line.slice(0, closed + 1);
       const names = templateParameterNames(text.slice(1, -1));
-      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names });
+      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)) });
       i = k;
       break;
     }
@@ -285,12 +285,14 @@ function templateHeads(lines: readonly string[]): TemplateHead[] {
  * The lines as the class patterns read them: a template head written over several lines is blanked up to its closing
  * `>` (columns kept), so a parameter on a line of its own (`class Gearbox>` under `template <class Engine,`) is no
  * class `Gearbox`, and a class written after the head on its last line (`class Gearbox> struct Car {`) is still read.
- * A head on one line is left to the patterns, which read its `template<…>` prefix themselves.
+ * A head on one line is left to the patterns, which read its `template<…>` prefix themselves, unless it holds a template
+ * template parameter (`template <class T, template <class...> class Holder>`): the prefix pattern stops at the inner
+ * `>`, so such a head is blanked too and `class Holder` is no class.
  */
 function withoutSplitTemplateHeads(lines: readonly string[]): string[] {
   let out: string[] | undefined;
   for (const head of templateHeads(lines)) {
-    if (head.endLine === head.line) continue;
+    if (head.endLine === head.line && !head.nested) continue;
     out ??= [...lines];
     for (let row = head.line - 1; row < head.endLine - 1; row++) out[row] = " ".repeat(out[row]!.length);
     const last = out[head.endLine - 1]!;

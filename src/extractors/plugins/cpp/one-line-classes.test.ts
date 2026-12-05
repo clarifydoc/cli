@@ -127,3 +127,14 @@ struct Squad { void gather() {} }; void helperRun() { Roster r; r.tally(); }
     });
   });
 });
+
+describe.each(Object.entries(readers))("C++ one-line template template parameter (%s)", (_reader, read) => {
+  it("declares the struct and no class for the template parameter", () => {
+    const a = read(`template <typename T, template <typename...> class Holder> struct Garage {};
+template <typename T> class Car {};
+template <typename T, template <typename...> class Holder>
+class Pit { Holder<T> cars; };
+`, "src/garage.h");
+    expect(a.classes.map((c) => c.name)).toEqual(["Garage", "Car", "Pit"]);
+  });
+});
