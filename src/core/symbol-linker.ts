@@ -45,7 +45,7 @@ import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type I
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { argFit, bestOverload, type TypeHierarchy } from "./overload-args.js";
+import { argFit, bestOverload, possibleOverloads, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -1852,21 +1852,39 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
       const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, typeKey, (t) => typesOf().ancestors(t) !== null) : k));
-      const best = bestOverload(kinds, fits.map((o) => ({
+      const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
         // `T` (the same letter passed on, `Save(t)` inside the class, still matches exactly).
         types: o.params.map((p, a) => {
-          if (!p.type) return null;
+          // A parameter a template head left untyped but writes as a type over another (`std::unique_ptr<Base>&&`) still
+          // says what it takes, outermost: a pointer to a class is no such wrapper. Its arguments stay unread.
+          if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
           const key = typeKey(p.type);
           return o.typeParameters?.has(p.type.trim().replace(/\?$/, "")) && kinds[a] !== key ? null : key;
         }),
         variadic: o.variadic,
         // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
         ...(o.variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
-      })), typesOf(), fits[0]!.ranked);
+      }));
+      const best = bestOverload(kinds, candidates, typesOf(), fits[0]!.ranked);
       if (best >= 0) return { line: fits[best]!.line };
+      // A tie: the family is the overloads no argument's kind misfits.
+      const possible = possibleOverloads(kinds, candidates, typesOf(), fits[0]!.ranked).map((i) => fits[i]!);
+      return tied(possible.length > 0 ? possible : fits, fits[0]!.ranked);
     }
-    return fits.length > 1 ? { tie: fits.length, lines: fits.map((o) => o.line) } : undefined;
+    return tied(fits, fits[0]?.ranked);
+  };
+  /**
+   * The arguments cannot tell `family` apart. Where the language ranks overloads by how specialized they are (`ranked`,
+   * C++: a function with a parameter pack or a C `...` is the less specialized one) and fixed-arity overloads stand beside
+   * variable-arity ones, only the fixed ones are the family. One left is the choice; several are a tie, said as such. Where it
+   * does not (Java and C#, whose variable-arity call may pass an array whole) the family is every overload that fits.
+   */
+  const tied = (family: Overload[], ranked: boolean | undefined): { line: number } | { tie: number; lines: number[] } | undefined => {
+    const fixed = ranked ? family.filter((o) => !o.variadic) : family;
+    const left = fixed.length > 0 ? fixed : family;
+    if (left.length === 1 && family.length > 1) return { line: left[0]!.line };
+    return left.length > 1 ? { tie: left.length, lines: left.map((o) => o.line) } : undefined;
   };
   /** Whether the arguments chose one body; a tie is said (`SymbolLink.overloadsFit`) and left on the link the caller keeps. */
   const spanOwnerIndexes = new Map<string, OwnerIndex>();

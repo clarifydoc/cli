@@ -111,10 +111,24 @@ export interface OverloadParams {
  * argument unknown, no overload possible, or a tie at the top.
  */
 export function bestOverload(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked = false): number {
-  if (!argKinds.some((k) => k !== "?" && !k.startsWith("@"))) return -1;
+  return rank(argKinds, candidates, types, ranked).best;
+}
+
+/**
+ * The overloads (indexes into `candidates`) none of the arguments is known to misfit: where `bestOverload` finds a tie, the
+ * family the call can mean. Every candidate when no argument's kind is known.
+ */
+export function possibleOverloads(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked = false): number[] {
+  return rank(argKinds, candidates, types, ranked).possible;
+}
+
+function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: boolean): { best: number; possible: number[] } {
+  const all = candidates.map((_, i) => i);
+  if (!argKinds.some((k) => k !== "?" && !k.startsWith("@"))) return { best: -1, possible: all };
   let best = -1;
   let bestScore = -1;
   let tie = false;
+  const possible: number[] = [];
   candidates.forEach((o, i) => {
     let score = 0;
     for (let a = 0; a < argKinds.length; a++) {
@@ -123,11 +137,12 @@ export function bestOverload(argKinds: readonly string[], candidates: readonly O
       if (fit === 0) return;
       score += fit;
     }
+    possible.push(i);
     if (score > bestScore) {
       best = i;
       bestScore = score;
       tie = false;
     } else if (score === bestScore) tie = true;
   });
-  return tie ? -1 : best;
+  return { best: tie ? -1 : best, possible };
 }

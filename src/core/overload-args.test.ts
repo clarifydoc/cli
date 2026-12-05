@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { argFit, bestOverload, type TypeHierarchy } from "./overload-args.js";
+import { argFit, bestOverload, possibleOverloads, type TypeHierarchy } from "./overload-args.js";
 
 /** Car ← Van, Lorry implements an external `Serializable`. */
 const types: TypeHierarchy = {
@@ -70,5 +70,17 @@ describe("ranked conversions (C++)", () => {
     // `int` to `long` is a conversion, like `int` to `double`: the compiler calls `f(5)` ambiguous.
     expect(argFit("int", "long", types, true)).toBe(2);
     expect(bestOverload(["int"], [{ types: ["long"], variadic: false }, { types: ["double"], variadic: false }], types, true)).toBe(-1);
+  });
+});
+
+describe("possibleOverloads", () => {
+  const one = (...t: (string | null)[]) => ({ types: t, variadic: false });
+  it("keeps every overload no argument misfits where the arguments cannot tell them apart", () => {
+    // Two untyped parameters (a template's) tie; the one a `Car` argument misfits (`int`) is not the family.
+    expect(bestOverload(["Car"], [one(null), one(null), one("int")], types)).toBe(-1);
+    expect(possibleOverloads(["Car"], [one(null), one(null), one("int")], types)).toEqual([0, 1]);
+  });
+  it("is every overload where no argument's kind is known", () => {
+    expect(possibleOverloads(["?"], [one("int"), one("Car")], types)).toEqual([0, 1]);
   });
 });

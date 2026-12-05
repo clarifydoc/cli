@@ -166,6 +166,8 @@ function parseCppParam(paramText: string): ParamInfo | null {
 
   const arrayStripped = core.replace(/\s*\[[^\]]*\]\s*$/, "");
   const m = arrayStripped.match(/^(.+?)([*&\s])\s*([a-zA-Z_]\w*)\s*$/);
+  // A parameter pack (`Args&&... args`, an unnamed `Args&&...`) takes any number of arguments, none included.
+  const pack = /\.\.\.$/.test(m ? m[1]!.trimEnd() : arrayStripped.trimEnd());
   if (!m) {
     const stripped = stripCppType(arrayStripped);
     const written = rawCppParamType(arrayStripped);
@@ -173,6 +175,7 @@ function parseCppParam(paramText: string): ParamInfo | null {
       name: functionPointerParamName(arrayStripped) ?? "_",
       type: stripped,
       defaultValue,
+      ...(pack ? { variadic: true } : {}),
       ...(written && written !== stripped ? { typeAsWritten: written } : {}),
     };
   }
@@ -187,6 +190,7 @@ function parseCppParam(paramText: string): ParamInfo | null {
     name: m[3]!,
     type: stripped,
     defaultValue,
+    ...(pack ? { variadic: true } : {}),
     ...(written && written !== stripped ? { typeAsWritten: written } : {}),
   };
 }
