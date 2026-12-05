@@ -1642,6 +1642,12 @@ export interface CallInfo {
    */
   fallbackName?: string;
   /**
+   * The receiver type `fallbackName` is resolved with, where it differs from the call's own (a Rust
+   * `<Packet as ::protobuf::Message>::default_instance()`: the trait's member first, then the type's own). Unset, the
+   * fallback keeps `receiverType`.
+   */
+  fallbackReceiverType?: string;
+  /**
    * The string a call dispatches by, when the callee routes on a name rather
    * than calling it (`store.dispatch('contacts/get')`). A dispatch resolver
    * joins it to the handler registered under that name. Set by the plugin's

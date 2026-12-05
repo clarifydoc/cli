@@ -31,6 +31,8 @@ export interface PatternCallName {
   receiverIsElement?: true;
   /** The scan's name for a path named from an untyped head (`CallInfo.fallbackName`). */
   fallbackName?: string;
+  /** The receiver type the fallback name is resolved with (`CallInfo.fallbackReceiverType`). */
+  fallbackReceiverType?: string;
   /** A bare name the function binds itself — a parameter or a local it calls (`CallInfo.boundLocally`). */
   boundLocally?: true;
   /** A path call into a project module (`util::format()`): its leaf is no stdlib noise (`callRecorder`'s `keepNoise`). */
@@ -154,6 +156,7 @@ export function recordPatternCalls(
         ...(c.receiverCut ? { receiverCut: true } : {}),
         ...(c.receiverIsElement ? { receiverIsElement: true } : {}),
         ...(c.fallbackName ? { fallbackName: c.fallbackName } : {}),
+        ...(c.fallbackReceiverType ? { fallbackReceiverType: c.fallbackReceiverType } : {}),
         ...(c.keepNoise ? { keepNoise: true } : {}),
         ...(c.globalScope ? { globalScope: true } : {}),
       }

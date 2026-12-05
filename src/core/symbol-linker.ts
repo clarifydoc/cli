@@ -6889,8 +6889,8 @@ function resolveCallToDefinition(
   // A path named from a local whose type nothing states (`input.ColorOrder.Valid` off `input := m.meta.Input`) is
   // resolved as the scan names it when its head types nothing (`CallInfo.fallbackName`).
   if (!link && call.fallbackName) {
-    const { fallbackName, ...rest } = call;
-    link = resolveCallUnscoped(sourceFile, sourceSymbol, { ...rest, name: fallbackName }, analysis, ctx, reference);
+    const { fallbackName, fallbackReceiverType, ...rest } = call;
+    link = resolveCallUnscoped(sourceFile, sourceSymbol, { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) }, analysis, ctx, reference);
     if (link) link = { ...link, callName: call.name };
   }
   // A binding of a factory's result keeps its factory link: the function values its literal holds (`warmup.run`) are what

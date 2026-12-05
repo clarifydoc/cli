@@ -48,15 +48,16 @@ describe("Rust methods on a struct literal written over lines", () => {
 describe("Rust qualified-self calls are no bare calls (E-587)", () => {
   const SRC = `pub fn split(b: &[u8], club: &Club) -> u32 {
     let n = <[u8]>::chunks(b, 2).count() as u32;
-    n + <Club as Ranked>::rank(club) + <Club>::rank(club) + <[u8]>::chunk(b) + <T as Referee::Whistle<u8>>::blow(x) + <Club as Ranked>::Kit::import(x)
+    n + <Club as Ranked>::rank(club) + <Club>::rank(club) + <[u8]>::chunk(b) + <T as Referee::Whistle<u8>>::blow(x) + <Club as Ranked>::Kit::import(x) + <Kit as ::league::Ranked>::seed()
 }
 `;
+  // The trait's member, with a named self type as the fallback (its own impl, for a trait the project lacks); `Self`, a generic parameter and a reference state none.
+  const EXPECTED = [["Ranked.rank", "Ranked", "Club.rank", "Club"], ["Club.rank", "Club", undefined, undefined], ["Whistle.blow", "Referee::Whistle", undefined, undefined], ["Ranked.seed", "league::Ranked", "Kit.seed", "Kit"]];
+  const shape = (c: { name: string; receiverType?: string; fallbackName?: string; fallbackReceiverType?: string }) => [c.name, c.receiverType, c.fallbackName, c.fallbackReceiverType];
   it("regex reading: the trait's or the type's member, a slice's member is no call", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");
     const fn = extractWithRegex(SRC, "src/league.rs", "rust").functions.find((f) => f.name === "split")!;
-    expect(fn.calls.map((c) => [c.name, c.receiverType])).toEqual(
-      expect.arrayContaining([["Ranked.rank", "Ranked"], ["Club.rank", "Club"]]),
-    );
+    expect(fn.calls.map(shape)).toEqual(expect.arrayContaining(EXPECTED));
     expect(fn.calls.map((c) => c.name)).not.toContain("rank");
     expect(fn.calls.map((c) => c.name)).not.toContain("chunk");
     expect(fn.calls.map((c) => c.name)).not.toContain("chunks");
@@ -66,11 +67,20 @@ describe("Rust qualified-self calls are no bare calls (E-587)", () => {
   it("ANTLR reading: the same calls", async () => {
     const { readRust } = await import("./antlr.js");
     const fn = readRust(SRC).functions.find((f) => f.name === "split")!;
-    expect(fn.calls.map((c) => [c.name, c.receiverType])).toEqual(
-      expect.arrayContaining([["Ranked.rank", "Ranked"], ["Club.rank", "Club"], ["Whistle.blow", "Referee::Whistle"]]),
-    );
+    expect(fn.calls.map(shape)).toEqual(expect.arrayContaining(EXPECTED));
     const names = fn.calls.map((c) => c.name);
     for (const bare of ["rank", "chunk", "chunks", "blow", "import"]) expect(names).not.toContain(bare);
+  });
+
+  it("states no fallback for `Self`, a generic parameter or a reference", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const { readRust } = await import("./antlr.js");
+    for (const self of ["Self", "T", "&str"]) {
+      const src = `fn f(x: u8) -> u8 { <${self} as Ranked>::rank(x) }\n`;
+      for (const fn of [extractWithRegex(src, "src/league.rs", "rust").functions[0]!, readRust(src).functions[0]!]) {
+        expect(fn.calls.map(shape)).toEqual([["Ranked.rank", "Ranked", undefined, undefined]]);
+      }
+    }
   });
 
   it("regex reading: an arrow inside the self type does not hide the path", async () => {

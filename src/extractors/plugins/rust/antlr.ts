@@ -396,7 +396,9 @@ function pathCallName(callee: ParseTree): PatternCallName | null {
       const type = qualified.qualifiedPathType();
       if (!last) return null;
       const target = qualifiedSelfCall(type.type_().getText(), type.typePath()?.getText() ?? null, last.getText());
-      return target ? call(target.name, target.leafName, last.start!, target.receiverType) : null;
+      if (!target) return null;
+      const named = call(target.name, target.leafName, last.start!, target.receiverType);
+      return target.fallbackName ? { ...named, fallbackName: target.fallbackName, fallbackReceiverType: target.fallbackReceiverType } : named;
     }
     return null;
   }
