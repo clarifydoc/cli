@@ -34,6 +34,17 @@ export function extractVbProjectGlobals(lines: string[], classes: ClassInfo[], f
   return out;
 }
 
+/** The intrinsic members of a VB6 `Form` / `UserControl` / `PropertyPage` that a bare call in its code reaches (`Show`, `Refresh`, `Print`). */
+const VB6_FORM_MEMBERS = [
+  "Show", "Hide", "Refresh", "Print", "Move", "Cls", "SetFocus", "Circle", "Line", "PSet", "Point", "Scale", "ScaleX", "ScaleY",
+  "TextWidth", "TextHeight", "ZOrder", "Drag", "PopupMenu", "PrintForm", "OLEDrag", "SaveAs",
+];
+
+/** A VB6 form, user control or property page: the framework members a bare call reaches before any module procedure (`FileAnalysis.implicitMembers`). */
+export function extractVbImplicitMembers(_lines: string[], filePath: string): string[] {
+  return /\.(?:frm|ctl|pag|dsr)$/i.test(filePath) ? [...new Set(VB6_FORM_MEMBERS)] : [];
+}
+
 /** `Attribute VB_Name = "Helpers"`, else the file's stem. */
 function vbModuleName(lines: string[], filePath: string): string {
   for (const line of lines) {

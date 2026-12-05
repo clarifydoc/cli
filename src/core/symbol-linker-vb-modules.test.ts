@@ -202,4 +202,13 @@ End Class
     const caller = read("Caller.vb", "Public Class Caller\n    Public Sub RunA()\n        LogIt(\"x\")\n    End Sub\nEnd Class\n");
     expect(reach([modules, twin, caller], "Caller.RunA")).toEqual([]);
   });
+
+  it("leaves a framework base's members and a VB6 form's intrinsic members to their owner", () => {
+    const util = read("Util.vb", "Public Module Util\n    Public Sub Show()\n    End Sub\n    Public Sub Close()\n    End Sub\n    Public Sub Spare()\n    End Sub\nEnd Module\n");
+    const form = read("MainForm.vb", "Public Class MainForm\n    Inherits System.Windows.Forms.Form\n    Public Sub Run()\n        Show()\n        Close()\n        Spare()\n    End Sub\nEnd Class\n");
+    expect(reach([util, form], "MainForm.Run")).toEqual([]);
+    const bas = read("Mod.bas", "Attribute VB_Name = \"Mod\"\nPublic Sub Refresh()\nEnd Sub\nPublic Sub Show()\nEnd Sub\nPublic Sub Spare()\nEnd Sub\n");
+    const frm = read("Match.frm", "VERSION 5.00\nPrivate Sub cmdGo_Click()\n  Refresh\n  Show\n  Spare\nEnd Sub\n");
+    expect(reach([bas, frm], "cmdGo_Click")).toEqual(["Spare -> Mod.bas::Spare"]);
+  });
 });

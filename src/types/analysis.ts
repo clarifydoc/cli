@@ -865,6 +865,12 @@ export interface FileAnalysis {
    */
   projectGlobals?: ProjectGlobal[];
   /**
+   * Names a bare call in this file reaches on the file's own framework type, which the project does not declare (a VB6
+   * form's `Show`, `Refresh`, `Print`): such a call is the type's, never a project-global procedure of the name.
+   * Omitted for a file whose type has no such members.
+   */
+  implicitMembers?: string[];
+  /**
    * State-store modules this file registers by name (Vuex `modules: { contacts }`
    * in `createStore({…})` or in a module's own definition): the namespace a
    * dispatch key starts with → the identifier holding the module, as written.
@@ -1205,6 +1211,12 @@ export interface InlineModuleSpan {
 }
 
 /** A name a module binds at its top level and the lines it owns (`FileAnalysis.moduleNames`). */
+/** A server a file starts (`FileAnalysis.serverListens`): its line, and its port when a literal states it. */
+export interface ServerListen {
+  line: number;
+  port?: number;
+}
+
 /** A procedure in the project-wide scope (`FileAnalysis.projectGlobals`): the name a bare call writes, the symbol it is, and the module that also names it. */
 export interface ProjectGlobal {
   name: string;
@@ -1212,12 +1224,6 @@ export interface ProjectGlobal {
   symbol: string;
   /** The module's own name, which a qualified call may write before the procedure (`Helpers.LogIt`). */
   module?: string;
-}
-
-/** A server a file starts (`FileAnalysis.serverListens`): its line, and its port when a literal states it. */
-export interface ServerListen {
-  line: number;
-  port?: number;
 }
 
 export interface ModuleNameSpan {

@@ -106,6 +106,8 @@ export function extractWithRegex(
   if (packageName) analysis.packageName = packageName;
   const projectGlobals = spec.extractProjectGlobals?.(lines, analysis.classes, analysis.functions, filePath);
   if (projectGlobals && projectGlobals.length > 0) analysis.projectGlobals = projectGlobals;
+  const implicitMembers = spec.extractImplicitMembers?.(lines, filePath);
+  if (implicitMembers && implicitMembers.length > 0) analysis.implicitMembers = implicitMembers;
   const packageClause = spec.extractPackageClause?.(lines);
   if (packageClause) analysis.packageClause = packageClause;
   const messageHandlers = spec.extractMessageHandlers?.(lines);

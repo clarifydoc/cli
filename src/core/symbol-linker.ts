@@ -9395,7 +9395,7 @@ function directoryFunctionUncached(
 /**
  * The one procedure of the caller's sub-project and language that `FileAnalysis.projectGlobals` puts in the global
  * scope under `name` (bare call, `head` ""), or in module `head` (`Helpers.LogIt`). Two procedures of the name, a
- * caller whose own class (or a base) declares the name, and a parameter, local or field of the head's name decide
+ * caller whose own class (or a base, or a base the project does not declare) holds the name, a name the file's framework type holds (`implicitMembers`), and a parameter, local or field of the head's name decide
  * nothing: the caller's scopes come before the project's.
  */
 function projectGlobalMember(
@@ -9425,9 +9425,12 @@ function projectGlobalMember(
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const bound = (n: string) => !!callable && (callable.params.some((p) => key(p.name) === key(n)) || !!callable.localTypes?.some((l) => key(l.name) === key(n)));
   if (head === "" ? bound(name) : bound(head)) return null;
+  if (head === "" && analysis.implicitMembers?.some((m) => key(m) === key(name))) return null;
   const owner = callerClass(ctx, analysis, sourceSymbol, line);
   if (owner) {
     const cls = analysis.classes.find((c) => c.name === owner);
+    // A base the project does not declare (a framework `Form`) may hold the name: the bare call is its.
+    if (head === "" && cls?.extends && !typeFileFor(ctx, receiverTypeName(cls.extends, analysis.language) ?? cls.extends, analysis.filePath, analysis.projectId)) return null;
     const holds = (n: string) => !!cls && (cls.methods.some((m) => key(m.name) === key(n)) || cls.properties.some((p) => key(p.name) === key(n)));
     if (head === "" ? holds(name) || !!findMethodInClass(ctx, owner, analysis.filePath, name) : holds(head)) return null;
   }
