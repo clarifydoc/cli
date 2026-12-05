@@ -186,6 +186,54 @@ describe("http4s: routes joined through their mounts", () => {
     }
   });
 
+  it("does not give a local val's mount the prefix of a same-named router function elsewhere", async () => {
+    const scan = await scanFiles({
+      "build.sbt": 'name := "league"\n',
+      "league/Server.scala": [
+        "package league",
+        "import org.http4s.HttpRoutes",
+        "import org.http4s.server.Router",
+        "object Server {",
+        "  def build(s: S) = {",
+        '    val routes = HttpRoutes.of[IO] { case GET -> Root / "clubs" => Ok(1) }',
+        '    Router("/api" -> routes)',
+        "  }",
+        "}",
+      ].join("\n"),
+      "league/Admin.scala": [
+        "package league",
+        "import org.http4s.HttpRoutes",
+        "object Admin {",
+        "  def routes(s: S): HttpRoutes[IO] = HttpRoutes.of[IO] { case GET -> Root / \"stats\" => Ok(1) }",
+        "}",
+      ].join("\n"),
+    });
+    try {
+      const paths = scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}`).sort();
+      expect(paths).toContain("GET /stats");
+      expect(paths).not.toContain("GET /api/stats");
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("uses a package qualifier to pick between same-named router functions", async () => {
+    const mod = (pkg: string, path: string) =>
+      ["package " + pkg, "import org.http4s.HttpRoutes", "object ClubRoutes {", "  def apply[F[_]](): HttpRoutes[F] = HttpRoutes.of[F] {", `    case GET -> Root / "${path}" => Ok(1)`, "  }", "}"].join("\n");
+    const scan = await scanFiles({
+      "build.sbt": 'name := "league"\n',
+      "a/ClubRoutes.scala": mod("a", "home"),
+      "b/ClubRoutes.scala": mod("b", "away"),
+      "main/Main.scala": ["package main", "import org.http4s.server.Router", "object Main {", '  def app = Router("/one" -> a.ClubRoutes(), "/two" -> b.ClubRoutes())', "}"].join("\n"),
+    });
+    try {
+      const paths = scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}`).sort();
+      expect(paths).toEqual(["GET /one/home", "GET /two/away"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
   it("reads the sample fixture", async () => {
     const scan = await scanFiles({}, { copyFrom: "test-fixtures/sample-scala-http4s" });
     try {

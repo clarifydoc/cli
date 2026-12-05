@@ -443,8 +443,22 @@ export const http4sRouterResolver: RouteResolver = {
         const segs = callee.split(".");
         for (let k = 0; k < segs.length; k++) {
           if (k > 0 && /^[A-Z]/.test(segs[k - 1]!)) break;
-          const keys = keysNamed(segs.slice(k).join("."));
+          let keys = keysNamed(segs.slice(k).join("."));
           if (keys.length === 0) continue;
+          // An unqualified lowercase name is a local val or def: only the caller's own file declares it.
+          if (segs.length === 1 && /^[a-z]/.test(callee)) {
+            keys = keys.filter((key) => key.startsWith(`${caller.filePath}#`));
+            return keys.length === 1 ? keys[0]! : null;
+          }
+          // A dropped package qualifier narrows to the files whose path holds it.
+          if (k > 0) {
+            const quals = segs.slice(0, k);
+            const byPath = keys.filter((key) => {
+              const dirs = key.slice(0, key.indexOf("#")).split("/").slice(0, -1);
+              return quals.some((q) => dirs.includes(q));
+            });
+            if (byPath.length > 0) keys = byPath;
+          }
           const own = keys.filter((key) => key.startsWith(`${caller.filePath}#`));
           if (own.length === 1) return own[0]!;
           const same = keys.filter((key) => project.get(key.slice(0, key.indexOf("#"))) === caller.projectId);
