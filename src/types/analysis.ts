@@ -4853,7 +4853,7 @@ export type SymbolLinkStrategy =
    * locals, parameters, fields, lists and returns, to the cell the call invokes. Never EXTRACTED.
    */
   | "value-flow"
-  /** A closure that pops a dialog's answer, linked to the method awaiting the dialog (`CallInfo.resumes`); INFERRED. */
+  /** A closure that pops a dialog's answer, linked to the method awaiting the dialog (`CallInfo.linkAs`, strategy `dialog-result`); INFERRED. */
   | "dialog-result"
   // ── Outer pipeline (symbol-linker.ts `buildSymbolLinks`) ──
   /** Frontend route → the component file its handler names. */

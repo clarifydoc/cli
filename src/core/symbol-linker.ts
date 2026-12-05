@@ -12862,11 +12862,6 @@ function includersOf(ctx: LinkContext, file: string): readonly string[] {
   return ctx.includers.get(file) ?? [];
 }
 
-/**
- * A bare call in an included file that the file does not define (a copybook's `PERFORM CLEAR-PITCH`): the paragraph
- * is the includer's, so each file that includes it and defines the name is reached — one link per such file, never
- * one for a file that merely includes it without defining the name. Only a call nothing else resolved.
- */
 /** `CallInfo.linkAs` on the link its call yielded: strategy and relation replace, confidence only weakens. */
 export function stampLinkAs(link: SymbolLink, as: NonNullable<CallInfo["linkAs"]>): SymbolLink {
   const stamped: SymbolLink = { ...link };
@@ -12876,6 +12871,11 @@ export function stampLinkAs(link: SymbolLink, as: NonNullable<CallInfo["linkAs"]
   return stamped;
 }
 
+/**
+ * A bare call in an included file that the file does not define (a copybook's `PERFORM CLEAR-PITCH`): the paragraph
+ * is the includer's, so each file that includes it and defines the name is reached — one link per such file, never
+ * one for a file that merely includes it without defining the name. Only a call nothing else resolved.
+ */
 function includedByLinks(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): SymbolLink[] {
   if (call.kind !== "internal" || call.entry || call.passed || call.read || call.name.includes(".") || !textualInclude(analysis.language)) return [];
   // The includers that define the name depend on the file and the name only; a copybook called from many paragraphs asks once.
