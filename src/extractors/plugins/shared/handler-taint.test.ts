@@ -175,6 +175,31 @@ ${guard}
     expect(await polarity("csharp", "A.cs", `class A { void M() { if (id?.StartsWith("club-") == true) {} } }`, "id")).toBe(false);
   });
 
+  it("reads a guard in an initializer by the rules of any guard, where a later root reads its flag", async () => {
+    // Two condition roots, as a spec's `condition` hook names them (`if ok := …; !ok`): the first statement of the source is
+    // the initializer, the `if`'s condition the root that reads the flag. Python stands in for the grammar shapes.
+    const polarity = async (src: string, name: string): Promise<boolean> => {
+      const top = (await parseSource(src, "python" as never, "app/views.py"))!.rootNode.namedChildren;
+      const roots = [top[0]!.namedChildren[0]!, top[1]!.childForFieldName("condition")!];
+      return negatedGuard(roots, roots.map((r) => r.text).join("; "), undefined, name);
+    };
+    const plain = async (src: string, name: string): Promise<boolean> => {
+      const cond = (await parseSource(src, "python" as never, "app/views.py"))!.rootNode.namedChildren[0]!.childForFieldName("condition")!;
+      return negatedGuard([cond], cond.text, undefined, name);
+    };
+    // A `not in` counts at the comparison the flag is an operand of; the enclosing one tests that comparison's result.
+    expect(await polarity("ok = club in ALLOWED\nif (ok not in FLAGS) not in MARKS:\n    pass\n", "club")).toBe(true);
+    expect(await plain("if (club not in ALLOWED) not in MARKS:\n    pass\n", "club")).toBe(true);
+    // A guard that is no call is the node that holds its text: the string's content, not the string with its `f` prefix,
+    // which names no variable, so the guard on `f` itself decides.
+    expect(await polarity(String.raw`ok = names[f"isValid(x) \n"]` + "\nif not ok and is_valid(f):\n    pass\n", "f")).toBe(false);
+    expect(await plain(String.raw`if not names[f"isValid(x) \n"] and is_valid(f):` + "\n    pass\n", "f")).toBe(false);
+    // The negation on the flag's own receiver counts once: the call around the flag is not the guard.
+    const top = (await parseSource(`ok = isValidClub(club); if (!ok!.valueOf()) {}`, "typescript" as never, "src/a.ts"))!.rootNode.namedChildren;
+    const roots = [top[0]!.namedChildren[0]!, top[1]!.childForFieldName("condition")!];
+    expect(negatedGuard(roots, roots.map((r) => r.text).join("; "), undefined, "club")).toBe(true);
+  });
+
   it("reads Python guard polarity from the condition tree", async () => {
     const view = (guard: string) => `
 @app.route("/clubs")

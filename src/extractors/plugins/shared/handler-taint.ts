@@ -212,32 +212,9 @@ function rootAt(roots: readonly Node[], at: number, count = roots.length): { roo
 }
 
 /**
- * Whether the guard matched at text offset `at` (`len` long) of the condition `roots` is negated: an odd number of
- * negating unary nodes (`!`, `not`) between the guard call and the condition's root, flipped by a comparison with
- * `false` and by a `not in` operator. The climb stops at the arguments of an enclosing call (`!f(valid(x))` is not a
- * negated guard). One descent and one climb: no text is scanned.
- */
-function negatedAt(roots: readonly Node[], at: number, isIn: boolean): boolean {
-  const hit = rootAt(roots, at);
-  if (!hit) return false;
-  const { root, base } = hit;
-  let n = deepestAt(root, at - base);
-  let negated = false;
-  for (;;) {
-    if (negates(n)) negated = !negated;
-    else if (isIn && /comparison/.test(n.type) && n.children.some((c) => !c.isNamed && /^not\s+in$/.test(c.text))) negated = !negated;
-    if (n.id === root.id) break;
-    const parent = n.parent;
-    if (!parent || /argument/.test(parent.type)) break;
-    if (comparesToFalse(parent, n)) negated = !negated;
-    n = parent;
-  }
-  return negated;
-}
-
-/**
  * The text offset where the flag a guard in an initializer binds is read by a later root (`if _, ok := allowed[x]; !ok`:
  * the guard is the lookup, its answer is `ok`, negated where `ok` is read), or null when the guard is not an initializer's.
+ * `readGuards` reads the guard's polarity at this offset, in the same walk as every other guard.
  */
 function boundFlagAt(roots: readonly Node[], at: number): number | null {
   const hit = rootAt(roots, at, roots.length - 1);
@@ -271,17 +248,9 @@ function findName(root: Node, name: string): number | null {
   return null;
 }
 
-/** The call (or, for `x in ALLOWED`, the comparison) the guard at `at` belongs to, for reading which names it mentions. */
-function guardNode(roots: readonly Node[], at: number): Node | null {
-  const found = rootAt(roots, at);
-  if (!found) return null;
-  const hit = deepestAt(found.root, at - found.base);
-  for (let n: Node | null = hit; n; n = n.parent) {
-    if (/call|invocation/.test(n.type)) return n;
-    if (n.id === found.root.id) break;
-  }
-  return hit.parent ?? hit;
-}
+/** What a stop of `readGuards` reads: the guard's call, its polarity, or both. */
+const READ_CALL = 1;
+const READ_POLARITY = 2;
 
 /** One guard call of a condition: the call (or comparison) it is, for reading the names it mentions, and whether it is negated. */
 interface Guard { call: Node | null; negated: boolean }
@@ -316,6 +285,9 @@ function globalOf(re: RegExp): RegExp {
  * Every guard call of the condition `roots` (`cond` is their text joined by `; `) with its polarity, read from the tree in one
  * walk: the parity of negating nodes from the root down is carried along the stack, so a guard costs its own work and not its
  * depth (a chain of ten thousand `&&` guards is one pass). A spec's own guard is read the same way when no shared shape is there.
+ * A guard in an initializer is two stops of the same walk: its call is read where it is, its polarity where a later root reads
+ * the flag it binds (`boundFlagAt`). At either kind of stop a `not in` counts at the nearest comparison only, the one whose
+ * operand the stop is: an enclosing comparison tests that comparison's result, not the guard.
  */
 function readGuards(roots: readonly Node[], cond: string, own: RegExp | undefined): Guard[] {
   let matches = [...cond.matchAll(GUARD_RE_ALL)];
@@ -329,15 +301,20 @@ function readGuards(roots: readonly Node[], cond: string, own: RegExp | undefine
     base += r.text.length + 2;
   }
   const lastBase = bases[roots.length - 1] ?? 0;
-  const walked: number[] = [];
+  /** The walk's stops in text order: the guard read there, the offset, and what is read (`READ_CALL`, `READ_POLARITY` or both). */
+  const stops: Array<{ i: number; at: number; read: number }> = [];
   matches.forEach((m, i) => {
     const at = m.index ?? 0;
     const flag = roots.length > 1 && at < lastBase ? boundFlagAt(roots, at) : null;
-    if (flag !== null) out[i] = { call: guardNode(roots, at), negated: negatedAt(roots, flag, /^in\s/.test(m[0])) };
-    else walked.push(i);
+    if (flag === null) stops.push({ i, at, read: READ_CALL | READ_POLARITY });
+    else {
+      out[i] = { call: null, negated: false };
+      stops.push({ i, at, read: READ_CALL }, { i, at: flag, read: READ_POLARITY });
+    }
   });
+  if (stops.length > matches.length) stops.sort((a, b) => a.at - b.at);
   let p = 0;
-  for (let ri = 0; ri < roots.length && p < walked.length; ri++) {
+  for (let ri = 0; ri < roots.length && p < stops.length; ri++) {
     const root = roots[ri]!;
     const rootBase = bases[ri]!;
     const nodes: Node[] = [];
@@ -362,13 +339,18 @@ function readGuards(roots: readonly Node[], cond: string, own: RegExp | undefine
       callAt.push(/call|invocation/.test(n.type) ? k : (callAt[k - 1] ?? -1));
     };
     push(root);
-    while (nodes.length && p < walked.length) {
+    while (nodes.length && p < stops.length) {
       const k = nodes.length - 1;
       const n = nodes[k]!;
       if (n.childCount === 0 && cursor[k] === 0) {
         const end = rootBase + (n.endIndex - root.startIndex);
-        while (p < walked.length && (matches[walked[p]!]!.index ?? 0) < end) {
-          const i = walked[p++]!;
+        while (p < stops.length && stops[p]!.at < end) {
+          const { i, read } = stops[p++]!;
+          const c = callAt[k]!;
+          if (!(read & READ_POLARITY)) {
+            out[i]!.call = c >= 0 ? nodes[c]! : (nodes[k - 1] ?? n);
+            continue;
+          }
           const b = bound[k]!;
           let negated = (parity[k]! ^ (b > 0 ? parity[b - 1]! : 0) ^ flips[b]!) === 1;
           if (/^in\s/.test(matches[i]![0])) {
@@ -379,7 +361,11 @@ function readGuards(roots: readonly Node[], cond: string, own: RegExp | undefine
               }
             }
           }
-          const c = callAt[k]!;
+          if (!(read & READ_CALL)) {
+            // A flag's stop: the call around the flag is not the guard, so its receiver is not the guard's either.
+            out[i]!.negated = negated;
+            continue;
+          }
           if (c >= 0 && receiverNegated(nodes[c]!)) negated = !negated;
           out[i] = { call: c >= 0 ? nodes[c]! : (nodes[k - 1] ?? n), negated };
         }
