@@ -22,7 +22,9 @@ import { buildAuth, type GuardAttr } from "../../shared/route-metadata.js";
  * The `fn:` marker lives only during the pass: at its end every row it collected loses `owner` (served, kept
  * uncalled, or dropped-dead's neighbours), since the symbol linker reads `owner` as a class name.
  * `skipPlain` leaves a function whose every call hands on the bare root as written; `served` tells the plugin which
- * calls reached a function this pass composed.
+ * calls reached a function this pass composed. A plugin that reads its calls itself (Rust's nests) hands them in
+ * through `calls`; `maxPlacements`, `maxDepth` and `keepRootPlacement` bound and shape the fan-out of a function
+ * served at several prefixes, in this one place.
  */
 
 export const ROUTER_CALL = "router-call";
@@ -65,6 +67,20 @@ export interface RouterFunctionRules {
   skipPlain?: boolean;
   /** Called once per call that reaches a function this pass serves (not a skipped one), with the file the call is in. */
   served?(call: RouteFact, caller: FileAnalysis): void;
+  /**
+   * Calls the plugin reads itself instead of stating a `router-call` fact (Rust's nests are read from one fact per file
+   * and joined to their callee by module path): each is a `RouterCall` made by `owner` in `caller`, composed like a fact.
+   */
+  calls?(): Iterable<{ caller: FileAnalysis; owner?: string; call: RouterCall }>;
+  /**
+   * The most distinct prefixes one function is served under, and the longest chain of calls read. A function placed past
+   * either leaves its routes as written, and one reached through a chain longer than `maxDepth` is taken as placed at
+   * the root there. Absent: no limit (a cycle is cut at the function that closes it either way).
+   */
+  maxPlacements?: number;
+  maxDepth?: number;
+  /** True: a placement at the bare root with no guards leaves a row as written, as `skipPlain` does for a whole function. */
+  keepRootPlacement?: true;
 }
 
 export const joinRoutePrefix = (prefix: string, path: string): string => "/" + (prefix + "/" + path).split("/").filter(Boolean).join("/");
@@ -125,16 +141,17 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
   const keysNamed = (fn: string) => [...(byName.get(fn) ?? [])];
 
   const incoming = new Map<string, Array<{ from: string | null; file: string; prefix: string; guards: GuardAttr[]; fact: RouteFact; caller: FileAnalysis }>>();
+  const addCall = (a: FileAnalysis, f: RouteFact): void => {
+    const call = f.data as RouterCall;
+    const target = rules.target(call.callee, a, keysNamed);
+    if (!target) return;
+    const from = call.relative && f.owner ? `${rules.unitOf(a.filePath)}#${f.owner}` : null;
+    (incoming.get(target) ?? incoming.set(target, []).get(target)!).push({ from, file: a.filePath, prefix: call.prefix, guards: call.guards, fact: f, caller: a });
+  };
   for (const a of analyses) {
-    for (const f of a.routeFacts ?? []) {
-      if (f.kind !== ROUTER_CALL) continue;
-      const call = f.data as RouterCall;
-      const target = rules.target(call.callee, a, keysNamed);
-      if (!target) continue;
-      const from = call.relative && f.owner ? `${rules.unitOf(a.filePath)}#${f.owner}` : null;
-      (incoming.get(target) ?? incoming.set(target, []).get(target)!).push({ from, file: a.filePath, prefix: call.prefix, guards: call.guards, fact: f, caller: a });
-    }
+    for (const f of a.routeFacts ?? []) if (f.kind === ROUTER_CALL) addCall(a, f);
   }
+  for (const c of rules.calls?.() ?? []) addCall(c.caller, { kind: ROUTER_CALL, line: 0, ...(c.owner ? { owner: c.owner } : {}), data: c.call });
   // Functions left as written: every call hands on the root.
   const plain = new Set<string>();
   if (rules.skipPlain) {
@@ -160,22 +177,30 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
 
   const memo = new Map<string, Mount[]>();
   const onStack = new Set<string>();
-  const mounts = (key: string): Mount[] => {
+  const root = (): Mount[] => [{ prefix: "", guards: [], files: [] }];
+  /** Functions whose placements passed `maxPlacements`: their routes stay as written. */
+  const unplaced = new Set<string>();
+  const mounts = (key: string, depth = 0): Mount[] => {
     const cached = memo.get(key);
     if (cached) return cached;
     const edges = incoming.get(key);
-    if (!edges || onStack.has(key)) return [{ prefix: "", guards: [], files: [] }];
+    if (!edges || onStack.has(key) || (rules.maxDepth !== undefined && depth > rules.maxDepth)) return root();
     onStack.add(key);
     const out: Mount[] = [];
     for (const e of edges) {
       if (e.from && isDead(e.from)) continue;
-      for (const b of e.from ? mounts(e.from) : [{ prefix: "", guards: [], files: [] }]) {
+      for (const b of e.from ? mounts(e.from, depth + 1) : root()) {
         out.push({ prefix: joinRoutePrefix(b.prefix, e.prefix), guards: [...b.guards, ...e.guards], files: [...b.files, ...e.guards.map(() => e.file)] });
       }
     }
     onStack.delete(key);
     const seen = new Set<string>();
     const uniq = out.filter((m) => (seen.has(m.prefix) ? false : (seen.add(m.prefix), true)));
+    if (rules.maxPlacements !== undefined && uniq.length > rules.maxPlacements) {
+      unplaced.add(key);
+      memo.set(key, root());
+      return memo.get(key)!;
+    }
     memo.set(key, uniq);
     return uniq;
   };
@@ -187,8 +212,13 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
       continue;
     }
     const at = mounts(key);
+    const asWritten = unplaced.has(key);
     for (const a of files) {
-      a.routes = a.routes.flatMap((r): RouteInfo[] => (r.owner === owner ? at.map((m) => withMount(r, m, rules)) : [r]));
+      a.routes = a.routes.flatMap((r): RouteInfo[] => {
+        if (r.owner !== owner) return [r];
+        if (asWritten) return [r];
+        return at.map((m) => (rules.keepRootPlacement && (m.prefix === "" || m.prefix === "/") && m.guards.length === 0 ? r : withMount(r, m, rules)));
+      });
     }
   }
 }

@@ -27,3 +27,51 @@ describe("router functions: the owner marker lives only during the pass", () => 
     expect(garage.routes.some((r) => r.owner !== undefined)).toBe(false);
   });
 });
+
+describe("router functions: calls a plugin reads itself, and the limits on placements", () => {
+  const rel = (callee: string, prefix: string) => ({ callee, prefix, relative: true, guards: [] });
+  const abs = (callee: string, prefix: string) => ({ callee, prefix, relative: false, guards: [] });
+  const keyed = { unitOf: (p: string) => p, target: (c: string) => c };
+
+  it("composes calls handed in as input through the function each sits in", () => {
+    const league = file("league.rs", [route("/table", "fn:league_routes")]);
+    const main = file("main.rs", []);
+    resolveRouterFunctions([league, main], {
+      ...keyed,
+      calls: () => [
+        { caller: main, owner: "api", call: abs("main.rs#api", "/v1") },
+        { caller: main, call: abs("main.rs#api", "/v2") },
+        { caller: main, owner: "api", call: rel("league.rs#league_routes", "/league") },
+      ],
+    });
+    expect(league.routes.map((r) => r.path).sort()).toEqual(["/v1/league/table", "/v2/league/table"]);
+  });
+
+  it("leaves a function placed past maxPlacements as written, and a chain past maxDepth at the root there", () => {
+    const mk = () => file("league.rs", [route("/table", "fn:league_routes")]);
+    const main = file("main.rs", []);
+    const wide = mk();
+    const prefixes = ["/a", "/b", "/c"];
+    resolveRouterFunctions([wide, main], { ...keyed, maxPlacements: 2, calls: () => prefixes.map((p) => ({ caller: main, call: abs("league.rs#league_routes", p) })) });
+    expect(wide.routes.map((r) => r.path)).toEqual(["/table"]);
+    const deep = mk();
+    resolveRouterFunctions([deep, main], {
+      ...keyed,
+      maxDepth: 1,
+      calls: () => [
+        { caller: main, call: abs("main.rs#outer", "/top") },
+        { caller: main, owner: "outer", call: rel("main.rs#inner", "/mid") },
+        { caller: main, owner: "inner", call: rel("league.rs#league_routes", "/low") },
+      ],
+    });
+    expect(deep.routes.map((r) => r.path)).toEqual(["/mid/low/table"]);
+  });
+
+  it("keepRootPlacement leaves a row alone when the only placement is the bare root", () => {
+    const league = file("league.rs", [route("/table/", "fn:league_routes")]);
+    const main = file("main.rs", []);
+    resolveRouterFunctions([league, main], { ...keyed, keepRootPlacement: true, calls: () => [{ caller: main, call: abs("league.rs#league_routes", "") }] });
+    expect(league.routes.map((r) => r.path)).toEqual(["/table/"]);
+  });
+});
+

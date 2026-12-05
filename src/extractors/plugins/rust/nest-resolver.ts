@@ -4,6 +4,7 @@ import type { RouteResolver } from "../../route-resolvers/base.js";
 import type { ProjectContext } from "../../../types/project.js";
 import { RUST_NEST_FACT, type RustNestFacts } from "./routes.js";
 import { moduleOf, resolvePath } from "./rocket-mounts.js";
+import { resolveRouterFunctions, type RouterCall } from "../shared/router-functions.js";
 
 /**
  * axum `.nest("/api", api::routes())` and actix `.configure(routes::cfg)` whose
@@ -143,42 +144,34 @@ export const rustNestResolver: RouteResolver = {
       return null;
     };
 
-    /** Every nest naming one (file, root fn): `file\0fn` → distinct prefixes with the nest that carries them. */
-    const incoming = new Map<string, Array<{ prefix: string; from: Entry; owner: string }>>();
+    // Each nest becomes a call of the shared router-function pass (../shared/router-functions.ts): a fn's routes are
+    // served at every prefix the nests reaching it compose, chained through the fn each nest sits in. A nest inside a
+    // same-file chain is made by that chain's outermost fn (`rootOf`) and carries the chain's prefix, which the routes
+    // already hold. `callee` is the key the pass joins on, already resolved here by module path.
+    const keyOf = (e: Entry, fn: string) => `${e.file.filePath}#${fn}`;
+    const calls: Array<{ caller: FileAnalysis; owner?: string; call: RouterCall }> = [];
     for (const e of entries) {
       for (const call of e.facts.calls) {
         const t = target(call.callee, e);
         if (!t || localOf(t.entry, t.fn)) continue; // a fn a same-file nest also names is left to that nest
-        const key = `${t.entry.file.filePath}\0${t.fn}`;
-        const list = incoming.get(key) ?? incoming.set(key, []).get(key)!;
-        list.push({ prefix: call.prefix, from: e, owner: call.owner });
+        const up = rootOf(e, call.owner);
+        calls.push({ caller: e.file, ...(up.root ? { owner: up.root } : {}), call: { callee: keyOf(t.entry, t.fn), prefix: up.prefix + call.prefix, relative: up.root !== "", guards: [] } });
       }
     }
-
-    /**
-     * Every distinct full prefix a root fn is mounted at: each incoming nest composed with the prefixes its own fn is
-     * mounted at. A fn nothing nests has the one prefix "" (its routes stay as written); a chain deeper than `MAX_NEST_DEPTH` or one
-     * placed at too many prefixes is left as written.
-     */
-    const totalsFor = (e: Entry, root: string, depth = 0): string[] => {
-      const list = incoming.get(`${e.file.filePath}\0${root}`);
-      if (!list || depth > MAX_NEST_DEPTH) return [""];
-      const out = new Set<string>();
-      for (const n of list) {
-        const up = rootOf(n.from, n.owner);
-        for (const above of totalsFor(n.from, up.root, depth + 1)) out.add(above + up.prefix + n.prefix);
-        if (out.size > MAX_PLACEMENTS) return [""];
-      }
-      return [...out];
-    };
-
     for (const e of entries) {
-      e.file.routes = e.file.routes.flatMap((r) => {
+      for (const r of e.file.routes) {
         const owner = e.facts.owners[r.line ?? 0];
-        if (owner === undefined || owner === "") return [r];
-        const adds = totalsFor(e, rootOf(e, owner).root);
-        return adds.map((add) => add === "" ? r : { ...r, path: `${add.replace(/(?<!\/)\/+$/, "")}/${r.path.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/" });
-      });
+        if (owner === undefined || owner === "" || r.owner !== undefined) continue;
+        r.owner = `fn:${rootOf(e, owner).root}`;
+      }
     }
+    resolveRouterFunctions(analyses, {
+      unitOf: (file) => file,
+      target: (callee) => callee,
+      calls: () => calls,
+      maxPlacements: MAX_PLACEMENTS,
+      maxDepth: MAX_NEST_DEPTH,
+      keepRootPlacement: true,
+    });
   },
 };
