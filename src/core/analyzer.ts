@@ -150,7 +150,7 @@ import { isDockerAvailable } from "../lsp/docker-runner.js";
 import { getConfigsForLanguages } from "../lsp/lsp-configs.js";
 import { computeParamOrigins } from "./param-origins.js";
 import { computeParamColumns, fillParamColumnEntities } from "./param-columns.js";
-import { moveInheritedCallsToSubclasses, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
+import { joinInheritedAndHttpLinks, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
 import { aggregateTypeBlast, buildClassGraph } from "./data-model-blast.js";
 import { buildDataAccessGraph, attributeDataAccessToSymbols, entityMatcher } from "./data-access-graph.js";
 import {
@@ -1883,11 +1883,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const apiSymbolLinks = synthesizeApiRouteSymbolLinks(apiRouteLinks, allAnalyses, symbolLinks);
   // The receiver class a call into a mixin ran on, for its own-receiver accesses — before `viaType` is dropped below.
   const mixinReceivers = allAnalyses.some((a) => a.dataSources?.some((d) => d.mixinSelf)) ? captureMixinReceivers(symbolLinks) : null;
-  const inheritedLinks = moveInheritedCallsToSubclasses(symbolLinks, apiSymbolLinks, allAnalyses);
-  if (apiSymbolLinks.length > 0) {
-    symbolLinks = dedupSymbolLinksAppend(symbolLinks, [...inheritedLinks, ...apiSymbolLinks]);
-    progress.detail(`  API→handler trace links: ${apiSymbolLinks.length}`);
-  }
+  symbolLinks = joinInheritedAndHttpLinks(symbolLinks, apiSymbolLinks, allAnalyses);
+  if (apiSymbolLinks.length > 0) progress.detail(`  API→handler trace links: ${apiSymbolLinks.length}`);
 
   // A "database" data source recognised by method name whose call the linker
   // resolves into the project's own code (an API client, a service, an

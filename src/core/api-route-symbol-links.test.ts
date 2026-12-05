@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { handlerKeyByName, routeHandlerKey, moveInheritedCallsToSubclasses, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
+import { handlerKeyByName, routeHandlerKey, moveInheritedCallsToSubclasses, joinInheritedAndHttpLinks, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
 import type { ApiRouteLink, FileAnalysis, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
 
 /**
@@ -195,6 +195,21 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     expect(click).toEqual({ ...click, targetFile: "web/api/trainingplans.ts", targetSymbol: "TrainingPlanAPI.createOne", targetLine: 3 });
     expect("viaType" in click).toBe(false);
     expect([other.targetSymbol, "viaType" in other]).toEqual(["BaseCRUDAPI.createOne", false]);
+  });
+
+  it("lists a call once when two subclasses reached its inherited method and neither has a request of its own", () => {
+    const base = {
+      sourceFile: "web/Club.vue", sourceSymbol: "load", sourceLine: 9, callName: "api.getAll",
+      targetFile: "web/api/base.ts", targetSymbol: "BaseCRUDAPI.getAll", targetLine: 5, confidence: "INFERRED" as const, strategy: "injection" as const,
+    };
+    const links: SymbolLink[] = [
+      { ...base, viaType: "ClubAPI", viaTypeFile: "web/api/clubs.ts" },
+      { ...base, viaType: "GuestClubApi", viaTypeFile: "web/api/guest.ts" },
+      { ...base, sourceSymbol: "other", viaType: "ClubAPI", viaTypeFile: "web/api/clubs.ts" },
+    ];
+    const joined = joinInheritedAndHttpLinks(links, [], []);
+    expect(joined.map((l) => `${l.sourceSymbol} → ${l.targetSymbol}`)).toEqual(["load → BaseCRUDAPI.getAll", "other → BaseCRUDAPI.getAll"]);
+    expect(joined.some((l) => "viaType" in l)).toBe(false);
   });
 
   it("skips AMBIGUOUS links and top-level (unanchored) calls", () => {
