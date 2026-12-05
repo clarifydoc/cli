@@ -18,6 +18,8 @@ export const DEFAULT_COMPLEXITY: LanguageComplexitySpec = {
     "arrow_function", "function_expression", "function_declaration",
     "generator_function", "generator_function_declaration", "method_definition",
   ]),
+  // A default value that is a function (`read = (p) => { try … }`) belongs to that function, not to its owner.
+  parameterListNodes: new Set(["formal_parameters"]),
 };
 
 /**

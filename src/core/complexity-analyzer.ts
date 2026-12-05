@@ -40,18 +40,26 @@ const ELSE_LIKE = /^else|^elif|else_if|elseif/;
  *    adding anything itself. The function's OWN node is exempt: `findBodyNode`
  *    may hand back an enclosing node (the `program` when the function fills the
  *    file, a class body, …), so the first nesting node that starts on the
- *    declaration row is taken to be the function and not charged.
+ *    declaration row is taken to be the function and not charged;
+ *  - a function literal inside a parameter list (`read = (p) => { try … }`, a
+ *    Python `lambda`, a Kotlin lambda default) is its own function: its
+ *    branches are not its owner's — the graph never draws a parameter list, so
+ *    the two numbers would otherwise disagree (`spec.parameterListNodes`).
  */
 function measureBody(root: TSNode, declRow: number, spec: LanguageComplexitySpec): BodyMetrics {
   const branchSet = spec.branchNodes;
   const logicalOps = spec.logicalOps;
   const nestingSet = spec.nestingNodes;
+  const parameterLists = spec.parameterListNodes;
   const m: BodyMetrics = { branches: 0, cognitive: 0, nestingDepth: 0 };
   let selfSeen = false;
 
-  function walk(n: TSNode, depth: number, parentType: string | null) {
+  function walk(n: TSNode, depth: number, parentType: string | null, inParameters: boolean) {
     let childDepth = depth;
     const type = n.type;
+    // A function written as a parameter's default is not this function's.
+    if (inParameters && nestingSet !== undefined && nestingSet.has(type)) return;
+    const parametersBelow = inParameters || (parameterLists !== undefined && parameterLists.has(type));
 
     if (branchSet.has(type)) {
       m.branches++;
@@ -92,11 +100,11 @@ function measureBody(root: TSNode, declRow: number, spec: LanguageComplexitySpec
     }
 
     for (const child of n.children) {
-      walk(child, childDepth, type);
+      walk(child, childDepth, type, parametersBelow);
     }
   }
 
-  walk(root, 0, null);
+  walk(root, 0, null, false);
   return m;
 }
 

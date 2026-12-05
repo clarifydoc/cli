@@ -197,6 +197,7 @@ export const pythonMeta: LanguagePluginMeta = {
     ]),
     logicalOps: new Set(["and", "or"]),
     nestingNodes: new Set(["lambda", "function_definition"]),
+    parameterListNodes: new Set(["parameters", "lambda_parameters"]),
   },
   // Python's statements are the C-family ones under different names, plus two
   // shapes no C-family grammar has: an `elif` chain flattened onto the parent

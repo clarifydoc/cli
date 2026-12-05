@@ -544,6 +544,13 @@ export interface LanguageComplexitySpec {
    */
   nestingNodes?: ReadonlySet<string>;
   /**
+   * Node types that hold a function's parameters (`formal_parameters`, Python's `parameters`, Kotlin's
+   * `function_value_parameters`). A `nestingNodes` function written inside one — a default value that is a lambda —
+   * is a function of its own: its branches count for no one else, as the control-flow graph never draws a parameter
+   * list. Optional; a language with none keeps counting them in the owner.
+   */
+  parameterListNodes?: ReadonlySet<string>;
+  /**
    * Node types that chain their operands with a `logicalOps` token child
    * rather than an `operator` field — the shell's `list` (`build && deploy
    * || rollback`, an unnamed token), F#'s `infix_expression` (a named

@@ -105,6 +105,8 @@ function jvmMeta(language: Language, opts: {
   branchNodes: string[];
   /** Lambda / nested-function node types that deepen cognitive nesting. */
   nestingNodes: string[];
+  /** The node types holding a function's parameters (a lambda default there is a function of its own). */
+  parameterLists?: string[];
   /**
    * Control-flow tables. Java and Kotlin share this factory but not their
    * grammars' shapes, so each supplies its own (or none, when its grammar
@@ -136,6 +138,7 @@ function jvmMeta(language: Language, opts: {
       branchNodes: new Set(opts.branchNodes),
       logicalOps: new Set(["&&", "||"]),
       nestingNodes: new Set(opts.nestingNodes),
+      ...(opts.parameterLists ? { parameterListNodes: new Set(opts.parameterLists) } : {}),
     },
     regexControlFlow: BRACE_REGEX_CONTROL_FLOW,
     controlFlow: opts.controlFlow,
@@ -184,6 +187,7 @@ export const javaMeta: LanguagePluginMeta = jvmMeta("java", {
     "catch_clause", "ternary_expression", "switch_block_statement_group",
   ],
   nestingNodes: ["lambda_expression"],
+  parameterLists: ["formal_parameters"],
   // Java is the closest of any grammar here to the C-family defaults; what it
   // adds is the enhanced `for`, the `switch` spelled as an expression node
   // even in statement position, and try-with-resources.
@@ -216,6 +220,7 @@ export const kotlinMeta: LanguagePluginMeta = jvmMeta("kotlin", {
     "catch_block", "when_entry",
   ],
   nestingNodes: ["lambda_literal", "anonymous_function"],
+  parameterLists: ["function_value_parameters"],
   // tree-sitter-kotlin names no fields at all and writes every jump as one
   // `jump_expression`, so this spec leans on both escape hatches: `shapes` for
   // which named child is the condition and which is the body, and `jumpRoles`

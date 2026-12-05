@@ -200,3 +200,58 @@ describe("computeComplexity — generated members", () => {
     expect(rows.map((r) => r.functionName)).toEqual(["Car.drive"]);
   });
 });
+
+describe("computeComplexity — a function written as a parameter default is not its owner's", () => {
+  const TS_OWNER = [
+    "function open(read = (p: string) => {",
+    "  try { return p.trim(); } catch (e) { return ''; }",
+    "}, label = 'club') {",
+    "  if (label) { return read(label); }",
+    "  return '';",
+    "}",
+  ].join("\n");
+
+  it("charges a TypeScript arrow default's try/catch to no one but the arrow", async () => {
+    const row = await measure(TS_OWNER, "typescript", "open.ts", 2);
+    expect(row.complexity).toBe(2); // 1 + the `if`
+    expect(row.cognitive).toBe(1);
+  });
+
+  it("keeps charging a function written in the body to its owner", async () => {
+    const body = [
+      "function open(label = 'club') {",
+      "  const read = (p: string) => {",
+      "    try { return p.trim(); } catch (e) { return ''; }",
+      "  };",
+      "  if (label) { return read(label); }",
+      "  return '';",
+      "}",
+    ].join("\n");
+    expect((await measure(body, "typescript", "open.ts", 1)).complexity).toBe(3);
+  });
+
+  it("does the same for a JavaScript function-expression default", async () => {
+    const src = "function open(read = function (p) { return p ? 1 : 2; }) {\n  return read(1);\n}";
+    expect((await measure(src, "javascript", "open.js", 1)).complexity).toBe(1);
+  });
+
+  it("does the same for a Python lambda default", async () => {
+    const src = "def open_gate(read=lambda p: 1 if p else 2, label='club'):\n    if label:\n        return read(label)\n    return 0\n";
+    expect((await measure(src, "python", "open.py", 2)).complexity).toBe(2);
+  });
+
+  it("does the same for a Kotlin lambda default", async () => {
+    const src = [
+      "fun openGate(read: (Int) -> Int = { p -> if (p > 0) 1 else 2 }, label: Int = 1): Int {",
+      "  if (label > 0) { return read(label) }",
+      "  return 0",
+      "}",
+    ].join("\n");
+    expect((await measure(src, "kotlin", "Open.kt", 2)).complexity).toBe(2);
+  });
+
+  it("keeps a branch in a plain default value (not a function) with its owner", async () => {
+    const src = "function open(label = Math.random() > 0.5 ? 'a' : 'b') {\n  return label;\n}";
+    expect((await measure(src, "typescript", "open.ts", 1)).complexity).toBe(2);
+  });
+});

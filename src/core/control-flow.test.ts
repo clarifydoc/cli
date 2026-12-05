@@ -74,6 +74,22 @@ beforeAll(async () => {
   ]);
 });
 
+describe("buildControlFlow — a function written as a parameter default", () => {
+  it("agrees with the metric: the default arrow's try/catch is the arrow's, not its owner's", async () => {
+    const source = [
+      "function open(read = (p: string) => {",
+      "  try { return p.trim(); } catch (e) { return ''; }",
+      "}, label = 'club') {",
+      "  if (label) { return read(label); }",
+      "  return '';",
+      "}",
+    ].join("\n");
+    const [built] = await cfgsFor(source, "typescript", "probe.ts");
+    expect(built!.row.complexity).toBe(2);
+    expect(cyclomaticFromCfg(built!.cfg!, "typescript")).toBe(2);
+  });
+});
+
 describe("buildControlFlow — graph shapes", () => {
   it("draws both arms of an if/else and rejoins them", async () => {
     const cfg = await only(`
