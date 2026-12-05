@@ -512,6 +512,8 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
             requests.push([t, "*"]);
             continue;
           }
+          // The model reads uses by name itself (`exportUses`); an import binding names nothing here.
+          if (model.exportUses) continue;
           // A default binding the target cannot satisfy is CommonJS interop —
           // `require()` / `import x from` of a module with only named exports.
           const target = byPath.get(t);
@@ -593,6 +595,48 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
         if (dirOf(a.filePath) !== dir) continue;
         addEdge(o, a.filePath);
         requests.push([a.filePath, "*"]);
+      }
+    }
+  }
+  // A language whose files use each other's exports by qualified or bare name (Go): the model states the
+  // names, core resolves them. A bare name is read inside the user's own compilation unit (its declaring file
+  // included: the model leaves declarations out of `names`), so only the files of that unit declaring it are asked for it.
+  const declaredByFile = new Map<string, ReturnType<NonNullable<ReachabilityModel["declaredExports"]>>>();
+  {
+    const modelIndex = new Map([...new Set(models.values())].map((m, i) => [m, i] as const));
+    const unitKeyOf = (a: FileAnalysis, m: ReachabilityModel): string | undefined => {
+      const unit = m.unitOf?.(a.filePath);
+      return unit === null || unit === undefined ? undefined : `${modelIndex.get(m)}\0${unit}`;
+    };
+    const bareByUnit = new Map<string, Map<string, Set<string>>>();
+    for (const a of analyses) {
+      const m = models.get(a.language);
+      if (!m?.exportUses) continue;
+      const uses = m.exportUses(a, input.readSource(a.filePath));
+      for (const q of uses.qualified) {
+        for (const t of m.resolve(a.filePath, q.source) ?? []) if (t !== a.filePath && known(t)) requests.push([t, q.name]);
+      }
+      const unitKey = unitKeyOf(a, m);
+      if (unitKey === undefined) continue;
+      let names = bareByUnit.get(unitKey);
+      if (!names) bareByUnit.set(unitKey, (names = new Map()));
+      for (const n of uses.names) {
+        let users = names.get(n);
+        if (!users) names.set(n, (users = new Set()));
+        users.add(a.filePath);
+      }
+    }
+    for (const a of candidates) {
+      const m = models.get(a.language);
+      if (!m?.declaredExports) continue;
+      const unitKey = unitKeyOf(a, m);
+      const unit = unitKey === undefined ? [a] : (unitMembers.get(unitKey) ?? []).map((f) => byPath.get(f)!).filter(Boolean);
+      const declared = m.declaredExports(a, input.readSource(a.filePath), unit);
+      declaredByFile.set(a.filePath, declared);
+      const names = unitKey === undefined ? undefined : bareByUnit.get(unitKey);
+      for (const e of declared) {
+        const users = names?.get(e.name);
+        if (users) requests.push([a.filePath, e.name]);
       }
     }
   }
@@ -784,17 +828,21 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
     if (!visited.has(f) || entryReason.has(f) || publicApi.has(f) || allUsed.has(f)) continue;
     if (models.get(a.language)?.judgeExports === false) continue;
     const used = usedNames.get(f);
-    const unused = a.exports.filter((e) => e.name !== "*" && !used?.has(e.name));
+    // A language that states its own exports and uses (Go) is judged by exact name: no namesake reasons.
+    const declared = declaredByFile.get(f);
+    const exports: ReadonlyArray<{ name: string; kind: ExportInfo["kind"]; line: number }> = declared ?? a.exports;
+    const unused = exports.filter((e) => e.name !== "*" && !used?.has(e.name));
     if (unused.length === 0) continue;
     const source = input.readSource(f);
-    const exportLines = new Set(a.exports.map((e) => e.line));
+    const exportLines = new Set(exports.map((e) => e.line));
     for (const e of unused) {
-      const usedInFile = source !== undefined && referencedOutsideDeclaration(source, e.name, exportLines);
+      // A model that states its uses counted the bare mentions already: what is left is a comment or a string.
+      const usedInFile = !declared && source !== undefined && referencedOutsideDeclaration(source, e.name, exportLines);
       const reasons: UnusedExportReason[] = [];
       if (usedInFile) reasons.push("own-file-only");
       const fwd = forwardedNames.get(f);
       if (fwd && (fwd.has("*") || fwd.has(e.name))) reasons.push("re-exported");
-      if (e.name !== "default" && [...(nameUsers.get(e.name) ?? [])].some((u) => u !== f)) reasons.push("name-referenced");
+      if (!declared && e.name !== "default" && [...(nameUsers.get(e.name) ?? [])].some((u) => u !== f)) reasons.push("name-referenced");
       if ((unresolvedByProject.get(projectOf(a)) ?? 0) > 0) reasons.push("unresolved-imports");
       exportRows.push({
         filePath: f,

@@ -13,6 +13,7 @@ import type {
   GlobalMemberDef,
   EventInfo,
   ImportInfo,
+  ExportInfo,
   FileAnalysis,
   FunctionInfo,
   PackageCategory,
@@ -2963,6 +2964,27 @@ export interface ReachabilityModel {
    * are still judged. Default true.
    */
   judgeExports?: boolean;
+  /**
+   * The exports to judge in a file, for a language whose files declare no `exports` (a Go package's capitalized
+   * functions and types). Used with `exportUses`; `unit` is the non-test files of the file's compilation unit,
+   * for rules that read the whole unit (a package that loads code by reflection is never judged: return []).
+   */
+  declaredExports?(
+    analysis: FileAnalysis,
+    source: string | undefined,
+    unit: readonly FileAnalysis[],
+  ): ReadonlyArray<{ name: string; kind: ExportInfo["kind"]; line: number }>;
+  /**
+   * What a file uses of other files' exports, when imports do not say it: `names` are bare names read in the
+   * file's own compilation unit (`Shared()` beside its declaration, declarations themselves left out), `qualified` are names read through an
+   * import (`club.Register` → `{ source: "<import path>", name: "Register" }`; name `"*"` = every export, a dot
+   * import). Core resolves `source` with `resolve` and walks names exactly: a namesake elsewhere never counts.
+   * Over-matching only keeps code alive. When set, import specifiers request no names by themselves.
+   */
+  exportUses?(
+    analysis: FileAnalysis,
+    source: string | undefined,
+  ): { names: readonly string[]; qualified: ReadonlyArray<{ source: string; name: string }> };
   /** Resolve a `FileAnalysis.pathReferences` entry (globs allowed) to project files. */
   resolvePath(fromFile: string, ref: string): string[];
   /**
