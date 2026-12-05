@@ -1057,9 +1057,11 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
     if (imported) synth = { ...synth, kind: "cross-file", target: imported.source };
     else {
       // A local holding a factory's result (`const playerActions = usePlayers()`): the call is on that factory's module.
-      const from = scopes.flatMap((f) => f?.localTypes ?? []).find((l) => l.name === head && !l.type && l.from)?.from?.replace(/\(.*$/s, "");
+      const held = scopes.flatMap((f) => f?.localTypes ?? []).find((l) => l.name === head && !l.type && l.from);
+      const from = held?.from?.replace(/\(.*$/s, "");
       const factory = from && NAME.test(from) ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(from)) : undefined;
-      if (factory) synth = { ...synth, kind: "cross-file", target: factory.source, via: from! };
+      // A name destructured from the factory's result (`const { load } = useMatch()`) is one of its members, not the factory.
+      if (factory) synth = { ...synth, kind: "cross-file", target: factory.source, via: from!, ...(held!.destructured && !name.includes(".") ? { member: /\)\.([\w$]+)$/.exec(held!.from!)?.[1] ?? name } : {}) };
     }
     const link = resolveCallToDefinition(file, symbol, synth, analysis, ctx);
     if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
@@ -7220,6 +7222,11 @@ function resolveCallToDefinitionBody(
   let def = isQualified
     ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name))
     : imported ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
+  // `const { copyText } = useCopy()`: the member of the factory the call destructures from, never a namesake nested in another factory of the file.
+  if (!isQualified && call.kind === "cross-file" && call.member !== undefined && call.via && targetFile !== sourceFile) {
+    const own = factoryMemberDef(ctx, targetFile, call.via, exported ?? call.name);
+    if (own) def = own;
+  }
   // `use crate::util::pitch::helper` into `mod pitch { fn helper }` of a file that also has a `helper`: the function
   // the path names, which the plugin gave the module's path.
   if (!isQualified && !reference && call.kind === "cross-file" && call.target && !call.moduleMember) {
@@ -14578,6 +14585,24 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string, imported =
   if (!imported && named.some((n) => n.line === def.line && storedOnReceiver(n))) return def;
   const top = named.filter((n) => !nested(n)).at(-1);
   return top ? functionDef(analysis!, top.fn) : undefined;
+}
+
+/**
+ * The function a factory hands back as its member `name` (`useCopy()` → `copyText`): one nested in the factory under that
+ * name, or the one a listed key of its returned object names (`return { copyText: copy }`). Undefined where the factory
+ * nests none, or nests the name more than once without a key naming it.
+ */
+function factoryMemberDef(ctx: LinkContext, file: string, factory: string, name: string): SymbolDef | undefined {
+  const analysis = analysisByFileOf(ctx).get(file);
+  const scopes = analysis ? nestedScopesOf(ctx, analysis) : null;
+  if (!analysis || !scopes) return undefined;
+  const holders = (scopes.functionsByName.get(factory) ?? []).filter((n) => !n.parent);
+  if (holders.length !== 1) return undefined;
+  const holder = holders[0]!;
+  const listed = holder.fn.returnedMembers ?? holder.fn.returnedListed;
+  const local = listed?.find((m) => m.key === name && m.kind === "function")?.local ?? name;
+  const nested = (scopes.functionsByName.get(local) ?? []).filter((n) => n.parent?.fn === holder.fn);
+  return nested.length === 1 ? functionDef(analysis, nested.at(-1)!.fn) : undefined;
 }
 
 /** Whether the function holding `n` returns it as a member of an object literal: inline, or a local under a key; a literal that also spreads something still lists its own members (`returnedListed`). */
