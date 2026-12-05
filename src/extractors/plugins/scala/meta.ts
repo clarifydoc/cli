@@ -1,5 +1,6 @@
 import type { LanguagePluginMeta } from "../../../types/language-plugin.js";
 import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
+import { http4sRouterResolver } from "./http4s.js";
 import { scalaSpec } from "./index.js";
 import { scalaPackages } from "./packages.js";
 import { scalaManifest } from "./manifest.js";
@@ -38,6 +39,7 @@ export const scalaMeta: LanguagePluginMeta = {
       : null;
   },
   regexSpec: scalaSpec,
+  routeResolvers: [http4sRouterResolver],
   securityRules: SCALA_SECURITY_RULES,
   // Functions and calls read by tree-sitter-scala while the `tree-sitter:scala` feature is on (tree-sitter.ts).
   treeSitter: { grammar: "scala", extensions: [".scala", ".sc"], load: () => import("./tree-sitter.js").then((m) => m.loadScalaReader()) },

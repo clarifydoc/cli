@@ -1,10 +1,11 @@
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
-import { extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
+import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { scalaDeclaredMembers, scalaMemberEffects } from "./member-effects.js";
 import { extractPlayRoutes, isPlayRoutesFile } from "./routes.js";
 import { JAXRS_SCALA_GATE_RE, extractScalaJaxrsRoutes } from "./jaxrs.js";
+import { extractHttp4sRoutes } from "./http4s.js";
 import { extractScalaRequestAccess } from "./request-schema.js";
 import { SCALA_CODE } from "./blocks.js";
 import { addScalaGetterReads } from "./getter-reads.js";
@@ -288,11 +289,16 @@ export const scalaSpec: RegexLangSpec = {
 
   /**
    * Play's `conf/routes` declares a controller's routes (its methods carry no annotation); a
-   * JAX-RS resource declares its own with `@Path` / `@GET`. Any other file yields nothing.
+   * JAX-RS resource declares its own with `@Path` / `@GET`; http4s writes them as `case GET -> Root / "x"` (http4s.ts). Any other file yields nothing.
    */
-  extractRoutes: (lines, _classes, filePath) => {
+  extractRoutes: (lines, _classes, filePath, _fns, facts) => {
     if (filePath && isPlayRoutesFile(filePath)) return extractPlayRoutes(lines);
-    return JAXRS_SCALA_GATE_RE.test(lines.join("\n")) ? extractScalaJaxrsRoutes(lines) : [];
+    const jaxrs = JAXRS_SCALA_GATE_RE.test(lines.join("\n")) ? extractScalaJaxrsRoutes(lines) : [];
+    const callLines = SCALA_CODE.callSourceLines(lines) as string[];
+    const http4s = extractHttp4sRoutes(lines, facts, (start, end, inline) =>
+      extractCallsFromBody(callLines, start, end, scalaSpec.lineCommentPrefixes, scalaSpec.callPatterns, inline, scalaSpec.bareCallsAreSelf),
+    );
+    return [...jaxrs, ...http4s];
   },
 
   /**
