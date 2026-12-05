@@ -161,7 +161,7 @@ export const rustNestResolver: RouteResolver = {
     for (const e of entries) {
       for (const r of e.file.routes) {
         const owner = e.facts.owners[r.line ?? 0];
-        if (owner === undefined || owner === "" || r.owner !== undefined) continue;
+        if (owner === undefined || owner === "") continue;
         r.owner = `fn:${rootOf(e, owner).root}`;
       }
     }

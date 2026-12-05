@@ -79,7 +79,7 @@ export interface RouterFunctionRules {
    */
   maxPlacements?: number;
   maxDepth?: number;
-  /** True: a placement at the bare root with no guards leaves a row as written, as `skipPlain` does for a whole function. */
+  /** True: a placement with no prefix at all (not even "/") and no guards leaves a row as written, as `skipPlain` does for a whole function; a nest at "/" respells the path. */
   keepRootPlacement?: true;
 }
 
@@ -190,7 +190,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     for (const e of edges) {
       if (e.from && isDead(e.from)) continue;
       for (const b of e.from ? mounts(e.from, depth + 1) : root()) {
-        out.push({ prefix: joinRoutePrefix(b.prefix, e.prefix), guards: [...b.guards, ...e.guards], files: [...b.files, ...e.guards.map(() => e.file)] });
+        out.push({ prefix: rules.keepRootPlacement && b.prefix === "" && e.prefix === "" ? "" : joinRoutePrefix(b.prefix, e.prefix), guards: [...b.guards, ...e.guards], files: [...b.files, ...e.guards.map(() => e.file)] });
       }
     }
     onStack.delete(key);
@@ -217,7 +217,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
       a.routes = a.routes.flatMap((r): RouteInfo[] => {
         if (r.owner !== owner) return [r];
         if (asWritten) return [r];
-        return at.map((m) => (rules.keepRootPlacement && (m.prefix === "" || m.prefix === "/") && m.guards.length === 0 ? r : withMount(r, m, rules)));
+        return at.map((m) => (rules.keepRootPlacement && m.prefix === "" && m.guards.length === 0 ? r : withMount(r, m, rules)));
       });
     }
   }

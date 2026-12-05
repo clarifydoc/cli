@@ -73,5 +73,12 @@ describe("router functions: calls a plugin reads itself, and the limits on place
     resolveRouterFunctions([league, main], { ...keyed, keepRootPlacement: true, calls: () => [{ caller: main, call: abs("league.rs#league_routes", "") }] });
     expect(league.routes.map((r) => r.path)).toEqual(["/table/"]);
   });
+
+  it("keepRootPlacement respells a row nested at an explicit slash", () => {
+    const league = file("league.rs", [route("/table/", "fn:league_routes")]);
+    const main = file("main.rs", []);
+    resolveRouterFunctions([league, main], { ...keyed, keepRootPlacement: true, calls: () => [{ caller: main, call: abs("league.rs#league_routes", "/") }] });
+    expect(league.routes.map((r) => r.path)).toEqual(["/table"]);
+  });
 });
 
