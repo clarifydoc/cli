@@ -1741,6 +1741,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const touched = new Set<SymbolLink>();
   type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: boolean; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
+  /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
+  const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
@@ -1774,7 +1776,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const seenClasses = new Set<string>();
     twinClasses = undefined;
     for (const cls of a.classes) if (seenClasses.size === seenClasses.add(cls.name).size) (twinClasses ??= new Set()).add(cls.name);
-    for (const fn of a.functions) if (!nesting?.get(fn)?.parent) add(a.filePath, fn.name, fn, typeKey, strict, flags);
+    for (const fn of a.functions) {
+      if (!nesting?.get(fn)?.parent) add(a.filePath, fn.name, fn, typeKey, strict, flags);
+      // Where columns are stated (a minified line holds several functions) a nested namesake is a candidate of its line too.
+      else if (fn.column !== undefined) {
+        const key = `${a.filePath}\u0000${fn.name}\u0000${fn.line}`;
+        const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver), fn.variadic);
+        (sameLineNested.get(key) ?? sameLineNested.set(key, []).get(key)!).push({ min, max, receiver: fn.params.some((p) => p.isReceiver) });
+      }
+    }
     for (const cls of a.classes) {
       for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls);
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
@@ -1924,8 +1934,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (list[0]!.strict || list.some((o) => o.stated)) {
         const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((x) => x.call.argCount);
         // An extension method called as a plain function (`Total(club, 3)`) passes its receiver as the first argument.
-        const accepts = (o: Overload, n: number): boolean => (n >= o.min && n <= o.max) || (o.receiver && n - 1 >= o.min && n - 1 <= o.max);
-        if (counts.length > 0 && counts.every((n) => n !== undefined && !list.some((o) => accepts(o, n)))) {
+        const accepts = (o: { min: number; max: number; receiver: boolean }, n: number): boolean => (n >= o.min && n <= o.max) || (o.receiver && n - 1 >= o.min && n - 1 <= o.max);
+        // The link names a line, not a column: a nested namesake that starts on it is a candidate too.
+        const near = sameLineNested.get(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
+        if (counts.length > 0 && counts.every((n) => n !== undefined && !list.some((o) => accepts(o, n)) && !near?.some((o) => accepts(o, n)))) {
           unfit.add(link);
           continue;
         }
