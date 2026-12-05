@@ -2193,19 +2193,23 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): S
 const SPEC_JOIN_CLASS_SUFFIX_RE = /(Test|Tests|Spec|IT)\.\w+$/;
 
 /**
- * The sub-projects that are a frontend: none of their files declares a code API route (a contract language's rows
- * state an API, they do not serve it) and some file holds a frontend route, a screen or a UI component. What a
+ * The sub-projects that are a frontend: none of their files declares a code API route or starts a server (a contract language's rows
+ * state an API, they do not serve it) and a third or more of its code files hold a frontend route, a screen or a UI component. What a
  * contract row names in such a project is a client method or a page's function, not the handler.
  */
 function frontendProjectIds(analyses: readonly FileAnalysis[]): Set<string> {
   const serves = new Set<string>();
-  const screens = new Set<string>();
+  const files = new Map<string, number>();
+  const ui = new Map<string, number>();
   for (const a of analyses) {
     if (a.projectId === undefined) continue;
-    if (!isApiContractLanguage(a.language) && a.routes.some((r) => r.kind === "api")) serves.add(a.projectId);
-    if (a.routes.some((r) => r.kind === "frontend") || a.screens?.length || a.subComponents?.length || a.interactiveElements?.length || a.uiComponents?.length) screens.add(a.projectId);
+    if (!isApiContractLanguage(a.language) && (a.routes.some((r) => r.kind === "api") || a.serverListens?.length)) serves.add(a.projectId);
+    if (!isApiContractLanguage(a.language)) files.set(a.projectId, (files.get(a.projectId) ?? 0) + 1);
+    if (a.routes.some((r) => r.kind === "frontend") || a.screens?.length || a.subComponents?.length || a.interactiveElements?.length || a.uiComponents?.length) ui.set(a.projectId, (ui.get(a.projectId) ?? 0) + 1);
   }
-  return new Set([...screens].filter((p) => !serves.has(p)));
+  // One page beside a dozen handler files is a server whose routes went unread, not a frontend: the UI files must be a
+  // real share of the project's code files (a third), else the spec join keeps answering with the handler.
+  return new Set([...ui].filter(([p, n]) => !serves.has(p) && n * 3 >= (files.get(p) ?? 0)).map(([p]) => p));
 }
 
 /** Whether `def` (in `file`) makes an API call to `path` — the caller of an endpoint, never its handler. */

@@ -103,3 +103,44 @@ describe("the Playwright harness folder", () => {
     expect(isTestFile("packages/playwright/src/client/page.ts")).toBe(false);
   });
 });
+
+/** One package holding a server whose routes are registered by operation id (no route read) and one page. */
+const MIXED: Record<string, string> = {
+  "api/league-openapi.yaml": `openapi: 3.0.3
+info: { title: League, version: "1.0.0" }
+paths:
+  /api/v1/clubs:
+    get:
+      operationId: listClubs
+      responses: { "200": { description: ok } }
+`,
+  "package.json": JSON.stringify({ name: "league", dependencies: { react: "18.2.0", fastify: "4.0.0" } }),
+  "src/clubs.ts": `export function listClubs(): string[] {
+  return ["rovers"];
+}
+`,
+  "src/count.ts": `export function clubCount(): number {
+  return 3;
+}
+`,
+  "src/players.ts": `export function playerCount(): number {
+  return 3;
+}
+`,
+  "src/Page.tsx": `export function Page() {
+  return <button onClick={() => 1}>kickoff</button>;
+}
+`,
+};
+
+describe("spec join in a project holding a server and one page", () => {
+  it("keeps the join to the handler", async () => {
+    const scan = await scanFiles(MIXED);
+    try {
+      const joins = (scan.summary.symbolLinks ?? []).filter((l) => l.strategy?.startsWith("spec-join")).map((l) => `${l.callName} → ${l.targetFile}`);
+      expect(joins.some((j) => j === "listClubs → src/clubs.ts")).toBe(true);
+    } finally {
+      await scan.done();
+    }
+  }, 60_000);
+});
