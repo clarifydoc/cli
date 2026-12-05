@@ -44,7 +44,22 @@ export function promoteModuleCalls(analysis: FileAnalysis, lines: string[]): voi
     // `use std::io::{self, Write}` binds `io` without naming it as a specifier: the source's last segment is the head.
     return src !== undefined ? foreign(src) : analysis.imports.some((imp) => imp.source.split("::").at(-1) === head && foreign(imp.source));
   };
+  // `std` / `core` / `alloc` the file binds itself (`mod core;`, `use crate::core;`, `use league::club as core;`) is a
+  // project module: a path call through it binds the type, as the readers name it before they know the file.
+  const bound = (root: string): boolean =>
+    imported.has(root) || modules.some((m) => m.path.split("::")[0] === root) || analysis.imports.some((imp) => { const segs = imp.source.split("::"); return segs.at(-1) === root && segs[0] !== root; });
+  const restoreBoundLibraryPath = (c: CallInfo): void => {
+    if (c.kind !== "internal" || c.receiverType || c.name.includes(".")) return;
+    const segs = c.name.split("::");
+    if (segs.length < 4 || !/^(?:std|core|alloc)$/.test(segs[0]!) || !bound(segs[0]!)) return;
+    const leaf = segs.at(-1)!;
+    const owner = segs.at(-2)!;
+    if (!/^[A-Z]/.test(owner) || !/^[a-z_]/.test(segs[1]!)) return;
+    c.name = `${owner}.${leaf}`;
+    c.receiverType = segs.slice(0, -1).join("::");
+  };
   const promote = (calls: CallInfo[]) => {
+    for (const c of calls) restoreBoundLibraryPath(c);
     for (let i = calls.length - 1; i >= 0; i--) {
       const c = calls[i]!;
       if (c.kind === "internal" && !c.name.includes(".") && c.name.includes("::") && !c.receiverType && outside(c, c.name.split("::")[0]!)) calls.splice(i, 1);

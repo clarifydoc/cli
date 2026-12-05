@@ -143,7 +143,7 @@ export const rustSpec: RegexLangSpec = {
       buildName: (m) => {
         const path = `${(m[1] ?? "").replace(/\s+/g, "")}${m[2]}`;
         // A trait or type of the standard library (`std::error::Error::source(`) binds no project type of that name.
-        if (isLibraryTypePath(path) && path.includes("::")) return { name: `${path}::${m[3]}`, leafName: m[3]! };
+        if (isLibraryTypePath(path) && path.includes("::")) return { name: `${path}::${m[3]}`, leafName: m[3]!, keepNoise: true };
         return { name: `${m[2]}.${m[3]}`, leafName: m[3]!, receiverType: path };
       },
     },

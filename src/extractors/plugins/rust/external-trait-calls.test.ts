@@ -7,7 +7,12 @@ import { scanFiles, type Scan } from "../../../core/scan-testkit.js";
  */
 const FILES: Record<string, string> = {
   "Cargo.toml": `[package]\nname = "league"\nversion = "0.1.0"\n`,
-  "src/lib.rs": `pub mod club;\npub mod fault;\n`,
+  "src/lib.rs": `pub mod club;\npub mod fault;\npub mod core;\npub mod alloc;\npub mod bound;\n`,
+  "src/core/mod.rs": `pub mod models;\n`,
+  "src/core/models.rs": `pub struct Player;\nimpl Player { pub fn new() -> Player { Player } }\n`,
+  "src/alloc/mod.rs": `pub mod pool;\n`,
+  "src/alloc/pool.rs": `pub struct Pool;\nimpl Pool { pub fn new() -> Pool { Pool } }\n`,
+  "src/bound.rs": `use crate::core;\nuse crate::alloc;\npub fn gather() { core::models::Player::new(); alloc::pool::Pool::new(); }\n`,
   "src/club.rs": `pub trait Listed { fn rank(&self) -> u32; }
 pub struct Club;
 impl<S> Ranked<S> for Club { fn rank(&self) -> u32 { 1 } }
@@ -45,5 +50,11 @@ describe("Rust path calls through an external trait (E-599)", () => {
 
   it("a named self type beside a std trait still links its own member", () => {
     expect(links().some((x) => x.sourceSymbol === "shown" && x.targetSymbol === "Error.fmt")).toBe(true);
+  });
+
+  it("a project module named core or alloc keeps binding its types", () => {
+    const t = text().filter((x) => x.startsWith("gather:"));
+    expect(t.some((x) => x.includes("Player.new"))).toBe(true);
+    expect(t.some((x) => x.includes("Pool.new"))).toBe(true);
   });
 });

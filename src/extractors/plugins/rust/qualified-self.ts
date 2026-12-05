@@ -4,8 +4,8 @@
  * as the path call `Ranked::rank` is, never a bare call of the method's name. A named self type is the fallback
  * (`fallbackName`, `fallbackReceiverType`): where the trait is no project trait (`<Packet as ::protobuf::Message>::
  * default_instance()`), the type's own impl of the method links. `Self` (one type may implement the method for several
- * traits: `fallbackTrait` names the trait, and the linker takes the enclosing type's impl of it, never the caller) and a generic parameter by Rust's naming (`T`, `SF`: one or two capitals) state no fallback. A self type no
- * name spells (a slice, a primitive, a tuple, a reference) has no member a project declares, so with no trait it is no call.
+ * traits: `fallbackTrait` names the trait, and the linker takes the enclosing type's impl of it, never the caller)
+ * and a generic parameter by Rust's naming (`T`, `SF`: one or two capitals) state no fallback. A self type no name spells (a slice, a primitive, a tuple, a reference) has no member a project declares, so with no trait it is no call.
  */
 export interface QualifiedSelfCall {
   name: string;
@@ -15,6 +15,8 @@ export interface QualifiedSelfCall {
   fallbackReceiverType?: string;
   /** `<Self as Ranked>::rank`: the trait whose impl on the enclosing type is the fallback (`CallInfo.fallbackTrait`). */
   fallbackTrait?: string;
+  /** A library path: its noise-named leaf stays until the file's own bindings say whether the root is the library (module-calls.ts). */
+  keepNoise?: true;
 }
 
 /** `Vec<u8>` → `Vec`: generic arguments (any nesting) are no part of the owner's name. */
@@ -48,7 +50,7 @@ export function qualifiedSelfCall(selfType: string, trait: string | null, leaf: 
   const ownerOf = (p: string): string => p.slice(p.lastIndexOf(":") + 1);
   // A standard-library trait is named as the path call of its module path, which no project type of that last name answers.
   const call: QualifiedSelfCall = isLibraryTypePath(path)
-    ? { name: `${path}::${leaf}`, leafName: leaf, receiverType: "" }
+    ? { name: `${path}::${leaf}`, leafName: leaf, receiverType: "", keepNoise: true }
     : { name: `${ownerOf(path)}.${leaf}`, leafName: leaf, receiverType: path };
   if (trait && OWNER_PATH.test(selfPath) && selfPath !== "Self" && !/^[A-Z][A-Z0-9]?$/.test(selfPath)) {
     call.fallbackName = `${ownerOf(selfPath)}.${leaf}`;
