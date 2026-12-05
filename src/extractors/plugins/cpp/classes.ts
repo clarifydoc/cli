@@ -228,6 +228,21 @@ export function namesTemplateParameter(type: string, names: readonly string[], d
 }
 
 /**
+ * Whether a type is a `_t` alias template over a template parameter (`range_value_t<T>`, `std::decay_t<T>`,
+ * `uint32_or_64_t<T>`): what the parameter decides, which the file cannot say. A class of the project may be spelled
+ * the same way (`use_coro_t<Executor>`), and only the linker knows the project's classes, so this states the fact
+ * (`FunctionInfo.dependentTyped`) and leaves the type as written. A head the file declares as its own class is that class.
+ */
+export function namesDependentAlias(type: string, names: readonly string[], declaresClass?: (name: string) => boolean): boolean {
+  const t = type.replace(/\b(?:const|volatile|typename)\b/g, " ").replace(/[&*]+|\.\.\./g, " ").trim();
+  const open = t.indexOf("<");
+  if (open < 0) return false;
+  const head = t.slice(0, open).replace(/\s+/g, "").replace(/^::/, "");
+  if (!/(?:^|::)[A-Za-z]\w*_t$/.test(head) || declaresClass?.(head.split("::").pop()!)) return false;
+  return names.some((n) => new RegExp(String.raw`(?<![\w:.])${n}(?!\w)`).test(t.slice(open)));
+}
+
+/**
  * The `Class::Member` types a text writes through template arguments that mention a parameter
  * (`typename Ledger<M>::Row`): parameter and local types are kept without the arguments (`Ledger::Row`), so the
  * dependent ones are found here, in the text they were read from. The class's own name with its own parameters
@@ -382,6 +397,11 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
         untyped.add(l.name);
       }
     }
+    // A variable typed by a library alias template over a parameter keeps its type; the linker reads it as unknown unless a project class.
+    const dependentTyped = new Set(fn.dependentTyped);
+    for (const p of fn.params) if (p.type && namesDependentAlias(p.type, names, declaresClass)) dependentTyped.add(p.name);
+    for (const l of fn.localTypes ?? []) if (l.type && namesDependentAlias(l.type, names, declaresClass)) dependentTyped.add(l.name);
+    if (dependentTyped.size > (fn.dependentTyped?.length ?? 0)) fn.dependentTyped = [...dependentTyped];
     // A field of the class template the function does not shadow.
     for (const f of fields) if (!fn.params.some((p) => p.name === f) && !(fn.localTypes ?? []).some((l) => l.name === f)) untyped.add(f);
     if (untyped.size > (fn.untypedLocals?.length ?? 0)) fn.untypedLocals = [...untyped];

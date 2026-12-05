@@ -2095,6 +2095,8 @@ function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo 
   const name = dereferenced ? written.slice(1) : written;
   const declared = declaredVariableType(name, site, isProjectClass);
   const key = declared ? typeKey(declared) : "?";
+  // A type the template's parameter decides (`range_value_t<T>`) is unknown, unless its head is a class of the project.
+  if (declared && site.fn.dependentTyped?.includes(name) && !isProjectClass(key)) return "?";
   return dereferenced && !isProjectClass(key) ? "?" : key;
 }
 

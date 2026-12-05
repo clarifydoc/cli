@@ -2138,6 +2138,13 @@ export interface FunctionInfo {
    */
   untypedLocals?: string[];
   /**
+   * Parameters and locals whose declared type is an alias template over a template parameter of the enclosing
+   * template (C++ `range_value_t<T>`, `std::decay_t<T>`): the type is as written, but what it is depends on the
+   * argument. An overload pick reads such a variable as an unknown type unless the written head is a project class
+   * (`use_coro_t<Executor>`), so it never picks one overload by a type the parameter decides.
+   */
+  dependentTyped?: string[];
+  /**
    * Module-level names (the file's own statements assign them) this function binds in its own scope — an assignment,
    * loop or `with … as` target, import, nested definition — or takes `global`/`nonlocal` to assign, whether or not
    * it types them. Where a manifest's `moduleLocalsInScope` lets a function read the module's typed bindings, the
