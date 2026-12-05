@@ -4,6 +4,7 @@ import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 import { readCpp } from "./antlr.js";
+import { parameterTypes } from "../../../core/owner-paths.js";
 
 beforeAll(async () => {
   await ensureLanguagesLoaded(["cpp"]);
@@ -169,5 +170,85 @@ class Service {
       "Service.go fixture_.announce -> club.h:Fixture.announce",
     ]));
     expect(links.filter((l) => l.includes("wash"))).toEqual([]);
+  });
+});
+
+describe.each(Object.entries(readers))("a template head split after a parameter (%s)", (_name, read) => {
+  // (real-repo FP) `template <class T,\n          class U>` above a placement new: the second line is no class
+  // `U`, and `T(…)` in the body constructs whatever the caller passes, never the project's `T`.
+  const club = `#pragma once
+struct T { T(int a) {} void Go() {} };
+struct U { void Pass() {} };
+`;
+
+  it("binds every parameter of a function template's head", () => {
+    const links = linksOf(read, {
+      "club.h": club,
+      "build.h": `#include "club.h"
+template <class T,
+          class U>
+void Construct(void* p, U value) {
+  new (p) T(value);
+  value.Pass();
+}
+void Real(void* p, U value) { new (p) T(1); value.Pass(); }
+`,
+    });
+    expect(links.filter((l) => l.startsWith("Construct "))).toEqual([]);
+    expect(links).toEqual(expect.arrayContaining(["Real T -> club.h:T.T", "Real value.Pass -> club.h:U.Pass"]));
+  });
+
+  it("a head on one line binds the name a placement new constructs", () => {
+    const links = linksOf(read, {
+      "club.h": club,
+      "build.h": `#include "club.h"
+template <class T, class... Args> void Place(void* p, Args&&... args) { new (p) T(std::forward<Args>(args)...); }
+`,
+    });
+    expect(links.filter((l) => l.startsWith("Place T "))).toEqual([]);
+  });
+
+  it("binds every parameter of a member template's head", () => {
+    const links = linksOf(read, {
+      "club.h": club,
+      "holder.h": `#include "club.h"
+template <typename Slot>
+class Holder {
+ public:
+  template <typename T,
+            typename U>
+  void Assign(T t, U u) {
+    new (&slot_) T(u);
+    u.Pass();
+  }
+  Slot slot_;
+};
+`,
+    });
+    expect(links).toEqual([]);
+  });
+
+  it("an untyped parameter keeps its spelling in the overload id", () => {
+    const file = read(`template <typename Kit>
+class Locker {
+ public:
+  template <typename ForwardIt,
+            typename = int>
+  void assign(ForwardIt first, ForwardIt last) {}
+  template <typename InputIt>
+  void assign(InputIt first, InputIt last) {}
+};
+`, "locker.h");
+    const assigns = file.classes.find((c) => c.name === "Locker")!.methods.filter((m) => m.name === "assign");
+    expect(assigns.map((m) => m.params.map((p) => p.type))).toEqual([[null, null], [null, null]]);
+    expect(assigns.map((m) => parameterTypes(m.params))).toEqual(["ForwardIt,ForwardIt", "InputIt,InputIt"]);
+  });
+
+  it("reads no class off the head's second line", () => {
+    const file = read(`template <class Engine,
+          class Gearbox>
+void Assemble(Gearbox g) {}
+`, "car.h");
+    expect(file.classes.map((c) => c.name)).toEqual([]);
   });
 });

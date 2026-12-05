@@ -70,7 +70,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   const { lines, opened } = unwrapOneLineNamespaces(sourceLines);
   // `class Slice;` only says a class exists: its declaration is the header defining it, which a forward declaration
   // in every header that names it must not stand in for.
-  const classes = extractClassesWithSpec(lines, spec).filter((cls) => !FORWARD_DECLARATION.test(lines[cls.line - 1] ?? "") && !USES_A_TYPE.test(lines[cls.line - 1] ?? ""));
+  const classes = extractClassesWithSpec(withoutSplitTemplateHeads(lines), spec).filter((cls) => !FORWARD_DECLARATION.test(lines[cls.line - 1] ?? "") && !USES_A_TYPE.test(lines[cls.line - 1] ?? ""));
   for (const cls of classes) addPureVirtualMethods(lines, cls, spec);
 
   const namespaces = declaredNamespaces(sourceLines);
@@ -241,8 +241,12 @@ function scopedTail(type: string): string {
   return type.replace(/\b(?:const|volatile|typename|struct|class)\b|[&*\s]/g, "").split("::").slice(-2).join("::");
 }
 
-/** The template heads a file writes: where each ends, and the type parameters it binds. A head closes at the `>` that balances its `<`, never one inside parentheses (`template<int N = (A > B), class Player>`). */
-interface TemplateHead { line: number; endLine: number; rest: string; names: string[] }
+/**
+ * The template heads a file writes: where each ends (`closeColumn`, the 0-based column of its closing `>` on
+ * `endLine`), and the type parameters it binds. A head closes at the `>` that balances its `<`, never one inside
+ * parentheses (`template<int N = (A > B), class Player>`).
+ */
+interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[] }
 
 function templateHeads(lines: readonly string[]): TemplateHead[] {
   const heads: TemplateHead[] = [];
@@ -269,12 +273,30 @@ function templateHeads(lines: readonly string[]): TemplateHead[] {
       }
       text += line.slice(0, closed + 1);
       const names = templateParameterNames(text.slice(1, -1));
-      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, rest: line.slice(closed + 1), names });
+      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names });
       i = k;
       break;
     }
   }
   return heads;
+}
+
+/**
+ * The lines as the class patterns read them: a template head written over several lines is blanked up to its closing
+ * `>` (columns kept), so a parameter on a line of its own (`class Gearbox>` under `template <class Engine,`) is no
+ * class `Gearbox`, and a class written after the head on its last line (`class Gearbox> struct Car {`) is still read.
+ * A head on one line is left to the patterns, which read its `template<…>` prefix themselves.
+ */
+function withoutSplitTemplateHeads(lines: readonly string[]): string[] {
+  let out: string[] | undefined;
+  for (const head of templateHeads(lines)) {
+    if (head.endLine === head.line) continue;
+    out ??= [...lines];
+    for (let row = head.line - 1; row < head.endLine - 1; row++) out[row] = " ".repeat(out[row]!.length);
+    const last = out[head.endLine - 1]!;
+    out[head.endLine - 1] = " ".repeat(head.closeColumn + 1) + last.slice(head.closeColumn + 1);
+  }
+  return out ?? (lines as string[]);
 }
 
 /**
@@ -286,7 +308,10 @@ function templateHeads(lines: readonly string[]): TemplateHead[] {
  * (`template<> void Run<Player>(Player& x)`, `template<> void f<P>(…)`) binds nothing and is a function on both front
  * ends, and a name the head does not bind stays a class. A type written `X<T>::Y` over a head parameter is dependent and
  * untyped; a block-local alias inside a template argument is substituted (`using P = Player; using Q =
- * std::unique_ptr<P>`, `substituteAliases`).
+ * std::unique_ptr<P>`, `substituteAliases`). A bare call of a head's name (`new (p) T(value)`) constructs the
+ * parameter: it is `CallInfo.boundLocally`, so it links no class `T`. An untyped parameter keeps its spelling in
+ * `typeAsWritten`, so overloads that differ only in parameter types keep distinct ids. A member template is untyped in
+ * both records of its body: the function list's and its class's method.
  */
 function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly FunctionInfo[], lines: readonly string[]): void {
   const heads = templateHeads(lines);
@@ -334,6 +359,8 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
     const untyped = new Set(fn.untypedLocals);
     for (const p of fn.params) {
       if (p.type && word.test(p.type)) {
+        // The overload id keeps the spelling (`assign(InputIt,InputIt)` beside `assign(size_type,const_reference)`).
+        p.typeAsWritten ??= p.type;
         p.type = null;
         untyped.add(p.name);
       }
@@ -348,6 +375,10 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
     // A field of the class template the function does not shadow.
     for (const f of fields) if (!fn.params.some((p) => p.name === f) && !(fn.localTypes ?? []).some((l) => l.name === f)) untyped.add(f);
     if (untyped.size > (fn.untypedLocals?.length ?? 0)) fn.untypedLocals = [...untyped];
+    // `new (p) T(value)`, `T()`: the head's name constructs whatever the caller passes, never the project's `T`.
+    for (const call of fn.calls) {
+      if (names.includes(call.name) && !call.receiverType && !call.receiverQualifier && !call.globalScope) call.boundLocally = true;
+    }
   };
   for (const head of heads) {
     let owner: ClassInfo | undefined;
@@ -375,8 +406,9 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
       for (const fn of all) if (fn.line >= head.line && fn.line <= owner.endLine) untype(head.names, fn, fields, bodyText);
       continue;
     }
+    // The function the head precedes, as the free-function list and as its class's method (two records of one body).
     const fn = all.find((f) => f.line >= head.endLine);
-    if (fn && bound(head, fn.line, /\(/)) untype(head.names, fn);
+    if (fn && bound(head, fn.line, /\(/)) for (const same of all) if (same.line === fn.line && same.name === fn.name) untype(head.names, same);
   }
 }
 
