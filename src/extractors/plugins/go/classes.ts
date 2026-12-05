@@ -334,6 +334,9 @@ function newStub(name: string, first: FunctionInfo, stubs: Map<string, ClassInfo
 /** `type X struct {` / `type X[T any] interface {`, or the same inside a `type ( … )` group. */
 const TYPE_DECL_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[([^\]]*)\])?\s+(struct|interface)\s*\{/;
 
+/** A type-parameter list: names, then a constraint that starts like a type (`[T any]`, `[K, V ~int]`); `[N + 1]` is a length. */
+const TYPE_PARAMETER_LIST_RE = /^\s*[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s+[A-Za-z_~[]/;
+
 const NAMED_TYPE_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[([^\]]*)\])?\s+(=\s*)?(\S.*)$/;
 
 /**
@@ -352,7 +355,7 @@ function namedTypeDeclaration(lines: string[], i: number, line: string): ClassIn
   let depth = bracketDelta(line);
   while (depth > 0 && endLine < lines.length) depth += bracketDelta(stripGoComment(lines[endLine++]!));
   if (alias) return { skipTo: endLine };
-  const arrayLength = m[2] !== undefined && !/[\s,]/.test(m[2].trim());
+  const arrayLength = m[2] !== undefined && !TYPE_PARAMETER_LIST_RE.test(m[2]);
   const cls: ClassInfo = {
     name: m[1]!,
     extends: null,

@@ -23,6 +23,10 @@ type Handler func(c Club,
 
 type Grid [3]Club
 
+type Buffer [Size * 2]byte
+
+type Pair [N + 1]Club
+
 type Set[T any] []T
 
 type Alias = Club
@@ -66,6 +70,8 @@ func (h Handler) Run(c Club) error { return nil }
     expect(classes["Club"]!.kind).toBeUndefined();
     expect(classes["Set"]!.typeParameterNames).toEqual(["T"]);
     expect(classes["Grid"]!.typeParameterNames).toBeUndefined();
+    expect(classes["Buffer"]!.typeParameterNames).toBeUndefined();
+    expect(classes["Pair"]!.typeParameterNames).toBeUndefined();
   });
 });
 
