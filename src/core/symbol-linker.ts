@@ -7810,7 +7810,11 @@ function resolveCallToDefinitionBody(
       const ctor = ownConstructor(cls, ctx.languageOf.get(imported.typeFile!), !!ctorMatch && !literal);
       return mkLink(imported.typeFile!, ctor ? `${imported.typeName}.${ctor.name}` : imported.typeName, ctor?.line ?? cls.line, "INFERRED", "constructor");
     }
-    if (className && !(literal && qualifier)) {
+    // A bare call whose own package directory declares a function of that name is that function's (6c), never a
+    // same-named type elsewhere: a conversion written through its import (`txt.Bool(x)`) is qualified and keeps the type.
+    const ownPackageFunction = !isQualified && !ctorMatch && !literal && call.kind === "internal" && !!pluginFor(analysis.language)?.directoryScope
+      && ownDirectoryFunction(ctx, analysis, sourceFile, call.name);
+    if (className && !(literal && qualifier) && !ownPackageFunction) {
       // `new Lap(…)` inside `LapLog`, which nests `LapLog::Lap`.
       const dot = sourceSymbol.indexOf(".");
       const nested = dot > 0 && !sourceSymbol.startsWith("route:") ? nestedTypeRef(ctx, sourceSymbol.slice(0, dot), className, sourceFile, false) : null;
@@ -9474,6 +9478,14 @@ function directoryFunction(
   const found = directoryFunctionUncached(ctx, analysis, sourceFile, name);
   memo.set(key, found);
   return found;
+}
+
+/** True when the caller's directory scope declares a top-level function (not a class) of the name. */
+function ownDirectoryFunction(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, name: string): boolean {
+  const hit = directoryFunction(ctx, analysis, sourceFile, name);
+  if (!hit) return false;
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  return !!ctx.analysisByFile.get(hit.file)?.functions.some((f) => f.name === hit.def.name);
 }
 
 function directoryFunctionUncached(

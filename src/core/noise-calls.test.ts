@@ -67,7 +67,7 @@ describe("noise-named bare calls resolved, not dropped", () => {
     }
   }, 120_000);
 
-  it("reads a Go package as its directory, and a type of the name elsewhere as the construction it is not (real-repo FP)", async () => {
+  it("reads a Go package as its directory: the package's own function, not a type of the name elsewhere (real-repo FP)", async () => {
     const scan = await scanFiles({
       "pkg/clean/flag.go": "package clean\n\nfunc Bool(s string) bool { return s == \"yes\" }\n\nfunc Check(s string) bool { return Bool(s) }\n",
       "internal/batch/values.go": "package batch\n\ntype Bool struct {\n\tValue bool\n}\n",
@@ -76,8 +76,29 @@ describe("noise-named bare calls resolved, not dropped", () => {
     });
     try {
       const links = scan.summary.symbolLinks.filter((l) => l.callName === "Bool" || l.callName === "format");
-      // A type named `Bool` elsewhere makes the call ambiguous with its construction: no link rather than a wrong one.
-      expect(links).toEqual([]);
+      expect(links.map((l) => `${l.callName} ${l.targetFile} ${l.targetSymbol}`)).toEqual(["Bool pkg/clean/flag.go Bool"]);
+    } finally {
+      await scan.done();
+    }
+  }, 120_000);
+
+  it("takes the own package's function for any name, and keeps a type for a conversion through the import or inside its package (E-586)", async () => {
+    const scan = await scanFiles({
+      "go.mod": "module example.com/league\n\ngo 1.21\n",
+      "league/flags.go": "package league\n\nfunc Kickoff(s string) bool { return s == \"t\" }\n\nfunc Parse() bool { return Kickoff(\"t\") }\n",
+      "txt/types.go": "package txt\n\ntype Kickoff struct{ On bool }\n\nfunc Make(s string) Kickoff { return Kickoff(s == \"t\") }\n",
+      "txt/other.go": "package txt\n\nfunc Again(s string) Kickoff { return Kickoff(s == \"t\") }\n",
+      "app/main.go": "package app\n\nimport \"example.com/league/txt\"\n\nfunc Run(s string) txt.Kickoff { return txt.Kickoff(s == \"t\") }\n",
+    });
+    try {
+      const link = (symbol: string): string | null => {
+        const l = scan.summary.symbolLinks.find((x) => x.sourceSymbol === symbol && x.callName.endsWith("Kickoff"));
+        return l ? `${l.targetFile} ${l.targetSymbol}` : null;
+      };
+      expect(link("Parse")).toBe("league/flags.go Kickoff");
+      expect(link("Make")).toBe("txt/types.go Kickoff");
+      expect(link("Again")).toBe("txt/types.go Kickoff");
+      expect(link("Run")).toBe("txt/types.go Kickoff");
     } finally {
       await scan.done();
     }

@@ -9,7 +9,8 @@ import { pluginFor } from "../extractors/registry.js";
  *    only the enclosing type's own method counts, which extraction already settled) — in the call's own directory where
  *    the language's files share a scope by directory (Go's package) —, and
  *  - no class of the sub-project and language bears the name (`Bool("t")` beside a `Bool` type elsewhere: the linker
- *    would read the call as that type's construction), and
+ *    would read the call as that type's construction) — except where files share a scope by directory: a function the
+ *    call's own directory declares is the call's, the linker takes it before a type elsewhere (E-586) —, and
  *  - it does not sit on the line of a function of the same name in its file (a `def format` line read as a call).
  * A kept call loses the mark and links like any bare call, by the scopes the linker already reads (the file, the package
  * directory, an import). A call nothing declares is a library's or the language's and leaves the output.
@@ -52,7 +53,7 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
     if (!calls.some((c) => c.noiseNamed)) return;
     if (!functions) index();
     const declared = functions!.get(scopeKey(a));
-    const types = classes!.get(projectKey(a));
+    const types = pluginFor(a.language)?.directoryScope ? undefined : classes!.get(projectKey(a));
     // A call on the line a function of its name is declared on is the declaration read as a call (a `def format` line).
     const declaredAt = (name: string, line: number): boolean => a.functions.some((f) => f.line === line && nameOf(a, f.name) === name);
     const kept = calls.filter((c) => {
