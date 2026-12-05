@@ -4,6 +4,7 @@ import "../../registry.js";
 import { restoreTypedReceiverCalls } from "../../../core/typed-receivers.js";
 import { luaTables } from "./tables.js";
 import { readLua } from "./antlr.js";
+import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 
 describe("Lua one-line functions on the regex reading", () => {
   it("takes the calls of a body written on the declaration line", () => {
@@ -104,6 +105,37 @@ setmetatable(Reserve, { __index = Base2 })
 `, "reserve.lua");
     expect(a.imports[0]).toMatchObject({ source: "base", specifiers: ["Base"], isNamespace: true });
     expect(a.classes.find((c) => c.name === "Reserve")?.extends).toBe("Base");
+  });
+
+  it("states the copy of a local function into `self`, and `self.resume()` links that local function", () => {
+    const source = `local Garage = {}
+function Garage:open()
+  local co = coroutine.running()
+  local resume = function(ok) coroutine.resume(co, ok) end
+  local honk = function() print("honk") end
+  local function lap() return 1 end
+  if co then
+    self.resume = resume -- kept for later
+    self.honk = make_horn()
+    self.laps = lap
+  end
+end
+function Garage:arrive()
+  self.resume(true)
+  self.honk()
+  self.lap()
+end
+return Garage
+`;
+    const a = read(source, "garage.lua");
+    const open = a.classes.find((c) => c.name === "Garage")!.methods.find((m) => m.name === "open")!;
+    expect(open.valueFlow).toEqual([
+      { kind: "copy", from: { name: "resume" }, to: { name: "self", member: "resume" }, line: 8 },
+      { kind: "copy", from: { name: "lap" }, to: { name: "self", member: "laps" }, line: 10 },
+    ]);
+    expect(a.functions.some((f) => f.valueFlow)).toBe(false);
+    const found = buildSymbolLinks([{ ...a, projectId: "root" }]).filter((l) => l.relation !== "reference" && l.sourceSymbol === "Garage.arrive");
+    expect(found.map((l) => `${l.callName} -> ${l.targetSymbol}:${l.targetLine}`)).toEqual(["self.resume -> resume:4"]);
   });
 
   it("reads `require(script.Parent.X)` as a relative import", () => {

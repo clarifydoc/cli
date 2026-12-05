@@ -1,6 +1,7 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import { applyLuaMemberEffects } from "./member-effects.js";
 import { luauAliasRequires } from "./luau-aliases.js";
+import { luaReceiverStores } from "./receiver-stores.js";
 
 /** `function Club.new` / `function Club:train` — a function stored in a table. */
 const TABLE_FUNCTION = /^([A-Za-z_]\w*)[.:]([A-Za-z_]\w*)$/;
@@ -50,6 +51,9 @@ export function luaTables(analysis: FileAnalysis, rawSource: string): void {
       if (!locals.some((l) => l.name === m[1])) locals.push({ name: m[1]!, type });
     }
   }
+
+  // `self.resume = resume` of a local function value: a value-flow copy into the member.
+  luaReceiverStores(all(), lines);
 
   // `local Package = script.Parent.Parent` then `require(Package.Squad.Club)`.
   luauAliasRequires(analysis, lines);

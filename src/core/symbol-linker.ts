@@ -13921,6 +13921,7 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef
   const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
   const nested = (n: ScopeNode) => (!!n.parent || !!n.fn.iifeLocal) && !returnedAsMember(n);
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
+  if (named.some((n) => n.line === def.line && storedOnReceiver(n))) return def;
   const top = named.filter((n) => !nested(n)).at(-1);
   return top ? functionDef(analysis!, top.fn) : undefined;
 }
@@ -13929,6 +13930,19 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef
 function returnedAsMember(n: ScopeNode): boolean {
   const name = n.fn.name;
   return !!n.parent?.fn.returnedMembers?.some((m) => (m.kind === "inline" ? m.key : m.kind === "function" ? (m.local ?? m.key) : null) === name);
+}
+
+/**
+ * Whether the function holding `n` stores it on its receiver under its own name — a value-flow `copy` of the local
+ * into `this.<name>` / `self.<name>` (`local lap = function() … end` … `self.lap = lap`): the function is then a
+ * member of the object, which `this.lap()` / `self.lap()` in another method names. A store of anything else under the
+ * name (`self.lap = makeLap()`), or of the local under another name, keeps it a local.
+ */
+function storedOnReceiver(n: ScopeNode): boolean {
+  const name = n.fn.name;
+  return !!n.parent?.fn.valueFlow?.some((f) =>
+    f.kind === "copy" && f.from.name === name && f.from.member === undefined && !f.from.module
+    && (f.to.name === "this" || f.to.name === "self") && f.to.member === name);
 }
 
 /** A symbol of `file` by name — case-insensitively where the file's language names callables so. */

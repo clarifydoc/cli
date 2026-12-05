@@ -126,3 +126,36 @@ describe("a this-call between the methods of an object a function returns", () =
     expect(found.filter((l) => l.startsWith("kickoff"))).toEqual([]);
   });
 });
+
+describe("a this-call of a local function its holder stores on the receiver", () => {
+  // `local resume = function(ok) … end` … `self.resume = resume` in one method, `self.resume(true)` in another:
+  // the holder's value-flow copy of the local into the member makes the local function the object's member.
+  const stored = (receiver: "this" | "self", facts: FunctionInfo["valueFlow"]) => {
+    const open = fn("Garage.open", 1, 6);
+    open.valueFlow = facts;
+    return file([open, fn("resume", 2, 2), fn("honk", 3, 3), fn("Garage.arrive", 8, 8, [call(`${receiver}.resume`, 8), call(`${receiver}.honk`, 8)])]);
+  };
+  const copy = (receiver: string, from: string, member: string): NonNullable<FunctionInfo["valueFlow"]>[number] =>
+    ({ kind: "copy", from: { name: from }, to: { name: receiver, member }, line: 4 });
+
+  it("links this.resume() to the local function the holder stores under that name", () => {
+    expect(links(stored("this", [copy("this", "resume", "resume")]))).toEqual(["Garage.arrive: this.resume -> resume:2"]);
+  });
+
+  it("links self.resume() the same way", () => {
+    expect(links(stored("self", [copy("self", "resume", "resume")]))).toEqual(["Garage.arrive: self.resume -> resume:2"]);
+  });
+
+  it("does not link a member the holder fills with something else", () => {
+    const facts: FunctionInfo["valueFlow"] = [{ kind: "result", call: "makeHorn", line: 5, to: { name: "this", member: "honk" } }];
+    expect(links(stored("this", facts))).toEqual([]);
+  });
+
+  it("does not link the local stored under another name, nor another local stored under its name", () => {
+    expect(links(stored("this", [copy("this", "resume", "restart"), copy("this", "honk", "resume")]))).toEqual([]);
+  });
+
+  it("does not link a store on another object", () => {
+    expect(links(stored("this", [copy("garage", "resume", "resume")]))).toEqual([]);
+  });
+});
