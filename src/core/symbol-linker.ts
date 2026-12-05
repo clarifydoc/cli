@@ -1468,6 +1468,39 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
   return undefined;
 }
 
+/**
+ * Where `file` declares the class a call writes before its member twice (`Cup.Club` and `Cup.Kit.Club`: a namespace or a
+ * nesting holds the second), the member of the twin at the written path (`Cup.Club.make`): the twin whose id path (its
+ * owners and name) the written class path ends with, the longest such; else the one sharing the most trailing segments
+ * with it. Undefined when the file holds no twin of the name, the path is not all names, or two twins tie (a reopened class).
+ */
+function twinUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<string, SymbolDef>, parts: string[], leaf: string): SymbolDef | undefined {
+  if (!(syms instanceof TwinKeyedMap) || parts.length < 2) return undefined;
+  const written = parts.slice(0, -1);
+  if (!written.every((p) => /^\w+$/.test(p))) return undefined;
+  const name = written[written.length - 1]!;
+  const analysis = analysisByFileOf(ctx).get(file);
+  if (!analysis || !twinClassNames(analysis.classes)?.has(name)) return undefined;
+  const memo = (ctx.memos.twinOwnerIndex ??= new Map());
+  let ix = memo.get(file);
+  if (!ix) memo.set(file, (ix = ownerIndex(analysis)));
+  let best: SymbolDef | undefined;
+  let bestScore = -1;
+  let tied = false;
+  for (const cls of analysis.classes) {
+    if (cls.name !== name || cls.synthetic) continue;
+    const def = syms.get(`${classKey(cls)}.${leaf}`);
+    if (!def) continue;
+    const path = ix.classSymbol(cls.name, cls.line).split(".");
+    let shared = 0;
+    while (shared < path.length && shared < written.length && path[path.length - 1 - shared] === written[written.length - 1 - shared]) shared++;
+    // A path the written one ends with outranks one it only partly spells.
+    const score = (shared === path.length ? path.length + written.length : 0) + shared;
+    if (score > bestScore) { best = def; bestScore = score; tied = false; } else if (score === bestScore) tied = true;
+  }
+  return tied ? undefined : best;
+}
+
 /** The one class of `file` whose namespaced name ends in `.name` or `::name` (a module alias shortens it); several or none: undefined. */
 function classNamedBySuffix(ctx: LinkContext, file: string, classes: readonly ClassInfo[], name: string): ClassInfo | undefined {
   const memo = (ctx.memos.classBySuffix ??= new Map());
@@ -2780,6 +2813,8 @@ interface LinkMemos {
   includeClosure: Map<string, Set<string>>;
   /** `classNamedBySuffix` per (file, name). */
   classBySuffix?: Map<string, ClassInfo | undefined>;
+  /** Per file that declares a class name twice, its owner index (each twin's id path; `twinUnderWrittenPath`). */
+  twinOwnerIndex?: Map<string, OwnerIndex>;
   /** `visibleImports` per file (only for `importsShareScope` languages); callers only read the lists. */
   visibleImports?: Map<string, readonly ImportInfo[]>;
   /** `namespaceImports` per file. */
@@ -7240,6 +7275,12 @@ function resolveCallToDefinitionBody(
           const fwd = suffixDef.reexport && suffixDef.name === leafName ? forwardedDefinition(ctx, targetFile, leafName, 0, new Set()) : null;
           if (fwd && !fwd.namespace) targetFile = fwd.file;
           def = fwd && !fwd.namespace ? fwd.def : suffixDef;
+          // A class name the file declares twice (`Cup.Club`, `Cup.Kit.Club`): the member of the twin the written path
+          // names, not the last twin's the plain `Club.make` key holds nor the first twin's the bare `make` entry holds.
+          if (!fwd && suffixDef.name.includes(".")) {
+            const twin = twinUnderWrittenPath(ctx, targetFile, targetSymbols, parts, leafName);
+            if (twin && twin.name === suffixDef.name) def = twin;
+          }
           defStrategy = "deep-qualified";
           break;
         }
