@@ -68,28 +68,71 @@ export function pathParamNames(path: string): Set<string> {
 }
 
 /**
- * What kind of filter a name or attribute is, by the words it is spelled
+ * The words of a name, lowercased: split at every non-alphanumeric run and at camel-case boundaries
+ * (`rateLimit`, `rate_limit` and `Rate-Limit` are `rate limit`; `ETagCache` is `e tag cache`; `bucket4j` stays one word).
+ */
+export function nameWords(text: string): string[] {
+  return text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/** One kind's vocabulary: each entry is a run of consecutive words (a word is matched whole, as a pattern); `called` entries count only when the name is called. */
+type FilterWords = ReadonlyArray<{ words: readonly RegExp[]; called?: true }>;
+
+const w = (...words: RegExp[]): { words: readonly RegExp[] } => ({ words });
+
+/** In the order they are tried: the first kind with a matching run wins. */
+const FILTER_VOCABULARY: ReadonlyArray<readonly [NonNullable<ReturnType<typeof filterKind>>, FilterWords]> = [
+  ["rate-limit", [w(/^rate$/, /^limit(?:s|er|ers|ing)?$/), w(/^ratelimit(?:s|er|ers|ing)?$/), w(/^throttl\w*$/), w(/^slowdown$/), w(/^bucket4j$/), w(/^resilience4j$/, /^ratelimiter$/)]],
+  ["cors", [w(/^cors$/)]],
+  ["csrf", [w(/^anti$/, /^forgery$/), w(/^antiforgery$/), w(/^[cx]srf$/), w(/^csurf$/), w(/^lusca$/)]],
+  ["validation", [w(/^valid(?:ate|ates|ated|ating|ation|ations|ator|ators)?$/), w(/^celebrate$/), w(/^zvalidator$/), w(/^use$/, /^pipes$/), { words: [/^pipe$/], called: true }]],
+  ["cache", [w(/^(?:no)?cach(?:e|es|ed|ing|eable)$/), w(/^etag$/), w(/^e$/, /^tag$/)]],
+  ["transaction", [w(/^transaction(?:s|al)?$/), w(/^unit$/, /^of$/, /^work$/), w(/^unitofwork$/), w(/^atomic$/)]],
+  ["logging", [w(/^morgan$/), w(/^logging$/), w(/^logger$/), w(/^audit(?:s|ed|ing|able)?$/), w(/^request$/, /^log$/), w(/^requestlog$/), w(/^tracing$/)]],
+  ["error", [w(/^exception$/, /^filter$/), w(/^exceptionfilter$/), w(/^error$/, /^handler$/), w(/^errorhandler$/), w(/^use$/, /^filters$/), { words: [/^catch$/], called: true }]],
+];
+
+/** Callee words that name their filters in the arguments: `UseInterceptors(CacheInterceptor)`, `withMiddleware(validateBody(schema))`, `ServiceFilter(typeof(AuditAttribute))`. */
+const CARRIER_WORDS = /^(?:interceptors?|middlewares?|filters?)$/;
+
+function kindOfWords(words: readonly string[], called: boolean): ReturnType<typeof filterKind> {
+  for (const [kind, entries] of FILTER_VOCABULARY) {
+    for (const { words: run, called: needsCall } of entries) {
+      if (needsCall && !called) continue;
+      for (let i = 0; i + run.length <= words.length; i++) {
+        if (run.every((re, k) => re.test(words[i + k]!))) return kind;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * What kind of filter a name or attribute is, by the whole words it is spelled
  * with — across frameworks: `EnableRateLimiting`, `throttle:60,1`,
  * `rateLimit()`, `@Throttle` → rate-limit; `EnableCors`, `cors()` → cors;
  * `ValidateAntiForgeryToken`, `csrf`, `VerifyCsrfToken` → csrf; `UsePipes(ValidationPipe)`,
  * `validate(schema)`, `celebrate` → validation; `ResponseCache`, `OutputCache`,
  * `CacheInterceptor` → cache; `Transactional`, `UnitOfWork` → transaction;
  * `LoggingInterceptor`, `morgan` → logging; `UseFilters(HttpExceptionFilter)` → error.
+ * A word inside another word says nothing (`getAgeGroups` is no `etag`, `scorecard` no `cors`).
+ * Only the callee is read — the name before the first `(` or `:` — so `scoped('read', validateKit)` is no
+ * validation; the arguments count only for a callee that names filters (`UseInterceptors(CacheInterceptor)`).
  * Null for a name that says nothing (the plugin knows auth separately).
  */
 export function filterKind(text: string): RouteFilter["kind"] | null {
-  const t = text.replace(/[\s_-]+/g, "").toLowerCase();
-  // "etag" across a camel-case boundary is two words (`getAgeGroups`), so it is read in the spelling written.
-  const etag = /etag|E[Tt]ag|ETAG/.test(text.replace(/[\s_-]+/g, ""));
-  if (/ratelimit|throttl|slowdown|bucket4j|resilience4j\.ratelimiter/.test(t)) return "rate-limit";
-  if (/cors/.test(t)) return "cors";
-  if (/antiforgery|csrf|xsrf|csurf|lusca/.test(t)) return "csrf";
-  if (/valid|celebrate|zvalidator|pipe\(|usepipes/.test(t)) return "validation";
-  if (/cache/.test(t) || etag) return "cache";
-  if (/transaction|unitofwork|atomic/.test(t)) return "transaction";
-  if (/morgan|logging|logger|audit|requestlog|tracing/.test(t)) return "logging";
-  if (/exceptionfilter|errorhandler|usefilters|catch\(/.test(t)) return "error";
-  return null;
+  const cut = text.search(/[(:]/);
+  const callee = cut < 0 ? text : text.slice(0, cut);
+  const called = text[cut] === "(";
+  const own = kindOfWords(nameWords(callee), called);
+  if (own || cut < 0) return own;
+  if (!nameWords(callee).some((word) => CARRIER_WORDS.test(word))) return null;
+  return kindOfWords(nameWords(text.slice(cut)), true);
 }
 
 /** A filter attribute that switches its protection off: `DisableRateLimiting`, `IgnoreAntiforgeryToken`, `SkipThrottle`, `DisableCors`. */

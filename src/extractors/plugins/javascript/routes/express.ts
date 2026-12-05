@@ -246,6 +246,11 @@ function handsOnAHandler(call: Node): boolean {
   });
 }
 
+/** A wrapper call whose arguments are filter calls and nothing a route could run (`withMiddleware(validateBody(schema))`): middleware, no handler. */
+function wrapsOnlyFilterCalls(call: Node): boolean {
+  return !handsOnAHandler(call) && (call.childForFieldName("arguments")?.namedChildren ?? []).some((a) => a.type === "call_expression");
+}
+
 /** Per-route facts the router-level `use` pass needs, kept off the public RouteInfo. */
 interface ExpressRouteMeta {
   receiver: string | null;
@@ -604,8 +609,8 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               // payload has the same shape (`api.post("/clubs", toPayload(club))`), so only on a proven router.
               const callee = last.childForFieldName("function");
               // A guard or filter a factory makes (`passport.authenticate('jwt')`, `rateLimit()`) is middleware, no handler: by the factory's own name,
-              // not its arguments (`scoped('read', getAgeGroups)` holds "etag" and `scoped('read', validateKit)` "valid").
-              if (callee && (callee.type === "identifier" || callee.type === "member_expression") && !isFilterCall(last) && (!filterKind(collapse(last.text)) || handsOnAHandler(last))) {
+              // not its arguments (`scoped('read', validateKit)` is a route).
+              if (callee && (callee.type === "identifier" || callee.type === "member_expression") && !isFilterCall(last) && !wrapsOnlyFilterCalls(last)) {
                 handler = callee.text;
                 middlewareNodes = rest.slice(0, -1);
                 factoryHandler = true;

@@ -29,4 +29,22 @@ describe("route filters", () => {
     applyRouteMeta(route, { guards: [{ text: "auth:sanctum" }, { text: "throttle:6,1" }], inheritedFilters: ["cors()"] });
     expect(route.filters).toEqual([{ text: "cors()", kind: "cors", inherited: true }, { text: "throttle:6,1", kind: "rate-limit" }]);
   });
+
+  it("reads whole words: a word inside another word, or in an argument, says nothing", () => {
+    const kinds = [
+      "requireCors()", "ETagCache", "rate_limit", "validate(schema)", "express-rate-limit", "ETag", "etag", "ETAG",
+      "UseInterceptors(CacheInterceptor)", "withMiddleware(validateBody(schema))", "ServiceFilter(typeof(AuditAttribute))",
+      "cache.headers:public;max_age=60", "Catch(HttpException)", "bucket4j", "VerifyCsrfToken", "zValidator('json', schema)",
+      "getAgeGroups", "scoped('read', getAgeGroups)", "scoped('read', validateKit)", "compose(rateLimit(), getClubs)",
+      "nocache()", "no-cache", "scorecard", "accorsMap", "cachet", "auditorium", "practice", "can:validate-kit",
+    ].map((t) => [t, filterKind(t)]);
+    expect(Object.fromEntries(kinds)).toEqual({
+      "requireCors()": "cors", ETagCache: "cache", rate_limit: "rate-limit", "validate(schema)": "validation", "express-rate-limit": "rate-limit",
+      ETag: "cache", etag: "cache", ETAG: "cache", "UseInterceptors(CacheInterceptor)": "cache", "withMiddleware(validateBody(schema))": "validation",
+      "ServiceFilter(typeof(AuditAttribute))": "logging", "cache.headers:public;max_age=60": "cache", "Catch(HttpException)": "error",
+      bucket4j: "rate-limit", VerifyCsrfToken: "csrf", "zValidator('json', schema)": "validation",
+      getAgeGroups: null, "scoped('read', getAgeGroups)": null, "scoped('read', validateKit)": null, "compose(rateLimit(), getClubs)": null,
+      "nocache()": "cache", "no-cache": "cache", scorecard: null, accorsMap: null, cachet: null, auditorium: null, practice: null, "can:validate-kit": null,
+    });
+  });
 });
