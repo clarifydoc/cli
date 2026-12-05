@@ -67,6 +67,24 @@ export interface KeywordEndConfig {
   endRe: RegExp;
 }
 
+/**
+ * Where the qualified-self path `<Type as Trait>` / `<[u8]>` that ends in the `>` at `close` opens, or -1 when the `>`
+ * closes something else (a generic list after a name, `Foo<T>`): the `<` stands where a path begins, not after a name.
+ */
+export function qualifiedSelfOpen(line: string, close: number): number {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    const ch = line[i];
+    if (ch === ">") depth++;
+    else if (ch === "<" && --depth === 0) {
+      let before = i - 1;
+      while (before >= 0 && line[before] === " ") before--;
+      return before < 0 || !/[\w>:]/.test(line[before]!) ? i : -1;
+    }
+  }
+  return -1;
+}
+
 /** Additional call patterns beyond the baseline `name(` matcher. */
 export interface CallPattern {
   /** A regex with capture groups — the resolver turns them into a qualified call name. */
@@ -1478,6 +1496,8 @@ export function extractCallsFromBody(
       if (m.index >= 2 && line[m.index - 1] === "." && /[)\]]/.test(line[m.index - 2]!)) continue;
       // A noise-named leaf of a path through a type (`<[u8]>::len(self)`, `Vec::<u8>::new()`) is that type's member, never a bare call.
       if (m.index >= 3 && CALL_NOISE.has(m[1]) && line[m.index - 3] === ">" && line[m.index - 2] === ":" && line[m.index - 1] === ":") continue;
+      // Any leaf of a qualified-self path (`<Club as Ranked>::rank(`): the language pattern names it by trait or type, or it calls nothing.
+      if (m.index >= 3 && line[m.index - 3] === ">" && line[m.index - 2] === ":" && line[m.index - 1] === ":" && qualifiedSelfOpen(line, m.index - 3) >= 0) continue;
       // The member half of a path a language pattern recorded whole
       // (`read` of `CommentView::read(`, `Club` of Dart's `make$Club(`): a bare `read` would let any
       // same-named function capture it.

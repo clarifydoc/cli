@@ -44,3 +44,38 @@ describe("Rust methods on a struct literal written over lines", () => {
     expect(call).toMatchObject({ name: "MatchReportQuery.list", receiverType: "MatchReportQuery" });
   });
 });
+
+describe("Rust qualified-self calls are no bare calls (E-587)", () => {
+  const SRC = `pub fn split(b: &[u8], club: &Club) -> u32 {
+    let n = <[u8]>::chunks(b, 2).count() as u32;
+    n + <Club as Ranked>::rank(club) + <Club>::rank(club) + <[u8]>::chunk(b) + <T as Referee::Whistle<u8>>::blow(x) + <Club as Ranked>::Kit::import(x)
+}
+`;
+  it("regex reading: the trait's or the type's member, a slice's member is no call", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const fn = extractWithRegex(SRC, "src/league.rs", "rust").functions.find((f) => f.name === "split")!;
+    expect(fn.calls.map((c) => [c.name, c.receiverType])).toEqual(
+      expect.arrayContaining([["Ranked.rank", "Ranked"], ["Club.rank", "Club"]]),
+    );
+    expect(fn.calls.map((c) => c.name)).not.toContain("rank");
+    expect(fn.calls.map((c) => c.name)).not.toContain("chunk");
+    expect(fn.calls.map((c) => c.name)).not.toContain("chunks");
+    expect(fn.calls.map((c) => c.name)).toContain("Referee::Whistle.blow".replace("Referee::Whistle", "Whistle"));
+  });
+
+  it("ANTLR reading: the same calls", async () => {
+    const { readRust } = await import("./antlr.js");
+    const fn = readRust(SRC).functions.find((f) => f.name === "split")!;
+    expect(fn.calls.map((c) => [c.name, c.receiverType])).toEqual(
+      expect.arrayContaining([["Ranked.rank", "Ranked"], ["Club.rank", "Club"], ["Whistle.blow", "Referee::Whistle"]]),
+    );
+    const names = fn.calls.map((c) => c.name);
+    for (const bare of ["rank", "chunk", "chunks", "blow", "import"]) expect(names).not.toContain(bare);
+  });
+
+  it("links neither to a free function of the method's name", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const fn = extractWithRegex(`fn chunk(v: &[u8]) -> usize { v.len() }\nfn f(b: &[u8]) -> usize { <[u8]>::chunk(b) }\n`, "src/league.rs", "rust").functions.find((x) => x.name === "f")!;
+    expect(fn.calls).toEqual([]);
+  });
+});

@@ -30,7 +30,7 @@ import {
 } from "../../../parsers/antlr/rust/RustParser.js";
 import { normalizeSource, parseSll, parseWithAntlr } from "../../../parsers/antlr/run.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
-import { CALL_NOISE } from "../shared/regex-base.js";
+import { qualifiedSelfCall } from "./qualified-self.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { rustValueFlow, type RustFlowHooks } from "./value-flow.js";
 
@@ -386,13 +386,17 @@ const call = (name: string, leaf: string, token: Token, receiverType?: string): 
 function pathCallName(callee: ParseTree): PatternCallName | null {
   const names = pathNames(callee);
   if (!names) {
-    // `<T as Trait>::method(`: the patterns read only the method, but a noise-named one (`<[u8]>::len(x)`) is the
-    // type's member, never a bare call of a function of that name.
+    // `<Club as Ranked>::rank(`, `<[u8]>::chunks(`: the trait's (or the type's) member, or no call (qualified-self.ts).
     const inner = single(callee);
     const qualified = inner instanceof PathExpressionContext ? inner.children[0] : null;
     if (qualified instanceof QualifiedPathInExpressionContext) {
-      const last = qualified.pathExprSegment().at(-1)?.pathIdentSegment();
-      return last && !CALL_NOISE.has(last.getText()) ? call(last.getText(), last.getText(), last.start!) : null;
+      // `<Val as Export>::Untrusted::import(` is a function of an associated type: nothing a name here spells.
+      const segments = qualified.pathExprSegment();
+      const last = segments.length === 1 ? segments[0]!.pathIdentSegment() : null;
+      const type = qualified.qualifiedPathType();
+      if (!last) return null;
+      const target = qualifiedSelfCall(type.type_().getText(), type.typePath()?.getText() ?? null, last.getText());
+      return target ? call(target.name, target.leafName, last.start!, target.receiverType) : null;
     }
     return null;
   }

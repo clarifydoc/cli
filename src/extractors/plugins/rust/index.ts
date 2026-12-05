@@ -2,7 +2,7 @@ import { rustStaticMuts } from "./member-effects.js";
 import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { markRustTests } from "./inline-tests.js";
 import type { FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
-import type { RegexLangSpec } from "../shared/regex-base.js";
+import { qualifiedSelfOpen, type RegexLangSpec } from "../shared/regex-base.js";
 import { parseRustParam, stripRustTypeModifiers } from "./params.js";
 import { collectRocketFacts } from "./rocket-mounts.js";
 import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
@@ -18,6 +18,7 @@ import { extractRustTypeAliases } from "./type-aliases.js";
 import { braceCodeHooks } from "../shared/brace-code.js";
 import { RUST_LEXICON } from "./lexicon.js";
 import { callChainPatterns } from "../shared/call-chains.js";
+import { qualifiedSelfCall, splitQualifiedSelf } from "./qualified-self.js";
 
 /** A turbofish `::<T, Vec<u8>>`, blanked so `x.parse::<T>(` reads as the call `x.parse(`. */
 const TURBOFISH = /::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>/g;
@@ -140,6 +141,17 @@ export const rustSpec: RegexLangSpec = {
       pattern: /(?:(?<![\w:.])((?:[A-Za-z_]\w*\s*::\s*)+))?\b([A-Z]\w*)\s*::\s*([a-zA-Z_]\w*)\s*\(/g,
       // The path names the type, so a noise-named associated function (`Invoice::open`, `Club::new`) is still kept.
       buildName: (m) => ({ name: `${m[2]}.${m[3]}`, leafName: m[3]!, receiverType: `${(m[1] ?? "").replace(/\s+/g, "")}${m[2]}` }),
+    },
+    {
+      // A qualified-self path (`<Club as Ranked>::rank(`, `<[u8]>::chunks(`): the trait's or the type's member, or no call.
+      pattern: />\s*::\s*([a-zA-Z_]\w*)\s*\(/g,
+      buildName: (m) => {
+        const line = m.input;
+        const open = qualifiedSelfOpen(line, m.index);
+        if (open < 0) return { name: "", leafName: "" };
+        const { selfType, trait } = splitQualifiedSelf(line.slice(open + 1, m.index));
+        return qualifiedSelfCall(selfType, trait, m[1]!) ?? { name: "", leafName: "" };
+      },
     },
     {
       pattern: /\bSelf::([a-zA-Z_]\w*)\s*\(/g,
