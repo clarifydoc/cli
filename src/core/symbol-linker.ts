@@ -3089,6 +3089,8 @@ interface LinkContext {
   memos: LinkMemos;
   /** The call whose receiver chain is being typed (`argumentsMisfit` reads the head call written on its line). */
   chainSite?: { file: string; symbol: string; line: number };
+  /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
+  aliasNames?: Set<string>;
   /** The project's classes and their supertypes (`projectTypeHierarchy`), built on first use by `argumentsMisfit`. */
   typeHierarchy?: TypeHierarchy;
   /** `packageTest` per file, filled on first use. */
@@ -7202,6 +7204,8 @@ function resolveCallToDefinitionBody(
     if (viaPath) def = viaPath;
   }
   if (bareIsFunction && def?.name.includes(".")) def = undefined;
+  // `next(it)` over a library iterator beside a project `Boot* next(Boot*)`: the call is another function's (a library's).
+  if (def && !isQualified && !reference && call.argKinds?.length && directCallMisfit(ctx, analysis, sourceFile, sourceSymbol, call, targetFile, def)) return null;
   // `Color.Darken()` in a class with a member `Shade Color`: the member is the receiver, not a class `Color`.
   if (def && isQualified && targetFile === sourceFile && parts.length === 2 && pluginFor(analysis.language)?.bareMemberReceivers
     && ownMemberOfOtherType(ctx, analysis, sourceSymbol, call.line, parts[0]!)) def = undefined;
@@ -8041,6 +8045,7 @@ function resolveCallToDefinitionBody(
     }
     if (hits.size === 1) {
       const [[file, d]] = [...hits];
+      if (call.argKinds?.length && directCallMisfit(ctx, analysis, sourceFile, sourceSymbol, call, file!, d!)) return null;
       return mkLink(file!, d!.name, d!.line, "INFERRED", "import-file");
     }
   }
@@ -10498,6 +10503,39 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
     const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null) : arg;
     return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
   }));
+}
+
+/**
+ * Whether a bare call plainly cannot be a call of the one free function `def` of the target file: an argument that is a
+ * variable of a type `argFit` finds impossible (`next(it)`, `it` a library iterator) for a parameter written as a pointer
+ * to a project class — no converting constructor lets another type pass there. Nothing misfits where the call's arity
+ * is not the function's, the file declares another function of the name (the overload pass chooses), the variable's
+ * type is an alias the project declares or a placeholder the plugin names (`calls.placeholderType`), or the plugin folds no
+ * types (`calls.overloadTypeKey`).
+ */
+function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, targetFile: string, def: SymbolDef): boolean {
+  const calls = pluginFor(analysis.language as Language)?.calls;
+  const typeKey = calls?.overloadTypeKey;
+  if (!typeKey || def.name.includes(".") || !call.argKinds) return false;
+  const target = functionOfDef(ctx, targetFile, def);
+  if (!target) return false;
+  const params = target.fn.params.filter((p) => !p.isReceiver);
+  if (call.argKinds.length > params.length || params.some((p) => p.variadic)) return false;
+  const named = (f: FunctionInfo): boolean => f.name === def.name;
+  if (target.analysis.functions.filter(named).length !== 1 || target.analysis.classes.some((c) => c.methods.some(named))) return false;
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  if (!callable) return false;
+  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const aliases = (ctx.aliasNames ??= new Set(ctx.analyses.flatMap((a) => (a.typeAliases ?? []).map((t) => t.name.split(/::|\./).pop()!))));
+  const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
+  return call.argKinds.some((arg, i) => {
+    const param = params[i]!;
+    if (!arg.startsWith("@") || !param.type || !param.typeAsWritten?.trimEnd().endsWith("*")) return false;
+    const want = typeKey(param.type);
+    if (!types.ancestors(want)) return false;
+    const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null);
+    return kind !== "?" && !kind.startsWith("@") && !aliases.has(kind) && !calls?.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
+  });
 }
 
 /** Functions whose returned value is being typed — a factory returning its own call would recurse. */

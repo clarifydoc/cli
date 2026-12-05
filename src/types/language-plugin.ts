@@ -1340,6 +1340,11 @@ export interface CallExtractionHooks {
    */
   convertsTo?: Readonly<Record<string, readonly string[]>>;
   /**
+   * Whether an `overloadTypeKey` result is a placeholder the compiler deduces (C++ `auto`, `decltype(x)`), so a variable
+   * declared with it states no type; a check that reads a declared type as impossible (a call's misfit) leaves it unknown.
+   */
+  placeholderType?(key: string): boolean;
+  /**
    * A call states the template arguments of its callee (`CallInfo.templateArgs`) and a definition the ones it
    * specializes (`FunctionInfo.specializedOn`): the linker chooses the specialization they name, the keys compared
    * through `overloadTypeKey`.
