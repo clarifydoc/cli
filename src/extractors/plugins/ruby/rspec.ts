@@ -55,6 +55,14 @@ export function withDescribedClass(line: string, fn: FunctionInfo): string {
   return subject ? line.replace(DESCRIBED, subject) : line;
 }
 
+/** `def lineup(`, `def self.lineup(`, `def lineup=(`: the keyword and the name a definition declares. */
+const DEF_HEAD = /(?<![\w.@$:])def[ \t]+(?:(?:self|[A-Z]\w*)\.)?[a-zA-Z_]\w*(?:[?!]|=(?=[ \t]*\())?/g;
+
+/** A line with each `def name` blanked (same columns): a definition inside an example (an anonymous class) is no call of its name. */
+function withoutDefHeads(line: string): string {
+  return line.replace(DEF_HEAD, (head) => " ".repeat(head.length));
+}
+
 /**
  * The calls of `fromLine..toLine` (0-based, inclusive) less those on lines a nested block owns.
  * `described_class` is the described constant itself, so a call through it is read as a call on
@@ -66,8 +74,9 @@ export function callsOver(code: readonly string[], from: number, to: number, own
   // (an array as long as the file up to `to` made a file of many blocks quadratic).
   const body: string[] = new Array<string>(to - from + 1);
   for (let i = from; i <= to; i++) {
-    const l = code[i]!;
+    let l = code[i]!;
     if (owned.has(i)) { body[i - from] = ""; continue; }
+    if (l.includes("def")) l = withoutDefHeads(l);
     if (!subject || !l.includes("described_class")) { body[i - from] = l; continue; }
     const at: number[] = [];
     const text = l.replace(DESCRIBED, (_m, offset: number) => {

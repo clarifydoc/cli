@@ -166,3 +166,42 @@ end
     expect(fns.find((f) => f.name === "Club › pit › stops")!.calls.map((c) => c.name)).not.toContain("Tyre.fit");
   });
 });
+
+describe("a def line inside an RSpec block is no call (E-588)", () => {
+  const src = `
+RSpec.describe "Club" do
+  let(:klass) { Class.new { def lineup(n) = n } }
+  let(:garage) do
+    Class.new do
+      def self.park(car)
+        car
+      end
+      def rank=(value)
+        @rank = value
+      end
+    end
+  end
+
+  it "picks" do
+    expect(klass.new.lineup(3)).to eq 3
+  end
+end
+`;
+  it("reads each def as a definition: the group's calls name no defined method", () => {
+    const group = analyze(src).functions.find((f) => f.name === "Club")!;
+    const names = group.calls.map((c) => c.name);
+    for (const defined of ["lineup", "park", "rank", "rank="]) expect(names).not.toContain(defined);
+  });
+
+  it("still reads a call of the same name outside a def line", () => {
+    const body = `
+RSpec.describe "Club" do
+  let(:ranked) { lineup(3) }
+  let(:klass) { Class.new { def lineup(n) = n } }
+end
+`;
+    const group = analyze(body).functions.find((f) => f.name === "Club")!;
+    expect(group.calls.filter((c) => c.name === "lineup")).toHaveLength(1);
+    expect(group.calls.find((c) => c.name === "lineup")!.line).toBe(2);
+  });
+});
