@@ -33,6 +33,7 @@ Types for runtime-registered extractor plugins — `CaptureResult` for tree-sitt
 - **Line numbers are 1-based** everywhere in these types. Tree-sitter uses 0-based internally — extractors convert at the boundary.
 - **Paths are posix-style** (`/` separators) regardless of platform.
 - **Extend `ProjectAnalysis` with optional fields** so old outputs continue to load. All advanced analysis fields (`healthScore`, `patterns`, etc.) are `?` optional.
+- **`FileAnalysis.moduleNames`** (Python/JS/TS) is the module-level names with the lines each owns — what `impact` uses to charge only the importers that read an edited constant.
 - **`CallInfo.kind`** has exactly 4 values — don't add new ones without updating `classifyCalls()` in [../extractors/shared/call-graph.ts](../extractors/shared/call-graph.ts).
 - **Never break existing fields.** Rename via deprecation: add the new field, keep the old one as a computed alias, plan removal later.
 - **`ImportInfo.declaredIn`** is the named namespace a C++ using-declaration (`using detail::rank;`) sits in: the declaration makes the name a member of it, which core reads for a qualified call (`reexportedFunction`). Absent for a directive, an include and every other import.
