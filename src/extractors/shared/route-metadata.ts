@@ -87,18 +87,18 @@ const w = (...words: RegExp[]): { words: readonly RegExp[] } => ({ words });
 
 /** In the order they are tried: the first kind with a matching run wins. */
 const FILTER_VOCABULARY: ReadonlyArray<readonly [NonNullable<ReturnType<typeof filterKind>>, FilterWords]> = [
-  ["rate-limit", [w(/^rate$/, /^limit(?:s|er|ers|ing)?$/), w(/^ratelimit(?:s|er|ers|ing)?$/), w(/^throttl\w*$/), w(/^slowdown$/), w(/^bucket4j$/), w(/^resilience4j$/, /^ratelimiter$/)]],
+  ["rate-limit", [w(/^rate$/, /^limit(?:s|er|ers|ing)?$/), w(/^ratelimit(?:s|er|ers|ing)?$/), w(/^throttl\w*$/), w(/^slowdown$/), w(/^slow$/, /^down$/), w(/^bucket4j$/), w(/^resilience4j$/, /^ratelimiter$/)]],
   ["cors", [w(/^cors$/)]],
   ["csrf", [w(/^anti$/, /^forgery$/), w(/^antiforgery$/), w(/^[cx]srf$/), w(/^csurf$/), w(/^lusca$/)]],
   ["validation", [w(/^valid(?:ate|ates|ated|ating|ation|ations|ator|ators)?$/), w(/^celebrate$/), w(/^zvalidator$/), w(/^use$/, /^pipes$/), { words: [/^pipe$/], called: true }]],
-  ["cache", [w(/^(?:no)?cach(?:e|es|ed|ing|eable)$/), w(/^etag$/), w(/^e$/, /^tag$/)]],
+  ["cache", [w(/^(?:no|api)?cach(?:e|es|ed|ing|eable)$/), w(/^etag$/), w(/^e$/, /^tag$/)]],
   ["transaction", [w(/^transaction(?:s|al)?$/), w(/^unit$/, /^of$/, /^work$/), w(/^unitofwork$/), w(/^atomic$/)]],
   ["logging", [w(/^morgan$/), w(/^logging$/), w(/^logger$/), w(/^audit(?:s|ed|ing|able)?$/), w(/^request$/, /^log$/), w(/^requestlog$/), w(/^tracing$/)]],
   ["error", [w(/^exception$/, /^filter$/), w(/^exceptionfilter$/), w(/^error$/, /^handler$/), w(/^errorhandler$/), w(/^use$/, /^filters$/), { words: [/^catch$/], called: true }]],
 ];
 
 /** Callee words that name their filters in the arguments: `UseInterceptors(CacheInterceptor)`, `withMiddleware(validateBody(schema))`, `ServiceFilter(typeof(AuditAttribute))`. */
-const CARRIER_WORDS = /^(?:interceptors?|middlewares?|filters?)$/;
+const CARRIER_WORDS = /^(?:interceptors?|middlewares?|filters?|pipes?)$/;
 
 function kindOfWords(words: readonly string[], called: boolean): ReturnType<typeof filterKind> {
   for (const [kind, entries] of FILTER_VOCABULARY) {
@@ -131,8 +131,11 @@ export function filterKind(text: string): RouteFilter["kind"] | null {
   const called = text[cut] === "(";
   const own = kindOfWords(nameWords(callee), called);
   if (own || cut < 0) return own;
-  if (!nameWords(callee).some((word) => CARRIER_WORDS.test(word))) return null;
-  return kindOfWords(nameWords(text.slice(cut)), true);
+  // `Route::middleware('throttle:60,1')`: the head is what precedes the first `(`, even when a `:` came first.
+  const open = text.indexOf("(");
+  const head = open < 0 ? callee : text.slice(0, open);
+  if (!nameWords(head).some((word) => CARRIER_WORDS.test(word))) return null;
+  return kindOfWords(nameWords(text.slice(open < 0 ? cut : open)), true);
 }
 
 /** A filter attribute that switches its protection off: `DisableRateLimiting`, `IgnoreAntiforgeryToken`, `SkipThrottle`, `DisableCors`. */

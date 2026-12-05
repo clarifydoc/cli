@@ -47,4 +47,11 @@ describe("route filters", () => {
       "nocache()": "cache", "no-cache": "cache", scorecard: null, accorsMap: null, cachet: null, auditorium: null, practice: null, "can:validate-kit": null,
     });
   });
+
+  it("keeps lowercase package spellings and filters named inside a middleware call", () => {
+    expect({
+      a: filterKind("slowDown({windowMs:1})"), b: filterKind("express-slow-down"), c: filterKind("apicache.middleware('5 minutes')"),
+      d: filterKind("apicache"), e: filterKind("Route::middleware('throttle:60,1')"), g: filterKind("pipe(ValidationPipe)"),
+    }).toEqual({ a: "rate-limit", b: "rate-limit", c: "cache", d: "cache", e: "rate-limit", g: "validation" });
+  });
 });
