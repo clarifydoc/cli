@@ -1986,6 +1986,21 @@ export interface FunctionInfo {
   fieldReads?: Array<{ member: string; receiver: string; line: number }>;
   line: number;
   endLine: number;
+  /**
+   * Where the span starts on `line` and ends on `endLine` (0-based UTF-16 code units, the end exclusive): what tells
+   * a function nested in another from its sibling when both share a line (a minified file). Kept only on a callable
+   * that shares its first or last line with another callable of the file (core/file-analyzer.ts); absent elsewhere,
+   * and in languages whose plugin does not state it, where nesting is read from the lines alone.
+   */
+  column?: number;
+  endColumn?: number;
+  /**
+   * Declared in the body of a function expression called where it is written (an IIFE: `(function () { function
+   * lap() {} })()`), which names it only to call it: a local name of that body, never a member of an object, though
+   * no function of the file holds it by its span. JavaScript/TypeScript; absent where the body stores, returns or
+   * hands the function on.
+   */
+  iifeLocal?: true;
   /** The first sentence of its doc comment or docstring, capped (core/doc-comments.ts). Absent when it has none. */
   doc?: string;
   /**

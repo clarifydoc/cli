@@ -620,6 +620,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     analysis.exports = extractExports(tree, sourceText, language, file.relativePath);
     analysis.functions = extractFunctions(tree, sourceText, language);
     analysis.classes = extractClasses(tree, sourceText, language);
+    keepSharedLineColumns(analysis);
     // Test files (unit/integration/e2e specs) never expose real routes — a
     // Cypress `cy.get('button')` or `request(app).get('/x')` is not an endpoint.
     const isTest = isTestFile(file.relativePath, language);
@@ -1084,4 +1085,24 @@ function nestedFunctions(functions: readonly FunctionInfo[]): Set<FunctionInfo> 
     i = j;
   }
   return nested;
+}
+
+/**
+ * A callable's columns (`FunctionInfo.column`/`endColumn`) stay only where another callable of the file starts or
+ * ends on its first or last line, where they tell nesting from siblings; elsewhere its lines alone place it.
+ */
+function keepSharedLineColumns(analysis: FileAnalysis): void {
+  const callables = [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)];
+  if (!callables.some((f) => f.column !== undefined || f.endColumn !== undefined)) return;
+  const touching = new Map<number, number>();
+  const touch = (line: number) => touching.set(line, (touching.get(line) ?? 0) + 1);
+  for (const f of callables) {
+    touch(f.line);
+    if (f.endLine !== f.line) touch(f.endLine);
+  }
+  for (const f of callables) {
+    if (touching.get(f.line)! > 1 || touching.get(f.endLine)! > 1) continue;
+    delete f.column;
+    delete f.endColumn;
+  }
 }

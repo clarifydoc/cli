@@ -12,6 +12,9 @@ const call = (name: string, line: number): CallInfo => ({ name, kind: "internal"
 const fn = (name: string, line: number, endLine: number, calls: CallInfo[] = []): FunctionInfo =>
   ({ name, line, endLine, params: [], calls, returnType: null, isAsync: false, isExported: false, decorators: [] });
 
+/** The span's columns on its first and last line, as the JavaScript plugin states them where callables share a line. */
+const cols = (f: FunctionInfo, column: number, endColumn: number): FunctionInfo => ({ ...f, column, endColumn });
+
 const file = (functions: FunctionInfo[]): FileAnalysis =>
   ({ filePath: "match.js", projectId: "root", language: "javascript", functions, classes: [], imports: [], exports: [], routes: [], dataSources: [] } as unknown as FileAnalysis);
 
@@ -58,9 +61,27 @@ describe("a this-call and a function nested in another function", () => {
     }
   });
 
-  it("pins knowingly: a one-line inner function (a minified file's members) keeps its this.lap() link", () => {
-    const one = file([fn("outer", 1, 1), fn("lap", 1, 1), fn("track.run", 3, 3, [call("this.lap", 3)])]);
+  it("does not link this.lap() to a function its holder declares on the same line", () => {
+    // `function outer(){ function lap(){} }` on one line: the columns say outer holds lap.
+    const one = file([cols(fn("outer", 1, 1), 0, 40), cols(fn("lap", 1, 1), 18, 34), fn("track.run", 3, 3, [call("this.lap", 3)])]);
+    expect(links(one)).toEqual([]);
+  });
+
+  it("links this.lap() to a sibling function on the same line (a minified file)", () => {
+    // `function outer(a){…}function lap(b){…}`: outer ends where lap starts; neither holds the other.
+    const one = file([cols(fn("outer", 1, 1), 0, 30), cols(fn("lap", 1, 1), 30, 60), cols(fn("track.run", 1, 1, [call("this.lap", 1)]), 70, 110)]);
     expect(links(one)).toEqual(["track.run: this.lap -> lap:1"]);
+  });
+
+  it("links a one-line function that ends where a longer sibling starts on its line", () => {
+    // `function warmUp(){…}function lap(){` and lap runs on: by lines alone lap holds warmUp.
+    const one = file([cols(fn("warmUp", 1, 1), 0, 30), cols(fn("lap", 1, 4), 30, 1), fn("track.run", 6, 6, [call("this.warmUp", 6)])]);
+    expect(links(one)).toEqual(["track.run: this.warmUp -> warmUp:1"]);
+  });
+
+  it("reads a one-line pair without columns as nesting, as its lines say", () => {
+    const one = file([fn("outer", 1, 1), fn("lap", 1, 1), fn("track.run", 3, 3, [call("this.lap", 3)])]);
+    expect(links(one)).toEqual([]);
   });
 
   it("a nested namesake of a different function does not hide an unrelated top-level one", () => {

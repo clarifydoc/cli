@@ -61,6 +61,7 @@ import { callbackTarget } from "./call-hooks.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
 import { typeParameterNamesOf } from "../shared/type-parameter-bounds.js";
 import { aliasTypeNames, functionTypeNames } from "./type-binders.js";
+import { iifeLocal } from "./iife-locals.js";
 
 /** A local variable whose type the body states (see `FunctionInfo.localTypes`). */
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -2179,6 +2180,11 @@ function interfaceInfo(name: string, bases: string[], methods: FunctionInfo[], p
   };
 }
 
+/** Where a callable's span starts on its first line and ends on its last (`FunctionInfo.column`/`endColumn`). */
+function spanColumns(node: Node): { column: number; endColumn: number } {
+  return { column: node.startPosition.column, endColumn: node.endPosition.column };
+}
+
 export class JavaScriptExtractor extends FunctionClassExtractor {
   readonly languages: Language[] = ["typescript", "javascript"];
 
@@ -2227,7 +2233,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           const fn = this.parseJsArrowOrExpr(m.name, m.fn, false);
           // It closes over the functions it is written in, as a held function does.
           this.closeOver(fn, m.fn);
-          functions.push({ ...fn, line: m.line });
+          functions.push(m.line === fn.line ? fn : { ...fn, line: m.line, column: undefined, endColumn: undefined });
         } else if (m.handedName) {
           functions.push({
             name: m.name,
@@ -2327,6 +2333,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       if (value.type === "arrow_function" || value.type === "function_expression") {
         const fn = this.parseJsArrowOrExpr(name, value, false);
         fn.line = pair.startPosition.row + 1;
+        fn.column = pair.startPosition.column;
         functions.push(fn);
       } else if (value.type === "call_expression" || value.type === "identifier") {
         functions.push({
@@ -2341,6 +2348,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             : extractCalls(value, "typescript"),
           line: pair.startPosition.row + 1,
           endLine: pair.endPosition.row + 1,
+          ...spanColumns(pair),
         });
       } else continue;
       keys.add(ident.text);
@@ -2364,6 +2372,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         calls: [{ name: `[${first.text}]`, kind: "internal", target: null, line: first.startPosition.row + 1, column: first.startPosition.column }],
         line: decl.startPosition.row + 1,
         endLine: decl.endPosition.row + 1,
+        ...spanColumns(decl),
       });
     }
   }
@@ -2826,6 +2835,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
                   calls: [],
                   line: decl.startPosition.row + 1,
                   endLine: decl.endPosition.row + 1,
+                  ...spanColumns(decl),
                   returnedMembers: actions.map((a) => ({ key: a.slice("actions.".length), local: a, kind: "function" as const })),
                 });
               }
@@ -2882,6 +2892,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
                 calls: [{ name: wrappedCalleeName(value)!, kind: "internal", target: null, line: value.startPosition.row + 1 }],
                 line: decl.startPosition.row + 1,
                 endLine: decl.endPosition.row + 1,
+                ...spanColumns(decl),
               });
             } else if (name && unwrapValue(value)?.type === "object" && moduleLevel && decl.childForFieldName("name")?.type === "identifier") {
               // `const Profile = { get: (u) => requests.get(…) }` — an API client
@@ -2948,6 +2959,8 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       calls,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
+      ...spanColumns(node),
+      ...(iifeLocal(node, name) ? { iifeLocal: true as const } : {}),
       ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(accessor ? { accessor } : {}),
       ...(localTypes ? { localTypes } : {}),
@@ -3024,6 +3037,8 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       calls,
       line: funcNode.startPosition.row + 1,
       endLine: funcNode.endPosition.row + 1,
+      ...spanColumns(funcNode),
+      ...(declarator?.type === "variable_declarator" && declarator.childForFieldName("name")?.text === name && iifeLocal(declarator, name) ? { iifeLocal: true as const } : {}),
       ...(typeParameterNames ? { typeParameterNames } : {}),
       ...(localTypes ? { localTypes } : {}),
       ...(valueFlow ? { valueFlow } : {}),
@@ -3138,6 +3153,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       calls: [],
       line: decl.startPosition.row + 1,
       endLine: decl.endPosition.row + 1,
+      ...spanColumns(decl),
     };
   }
 
@@ -3536,6 +3552,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       calls: [],
       line: at.startPosition.row + 1,
       endLine: at.endPosition.row + 1,
+      ...spanColumns(at),
     };
   }
 
@@ -3727,6 +3744,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             calls,
             line: member.startPosition.row + 1,
             endLine: member.endPosition.row + 1,
+            ...spanColumns(member),
             ...(typeParameterNames ? { typeParameterNames } : {}),
             ...(member.children.some((c) => c.type === "static") ? { isStatic: true as const, seesOuterTypeParameters: false as const } : {}),
             // `get size() {…}` / `set size(v) {…}` is one property, never two overloads (`FunctionInfo.accessor`).
@@ -3763,6 +3781,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             calls: [],
             line: member.startPosition.row + 1,
             endLine: member.endPosition.row + 1,
+            ...spanColumns(member),
             abstract: true,
             ...(abstractTypeParameters ? { typeParameterNames: abstractTypeParameters } : {}),
           });
@@ -3778,6 +3797,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           if (fieldValue && (fieldValue.type === "arrow_function" || fieldValue.type === "function_expression")) {
             const fn = this.parseJsArrowOrExpr(field.name, fieldValue, false);
             fn.line = member.startPosition.row + 1;
+            fn.column = member.startPosition.column;
             methods.push(fn);
           } else if (fieldValue?.type === "call_expression" && handedOnOnly(node, field.name)) {
             // `changeCountry = trackField('country')`: a handler a factory builds, bound as `onChange={this.changeCountry}`.
@@ -3830,6 +3850,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         own.add(field);
         const fn = this.parseJsArrowOrExpr(field, value, false);
         fn.line = stmt.startPosition.row + 1;
+        fn.column = stmt.startPosition.column;
         methods.push(fn);
         spans.push([value.startPosition.row + 1, value.endPosition.row + 1]);
       }

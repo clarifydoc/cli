@@ -4425,7 +4425,8 @@ function spanningNodes(scopes: NestedScopes, line: number): ScopeNode[] {
 /**
  * The nesting of a file's functions and methods, read from their line spans:
  * sorted by start (outermost first on a tie), each one's parent is the
- * nearest earlier one whose span holds it. One-line twins are ordered as the
+ * nearest earlier one whose span holds it (by column on a shared line, see
+ * `callableNesting`). One-line twins without columns are ordered as the
  * extractor listed them, outer first. Null when nothing nests.
  */
 function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes | null {
@@ -4434,7 +4435,7 @@ function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes 
   if (cached !== undefined) return cached;
   const byFunction = callableNesting(analysis);
   let out: NestedScopes | null = null;
-  if ([...byFunction.values()].some((n) => n.parent)) {
+  if ([...byFunction.values()].some((n) => n.parent || n.fn.iifeLocal)) {
     const free = new Set(analysis.functions);
     const functionsByName = new Map<string, ScopeNode[]>();
     for (const n of byFunction.values()) {
@@ -4449,7 +4450,11 @@ function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes 
   return out;
 }
 
-/** Each function and method of a file, placed in its nesting (see `nestedScopesOf`). */
+/**
+ * Each function and method of a file, placed in its nesting (see `nestedScopesOf`). Where two spans share a line,
+ * their columns (`FunctionInfo.column`/`endColumn`) decide: one that ends before the other starts on that line is
+ * its sibling, not its child (a minified file's functions). Without columns a shared line reads as holding.
+ */
 function callableNesting(analysis: FileAnalysis): Map<FunctionInfo, ScopeNode> {
   const nodes: ScopeNode[] = [];
   const add = (fn: FunctionInfo, name: string) => {
@@ -4457,10 +4462,16 @@ function callableNesting(analysis: FileAnalysis): Map<FunctionInfo, ScopeNode> {
   };
   for (const fn of analysis.functions) add(fn, fn.name);
   for (const cls of analysis.classes) for (const m of cls.methods) add(m, `${cls.name}.${m.name}`);
-  const order = nodes.map((n, i) => ({ n, i })).sort((a, b) => a.n.line - b.n.line || b.n.endLine - a.n.endLine || a.i - b.i);
+  const order = nodes.map((n, i) => ({ n, i })).sort((a, b) =>
+    a.n.line - b.n.line || (a.n.fn.column ?? 0) - (b.n.fn.column ?? 0) || b.n.endLine - a.n.endLine || (b.n.fn.endColumn ?? 0) - (a.n.fn.endColumn ?? 0) || a.i - b.i);
+  // An unknown column on a shared line holds, as the lines alone read it.
+  const upTo = (x: number | undefined, y: number | undefined): boolean => x === undefined || y === undefined || x <= y;
+  const holds = (p: ScopeNode, n: ScopeNode): boolean =>
+    (p.line < n.line || (p.line === n.line && upTo(p.fn.column, n.fn.column))) &&
+    (n.endLine < p.endLine || (n.endLine === p.endLine && upTo(n.fn.endColumn, p.fn.endColumn)));
   const stack: ScopeNode[] = [];
   for (const { n } of order) {
-    while (stack.length > 0 && !(stack.at(-1)!.line <= n.line && n.endLine <= stack.at(-1)!.endLine)) stack.pop();
+    while (stack.length > 0 && !holds(stack.at(-1)!, n)) stack.pop();
     const parent = stack.at(-1) ?? null;
     if (parent) {
       n.parent = parent;
@@ -4501,7 +4512,13 @@ function nestedDefinition(
   // a callback that is no symbol of its own (`useEffect(() => …)`), the innermost callable holding it.
   let caller: ScopeNode | null = null;
   let around: ScopeNode | null = null;
+  // On a line it shares with others, a callable holds the call only between its columns (a minified file).
+  const col = call.column;
+  const holds = (n: ScopeNode): boolean =>
+    col === undefined ||
+    ((n.line < call.line || n.fn.column === undefined || n.fn.column <= col) && (call.line < n.endLine || n.fn.endColumn === undefined || col < n.fn.endColumn));
   for (const n of spanningNodes(scopes, call.line)) {
+    if (!holds(n)) continue;
     if (n.name === sourceSymbol && (!caller || n.depth > caller.depth)) caller = n;
     if (!around || n.depth > around.depth) around = n;
   }
@@ -13859,10 +13876,10 @@ function macroBodyLinks(
 /**
  * `symbolIn` for a name a `this.m()` / `self.m()` call reads as a member: a function declared inside another
  * function is a local name of that one, never a member, so where the file's bare entry is such a function the
- * name's last declaration that is not nested stands (none: no symbol). Nesting is read from the line spans
- * (`nestedScopesOf`) and counts only where the inner function starts on a later line than the outer: a minified
- * file's members share one line, which of them holds the others is a guess, and dropping those lost right links
- * (a one-line `function outer(){ function lap(){} }` keeps its `this.lap()` link knowingly). A function its holder
+ * name's last declaration that is not nested stands (none: no symbol). Nesting is read from the spans
+ * (`nestedScopesOf`), by column where two share a line: a minified file's sibling functions stay members, and a
+ * one-line `function outer(){ function lap(){} }` keeps `lap` outer's local. A function local to an IIFE
+ * (`FunctionInfo.iifeLocal`) is that body's name, as a nested one is. A function its holder
  * returns as a member of an object (`FunctionInfo.returnedMembers`: `() => ({ lap() {…}, run() { this.lap() } })`)
  * is a member of that object, which is what `this` is in its siblings. A file where nothing nests, and a bare entry
  * that is no free function, answer as `symbolIn` does.
@@ -13872,7 +13889,7 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef
   if (!def) return def;
   const analysis = analysisByFileOf(ctx).get(file);
   const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
-  const nested = (n: ScopeNode) => !!n.parent && n.parent.line < n.line && !returnedAsMember(n);
+  const nested = (n: ScopeNode) => (!!n.parent || !!n.fn.iifeLocal) && !returnedAsMember(n);
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
   const top = named.filter((n) => !nested(n)).at(-1);
   return top ? functionDef(analysis!, top.fn) : undefined;

@@ -26,6 +26,9 @@ interface Node {
   name: string;
   line: number;
   endLine: number;
+  /** `FunctionInfo.column`/`endColumn`, where the function shares a line with another: what places it on that line. */
+  column?: number;
+  endColumn?: number;
   cls?: ClassInfo;
   /** The declared parameters, where the file states them. */
   params?: ParamInfo[];
@@ -81,9 +84,20 @@ const NONE: OwnerIndex = {
   unsplitOverloadGroups: 0,
 };
 
-/** Strictly larger lines; a function on exactly its class's lines (a one-line record's accessor) is the class's member. */
-const contains = (outer: Node, inner: Node): boolean =>
-  outer.line <= inner.line && outer.endLine >= inner.endLine && (outer.line < inner.line || outer.endLine > inner.endLine || (outer.kind === "class" && inner.kind === "fn"));
+/**
+ * Strictly larger lines; a function on exactly its class's lines (a one-line record's accessor) is the class's member.
+ * Two functions whose columns are known are placed by them on a shared line: one that ends before the other starts
+ * there is its sibling (a minified file), one written inside the other is its child.
+ */
+const contains = (outer: Node, inner: Node): boolean => {
+  if (outer.column !== undefined && inner.column !== undefined && outer.endColumn !== undefined && inner.endColumn !== undefined) {
+    const starts = outer.line < inner.line || (outer.line === inner.line && outer.column <= inner.column);
+    const ends = inner.endLine < outer.endLine || (inner.endLine === outer.endLine && inner.endColumn <= outer.endColumn);
+    const larger = outer.line < inner.line || outer.endLine > inner.endLine || outer.column < inner.column || inner.endColumn < outer.endColumn;
+    return starts && ends && larger;
+  }
+  return outer.line <= inner.line && outer.endLine >= inner.endLine && (outer.line < inner.line || outer.endLine > inner.endLine || (outer.kind === "class" && inner.kind === "fn"));
+};
 
 /**
  * The index of one file. Functions are the names the links spell: the file's `complexities` rows, its functions
@@ -127,9 +141,25 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       if (d.cfg) n.cfg = d.cfg;
     }
   }
+  {
+    // A function's columns, where it shares a line with another (`FunctionInfo.column`).
+    const placed = new Map<string, FunctionInfo>();
+    for (const f of a.functions ?? []) if (f.column !== undefined) placed.set(`${f.name}|${f.line}`, f);
+    for (const c of a.classes ?? []) for (const m of c.methods ?? []) if (m.column !== undefined) placed.set(`${c.name}.${m.name}|${m.line}`, m);
+    if (placed.size > 0) {
+      for (const n of nodes) {
+        const f = n.kind === "fn" ? placed.get(`${n.name}|${n.line}`) : undefined;
+        if (f) {
+          n.column = f.column;
+          n.endColumn = f.endColumn;
+        }
+      }
+    }
+  }
 
   // The innermost container of each node, by a sweep over the nodes in source order.
-  nodes.sort((x, y) => x.line - y.line || y.endLine - x.endLine || (x.kind === "class" ? -1 : 1) - (y.kind === "class" ? -1 : 1));
+  nodes.sort((x, y) => x.line - y.line || (x.column ?? 0) - (y.column ?? 0) || y.endLine - x.endLine || (y.endColumn ?? 0) - (x.endColumn ?? 0) ||
+    (x.kind === "class" ? -1 : 1) - (y.kind === "class" ? -1 : 1));
   const container = new Map<Node, Node>();
   const stack: Node[] = [];
   for (const n of nodes) {
