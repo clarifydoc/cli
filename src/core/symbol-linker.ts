@@ -7145,7 +7145,7 @@ function resolveCallToDefinitionBody(
   // `const { remove: removeCar } = useGarage()`: the call names the local, the factory's module defines the member.
   const exported = !isQualified && call.kind === "cross-file" ? ownValue(analysis.imports.find((i) => ownValue(i.aliases, call.name))?.aliases, call.name) ?? call.member : undefined;
   // A receiver the call site rebinds (`function run(cache) { cache.get(k) }`) is no namesake object's member.
-  let def = isQualified ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name)) : symbolIn(ctx, targetFile, exported ?? call.name);
+  let def = isQualified ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name)) : targetFile !== sourceFile && call.member === undefined ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
   // `use crate::util::pitch::helper` into `mod pitch { fn helper }` of a file that also has a `helper`: the function
   // the path names, which the plugin gave the module's path.
   if (!isQualified && !reference && call.kind === "cross-file" && call.target && !call.moduleMember) {
@@ -14383,16 +14383,17 @@ function macroBodyLinks(
  * (`FunctionInfo.iifeLocal`) is that body's name, as a nested one is. A function its holder
  * returns as a member of an object (`FunctionInfo.returnedMembers`: `() => ({ lap() {…}, run() { this.lap() } })`)
  * is a member of that object, which is what `this` is in its siblings. A file where nothing nests, and a bare entry
- * that is no free function, answer as `symbolIn` does.
+ * that is no free function, answer as `symbolIn` does. `imported`: the name an importer's call reads (a nested function
+ * is never importable): a function stored on its receiver or returned as an object member is then nested too.
  */
-function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | undefined {
+function memberSymbolIn(ctx: LinkContext, file: string, name: string, imported = false): SymbolDef | undefined {
   const def = symbolIn(ctx, file, name);
   if (!def) return def;
   const analysis = analysisByFileOf(ctx).get(file);
   const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
-  const nested = (n: ScopeNode) => (!!n.parent || !!n.fn.iifeLocal) && !returnedAsMember(n);
+  const nested = (n: ScopeNode) => (!!n.parent || !!n.fn.iifeLocal) && (imported || !returnedAsMember(n));
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
-  if (named.some((n) => n.line === def.line && storedOnReceiver(n))) return def;
+  if (!imported && named.some((n) => n.line === def.line && storedOnReceiver(n))) return def;
   const top = named.filter((n) => !nested(n)).at(-1);
   return top ? functionDef(analysis!, top.fn) : undefined;
 }
