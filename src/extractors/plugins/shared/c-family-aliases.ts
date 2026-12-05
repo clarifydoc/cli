@@ -98,7 +98,7 @@ export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasIn
       // A class whose body sits on this line: `struct Garage { typedef Boot* Shelf; void tidy(Shelf); };`.
       const oneLine = ONE_LINE_CLASS.exec(line);
       if (oneLine && !whole) {
-        for (const piece of oneLine[2]!.split(";")) readAliasStatement(`${piece};`, [...classPath, oneLine[1]!], i + 1, out);
+        for (const piece of oneLine[2]!.split(";")) readAliasStatement(`${piece.replace(/^\s*(?:public|private|protected)\s*:/, "")};`, [...classPath, oneLine[1]!], i + 1, out);
       }
     }
 

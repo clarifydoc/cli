@@ -91,4 +91,8 @@ using Motor = Car;
   it("leaves an alias template and a one-line struct's methods out", () => {
     expect(aliases("template <class T> struct Box { using Item = T; };\nstruct Pit { void f() { using Gear = Car; } };\n")).toEqual(["Box::Item = T"]);
   });
+
+  it("reads an alias after an access specifier in a one-line class", () => {
+    expect(aliases("class Lot : public Garage { public: typedef Boot Shelf; private: using Bay = Car; };\n")).toEqual(["Lot::Shelf = Boot", "Lot::Bay = Car"]);
+  });
 });
