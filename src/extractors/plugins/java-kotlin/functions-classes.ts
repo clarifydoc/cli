@@ -1,3 +1,4 @@
+import { chainClassLiterals } from "./chain-class-literals.js";
 import { constantString } from "./constant-expr.js";
 import { markJUnit3Tests, staticMethods } from "./junit3.js";
 import { markMarkedTests } from "../shared/test-attributes.js";
@@ -765,6 +766,10 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       // `: this(compute(x))` — the calls its arguments make precede the construction.
       const argCalls = extractCalls(delegationNode ?? null, language);
       calls.unshift(...argCalls, delegation);
+    }
+    for (const call of calls) {
+      const literals = chainClassLiterals(call.name);
+      if (literals) call.chainArgTypes = literals;
     }
     if (elements) {
       for (const call of calls) {

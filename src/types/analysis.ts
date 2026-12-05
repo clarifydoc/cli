@@ -1571,6 +1571,13 @@ export interface CallInfo {
    * (`client.fetch(Club.class, id).map(c -> …)`: `["Club", null]` binds the generic result `Mono<T>` of `fetch(Class<T>, …)`).
    */
   receiverFrom?: { from: string; element?: true; argTypes?: Array<string | null> };
+  /**
+   * The class literals handed to the first call of the name's receiver chain, one entry per argument, null where an
+   * argument is no literal (`registry.get(Club.class).getName` → `["Club"]`). The linker binds a type parameter of the
+   * callee from a literal only through its `FunctionInfo.generic.params` entry at that position, so
+   * `get(Class<T>)` types the chain and a `get(TypeToken<T>)` namesake does not.
+   */
+  chainArgTypes?: Array<string | null>;
   /** The DI token/key that lookup named, when it named one (`container.get(TYPES.Mailer)`). */
   receiverQualifier?: string;
   /**

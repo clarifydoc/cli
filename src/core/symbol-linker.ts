@@ -9519,7 +9519,9 @@ function resolveThroughDeclaredType(
       && !callable.localTypes?.some((l) => l.name === head && (l.type || l.from || l.qualifier))) return null;
   }
   const branches: InjectionPoint[] = [];
-  const point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false, branches);
+  const firstCall = call.chainArgTypes ? receiver.find((seg) => seg.call && !seg.ctor) : undefined;
+  const literals = firstCall ? { seg: firstCall, types: call.chainArgTypes!, file: sourceFile, language: analysis.language } : undefined;
+  const point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false, branches, literals);
   if (point) return linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink);
   if (branches.length === 0) return collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, leafName, mkLink);
   if (branches.length < 2) return null;
@@ -9681,6 +9683,8 @@ function chainPoint(
   awaited: boolean,
   /** Receives the head's per-branch types when its local is typed differently per branch (see {@link scopedName}). */
   branches?: InjectionPoint[],
+  /** The class literals the chain's first call is handed (`CallInfo.chainArgTypes`). */
+  literals?: ChainLiterals,
 ): InjectionPoint | null {
   const head = receiver[0]!;
   let point: InjectionPoint | null;
@@ -9701,8 +9705,8 @@ function chainPoint(
     const hit = own.call && receiver[2]?.call && owner?.typeFile && runHasResultHops(ctx) ? findMethodInClass(ctx, owner.typeName, owner.typeFile, own.name) : null;
     const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), receiver[2], consumer) : null;
     point = entered ?? stated ?? (self
-      ? own.call ? methodResult(ctx, self, own.name) : ctx.memberTypes.get(memberKey(self.typeFile!, self.typeName))?.get(nameKey(analysis.language, own.name)) ?? readerResult(ctx, self, own.name)
-      : own.call ? ownMethodResult(ctx, sourceFile, consumer, own.name) : ownMember(ctx, sourceFile, consumer, own.name)
+      ? own.call ? methodResult(ctx, self, own.name, false, undefined, literalsFor(literals, own)) : ctx.memberTypes.get(memberKey(self.typeFile!, self.typeName))?.get(nameKey(analysis.language, own.name)) ?? readerResult(ctx, self, own.name)
+      : own.call ? ownMethodResult(ctx, sourceFile, consumer, own.name, false, literalsFor(literals, own)) : ownMember(ctx, sourceFile, consumer, own.name)
         ?? (consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? readerResult(ctx, { typeName: consumer, typeFile: sourceFile, member: "", consumer }, own.name) : null)
         ?? globalMember(ctx, sourceFile, own.name));
     rest = receiver.slice(entered ? 3 : 2);
@@ -9720,7 +9724,7 @@ function chainPoint(
     // `open_tally().__enter__()`: the function states what entering its result gives.
     const called = receiver[1]?.call && runHasResultHops(ctx) ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
     const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
-    point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1))
+    point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1, literalsFor(literals, head)))
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
       ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
@@ -9789,7 +9793,20 @@ function chainPoint(
       }
     }
   }
-  return walkChain(ctx, point, rest, awaited);
+  return walkChain(ctx, point, rest, awaited, literals);
+}
+
+/** The class literals the first call of a receiver chain is handed (`CallInfo.chainArgTypes`), with that call's segment and the file they are written in. */
+interface ChainLiterals {
+  seg: ChainSegment;
+  types: Array<string | null>;
+  file: string;
+  language: string;
+}
+
+/** The literals when `seg` is the call they were written on. */
+function literalsFor(literals: ChainLiterals | undefined, seg: ChainSegment): ChainLiterals | undefined {
+  return literals && literals.seg === seg ? literals : undefined;
 }
 
 /** Whether any function of the run (a method too) states `resultHops`. */
@@ -9808,7 +9825,7 @@ function resultHopPoint(ctx: LinkContext, file: string, def: SymbolDef | undefin
 }
 
 /** Each further segment of a receiver chain, from the point its head is typed as. */
-function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonly ChainSegment[], awaited: boolean): InjectionPoint | null {
+function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonly ChainSegment[], awaited: boolean, literals?: ChainLiterals): InjectionPoint | null {
   let point = start;
   for (let i = 0; i < rest.length; i++) {
     const seg = rest[i]!;
@@ -9856,7 +9873,7 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
       }
     }
     point = seg.call
-      ? methodResult(ctx, point, seg.name, awaited && i === rest.length - 1)
+      ? methodResult(ctx, point, seg.name, awaited && i === rest.length - 1, undefined, literalsFor(literals, seg))
       : ctx.memberTypes.get(memberKey(point.typeFile, point.typeName))?.get(nameKey(ctx.languageOf.get(point.typeFile), seg.name)) ??
         promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name);
   }
@@ -10504,9 +10521,11 @@ function genericHeadChainPoint(
   const chain = receiverChainOf(`${from}.x`, analysis.language);
   if (!chain || chain.length > MAX_RECEIVER_CHAIN + 1) return null;
   const segments = chain;
-  const head = segments[0]?.call ? 1 : !segments[0]?.call && segments[1]?.call ? 2 : 0;
+  // The head: plain names up to the first call (`fetch()`, `client.fetch()`, `this.client.fetch()`).
+  const firstCall = segments.findIndex((seg) => seg.call);
+  const head = firstCall >= 0 && firstCall < 3 ? firstCall + 1 : 0;
   if (head === 0 || segments.length <= head || segments.slice(0, head).some((s) => s.ctor)) return null;
-  const headText = head === 1 ? `${segments[0]!.name}()` : `${segments[0]!.name}.${segments[1]!.name}()`;
+  const headText = `${segments.slice(0, head).map((seg) => seg.name).join(".")}()`;
   const result = genericResult(ctx, analysis, sourceFile, sourceSymbol, headText, undefined, argTypes);
   if (!result) return null;
   let rest = segments.slice(head);
@@ -10563,16 +10582,18 @@ function genericResult(
   argTypes: Array<string | null> | undefined,
 ): { type: string; file: string } | null {
   const chain = receiverChainOf(`${from}.x`, analysis.language);
-  const qualified = !!chain && chain.length === 2 && !chain[0]!.call && !!chain[1]!.call;
+  // `pkg.Pick()`, `client.fetch()` or `this.client.fetch()`: plain names, then the call.
+  const last = chain?.[chain.length - 1];
+  const qualified = !!chain && chain.length >= 2 && chain.length <= 3 && !!last?.call && chain.slice(0, -1).every((seg) => !seg.call && !seg.ctor);
   if (!chain || !(qualified || (chain.length === 1 && chain[0]!.call))) return null;
-  const name = qualified ? `${chain[0]!.name}.${chain[1]!.name}` : chain[0]!.name;
+  const name = qualified ? chain.map((seg) => seg.name).join(".") : chain[0]!.name;
   let def: SymbolDef | undefined;
   let file = sourceFile;
   let calleeFile = sourceFile;
   if (qualified) {
     const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, name);
     def = link ? symbolIn(ctx, link.targetFile, link.targetSymbol) : undefined;
-    if (!link || !(def?.name === chain[1]!.name || def?.name.endsWith(`.${chain[1]!.name}`))) return null;
+    if (!link || !(def?.name === last!.name || def?.name.endsWith(`.${last!.name}`))) return null;
     calleeFile = link.targetFile;
   } else {
     def = symbolIn(ctx, sourceFile, name);
@@ -10583,6 +10604,26 @@ function genericResult(
     }
   }
   if (!def) return null;
+  return genericOfDef(ctx, analysis.language, sourceFile, file, calleeFile, qualified, def, typeArgs, argTypes);
+}
+
+/**
+ * The declared result of the generic definition `def`, its type parameters replaced as {@link genericResultPoint} says.
+ * `sourceFile` is where the caller's type arguments and class literals are written, `file` the file a type spelled
+ * there is read in, `calleeFile` the one declaring `def`; `qualified` (the callee is reached through a receiver or a
+ * package) says a class of the project named in the result is the callee's own.
+ */
+function genericOfDef(
+  ctx: LinkContext,
+  language: string | undefined,
+  sourceFile: string,
+  file: string,
+  calleeFile: string,
+  qualified: boolean,
+  def: SymbolDef,
+  typeArgs: string[] | undefined,
+  argTypes: Array<string | null> | undefined,
+): { type: string; file: string } | null {
   // The result of the call under one declaration's signature: its type parameters bound as the call's type arguments
   // and argument types say.
   const substitute = (generic: NonNullable<SymbolDef["generic"]>, written: string): { type: string; file: string } | null => {
@@ -10600,7 +10641,7 @@ function genericResult(
         let text = arg;
         let at = sourceFile;
         if (!typeParams.includes(param.replace(/\s+/g, ""))) {
-          const decl = collectionDeclaration(ctx, analysis.language as Language, arg, sourceFile);
+          const decl = collectionDeclaration(ctx, language as Language, arg, sourceFile);
           if (decl) { text = decl.type; at = decl.file; }
         }
         const here = new Map<string, string>();
@@ -11035,7 +11076,7 @@ const SELF_TYPES: ReadonlySet<string> = new Set(["self", "static", "$this", "thi
  * (`@return $this`, `-> Self`) keeps the receiver's type, so a fluent chain
  * on a subclass stays on the subclass.
  */
-function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, awaited = false, unwrap?: ChainSegment): InjectionPoint | null {
+function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, awaited = false, unwrap?: ChainSegment, literals?: ChainLiterals): InjectionPoint | null {
   if (!point.typeFile) return null;
   let hit = point.classSide ? findMethodInClass(ctx, point.typeName, point.typeFile, method, undefined, "class", true) : null;
   hit ??= findMethodInClass(ctx, point.typeName, point.typeFile, method);
@@ -11052,6 +11093,12 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
     const out = valueOutOf(ctx.languageOf.get(point.typeFile))?.at(instanceReturn(def) ?? "", unwrap);
     if (out?.kind !== "wrapper" || wrapperShadowed(ctx, out.wrapper, hit.file)) return null;
     return returnedPoint(ctx, out.type, hit.file, point);
+  }
+  // `registry.get(Club.class).getName()`: the overload taking a `Class<T>` binds `T` to the literal's class.
+  if (literals && def && (def.generic || def.overloads)) {
+    const generic = genericOfDef(ctx, literals.language, literals.file, literals.file, hit.file, true, def, undefined, literals.types);
+    const typed = generic ? returnedPoint(ctx, generic.type, generic.file, point, awaited) : null;
+    if (typed) return typed;
   }
   const next = returnedPoint(ctx, instanceReturn(def), hit.file, point, awaited) ?? statedResultPoint(ctx, hit.file, def, point.consumer, awaited, point);
   // A class-level method returning `self` gives the class object, or a query of it (a scope): its
@@ -11159,9 +11206,9 @@ function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, d
  * What the caller's own method `name()` returns: a method of the enclosing
  * class (own or inherited), else a top-level function of the same file.
  */
-function ownMethodResult(ctx: LinkContext, sourceFile: string, consumer: string, name: string, awaited = false): InjectionPoint | null {
+function ownMethodResult(ctx: LinkContext, sourceFile: string, consumer: string, name: string, awaited = false, literals?: ChainLiterals): InjectionPoint | null {
   if (consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) {
-    return methodResult(ctx, { typeName: consumer, typeFile: sourceFile, member: "", consumer }, name, awaited);
+    return methodResult(ctx, { typeName: consumer, typeFile: sourceFile, member: "", consumer }, name, awaited, undefined, literals);
   }
   const def = symbolIn(ctx, sourceFile, name);
   if (!def || def.name !== name) return null;

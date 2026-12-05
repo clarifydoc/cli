@@ -581,6 +581,32 @@ export function jvmElementFacts(
     const lambda = suffix?.namedChildren.find((c) => c.type === "annotated_lambda")?.namedChildren.find((c) => c.type === "lambda_literal") ?? null;
     return object && method ? { object, method, lambda } : null;
   };
+  /**
+   * The expression a lambda hands on: a Java expression body, a Kotlin lambda's one statement, or — for a Java block
+   * body — what every `return` of the block (the lambda's own, not a nested lambda's or class's) writes, when each
+   * writes the same call chain.
+   */
+  const lambdaResult = (lambda: Node): Node | null => {
+    if (language !== "java") {
+      const statements = lambda.namedChildren.find((c) => c.type === "statements");
+      return statements?.namedChildren.length === 1 ? statements.namedChildren[0]! : null;
+    }
+    const body = lambda.childForFieldName("body");
+    if (body?.type !== "block") return body;
+    const returned: Node[] = [];
+    let unread = false;
+    const walk = (n: Node): void => {
+      for (const c of n.namedChildren) {
+        if (c.type === "lambda_expression" || c.type === "class_body") continue;
+        if (c.type !== "return_statement") walk(c);
+        else if (c.namedChildren[0]) returned.push(c.namedChildren[0]);
+        else unread = true;
+      }
+    };
+    walk(body);
+    const texts = new Set(returned.map((r) => callChainText(r, language) ?? ""));
+    return !unread && returned.length > 0 && texts.size === 1 && !texts.has("") ? returned[0]! : null;
+  };
   /** What a lambda or method reference hands on: the call chain its body is on its parameter, and the class a reference names. */
   const lambdaTail = (lambda: Node): { tail: string; named?: string } | null => {
     if (lambda.type === "method_reference") {
@@ -591,12 +617,7 @@ export function jvmElementFacts(
     }
     const names = lambdaNames(lambda);
     if (names.length !== 1 || !names[0]!.name) return null;
-    let body: Node | null | undefined;
-    if (language === "java") body = lambda.childForFieldName("body");
-    else {
-      const statements = lambda.namedChildren.find((c) => c.type === "statements");
-      body = statements?.namedChildren.length === 1 ? statements.namedChildren[0] : null;
-    }
+    const body = lambdaResult(lambda);
     const text = body ? callChainText(body, language) : null;
     const head = `${names[0]!.name}.`;
     return text && text.startsWith(head) && text.length > head.length ? { tail: text.slice(head.length) } : null;
@@ -654,12 +675,7 @@ export function jvmElementFacts(
    */
   const bodyCallSource = (lambda: Node): { from: string; argTypes?: Array<string | null> } | null => {
     if (lambda.type === "method_reference") return null;
-    let body: Node | null | undefined;
-    if (language === "java") body = lambda.childForFieldName("body");
-    else {
-      const statements = lambda.namedChildren.find((c) => c.type === "statements");
-      body = statements?.namedChildren.length === 1 ? statements.namedChildren[0] : null;
-    }
+    const body = lambdaResult(lambda);
     const call = body ? unbang(body) : null;
     const text = call ? callChainText(call, language) : null;
     const head = text ? /^[A-Za-z_$][\w$]*/.exec(text)?.[0] : undefined;

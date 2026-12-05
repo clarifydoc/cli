@@ -62,6 +62,13 @@ public class Season {
   public void wrapValue(Club club) { Optional.ofNullable(club).map(c -> c.league()).ifPresent(l -> l.relegate()); }
   public void justCall(Club club) { Mono.just(club.league()).doOnNext(l -> l.relegate()); }
   public void fromIterable(Club club) { Flux.fromIterable(club.squad()).doOnNext(p -> p.retire()); }
+  // A block body hands on what its returns agree on.
+  public void blockBody() { repo.findAll().map(c -> { audit(); return c.league(); }).subscribe(l -> l.relegate()); }
+  public void blockBranches(boolean b) { repo.findAll().map(c -> { if (b) { return c.league(); } return c.league(); }).subscribe(l -> l.relegate()); }
+  public void blockDisagrees() { repo.findAll().map(c -> { if (c.eligible() == null) { return c.league(); } return null; }).subscribe(l -> l.relegate()); }
+  public void blockNested() { repo.findAll().map(c -> { Runnable r = () -> { return; }; return c.league(); }).subscribe(l -> l.relegate()); }
+  public void blockFlat(Flux<Long> ids) { ids.flatMap(id -> { audit(); return repo.findById(id); }).subscribe(c -> c.rename()); }
+  private void audit() {}
   public void streamOfList(List<Club> clubs) { clubs.stream().map(c -> c.league()).forEach(l -> l.relegate()); }
 }
 `,
@@ -85,6 +92,18 @@ public class Season {
   it("hands on the result of a lambda body that is a call on no parameter", () => {
     expect(targets(summary, "Season.bodyCall", "c.league")).toEqual(["Club.league"]);
     expect(targets(summary, "Season.bodyCall", "l.relegate")).toEqual(["League.relegate"]);
+  });
+
+  it("hands on the value the returns of a block body agree on", () => {
+    expect(targets(summary, "Season.blockBody", "c.league")).toEqual(["Club.league"]);
+    expect(targets(summary, "Season.blockBody", "l.relegate")).toEqual(["League.relegate"]);
+    expect(targets(summary, "Season.blockBranches", "l.relegate")).toEqual(["League.relegate"]);
+    expect(targets(summary, "Season.blockNested", "l.relegate")).toEqual(["League.relegate"]);
+    expect(targets(summary, "Season.blockFlat", "c.rename")).toEqual(["Club.rename"]);
+  });
+
+  it("types nothing from a block whose returns differ", () => {
+    expect(targets(summary, "Season.blockDisagrees", "l.relegate")).toEqual([]);
   });
 
   it("reads the element of a source built from a value or a collection", () => {
@@ -128,6 +147,8 @@ public class Season {
   public void inBody(Mono<String> name) { name.flatMap(n -> vault.fetch(Club.class, n)).map(c -> c.league()).subscribe(l -> l.relegate()); }
   // Another class literal binds another class; a Class<?> binds none.
   public void other() { vault.fetch(Player.class, "x").map(p -> p.league()).subscribe(q -> q.retire()); }
+  // A head written through this.vault is a three-segment one.
+  public void viaThis() { this.vault.fetch(Club.class, "x").map(c -> c.league()).subscribe(l -> l.relegate()); }
   public void wildcard() { vault.raw(Club.class).doOnNext(o -> o.rename()); }
 }
 `,
@@ -154,6 +175,11 @@ class Fixtures(private val vault: Vault) {
     expect(targets(summary, "Season.inBody", "l.relegate")).toEqual(["League.relegate"]);
     expect(targets(summary, "Fixtures.kotlinDirect", "it.league")).toEqual(["Club.league"]);
     expect(targets(summary, "Fixtures.kotlinDirect", "l.relegate")).toEqual(["League.relegate"]);
+  });
+
+  it("reads a head written through this.field", () => {
+    expect(targets(summary, "Season.viaThis", "c.league")).toEqual(["Club.league"]);
+    expect(targets(summary, "Season.viaThis", "l.relegate")).toEqual(["League.relegate"]);
   });
 
   it("binds the class the literal names, and nothing through Class<?>", () => {
