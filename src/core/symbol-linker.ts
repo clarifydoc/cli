@@ -10530,7 +10530,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
 function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, targetFile: string, def: SymbolDef): boolean {
   const calls = pluginFor(analysis.language as Language)?.calls;
   const typeKey = calls?.overloadTypeKey;
-  if (!typeKey || def.name.includes(".") || !call.argKinds) return false;
+  if (!typeKey || !calls.misfitCheckedParam || def.name.includes(".") || !call.argKinds) return false;
   const target = functionOfDef(ctx, targetFile, def);
   if (!target) return false;
   const params = target.fn.params.filter((p) => !p.isReceiver);
@@ -10544,13 +10544,13 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
   return call.argKinds.some((arg, i) => {
     const param = params[i]!;
-    if (!arg.startsWith("@") || !param.type || !param.typeAsWritten?.trimEnd().endsWith("*")) return false;
+    if (!arg.startsWith("@") || !param.type || !param.typeAsWritten || !calls.misfitCheckedParam!(param.typeAsWritten)) return false;
     const want = typeKey(param.type);
     if (!types.ancestors(want)) return false;
     const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null);
-    // A capitalised name that is no project class (a macro `#define PTR Boot*`, a function-local `using Held = Boot*`) may stand for anything: unknown. A lowercase library type (`iterator`) is a fact.
-    const known = types.ancestors(kind) !== null || !/^[A-Z]/.test(kind);
-    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !calls?.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
+    // A name that is no project class is a fact only where the plugin says so (`knownForeignType`); otherwise it may stand for anything.
+    const known = types.ancestors(kind) !== null || calls.knownForeignType?.(kind) === true;
+    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
   });
 }
 

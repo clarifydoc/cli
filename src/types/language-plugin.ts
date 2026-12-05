@@ -1345,6 +1345,18 @@ export interface CallExtractionHooks {
    */
   placeholderType?(key: string): boolean;
   /**
+   * Whether a parameter written so takes only an argument of its own type or a subtype, never a converted one (C++: a
+   * pointer, `Boot*`): a bare call whose variable argument is plainly another type then links nothing (the linker's
+   * `directCallMisfit`). Unset: no bare call is checked.
+   */
+  misfitCheckedParam?(typeAsWritten: string): boolean;
+  /**
+   * Whether an `overloadTypeKey` result that is no project class still names a known type (C++: a lowercase library
+   * type, `iterator`), not a name that may stand for anything (a capitalised `#define` macro or a function-local alias
+   * the file's aliases do not list). Unset: such a name is unknown.
+   */
+  knownForeignType?(key: string): boolean;
+  /**
    * A call states the template arguments of its callee (`CallInfo.templateArgs`) and a definition the ones it
    * specializes (`FunctionInfo.specializedOn`): the linker chooses the specialization they name, the keys compared
    * through `overloadTypeKey`.
