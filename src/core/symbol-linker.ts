@@ -9394,7 +9394,7 @@ function chainPoint(
     point = entered ?? ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1)
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
-      ?? (depth > 0 ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
+      ?? (depth > 0 || ownClassLacks(ctx, sourceFile, consumer, head.name) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
       ?? passThroughResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, depth);
     rest = receiver.slice(entered ? 2 : 1);
     // `useLeague().clubs.getAll()`: a member of the object literal the function returns, typed by what it holds.
@@ -9814,7 +9814,11 @@ function importedFunctionResult(
     ?? statedResultPoint(ctx, link.targetFile, def, consumer, awaited);
 }
 
-/** What a top-level function of the caller's own file returns, as a receiver — only for a local's initializer (`depth` > 0), never a call written in the chain itself (`final w = topClub();` beside `Club topClub() => …`). */
+/**
+ * What a top-level function of the caller's own file returns, as a receiver — for a local's initializer (`depth` > 0:
+ * `final w = topClub();` beside `Club topClub() => …`), and for a call heading a chain in a method whose class lacks a
+ * member of the name ({@link ownClassLacks}).
+ */
 function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, name: string, awaited: boolean): InjectionPoint | null {
   const def = symbolIn(ctx, sourceFile, name);
   if (!def || def.name !== name) return null;
@@ -9824,6 +9828,15 @@ function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, source
   if (callable?.params.some((p) => p.name === name) || callable?.localTypes?.some((l) => l.name === name)) return null;
   return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: "", typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
+}
+
+/**
+ * Whether a method caller's enclosing class, with its ancestors, declares no member `name`: a bare `name(…)` written
+ * at the head of a chain (`kitType(p).Label()` in a method) then calls the file's top-level function, as it does from
+ * a free function (`ownMethodResult` reads that function only where no class encloses the caller).
+ */
+function ownClassLacks(ctx: LinkContext, sourceFile: string, consumer: string, name: string): boolean {
+  return !!consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) && !findMethodInClass(ctx, consumer, sourceFile, name, sourceFile);
 }
 
 /** Functions whose returned value is being typed — a factory returning its own call would recurse. */
