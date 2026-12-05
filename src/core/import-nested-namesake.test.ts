@@ -86,7 +86,7 @@ def go():
   });
 
   it("Rust: a nested fn is no import target", () => {
-    expect(reached(summary, "rs/src/use_it.rs", "pick").join()).toContain("factory.rs:pick@5");
+    expect(reached(summary, "rs/src/use_it.rs", "pick")).toEqual(["rs/src/factory.rs:pick@5"]);
   });
 
   it("Python: the top-level def and its result type", () => {
