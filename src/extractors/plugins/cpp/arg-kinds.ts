@@ -3,7 +3,7 @@
  * (`calls.overloadTypeKey`; the arguments' own kinds are read by `antlr.ts`): qualifiers, references and pointers
  * left off, the arithmetic types and their fixed-width spellings folded to `int`, `long`, `float`, …, a C string
  * (`const char*`) to `string` — what a string literal is — and the string classes (`std::string`, `QString`) to
- * `basic_string`, which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
+ * `basic_string` (`wstring` and `u8string` keep their own keys: a wide string is no `string_view`), which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
  */
 
@@ -13,7 +13,7 @@ const KEYS: Readonly<Record<string, string>> = {
   int64_t: "long", uint64_t: "long", size_t: "long", ssize_t: "long", ptrdiff_t: "long", intptr_t: "long", uintptr_t: "long",
   int8_t: "char", uint8_t: "char",
   bool: "boolean", boolean: "boolean",
-  string: "basic_string", wstring: "basic_string", string_view: "string_view", u8string: "basic_string", QString: "basic_string",
+  string: "basic_string", wstring: "wstring", string_view: "string_view", u8string: "u8string", QString: "basic_string",
   cstring: "string",
   void: "object", object: "object",
 };

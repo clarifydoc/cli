@@ -1827,7 +1827,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(owner?.typeParameters?.length ? { typeParameters: new Set(owner.typeParameters) } : {}),
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
-      ...(owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
+      ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
       ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number] } : {}) });
   };

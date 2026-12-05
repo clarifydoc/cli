@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readCpp } from "./antlr.js";
+import { cppOverloadTypeKey } from "./arg-kinds.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
@@ -167,6 +168,19 @@ describe("C++ overloads of a class template, bound by the receiver's declared ty
   it("binds the class parameters in order and states them on the class", () => {
     const queue = read(QUEUE_HEADER, "league/queue.h").classes.find((c) => c.name === "Queue");
     expect(queue?.typeParameterNames).toEqual(["Item"]);
+  });
+
+  it("states no parameter names for a partial specialization or a wide-string key", () => {
+    const src = `#include <vector>
+namespace league {
+struct Club {};
+template <class T> class Squad { public: void add(T x); };
+template <class T> class Squad<std::vector<T>> { public: void add(T x); };
+}
+`;
+    const classes = read(src, "league/squad.h").classes.filter((c) => c.name === "Squad" || c.name.startsWith("Squad<"));
+    expect(classes.filter((c) => c.typeParameterNames).length).toBe(1);
+    expect(cppOverloadTypeKey("const std::wstring&")).toBe("wstring");
   });
 
   it("takes the pointer overload for a pointer argument and the template one for a queue", async () => {

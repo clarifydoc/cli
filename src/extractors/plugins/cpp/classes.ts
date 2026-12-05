@@ -6,7 +6,7 @@ import {
   isControlFlowKeyword,
   type RegexLangSpec,
 } from "../shared/regex-base.js";
-import { stripAngleGroups, statePathIds } from "../shared/path-utils.js";
+import { stripAngleGroups, statePathIds, escapeRegex } from "../shared/path-utils.js";
 
 /**
  * What may stand between `class` and the class's name: an all-caps export macro (`CLUB_API`, `Q_DECL_EXPORT`),
@@ -397,7 +397,9 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
       if (/\b(?:class|struct)\b/.test(lines[c.line - 1] ?? "") && bound(head, c.line, /\b(?:class|struct)\b/)) owner = c;
     }
     if (owner) {
-      if (head.positional && !head.nested) owner.typeParameterNames = [...head.names];
+      // A partial specialization (`class Box<std::vector<T>>`) binds its parameters to parts of the arguments, not to the arguments: no names.
+      const specialized = new RegExp(`\\b(?:class|struct)\\b[^<{]*?\\b${escapeRegex(owner.name.split("::").pop()!)}\\s*<`).test(lines[owner.line - 1] ?? "");
+      if (head.positional && !head.nested && !specialized) owner.typeParameterNames = [...head.names];
       const bodyText = lines.slice(owner.line - 1, owner.endLine).join("\n");
       const dependent = dependentTypes(bodyText, head.names, owner.name);
       const word = { test: (type: string) => namesTemplateParameter(type, head.names, declaresClass) || (dependent.size > 0 && dependent.has(scopedTail(type))) };
