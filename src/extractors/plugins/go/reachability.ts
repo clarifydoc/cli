@@ -90,11 +90,16 @@ export const goReachability = conventionReachability({
     const dirOfFile = (f: string): string => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
     const unseen = new Map<string, Array<ReturnType<typeof usesOf>>>();
     const unseenOrphans: Array<ReturnType<typeof usesOf>> = [];
+    let capHit = false;
     {
       const analyzed = new Set(kit.files);
       let read = 0;
-      for (const f of await kit.listFiles()) {
-        if (!f.endsWith(".go") || analyzed.has(f) || read >= UNSEEN_LIMIT) continue;
+      for (const f of [...(await kit.listFiles())].sort()) {
+        if (!f.endsWith(".go") || analyzed.has(f)) continue;
+        if (read >= UNSEEN_LIMIT) {
+          capHit = true;
+          break;
+        }
         const text = await kit.readText(f);
         read++;
         if (!text || !GENERATED.test(text.slice(0, 400))) continue;
@@ -105,7 +110,8 @@ export const goReachability = conventionReachability({
       }
     }
     return {
-      judgeExports: true,
+      // Past the read cap some generated files stay unread: their uses are unknown, so no export is judged.
+      judgeExports: !capHit,
       declaredExports: (analysis, source, unit) => declaredGoExports(analysis, source, unit),
       exportUses(analysis, source) {
         const own = usesOf(analysis.imports, source);
