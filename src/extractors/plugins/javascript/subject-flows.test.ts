@@ -1,32 +1,13 @@
 import { describe, it, expect } from "vitest";
 import "../../registry.js"; // side effect: registers tree-sitter grammars
-import { analyzeFile } from "../../../core/file-analyzer.js";
 import { reactiveTriggerLinks } from "../../../core/reactive-triggers.js";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { JsSubjectResolver } from "./subject-flows.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
+import { analyzeEach } from "../../../core/scan-testkit.js";
 
 async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
-  const root = await mkdtemp(join(tmpdir(), "subject-flows-"));
-  const out = await mkdtemp(join(tmpdir(), "subject-flows-out-"));
-  const analyses: FileAnalysis[] = [];
-  for (const [rel, src] of Object.entries(files)) {
-    await mkdir(join(root, dirname(rel)), { recursive: true });
-    await writeFile(join(root, rel), src);
-    const result = await analyzeFile({
-      file: { absolutePath: join(root, rel), relativePath: rel, language: "typescript" },
-      frameworkIds: [],
-      projectId: "root",
-      outputOpts: { outputDir: out, pretty: false },
-      verbose: false,
-      projectRoot: root,
-      tsconfigAliases: new Map(),
-    } as never);
-    analyses.push(result!.analysis);
-  }
-  return analyses;
+  return analyzeEach(files, { language: "typescript" });
 }
 
 const show = (l: { sourceFile: string; sourceSymbol: string; targetFile: string; targetSymbol: string }) => `${l.sourceFile}::${l.sourceSymbol} -> ${l.targetFile}::${l.targetSymbol}`;

@@ -6,34 +6,13 @@
  * Through the real per-file pipeline, then the linker (real-repo FP).
  */
 import { describe, it, expect } from "vitest";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { analyzeFile } from "./file-analyzer.js";
 import { buildSymbolLinks } from "./symbol-linker.js";
+import { analyzeEach } from "./scan-testkit.js";
 import type { FileAnalysis, Language } from "../types/analysis.js";
 
 async function analyzeAll(files: Record<string, [Language, string]>): Promise<FileAnalysis[]> {
-  const root = await mkdtemp(join(tmpdir(), "schema-types-"));
-  const out = await mkdtemp(join(tmpdir(), "schema-types-out-"));
-  for (const [rel, [, src]] of Object.entries(files)) {
-    await mkdir(join(root, dirname(rel)), { recursive: true });
-    await writeFile(join(root, rel), src);
-  }
-  const analyses: FileAnalysis[] = [];
-  for (const [rel, [language]] of Object.entries(files)) {
-    const result = await analyzeFile({
-      file: { absolutePath: join(root, rel), relativePath: rel, language },
-      frameworkIds: [],
-      projectId: "root",
-      outputOpts: { outputDir: out, pretty: false },
-      verbose: false,
-      projectRoot: root,
-      tsconfigAliases: new Map(),
-    } as never);
-    analyses.push(result!.analysis);
-  }
-  return analyses;
+  const sources = Object.fromEntries(Object.entries(files).map(([rel, [, src]]) => [rel, src]));
+  return analyzeEach(sources, { language: (rel) => files[rel]![0] });
 }
 
 /** Every link, as `file::symbol -> file::symbol [strategy]`. */

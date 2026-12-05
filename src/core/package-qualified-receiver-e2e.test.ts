@@ -1,10 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
-import { tmpdir } from "os";
-import { dirname, join } from "path";
-import { analyze } from "./analyzer.js";
-import { loadReportSummary } from "./report-payload.js";
+import { join } from "path";
 import type { ProjectAnalysis } from "../types/analysis.js";
+import { scanFiles } from "./scan-testkit.js";
 
 /**
  * A call on a local, parameter or field whose type is written through its namespace or package
@@ -12,14 +9,7 @@ import type { ProjectAnalysis } from "../types/analysis.js";
  * of another namespace.
  */
 async function scan(files: Record<string, string>): Promise<{ summary: ProjectAnalysis; done: () => Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), "clarifydoc-pkgrecv-"));
-  const root = join(dir, "app");
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(dirname(join(root, rel)), { recursive: true });
-    await writeFile(join(root, rel), text);
-  }
-  await analyze({ projectRoot: root, outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
-  return { summary: await loadReportSummary(join(dir, "out")), done: () => rm(dir, { recursive: true, force: true }) };
+  return scanFiles(files, { rootName: "app", stableOutput: true });
 }
 
 const rows = (summary: ProjectAnalysis, call: RegExp): string[] =>

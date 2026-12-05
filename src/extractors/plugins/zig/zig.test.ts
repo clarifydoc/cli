@@ -1,11 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { analyzeFile } from "../../../core/file-analyzer.js";
-import { analyze } from "../../../core/analyzer.js";
-import { loadReportSummary } from "../../../core/report-payload.js";
-import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import type { FileAnalysis, ProjectAnalysis } from "../../../types/analysis.js";
+import { scanFiles as scan } from "../../../core/scan-testkit.js";
 
 /** Through the real per-file pipeline (tree-sitter parse + every extractor). */
 async function analyzeOne(src: string, rel = "src/app.zig"): Promise<FileAnalysis> {
@@ -25,16 +24,6 @@ async function analyzeOne(src: string, rel = "src/app.zig"): Promise<FileAnalysi
 }
 
 /** Full project analysis so symbol links run (Bike decoy must not win). */
-async function scan(files: Record<string, string>): Promise<{ summary: ProjectAnalysis; done: () => Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), "cd-zig-struct-"));
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(dirname(join(dir, "repo", rel)), { recursive: true });
-    await writeFile(join(dir, "repo", rel), text);
-  }
-  await analyze({ projectRoot: join(dir, "repo"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
-  return { summary: await loadReportSummary(join(dir, "out")), done: () => rm(dir, { recursive: true, force: true }) };
-}
-
 describe("Zig functions, types and imports", () => {
   it("reads functions, container types, methods and fields", async () => {
     const a = await analyzeOne([

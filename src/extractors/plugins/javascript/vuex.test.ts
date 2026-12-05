@@ -6,10 +6,8 @@ import { extractImports } from "../../imports-exports/index.js";
 import { extractTopLevelCalls } from "../../shared/call-graph.js";
 import { extractStoreModules, VuexDispatchResolver } from "./vuex.js";
 import type { FileAnalysis, SymbolLink } from "../../../types/analysis.js";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { analyzeFile } from "../../../core/file-analyzer.js";
+import { join } from "node:path";
+import { analyzeEach } from "../../../core/scan-testkit.js";
 
 async function project(files: Record<string, string>): Promise<FileAnalysis[]> {
   const out: FileAnalysis[] = [];
@@ -86,26 +84,7 @@ export default {
 
 /** Every file through the real per-file pipeline, so each hook's facts are there. */
 async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
-  const root = await mkdtemp(join(tmpdir(), "vuex-"));
-  const out = await mkdtemp(join(tmpdir(), "vuex-out-"));
-  for (const [rel, src] of Object.entries(files)) {
-    await mkdir(join(root, dirname(rel)), { recursive: true });
-    await writeFile(join(root, rel), src);
-  }
-  const analyses: FileAnalysis[] = [];
-  for (const rel of Object.keys(files)) {
-    const result = await analyzeFile({
-      file: { absolutePath: join(root, rel), relativePath: rel, language: "javascript" },
-      frameworkIds: [],
-      projectId: "root",
-      outputOpts: { outputDir: out, pretty: false },
-      verbose: false,
-      projectRoot: root,
-      tsconfigAliases: new Map(),
-    } as never);
-    analyses.push(result!.analysis);
-  }
-  return analyses;
+  return analyzeEach(files, { language: "javascript" });
 }
 
 const show = (links: SymbolLink[], from: string) =>

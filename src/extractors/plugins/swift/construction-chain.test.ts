@@ -1,24 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
-import { tmpdir } from "os";
-import { dirname, join } from "path";
-import { analyze } from "../../../core/analyzer.js";
-import { loadReportSummary } from "../../../core/report-payload.js";
 import { extractCallsFromBody } from "../shared/regex-base.js";
 import type { ProjectAnalysis } from "../../../types/analysis.js";
 import { swiftSpec } from "./index.js";
+import { scanFiles as scan } from "../../../core/scan-testkit.js";
 
 const calls = (line: string) => extractCallsFromBody([line], 0, 1, ["//"], swiftSpec.callPatterns);
-
-async function scan(files: Record<string, string>): Promise<{ summary: ProjectAnalysis; done: () => Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), "cd-swift-ctor-chain-"));
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(dirname(join(dir, "repo", rel)), { recursive: true });
-    await writeFile(join(dir, "repo", rel), text);
-  }
-  await analyze({ projectRoot: join(dir, "repo"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
-  return { summary: await loadReportSummary(join(dir, "out")), done: () => rm(dir, { recursive: true, force: true }) };
-}
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
   summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.strategy}`);

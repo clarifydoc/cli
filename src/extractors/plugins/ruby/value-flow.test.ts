@@ -4,29 +4,13 @@
  * Every case keeps a same-named decoy.
  */
 import { describe, it, expect } from "vitest";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { analyzeFile } from "../../../core/file-analyzer.js";
+import { join } from "node:path";
 import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
+import { analyzeEach } from "../../../core/scan-testkit.js";
 
 async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
-  const root = await mkdtemp(join(tmpdir(), "rb-vf-"));
-  const out = await mkdtemp(join(tmpdir(), "rb-vf-out-"));
-  const analyses: FileAnalysis[] = [];
-  for (const [rel, src] of Object.entries(files)) {
-    await mkdir(join(root, dirname(rel)), { recursive: true });
-    await writeFile(join(root, rel), src);
-  }
-  for (const rel of Object.keys(files)) {
-    const result = await analyzeFile({
-      file: { absolutePath: join(root, rel), relativePath: rel, language: "ruby" },
-      frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map(),
-    } as never);
-    analyses.push(result!.analysis);
-  }
-  return analyses;
+  return analyzeEach(files, { language: "ruby" });
 }
 
 async function links(files: Record<string, string>): Promise<{ flow: string[]; all: string[] }> {

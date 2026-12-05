@@ -1,10 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
-import { tmpdir } from "os";
-import { dirname, join } from "path";
-import { analyze } from "./analyzer.js";
-import { loadReportSummary } from "./report-payload.js";
+import { join } from "path";
 import type { ProjectAnalysis } from "../types/analysis.js";
+import { scanFiles } from "./scan-testkit.js";
 
 /**
  * Member effects of a type written through a qualifier: Dart `throw io.Error()` and C#/Go types named with their
@@ -12,14 +9,7 @@ import type { ProjectAnalysis } from "../types/analysis.js";
  * bound, and a qualifier naming a library binds no project class.
  */
 async function scan(files: Record<string, string>): Promise<{ summary: ProjectAnalysis; done: () => Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), "clarifydoc-qualified-"));
-  const root = join(dir, "app");
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(dirname(join(root, rel)), { recursive: true });
-    await writeFile(join(root, rel), text);
-  }
-  await analyze({ projectRoot: root, outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
-  return { summary: await loadReportSummary(join(dir, "out")), done: () => rm(dir, { recursive: true, force: true }) };
+  return scanFiles(files, { rootName: "app", stableOutput: true });
 }
 
 describe("Dart throw through an import prefix", () => {

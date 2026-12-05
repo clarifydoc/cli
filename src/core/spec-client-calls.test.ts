@@ -5,6 +5,7 @@ import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import type { ProjectAnalysis } from "../types/analysis.js";
+import { scanFiles } from "./scan-testkit.js";
 
 /**
  * Real-repo FP: ~2,700 screen calls on `FixtureService.getFixtureByRound(…)` — the class a generator
@@ -153,13 +154,7 @@ paths:
 `;
 
 async function analyzeFiles(files: Record<string, string>): Promise<{ summary: ProjectAnalysis; done: () => Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), "cd-spec-client-calls-"));
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
-    await writeFile(join(dir, "app", rel), text);
-  }
-  await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
-  return { summary: await loadReportSummary(join(dir, "out")), done: () => rm(dir, { recursive: true, force: true }) };
+  return scanFiles(files, { rootName: "app" });
 }
 const linkLines = (s: ProjectAnalysis) => (s.apiRouteLinks ?? []).map((l) => `${l.source}:${l.sourceLine} ${l.confidence}`).sort();
 

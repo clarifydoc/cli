@@ -3,13 +3,11 @@
  * AMBIGUOUS, and so is a call held by several descriptors — never one picked, never a fact.
  */
 import { describe, it, expect } from "vitest";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { linkApiCallsToRoutes } from "./route-linker.js";
-import { analyzeFile } from "./file-analyzer.js";
 import { buildSymbolLinks } from "./symbol-linker.js";
 import type { DataSourceInfo, FileAnalysis, RouteInfo } from "../types/analysis.js";
+import { analyzeEach } from "./scan-testkit.js";
 
 const apiCall = (target: string, alternatives?: string[], choice?: boolean): DataSourceInfo & { filePath: string } => ({
   kind: "api-call", name: "get", target, calls: [], line: 1, filePath: "web/exports.ts",
@@ -43,22 +41,7 @@ describe("a URL that is one of several values", () => {
 });
 
 async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
-  const root = await mkdtemp(join(tmpdir(), "alternatives-"));
-  const out = await mkdtemp(join(tmpdir(), "alternatives-out-"));
-  const analyses: FileAnalysis[] = [];
-  for (const [rel, src] of Object.entries(files)) {
-    await mkdir(join(root, dirname(rel)), { recursive: true });
-    await writeFile(join(root, rel), src);
-  }
-  for (const rel of Object.keys(files)) {
-    const result = await analyzeFile({
-      file: { absolutePath: join(root, rel), relativePath: rel, language: "typescript" },
-      frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false },
-      verbose: false, projectRoot: root, tsconfigAliases: new Map(),
-    } as never);
-    analyses.push(result!.analysis);
-  }
-  return analyses;
+  return analyzeEach(files, { language: "typescript" });
 }
 
 describe("the extractor", () => {

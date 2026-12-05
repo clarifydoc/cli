@@ -3,34 +3,13 @@
  * and Java anonymous classes (`new Base() { … }`), through the real per-file pipeline and the linker.
  */
 import { describe, it, expect } from "vitest";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { analyzeFile } from "./file-analyzer.js";
+import { join } from "node:path";
 import { buildSymbolLinks } from "./symbol-linker.js";
 import type { FileAnalysis, Language } from "../types/analysis.js";
+import { analyzeEach } from "./scan-testkit.js";
 
 async function analyzeAll(files: Record<string, string>, language: Language): Promise<FileAnalysis[]> {
-  const root = await mkdtemp(join(tmpdir(), "jvm-ctors-"));
-  const out = await mkdtemp(join(tmpdir(), "jvm-ctors-out-"));
-  const analyses: FileAnalysis[] = [];
-  for (const [rel, src] of Object.entries(files)) {
-    await mkdir(join(root, dirname(rel)), { recursive: true });
-    await writeFile(join(root, rel), src);
-  }
-  for (const rel of Object.keys(files)) {
-    const result = await analyzeFile({
-      file: { absolutePath: join(root, rel), relativePath: rel, language },
-      frameworkIds: [],
-      projectId: "root",
-      outputOpts: { outputDir: out, pretty: false },
-      verbose: false,
-      projectRoot: root,
-      tsconfigAliases: new Map(),
-    } as never);
-    analyses.push(result!.analysis);
-  }
-  return analyses;
+  return analyzeEach(files, { language });
 }
 
 /** What each symbol of `file` calls, as `source: line callName -> file::symbol@line [relation]`. */
