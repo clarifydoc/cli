@@ -45,7 +45,7 @@ import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type I
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { bestOverload, type TypeHierarchy } from "./overload-args.js";
+import { argFit, bestOverload, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -2874,6 +2874,8 @@ interface LinkContext {
   filePathMap: Map<string, string>;
   /** The run's caches (`LinkMemos`), empty at the start. */
   memos: LinkMemos;
+  /** The project's classes and their supertypes (`projectTypeHierarchy`), built on first use by `argumentsMisfit`. */
+  typeHierarchy?: TypeHierarchy;
   /** `packageTest` per file, filled on first use. */
   packageTestMemo?: Map<string, boolean>;
   /** Files of one declared package (sub-project + language + package), built on first use by `packageScope` languages. */
@@ -9615,7 +9617,7 @@ function chainPoint(
     point = entered ?? ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1)
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
-      ?? (depth > 0 || ownClassLacks(ctx, sourceFile, consumer, head.name) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
+      ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
       ?? passThroughResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, depth);
     rest = receiver.slice(entered ? 2 : 1);
     // `useLeague().clubs.getAll()`: a member of the object literal the function returns, typed by what it holds.
@@ -10075,6 +10077,34 @@ function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, source
  */
 function ownClassLacks(ctx: LinkContext, sourceFile: string, consumer: string, name: string): boolean {
   return !!consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) && !findMethodInClass(ctx, consumer, sourceFile, name, sourceFile);
+}
+
+/**
+ * Whether the arguments of a chain head's call (`next(it)->lace()`) plainly cannot be passed to the same-file function
+ * of the name: some call of the name in the caller states an argument (`CallInfo.argKinds`, a variable typed as the
+ * overload pass types it) whose kind, folded by the plugin's `calls.overloadTypeKey`, fits the declared parameter not at
+ * all (`argFit` 0) — the call then reaches another function of the name (one its argument's type brings in, a
+ * library's), so that function's result says nothing. Where the plugin folds no types, or either side is unknown,
+ * nothing misfits.
+ */
+function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, head: ChainSegment): boolean {
+  const calls = pluginFor(analysis.language as Language)?.calls;
+  const typeKey = calls?.overloadTypeKey;
+  if (!typeKey) return false;
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const written = callable?.calls.filter((c) => c.name === head.name && c.argKinds?.length);
+  if (!callable || !written?.length) return false;
+  const def = symbolIn(ctx, sourceFile, head.name);
+  const params = def ? functionOfDef(ctx, sourceFile, def)?.fn.params.filter((p) => !p.isReceiver) : undefined;
+  if (!params) return false;
+  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const site = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, consumer)) ?? null };
+  return written.some((call) => call.argKinds!.some((arg, i) => {
+    const param = params[i];
+    if (!param?.type || param.variadic) return false;
+    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), site, typeKey, (t) => types.ancestors(t) !== null) : arg;
+    return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, calls.conversionRanks) === 0;
+  }));
 }
 
 /** Functions whose returned value is being typed — a factory returning its own call would recurse. */

@@ -9,7 +9,9 @@ import type { ProjectAnalysis } from "../types/analysis.js";
 /**
  * A call heading a chain in a method (`kitType(p).label()`) reaches the top-level function of the caller's file when
  * the method's class, with its ancestors, declares no member of the name: the chain links on that function's declared
- * result, as it does from a free function. A member of the name, inherited too, is still the call's target.
+ * result, as it does from a free function. A member of the name, inherited too, is still the call's target; an argument
+ * that cannot be the function's declared parameter (an `Int` where a `String` is declared) leaves the call to another
+ * function of the name.
  */
 const FILES: Record<string, string> = {
   "ts/club.ts": `export class Kind {
@@ -63,6 +65,10 @@ class Club {
 class Academy : BaseClub() {
     fun findKit(player: String): String = kitType(player).label()
 }
+
+class Stadium {
+    fun findKit(): String = kitType(5).label()
+}
 `,
 };
 
@@ -89,6 +95,10 @@ describe("a method's chain headed by a top-level function of its file", () => {
     expect(target("ts/club.ts", "Club.findKit")).toEqual(["ts/club.ts:Kind.label"]);
     expect(target("py/club.py", "Club.find_kit")).toEqual(["py/club.py:Kind.label"]);
     expect(target("kt/src/main/kotlin/Club.kt", "Club.findKit")).toEqual(["kt/src/main/kotlin/Club.kt:Kind.label"]);
+  });
+
+  it("types nothing where the call's argument cannot be the function's parameter", () => {
+    expect(target("kt/src/main/kotlin/Club.kt", "Stadium.findKit")).toEqual([]);
   });
 
   it("keeps an inherited member of the name as the call's target", () => {
