@@ -1,6 +1,6 @@
 import { posix } from "path";
 import type { FileAnalysis, SubComponentInfo } from "../../../types/analysis.js";
-import type { DispatchResolver } from "../../dispatch/base.js";
+import type { DispatchResolver, DispatchRun } from "../../dispatch/base.js";
 import { buildFilePathMap, resolveTarget } from "../../shared/link-scoring.js";
 import { ownValue } from "../../shared/own-value.js";
 
@@ -158,6 +158,6 @@ function resolveViews(analyses: FileAnalysis[]): FileAnalysis[] {
  */
 export function seeingNamespaceTags<R extends DispatchResolver>(resolver: R): R {
   const wrapped = Object.create(resolver) as R;
-  wrapped.resolve = (analyses: FileAnalysis[]) => resolver.resolve(withNamespaceTags(analyses));
+  wrapped.resolve = (analyses: FileAnalysis[], run?: DispatchRun) => resolver.resolve(withNamespaceTags(analyses), run);
   return wrapped;
 }

@@ -2,6 +2,8 @@ import { relationForStrategy, type FileAnalysis, type SymbolLink } from "../../t
 import { newDispatchRun, type DispatchResolver } from "./base.js";
 import { allPluginMetas } from "../registry.js";
 import { isTestFile } from "../../core/test-file-detector.js";
+import { buildSymbolLinks } from "../../core/symbol-linker.js";
+import type { MemberLookup } from "../../core/member-lookup.js";
 
 /**
  * Run every plugin-contributed dispatch resolver (`meta.dispatchResolvers`)
@@ -10,8 +12,11 @@ import { isTestFile } from "../../core/test-file-detector.js";
  * names a framework itself (mirrors `reconcileProjectEntities`). Resolvers run
  * in `priority` order so the emitted link order is stable regardless of which
  * plugin meta carries a resolver.
+ *
+ * `members` is the member lookup of the linker run that made the project's symbol links; without one (a caller that
+ * ran no linker) the linker runs over `analyses` when a resolver first asks for it.
  */
-export function resolveProjectDispatch(analyses: FileAnalysis[]): SymbolLink[] {
+export function resolveProjectDispatch(analyses: FileAnalysis[], members?: MemberLookup): SymbolLink[] {
   const resolvers: DispatchResolver[] = [];
   const seen = new Set<DispatchResolver>();
   for (const meta of allPluginMetas()) {
@@ -23,7 +28,11 @@ export function resolveProjectDispatch(analyses: FileAnalysis[]): SymbolLink[] {
   }
   resolvers.sort((a, b) => a.priority - b.priority);
 
-  const run = newDispatchRun();
+  const run = newDispatchRun(members ?? (() => {
+    const sink: { lookup?: MemberLookup } = {};
+    buildSymbolLinks(analyses, [], undefined, undefined, sink);
+    return sink.lookup!;
+  }));
   const out: SymbolLink[] = [];
   for (const r of resolvers) {
     const langs = new Set(r.languages);

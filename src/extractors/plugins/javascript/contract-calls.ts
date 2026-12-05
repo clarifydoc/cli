@@ -14,8 +14,8 @@
  */
 
 import type { Node, Tree } from "web-tree-sitter";
-import type { ContractCallSite, FileAnalysis, Language, SymbolLink } from "../../../types/analysis.js";
-import type { DispatchResolver } from "../../dispatch/base.js";
+import type { ContractCallSite, FileAnalysis, FunctionInfo, Language, SymbolLink } from "../../../types/analysis.js";
+import type { DispatchResolver, DispatchRun } from "../../dispatch/base.js";
 import { byOrdinal } from "../../../core/ordinal.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { innermostAt, spansOf, type SymbolSpan } from "./dispatch.js";
@@ -208,7 +208,7 @@ interface Member {
   className: string;
   line: number;
   isInterface: boolean;
-  paramCount: number;
+  params: FunctionInfo["params"];
   bases: string[];
   support: boolean;
 }
@@ -219,43 +219,57 @@ interface Member {
  * The functions of that name are the candidates; those declared in a test, a mock or a script drop out when a
  * production one stays, and an interface's declaration when a contract implementing it declares the function too.
  * The ABI's name narrows them to the contract it spells: `clubAbi` is `Club` (exact), then a contract
- * ending in the name, then one starting with it, a contract inheriting the function from a base of the project
- * counted by its base's declaration. One candidate left links INFERRED; several link AMBIGUOUS, each, never a pick.
+ * ending in the name, then one starting with it; the function that contract answers to (its own, else a base's)
+ * is the symbol linker's member lookup (`DispatchRun.members`), never a walk of this plugin's. One candidate left links
+ * INFERRED; several link AMBIGUOUS, each, never a pick. A call's argument count picks among a contract's overloads by
+ * the linker's fit.
  */
 export class JsContractCallResolver implements DispatchResolver {
   readonly id = "contract-call";
   readonly languages: Language[] = ["typescript", "javascript", "solidity"];
   readonly priority = 36;
 
-  resolve(analyses: FileAnalysis[]): SymbolLink[] {
+  resolve(analyses: FileAnalysis[], run?: DispatchRun): SymbolLink[] {
     const callers = analyses.filter((a) => a.language !== "solidity" && a.contractCalls?.length);
     if (callers.length === 0) return [];
+    const lookup = run?.members;
+    if (!lookup) return [];
     const classes = new Map<string, Array<{ file: string; cls: FileAnalysis["classes"][number] }>>();
     const byFunction = new Map<string, Member[]>();
+    const memberOf = (file: string, cls: FileAnalysis["classes"][number], m: FunctionInfo): Member => ({
+      file,
+      className: cls.name,
+      line: m.line,
+      params: m.params,
+      isInterface: cls.kind === "interface",
+      bases: [...(cls.extends ? [cls.extends] : []), ...cls.implements],
+      support: SUPPORT_PATH.test(file) || isTestFile(file, "solidity"),
+    });
+    /** A function a frontend can name: not the constructor, not internal or private. */
+    const callable = (className: string, m: FunctionInfo): boolean => m.name !== className && m.isExported !== false;
     for (const a of analyses) {
       if (a.language !== "solidity") continue;
       for (const cls of a.classes) {
         (classes.get(cls.name) ?? classes.set(cls.name, []).get(cls.name)!).push({ file: a.filePath, cls });
         for (const m of cls.methods) {
-          if (m.name === cls.name || m.isExported === false) continue;
-          const member: Member = { file: a.filePath, className: cls.name, line: m.line, paramCount: m.params.length, isInterface: cls.kind === "interface", bases: [...(cls.extends ? [cls.extends] : []), ...cls.implements], support: SUPPORT_PATH.test(a.filePath) || isTestFile(a.filePath, a.language) };
-          (byFunction.get(m.name) ?? byFunction.set(m.name, []).get(m.name)!).push(member);
+          if (!callable(cls.name, m)) continue;
+          (byFunction.get(m.name) ?? byFunction.set(m.name, []).get(m.name)!).push(memberOf(a.filePath, cls, m));
         }
       }
     }
     if (byFunction.size === 0) return [];
 
-    /** The member a contract's function resolves to: its own, else the nearest base's of the project (a name two classes share is not followed). */
-    const declaredIn = (className: string, fn: string, depth = 0): Member[] => {
-      const own = byFunction.get(fn)?.filter((m) => m.className === className) ?? [];
-      if (own.length > 0) return own;
-      const homes = classes.get(className);
-      if (!homes || homes.length !== 1 || depth > 6) return [];
-      for (const base of [...(homes[0]!.cls.extends ? [homes[0]!.cls.extends] : []), ...homes[0]!.cls.implements]) {
-        const found = declaredIn(base, fn, depth + 1);
-        if (found.length > 0) return found;
+    /** The members of the function a contract answers to (its own, else a base's), by the linker's lookup. */
+    const answeredBy = (className: string, fn: string): Member[] => {
+      const out: Member[] = [];
+      for (const home of classes.get(className) ?? []) {
+        for (const d of lookup.declared(className, home.file, fn)) {
+          if (!callable(d.className, d.method)) continue;
+          const holder = classes.get(d.className)?.find((c) => c.file === d.file);
+          if (holder) out.push(memberOf(d.file, holder.cls, d.method));
+        }
       }
-      return [];
+      return out;
     };
 
     const links: SymbolLink[] = [];
@@ -285,7 +299,7 @@ export class JsContractCallResolver implements DispatchResolver {
           }
           let narrowed: Member[] = [];
           for (const tier of [(n: string) => n.toLowerCase() === stem, (n: string) => n.toLowerCase().endsWith(stem), (n: string) => n.toLowerCase().startsWith(stem)]) {
-            const named = names.filter(tier).flatMap((n) => declaredIn(n, site.functionName)).filter((m) => test || !m.support);
+            const named = names.filter(tier).flatMap((n) => answeredBy(n, site.functionName)).filter((m) => test || !m.support);
             narrowed = [...new Map(named.map((m) => [`${m.file}\0${m.line}`, m])).values()];
             if (narrowed.length > 0) break;
           }
@@ -294,13 +308,11 @@ export class JsContractCallResolver implements DispatchResolver {
           // By classes, not candidates: the overloads of one contract's function are one contract.
           if (new Set(candidates.map((m) => m.className)).size === 1) confidence = "INFERRED";
         }
-        // Overloads of one contract's function: the call's argument count picks the declarations that take that many.
+        // Overloads of one contract's function: the call's argument count picks the declarations that accept that many.
         if (site.argCount !== undefined) {
-          const fit = candidates.filter((m) => m.paramCount === site.argCount);
-          const perContract = new Map<string, number>();
-          for (const m of candidates) perContract.set(`${m.file}\0${m.className}`, (perContract.get(`${m.file}\0${m.className}`) ?? 0) + 1);
-          const overloadedMember = (m: Member) => perContract.get(`${m.file}\0${m.className}`)! > 1;
-          if (fit.length > 0 && candidates.some(overloadedMember)) candidates = candidates.filter((m) => fit.includes(m) || !overloadedMember(m));
+          const perContract = new Map<string, Member[]>();
+          for (const m of candidates) (perContract.get(`${m.file}\0${m.className}`) ?? perContract.set(`${m.file}\0${m.className}`, []).get(`${m.file}\0${m.className}`)!).push(m);
+          candidates = [...perContract.values()].flatMap((group) => (group.length > 1 ? lookup.fitting(group, site.argCount!) : group));
         }
         // Without an ABI (a project wrapper, a hook's options) the name alone decides: never more than AMBIGUOUS.
         for (const m of candidates.slice(0, 8)) {

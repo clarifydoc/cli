@@ -1,4 +1,5 @@
 import { arityOf, overloadsFitting } from "./overload-fit.js";
+import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
 import { buildDecoratorLinks } from "./decorator-links.js";
 import { routeSymbolName } from "./route-symbol.js";
@@ -248,6 +249,8 @@ export function buildSymbolLinks(
   importDirectory?: ImportDirectoryResolver,
   /** Receives each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`). */
   attributeWrites?: AttributeWriteSite[],
+  /** Receives the run's member lookup (`MemberLookup`), for the dispatch resolvers that run after the linker. */
+  memberLookupSink?: { lookup?: MemberLookup },
 ): SymbolLink[] {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
@@ -303,6 +306,7 @@ export function buildSymbolLinks(
     projectStemsCache: new Map(),
     importedStemsCache: new Map(),
   };
+  if (memberLookupSink) memberLookupSink.lookup = memberLookupOf(ctx);
   // After the context exists: the function-type question reads its import and scope resolution.
   if (hasValueFlowFacts(analyses)) ctx.invokeSites = valueFlowInvokeSites(analyses, callableQuestions(ctx));
   const interfaceImplMap = ctx.interfaceImplMap;
@@ -14003,6 +14007,8 @@ function methodAlongAncestors(
   side: "instance" | "class" = "instance",
   /** With "class": the class's and its bases' own members count only when class-level (an instance method is no answer). */
   classLevelOnly = false,
+  /** Past the superclass chain, the `implements` list too (a Solidity `is A, B` keeps the bases after the first there): the superclass subtree first, then each interface in order. */
+  throughImplements = false,
 ): { file: string; symbol: string; line: number } | null {
   let name = className;
   let file = classFile;
@@ -14067,7 +14073,18 @@ function methodAlongAncestors(
       }
     }
     const written = bareClassName(ctx.classAt.get(key)?.extends ?? baseOfSplitType(ctx, name, file));
-    if (!written) return null;
+    const viaImplements = (): { file: string; symbol: string; line: number } | null => {
+      if (!throughImplements) return null;
+      for (const base of ctx.classAt.get(key)?.implements ?? []) {
+        const imp = importedTypeRef(ctx, bareClassName(base), file, ctx.projectOf.get(file) ?? "root");
+        const baseName = imp?.typeName ?? bareClassName(base);
+        const baseFile = imp ? imp.typeFile : locateClass(ctx, baseName, file, ctx.projectOf.get(file) ?? "root");
+        const hit = baseFile ? methodAlongAncestors(ctx, baseName, baseFile, method, nearFile, seen, side, classLevelOnly, true) : null;
+        if (hit) return hit;
+      }
+      return null;
+    };
+    if (!written) return viaImplements();
     // `class Turbo extends Motor` for `import { Engine as Motor }`: the module's `Engine`.
     const imported = importedTypeRef(ctx, written, file, ctx.projectOf.get(file) ?? "root");
     const base = imported?.typeName ?? written;
@@ -14075,11 +14092,31 @@ function methodAlongAncestors(
     // beside the abstract `Repository`) is no candidate when the name ties.
     const baseFile = imported ? imported.typeFile : locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root")
       ?? onlyConcrete(ctx, base, ctx.classAt.get(key)?.kind === "interface", file);
-    if (!baseFile) return null;
+    if (!baseFile) return viaImplements();
+    if (throughImplements) return methodAlongAncestors(ctx, base, baseFile, method, nearFile, seen, side, classLevelOnly, true) ?? viaImplements();
     name = base;
     file = baseFile;
   }
   return null;
+}
+
+/**
+ * The linker's member lookup as a dispatch resolver sees it (`MemberLookup`): `findMethodInClass` along the superclass
+ * chain and the `implements` list, then every declaration of the name in the class that holds the hit (its overloads).
+ */
+function memberLookupOf(ctx: LinkContext): MemberLookup {
+  return {
+    declared(className, classFile, name): DeclaredMember[] {
+      const hit = methodAlongAncestors(ctx, className, classFile, name, undefined, new Set(), "instance", false, true);
+      if (!hit) return [];
+      const dot = hit.symbol.lastIndexOf(".");
+      const owner = hit.symbol.slice(0, dot);
+      const member = hit.symbol.slice(dot + 1);
+      const cls = ctx.classAt.get(memberKey(hit.file, owner));
+      return (cls?.methods ?? []).filter((m) => m.name === member).map((method) => ({ file: hit.file, className: cls!.name, method }));
+    },
+    fitting: fittingByCount,
+  };
 }
 
 /**

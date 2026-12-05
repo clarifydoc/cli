@@ -88,4 +88,40 @@ describe("a frontend's contract calls reach the Solidity function they name", ()
     ].sort());
     await rm(dir, { recursive: true, force: true });
   }, 120_000);
+
+  it("takes an inherited function from the base the contract imports, by the linker's lookup, and a base listed after the first", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-contract-"));
+    const project: Record<string, string> = {
+      "contracts/src/a/Squad.sol": ["pragma solidity ^0.8.20;", "contract Squad {", "  function dismiss(uint256 player) public {}", "}"].join("\n"),
+      "contracts/src/b/Squad.sol": ["pragma solidity ^0.8.20;", "contract Squad {", "  function dismiss(uint256 player) public {}", "  function bench(uint256 player) public {}", "}"].join("\n"),
+      "contracts/src/b/Reserves.sol": ["pragma solidity ^0.8.20;", 'import "./Squad.sol";', "contract Reserves is Squad {", "}"].join("\n"),
+      "contracts/src/Staff.sol": ["pragma solidity ^0.8.20;", "contract Staff {", "  function hire(uint256 who) public {}", "}"].join("\n"),
+      "contracts/src/Academy.sol": ["pragma solidity ^0.8.20;", 'import "./b/Squad.sol";', 'import "./Staff.sol";', "contract Academy is Squad, Staff {", "}"].join("\n"),
+      "web/Shop.tsx": [
+        "export function Shop() {",
+        "  const bench = () => writeContract({ abi: reservesAbi, functionName: 'bench', args: [1] });",
+        "  const dismiss = () => writeContract({ abi: reservesAbi, functionName: 'dismiss', args: [1] });",
+        "  const hire = () => writeContract({ abi: academyAbi, functionName: 'hire', args: [1] });",
+        "  return null;",
+        "}",
+      ].join("\n"),
+    };
+    for (const [path, text] of Object.entries(project)) {
+      await mkdir(dirname(join(dir, "app", path)), { recursive: true });
+      await writeFile(join(dir, "app", path), text);
+    }
+    await analyzeProject({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    const summary = await loadReportSummary(join(dir, "out"));
+    const rows = summary.symbolLinks
+      .filter((l) => l.strategy === "dispatch:contract-call")
+      .map((l) => `${l.sourceSymbol}:${l.sourceLine} ${l.callName} -> ${l.targetFile}#${l.targetSymbol} ${l.confidence}`)
+      .sort();
+    // `dismiss` is declared by both `Squad` files; Reserves imports the one in `b/`, so the one in `a/` is no answer.
+    expect(rows).toEqual([
+      "Shop.bench:2 reservesAbi.bench -> contracts/src/b/Squad.sol#Squad.bench INFERRED",
+      "Shop.dismiss:3 reservesAbi.dismiss -> contracts/src/b/Squad.sol#Squad.dismiss INFERRED",
+      "Shop.hire:4 academyAbi.hire -> contracts/src/Staff.sol#Staff.hire INFERRED",
+    ]);
+    await rm(dir, { recursive: true, force: true });
+  }, 120_000);
 });

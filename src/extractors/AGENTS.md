@@ -136,6 +136,7 @@ Getting this wrong is not cosmetic: `dedupeRoutes` keys on method+path, so sever
 - Line numbers are **1-based** in output (tree-sitter is 0-based — convert: `node.startPosition.row + 1`)
 - Extractors should never call each other directly; they communicate via `FileAnalysis` fields
 - Noise filtering (skip `console.log`, `.map`, `.filter`, etc.) is centralized in `call-graph.ts` `NOISE_CALLS`
+- A dispatch resolver that names a class and a member by string (a frontend's contract call) asks `DispatchRun.members` (`MemberLookup`, [core/member-lookup.ts](../core/member-lookup.ts)) which declaration that is and which overload an argument count means; it never walks bases itself. `buildSymbolLinks` fills the lookup (`memberLookupSink`) and the analyzer hands it to `resolveProjectDispatch`; a caller with no linker run gets one made on the first ask. A plugin wrapper of a resolver passes `run` on (`seeingNamespaceTags`).
 - Dispatch resolvers' output passes `dropProductionToTestLinks` (`dispatch/index.ts`), and so do queue links: production
   code never links into a test or story file. The linker's interface fan-out skips test doubles the same way.
 - Factory results and component emits are stated as facts for the linker (`FunctionInfo.returnedMembers`, `returnedFrom`, `derivedLocals`, `FileAnalysis.dynamicEmits`): the rules are in the [JavaScript](plugins/javascript/AGENTS.md) file. A call site reading the member states a `returned` derivation step, and `paramOrigins` follows it. Plugins state, core links.

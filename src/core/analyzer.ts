@@ -175,6 +175,7 @@ import { specClientCalls, specClients } from "./spec-client-calls.js";
 import { attachHandlerParams, attachRequestSchemas, attachResponseSchemas } from "./request-schemas.js";
 import { attachWebhookRoutes } from "./webhook-routes.js";
 import { dropProductionToTestLinks, resolveProjectDispatch } from "../extractors/dispatch/index.js";
+import type { MemberLookup } from "./member-lookup.js";
 import { applyAutoImports } from "../extractors/imports-exports/auto-imports.js";
 import { applyModuleSearchPaths } from "./module-search-paths.js";
 import { includesOf, loadCompilationDatabase, macrosOf, macrosStamp, placeIncludes } from "./compilation-database.js";
@@ -1432,7 +1433,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const attributeWriteSites: AttributeWriteSite[] = [];
-  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites));
+  const memberLookup: { lookup?: MemberLookup } = {};
+  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, memberLookup));
   if (projectPassResult.pendingLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
     if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);
@@ -1450,7 +1452,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // handler's Handle method. Language plugins contribute these links; core stays
   // framework-agnostic. Added before LSP + graph enrichment so they flow into
   // the component/link graphs and any LSP pass treats them as existing links.
-  const dispatchLinks = resolveProjectDispatch(allAnalyses);
+  const dispatchLinks = resolveProjectDispatch(allAnalyses, memberLookup.lookup);
+  memberLookup.lookup = undefined;
   if (dispatchLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, dispatchLinks);
     progress.detail(`  Dispatch links: ${dispatchLinks.length}`);

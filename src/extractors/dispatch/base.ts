@@ -1,4 +1,5 @@
 import type { FileAnalysis, SymbolLink, Language } from "../../types/analysis.js";
+import type { MemberLookup } from "../../core/member-lookup.js";
 
 /**
  * A project-level resolver for *dispatch indirection* — call patterns where the
@@ -14,12 +15,23 @@ import type { FileAnalysis, SymbolLink, Language } from "../../types/analysis.js
 export interface DispatchRun {
   /** The value `build` made for `key` earlier in this run, else build and keep it: work several resolvers share. */
   memo<T>(key: object, build: () => T): T;
+  /**
+   * The symbol linker's member lookup and overload fit (`MemberLookup`): a resolver that names a class and a member by
+   * string asks which declaration that is, and which overload a call of N arguments means, never walking bases itself.
+   * Absent in a run built without a linker or a way to make one (a test calling a resolver directly).
+   */
+  readonly members?: MemberLookup;
 }
 
 /** A run's memo, for a caller that has no framework run (a test calling a resolver directly). */
-export function newDispatchRun(): DispatchRun {
+export function newDispatchRun(members?: MemberLookup | (() => MemberLookup)): DispatchRun {
   const values = new Map<object, unknown>();
+  let lookup = typeof members === "function" ? undefined : members;
   return {
+    get members(): MemberLookup | undefined {
+      if (!lookup && typeof members === "function") lookup = members();
+      return lookup;
+    },
     memo<T>(key: object, build: () => T): T {
       if (values.has(key)) return values.get(key) as T;
       const v = build();
