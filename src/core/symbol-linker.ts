@@ -3837,6 +3837,13 @@ function ownImportFile(ctx: LinkContext, source: string, fromFile: string): stri
   return file && ctx.filePathMap.get(file) === file ? file : null;
 }
 
+/** Does the file `target`, found by an import's name alone, declare a package the import's `source` does not spell? */
+function importsOtherPackage(ctx: LinkContext, source: string, target: string): boolean {
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const declared = ctx.analysisByFile.get(target)?.packageName;
+  return !!declared && source !== declared && !source.startsWith(`${declared}.`);
+}
+
 function importPathUncached(ctx: LinkContext, source: string, fromFile: string): string | null {
   const language = ctx.languageOf.get(fromFile) as Language | undefined;
   const rule = language ? manifestFor(language)?.importedFile : undefined;
@@ -3854,12 +3861,12 @@ function importPathUncached(ctx: LinkContext, source: string, fromFile: string):
   // Where types live in nested namespaces (`nestedPackageLookup`), a file found by the name of its type is the
   // import's only when the namespace it declares is the one the source names: `using static Fx.Tools.Parts;`
   // never opens the `Parts` of another namespace.
-  if (target && source.includes(".") && language && manifestFor(language)?.nestedPackageLookup) {
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-    const declared = ctx.analysisByFile.get(target)?.packageName;
+  // Imports that spell the declared package (`importsDeclaredPackages`: Java, Kotlin) hold to the same: `import
+  // org.thirdparty.Club;` is no import of the project's `Club.java` of another package.
+  if (target && source.includes(".") && language && (manifestFor(language)?.nestedPackageLookup || manifestFor(language)?.importsDeclaredPackages)) {
     // A namespace import whose last segment is also a type's file (`using League.Lineup.Scout;` beside `Scout.cs`)
     // names the namespace itself: the file stays.
-    if (declared && source !== declared && !source.startsWith(`${declared}.`)) return null;
+    if (importsOtherPackage(ctx, source, target)) return null;
   }
   return target;
 }
@@ -5201,8 +5208,14 @@ function buildMemberTypes(
     projectOf: (f) => analysisOf.get(f)?.projectId,
     declOf: (f, n) => declAt.get(memberKey(f, n)),
   });
+  // A single-type import of a library class means that class, never a project namesake.
+  const importedLibraryAt = (typeName: string, consumerFile: string): boolean => {
+    const consumer = analysisOf.get(consumerFile);
+    return !!consumer && importedLibraryClass(consumer, typeName, (f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f));
+  };
   // A class inside an anonymous namespace (`fileLocal`) is its own file's: the consumer's own one stands, another file's never.
   const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false): string | null =>
+    importedLibraryAt(typeName, consumerFile) ? null :
     (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName))?.fileLocal ? consumerFile : null) ??
     importedDecl(typeName, consumerFile) ??
     pickDefinition(typeName, declaredFirst(typeName, inSpace((classToFiles.get(typeName) ?? []).filter((f) => !confinedAway(typeName, consumerFile, f) && ((f === consumerFile && !(skipOwnLocal && declAt.get(memberKey(f, typeName))?.fileLocal)) || !declAt.get(memberKey(f, typeName))?.fileLocal || closureOf(consumerFile).has(f))), consumerFile)), consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
@@ -8134,7 +8147,10 @@ function resolveCallToDefinitionBody(
         const foreignModule = !!manifestFor(analysis.language as Language)?.modulesAsReceivers && parts.length === 2 &&
           !classEntryFor(classCatalog.get(head), sourceFile);
         const evidenceRefused = classHead && !!manifestFor(analysis.language as Language)?.classNamesByEvidence;
-        const contradicted = foreignModule || evidenceRefused || libraryClassHead || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        // A receiver declared as the library class a single-type import names (`import org.thirdparty.Club;`) is no
+        // project class of that simple name, whatever unique member the project's namesake declares.
+        const importedLibraryType = !!declared && importedLibraryClass(analysis, declared, (f, n) => ctx.classAt.has(memberKey(f, n)), (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisByFile!.get(f));
+        const contradicted = foreignModule || evidenceRefused || libraryClassHead || importedLibraryType || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);
@@ -12841,6 +12857,34 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
   return named.length === 0 && candidates.every(states) ? null : undefined;
 }
 
+/**
+ * True when one of the file's single-type imports (`import org.thirdparty.Club;`) names `typeName` and no project file
+ * declares that class: the package it names is none a project file declares, and neither its ancestors with the rest
+ * as a nested class path. Only where imports spell declared packages (`importsDeclaredPackages`); a glob, a static
+ * import, a renaming alias and a class the file declares itself never count.
+ */
+function importedLibraryClass(
+  source: FileAnalysis,
+  typeName: string,
+  declares: (file: string, name: string) => boolean,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+): boolean {
+  if (!manifestFor(source.language as Language)?.importsDeclaredPackages || typeName.includes(".")) return false;
+  if (declares(source.filePath, typeName)) return false;
+  const suffix = `.${typeName}`;
+  return source.imports.some((imp) => {
+    if (imp.glob || imp.isNamespace || imp.inScope || !imp.source.endsWith(suffix) || ownValue(imp.aliases, typeName) !== undefined) return false;
+    const segments = imp.source.split(".");
+    // `import a.b.Outer.Club`: some prefix `a.b` is a project package declaring `Outer`.
+    for (let i = 1; i < segments.length; i++) {
+      const pkg = segments.slice(0, i).join(".");
+      if (filesOf(segments[i]!).some((f) => analysisOf(f)?.packageName === pkg)) return false;
+    }
+    return true;
+  });
+}
+
 function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
   // `League::Club` where constants are looked up lexically: the class at that path, or none.
   const path = lexicalPathRef(ctx, typeName, sourceFile, projectId);
@@ -12852,6 +12896,9 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const source = ctx.analysisByFile.get(sourceFile);
   if (source) {
+    // A single-type import of a class no project file declares binds the name to that library class, which beats the
+    // caller's own package's namesake (JLS 6.4.1): the name links no project class.
+    if (importedLibraryClass(source, typeName, (f, n) => ctx.classAt.has(memberKey(f, n)), (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisByFile!.get(f))) return null;
     // An import renaming it (`import { Engine as Motor }`) names the module's `Engine` too.
     const named = source.imports.filter((i) => i.specifiers.includes(typeName) || i.source.split(/[\\/.:]+/).pop() === typeName
       || Object.values(i.aliases ?? {}).includes(typeName));
@@ -14907,6 +14954,8 @@ function buildReverseReferenceLinks(
 
       const targetFile = resolveTarget(imp.source, analysis.filePath, filePathMap);
       if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, imp.source, analysis.filePath, targetFile)) continue;
+      // A single-type import of another package's class is no reference to a project namesake found by file name.
+      if (manifestFor(analysis.language as Language)?.importsDeclaredPackages && importsOtherPackage(ctx, imp.source, targetFile)) continue;
 
       const targetSymbols = symbolIndex.get(targetFile);
       if (!targetSymbols) continue;
