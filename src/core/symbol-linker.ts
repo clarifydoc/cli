@@ -14121,10 +14121,10 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string): SymbolDef
   return top ? functionDef(analysis!, top.fn) : undefined;
 }
 
-/** Whether the function holding `n` returns it as a member of an object literal: inline, or a local under a key. */
+/** Whether the function holding `n` returns it as a member of an object literal: inline, or a local under a key; a literal that also spreads something still lists its own members (`returnedListed`). */
 function returnedAsMember(n: ScopeNode): boolean {
   const name = n.fn.name;
-  return !!n.parent?.fn.returnedMembers?.some((m) => (m.kind === "inline" ? m.key : m.kind === "function" ? (m.local ?? m.key) : null) === name);
+  return !!(n.parent?.fn.returnedMembers ?? n.parent?.fn.returnedListed)?.some((m) => (m.kind === "inline" ? m.key : m.kind === "function" ? (m.local ?? m.key) : null) === name);
 }
 
 /**

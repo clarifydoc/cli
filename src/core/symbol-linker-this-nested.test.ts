@@ -159,3 +159,25 @@ describe("a this-call of a local function its holder stores on the receiver", ()
     expect(links(stored("this", [copy("garage", "resume", "resume")]))).toEqual([]);
   });
 });
+
+describe("a this-call to a function the holder returns beside a spread", () => {
+  // `setup() { const whistle = () => {…}; return { ...useLeague(), whistle } }` with `start() { this.whistle() }`: the
+  // literal is open, but it still lists `whistle`, which the holder hands back as a member. A name only the spread
+  // could supply, or one the literal does not list, stays a local of the holder.
+  const holder = (listed: FunctionInfo["returnedListed"], members?: FunctionInfo["returnedMembers"]) => {
+    const setup = fn("setup", 1, 9);
+    if (listed) setup.returnedListed = listed;
+    if (members) setup.returnedMembers = members;
+    return file([setup, fn("whistle", 2, 2), fn("hidden", 3, 3), fn("start", 11, 14, [call("this.whistle", 12), call("this.hidden", 13)])]);
+  };
+
+  it("links this.whistle() to the function the open literal lists, and not the one it leaves out", () => {
+    const found = links(holder([{ key: "whistle", local: "whistle", kind: "function" }]));
+    expect(found).toContain("start: this.whistle -> whistle:2");
+    expect(found.filter((l) => l.includes("hidden"))).toEqual([]);
+  });
+
+  it("links nothing when the holder states no listed member", () => {
+    expect(links(holder(undefined))).toEqual([]);
+  });
+});

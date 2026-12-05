@@ -707,6 +707,20 @@ export const useKitPage = () => ({ ...kitCrud, wash });`;
     expect(fns.find((f) => f.name === "useSquadPage")?.returnedSpreads).toEqual(["crud"]);
     expect(fns.find((f) => f.name === "useKitPage")?.returnedSpreads).toEqual(["kitCrud"]);
   });
+
+  it("keeps the members an open literal lists apart from the closed set (returnedListed)", async () => {
+    const src = `
+export function useMatchPage() { const whistle = () => kick(); return { ...useLeague(), whistle }; }
+export function useKitPage() { const wash = () => kick(); return { wash }; }`;
+    const tree = await parseSource(src, "typescript" as any, "x.ts");
+    const fns = new JavaScriptExtractor().extractFunctions(tree, src);
+    const open = fns.find((f) => f.name === "useMatchPage")!;
+    expect(open.returnedMembers).toBeUndefined();
+    expect(open.returnedListed).toEqual([{ key: "whistle", local: "whistle", kind: "function" }]);
+    const closed = fns.find((f) => f.name === "useKitPage")!;
+    expect(closed.returnedListed).toBeUndefined();
+    expect(closed.returnedMembers).toEqual([{ key: "wash", local: "wash", kind: "function" }]);
+  });
 });
 
 describe("TypeScript: namespaces and generator expressions", () => {

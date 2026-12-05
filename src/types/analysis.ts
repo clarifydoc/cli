@@ -2125,6 +2125,13 @@ export interface FunctionInfo {
    */
   returnedMembers?: Array<{ key: string; local?: string; kind: "function" | "object" | "value" | "inline" | "outer" | "open"; from?: string }>;
   /**
+   * The members of a returned object literal that ALSO spreads something (`return { ...useLeague(), whistle }`): the
+   * entries it lists, as `returnedMembers` states them. The set is open (the spread holds members it does not list), so
+   * `returnedMembers` stays absent and every reader of it as a closed set declines the function; only a reader asking
+   * whether a nested function is one the holder hands back (`this.whistle()` in a sibling) reads this.
+   */
+  returnedListed?: FunctionInfo["returnedMembers"];
+  /**
    * What the function returns where it declares no return type, one entry per `return` (and per arm of a
    * conditional one): a call or a construction spelled as `localTypes[].from` is (`useClubApi()`,
    * `new ClubApi()`), or a local's name. The linker types the result only when every entry types the same

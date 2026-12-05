@@ -178,7 +178,7 @@ function finishBody(
   ctx: ScanContext,
   params: readonly ParamInfo[] = [],
   skip?: (node: Node) => boolean,
-): { calls: CallInfo[]; localTypes?: LocalType[]; returnedSpreads?: string[]; returnedMembers?: NonNullable<FunctionInfo["returnedMembers"]>; returnedFrom?: string[]; valueFlow?: ValueFlowFact[] } {
+): { calls: CallInfo[]; localTypes?: LocalType[]; returnedSpreads?: string[]; returnedMembers?: NonNullable<FunctionInfo["returnedMembers"]>; returnedListed?: NonNullable<FunctionInfo["returnedListed"]>; returnedFrom?: string[]; valueFlow?: ValueFlowFact[] } {
   const scan = scanBody(body, paramNames, ctx, params, skip);
   // `({ table }: { table: Table })`: the parameter's annotation types the names it binds.
   for (const local of destructuredParamTypes(params, ctx.objectTypes, body)) {
@@ -187,7 +187,9 @@ function finishBody(
   for (const local of inlineParamMembers(params, body)) {
     if (!scan.localTypes.some((l) => l.name === local.name)) scan.localTypes.push(local);
   }
-  const returnedMembers = returnedMembersOf(body);
+  const returned = returnedObjectOf(body);
+  const returnedMembers = returned && !returned.open ? returned.members : undefined;
+  const returnedListed = returned?.open && returned.members.length > 0 ? returned.members : undefined;
   // A concise arrow returns its body.
   const returnedFrom = body && body.type !== "statement_block" ? resultChains(body, []) : scan.returnedFrom;
   calls.push(...scan.extraCalls);
@@ -201,6 +203,7 @@ function finishBody(
     ...(scan.localTypes.length > 0 ? { localTypes: scan.localTypes } : {}),
     ...(scan.returnedSpreads.length > 0 ? { returnedSpreads: scan.returnedSpreads } : {}),
     ...(returnedMembers ? { returnedMembers } : {}),
+    ...(returnedListed ? { returnedListed } : {}),
     ...(returnedFrom?.length ? { returnedFrom } : {}),
   };
 }
@@ -357,6 +360,15 @@ function handedBack(decl: Node, name: string): boolean {
  * fluent base method); `return this.sub` states nothing.
  */
 function returnedMembersOf(body: Node | null): NonNullable<FunctionInfo["returnedMembers"]> | undefined {
+  const read = returnedObjectOf(body);
+  return read && !read.open ? read.members : undefined;
+}
+
+/**
+ * The members of the object literal a function returns, and whether the literal also spreads something (`open`: it
+ * holds members it does not list). {@link returnedMembersOf} is this for a literal that spreads nothing.
+ */
+function returnedObjectOf(body: Node | null): { members: NonNullable<FunctionInfo["returnedMembers"]>; open: boolean } | undefined {
   if (!body) return undefined;
   const unwrap = (n: Node | null | undefined): Node | null => {
     while (n && (n.type === "parenthesized_expression" || n.type === "as_expression" || n.type === "satisfies_expression")) n = n.namedChild(0);
@@ -384,7 +396,7 @@ function returnedMembersOf(body: Node | null): NonNullable<FunctionInfo["returne
       } else if (stmt.type === "return_statement") {
         const r = unwrap(stmt.namedChild(0));
         // `return vm.proxy.$store`: a value another object holds, which states no member of the project's.
-        if (r?.type === "member_expression") return [];
+        if (r?.type === "member_expression") return { members: [], open: false };
         if (r?.type !== "object") return undefined;
         obj = r;
       }
@@ -392,7 +404,7 @@ function returnedMembersOf(body: Node | null): NonNullable<FunctionInfo["returne
   } else obj = unwrap(body)?.type === "object" ? unwrap(body) : null;
   if (!obj) return undefined;
   // `{ ...useMenu(), setClub }`: a spread hands back members the literal does not list, so it states no closed set.
-  if ((obj as Node).namedChildren.some((e) => e.type === "spread_element")) return undefined;
+  const open = (obj as Node).namedChildren.some((e) => e.type === "spread_element");
   const out: NonNullable<FunctionInfo["returnedMembers"]> = [];
   for (const e of obj.namedChildren) {
     if (e.type === "shorthand_property_identifier") out.push({ key: e.text, local: e.text, kind: kinds.get(e.text) ?? "outer" });
@@ -414,9 +426,8 @@ function returnedMembersOf(body: Node | null): NonNullable<FunctionInfo["returne
       }
     }
   }
-  return out;
+  return { members: out, open };
 }
-
 
 /** The locals a returned object spreads: `{ ...crud, benchAll }` → `crud`. */
 function spreadLocals(value: Node | null | undefined, into: string[]): void {
@@ -2960,7 +2971,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const templates = extractUrlTemplates(body, paramNames, stripped);
     const requestAccess = requestAccessOf(params, body);
     const responses = responsesOf(params, body);
-    const { calls, localTypes, returnedSpreads, returnedMembers, returnedFrom, valueFlow } = finishBody(extractCalls(body, "typescript"), body, paramNames, this.ctx, params);
+    const { calls, localTypes, returnedSpreads, returnedMembers, returnedListed, returnedFrom, valueFlow } = finishBody(extractCalls(body, "typescript"), body, paramNames, this.ctx, params);
     const derivedLocals = composableLocals(node, returnedMembers);
     const getter = composableGetterOf(body);
     const effects = withJsDocThrows(memberEffectsOf(body, params, typedLocalNames(localTypes)), doc, node.startPosition.row + 1);
@@ -2986,6 +2997,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       ...(effects ?? {}),
       ...(returnedSpreads ? { returnedSpreads } : {}),
       ...(returnedMembers ? { returnedMembers } : {}),
+      ...(returnedListed ? { returnedListed } : {}),
       ...(derivedLocals ? { derivedLocals } : {}),
       ...(getter ? { reactiveGetter: getter } : {}),
       ...(returnedFrom && !returnType ? { returnedFrom } : {}),
@@ -3040,7 +3052,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const templates = extractUrlTemplates(body, paramNames, stripped);
     const requestAccess = requestAccessOf(params, body);
     const responses = responsesOf(params, body);
-    const { calls, localTypes, returnedSpreads, returnedMembers, returnedFrom, valueFlow } = finishBody(extractCalls(body, "typescript", skip), body, paramNames, this.ctx, params, skip);
+    const { calls, localTypes, returnedSpreads, returnedMembers, returnedListed, returnedFrom, valueFlow } = finishBody(extractCalls(body, "typescript", skip), body, paramNames, this.ctx, params, skip);
     const derivedLocals = composableLocals(funcNode, returnedMembers);
     const getter = skip ? undefined : composableGetterOf(body);
     const effects = withJsDocThrows(memberEffectsOf(body, params, typedLocalNames(localTypes), { skip }), doc, funcNode.startPosition.row + 1);
@@ -3064,6 +3076,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       ...(effects ?? {}),
       ...(returnedSpreads ? { returnedSpreads } : {}),
       ...(returnedMembers ? { returnedMembers } : {}),
+      ...(returnedListed ? { returnedListed } : {}),
       ...(derivedLocals ? { derivedLocals } : {}),
       ...(getter ? { reactiveGetter: getter } : {}),
       ...(returnedFrom && !returnType ? { returnedFrom } : {}),
