@@ -3136,10 +3136,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         const fn = this.parseJsFunction(member, false);
         fn.name = key;
         functions.push(fn);
-        if (key === "setup") {
-          const body = member.childForFieldName("body");
-          if (body) this.extractJsFunctions(body, functions, false);
-        }
+        // The functions `setup()` declares are found once, by the descent through the whole export that follows this call.
       }
     }
   }

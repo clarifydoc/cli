@@ -708,6 +708,17 @@ export const useKitPage = () => ({ ...kitCrud, wash });`;
     expect(fns.find((f) => f.name === "useKitPage")?.returnedSpreads).toEqual(["kitCrud"]);
   });
 
+  it("extracts a function a Vue setup() declares once, not once per descent", async () => {
+    const src = `
+export default {
+  setup() { const whistle = () => kick(); return { whistle }; },
+  methods: { start() { const lap = () => kick(); lap(); } },
+};`;
+    const tree = await parseSource(src, "typescript" as any, "x.ts");
+    const fns = new JavaScriptExtractor().extractFunctions(tree, src);
+    expect(fns.map((f) => f.name).sort()).toEqual(["lap", "setup", "start", "whistle"]);
+  });
+
   it("keeps the members an open literal lists apart from the closed set (returnedListed)", async () => {
     const src = `
 export function useMatchPage() { const whistle = () => kick(); return { ...useLeague(), whistle }; }
