@@ -95,6 +95,7 @@ export const springSecurityResolver: RouteResolver = {
   id: "spring-security-rules",
   languages: ["java", "kotlin"],
   priority: 90,
+  consumes: [SPRING_SECURITY_FACT],
   resolve(analyses: FileAnalysis[]): void {
     const lists: SecurityRule[][] = [];
     for (const a of analyses) {

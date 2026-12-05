@@ -24,6 +24,7 @@ export const humaBaseResolver: RouteResolver = {
   id: "huma-base",
   languages: ["go"],
   priority: 40,
+  consumes: [HUMA_SERVER_FACT, HUMA_AUTOPATCH_FACT],
   resolve(analyses: FileAnalysis[]): void {
     const huma = analyses.filter((a) => a.routes.some((r) => r.owner === HUMA_OWNER));
     if (huma.length === 0) return;

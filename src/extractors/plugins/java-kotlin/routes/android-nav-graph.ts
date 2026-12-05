@@ -22,6 +22,7 @@ export const androidNavGraphResolver: RouteResolver = {
   id: "android-nav-graph",
   languages: ["java", "kotlin", "springxml"],
   priority: 42,
+  consumes: [ANDROID_NAV_GRAPH],
   resolve(analyses: FileAnalysis[]): void {
     const graphs = analyses.flatMap((a) => (a.routeFacts ?? []).filter((f) => f.kind === ANDROID_NAV_GRAPH).map((f) => f.data as NavGraphFact));
     const code = analyses.filter((a) => a.language === "java" || a.language === "kotlin");

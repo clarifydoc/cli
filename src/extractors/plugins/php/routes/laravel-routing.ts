@@ -31,6 +31,7 @@ export const laravelRoutingResolver: RouteResolver = {
   id: "laravel-routing",
   languages: ["php"],
   priority: 40,
+  consumes: [LARAVEL_ROUTING_FACT],
   resolve(analyses: FileAnalysis[]): void {
     for (const bootstrap of analyses) {
       const fact = bootstrap.routeFacts?.find((f) => f.kind === LARAVEL_ROUTING_FACT)?.data as LaravelRoutingFact | undefined;

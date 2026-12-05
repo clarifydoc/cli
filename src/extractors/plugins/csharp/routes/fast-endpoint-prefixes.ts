@@ -21,6 +21,7 @@ export const fastEndpointPrefixes: RouteResolver = {
   id: "fast-endpoint-prefixes",
   languages: ["csharp"],
   priority: 26,
+  consumes: [FAST_GROUP_FACT, FAST_PREFIX_FACT, FAST_ENDPOINT_FACT],
   resolve(analyses: FileAnalysis[]): void {
     const groups = new Map<string, Array<{ prefix: string; projectId?: string }>>();
     const globals: Array<{ prefix: string; projectId?: string }> = [];

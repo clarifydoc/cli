@@ -101,6 +101,7 @@ export const rocketMountResolver: RouteResolver = {
   id: "rocket-mounts",
   languages: ["rust"],
   priority: 45,
+  consumes: [ROCKET_FACT],
   resolve(analyses: FileAnalysis[]): void {
     const byModule = new Map<string, { file: FileAnalysis; facts: RocketFacts }>();
     for (const a of analyses) {

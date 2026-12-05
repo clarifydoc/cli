@@ -50,4 +50,27 @@ describe("reconcileProjectRoutes", () => {
   it("is a no-op with no resolvers", () => {
     expect(reconcileProjectRoutes([file("a.py", "python", [route("/x")])], ctx, [])).toBe(0);
   });
+
+  it("drops the fact kinds a resolver consumes, in its languages only, after it has read them", () => {
+    const fact = (kind: string) => ({ kind, line: 1, data: {} });
+    const go = file("a.go", "go", []);
+    go.routeFacts = [fact("club-mount"), fact("club-kept")];
+    const bare = file("b.go", "go", []);
+    bare.routeFacts = [fact("club-mount")];
+    const other = file("c.kt", "kotlin", []);
+    other.routeFacts = [fact("club-mount")];
+    let readBy = 0;
+    const resolver: RouteResolver = {
+      id: "club-mounts",
+      languages: ["go"],
+      priority: 10,
+      consumes: ["club-mount"],
+      resolve: (analyses) => { readBy = analyses.filter((x) => x.routeFacts?.some((f) => f.kind === "club-mount")).length; },
+    };
+    reconcileProjectRoutes([go, bare, other], ctx, [resolver]);
+    expect(readBy).toBe(2);
+    expect(go.routeFacts?.map((f) => f.kind)).toEqual(["club-kept"]);
+    expect("routeFacts" in bare).toBe(false);
+    expect(other.routeFacts?.map((f) => f.kind)).toEqual(["club-mount"]);
+  });
 });

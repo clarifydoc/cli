@@ -20,6 +20,7 @@ export const storyboardNavigationResolver: RouteResolver = {
   id: "ios-storyboard-navigation",
   languages: ["swift", "storyboard"],
   priority: 42,
+  consumes: [IOS_STORYBOARD],
   resolve(analyses: FileAnalysis[]): void {
     const scenes = analyses.flatMap((a) => (a.routeFacts ?? []).filter((f) => f.kind === IOS_STORYBOARD).flatMap((f) => (f.data as StoryboardFact).scenes));
     const code = analyses.filter((a) => a.language === "swift");

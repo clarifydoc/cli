@@ -188,6 +188,7 @@ export const goRouterFnResolver: RouteResolver = {
   id: "go-router-functions",
   languages: ["go"],
   priority: 45,
+  consumes: [ROUTER_CALL, ROUTER_VAR, FUNC_REF],
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     for (const a of analyses) {
       for (const f of a.routeFacts ?? []) {

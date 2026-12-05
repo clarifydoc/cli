@@ -89,8 +89,6 @@ interface MountSite {
 const ROUTER_DELEGATE = "express-router-delegate";
 const ROUTER_CALLBACK = "express-router-callback";
 const CALLBACK_CAP = 4;
-/** The facts only this pass reads: dropped from the summary once it ran. */
-const TRANSIENT = new Set([MOUNT_SITE, ROUTER_DELEGATE, ROUTER_CALLBACK]);
 const SITE_CAP = 120;
 // A fact needs a `.use` call, a quoted `express` (a helper call's file) or a `Router` (a factory call).
 const GATE = /['"]express['"]|Router|\.\s*use\b/;
@@ -477,6 +475,8 @@ export const expressMountedRoutersResolver: RouteResolver = {
   id: "express-mounted-routers",
   languages: ["typescript", "javascript"],
   priority: 44,
+  // Facts only this pass reads: core drops them once it has run.
+  consumes: [MOUNT_SITE, MOUNT_HELPER, ROUTER_RETURNER, ROUTER_DELEGATE, ROUTER_CALLBACK],
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     const helpers = new Map<string, MountHelper[]>();
     const returners = new Map<string, RouterReturner>();
@@ -562,8 +562,6 @@ export const expressMountedRoutersResolver: RouteResolver = {
         }
       }
     }
-    // The facts served their pass: no later reader needs them, so the summary does not carry them.
-    for (const a of analyses) if (a.routeFacts?.some((f) => TRANSIENT.has(f.kind))) a.routeFacts = a.routeFacts.filter((f) => !TRANSIENT.has(f.kind));
     const queue = [...blocked];
     const seen = new Set(queue);
     while (queue.length > 0) {

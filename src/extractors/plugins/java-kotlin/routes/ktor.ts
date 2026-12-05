@@ -222,6 +222,7 @@ export const ktorRouteFnResolver: RouteResolver = {
   id: "ktor-route-functions",
   languages: ["kotlin"],
   priority: 45,
+  consumes: [ROUTER_CALL],
   resolve(analyses: FileAnalysis[]): void {
     resolveRouterFunctions(analyses, {
       unitOf: (f) => f,

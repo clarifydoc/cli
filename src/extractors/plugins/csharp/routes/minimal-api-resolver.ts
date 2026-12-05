@@ -16,6 +16,7 @@ export const minimalApiGroupGuards: RouteResolver = {
   id: "minimal-api-group-guards",
   languages: ["csharp"],
   priority: 25,
+  consumes: [CS_GROUP_CALL, CS_GROUP_METHOD],
   resolve(analyses: FileAnalysis[]): void {
     const methods = new Map<string, Array<{ analysis: FileAnalysis; lines: number[] }>>();
     const calls: Array<{ analysis: FileAnalysis; call: CsGroupCallFact }> = [];

@@ -25,6 +25,7 @@ export const rustNestResolver: RouteResolver = {
   id: "rust-nests",
   languages: ["rust"],
   priority: 46,
+  consumes: [RUST_NEST_FACT],
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     interface Entry { file: FileAnalysis; facts: RustNestFacts; module: string }
     /** The directories holding a `Cargo.toml`: a crate's root, wherever its sources sit (`src/`, or `[lib] path = "lib.rs"`). */

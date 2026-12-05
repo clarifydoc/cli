@@ -28,6 +28,13 @@ export interface RouteResolver {
    * resolver that matches a route by the path another file states in full.
    */
   readonly afterMounts?: boolean;
+  /**
+   * The `RouteFact.kind`s only this resolver reads. Once it has run, core removes them from the analyses it saw (its
+   * languages) in the project's in-memory copy, so the summary carries none and no resolver strips its own facts. The
+   * per-file JSON keeps them: it is the extractor's cache, and an incremental run feeds the resolver from it again. A
+   * kind another resolver or pass reads later is not consumed here.
+   */
+  readonly consumes?: readonly string[];
   /** Run order across all resolvers (lower first), so output never depends on which meta carries a resolver. */
   readonly priority: number;
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void;

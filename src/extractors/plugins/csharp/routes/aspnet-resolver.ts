@@ -97,6 +97,7 @@ export const aspnetControllerInheritance: RouteResolver = {
   id: "aspnet-controller-inheritance",
   languages: ["csharp"],
   priority: 20,
+  consumes: [CS_CONTROLLER_FACT, CS_CONVENTIONAL_ROUTE_FACT],
   resolve(analyses: FileAnalysis[], ctx: ProjectContext): void {
     const attrs = new CustomAttributes(analyses, ctx);
     const controllers = new Map<ClassRef, Controller>();

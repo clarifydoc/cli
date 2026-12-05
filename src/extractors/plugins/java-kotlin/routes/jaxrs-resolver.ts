@@ -55,6 +55,7 @@ export const jaxrsSubResourceResolver: RouteResolver = {
   id: "jaxrs-sub-resources",
   languages: ["java", "kotlin"],
   priority: 40,
+  consumes: [JAXRS_UNMOUNTED_FACT],
   resolve(analyses: FileAnalysis[]): void {
     const pending = new Map<FileAnalysis, Map<string, RouteInfo[]>>();
     for (const a of analyses) {

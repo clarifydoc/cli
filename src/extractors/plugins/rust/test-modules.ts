@@ -52,6 +52,7 @@ export const rustTestModuleResolver: RouteResolver = {
   id: "rust-test-modules",
   languages: ["rust"],
   priority: 10,
+  consumes: [RUST_TEST_MODS_FACT],
   resolve(analyses: FileAnalysis[]): void {
     const test = new Set<string>();
     for (const a of analyses) {

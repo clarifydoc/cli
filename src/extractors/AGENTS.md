@@ -51,7 +51,11 @@ them; core runs every pass generically and never names a framework:
   `analysis.routes` before mounts compose and before the symbol linker anchors
   them. Replace a row you change (the runner stamps `resolvedBy` on new rows);
   emit `prefixUnresolved` when an outer prefix exists but cannot be known.
-  Per-file inputs no `RouteInfo` can carry go in `FileAnalysis.routeFacts`.
+  Per-file inputs no `RouteInfo` can carry go in `FileAnalysis.routeFacts`. A
+  resolver lists the fact kinds nothing else reads in `consumes`: core removes
+  them from the analyses it saw once it has run (the summary carries none; the
+  per-file JSON keeps them, as the cache an incremental run feeds it from), so
+  no resolver strips its own facts. A kind a later pass reads is not consumed.
 - `dataSources.resolveProject` — rewrite api-call targets across the project
   (the JS URL-builder pass lives here).
 - `entities.reconcileProject`, `dispatchResolvers` — the entity pass (below) and dispatch resolution.
