@@ -2841,6 +2841,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 interface LinkMemos {
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
   functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
+  /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
+  linkedHeads?: Map<string, SymbolDef | null>;
   /** `usingTarget` per using-declaration (null: it names nothing). */
   usingTargets?: Map<ImportInfo, { file: string; def: SymbolDef } | null>;
   /** `qualifiedTypeRef`: per declaring file and package, each directory's matching depth with the file's imports of that package. */
@@ -10453,16 +10455,20 @@ function linkedHeadDef(ctx: LinkContext, analysis: FileAnalysis, sourceFile: str
   const atLine = site && site.file === sourceFile && site.symbol === sourceSymbol ? written.filter((c) => c.line === site.line) : [];
   const guard = `${sourceFile}\0${sourceSymbol}\0${name}()`;
   if (resolvingPackageCalls.has(guard)) return undefined;
+  const memoKey = `${guard}\0${atLine.length > 0 ? atLine[0].line : ""}`;
+  const heads = (ctx.memos.linkedHeads ??= new Map());
+  if (heads.has(memoKey)) return heads.get(memoKey) ?? undefined;
   resolvingPackageCalls.add(guard);
   try {
     let found: SymbolDef | undefined;
     for (const call of atLine.length > 0 ? atLine : written) {
       const link = resolveCallToDefinition(sourceFile, sourceSymbol, call, analysis, ctx);
-      if (!link || (link.relation !== undefined && link.relation !== "calls") || link.targetFile !== sourceFile) return undefined;
+      if (!link || (link.relation !== undefined && link.relation !== "calls") || link.targetFile !== sourceFile) { found = undefined; break; }
       const def = linkedDef(ctx, link);
-      if (!def || def.name !== name || (found && found.line !== def.line)) return undefined;
+      if (!def || def.name !== name || (found && found.line !== def.line)) { found = undefined; break; }
       found = def;
     }
+    heads.set(memoKey, found ?? null);
     return found;
   } finally {
     resolvingPackageCalls.delete(guard);
