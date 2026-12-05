@@ -115,6 +115,9 @@ public class Season {
   public void local() { var clubs = new ArrayList<Club>(); clubs.forEach(c -> c.relegate()); }
   // A diamond states no element: the lambda stays untyped.
   public void diamond() { var clubs = new ArrayList<>(); clubs.forEach(c -> c.relegate()); }
+  // Built from constructions of one class; of two classes, nothing.
+  public void built() { var clubs = List.of(new Club(), new Club()); clubs.forEach(c -> c.relegate()); }
+  public void builtMixed() { var xs = List.of(new Club(), new Player()); xs.forEach(x -> x.relegate()); }
 }
 `,
       "src/main/kotlin/league/Club.kt": "package league\nclass Club { fun relegate() {} }\n",
@@ -128,6 +131,14 @@ class Matchday {
   fun values() { byName.values.forEach { it.relegate() } }
   fun local() { val xs = ArrayList<Player>(); xs.forEach { p -> p.relegate() } }
   fun untyped() { anything.forEach { it.relegate() } }
+  fun built() {
+    val clubs = listOf(Club(), Club())
+    clubs.forEach { it.relegate() }
+  }
+  fun builtMixed() {
+    val xs = listOf(Club(), Player())
+    xs.forEach { it.relegate() }
+  }
 }
 `,
     }));
@@ -145,6 +156,12 @@ class Matchday {
   });
   it("leaves a collection of an unspecific element untyped", () => {
     expect(targets(summary, "Matchday.untyped", "it.relegate")).toEqual([]);
+  });
+  it("types a list built from constructions of one class, and not of two", () => {
+    expect(targets(summary, "Season.built", "c.relegate")).toEqual(["Club.relegate"]);
+    expect(targets(summary, "Matchday.built", "it.relegate")).toEqual(["Club.relegate"]);
+    expect(targets(summary, "Season.builtMixed", "x.relegate").length).not.toBe(1);
+    expect(targets(summary, "Matchday.builtMixed", "it.relegate").length).not.toBe(1);
   });
 });
 

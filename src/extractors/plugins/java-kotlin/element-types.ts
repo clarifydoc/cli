@@ -209,6 +209,8 @@ const KOTLIN_BUILDERS: ReadonlyMap<string, string> = new Map([
 export function collectionInitializerType(init: Node | null | undefined, language: JkLang): string | null {
   if (!init) return null;
   const collections = language === "java" ? JAVA_COLLECTIONS : KOTLIN_COLLECTIONS;
+  const built = builtElementsType(init, language);
+  if (built) return built;
   if (language === "java") {
     if (init.type !== "object_creation_expression" || init.children.some((c) => c.type === "class_body")) return null;
     const text = init.childForFieldName("type")?.text;
@@ -222,6 +224,47 @@ export function collectionInitializerType(init: Node | null | undefined, languag
   if (!callee || !typeArgs || callee.type !== "simple_identifier") return null;
   const name = KOTLIN_BUILDERS.get(callee.text) ?? (collections.has(callee.text) || MAPS.has(callee.text) ? callee.text : undefined);
   return name ? `${name}${typeArgs.text}` : null;
+}
+
+/** Java factories of an immutable list or set from their arguments, and the interface each yields. */
+const JAVA_BUILDERS: ReadonlyMap<string, string> = new Map([
+  ["List.of", "List"], ["Set.of", "Set"], ["Arrays.asList", "List"], ["Stream.of", "Stream"],
+]);
+const KOTLIN_ELEMENT_BUILDERS = set("listOf", "mutableListOf", "arrayListOf", "setOf", "mutableSetOf", "hashSetOf", "linkedSetOf");
+
+/**
+ * A list or set built without type arguments from constructions of one class (Kotlin `listOf(Club(), Club())`, Java
+ * `List.of(new Club(), new Club())`): that class's collection. Null when an argument is anything else, when the
+ * arguments build different classes, and for a Java anonymous class; a Kotlin call of a capitalized name is read as a
+ * construction, as written.
+ */
+function builtElementsType(init: Node, language: JkLang): string | null {
+  let builder: string | undefined;
+  let args: Node[] = [];
+  if (language === "java") {
+    if (init.type !== "method_invocation" || init.childForFieldName("type_arguments")) return null;
+    const object = init.childForFieldName("object")?.text;
+    builder = object ? JAVA_BUILDERS.get(`${object}.${init.childForFieldName("name")?.text ?? ""}`) : undefined;
+    args = init.childForFieldName("arguments")?.namedChildren ?? [];
+  } else {
+    if (init.type !== "call_expression") return null;
+    const callee = init.children[0];
+    const suffix = init.children.find((c) => c.type === "call_suffix");
+    if (callee?.type !== "simple_identifier" || !KOTLIN_ELEMENT_BUILDERS.has(callee.text) || !suffix || suffix.children.some((c) => c.type === "type_arguments" || c.type === "annotated_lambda")) return null;
+    builder = KOTLIN_BUILDERS.get(callee.text);
+    args = (suffix.namedChildren.find((c) => c.type === "value_arguments")?.namedChildren ?? []).map((v) => v.namedChildren[v.namedChildren.length - 1]!).filter(Boolean);
+  }
+  if (!builder || args.length === 0) return null;
+  const classes = new Set<string | null>(args.map((a) => {
+    if (language === "java") {
+      const type = a.type === "object_creation_expression" && !a.children.some((c) => c.type === "class_body") ? a.childForFieldName("type")?.text : undefined;
+      return type && /^[A-Z]\w*$/.test(type) ? type : null;
+    }
+    const head = a.type === "call_expression" ? a.children[0] : null;
+    return head?.type === "simple_identifier" && /^[A-Z]\w*$/.test(head.text) ? head.text : null;
+  }));
+  const cls = classes.size === 1 ? [...classes][0] : null;
+  return cls && !NOT_CLASSES.has(cls) ? `${builder}<${cls}>` : null;
 }
 
 /** The declared type text of each field / property of one class declaration (and its primary constructor's parameters). */
