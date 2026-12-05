@@ -1304,11 +1304,22 @@ function twinClassNames(classes: readonly ClassInfo[]): Set<string> | null {
  */
 class TwinKeyedMap<V> extends Map<string, V> {
   readonly twin = new Map<string, V>();
+  /**
+   * The members of a nested class under its qualified path (`Garage.Car.Builder.build`), as `ownerIndex` states the
+   * path: a call written through the path finds the member by key. Answered by `get` and `has` like a twin's key, never
+   * enumerated; the plain `Builder.build` keys keep the last namesake's.
+   */
+  readonly qualified = new Map<string, V>();
+  /**
+   * The nested classes themselves by qualified path (`Garage.Car.Builder`), answered by no `get`: `Garage.Car` as a key
+   * also reads as a member `Car` of `Garage`, which a lookup of a bare name inside `Garage` must not take for one.
+   */
+  readonly nestedClasses = new Map<string, V>();
   override get(key: string): V | undefined {
-    return super.get(key) ?? (key.includes("@L") ? this.twin.get(key) : undefined);
+    return super.get(key) ?? (key.includes("@L") ? this.twin.get(key) : this.qualified.size > 0 ? this.qualified.get(key) : undefined);
   }
   override has(key: string): boolean {
-    return super.has(key) || (key.includes("@L") && this.twin.has(key));
+    return super.has(key) || (key.includes("@L") ? this.twin.has(key) : this.qualified.size > 0 && this.qualified.has(key));
   }
 }
 
@@ -1403,6 +1414,25 @@ function registerReadAccessors(defs: Map<string, SymbolDef>, keyPrefix: string, 
 }
 
 /**
+ * The classes of `analysis` that are nested (inside another class, a function, or a namespace or module a plugin states),
+ * each with its qualified path as `ownerIndex` reads it (`Garage.Car.Builder`); undefined where none is. A top-level class
+ * has no path of its own: its name is its key.
+ */
+function nestedClassPaths(analysis: FileAnalysis): Map<ClassInfo, string> | undefined {
+  const classes = analysis.classes;
+  if (classes.length === 0 || (classes.length === 1 && !classes[0]!.owner && !classes[0]!.idPath)) return undefined;
+  const index = ownerIndex(analysis);
+  if (!index.nested) return undefined;
+  let found: Map<ClassInfo, string> | undefined;
+  for (const cls of classes) {
+    if (cls.synthetic) continue;
+    const path = index.classSymbol(cls.name, cls.line);
+    if (path !== cls.name) (found ??= new Map()).set(cls, path);
+  }
+  return found;
+}
+
+/**
  * The symbol index, with per file the bare names it has no entry for because several unrelated classes of the file declare
  * them (still counted as declarations by the leaf catalog).
  */
@@ -1441,6 +1471,13 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
   if (written.length > 0 && written[written.length - 1] === leaf && written.length === parts.length) written.pop();
   const classes = analysisByFileOf(ctx).get(file)?.classes ?? [];
   for (let n = written.length; n >= 1; n--) {
+    // A path the file indexes (`Club.Kit` for a `Kit` nested in `Club`): the class at the longest written tail that is one, and its own member.
+    if (ownOnly && syms instanceof TwinKeyedMap) {
+      for (let from = 0; from < n - 1; from++) {
+        const path = written.slice(from, n).join(".");
+        if (syms.nestedClasses.has(path)) return syms.qualified.get(`${path}.${leaf}`);
+      }
+    }
     // The written name is a class's own, or the last segment of a namespaced one a module alias shortens (`alias A.B.Modal`).
     const named = written[n - 1]!;
     const head = ctx.classAt.get(memberKey(file, named)) ?? classNamedBySuffix(ctx, file, classes, named);
@@ -1593,7 +1630,9 @@ function buildSymbolIndex(
   for (const analysis of analyses) {
     // A file that declares a class name twice also holds that name's declarations (`twinDefs`, below).
     const twins = twinClassNames(analysis.classes);
-    const fileSymbols: Map<string, SymbolDef> = twins ? new TwinKeyedMap<SymbolDef>() : new Map<string, SymbolDef>();
+    // A nested class's qualified path, where the file's lines or its plugin state one (`ownerIndex`); a file that nests nothing has none.
+    const nestedPaths = nestedClassPaths(analysis);
+    const fileSymbols: Map<string, SymbolDef> = twins || nestedPaths ? new TwinKeyedMap<SymbolDef>() : new Map<string, SymbolDef>();
 
     // Functions (a test case a harness runs is no target of a call, for a language that says so)
     const casesAreNoTarget = testCasesAreNoLinkTarget(analysis.language);
@@ -1664,6 +1703,16 @@ function buildSymbolIndex(
         twinDefs.set(key, { name: cls.name, line: cls.line, endLine: cls.endLine });
         for (const method of cls.methods) registerMethod(twinDefs, key, cls, method);
         registerReadAccessors(twinDefs, key, cls);
+      }
+    }
+
+    // A nested class (`Garage.Car.Builder`) is also keyed by its qualified path: its members, as the twin keys hold them, and the class apart.
+    if (nestedPaths && !schemaClasses && fileSymbols instanceof TwinKeyedMap) {
+      const qualifiedDefs = fileSymbols.qualified;
+      for (const [cls, path] of nestedPaths) {
+        fileSymbols.nestedClasses.set(path, { name: cls.name, line: cls.line, endLine: cls.endLine });
+        for (const method of cls.methods) registerMethod(qualifiedDefs, path, cls, method);
+        registerReadAccessors(qualifiedDefs, path, cls);
       }
     }
 

@@ -38,13 +38,13 @@ const kitRows = (r: string[]) => r.filter((x) => x.startsWith("Season.Club.Kit.b
 describe("a nested class path's own member", () => {
   it("links the nested class's Lombok builder, never the enclosing class's", async () => {
     const r = rows(await analyzeAll(season("        @Builder\n        public record Kit(String colour) {}")), "app/Match.java");
-    expect(kitRows(r)).toEqual(["Season.Club.Kit.builder -> league/Season.java::Kit.builder EXTRACTED deep-qualified"]);
-    expect(r.filter((x) => x.startsWith("Season.Club.builder ->"))).toEqual(["Season.Club.builder -> league/Season.java::Club.builder EXTRACTED deep-qualified"]);
+    expect(kitRows(r)).toEqual(["Season.Club.Kit.builder -> league/Season.java::Kit.builder EXTRACTED direct"]);
+    expect(r.filter((x) => x.startsWith("Season.Club.builder ->"))).toEqual(["Season.Club.builder -> league/Season.java::Club.builder EXTRACTED direct"]);
   });
 
   it("keeps the link to a builder the nested class writes itself", async () => {
     const r = rows(await analyzeAll(season("        public static class Kit { public static Kit builder() { return new Kit(); } }")), "app/Match.java");
-    expect(kitRows(r)).toEqual(["Season.Club.Kit.builder -> league/Season.java::Kit.builder EXTRACTED deep-qualified"]);
+    expect(kitRows(r)).toEqual(["Season.Club.Kit.builder -> league/Season.java::Kit.builder EXTRACTED direct"]);
   });
 
   it("keeps the bare entry where the nested class does not own the member", async () => {
