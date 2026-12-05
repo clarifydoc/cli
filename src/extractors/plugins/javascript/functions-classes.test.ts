@@ -416,6 +416,15 @@ namespace Billing.Core { export class Bill { total() { return 2; } } }
 export class Top {}`);
     expect(classes.map((c: { name: string; methods: { name: string }[] }) => `${c.name}[${c.methods.map((m) => m.name)}]`).sort()).toEqual(["Bill[total]", "InNs[run]", "Top[]"]);
   });
+
+  it("gives a class in a legacy `module` block or a `declare namespace` the owner, and a string-named module none", async () => {
+    const classes = await classesOf(`
+module Kit { export class Club {} }
+declare namespace Pit { class Car {} }
+declare module "league" { class Match {} }
+class Player {}`);
+    expect(classes.map((c: { name: string; owner?: string }) => `${c.owner ? c.owner + "." : ""}${c.name}`).sort()).toEqual(["Kit.Club", "Match", "Pit.Car", "Player"]);
+  });
 });
 
 describe("a function handed to a library option", () => {

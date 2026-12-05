@@ -2185,6 +2185,9 @@ function spanColumns(node: Node): { column: number; endColumn: number } {
   return { column: node.startPosition.column, endColumn: node.endPosition.column };
 }
 
+/** A statement block that is a namespace's or an ambient module's body: its classes are read with their owner, not as function-local ones. */
+const NAMESPACE_BLOCKS: ReadonlySet<string> = new Set(["internal_module", "module"]);
+
 export class JavaScriptExtractor extends FunctionClassExtractor {
   readonly languages: Language[] = ["typescript", "javascript"];
 
@@ -2386,7 +2389,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     if (this.ctx.localClasses.size > 0) {
       for (const node of tree.rootNode.descendantsOfType(["class_declaration", "abstract_class_declaration"])) {
         const name = node?.childForFieldName("name")?.text;
-        if (node && node.parent?.type === "statement_block" && name && this.ctx.localClasses.get(name)) classes.push(this.parseJsClass(node, false));
+        if (node && node.parent?.type === "statement_block" && !NAMESPACE_BLOCKS.has(node.parent.parent?.type ?? "") && name && this.ctx.localClasses.get(name)) classes.push(this.parseJsClass(node, false));
       }
     }
     if (this.ctx.dispatchProps.size > 0) for (const c of classes) for (const m of c.methods) addDispatchPropCalls(m, this.ctx.dispatchProps);
@@ -3478,6 +3481,11 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
   private collectJsClassLike(node: Node, classes: ClassInfo[], isExported: boolean): void {
     // `namespace Billing { export class Invoice {} }` (a statement on its own
     // or exported) holds classes like a module does.
+    if (node.type === "ambient_declaration") {
+      // `declare namespace Kit { … }` / `declare module Kit { … }`: the block is read as the one without `declare`.
+      for (const inner of node.namedChildren) if (inner.type === "internal_module" || inner.type === "module") this.collectJsClassLike(inner, classes, isExported);
+      return;
+    }
     const ns = node.type === "expression_statement" && node.namedChild(0)?.type === "internal_module" ? node.namedChild(0)! : node;
     if (ns.type === "internal_module" || ns.type === "module") {
       const body = ns.childForFieldName("body");
@@ -3485,7 +3493,9 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         const first = classes.length;
         this.extractJsClasses(body, classes);
         // The namespace owns what it declares (`Left.Builder`); an inner namespace already stated its own part.
-        const name = ns.type === "internal_module" ? ns.childForFieldName("name")?.text : undefined;
+        // A legacy `module Kit { }` is a namespace; `module "league" { }` (a string name) is an ambient module, no owner.
+        const nameNode = ns.childForFieldName("name");
+        const name = nameNode && nameNode.type !== "string" ? nameNode.text : undefined;
         if (name) for (const c of classes.slice(first)) c.owner = c.owner ? `${name}.${c.owner}` : name;
       }
       return;
