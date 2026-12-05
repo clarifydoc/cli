@@ -8,7 +8,7 @@ import { applyRouteMeta, buildAuth, filterKind, pathParamNames, type GuardAttr }
 import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
 import { requiredSource } from "../imports-exports.js";
-import { FUNCTION_NODE_TYPES, NON_ROUTER_RECEIVERS, clientShapedReceiver, registrationsOf } from "./verb-shapes.js";
+import { FUNCTION_NODE_TYPES, NON_ROUTER_RECEIVERS, SERVER_ROUTER_OBJECTS, clientShapedReceiver, registrationsOf } from "./verb-shapes.js";
 
 export { NON_ROUTER_RECEIVERS };
 
@@ -733,6 +733,31 @@ function heldFromImportedCall(at: Node, name: string): boolean {
     }
   }
   return held.has(name);
+}
+
+/**
+ * The registration calls (node ids) among these routes whose receiver nothing proves a router: not a known router object,
+ * a `*Router` / `*Routes` name, a router the file builds, one handed typed as a router, and not the receiver of a second
+ * route. Read for a file the route reader skipped (a test), where a lone `apiContext.get("/clubs", options)` is a request.
+ */
+export function unprovenRegistrations(routes: readonly RouteInfo[], sourceText: string): Set<number> {
+  const routers = routerFactoryNames(sourceText);
+  const seen = new Map<string, number>();
+  for (const r of routes) {
+    const recv = routeMeta.get(r)?.receiver;
+    if (recv) seen.set(recv, (seen.get(recv) ?? 0) + 1);
+  }
+  const unproven = new Set<number>();
+  for (const r of routes) {
+    const meta = routeMeta.get(r);
+    const recv = meta?.receiver;
+    const id = meta?.registration?.id;
+    if (!recv || id === undefined || meta.routerKnown || routers.has(recv) || (seen.get(recv) ?? 0) > 1) continue;
+    const root = recv.split(/[.[]/)[0]!;
+    if (SERVER_ROUTER_OBJECTS.has(root) || /route(r|s)?$/i.test(root)) continue;
+    unproven.add(id);
+  }
+  return unproven;
 }
 
 /**

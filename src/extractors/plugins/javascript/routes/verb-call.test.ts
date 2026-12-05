@@ -63,4 +63,19 @@ describe("league", () => {
     const tree2 = await parseSource(registration, "typescript" as any, "C.ts");
     expect(new JavaScriptDataSourceExtractor().extract(tree2, registration).filter((d) => d.kind === "api-call")).toEqual([]);
   });
+  it("keeps a lone client call in a test file a request: a registration needs a receiver proven a router", async () => {
+    const src = `import express from "express"
+describe("league", () => {
+  test("lists", async () => {
+    const options = { page: 1 }
+    const params = { club: 2 }
+    await apiContext.get("/api/v1/clubs", options)
+    await api.get("/api/v1/cars", params)
+    await garageClient.get("/api/v1/garages", options)
+  })
+})`;
+    const tree = await parseSource(src, "typescript" as any, "C.ts");
+    const calls = new JavaScriptDataSourceExtractor().extract(tree, src).filter((d) => d.kind === "api-call");
+    expect(calls.map((c) => c.target)).toEqual(["/api/v1/clubs", "/api/v1/cars", "/api/v1/garages"]);
+  });
 });

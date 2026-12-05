@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { RouteInfo } from "../../../../types/analysis.js";
-import { applyRouterLevelGuards, visitExpressRoute } from "./express.js";
+import { applyRouterLevelGuards, unprovenRegistrations, visitExpressRoute } from "./express.js";
 import { clientShapedReceiver, isClaimedRoute, isPluginInstanceCall, isServerRouteDef, registrationsOf, routeReaderRan, serverRouterReceivers } from "./verb-shapes.js";
 
 /** What a call of an HTTP verb (`x.get("/p", ...)`) is: a route it registers, a request it sends, or not told. */
@@ -31,7 +31,10 @@ function readRegistrations(call: Node): void {
     visitExpressRoute(node, routes);
     for (const child of node.children) walk(child);
   };
-  registrationsOf(call.tree);
+  const table = registrationsOf(call.tree);
   walk(root);
+  const unproven = unprovenRegistrations(routes, root.text);
   applyRouterLevelGuards(root, routes, root.text);
+  // The route reader skips this file: a registration stands only on a receiver proven a router, as a client's call shares its shape.
+  for (const id of unproven) table.delete(id);
 }
