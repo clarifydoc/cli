@@ -41,6 +41,8 @@ export interface PatternCallName {
   keepNoise?: true;
   /** The name is handed on, not called here (`CallInfo.passed`): Qt's `&ClubWindow::saveClub` slot argument. */
   passed?: "argument";
+  /** A bare name written through a namespace or template-id qualifier the name drops (`ns::format(…)`): never a bare call of the project's own function (`callRecorder` leaves a noise name of it out). */
+  qualified?: true;
   /** A call written with a leading `::` (`CallInfo.globalScope`). */
   globalScope?: true;
   /** The arguments the call passes, as the parse reads them; calls of one name differing in them are separate rows. */
@@ -151,7 +153,7 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope
+    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope || c.qualified
       ? {
         ...(c.receiverType ? { receiverType: c.receiverType } : {}),
         ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
@@ -162,6 +164,7 @@ export function recordPatternCalls(
         ...(c.fallbackTrait ? { fallbackTrait: c.fallbackTrait } : {}),
         ...(c.keepNoise ? { keepNoise: true } : {}),
         ...(c.globalScope ? { globalScope: true } : {}),
+        ...(c.qualified ? { qualified: true } : {}),
       }
       : undefined;
     add(c.name, c.leafName, c.line, c.column, c.args ? { ...receiver, args: c.args } : receiver);

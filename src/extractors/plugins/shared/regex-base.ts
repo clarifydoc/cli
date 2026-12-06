@@ -1357,7 +1357,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean },
 ) => void;
 
 /**
@@ -1401,7 +1401,8 @@ export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder 
     const unspelled = stated && name !== stated && !(spelledReceiver !== name && spells(spelledReceiver)) ? stated : undefined;
     const scoped = receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name;
     // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
-    const base = receiver?.globalScope ? `${scoped}\0::` : scoped;
+    // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
+    const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
     const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
@@ -1447,6 +1448,8 @@ export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder 
     }
     // A path through a project's module (`util::format()`) names its function: the leaf is no stdlib noise.
     if (CALL_NOISE.has(shortName) && !receiver?.keepNoise) {
+      // Written through a qualifier the name drops (`ns::format(…)`): no bare call, held for no one.
+      if (receiver?.qualified) return;
       // `repo.delete(id)` on a declared repository is a project call, not
       // stdlib noise — held back until the receiver's type is known (see
       // `holdNoiseCall`). A bare `delete(x)` / `print(x)` is held too: it comes back only as a member of the type

@@ -18,3 +18,10 @@ export const C_FAMILY_LIBRARY_BANNERS: ReadonlyArray<{ library: string; banner: 
   { library: "Catch2", banner: /\bCatch v\d+\.\d+\.\d+\s*\n\s*\*\s*Generated: \d{4}-\d\d-\d\d/ },
   { library: "cJSON", banner: /\bDave Gamble and cJSON contributors\b/ },
 ];
+
+/**
+ * The bare names of `CALL_NOISE` the C library declares (`printf`, `write`): a bare call of one is libc's, never a project
+ * function (`LanguagePluginManifest.predeclaredCalls`). Every other noise name (`make`, `format`, `push`, `append`) is a
+ * project's own where its sub-project declares a top-level function of it (`dropUnseenNoiseCalls`).
+ */
+export const C_LIBRARY_PREDECLARED_CALLS: readonly string[] = ["printf", "sprintf", "puts", "exit", "raise", "open", "close", "write"];

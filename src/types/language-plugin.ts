@@ -1369,6 +1369,13 @@ export interface CallExtractionHooks {
    */
   placeholderType?(key: string): boolean;
   /**
+   * Whether a parameter written so (`FunctionInfo.params[].typeAsWritten`: C++ `std::initializer_list<T>`) deduces its
+   * template parameter from a braced list argument (`{a, b}`, kind `{}`). A braced list deduces nothing in any other
+   * parameter a template parameter of the function types (`const Range&`, `const tuple<T...>&`), so the overload pass drops
+   * that overload from a call passing one. Unset: a braced list says nothing about an overload.
+   */
+  bracedListType?(written: string): boolean;
+  /**
    * Whether a parameter written so takes only an argument of its own type or a subtype, never a converted one (C++: a
    * pointer, `Boot*`): a bare call whose variable argument is plainly another type then links nothing (the linker's
    * `directCallMisfit`). Unset: no bare call is checked.

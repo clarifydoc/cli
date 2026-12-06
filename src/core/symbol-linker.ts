@@ -49,7 +49,7 @@ import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type I
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { argFit, bestOverload, isValueKey, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, BRACED_LIST, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -2044,6 +2044,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return declared === "?" && ctx ? initializedKind(k.slice(1), site!, typed, ctx, keyOf, !!site!.typing) : declared;
       });
       const received = receiverArguments(site);
+      const bracedListType = pluginFor(analysisAt.get(fits[0]!.file)?.language as Language)?.calls?.bracedListType;
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
         // `T` (the same letter passed on, `Save(t)` inside the class, still matches exactly).
@@ -2058,6 +2059,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           }
           // A parameter a template head left untyped but writes as a type over another (`std::unique_ptr<Base>&&`) still
           // says what it takes, outermost: a pointer to a class is no such wrapper. Its arguments stay unread.
+          // A braced list argument deduces no template parameter of the function: the parameter one types is never its target
+          // (a parameter written as the plugin's list type deduces from it, and stays as it was: unknown, a class may be built from the list too).
+          if (kinds[a] === BRACED_LIST && !p.type && bracedListType) {
+            const written = p.typeAsWritten ?? "";
+            const heads = analysisAt.get(o.file)?.templateParameterNames;
+            if (heads?.length && !bracedListType(written) && written.match(/[A-Za-z_]\w*/g)?.some((w) => heads.includes(w))) return NOT_FROM_BRACED_LIST;
+          }
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
           const key = keyIn(typeKey, o.file, p.type, o.ranked, undefined, p.typeAsWritten?.includes("*"));
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the

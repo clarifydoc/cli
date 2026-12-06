@@ -46,6 +46,11 @@ export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Reado
     : true;
 }
 
+/** A braced list argument's kind (`{a, b}`): its type is what the parameter it initializes says, so it is never told from a class. */
+export const BRACED_LIST = "{}";
+/** A parameter key no braced list reaches (a template parameter's own type: nothing deduces from the list): the overload pass refuses it. */
+export const NOT_FROM_BRACED_LIST = "!{}";
+
 /** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` a construction): it says nothing about the overload. */
 export function isDeferredKind(kind: string): boolean {
   return kind.startsWith("@") || kind.startsWith(".") || kind.startsWith("+");
@@ -104,6 +109,8 @@ const promoteOrConvert = (arg: string, param: string): number => (PROMOTES_TO[ar
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
   if (!param || param === "?" || arg === "?" || isDeferredKind(arg)) return 1;
+  // A braced list fits no parameter a template parameter types; any other (the list type, a class it may construct) as far as anyone can tell.
+  if (arg === BRACED_LIST) return param === NOT_FROM_BRACED_LIST ? 0 : 1;
   // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
   const pLambda = lambdaShape(param);

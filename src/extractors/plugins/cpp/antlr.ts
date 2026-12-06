@@ -932,7 +932,10 @@ function idSteps(id: IdExpressionContext): CalleeStep[] {
   if (!name) return [{ kind: "other", bare: false }];
   const scope = qualified?.nestedNameSpecifier();
   const owner = scope?.stop && scope.stop.type === CPP14Lexer.Doublecolon ? previousName(scope) : null;
-  return owner && /^[A-Z]/.test(owner.text ?? "") ? [idStep(owner), idStep(name)] : [idStep(name)];
+  if (owner && /^[A-Z]/.test(owner.text ?? "")) return [idStep(owner), idStep(name)];
+  // `ns::f`, `Box<T>::f`: the qualifier is dropped from the name; the step says it was written.
+  const step = idStep(name);
+  return [qualified && step.kind === "id" ? { ...step, scoped: true } : step];
 }
 
 /** The last name before a nested-name-specifier's closing `::`: `Club` of `league::Club::`. */
@@ -1233,7 +1236,7 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
   // `*club` is `@*club` (a dereferenced variable: the linker takes it only when the variable's type is a class of the project, never an iterator or smart pointer) and `this->club` is the variable `club`.
   if (body.length === 2 && body[0]!.type === CPP14Lexer.Star && body[1]!.type === CPP14Lexer.Identifier) return deref?.(body[1]!.text ?? "") ?? `@*${body[1]!.text}`;
   if (body.length === 3 && body[0]!.type === CPP14Lexer.This && body[1]!.type === CPP14Lexer.Arrow && body[2]!.type === CPP14Lexer.Identifier) return `@${body[2]!.text}`;
-  if (body.length !== 1) return convertedKind(body);
+  if (body.length !== 1) return bracedListOrConverted(body);
   const token = body[0]!;
   const t = (token.text ?? "").toLowerCase();
   switch (token.type) {
@@ -1245,6 +1248,20 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
     case CPP14Lexer.Identifier: return tokens.length === 1 ? `@${token.text}` : "?";
     default: return "?";
   }
+}
+
+/**
+ * `{"a", b, "c"}` is a braced list (`{}`: its type is what the parameter it initializes says, so no template parameter deduces from
+ * it) when its first brace closes at the last token; any other expression is `convertedKind`'s.
+ */
+function bracedListOrConverted(body: readonly Token[]): string {
+  if (body[0]!.type !== CPP14Lexer.LeftBrace || body[body.length - 1]!.type !== CPP14Lexer.RightBrace) return convertedKind(body);
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i]!.type === CPP14Lexer.LeftBrace) depth++;
+    else if (body[i]!.type === CPP14Lexer.RightBrace && --depth === 0) return i === body.length - 1 ? "{}" : "?";
+  }
+  return "?";
 }
 
 /**
@@ -1281,5 +1298,7 @@ function convertedKind(body: readonly Token[]): string {
     return "?";
   }
   const head = text[0] === "std" && text[1] === "::" ? text.slice(2, 3).join("") : "";
+  // `std::make_tuple(a, b)` is a `tuple` (any of its element types): the parameter `const std::tuple<T...>&` takes it exactly.
+  if (head === "make_tuple" && text[3] === "(" && closes(3)) return "tuple";
   return /^(?:string|string_view|wstring|u8string)$/.test(head) && text[3] === "(" && closes(3) ? cppOverloadTypeKey(head) : "?";
 }

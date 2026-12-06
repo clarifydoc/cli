@@ -30,7 +30,7 @@ function paramKeyFromTypes(types: readonly (string | null | undefined)[]): strin
 }
 
 /** Resolve an import source to an analysis file path among `byPath`, unique-or-nothing. */
-function resolveImport(source: string, fromFile: string, byPath: Map<string, FileAnalysis>): string | undefined {
+export function resolveImport(source: string, fromFile: string, byPath: Map<string, FileAnalysis>): string | undefined {
   const cleaned = source.replace(/\\/g, "/").replace(/^\.\//, "");
   if (!cleaned || cleaned.includes("\0") || /^[\\/]/.test(cleaned) || /^[A-Za-z]:/.test(cleaned)) return undefined;
   if (cleaned.split("/").some((s) => s === "..")) return undefined;

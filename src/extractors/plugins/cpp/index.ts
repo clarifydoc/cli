@@ -3,7 +3,7 @@ import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cppMemberEffects } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
-import { extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
+import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
@@ -235,6 +235,14 @@ export const cppSpec: RegexLangSpec = {
   // `Table`) is deliberately not built.
   declarationCallPatterns: [DIRECT_INIT_CALL],
   callPatterns: [
+    // A noise-named leaf behind `::` (`::select(…)`, `fmt::format(…)`, `Box<T>::print(…)`) is a path's leaf, never a bare call
+    // of the project's own function of the name: this pattern matches nothing and only claims such a leaf from the baseline
+    // scan (the parse front end states the same through `CalleeStep.scoped`).
+    {
+      pattern: /(?!)/,
+      buildName: () => ({ name: "", leafName: "" }),
+      claimsLeafAt: (line, at) => at >= 2 && line[at - 1] === ":" && line[at - 2] === ":" && CALL_NOISE.has(/^\w+/.exec(line.slice(at, at + 40))?.[0] ?? ""),
+    },
     {
       pattern: /\b([A-Za-z_]\w*)\s*(?:<[^<>]*>)?\s*<<<[^;]*?>>>\s*\(/,
       buildName: (m) => ({ name: m[1]!, leafName: m[1]! }),

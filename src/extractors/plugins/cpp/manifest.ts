@@ -1,6 +1,6 @@
 import { cppCollectionElement } from "./collection-element.js";
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
-import { C_FAMILY_LIBRARY_BANNERS } from "../shared/c-family-libraries.js";
+import { C_FAMILY_LIBRARY_BANNERS, C_LIBRARY_PREDECLARED_CALLS } from "../shared/c-family-libraries.js";
 import { cppFrameworkRules } from "./frameworks.js";
 import { vcpkgPackageManager, conanPackageManager } from "./package-manifests.js";
 import { parseCompileCommands } from "../shared/compile-commands.js";
@@ -74,6 +74,7 @@ export const cppManifest: LanguagePluginManifest = {
   libraryFolders: ["deps"],
   extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".ipp", ".tpp"],
   vendoredBanners: C_FAMILY_LIBRARY_BANNERS,
+  predeclaredCalls: C_LIBRARY_PREDECLARED_CALLS,
   // `#include "helpers.h"` puts what the header declares in scope; `helpers.cc` holds the bodies.
   // `compile_commands.json`: per file the include directories an `#include` searches and the `-D` macros.
   // Per translation unit the `-iquote`/`-I`/`-isystem` directories and `-D`/`-U` macros (`core/compilation-database.ts`;
