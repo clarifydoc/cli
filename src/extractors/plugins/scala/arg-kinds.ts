@@ -52,9 +52,13 @@ function chainKind(arg: TSNode): string | null {
   return text.length > 160 || /[{}]|=>/.test(text) ? null : `.${text}`;
 }
 
-/** A call written `Name(…)` with a capitalised `Name`: `Some(x)` is an `Option`, any other the construction of `Name` (`+Name`, which the linker keeps only for a project class). */
+/** The standard collections whose `Name(…)` is a `Name`: the kind is that type's own, so it fits a parameter `keys: List[K]` exactly. */
+const COLLECTION_APPLY = new Set(["List", "Vector", "Set", "Seq", "IndexedSeq", "Array", "Map", "Iterable", "LazyList"]);
+
+/** A call written `Name(…)` with a capitalised `Name`: `Some(x)` is an `Option`, `List(x)` a `List`, any other the construction of `Name` (`+Name`, which the linker keeps only for a project class). */
 function appliedKind(fn: TSNode): string {
   if (fn.text === "Some") return "Option";
+  if (COLLECTION_APPLY.has(fn.text)) return fn.text;
   return /^[A-Z]\w*$/.test(fn.text) ? `+${fn.text}` : "?";
 }
 

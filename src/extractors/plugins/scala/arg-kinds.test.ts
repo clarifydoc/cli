@@ -44,6 +44,10 @@ describe("Scala call arguments", () => {
     expect(argsOf("Referee.go(Club(1), 2 + 3)")).toEqual({ argCount: 2, argKinds: ["+Club", "?"] });
   });
 
+  it("states a standard collection's application as that collection, any other capitalised application as `+Name`", () => {
+    expect(argsOf("Referee.go(List(a, b), Seq(a), Vector.empty, Club(1))")).toEqual({ argCount: 4, argKinds: ["List", "Seq", ".Vector.empty", "+Club"] });
+  });
+
   it("states a member access or call chain as `.chain`, and Some, None and parseFrom by their type", () => {
     expect(argsOf("Referee.go(c.id, club.name(), league.find(id).club)")).toEqual({
       argCount: 3,

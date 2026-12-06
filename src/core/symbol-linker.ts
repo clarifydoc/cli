@@ -2015,7 +2015,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const parsed = declared ? parseGenericType(declared) : null;
     return parsed && parsed.args.length > 0 ? parsed : null;
   };
-  const chooseAt = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
+  const chooseIn = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
     let fits = overloadsFitting(list, { count: n });
@@ -2099,6 +2099,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       return tied(possible.length > 0 ? possible : fits, fits[0]!.ranked);
     }
     return tied(fits, fits[0]?.ranked);
+  };
+  /**
+   * `chooseIn` over every overload; a tie of a call on a receiver of a declared type (or the reference that type keeps) is
+   * chosen again without the overrides an anonymous instance writes inside a method (`Overload.enclosed`), which a typed
+   * call never reaches: an exact override beside the member leaves two exact fits, tying the member with the one whose
+   * parameter is a bare type parameter. The second choice counts only where it picks one.
+   */
+  const chooseAt = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
+    const first = chooseIn(list, site, link);
+    if (!first || !("tie" in first) || !list.some((o) => o.enclosed) || !list.some((o) => !o.enclosed)) return first;
+    if (!(link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy)))) return first;
+    const again = chooseIn(list.filter((o) => !o.enclosed), site, link);
+    return again && "line" in again ? again : first;
   };
   /**
    * The arguments cannot tell `family` apart. Where the language ranks overloads by how specialized they are (`ranked`,
@@ -3037,21 +3050,33 @@ function companionPairs(language: string | undefined): boolean {
   return !!language && pluginFor(language as Language)?.companionPairs === true;
 }
 
+/** The line of the innermost class of `classes` whose lines hold `cls` (a nested class's owner), 0 for a top-level one. */
+function enclosingClassLine(classes: readonly ClassInfo[], cls: ClassInfo): number {
+  let line = 0;
+  let size = Infinity;
+  for (const c of classes) {
+    if (c === cls || c.synthetic || c.line > cls.line || c.endLine < cls.endLine || (c.line === cls.line && c.endLine === cls.endLine)) continue;
+    if (c.endLine - c.line < size) {
+      size = c.endLine - c.line;
+      line = c.line;
+    }
+  }
+  return line;
+}
+
 /**
  * The declarations of `name` in `file` that are one type: the class `classAt` holds and its companions, the same-named
- * ones the file declares under the same owner path (a class and its object; a nested `Table` of another object is
- * another type). `name` may be a twin's key (`Player@L3`). Only the class itself where the file declares the name once.
+ * ones the file declares inside the same enclosing class, by their lines (a class and its object; a nested `Table` of
+ * another object is another type). `name` may be a twin's key (`Player@L3`). Only the class itself where the file
+ * declares the name once.
  */
 function companionClasses(ctx: LinkContext, file: string, name: string): ClassInfo[] {
   const primary = ctx.classAt.get(memberKey(file, name));
   const analysis = analysisByFileOf(ctx).get(file);
   const bare = plainSymbol(name);
   if (!primary || !analysis || !twinClassNames(analysis.classes)?.has(bare)) return primary ? [primary] : [];
-  const memo = (ctx.memos.twinOwnerIndex ??= new Map());
-  let ix = memo.get(file);
-  if (!ix) memo.set(file, (ix = ownerIndex(analysis)));
-  const owner = ix.classSymbol(primary.name, primary.line);
-  return analysis.classes.filter((c) => c.name === bare && !c.synthetic && ix.classSymbol(c.name, c.line) === owner);
+  const owner = enclosingClassLine(analysis.classes, primary);
+  return analysis.classes.filter((c) => c.name === bare && !c.synthetic && enclosingClassLine(analysis.classes, c) === owner);
 }
 
 /** Are `language`'s identifiers case-insensitive (VB, Pascal — `caseInsensitiveNames`)? */
@@ -5942,12 +5967,10 @@ function buildMemberTypes(
         baseFile = base ? fileOf(base, from) : null;
         child = null;
       }
-      // A class and its companion object (`companionPairs`) are one type: the members of the earlier declaration of the
-      // same owner stay, and a name the two declare differently decides nothing.
+      // A class and its companion object (`companionPairs`) are one type: the members of the earlier declaration inside the
+      // same enclosing class stay, and a name the two declare differently decides nothing.
       if (companionPairs(a.language) && twinClassNames(a.classes)?.has(cls.name)) {
-        let ix = ownerIndexes.get(a.filePath);
-        if (!ix) ownerIndexes.set(a.filePath, (ix = ownerIndex(a)));
-        const pairKey = `${memberKey(a.filePath, cls.name)}\0${ix.classSymbol(cls.name, cls.line)}`;
+        const pairKey = `${memberKey(a.filePath, cls.name)}\0${enclosingClassLine(a.classes, cls)}`;
         const prior = companionMembers.get(pairKey);
         if (prior) {
           for (const [n, point] of prior) {
