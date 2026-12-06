@@ -5972,6 +5972,9 @@ function buildMemberTypes(
       if (companionPairs(a.language) && twinClassNames(a.classes)?.has(cls.name)) {
         const pairKey = `${memberKey(a.filePath, cls.name)}\0${enclosingClassLine(a.classes, cls)}`;
         const prior = companionMembers.get(pairKey);
+        // Each declaration keeps its own members under its twin key: a bare read inside the object or the class
+        // (`consumer` is the twin key) types a name the two declare differently by its own declaration.
+        out.set(memberKey(a.filePath, classKey(cls)), new Map(members));
         if (prior) {
           for (const [n, point] of prior) {
             const own = members.get(n);
@@ -5980,6 +5983,8 @@ function buildMemberTypes(
           }
         }
         companionMembers.set(pairKey, members);
+        // A merge left empty must not keep the earlier declaration's map.
+        if (prior && members.size === 0) out.delete(memberKey(a.filePath, cls.name));
       }
       if (members.size > 0) out.set(memberKey(a.filePath, cls.name), members);
     }
@@ -12713,9 +12718,16 @@ function instancePoint(
 }
 
 /** A field of the enclosing class — or, outside any class, of whichever class in the file declares it. */
-function ownMember(ctx: LinkContext, sourceFile: string, consumer: string, name: string): InjectionPoint | null {
+function ownMember(ctx: LinkContext, sourceFile: string, consumer: string, name: string, method?: string): InjectionPoint | null {
   const key = memberKey(sourceFile, consumer);
   const member = nameKey(ctx.languageOf.get(sourceFile), name);
+  // A class and its companion (`companionPairs`) typing the name differently: the one declaration that writes the
+  // reading method answers it (the object's own `val garage: Shed`, not the class's constructor field of that name).
+  if (method && companionPairs(ctx.languageOf.get(sourceFile)) && !ctx.memberTypes.get(key)?.has(member)) {
+    const inside = companionClasses(ctx, sourceFile, consumer).filter((c) => c.methods.some((m) => m.name === method));
+    const own = inside.length === 1 ? ctx.memberTypes.get(memberKey(sourceFile, classKey(inside[0]!)))?.get(member) : undefined;
+    if (own) return own;
+  }
   if (consumer && ctx.classAt.has(key)) return ctx.memberTypes.get(key)?.get(member) ?? null;
   return ctx.injectionMap.get(`${sourceFile}::${member}`) ?? null;
 }
@@ -12934,7 +12946,7 @@ function scopedNameUncached(
   // Where fields need `this.`/`self.`, a bare name is a local or global the
   // body did not type — never the field of the same name.
   if (pluginFor(analysis.language)?.explicitSelfMembers) return null;
-  return receiverMember(ctx, analysis, sourceFile, callable, name) ?? ownMember(ctx, sourceFile, consumer, name)
+  return receiverMember(ctx, analysis, sourceFile, callable, name) ?? ownMember(ctx, sourceFile, consumer, name, sourceSymbol.slice(sourceSymbol.indexOf(".") + 1))
     ?? (pluginFor(analysis.language)?.directoryNamesShared && callable?.boundNames?.includes(name) ? null : moduleBindingPoint(ctx, analysis, sourceFile, consumer, name, callable?.line));
 }
 
