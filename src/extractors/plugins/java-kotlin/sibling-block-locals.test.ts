@@ -155,4 +155,69 @@ class ReportTest {
     expect(links).toEqual(expect.arrayContaining(["spec.setVenue@18 -> Match.java", "spec.setScore@9 -> Match.java"]));
     expect(links.filter((l) => /Fixture|Ticket/.test(l))).toEqual([]);
   });
+  const specBase = `package league;
+public class Match {
+  public static class BaseSpec { public void setScore(int s) {} public void setVenue(String v) {} }
+  public static class FriendlySpec extends BaseSpec {}
+}
+`;
+  const decoys = [
+    ["Fixture.java", "package league;\nclass Fixture { void setScore(int s) {} void setVenue(String v) {} }\n"],
+    ["Ticket.java", "package league;\nclass Ticket { void setScore(int s) {} void setVenue(String v) {} }\n"],
+  ] as const;
+  const specLinks = async (extra: Array<readonly [string, string]>, src: string) => {
+    const files = await Promise.all([analyze("Match.java", specBase), ...decoys.map(([n, c]) => analyze(n, c)), ...extra.map(([n, c]) => analyze(n, c)), analyze("ReportTest.java", src)]);
+    return buildSymbolLinks(files).filter((l) => l.sourceSymbol.endsWith("build")).map((l) => `${l.callName}@${l.sourceLine} -> ${l.targetFile}`);
+  };
+
+  it("a method-level `var x = own()` whose method the class inherits is typed by the inherited return type", async () => {
+    const parent = ["ReportBase.java", "package league.test;\nimport league.Match;\nclass ReportBase {\n  protected static Match.BaseSpec spec(Object r) { return null; }\n}\n"] as const;
+    const src = `package league.test;
+import league.Match;
+class ReportTest extends ReportBase {
+  Object build(boolean a) {
+    Object resource;
+    if (a) {
+      var spec = new Match.FriendlySpec();
+      resource = spec;
+    } else {
+      var spec = new Match.BaseSpec();
+      resource = spec;
+    }
+    var spec = spec(resource);
+    spec.setScore(3);
+    spec.setVenue("home");
+    return resource;
+  }
+}
+`;
+    const links = await specLinks([parent], src);
+    expect(links).toEqual(expect.arrayContaining(["spec.setScore@14 -> Match.java", "spec.setVenue@15 -> Match.java"]));
+    expect(links.filter((l) => /Fixture|Ticket/.test(l))).toEqual([]);
+  });
+
+  it("the same where the sibling blocks declare the local under a written type", async () => {
+    const src = `package league.test;
+import league.Match;
+class ReportTest {
+  private static Match.BaseSpec spec(Object r) { return null; }
+  Object build(boolean a) {
+    Object resource;
+    if (a) {
+      Match.FriendlySpec spec = new Match.FriendlySpec();
+      resource = spec;
+    } else {
+      Match.BaseSpec spec = new Match.BaseSpec();
+      resource = spec;
+    }
+    var spec = spec(resource);
+    spec.setScore(3);
+    return resource;
+  }
+}
+`;
+    const links = await specLinks([], src);
+    expect(links).toContain("spec.setScore@15 -> Match.java");
+    expect(links.filter((l) => /Fixture|Ticket/.test(l))).toEqual([]);
+  });
 });

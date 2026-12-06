@@ -41,6 +41,17 @@ describe("a private class outside its file", () => {
     expect(used.filter((u) => u.startsWith("cache/Pantry.java::Task") && u.includes("build/Plugin.java"))).toEqual([]);
   });
 
+  it("is no target of a static call through the bare class name", async () => {
+    const f = {
+      "cache/Pantry.java": "package com.example.cache;\n\npublic class Pantry {\n  private static class Task {\n    public static void make() {}\n  }\n  void go() { Task.make(); }\n}\n",
+      "build/Plugin.java": "package com.example.build;\n\nimport org.example.lib.*;\n\npublic class Plugin {\n  void apply() { Task.make(); }\n}\n",
+    };
+    const links = buildSymbolLinks(await analyzeEach(f, { language: "java" }));
+    const of = (file: string) => links.filter((l) => l.sourceFile === file && l.callName === "Task.make").map((l) => l.targetFile);
+    expect(of("build/Plugin.java")).toEqual([]);
+    expect(of("cache/Pantry.java")).toEqual(["cache/Pantry.java"]);
+  });
+
   it("keeps its own file's reference to it", async () => {
     const a = await analyzeEach(files, { language: "java" });
     const own = buildSymbolLinks(a).filter((l) => l.sourceFile === "cache/Pantry.java").map((l) => `${l.callName} -> ${l.targetFile}`);

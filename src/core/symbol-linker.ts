@@ -4869,6 +4869,14 @@ function classNameMember(
       candidateFiles = own;
     }
   }
+  // A class its declaration marks `private` is nameable in its own file only: another file's `Task.make()` is a class elsewhere.
+  if (candidateFiles && !path && !imported && !pinnedFiles) {
+    const nameable = candidateFiles.filter((f) => f === sourceFile || !privateClassIn(ctx, f, declaredClass));
+    if (nameable.length < candidateFiles.length) {
+      if (nameable.length === 0) return null;
+      candidateFiles = nameable;
+    }
+  }
   // A class called by name is one of the caller's own language family: a Swift
   // or Ruby `Coach.train()` never reaches a Python `Coach` (unknown families stay eligible).
   const family = extensionFamily(sourceFile);
@@ -9329,7 +9337,9 @@ function resolveCallToDefinitionBody(
           !(namesClass(tgtClass.split(/::|\./).pop()!, receiverName));
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
         const outOfScope = !!tgtClass && isPathCall(analysis, call) && !pathCallInScope(ctx, analysis, sourceFile, call, tgtClass, entry.file);
-        if (!elementRead && !untypedReceiver && !blindToClass && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
+        // A member of a class its declaration marks `private` is reached from its own file only.
+        const privateOwner = !!tgtClass && entry.file !== sourceFile && privateClassIn(ctx, entry.file, tgtClass.split(/::|\./).pop()!);
+        if (!elementRead && !untypedReceiver && !blindToClass && !outOfScope && !privateOwner && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
           !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name })) &&
