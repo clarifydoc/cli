@@ -1826,8 +1826,8 @@ function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
  * The type parameters whose placeholders an overload's parameters may write: its class's (`typeParameters`, or the names a
  * plugin without generic substitution states, but not where a ranked language binds them by position) and its own.
  */
-function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked: Ranking | undefined): ReadonlySet<string> | undefined {
-  const names = [...(owner?.typeParameters ?? (ranked ? [] : owner?.typeParameterNames ?? [])), ...(fn.typeParameterNames ?? [])];
+function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked: Ranking | undefined, outerNames?: readonly string[]): ReadonlySet<string> | undefined {
+  const names = [...(owner?.typeParameters ?? (ranked ? [] : owner?.typeParameterNames ?? [])), ...(outerNames ?? []), ...(fn.typeParameterNames ?? [])];
   return names.length > 0 ? new Set(names) : undefined;
 }
 
@@ -1882,11 +1882,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
-  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean): void => {
+  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean, outerNames?: readonly string[]): void => {
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
-    const generics = typeParametersOf(fn, owner, flags?.ranked);
+    const generics = typeParametersOf(fn, owner, flags?.ranked, outerNames);
     const key = `${file}\u0000${name}`;
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
@@ -1929,9 +1929,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         (sameLineNested.get(key) ?? sameLineNested.set(key, []).get(key)!).push({ min, max, receiver: fn.params.some((p) => p.isReceiver) });
       }
     }
+    // A class nested in a generic one (a Java inner class over the outer `T`) writes the outer parameters as placeholders too.
+    const generic = a.classes.filter((c) => (c.typeParameters ?? c.typeParameterNames)?.length);
     for (const cls of a.classes) {
       const enclosed = enclosedMethods(cls);
-      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m));
+      const outerNames = generic.length > 0 && !flags?.ranked
+        ? generic.filter((g) => g !== cls && g.line <= cls.line && cls.endLine <= g.endLine).flatMap((g) => g.typeParameters ?? g.typeParameterNames ?? [])
+        : undefined;
+      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames);
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
     }

@@ -141,4 +141,21 @@ describe("a value argument beside a library-typed parameter, a variadic tail", (
     expect(one.get(7)).toBe("@3");
     expect(picks(a, "league/Folder.java", "make").get(5)).toBe("@6");
   });
+
+  it("Java: an inner class's overload over the outer class's type variable takes a String (outer T is no library type)", async () => {
+    const a = await analyzeAll({
+      "league/Table.java": [
+        "package league;",
+        "class Club {}",
+        "public class Table<T> {",
+        "    class Row {",
+        "        void add(T entry) {}",
+        "        void add(Club club) {}",
+        "    }",
+        "    void use(Table<String>.Row row) { row.add(\"red card\"); }",
+        "}",
+      ].join("\n"),
+    }, "java");
+    expect(picks(a, "league/Table.java", "add").get(8)).toBe("@5");
+  });
 });
