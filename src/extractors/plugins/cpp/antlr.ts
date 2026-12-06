@@ -1309,11 +1309,14 @@ function convertedKind(body: readonly Token[]): string {
       if (text[i] === "<") depth++;
       else if (text[i] === ">" && --depth === 0) {
         if (text[i + 1] !== "(" || !closes(i + 1)) return "?";
-        // Only a string type: any other name may be a template parameter (`static_cast<Buffer&&>(b)`), which stands for
-        // anything, and an integer cast states nothing: `static_cast<uint64_t>(v)` in a wrapper of `int64_t` and `uint64_t`
-        // overloads would settle on the wrapper itself when the `uint64_t` one is only declared (no body, no candidate).
+        // A string type is that type. An integer or floating `static_cast` is `~key`, known by its spelling: the parameter of
+        // that key takes it exactly, any other stays unknown, since the overload it names may be only declared (a prototype
+        // is no candidate): `static_cast<uint64_t>(v)` in a wrapper of `int64_t` and `uint64_t` overloads picks the `uint64_t`
+        // one where it has a body and settles on no other. Any other name may be a template parameter
+        // (`static_cast<Buffer&&>(b)`), which stands for anything.
         const key = cppOverloadTypeKey(text.slice(2, i).join(" "));
-        return /^(?:string|basic_string|string_view)$/.test(key) ? key : "?";
+        if (/^(?:string|basic_string|string_view)$/.test(key)) return key;
+        return text[0] === "static_cast" && /^(?:u?(?:int|long|short|char)|float|double|boolean)$/.test(key) ? `~${key}` : "?";
       }
     }
     return "?";
