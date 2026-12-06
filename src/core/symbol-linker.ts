@@ -10511,6 +10511,9 @@ function resolveThroughDeclaredType(
     // A dotted package/namespace that is no project type is not a project namesake of the leaf.
     // Keep a file typeFileFor already named through the import directory.
     if (written && typeName) {
+      // Written through a package an import binds outside the project (`(&model.Step{}).String()` with `model` a
+      // library): no project namesake of the leaf is the receiver.
+      if (!direct && !throughNamespace && writtenThroughLibraryPackage(ctx, written, typeName, sourceFile)) return null;
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
       // Written through a package an import binds (`[]*club_model.Shirt`): that directory's declaration.

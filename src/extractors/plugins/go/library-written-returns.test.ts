@@ -79,3 +79,42 @@ describe("a Go type written through a library package", () => {
     }
   });
 });
+
+describe("a Go composite literal written through a package as a call's receiver", () => {
+  it("is the library's when the package is one, the project's when the package is the project's (real-repo FP)", async () => {
+    const scan = await scanFiles({
+      "go.mod": "module example.com/league\n\ngo 1.22\n\nrequire example.org/kit v1.0.0\n",
+      "lineup/step.go": `package lineup
+
+import "example.org/kit/model"
+
+type Step struct {
+	Name string
+}
+
+func (s *Step) String() string {
+	return (&model.Step{Name: s.Name}).String()
+}
+
+func (s *Step) Label() string {
+	return model.Step{Name: s.Name}.String()
+}
+`,
+      "squad/pick.go": `package squad
+
+import "example.com/league/lineup"
+
+func Pick() string {
+	return (&lineup.Step{Name: "kickoff"}).String()
+}
+`,
+    });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.callName.endsWith("Step.String"));
+      expect(links.filter((l) => l.sourceFile === "lineup/step.go")).toEqual([]);
+      expect(links.some((l) => l.sourceFile === "squad/pick.go" && l.targetSymbol === "Step.String")).toBe(true);
+    } finally {
+      await scan.done();
+    }
+  });
+});
