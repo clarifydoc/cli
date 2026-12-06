@@ -144,8 +144,9 @@ func main() {
     expect(adv("example.com/flagkit")?.reach?.calls?.[0]?.from).toBe("POST /intake");
     expect(adv("example.com/pitkit")?.reach?.status).toBe("reachable");
     expect(adv("example.com/pitkit")?.reach?.calls?.[0]?.from).toBe("GET /pit");
-    // The import line gives `sheet.v3`; the call says `sheet`: matching it is a guess, so nothing is claimed.
-    expect(adv("gopkg.in/sheet.v3")?.reach?.status).toBe("not-judged");
+    // The import line gives `sheet.v3`; the Go plugin binds the package by its name before the version suffix (`sheet`), so
+    // the call is the package's: called, from a function no route reaches.
+    expect(adv("gopkg.in/sheet.v3")?.reach?.status).toBe("called");
     // The decoy calls Gauge, not the vulnerable Inflate.
     expect(adv("example.com/tyrekit")?.reach).toEqual({ status: "not-called" });
     // Only a method is named: a package-qualified call cannot be told from other receivers.
