@@ -77,6 +77,23 @@ class Scorer {
   }
 }
 `,
+  "src/main/scala/com/example/league/Friendlies.scala": `package com.example.league
+
+object Friendlies {
+  case class Match(label: String)
+}
+`,
+  "src/main/scala/com/example/other/Renamer.scala": `package com.example.other
+
+import com.example.league.{Match => Game}
+import com.example.league.Friendlies._
+
+class Renamer {
+  def run(): Unit = {
+    val a = Game(3)
+  }
+}
+`,
 };
 
 describe("Scala import precedence", () => {
@@ -107,5 +124,9 @@ describe("Scala import precedence", () => {
 
   it("a wildcard of a nested object brings in that object's own classes", () => {
     expect(into("Stand.run", "Match")).toEqual(["Fixtures.scala:Match"]);
+  });
+
+  it("an aliased single-type import of a project class beats a wildcard namesake", () => {
+    expect(into("Renamer.run", "Game")).toEqual(["Match.scala:Match"]);
   });
 });

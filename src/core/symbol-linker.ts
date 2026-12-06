@@ -9618,9 +9618,13 @@ function inScopeMember(
   }
   // The import that binds the name decided before every wildcard: it is the class that import names.
   if (bound && hits.size === 0) {
-    const file = typeFileFor(ctx, name, analysis.filePath, analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "");
-    const def = file && ctx.classAt.has(memberKey(file, name)) ? symbolIn(ctx, file, name) : undefined;
-    if (file && def && def.name === name) return { file, def, named: true };
+    const projectId = analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "";
+    // An alias (`import a.b.{Match => Game}`) names the class by its declared name; a library's class is no project class.
+    const aliased = analysis.imports.some((i) => !i.inScope && ownValue(i.aliases, name) !== undefined);
+    const declared = aliased ? (importedLibraryClassIn(ctx, analysis, name) ? undefined : importedTypeRef(ctx, name, analysis.filePath, projectId)) : { typeName: name, typeFile: typeFileFor(ctx, name, analysis.filePath, projectId) };
+    const file = declared?.typeFile;
+    const def = file && ctx.classAt.has(memberKey(file, declared.typeName)) ? symbolIn(ctx, file, declared.typeName) : undefined;
+    if (file && def && def.name === declared.typeName) return { file, def, named: true };
   }
   return hits.size === 1 ? [...hits.values()][0]! : null;
 }
@@ -9698,6 +9702,13 @@ function moduleMembers(
  * such module is there to say: a class of the file nested one level further down (`Fixtures.Attr.Match`) or declared
  * beside the module is not among what an import of the module puts in scope.
  */
+/** Whether `analysis` declares a class `name` that no other class of the file encloses (a package member, not a nested type). */
+function topLevelClass(analysis: FileAnalysis | undefined, name: string): boolean {
+  const classes = analysis?.classes;
+  const own = classes?.find((c) => c.name === name);
+  return !!classes && !!own && !classes.some((c) => c !== own && c.line <= own.line && own.endLine <= c.endLine && (c.line < own.line || own.endLine < c.endLine));
+}
+
 function declaredDirectlyIn(ctx: LinkContext, file: string, moduleName: string, def: SymbolDef): boolean {
   const classes = analysisByFileOf(ctx).get(file)?.classes;
   // A type and its companion share the name (`trait Club`, `object Club`): any of them may be the module.
@@ -12812,6 +12823,12 @@ function importedTypeRef(ctx: LinkContext, typeName: string, sourceFile: string,
   // file is a package's: its class is not some project class sharing the name.
   const language = ctx.languageOf.get(sourceFile) as Language | undefined;
   if (!target && language && pluginFor(language)?.importsBindNames) return { typeName: exported, typeFile: null };
+  // A brace import names a package and lists the class (`import a.b.{Match => Game}`): the class that package declares,
+  // before a namesake another import of the file brings in.
+  if (!target && imp.specifiers.includes(typeName)) {
+    const inPackage = (ctx.classFiles.get(exported) ?? []).filter((f) => f !== sourceFile && topLevelClass(analysisByFileOf(ctx).get(f), exported) && analysisByFileOf(ctx).get(f)?.packageName === imp.source.replace(/^_root_\./, ""));
+    if (inPackage.length === 1) return { typeName: exported, typeFile: inPackage[0]! };
+  }
   const found = typeFileFor(ctx, exported, sourceFile, projectId);
   // A class the container registers is no export of the module an import names.
   if (found && ctx.classAt.get(memberKey(found, exported))?.registered) return { typeName: exported, typeFile: null };
