@@ -239,6 +239,16 @@ function withoutAttributeMacro(core: string): string {
   return rest.slice(0, name.index).trim() === "" ? core : rest;
 }
 
+/**
+ * An unnamed parameter written as a SFINAE gadget: an `enable_if`/`constraint` template-id (`constraint_t<is_x<E>::value>`,
+ * `std::enable_if_t<cond, int>`) or a template-id whose last argument is a boolean trait (`Gate<is_x<E>::value>`,
+ * `Gate<std::is_integral_v<T>>`): no call passes it. A pointer or reference one is no gadget.
+ */
+function isOverloadConstraint(written: string): boolean {
+  // A pointer or reference (`enable_if_t<cond>*`, passed `0`) is an argument the overload takes, a priority trick, no gadget.
+  return !/[*&]$/.test(written) && (/\b(?:enable_if|disable_if|constraint)\w*\s*</i.test(written) || /^[A-Za-z_][\w:]*<.*(?:::value|_v)>$/s.test(written));
+}
+
 /** A word that may follow a pointer's or reference's sign and belongs to the type. */
 const POINTER_QUALIFIER = /^(?:const|volatile|restrict|__restrict|__restrict__)$/;
 
@@ -284,12 +294,14 @@ function parseCppParam(paramText: string): ParamInfo | null {
   if (!m) {
     const stripped = stripCppType(arrayStripped);
     const written = rawCppParamType(arrayStripped);
+    const name = functionPointerParamName(arrayStripped) ?? "_";
     return {
-      name: functionPointerParamName(arrayStripped) ?? "_",
+      name,
       type: stripped,
       defaultValue,
       ...(pack ? { variadic: true } : {}),
       ...(written && written !== stripped ? { typeAsWritten: written } : {}),
+      ...(name === "_" && isOverloadConstraint(written) ? { phantom: true as const } : {}),
     };
   }
   const typePart = withoutAnnotationWords((m[1] + m[2]).trim());

@@ -7,7 +7,7 @@
  */
 
 /** A parameter as the fit test reads it. */
-interface FitParam { name: string; argumentLabel?: string | null; type?: string | null; variadic?: boolean; optional?: boolean; defaultValue?: unknown; isReceiver?: boolean }
+interface FitParam { name: string; argumentLabel?: string | null; type?: string | null; variadic?: boolean; optional?: boolean; phantom?: boolean; defaultValue?: unknown; isReceiver?: boolean }
 
 /** A definition of the group; `min` / `max` are the arity bounds when the caller has them already. */
 export interface FitDef {
@@ -23,10 +23,12 @@ export interface FitDef {
 /** What a call states: its argument count where known and the labels it writes. */
 export interface FitCall { count?: number; labels?: readonly string[] }
 
-/** The fewest and most arguments a definition accepts (any number past a variadic parameter). */
+/** The fewest and most arguments a definition accepts (any number past a variadic parameter; a `phantom` parameter counts for neither). */
 export function arityOf(params: readonly FitParam[], variadic: boolean | undefined): { min: number; max: number } {
   const rest = !!variadic || params.some((p) => p.variadic);
-  return { min: params.filter((p) => !p.variadic && !p.optional && p.defaultValue == null).length, max: rest ? Number.POSITIVE_INFINITY : params.length };
+  // A phantom parameter (a constraint a call never passes) is no part of the arity.
+  const real = params.filter((p) => !p.phantom);
+  return { min: real.filter((p) => !p.variadic && !p.optional && p.defaultValue == null).length, max: rest ? Number.POSITIVE_INFINITY : real.length };
 }
 
 /** What tells two definitions apart: their parameter types in order; null when one is untyped (nothing then says two definitions agree). */

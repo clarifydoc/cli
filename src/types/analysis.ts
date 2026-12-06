@@ -1353,6 +1353,8 @@ export interface ParamInfo {
   variadic?: boolean;
   /** A caller may leave it out without a default standing in (TypeScript `b?: number`). */
   optional?: boolean;
+  /** A trailing unnamed parameter that only constrains overload resolution (C++ `constraint_t<is_endpoint_sequence<E>::value> = 0`, an `enable_if_t<…>` one): a call never passes it, so it takes no part in the arity. */
+  phantom?: true;
   /**
    * The instance attribute a constructor assigns this untyped parameter to,
    * unchanged (`def __init__(self, model): self.model = model` → `model`):
