@@ -89,20 +89,28 @@ function parseHeritage(line: string): { base: string | null; mixins: string[] } 
 
 /**
  * The full text of a declaration header: its first line plus any continuation
- * lines up to the `{` that opens the body, bounded so a bodyless declaration
- * cannot run away.
+ * lines up to the `{` that opens the body (past the closing bracket of a parameter list of any length),
+ * bounded so a bodyless declaration cannot run away.
  */
 function declarationHeader(lines: string[], startIdx: number): string {
+  const code = SCALA_CODE.codeLines(lines);
   const parts: string[] = [];
-  for (let i = startIdx; i < Math.min(startIdx + 4, lines.length); i++) {
+  let depth = 0;
+  for (let i = startIdx; i < Math.min(startIdx + HEADER_LINES, lines.length); i++) {
     const line = lines[i] ?? "";
     parts.push(line);
+    // A parameter list over several lines runs to its closing bracket, whatever its length.
+    for (const ch of code[i] ?? "") depth += ch === "(" || ch === "[" ? 1 : ch === ")" || ch === "]" ? -1 : 0;
+    if (depth > 0) continue;
     if (line.includes("{")) break;
     const next = (lines[i + 1] ?? "").trim();
     if (!/^(?:extends|with)\b/.test(next)) break;
   }
   return parts.join(" ");
 }
+
+/** How many lines a declaration header may span (a constructor's parameters, one per line, then `extends`). */
+const HEADER_LINES = 60;
 
 /** `id: Long`, `repo: OrderRepo = default` — Scala's `name: Type` parameter form. */
 /**

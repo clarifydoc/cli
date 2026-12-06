@@ -103,10 +103,8 @@ const KNOWN: Record<string, Record<string, [string[], string[]]>> = {
     "CarController.list": [["headers.get"], ["request.headers.get"]],
     "CarController.update": [[], ["toCar().copy"]],
   },
-  // The parser records `HttpRoutes.of { … }` and an apply-style `MatchRoutes[F](x)` as calls, which the patterns skip; an infix
-  // `"matches/" -> matchRoutes` it reads as the call `matches` where the patterns see the bare name.
+  // The parser records an apply-style `MatchRoutes[F](x)` as a call, which the patterns skip.
   "test-fixtures/sample-scala-http4s/src/main/scala/league/Server.scala": {
-    "Server.api": [["matchRoutes"], ["matches"]],
     "Server.matchRoutes": [[], ["MatchRoutes"]],
   },
   "test-fixtures/sample-scala-http4s/src/main/scala/league/routes/ClubRoutes.scala": {

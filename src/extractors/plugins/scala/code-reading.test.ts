@@ -55,3 +55,21 @@ describe("Scala blocks end where Scala nests them", () => {
     expect(methods(src).map((m) => m.name)).toEqual(["active"]);
   });
 });
+
+describe("Scala class headers over a long parameter list", () => {
+  it("reads `extends` and `with` after the closing bracket, however many parameters come before", () => {
+    const params = Array.from({ length: 9 }, (_, i) => `    val player${i}: Player`).join(",\n");
+    const src = ["object Kit {", "  final class Squad[F[_]](", params, "  ) extends Team[F] with Scouted {}", "}"].join("\n");
+    const squad = analyze(src).classes.find((c) => c.name === "Squad")!;
+    expect(squad.extends).toBe("Team");
+    expect(squad.implements).toEqual(["Scouted"]);
+  });
+
+  it("keeps a body-less class with a long list from reading the next declaration's heritage", () => {
+    const params = Array.from({ length: 9 }, (_, i) => `    player${i}: Player`).join(",\n");
+    const src = ["case class Squad(", params, ")", "", "class Reserve extends Team"].join("\n");
+    const classes = analyze(src).classes;
+    expect(classes.find((c) => c.name === "Squad")!.extends).toBeNull();
+    expect(classes.find((c) => c.name === "Reserve")!.extends).toBe("Team");
+  });
+});

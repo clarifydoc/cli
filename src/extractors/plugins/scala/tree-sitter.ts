@@ -75,7 +75,7 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, le
     const name = node.childForFieldName("name");
     const calls: PatternCallName[] = [];
     if (name && /^[A-Za-z_]\w*$/.test(name.text)) {
-      walk.functions.push({ span: { name: name.text, line: name.startPosition.row + 1, endLine: node.endPosition.row + 1 }, calls });
+      walk.functions.push({ span: { name: name.text, line: name.startPosition.row + 1, endLine: codeEndRow(node) + 1 }, calls });
     }
     const body = node.childForFieldName("body");
     if (body) visitNode(body, calls, walk);
@@ -106,6 +106,26 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, le
     return;
   }
   visit(node, owner, walk, node.type === "template_body" ? lend : null);
+}
+
+/**
+ * The row of a `def`'s last token. An indentation body (`def f =⏎    g(x)`) and a body-less `def` end where the next
+ * token starts as the grammar sees it, so a sibling's line (past blank lines and its doc comment) would be inside
+ * the previous def, and ids and enclosing callables would nest the sibling in it. The walk takes the last child
+ * that is neither a comment nor empty, down to a leaf.
+ */
+export function codeEndRow(node: TSNode): number {
+  let at = node;
+  for (;;) {
+    let last: TSNode | null = null;
+    for (let i = at.childCount - 1; i >= 0 && !last; i--) {
+      const child = at.child(i)!;
+      if (child.endIndex > child.startIndex && !/comment$/.test(child.type)) last = child;
+    }
+    if (!last) break;
+    at = last;
+  }
+  return Math.max(at.endPosition.row, node.startPosition.row);
 }
 
 /** A callee as steps: names and members, a call's result as a call, a string's methods read bare. */
