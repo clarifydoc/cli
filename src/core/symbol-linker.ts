@@ -2158,7 +2158,44 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (choice && "tie" in choice) link.overloadsFit = choice.tie;
     return !!choice && "line" in choice;
   };
-  for (const link of links) {
+  /** The links `climbToSupertype` moved: a link climbs once, then the supertype's own overloads choose. */
+  const climbed = new Set<SymbolLink>();
+  /**
+   * A call on a receiver of a known type (`TYPED_RECEIVER_STRATEGIES`, `this`, the class itself) whose argument count no overload
+   * of the receiver's class accepts: the nearest supertype (superclass chain, then interfaces) declaring a method of the name
+   * that accepts every count. The link moves onto it (`inheritance`) and the supertype's overloads choose the body. A language
+   * whose name lookup stops at the class that declares the name (`calls.hidesInheritedOverloads`) never climbs.
+   */
+  const climbToSupertype = (link: SymbolLink, counts: readonly number[]): boolean => {
+    const dot = link.targetSymbol.lastIndexOf(".");
+    if (!ctx || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
+    if (link.strategy === "direct" && link.callName.includes(".") && !link.callName.startsWith("this.")) return false;
+    const owner = link.targetSymbol.slice(0, dot);
+    const method = link.targetSymbol.slice(dot + 1);
+    const language = analysisAt.get(link.targetFile)?.language as Language;
+    if (language && pluginFor(language)?.calls?.hidesInheritedOverloads) return false;
+    const own = ctx.classAt.get(memberKey(link.targetFile, owner));
+    if (!own || (!own.extends && own.implements.length === 0)) return false;
+    const takes = (file: string, symbol: string): boolean => {
+      const at = symbol.lastIndexOf(".");
+      const group = ctx.classAt.get(memberKey(file, symbol.slice(0, at)))?.methods.filter((m) => m.name === symbol.slice(at + 1)) ?? [];
+      return group.some((m) => {
+        const { min, max } = arityOf(m.params.filter((p) => !p.isReceiver), m.variadic);
+        return counts.every((n) => n >= min && n <= max);
+      });
+    };
+    const hit = methodAlongAncestors(ctx, owner, link.targetFile, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => !takes(f, sym));
+    if (!hit || (hit.file === link.targetFile && hit.symbol === link.targetSymbol) || !takes(hit.file, hit.symbol)) return false;
+    climbed.add(link);
+    link.targetFile = hit.file;
+    link.targetSymbol = hit.symbol;
+    link.targetLine = hit.line;
+    link.strategy = "inheritance";
+    link.relation = relationForStrategy("inheritance");
+    if (link.confidence === "EXTRACTED") link.confidence = "INFERRED";
+    return true;
+  };
+  const visit = (link: SymbolLink): void => {
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
     const scoped = scopeBound.size > 0 && scopeBound.has(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
     const callLeaf = leafOf(link.callName);
@@ -2186,7 +2223,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const dot = link.targetSymbol.lastIndexOf(".");
       const ctorOfCalled = dot > 0 && ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol
         && leafOf(link.targetSymbol.slice(0, dot)) === callLeaf;
-      if (callLeaf !== leafOf(link.targetSymbol) && !ctorOfCalled) continue;
+      if (callLeaf !== leafOf(link.targetSymbol) && !ctorOfCalled) return;
       // A call no definition's arity accepts: the name is another's (a library's). Where arity is checked
       // (`strictArity`) a lone definition counts too; elsewhere a group whose plugin states parameters does.
       if (list[0]!.strict || list.some((o) => o.stated)) {
@@ -2196,10 +2233,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // The link names a line, not a column: a nested namesake that starts on it is a candidate too.
         const near = sameLineNested.get(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
         if (counts.length > 0 && counts.every((n) => n !== undefined && !list.some((o) => accepts(o, n)) && !near?.some((o) => accepts(o, n)))) {
-          unfit.add(link);
-          continue;
+          // The arity is no overload of the receiver's own class: a supertype's overload of that arity is the call's.
+          if (!climbed.has(link) && climbToSupertype(link, counts as number[])) visit(link);
+          else unfit.add(link);
+          return;
         }
-        if (list.length < 2) continue;
+        if (list.length < 2) return;
       }
       touched.add(link);
       const choice = choose(list, link);
@@ -2221,19 +2260,20 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           link.confidence = "AMBIGUOUS";
         }
       }
-      continue;
+      return;
     }
     // A link to the class itself (`Club(3)` beside `class Club`): to the constructor the arguments choose.
     const ctor = callLeaf === leafOf(link.targetSymbol) ? ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol}`) : undefined;
     const ctors = ctor ? overloads.get(`${link.targetFile}\u0000${ctor}`) : undefined;
     const choice = ctors ? choose(ctors, link) : undefined;
-    if (!settle(link, choice)) continue;
+    if (!settle(link, choice)) return;
     link.targetSymbol = ctor!;
     link.targetLine = choice.line;
     link.strategy = "constructor";
     link.relation = relationForStrategy("constructor");
     touched.add(link);
-  }
+  };
+  for (const link of links) visit(link);
   if (unfit.size > 0) {
     // In place, one pass: a spread of a six-figure link list into splice overflows the call stack.
     let kept = 0;
@@ -3335,6 +3375,9 @@ function inheritedHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkConte
   }
   return out;
 }
+
+/** The strategies whose link names a receiver of a known type, the ones an arity refusal may climb from into the supertypes (`direct` only for a bare or `this` call). */
+const CLIMBING_STRATEGIES: ReadonlySet<SymbolLinkStrategy> = new Set(["direct", "injection", "interface-redirect", "di-binding", "class-name", "inheritance"]);
 
 /** Strategies that resolved a call through its receiver's declared type. */
 const TYPED_RECEIVER_STRATEGIES: ReadonlySet<SymbolLinkStrategy> = new Set(["injection", "interface-redirect", "di-binding"]);
@@ -15717,6 +15760,8 @@ function methodAlongAncestors(
   classLevelOnly = false,
   /** Past the superclass chain, the `implements` list too (a Solidity `is A, B` keeps the bases after the first there): the superclass subtree first, then each interface in order. */
   throughImplements = false,
+  /** A declaration that does not count as the answer (an overload group whose arities the call misses): the walk goes on past it. */
+  unusable?: (file: string, symbol: string) => boolean,
 ): { file: string; symbol: string; line: number } | null {
   let name = className;
   let file = classFile;
@@ -15750,7 +15795,7 @@ function methodAlongAncestors(
     const def = symbolIn(ctx, file, `${name}.${method}`);
     // Strictly on one side: an instance never reaches a class-level member (Ruby `def self.x`, a Kotlin
     // companion's) — look further up —, a class object reaches only those.
-    if (def && (!classLevelOnly || (side === "class" ? !!def.classLevel : !def.classLevel))) {
+    if (def && (!classLevelOnly || (side === "class" ? !!def.classLevel : !def.classLevel)) && !unusable?.(file, def.name)) {
       // A base's property read through its accessor (`Count` → `GetCount`) runs the accessor as the
       // class the lookup started from overrides it, as a virtual getter dispatches.
       const accessor = depth > 0 ? accessorOverride(ctx, def.name, method, className, classFile, nearFile) : null;
@@ -15787,7 +15832,7 @@ function methodAlongAncestors(
         const imp = importedTypeRef(ctx, bareClassName(base), file, ctx.projectOf.get(file) ?? "root");
         const baseName = imp?.typeName ?? bareClassName(base);
         const baseFile = imp ? imp.typeFile : locateClass(ctx, baseName, file, ctx.projectOf.get(file) ?? "root");
-        const hit = baseFile ? methodAlongAncestors(ctx, baseName, baseFile, method, nearFile, seen, side, classLevelOnly, true) : null;
+        const hit = baseFile ? methodAlongAncestors(ctx, baseName, baseFile, method, nearFile, seen, side, classLevelOnly, true, unusable) : null;
         if (hit) return hit;
       }
       return null;
@@ -15801,7 +15846,7 @@ function methodAlongAncestors(
     const baseFile = imported ? imported.typeFile : locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root")
       ?? onlyConcrete(ctx, base, ctx.classAt.get(key)?.kind === "interface", file);
     if (!baseFile) return viaImplements();
-    if (throughImplements) return methodAlongAncestors(ctx, base, baseFile, method, nearFile, seen, side, classLevelOnly, true) ?? viaImplements();
+    if (throughImplements) return methodAlongAncestors(ctx, base, baseFile, method, nearFile, seen, side, classLevelOnly, true, unusable) ?? viaImplements();
     name = base;
     file = baseFile;
   }

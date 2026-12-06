@@ -1406,6 +1406,12 @@ export interface CallExtractionHooks {
    */
   pointeeConst?(typeAsWritten: string): boolean | null;
   /**
+   * Name lookup stops at the class that declares the name (C++: a derived class's `handle` hides every `handle` of its
+   * bases): a call whose argument count none of that class's overloads accepts reaches no base's overload, so the linker's
+   * overload pass drops it instead of climbing into the supertypes. Unset: the supertypes' overloads stay candidates.
+   */
+  hidesInheritedOverloads?: boolean;
+  /**
    * The keys (`overloadTypeKey` results) of the library types a value argument's key may be passed as, besides its own key
    * and the top type: Java `string` → `CharSequence`, `Comparable`, `Serializable`. A value argument fits no other library type
    * (`new Failure(log, "text")` never takes a `Throwable`), so the overload pass reads such a parameter as impossible, not
