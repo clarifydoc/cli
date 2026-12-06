@@ -81,6 +81,17 @@ describe("router functions: twin rows of functions handed the application (E-634
   });
 });
 
+describe("router functions: path constants a call overrides (E-635)", () => {
+  it("serves the constant segment with the call's value, per placement, and the default where none is given", () => {
+    const search = file("search.scala", [route("/search", "fn:Search.routes"), route("/search/saved", "fn:Search.routes"), route("/other", "fn:Search.routes")]);
+    const consts = new Map([["/search", [{ name: "searchPath", index: 0 }]], ["/search/saved", [{ name: "searchPath", index: 0 }]]]);
+    const withOverride = (callee: string, prefix: string, overrides?: Record<string, string>) => ({ kind: ROUTER_CALL, line: 3, data: { callee, prefix, relative: false, guards: [], ...(overrides ? { overrides } : {}) } });
+    const main = file("main.scala", [], [withOverride("Search.routes", "/share", { searchPath: "query" }), withOverride("Search.routes", "/own")]);
+    resolveRouterFunctions([search, main], { unitOf: (p) => p, target: named, pathConstants: (_f, r) => consts.get(r.path) });
+    expect(search.routes.map((r) => r.path).sort()).toEqual(["/own/other", "/own/search", "/own/search/saved", "/share/other", "/share/query", "/share/query/saved"]);
+  });
+});
+
 describe("router functions: calls a plugin reads itself, and the limits on placements", () => {
   const rel = (callee: string, prefix: string) => ({ callee, prefix, relative: true, guards: [] });
   const abs = (callee: string, prefix: string) => ({ callee, prefix, relative: false, guards: [] });

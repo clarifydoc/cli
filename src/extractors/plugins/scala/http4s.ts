@@ -29,6 +29,32 @@ import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall }
  * is a relay: it hands the class's own function on at no prefix.
  */
 
+/** A router function's call that built its router with a constructor (`ClubRoutes(a, b)`): the class and how many arguments it was given. */
+export interface Http4sRouterCall extends RouterCall {
+  constructed?: { cls: string; arity: number };
+}
+/** `object ClubRoutes { def apply(…) = new ClubRoutes(…, path = "x") }`: the values an `apply` of that many parameters gives its class. */
+export const ROUTER_CONSTRUCTION = "router-construction";
+/** A row's path segment that is a backticked constant (`Root / `searchPath``): by position, for a call's named overrides. */
+export const PATH_CONSTANT = "path-constant";
+interface ConstructionFact {
+  cls: string;
+  arity: number;
+  named: Record<string, string>;
+}
+/** The arguments of the call opened at `text[open]`: how many, and the string literals given by name. */
+function argumentsOf(text: string, open: number): { arity: number; named: Record<string, string> } | null {
+  const close = closeOfText(text, open);
+  if (close === null) return null;
+  const args = topLevelSplit(text.slice(open + 1, close), ",").map((a) => a.trim()).filter(Boolean);
+  const named: Record<string, string> = {};
+  for (const a of args) {
+    const m = /^(\w+)\s*=\s*"([^"\n]*)"$/.exec(a);
+    if (m) named[m[1]!] = m[2]!;
+  }
+  return { arity: args.length, named };
+}
+
 const VERBS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 /** An optional type-argument list: flat (`[F]`), or with one level of nested brackets (`[F, Map[K, V]]`). */
 const TYPE_ARGS = String.raw`(?:\s*\[[^\]\n]*\])?`;
@@ -130,12 +156,14 @@ function stripParens(text: string): string {
 interface PathPart {
   path: string;
   params: Array<{ name: string; type: string | null }>;
+  /** The segments that are a constant's value, by position in `path`. */
+  consts: Array<{ name: string; index: number }>;
 }
 
 /** `Root / "clubs" / IntVar(id) / rest @ _*` → `/clubs/:id/:rest`; null for a pattern that is not a `Root`-headed path. */
 function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPart | null {
   const text = stripParens(raw);
-  if (text === "_") return { path: "/:path", params: [{ name: "path", type: null }] };
+  if (text === "_") return { path: "/:path", params: [{ name: "path", type: null }], consts: [] };
   const slashes = topLevel(text, (s, i) => (s[i] === "/" ? (s[i + 1] === ":" ? 2 : 1) : 0));
   // Split on both forms, keeping which separator preceded each token.
   const tokens: string[] = [];
@@ -148,6 +176,7 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
   const parts = tokens.map((t) => t.trim());
   const segments: string[] = [];
   const params: PathPart["params"] = [];
+  const consts: PathPart["consts"] = [];
   const variable = (name: string, type: string | null): string => {
     const n = /^(?:[A-Za-z]|_\w)\w*$/.test(name) ? name : "param";
     params.push({ name: n, type });
@@ -162,7 +191,11 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
     }
     let m: RegExpExecArray | null;
     if ((m = /^"([^"]*)"$/.exec(tok))) segments.push(m[1]!);
-    else if ((m = /^`(\w+)`$/.exec(tok))) segments.push(constants.get(m[1]!) ?? variable(m[1]!, null));
+    else if ((m = /^`(\w+)`$/.exec(tok))) {
+      const value = constants.get(m[1]!);
+      if (value !== undefined) consts.push({ name: m[1]!, index: segments.length });
+      segments.push(value ?? variable(m[1]!, null));
+    }
     else if ((m = /^(\w+)\s*@\s*_\*$/.exec(tok))) segments.push(variable(m[1]!, null));
     else if ((m = /^[\w.]+\s*\(\s*(\w+)\s*(?::[^)]*)?\)$/.exec(tok))) segments.push(variable(m[1]!, PATH_VARS[/^\w+/.exec(tok)![0]] ?? null));
     else if ((m = /^(\w+)\s*~\s*(?:"[^"]*"|\w+)$/.exec(tok))) segments.push(variable(m[1]!, null));
@@ -171,7 +204,7 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
     else if ((m = /^\(\s*(\w+)\s*:/.exec(tok))) segments.push(variable(m[1]!, null));
     else return null;
   }
-  return { path: "/" + segments.join("/"), params };
+  return { path: "/" + segments.join("/"), params, consts };
 }
 
 /** The `CallInfo`s of a body: the plugin states how calls are read. */
@@ -391,7 +424,10 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
   const collect = (i: number, open: number, owner: string | null): void => {
     const close = closeOf(code, i, open);
     if (!close) return;
-    const rows = casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls, bodyLocals).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r));
+    const used = facts ? new Map<RouteInfo, Array<{ name: string; index: number }>>() : undefined;
+    const rows = casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls, bodyLocals, used).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r));
+    // The rows were copied above: a row is known by its line, verb and path.
+    for (const [row, consts] of used ?? []) for (const c of consts) facts!.push({ kind: PATH_CONSTANT, line: row.line, data: { method: row.httpMethod, path: row.path, ...c } });
     blocks.set(`${i}:${open}`, rows);
     routes.push(...rows);
   };
@@ -459,7 +495,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
     };
     /** The names a function's mounts and compositions use, by function: a composition val none of them names is what the function hands on. */
     const mentioned = new Set<string>();
-    const emit = (line: number, callee: string, prefix: string, unresolved?: string): void => {
+    const emit = (line: number, callee: string, prefix: string, unresolved?: string, made?: { cls: string; arity: number; named: Record<string, string> }): void => {
       const owner = ownerAt(line);
       const around = innermost("def", line);
       if (around) mentioned.add(`${around.start}:${callee}`);
@@ -469,7 +505,10 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
         const key = `${owner ?? ""}|${target}|${prefix}${unresolved === undefined ? "" : `|${unresolved}`}`;
         if (sent.has(key)) continue;
         sent.add(key);
-        const call: RouterCall = { callee: target, prefix, relative: owner !== null, guards: [], ...(unresolved !== undefined ? { unresolved } : {}) };
+        const call: Http4sRouterCall = {
+          callee: target, prefix, relative: owner !== null, guards: [], ...(unresolved !== undefined ? { unresolved } : {}),
+          ...(made ? { constructed: { cls: made.cls, arity: made.arity }, ...(Object.keys(made.named).length > 0 ? { overrides: made.named } : {}) } : {}),
+        };
         facts.push({ kind: ROUTER_CALL, line: line + 1, ...(owner ? { owner } : {}), data: call });
       }
     };
@@ -492,6 +531,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
     };
     const waiting = readCompositions(code, kept, emit, localValAt);
     readRelays(code, kept, decls, ownerAt, emit);
+    readConstructions(code, kept, decls, facts);
     for (const [key, calls] of waiting) if (!mentioned.has(key)) for (const c of calls) emit(c.line, c.callee, "");
     // A local routes val nothing in its function mounts is what the function hands on.
     for (const [valOwner, { fn, owner }] of routesVals) {
@@ -632,6 +672,8 @@ function casesOf(
   queryKeys: ReadonlyMap<string, { key: string; type: string | null }>,
   bodyCalls: BodyCalls,
   bodyLocals?: BodyLocals,
+  /** Filled with the constant segments of each row's path, by row. */
+  constantsOf?: Map<RouteInfo, PathPart["consts"]>,
 ): RouteInfo[] {
   // The top-level `case` lines: depth 1 at the line start (the block's own brace is depth 0 after it).
   const starts: Array<{ line: number; col: number }> = [];
@@ -702,6 +744,7 @@ function casesOf(
     for (const verb of verbs) {
       const route: RouteInfo = { path: path.path, httpMethod: verb, kind: "api", handler, calls, middleware: [], line: s.line + 1, ...(localTypes?.length ? { localTypes } : {}) };
       applyRouteMeta(route, { params: params.map((p) => ({ ...p })) });
+      if (path.consts.length > 0) constantsOf?.set(route, path.consts);
       routes.push(route);
     }
   }
@@ -804,7 +847,7 @@ function readRouterMounts(
 }
 
 /** `def apply(...): HttpRoutes[F] = new ClubRoutes[F](...).routes`, `def matches: HttpRoutes[F] = MatchRoutes(x)` — a function that only hands another's router on. */
-function readRelays(code: readonly string[], kept: readonly string[], decls: readonly Decl[], ownerAt: (i: number) => string | null, emit: (line: number, callee: string, prefix: string) => void): void {
+function readRelays(code: readonly string[], kept: readonly string[], decls: readonly Decl[], ownerAt: (i: number) => string | null, emit: (line: number, callee: string, prefix: string, unresolved?: string, made?: { cls: string; arity: number; named: Record<string, string> }) => void): void {
   for (const d of decls) {
     if (d.kind !== "def") continue;
     const head = code.slice(d.start, Math.min(d.end, d.start + 8)).join("\n");
@@ -815,7 +858,7 @@ function readRelays(code: readonly string[], kept: readonly string[], decls: rea
     const rhs = body.slice(body.search(/=(?!>)/) + 1);
     if (!ownerAt(d.start)) continue;
     for (const callee of mountCallees(rhs)) emit(d.start, callee, "");
-    for (const callee of boundRouters(rhs)) emit(d.start, callee, "");
+    for (const b of boundRouters(rhs)) emit(d.start, b.callee, "", undefined, b.made);
   }
 }
 
@@ -823,7 +866,7 @@ function readRelays(code: readonly string[], kept: readonly string[], decls: rea
  * The routers a relay builds in a for-comprehension or a block and applies to the request: `part = new ClubRoutes(x)`,
  * `routes = part.routes`, `resp <- routes(req)` hands `ClubRoutes.routes` on; a binding is a type's member or a call's result.
  */
-function boundRouters(rhs: string): string[] {
+function boundRouters(rhs: string): Array<{ callee: string; made?: { cls: string; arity: number; named: Record<string, string> } }> {
   const bound = new Map<string, string>();
   for (const line of rhs.split("\n")) {
     const m = /^\s*(?:val\s+)?([a-z]\w*)\s*=(?![=>])(.+)$/.exec(line);
@@ -834,16 +877,47 @@ function boundRouters(rhs: string): string[] {
     const made = MADE_BOUND_RE.exec(bound.get(name) ?? "");
     return made ? made[1]! : null;
   };
-  const out: string[] = [];
+  /** What the binding's constructor call gives: its class, argument count and named literals. */
+  const madeOf = (name: string): { cls: string; arity: number; named: Record<string, string> } | undefined => {
+    const text = bound.get(name) ?? "";
+    const made = MADE_BOUND_RE.exec(text);
+    const args = made ? argumentsOf(text, made[0].length - 1) : null;
+    return made && args ? { cls: made[1]!, ...args } : undefined;
+  };
+  const out: Array<{ callee: string; made?: { cls: string; arity: number; named: Record<string, string> } }> = [];
   for (const [name, value] of bound) {
     // Only a binding the relay applies to a request is a router it hands on.
     if (!new RegExp(`\\b${escapeRegex(name)}\\s*(?:\\.run\\s*)?\\(\\s*\\w+\\s*\\)`).test(rhs)) continue;
     const member = /^([a-z]\w*)\.(\w+)$/.exec(value);
     const type = member ? typeOf(member[1]!) : null;
-    if (member && type) out.push(`${type}.${member[2]}`);
-    else out.push(...mountCallees(value));
+    if (member && type) out.push({ callee: `${type}.${member[2]}`, ...(madeOf(member[1]!) ? { made: madeOf(member[1]!)! } : {}) });
+    else out.push(...mountCallees(value).map((callee) => ({ callee })));
   }
   return out;
+}
+
+/** Each `def apply(…)` of an `object X` that builds `new X(…)` states the named literals it gives (none, too) for its parameter count: two of one count decide nothing. */
+function readConstructions(code: readonly string[], kept: readonly string[], decls: readonly Decl[], facts: RouteFact[]): void {
+  for (const d of decls) {
+    if (d.kind !== "def" || d.name !== "apply") continue;
+    let owner: Decl | null = null;
+    for (const o of decls) if (o.kind === "object" && o.start < d.start && o.end >= d.end) owner = o;
+    if (!owner) continue;
+    const head = kept.slice(d.start, Math.min(d.end, d.start + 12)).join("\n");
+    const open = head.indexOf("(");
+    const closeParams = open < 0 ? null : closeOfText(head, open);
+    if (open < 0 || closeParams === null) continue;
+    const params = topLevelSplit(head.slice(open + 1, closeParams), ",").filter((p) => p.trim()).length;
+    const body = kept.slice(d.start, Math.min(d.end, d.start + 60)).join("\n").slice(closeParams + 1);
+    NEW_CLASS_RE.lastIndex = 0;
+    for (let m: RegExpExecArray | null; (m = NEW_CLASS_RE.exec(body)); ) {
+      if (m[1] !== owner.name) continue;
+      const args = argumentsOf(body, m.index + m[0].length - 1);
+      if (!args) continue;
+      facts.push({ kind: ROUTER_CONSTRUCTION, line: d.start + 1, data: { cls: owner.name, arity: params, named: args.named } satisfies ConstructionFact });
+      break;
+    }
+  }
 }
 
 function closeOfText(text: string, open: number): number | null {
@@ -857,6 +931,32 @@ function closeOfText(text: string, open: number): number | null {
     }
   }
   return null;
+}
+
+/**
+ * A router built through a companion `apply` takes the named values that `apply` gives its constructor: the call that
+ * names the class with as many arguments as exactly one `apply` has. A value the call itself names wins.
+ */
+function giveConstructionOverrides(analyses: readonly FileAnalysis[]): void {
+  const byClass = new Map<string, ConstructionFact[]>();
+  for (const a of analyses) {
+    for (const f of a.routeFacts ?? []) {
+      if (f.kind !== ROUTER_CONSTRUCTION) continue;
+      const c = f.data as ConstructionFact;
+      (byClass.get(c.cls) ?? byClass.set(c.cls, []).get(c.cls)!).push(c);
+    }
+  }
+  if (byClass.size === 0) return;
+  for (const a of analyses) {
+    for (const f of a.routeFacts ?? []) {
+      if (f.kind !== ROUTER_CALL) continue;
+      const call = f.data as Http4sRouterCall;
+      const made = call.constructed;
+      if (!made) continue;
+      const same = (byClass.get(made.cls) ?? []).filter((c) => c.arity === made.arity);
+      if (same.length === 1) call.overrides = { ...same[0]!.named, ...call.overrides };
+    }
+  }
 }
 
 const commonDirs = (a: string, b: string): number => {
@@ -876,11 +976,23 @@ export const http4sRouterResolver: RouteResolver = {
   id: "http4s-router-functions",
   languages: ["scala"],
   priority: 45,
-  consumes: [ROUTER_CALL],
+  consumes: [ROUTER_CALL, ROUTER_CONSTRUCTION, PATH_CONSTANT],
   resolve(analyses: FileAnalysis[]): void {
+    giveConstructionOverrides(analyses);
+    const constantsByRow = new Map<FileAnalysis, Map<string, Array<{ name: string; index: number }>>>();
+    for (const a of analyses) {
+      for (const f of a.routeFacts ?? []) {
+        if (f.kind !== PATH_CONSTANT) continue;
+        const { method, path, name, index } = f.data as { method: string | null; path: string; name: string; index: number };
+        const rows = constantsByRow.get(a) ?? constantsByRow.set(a, new Map()).get(a)!;
+        const key = `${f.line}|${method}|${path}`;
+        (rows.get(key) ?? rows.set(key, []).get(key)!).push({ name, index });
+      }
+    }
     const project = new Map(analyses.map((a) => [a.filePath, a.projectId]));
     resolveRouterFunctions(analyses, {
       unitOf: (f) => f,
+      pathConstants: (file, row) => constantsByRow.get(file)?.get(`${row.line}|${row.httpMethod}|${row.path}`),
       target(callee, caller, keysNamed) {
         const segs = callee.split(".");
         for (let k = 0; k < segs.length; k++) {

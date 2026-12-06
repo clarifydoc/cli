@@ -590,6 +590,74 @@ describe("http4s: routers built in other shapes (E-627)", () => {
   });
 });
 
+describe("http4s: path constants overridden by named constructor arguments (E-635)", () => {
+  const search = [
+    "package league",
+    ...SCALA_HEAD,
+    "final class MatchSearch[F[_]](ops: Int, kind: String, searchPath: String = \"search\", statsPath: String = \"stats\") {",
+    "  def routes: HttpRoutes[F] = HttpRoutes.of[F] {",
+    "    case GET -> Root / `searchPath` => Ok(1)",
+    "    case POST -> Root / `searchPath` / \"saved\" => Ok(2)",
+    "    case GET -> Root / `statsPath` => Ok(3)",
+    "  }",
+    "}",
+    "object MatchSearch {",
+    "  def apply[F[_]](ops: Int, token: Int): MatchSearch[F] = new MatchSearch[F](ops, \"player\")",
+    "  def apply[F[_]](ops: Int, share: Int, kind: String): MatchSearch[F] =",
+    "    new MatchSearch[F](",
+    "      ops,",
+    "      kind,",
+    "      searchPath = \"query\"",
+    "    )",
+    "}",
+  ].join("\n");
+  const caller = (name: string, args: string, mount: string) => ({
+    [`league/${name}.scala`]: [
+      "package league",
+      ...SCALA_HEAD,
+      `object ${name} {`,
+      "  def apply[F[_]](ops: Int): HttpRoutes[F] =",
+      "    Kleisli { req =>",
+      "      for {",
+      `        part = MatchSearch(${args})`,
+      "        routes = part.routes",
+      "        resp <- routes(req)",
+      "      } yield resp",
+      "    }",
+      `  def app = Router("${mount}" -> ${name}(1))`,
+      "}",
+    ].join("\n"),
+  });
+  const paths = async (files: Record<string, string>): Promise<string[]> => {
+    const scan = await scanFiles({ "build.sbt": 'name := "league"\n', "league/MatchSearch.scala": search, ...files });
+    try {
+      return scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}`).sort();
+    } finally {
+      await scan.done();
+    }
+  };
+
+  it("serves the rows at the value the companion apply of that arity names, and the default for the other", async () => {
+    const got = await paths({ ...caller("Shared", "ops, 1, \"x\"", "/shared"), ...caller("Own", "ops, 2", "/own") });
+    expect(got).toEqual(["GET /own/search", "GET /own/stats", "GET /shared/query", "GET /shared/stats", "POST /own/search/saved", "POST /shared/query/saved"]);
+  });
+
+  it("serves the defaults when two applies take as many parameters and only one overrides", async () => {
+    const twin = search.replace("object MatchSearch {", "object MatchSearch {\n  def apply[F[_]](ops: Int, share: Int, other: Int): MatchSearch[F] = new MatchSearch[F](ops, \"coach\")");
+    const scan = await scanFiles({ "build.sbt": 'name := "league"\n', "league/MatchSearch.scala": twin, ...caller("Shared", "ops, 1, \"x\"", "/shared") });
+    try {
+      expect(scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => r.path).sort()).toEqual(["/shared/search", "/shared/search/saved", "/shared/stats"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("takes a value the call names itself over the apply's", async () => {
+    const got = await paths(caller("Direct", "ops, 1, searchPath = \"find\"", "/direct"));
+    expect(got).toEqual(["GET /direct/find", "GET /direct/stats", "POST /direct/find/saved"]);
+  });
+});
+
 describe("http4s: linear on long input", () => {
   it("reads a long whitespace run and thousands of cases in well under a second", () => {
     const blanks = " ".repeat(100_000);

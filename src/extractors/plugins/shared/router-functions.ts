@@ -51,6 +51,12 @@ export interface RouterCall {
    * complete path.
    */
   unresolved?: string;
+  /**
+   * Values this call gives the path constants of the function it hands the router to (a named constructor argument
+   * `searchPath = "query"`): a row whose path segment is that constant (`RouterFunctionRules.pathConstants`) is served
+   * with the value in place of the constant's default. They shape this function's rows only, never a function it relays to.
+   */
+  overrides?: Record<string, string>;
 }
 
 export interface RouterFunctionRules {
@@ -90,6 +96,11 @@ export interface RouterFunctionRules {
   maxPlacements?: number;
   maxDepth?: number;
   /**
+   * The path segments of a row that are a named constant, by position in the row's own path (`/clubs/search` with
+   * `searchPath` at 1): where a call's `overrides` apply. Absent: no row has constants.
+   */
+  pathConstants?(file: FileAnalysis, row: RouteInfo): ReadonlyArray<{ name: string; index: number }> | undefined;
+  /**
    * True when the function is handed the application itself, not a router that is mounted somewhere (Hono `registerAccountRoutes(app)`): its
    * paths are written in full, so a function nothing places is at the root. Two such functions stating one method and path stay two rows
    * (`RouteInfo.registrar`) a call can link to, where an unplaced tail is only a tail (`prefixUnresolved`). Absent: every unplaced twin is a tail.
@@ -108,6 +119,18 @@ interface Mount {
   files: string[];
   /** The first mount on the chain that only knew the tail of its prefix: the rows say so. */
   unresolved?: string;
+  /** The call's own `overrides`: those of the last call before the function, never inherited from further up the chain. */
+  overrides?: Record<string, string>;
+}
+
+/** A row's path with the call's named values in place of the path constants they override. */
+function overridden(r: RouteInfo, m: Mount, rules: RouterFunctionRules, file: FileAnalysis): string {
+  if (!m.overrides || !rules.pathConstants) return r.path;
+  const at = rules.pathConstants(file, r);
+  if (!at?.length) return r.path;
+  const segments = r.path.split("/").filter(Boolean);
+  for (const { name, index } of at) if (m.overrides[name] !== undefined && index < segments.length) segments[index] = m.overrides[name]!.split("/").filter(Boolean).join("/");
+  return segments.join("/");
 }
 
 /** A row of a router function nothing placed: left as written, so only the tail of a path nothing completes. */
@@ -188,13 +211,13 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
   }
   const keysNamed = (fn: string) => [...(byName.get(fn) ?? [])];
 
-  const incoming = new Map<string, Array<{ from: string | null; file: string; prefix: string; guards: GuardAttr[]; unresolved?: string; fact: RouteFact; caller: FileAnalysis }>>();
+  const incoming = new Map<string, Array<{ from: string | null; file: string; prefix: string; guards: GuardAttr[]; unresolved?: string; overrides?: Record<string, string>; fact: RouteFact; caller: FileAnalysis }>>();
   const addCall = (a: FileAnalysis, f: RouteFact): void => {
     const call = f.data as RouterCall;
     const target = rules.target(call.callee, a, keysNamed);
     if (!target) return;
     const from = call.relative && f.owner ? `${rules.unitOf(a.filePath)}#${f.owner}` : null;
-    (incoming.get(target) ?? incoming.set(target, []).get(target)!).push({ from, file: a.filePath, prefix: call.prefix, guards: call.guards, ...(call.unresolved !== undefined ? { unresolved: call.unresolved } : {}), fact: f, caller: a });
+    (incoming.get(target) ?? incoming.set(target, []).get(target)!).push({ from, file: a.filePath, prefix: call.prefix, guards: call.guards, ...(call.unresolved !== undefined ? { unresolved: call.unresolved } : {}), ...(call.overrides ? { overrides: call.overrides } : {}), fact: f, caller: a });
   };
   for (const a of analyses) {
     for (const f of a.routeFacts ?? []) if (f.kind === ROUTER_CALL) addCall(a, f);
@@ -251,13 +274,14 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
           guards: [...b.guards, ...e.guards],
           files: [...b.files, ...e.guards.map(() => e.file)],
           ...(unresolved !== undefined ? { unresolved } : {}),
+          ...(e.overrides ? { overrides: e.overrides } : {}),
         });
       }
     }
     onStack.delete(key);
     const seen = new Set<string>();
     const uniq = out.filter((m) => {
-      const id = `${m.prefix}|${m.unresolved ?? ""}`;
+      const id = `${m.prefix}|${m.unresolved ?? ""}|${m.overrides ? JSON.stringify(m.overrides) : ""}`;
       return seen.has(id) ? false : (seen.add(id), true);
     });
     if (rules.maxPlacements !== undefined && new Set(uniq.map((m) => m.prefix)).size > rules.maxPlacements) {
@@ -282,15 +306,15 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     for (const a of files) {
       a.routes = a.routes.flatMap((r): RouteInfo[] => {
         if (r.owner !== owner || asWritten) return [r];
-        return at.map((m) => (rules.keepRootPlacement && m.prefix === "" && m.guards.length === 0 && m.unresolved === undefined ? r : withMount(r, m, rules)));
+        return at.map((m) => (rules.keepRootPlacement && m.prefix === "" && m.guards.length === 0 && m.unresolved === undefined ? r : withMount(r, m, rules, a)));
       });
     }
   }
   return left;
 }
 
-function withMount(r: RouteInfo, m: Mount, rules: RouterFunctionRules): RouteInfo {
-  const row: RouteInfo = { ...r, path: joinRoutePrefix(m.prefix, r.path) };
+function withMount(r: RouteInfo, m: Mount, rules: RouterFunctionRules, file: FileAnalysis): RouteInfo {
+  const row: RouteInfo = { ...r, path: joinRoutePrefix(m.prefix, overridden(r, m, rules, file)) };
   if (m.unresolved !== undefined) row.prefixUnresolved ??= m.unresolved;
   if (m.guards.length === 0) return row;
   row.middleware = [...m.guards.map((g) => g.text), ...r.middleware];
