@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { scanFiles } from "../../../core/scan-testkit.js";
+import { extractHumaRoutes } from "./huma.js";
 
 const reg = (name: string, path: string) => `
 func ${name}(api huma.API, club string) {
@@ -85,5 +86,19 @@ func RegisterAway(api huma.API) {
     const chelsea = links.filter((l) => l.startsWith("/club/chelsea/join"));
     expect(chelsea).toHaveLength(1);
     expect(chelsea[0]).toMatch(/AMBIGUOUS|INFERRED/);
+  });
+});
+
+describe("a Huma registrar that reassigns its parameter before the path is built", () => {
+  it("states no hole for it", () => {
+    const body = (assign: string) => `package api
+
+func registerClub(api huma.API, club string) {
+${assign}	huma.Register(api, huma.Operation{Method: http.MethodPost, Path: "/club/" + club + "/join"}, func(ctx context.Context, in *struct{}) (*Out, error) { return &Out{}, nil })
+}
+`;
+    const holes = (src: string) => extractHumaRoutes(src.split("\n")).map((r) => r.registrarHoles ?? []);
+    expect(holes(body(""))).toEqual([[{ hole: "{club}", param: 1 }]]);
+    expect(holes(body("\tclub = strings.ToLower(club)\n"))).toEqual([[]]);
   });
 });

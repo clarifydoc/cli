@@ -1,6 +1,7 @@
 import type { CallInfo, RouteFact, RouteInfo } from "../../../types/analysis.js";
 import type { ClosureCalls } from "./routes.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
+import { escapeRegex } from "../shared/path-utils.js";
 import { lineIndex } from "../shared/text-scan.js";
 
 /**
@@ -85,6 +86,15 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
     const args = callArgs(text, funcStarts[at]!.at + head[0].length - 1);
     return (args ?? []).map((p) => /^[A-Za-z_]\w*/.exec(p)?.[0] ?? "");
   };
+  // Whether the function holding `offset` assigns `name` before it (`name = strings.ToLower(name)`).
+  const reassigned = (name: string, offset: number): boolean => {
+    let start = 0;
+    for (const f of funcStarts) {
+      if (f.at > offset) break;
+      start = f.at;
+    }
+    return new RegExp(`\\b${escapeRegex(name)}\\s*:?=(?!=)`).test(text.slice(start, offset));
+  };
   const push = (method: string, path: string, handlerArg: string, offset: number, end: number, written: readonly string[]): void => {
     const inline = /^func\s*\(/.test(handlerArg.trim());
     const registrar = registrarAt(offset);
@@ -94,7 +104,8 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
       const names = paramsOf(offset);
       for (const name of written) {
         const param = names.indexOf(name);
-        if (param >= 0 && !holes.some((h) => h.hole === `{${name}}`)) holes.push({ hole: `{${name}}`, param });
+        // A parameter the registrar reassigns before the path is built holds another value than the call hands it.
+        if (param >= 0 && !reassigned(name, offset) && !holes.some((h) => h.hole === `{${name}}`)) holes.push({ hole: `{${name}}`, param });
       }
     }
     routes.push({

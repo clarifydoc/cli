@@ -216,6 +216,37 @@ func Local(n *tree.Node[*Referee]) string {
   });
 });
 
+describe("a Go chain whose head types nothing, beside a local named like its member (the stated limit)", () => {
+  it("keeps the binding reading as the guess; without the local no link is made", async () => {
+    const files = (local: string) => ({
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "pitch/path.go": `package pitch
+
+type Match struct{}
+
+func (m *Match) Kickoff() bool { return true }
+
+func build() Unknown { return Unknown{} }
+
+func Play() bool {
+${local}	desc := build()
+	return desc.match.Kickoff()
+}
+`,
+    });
+    const linksOf = async (local: string) => {
+      const scan = await scanFiles(files(local));
+      try {
+        return (scan.summary.symbolLinks ?? []).filter((l) => l.callName === "desc.match.Kickoff").map((l) => `${l.targetSymbol}:${l.confidence}`);
+      } finally {
+        await scan.done();
+      }
+    };
+    expect(await linksOf("")).toEqual([]);
+    expect(await linksOf("\tmatch := &Match{}\n\t_ = match\n")).toEqual(["Match.Kickoff:INFERRED"]);
+  });
+});
+
 /** (real-repo FP) a library generic call writing its result as a type argument (`lo.ErrorsAs[*Foul](err)`) types the first result. */
 describe("a Go library generic call that writes its result type", () => {
   const files = {
