@@ -36,7 +36,7 @@ each(["home"], function (side, whistle) { whistle(side); });
     } finally { await scan.done(); }
   });
 
-  it("keeps a destructured parameter, which names a property of the value handed in (real-repo FP)", async () => {
+  it("keeps a shorthand destructured parameter, which names the property it binds, and drops a renamed one (real-repo FP)", async () => {
     const scan = await scanFiles({
       "squad.js": `export const pickSquad = (x) => x;
 `,
@@ -57,22 +57,30 @@ test("publishes the squad", () => {
     return result;
   });
 });
+function whistle(x) { return x; }
+fixture(({ chain: whistle }) => whistle());
 `,
     });
     try {
       const calls = linksOf(scan.summary, "match.js");
       expect(calls.some((l) => l.callName === "pickSquad" && l.targetSymbol === "pickSquad")).toBe(true);
       expect(calls.some((l) => l.callName === "publish")).toBe(true);
+      // A renamed property is a value handed in, never the module function of the local's name.
+      expect(calls.filter((l) => l.callName === "whistle")).toEqual([]);
     } finally { await scan.done(); }
   });
 
-  it("keeps a call of a local the callback assigns over its parameter (real-repo FP)", async () => {
+  it("keeps a call of a local the callback, or a function nearer than it, assigns over its parameter (real-repo FP)", async () => {
     const scan = await scanFiles({
       "locale.js": `wrap(function (e, t, r) { var r = function (n) { return n; }, o = function (n) { return function (a) { return r(a); }; }; return o; });
+`,
+      "bundle.js": `load({ 7: function (e, t, r) { !function (a, b) { b(1); }(0, function (e) { var t = 1, r = function (n) { return n; }, o = function (n) { return function (a) { return r(a); }; }; return o; }); } });
 `,
     });
     try {
       expect(linksOf(scan.summary, "locale.js").some((l) => l.callName === "r" && l.targetSymbol.endsWith("r"))).toBe(true);
+      // A nearer function's `var` binds the name before the outer factory's parameter does.
+      expect(linksOf(scan.summary, "bundle.js").some((l) => l.callName === "r" && l.targetSymbol.endsWith("r"))).toBe(true);
     } finally { await scan.done(); }
   });
 

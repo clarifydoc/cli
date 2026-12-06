@@ -22,9 +22,9 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
+let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
 const memo = (node: Node) => {
-  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() };
+  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() };
   return cache;
 };
 
@@ -309,27 +309,40 @@ export function parameterAround(site: Node, name: string): boolean {
 export function callbackParameterAt(site: Node, name: string): boolean {
   if (name.includes(".")) return false;
   for (let p = site.parent; p; p = p.parent) {
+    // A `let`/`const`/`var` directly in a block between the call and the parameter binds the name, a function value too.
+    if (p.type === "statement_block" && boundInBlock(p).has(name)) return false;
     if (!FUNCTION_BOUNDARIES.has(p.type)) continue;
     const symbol = SYMBOL_BOUNDARIES.has(p.type) || p.parent?.type === "variable_declarator";
-    // A destructured parameter names a property of the value handed in (`then(({ kickoff }) => kickoff())` takes a
-    // module's export), and a `var` of the name in the body is a local the function assigns: neither is a value handed in.
-    if (parametersOnce(p).has(name)) return !symbol && !injectedFactory(p) && plainParameter(p, name) && !varsOf(p, true).has(name);
-    if (declaredFunctionsOnce(p).has(name)) return false;
+    // A shorthand destructured parameter names the property it binds (`then(({ kickoff }) => kickoff())` takes a module's
+    // export), and a `var` of the name in the body is a local the function assigns: neither is a value handed in. A renamed
+    // one (`({ chain: t }) => t()`) is.
+    if (parametersOnce(p).has(name)) return !symbol && !injectedFactory(p) && !shorthandParameter(p, name) && !varsOf(p, true).has(name);
+    // A nearer function declaring the name (`function (e) { var r = function () {}; … r(x) }` inside a factory taking `r`).
+    if (declaredFunctionsOnce(p).has(name) || varsOf(p, true).has(name)) return false;
   }
   return false;
 }
 
-/** True where `fn` takes `name` as a parameter of its own name (`name`, `name = x`, `...name`), not destructured from one. */
-function plainParameter(fn: Node, name: string): boolean {
+/** The names the declarations directly in `block` bind, function values included. */
+function boundInBlock(block: Node): Set<string> {
+  const m = memo(block);
+  const hit = m.allBlocks.get(block.id);
+  if (hit) return hit;
+  const out = new Set<string>();
+  for (const stmt of block.namedChildren) {
+    if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") declaratorNames(stmt, out, true);
+  }
+  m.allBlocks.set(block.id, out);
+  return out;
+}
+
+/** True where `fn` binds `name` through a shorthand destructured property (`{ name }`, `{ name = x }`), at any depth. */
+function shorthandParameter(fn: Node, name: string): boolean {
   const list = fn.childForFieldName("parameters") ?? fn.childForFieldName("parameter");
-  if (!list) return false;
-  if (list.type === "identifier") return list.text === name;
-  return list.namedChildren.some((p) => {
-    let n: Node | null = p.childForFieldName("pattern") ?? p;
-    if (n.type === "assignment_pattern") n = n.childForFieldName("left");
-    else if (n.type === "rest_pattern") n = n.namedChildren[0] ?? null;
-    return n?.type === "identifier" && n.text === name;
-  });
+  if (!list || list.type === "identifier") return false;
+  const walk = (n: Node): boolean =>
+    n.type === "shorthand_property_identifier_pattern" ? n.text === name : !FUNCTION_BOUNDARIES.has(n.type) && n.namedChildren.some(walk);
+  return walk(list);
 }
 
 /**
