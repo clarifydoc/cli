@@ -32,6 +32,18 @@ function closeOf(line: string, from: number): number {
   return -1;
 }
 
+/**
+ * The class a whole initializer constructs: `new Club(x)`, `new Club(x) { … }`, with a `;` or a comment after it. Null when the
+ * expression goes on (`new ClubBuilder().build()`, `new Club() as Other`, `?:`, `+`) or does not close on its line.
+ */
+export function constructedClass(init: string): string | null {
+  const m = /^new\s+(?:[A-Za-z_]\w*\.)*([A-Z]\w*)\s*\(/.exec(init);
+  if (!m) return null;
+  const close = closeOf(init, m[0].length);
+  if (close < 0) return null;
+  return /^\s*(?:\{|;|\/\/|\/\*|$)/.test(init.slice(close + 1)) ? m[1]! : null;
+}
+
 /** One argument's kind: a literal's type, `new Club(…)` its class, a variable `@name`; `?` for anything else. */
 function argKind(arg: string): string {
   const text = arg.trim();

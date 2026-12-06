@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { analyzeEach, scanFiles } from "../../../core/scan-testkit.js";
-import { constructionArguments } from "./construction-args.js";
+import { constructedClass, constructionArguments } from "./construction-args.js";
 
 const FILES = {
   "pom.xml": "<project></project>\n",
@@ -78,6 +78,16 @@ describe("Groovy construction arguments (E-637)", () => {
     } finally {
       await scan.done();
     }
+  });
+
+  it("types a def initializer only when the construction is the whole expression", () => {
+    expect(constructedClass(`new Club()`)).toBe("Club");
+    expect(constructedClass(`new league.Club(1, "a") { }`)).toBe("Club");
+    expect(constructedClass(`new Club() // home`)).toBe("Club");
+    expect(constructedClass(`new ClubBuilder().build()`)).toBeNull();
+    expect(constructedClass(`new ClubBuilder() as Club`)).toBeNull();
+    expect(constructedClass(`new Club() ?: other`)).toBeNull();
+    expect(constructedClass(`new Club(`)).toBeNull();
   });
 
   it("states no count for named arguments, a spread or a construction that continues on the next line", () => {

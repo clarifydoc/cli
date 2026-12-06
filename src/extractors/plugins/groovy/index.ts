@@ -3,7 +3,7 @@ import { extractClassesWithSpec, findEndLine, splitBracketedArgs, type CallPatte
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
 import { markSpockTests } from "./spock.js";
-import { GROOVY_CONSTRUCTION } from "./construction-args.js";
+import { GROOVY_CONSTRUCTION, constructedClass } from "./construction-args.js";
 
 /**
  * Groovy regex spec (Grails, Spock, Gradle-free Groovy, Jenkins pipelines).
@@ -67,7 +67,7 @@ function buildField(m: RegExpMatchArray): PropertyInfo | null {
   const prop: PropertyInfo = {
     name,
     // An untyped property takes the class its initializer constructs (`def made = new Club()`).
-    type: rawType === "def" ? /^new\s+([A-Z]\w*)\s*\(/.exec(m[5] ?? "")?.[1] ?? null : rawType.replace(/\s+/g, ""),
+    type: rawType === "def" ? constructedClass(m[5] ?? "") : rawType.replace(/\s+/g, ""),
     visibility: /\bprivate\b/.test(mods) ? "private" : /\bprotected\b/.test(mods) ? "protected" : "public",
     isStatic: /\bstatic\b/.test(mods),
     isReadonly: /\bfinal\b/.test(mods),
