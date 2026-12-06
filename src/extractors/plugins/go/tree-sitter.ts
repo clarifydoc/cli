@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { normalizeSource } from "../../../parsers/normalize-source.js";
-import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
+import type { PatternCallName } from "../shared/antlr-calls.js";
+import { recordGoCalls } from "./record-calls.js";
 
 /**
  * Go's functions and calls read with tree-sitter-go inside one WebAssembly module (`native/go-reader/`, Rust): the
@@ -149,10 +150,10 @@ export function readGoTreeSitter(source: string): ParsedStructure {
   const raw = readRaw(normalizeSource(source));
   if (raw.e > 0) return { functions: [], topLevelCalls: [], syntaxErrors: raw.e };
   const functions: ParsedFunctionSpan[] = (raw.f ?? []).map((f) => {
-    const span: ParsedFunctionSpan = { name: f.n, line: f.l, endLine: f.el, calls: withPassedValues(recordPatternCalls(f.c as PatternCallName[], undefined, false, true), f.p) };
+    const span: ParsedFunctionSpan = { name: f.n, line: f.l, endLine: f.el, calls: withPassedValues(recordGoCalls(f.c as PatternCallName[]), f.p) };
     if (f.v.length > 0) span.valueFlow = f.v;
     return span;
   });
   const moduleValueFlow = raw.m ?? [];
-  return { functions, topLevelCalls: recordPatternCalls((raw.t ?? []) as PatternCallName[], undefined, false, true), syntaxErrors: 0, ...(moduleValueFlow.length > 0 ? { moduleValueFlow } : {}) };
+  return { functions, topLevelCalls: recordGoCalls((raw.t ?? []) as PatternCallName[]), syntaxErrors: 0, ...(moduleValueFlow.length > 0 ? { moduleValueFlow } : {}) };
 }

@@ -14,6 +14,19 @@ import { withHeadPathNames } from "./head-paths.js";
 import { bracketDelta, goContainerResult, goResultTextAt, goResultTypes, splitGoStatements, splitGoTopLevel, stripGoComment } from "./syntax.js";
 import { matchingParen } from "../shared/text-scan.js";
 
+/** Go string and rune literals, blanked so a call written inside one is not read. */
+const GO_LITERAL = /"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g;
+
+/** Line `ln` (1-based) as code: its comment cut and its literals blanked. */
+function codeOfLine(lines: readonly string[], ln: number): string {
+  return stripGoComment(lines[ln - 1] ?? "").replace(GO_LITERAL, '""');
+}
+
+/** A call of `member` on the bare name `name` (`name.member(`, `name . member (`), never on a longer chain. */
+function callSiteRegex(name: string, member: string): RegExp {
+  return new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*\\.\\s*${escapeRegex(member)}\\s*\\(`);
+}
+
 /**
  * Go types as the linker needs them. Go declares methods OUTSIDE the type, in
  * any file of the package, so the generic class pass sees structs without
@@ -250,7 +263,7 @@ function typeShadowedCalls(lines: readonly string[], fn: FunctionInfo, name: str
   const signature = lines.slice(fn.line - 1, fn.line + 2).join(" ");
   let depth = 0;
   for (let ln = fn.line; ln <= fn.endLine; ln++) {
-    const code = stripGoComment(lines[ln - 1] ?? "").replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""');
+    const code = codeOfLine(lines, ln);
     const start = depth;
     if (ln > fn.line && decl.test(code)) {
       const header = /^\s*(?:for|if|switch|select)\b/.test(code);
@@ -291,11 +304,11 @@ function typeShadowedCalls(lines: readonly string[], fn: FunctionInfo, name: str
     apply(call, seenAt(call.line));
     // One row stands for every call of the name in the function, but the sites do not all see one declaration: a
     // call outside the shadowing block and one inside it are two rows, each with the type it sees.
-    const site = new RegExp(`(?<![\\w.])${name}\\s*\\.\\s*${parts[1]}\\s*\\(`);
+    const site = callSiteRegex(name, parts[1]!);
     const have = new Set<string | null>([seenAt(call.line)]);
     for (let ln = fn.line + 1; ln <= fn.endLine; ln++) {
       if (ln === call.line) continue;
-      const code = stripGoComment(lines[ln - 1] ?? "").replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""');
+      const code = codeOfLine(lines, ln);
       const m = site.exec(code);
       if (!m) continue;
       const type = seenAt(ln);
@@ -636,17 +649,26 @@ function typeSwitchCalls(lines: readonly string[], fn: FunctionInfo): void {
     // several types or none keeps the untyped row it had).
     const typeAt = (line: number): string | null => spans.find((s) => line >= s.from && line <= s.to)?.type ?? null;
     const added: CallInfo[] = [];
+    // The clause lines are read once per switch, and one site pattern per member.
+    const sites = new Map<string, RegExp>();
+    const cleaned = new Map<number, string>();
+    const cleanLine = (at: number): string => {
+      let code = cleaned.get(at);
+      if (code === undefined) cleaned.set(at, (code = codeOfLine(lines, at)));
+      return code;
+    };
     for (const call of fn.calls) {
       const parts = call.name.split(".");
       if (parts.length !== 2 || parts[0] !== name || call.receiverType || call.line <= ln || call.line > end) continue;
       const own = typeAt(call.line);
       if (own) call.receiverType = own;
-      const site = new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*\\.\\s*${escapeRegex(parts[1]!)}\\s*\\(`);
+      let site = sites.get(parts[1]!);
+      if (!site) sites.set(parts[1]!, (site = callSiteRegex(name, parts[1]!)));
       const have = new Set<string>(own ? [own] : []);
       for (const span of spans) {
         if (have.has(span.type)) continue;
         for (let at = span.from; at <= span.to; at++) {
-          const m = site.exec(stripGoComment(lines[at - 1] ?? "").replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""'));
+          const m = site.exec(cleanLine(at));
           if (!m) continue;
           have.add(span.type);
           const extra: CallInfo = { ...call, line: at, column: m.index, receiverType: span.type };

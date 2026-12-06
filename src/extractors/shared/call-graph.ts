@@ -702,11 +702,14 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         const handed = hooks!.argsOf?.(n);
         return handed ? `${nm}\0(${handed.join(",")})` : nm;
       };
+      // A bare name bound by a parameter of the callback the module runs in place is its own claim, asked once.
+      const onCallback = !!name && !key && callbackBound(node, name);
+      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") : "";
       if (name && key && !seen.has(`${name}\0${key}`)) {
         seen.add(`${name}\0${key}`);
         results.push({ name, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, key });
-      } else if (name && !key && !seen.has(handedKey(node, name) + (callbackBound(node, name) ? "\0callback" : ""))) {
-        seen.add(handedKey(node, name) + (callbackBound(node, name) ? "\0callback" : ""));
+      } else if (name && !key && !seen.has(claim)) {
+        seen.add(claim);
         const call: CallInfo = {
           name,
           kind: "internal",
@@ -716,7 +719,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         };
         // A parameter of the callback the module runs in place (`each(list, function (side, referee) { referee(side); })`) is a
         // value handed in, as in a function body.
-        if (callbackBound(node, name)) { call.boundLocally = true; call.callbackParam = true; }
+        if (onCallback) { call.boundLocally = true; call.callbackParam = true; }
         // Same rules as `extractCalls`: a lookup chained into the call names
         // its receiver; a noise-named member call is held for the
         // typed-receiver pass rather than dropped.

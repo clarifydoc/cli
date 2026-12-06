@@ -118,7 +118,7 @@ export function declarationsWithDefaults(text: string): DefaultedDeclaration[] {
 
 const keyOf = (params: readonly ParamInfo[]): string => params.map((p) => cppOverloadTypeKey(p.type ?? "") || "_").join(",");
 
-/** The class of `header` named `name` that declares methods (not an out-of-line stub), if any. */
+/** The line spans of the classes of `a` that declare methods (not out-of-line stubs), only those named `name` when given. */
 const classSpans = (a: FileAnalysis, name?: string): Array<[number, number]> => a.classes.filter((c) => !c.extension && (name === undefined || c.name === name)).map((c) => [c.line, c.endLine]);
 
 export const cppDeclaredDefaultsPass: ProjectPass = {
@@ -162,7 +162,7 @@ export const cppDeclaredDefaultsPass: ProjectPass = {
           const found = ix.get(fn.name);
           if (!found) continue;
           const key = keyOf(fn.params);
-          const spans = owner === undefined ? classSpans(holder) : classSpans(holder, owner);
+          const spans = classSpans(holder, owner);
           for (const d of found) {
             if (d.params.length !== fn.params.length || keyOf(d.params) !== key) continue;
             if (src === a.filePath && d.line >= fn.line) continue;

@@ -10676,7 +10676,7 @@ function writtenFromLibrary(ctx: LinkContext, declared: { type: string; file: st
   for (let m = qualifier.exec(declared.type); m && holder && !library; m = qualifier.exec(declared.type)) library = headNamesForeignPackage(holder, m[1]!, ctx);
   if (!library) return false;
   if (!target) return true;
-  if (new RegExp(`(?<![\\w.])${escapeRegex(target)}(?![\\w])`).test(declared.type)) return false;
+  if (perTypeName(TARGET_WORD_PATTERNS, target, (t) => new RegExp(`(?<![\\w.])${escapeRegex(t)}(?![\\w])`)).test(declared.type)) return false;
   const builds = (f: { returnType?: string | null; declaredReturn?: string | null; calls: CallInfo[] }): boolean =>
     (f.declaredReturn ?? f.returnType)?.trim() === declared.type.trim() && f.calls.some((c) => c.construction === "literal" && c.name.split(".").pop() === target);
   return !(holder?.functions.some(builds) || holder?.classes.some((c) => c.methods.some(builds)));
@@ -12483,6 +12483,8 @@ function returnedPoint(
 
 /** Patterns that depend only on a type's name, compiled once per name (none is global: `exec`/`test` keep no state). */
 const LIBRARY_HEAD_PATTERNS = new Map<string, RegExp>();
+/** `perTypeName` cache: the type name as a whole word, not a qualifier's tail (`writtenFromLibrary`). */
+const TARGET_WORD_PATTERNS = new Map<string, RegExp>();
 const PACKAGE_HEAD_PATTERNS = new Map<string, RegExp>();
 const ALIAS_TARGET_PATTERNS = new Map<string, RegExp>();
 function perTypeName(cache: Map<string, RegExp>, typeName: string, build: (typeName: string) => RegExp): RegExp {
@@ -13373,13 +13375,13 @@ function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: reado
   const relative = !!manifestFor(analysis.language as Language)?.nestedPackageLookup;
   const own = relative ? analysis.packageName?.split(".") ?? [] : [];
   const roots = relative ? [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...analysis.imports.filter((i) => i.isNamespace).map((i) => i.source)] : [""];
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  const byFile = analysisByFileOf(ctx);
   for (let k = names.length - 1; k >= 1; k--) {
     const owner = names[k]!;
     if (!/^[A-Z]/.test(owner) || !names.slice(k + 1).every((p) => /^[A-Z]/.test(p))) continue;
     const qualifier = names.slice(0, k).join(".");
     const wanted = new Set(roots.map((r) => (r ? `${r}.${qualifier}` : qualifier)));
-    const declaring = (ctx.classNameIndex.get(owner) ?? []).filter((f) => wanted.has(ctx.analysisByFile!.get(f)?.packageName ?? "\0") && ctx.classAt.has(memberKey(f, owner)));
+    const declaring = (ctx.classNameIndex.get(owner) ?? []).filter((f) => wanted.has(byFile.get(f)?.packageName ?? "\0") && ctx.classAt.has(memberKey(f, owner)));
     if (declaring.length === 0) continue;
     const near = declaring.filter((f) => ctx.projectOf.get(f) === analysis.projectId);
     const files = near.length > 0 ? near : declaring;

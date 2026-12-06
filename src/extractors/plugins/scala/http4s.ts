@@ -42,6 +42,11 @@ interface ConstructionFact {
   arity: number;
   named: Record<string, string>;
 }
+/** A router a binding's right side names (`Cls(args).routes`), with the construction it was built from. */
+interface BoundRouter {
+  callee: string;
+  made?: ConstructionFact;
+}
 /** The arguments of the call opened at `text[open]`: how many, and the string literals given by name. */
 function argumentsOf(text: string, open: number): { arity: number; named: Record<string, string> } | null {
   const close = closeOfText(text, open);
@@ -495,7 +500,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
     };
     /** The names a function's mounts and compositions use, by function: a composition val none of them names is what the function hands on. */
     const mentioned = new Set<string>();
-    const emit = (line: number, callee: string, prefix: string, unresolved?: string, made?: { cls: string; arity: number; named: Record<string, string> }): void => {
+    const emit = (line: number, callee: string, prefix: string, unresolved?: string, made?: ConstructionFact): void => {
       const owner = ownerAt(line);
       const around = innermost("def", line);
       if (around) mentioned.add(`${around.start}:${callee}`);
@@ -847,7 +852,7 @@ function readRouterMounts(
 }
 
 /** `def apply(...): HttpRoutes[F] = new ClubRoutes[F](...).routes`, `def matches: HttpRoutes[F] = MatchRoutes(x)` — a function that only hands another's router on. */
-function readRelays(code: readonly string[], kept: readonly string[], decls: readonly Decl[], ownerAt: (i: number) => string | null, emit: (line: number, callee: string, prefix: string, unresolved?: string, made?: { cls: string; arity: number; named: Record<string, string> }) => void): void {
+function readRelays(code: readonly string[], kept: readonly string[], decls: readonly Decl[], ownerAt: (i: number) => string | null, emit: (line: number, callee: string, prefix: string, unresolved?: string, made?: ConstructionFact) => void): void {
   for (const d of decls) {
     if (d.kind !== "def") continue;
     const head = code.slice(d.start, Math.min(d.end, d.start + 8)).join("\n");
@@ -866,7 +871,7 @@ function readRelays(code: readonly string[], kept: readonly string[], decls: rea
  * The routers a relay builds in a for-comprehension or a block and applies to the request: `part = new ClubRoutes(x)`,
  * `routes = part.routes`, `resp <- routes(req)` hands `ClubRoutes.routes` on; a binding is a type's member or a call's result.
  */
-function boundRouters(rhs: string): Array<{ callee: string; made?: { cls: string; arity: number; named: Record<string, string> } }> {
+function boundRouters(rhs: string): BoundRouter[] {
   const bound = new Map<string, string>();
   for (const line of rhs.split("\n")) {
     const m = /^\s*(?:val\s+)?([a-z]\w*)\s*=(?![=>])(.+)$/.exec(line);
@@ -878,20 +883,22 @@ function boundRouters(rhs: string): Array<{ callee: string; made?: { cls: string
     return made ? made[1]! : null;
   };
   /** What the binding's constructor call gives: its class, argument count and named literals. */
-  const madeOf = (name: string): { cls: string; arity: number; named: Record<string, string> } | undefined => {
+  const madeOf = (name: string): ConstructionFact | undefined => {
     const text = bound.get(name) ?? "";
     const made = MADE_BOUND_RE.exec(text);
     const args = made ? argumentsOf(text, made[0].length - 1) : null;
     return made && args ? { cls: made[1]!, ...args } : undefined;
   };
-  const out: Array<{ callee: string; made?: { cls: string; arity: number; named: Record<string, string> } }> = [];
+  const out: BoundRouter[] = [];
   for (const [name, value] of bound) {
     // Only a binding the relay applies to a request is a router it hands on.
     if (!new RegExp(`\\b${escapeRegex(name)}\\s*(?:\\.run\\s*)?\\(\\s*\\w+\\s*\\)`).test(rhs)) continue;
     const member = /^([a-z]\w*)\.(\w+)$/.exec(value);
     const type = member ? typeOf(member[1]!) : null;
-    if (member && type) out.push({ callee: `${type}.${member[2]}`, ...(madeOf(member[1]!) ? { made: madeOf(member[1]!)! } : {}) });
-    else out.push(...mountCallees(value).map((callee) => ({ callee })));
+    if (member && type) {
+      const made = madeOf(member[1]!);
+      out.push({ callee: `${type}.${member[2]}`, ...(made ? { made } : {}) });
+    } else out.push(...mountCallees(value).map((callee) => ({ callee })));
   }
   return out;
 }

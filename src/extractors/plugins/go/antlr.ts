@@ -22,7 +22,8 @@ import {
   VarSpecContext,
 } from "../../../parsers/antlr/go/GoParser.js";
 import { parseWithAntlr } from "../../../parsers/antlr/run.js";
-import { patternCallName, recordPatternCalls, type CalleeSegment, type PatternCallName } from "../shared/antlr-calls.js";
+import { patternCallName, type CalleeSegment, type PatternCallName } from "../shared/antlr-calls.js";
+import { recordGoCalls } from "./record-calls.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { goFlowFileFacts, goValueFlow, type GoFlowEnv } from "./value-flow.js";
 
@@ -83,7 +84,7 @@ export function readGo(source: string): ParsedStructure {
       collectCalls(child, found, undefined, scope);
       // A declaration ends at its body's `}`, or at its signature when it has none.
       const endLine = child.stop?.line ?? child.start!.line;
-      const span: ParsedFunctionSpan = { name: name.text ?? "", line: child.start!.line, endLine, calls: withPassedValues(recordPatternCalls(found, undefined, false, true), [child]) };
+      const span: ParsedFunctionSpan = { name: name.text ?? "", line: child.start!.line, endLine, calls: withPassedValues(recordGoCalls(found), [child]) };
       addValueFlow(span, [child], scope, env, moduleValueFlow);
       functions.push(span);
     } else if (child instanceof DeclarationContext && child.varDecl()) {
@@ -95,7 +96,7 @@ export function readGo(source: string): ParsedStructure {
       collectCalls(child as ParserRuleContext, topLevel);
     }
   }
-  return { functions, topLevelCalls: recordPatternCalls(topLevel, undefined, false, true), syntaxErrors: errors, ...(moduleValueFlow.length > 0 ? { moduleValueFlow } : {}) };
+  return { functions, topLevelCalls: recordGoCalls(topLevel), syntaxErrors: errors, ...(moduleValueFlow.length > 0 ? { moduleValueFlow } : {}) };
 }
 
 /** What the value-flow reading needs of the whole file: package variables, function types and function-typed fields. */
@@ -150,7 +151,7 @@ function varFunction(spec: VarSpecContext, out: PatternCallName[], env: GoFlowEn
   const found: PatternCallName[] = [];
   const scope = callScope(literals);
   for (const literal of literals) collectCalls(literal, found, undefined, scope);
-  const span: ParsedFunctionSpan = { name: name.text ?? "", line: name.line, endLine: spec.stop?.line ?? name.line, calls: withPassedValues(recordPatternCalls(found, undefined, false, true), literals) };
+  const span: ParsedFunctionSpan = { name: name.text ?? "", line: name.line, endLine: spec.stop?.line ?? name.line, calls: withPassedValues(recordGoCalls(found), literals) };
   addValueFlow(span, literals, scope, env, module);
   return span;
 }
