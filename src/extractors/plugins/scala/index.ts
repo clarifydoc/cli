@@ -104,11 +104,22 @@ function declarationHeader(lines: string[], startIdx: number): string {
 function parseScalaParam(paramText: string): ParamInfo | null {
   const text = paramText.trim().replace(/^(?:implicit|using|given)\s+/, "").replace(/^(?:val|var)\s+/, "");
   if (!text) return null;
-  const m = text.match(/^([a-zA-Z_]\w*)\s*:\s*([^=]+?)\s*(?:=\s*(.+))?$/);
-  if (!m) return /^[a-zA-Z_]\w*$/.test(text) ? { name: text, type: null, defaultValue: null } : null;
-  const type = m[2]!.trim();
+  const head = text.match(/^([a-zA-Z_]\w*)\s*:\s*(.+)$/s);
+  if (!head) return /^[a-zA-Z_]\w*$/.test(text) ? { name: text, type: null, defaultValue: null } : null;
+  // The default starts at the first `=` outside brackets that is no part of `=>` (`f: Int => Int`, `g: => Int`).
+  const rest = head[2]!;
+  let at = -1;
+  for (let i = 0, depth = 0; i < rest.length && at < 0; i++) {
+    const ch = rest[i];
+    if (ch === "[" || ch === "(") depth++;
+    else if (ch === "]" || ch === ")") depth--;
+    else if (ch === "=" && depth === 0 && rest[i + 1] !== ">" && rest[i - 1] !== "<" && rest[i - 1] !== ">" && rest[i - 1] !== "!") at = i;
+  }
+  const type = (at < 0 ? rest : rest.slice(0, at)).trim();
+  const defaultValue = at < 0 ? null : rest.slice(at + 1).trim() || null;
+  if (!type) return null;
   // `xs: Int*` takes any number of arguments.
-  return { name: m[1]!, type, defaultValue: m[3]?.trim() ?? null, ...(type.endsWith("*") ? { variadic: true } : {}) };
+  return { name: head[1]!, type, defaultValue, ...(type.endsWith("*") ? { variadic: true } : {}) };
 }
 
 /**

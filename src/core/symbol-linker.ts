@@ -2130,6 +2130,17 @@ function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: Class
 function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
   if (!site.fn.localTypes?.some((l) => l.name === name && l.from && !l.type)) return "?";
   const analysis = ctx.analysisAt?.get(link.sourceFile);
+  // An awaited local binds what the effect holds: a generic result the language's async types did not unwrap
+  // (`Box[Update]`, a project's own wrapper) holds an element this reading cannot name.
+  const awaitedLocal = site.fn.localTypes?.find((l) => l.name === name && l.from && !l.type && l.awaited);
+  if (awaitedLocal && analysis) {
+    const chain = receiverChainOf(`${awaitedLocal.from}.x`, analysis.language);
+    const declared = chain && chain.length >= 1 && chain.length <= MAX_RECEIVER_CHAIN + 1 ? chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", chain, 0) : null;
+    if (!declared) return "?";
+    const written = declared.type.trim();
+    const asyncTypes = pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes;
+    if (/[<[]/.test(written) && awaitedType(written, asyncTypes) === written) return "?";
+  }
   const point = analysis ? scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name) : null;
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
 }

@@ -19,7 +19,16 @@ object Results {
   def label(text: String): String = text
   def label(n: Int): String = n.toString
   def total(xs: Int*): Int = xs.sum
+  def outcome(r: Update, msg: String): Result = ???
+  def outcome(r: Box[Update], msg: String): Result = ???
+  def apply2(f: Int => Int): Int = f(1)
+  def apply2(s: String): Int = 0
+  def fn(f: Int => Int): Int = f(1)
+  def fn(f: Int => Int, g: Int): Int = f(g)
 }
+
+final case class Update(n: Int)
+final case class Box[A](value: A)
 
 sealed trait AddResult
 sealed trait UpdateResult
@@ -30,6 +39,10 @@ final case class Result(ok: Boolean)
 trait League[F[_]] {
   def update(club: String): F[UpdateResult]
   def add(club: String): F[AddResult]
+}
+
+class Boxed {
+  def find(club: String): Box[Update] = ???
 }
 `,
   "src/main/scala/league/Routes.scala": `package league
@@ -43,6 +56,13 @@ class Routes[F[_]](league: League[F]) {
   }
   def unknown(club: String) = {
     for { res <- outside.run(club) } yield Results.outcome(res, "Other")
+  }
+  def boxed(club: String, svc: Boxed) = {
+    for { r <- svc.find(club) } yield Results.outcome(r, "x")
+  }
+  def lambdas() = {
+    Results.apply2(x => x + 1)
+    Results.fn(x => x + 1)
   }
   def counts() = {
     Results.tally(1)
@@ -74,6 +94,17 @@ describe("Scala overloads", () => {
   it("rests an untyped argument's link on one of the tied overloads, AMBIGUOUS", () => {
     const [link] = from("Routes.unknown");
     expect(link!.confidence).toBe("AMBIGUOUS");
+  });
+
+  it("never types a generator's binding by a project-declared wrapper's whole type", () => {
+    const [link] = from("Routes.boxed");
+    expect(link?.targetSymbol).not.toBe("Results.outcome(Box,String)");
+    expect(link?.confidence).toBe("AMBIGUOUS");
+  });
+
+  it("picks the overload a lambda argument and a function-typed parameter name", () => {
+    const targets = from("Routes.lambdas").map((l) => l.targetSymbol).sort();
+    expect(targets).toEqual(["Results.apply2(Int=>Int)", "Results.fn(Int=>Int)"]);
   });
 
   it("picks by count, by a literal's type, and takes a repeated parameter", () => {
