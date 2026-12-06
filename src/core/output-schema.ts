@@ -109,6 +109,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   serverListens: "optional",
   projectGlobals: "optional",
   implicitMembers: "optional",
+  openNamespaces: "optional",
   storeModules: "optional",
   storeShapes: "optional",
   messageHandlers: "optional",

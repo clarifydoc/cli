@@ -108,6 +108,8 @@ export function extractWithRegex(
   if (projectGlobals && projectGlobals.length > 0) analysis.projectGlobals = projectGlobals;
   const implicitMembers = spec.extractImplicitMembers?.(lines, filePath);
   if (implicitMembers && implicitMembers.length > 0) analysis.implicitMembers = implicitMembers;
+  const openNamespaces = spec.extractOpenNamespaces?.(lines);
+  if (openNamespaces && openNamespaces.length > 0) analysis.openNamespaces = openNamespaces;
   const packageClause = spec.extractPackageClause?.(lines);
   if (packageClause) analysis.packageClause = packageClause;
   const messageHandlers = spec.extractMessageHandlers?.(lines);

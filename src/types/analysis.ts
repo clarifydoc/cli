@@ -871,6 +871,12 @@ export interface FileAnalysis {
    */
   implicitMembers?: string[];
   /**
+   * The namespaces whose module procedures the file's code reaches bare: those it sits in (every enclosing prefix of
+   * a `Namespace` block) and those it imports (`Imports League`). A namespace and one it is written under as a
+   * suffix are the same (`League` and `App.League`, a root namespace in front). Omitted where the file opens none.
+   */
+  openNamespaces?: string[];
+  /**
    * State-store modules this file registers by name (Vuex `modules: { contacts }`
    * in `createStore({…})` or in a module's own definition): the namespace a
    * dispatch key starts with → the identifier holding the module, as written.
@@ -1224,6 +1230,12 @@ export interface ProjectGlobal {
   symbol: string;
   /** The module's own name, which a qualified call may write before the procedure (`Helpers.LogIt`). */
   module?: string;
+  /**
+   * The namespace the module is declared in (VB.NET `Namespace League` around a `Module`), as written, nested names joined
+   * with `.`. A caller sees the procedure bare only where the namespace is in its `FileAnalysis.openNamespaces`. Omitted
+   * for a module outside any namespace, which every file of the project sees.
+   */
+  namespace?: string;
 }
 
 export interface ModuleNameSpan {
@@ -1502,6 +1514,14 @@ export interface CallInfo {
    * (`FileAnalysis.projectGlobals`) answers it.
    */
   withMember?: true;
+  /**
+   * The call is the target of an assignment (VB6 `Goals(club) = 3`, `Set Captain(slot) = x`): a property's write
+   * accessor runs, not its read accessor. Where the callee declares `Property Get` and `Let`/`Set` twins
+   * (`FunctionInfo.accessor`), the link lands on the twin of this kind; `"object"` marks an object assignment (VB6
+   * `Set Captain(slot) = x`), which a property that has both write accessors answers with `Property Set`, any other
+   * write with `Property Let`. Omitted for a read or a call.
+   */
+  written?: true | "object";
   /**
    * The head of a dotted call is a parameter, local, loop or catch binding at this site (`function run(cache) {
    * cache.get(k) }` beside a module-level `const cache = { get() {} }`): the call is on that value, so the member
@@ -1934,6 +1954,8 @@ export interface FunctionInfo {
    * two are never overloads of `size` (`core/owner-paths.ts` leaves their ids as they are). Omitted for a method.
    */
   accessor?: "get" | "set";
+  /** With `accessor: "set"`: the write accessor takes an object (VB6 `Property Set`, against `Property Let`); an object assignment (`CallInfo.written: "object"`) lands on it. */
+  accessorObject?: true;
   /**
    * Rust: the trait this method comes from when it was declared in `impl Trait for Type` (`Named` for
    * `impl Named for Club { fn name }`). Core spells the id `Club.name(Named)` only when an inherent method of the
@@ -2448,6 +2470,13 @@ export interface PropertyInfo {
 
 export interface ClassInfo {
   name: string;
+  /**
+   * The members a framework base the project does not declare (WinForms `Form`) holds, which a bare call in this
+   * class reaches before any module procedure of the name. Stated where the plugin knows the base; a base it does
+   * not know is left unstated, and core then reads every bare call of the class as possibly the base's. Omitted
+   * for a class with no such base.
+   */
+  baseMembers?: string[];
   /**
    * The namespace the class is declared in, as the language writes it (`league::home` for a C++ class inside
    * `namespace league { namespace home {`), where a project may declare classes of one name in several namespaces.

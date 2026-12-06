@@ -1862,6 +1862,12 @@ export interface LanguagePluginManifest {
    */
   typesSpanFiles?: boolean;
   /**
+   * The language declares a property's read and write accessors as twins under one name (VB6 `Property Get` /
+   * `Property Let`) and marks `FunctionInfo.accessor` on them and `CallInfo.written` on an assignment's target: a call
+   * links to the accessor it runs (`accessorTwinLine`). Omitted where twin accessors are not told apart by the call.
+   */
+  accessorTwinsByAccess?: boolean;
+  /**
    * A type the directory does not declare is looked up beyond it, like any other language's (own file, sub-project,
    * the project's only one) — Ruby's classes and Rust's structs live in other directories of one project. With
    * `typesSpanFiles`, the same-directory declarations still lead (a reopened class, a struct and its `impl` blocks).

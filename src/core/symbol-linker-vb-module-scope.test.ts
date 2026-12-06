@@ -1,0 +1,212 @@
+import { describe, it, expect } from "vitest";
+import { buildSymbolLinks } from "./symbol-linker.js";
+import { extractWithRegex } from "./regex-extractor.js";
+import type { FileAnalysis } from "../types/analysis.js";
+
+/**
+ * Follow-ups to the VB module members: the twin of a `Property Get` / `Let` pair a read or a write reaches, the two
+ * arms of a conditional-compile block, the namespaces a Module is visible through, and a framework base's members.
+ * Real extraction, then the linker.
+ */
+
+const read = (path: string, source: string): FileAnalysis => {
+  const a = extractWithRegex(source, path, "vb");
+  a.projectId = "root";
+  return a;
+};
+const reach = (analyses: FileAnalysis[], from: string) =>
+  buildSymbolLinks(analyses).filter((l) => l.sourceSymbol === from).map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}@${l.targetLine}`).sort();
+
+describe("VB6 Property Get / Let twins", () => {
+  const bas = read("Scoreboard.bas", `Attribute VB_Name = "Scoreboard"
+Public Property Get Goals(ByVal club As String) As Long
+  Goals = 1
+End Property
+Public Property Let Goals(ByVal club As String, ByVal v As Long)
+End Property
+Public Property Get Shots() As Long
+End Property
+Public Property Let Shots(ByVal v As Long)
+End Property
+`);
+
+  it("links a read to Property Get and an assignment to the Let", () => {
+    const frm = read("Match.frm", `VERSION 5.00
+Private Sub cmdRead_Click()
+  n = Goals("home")
+End Sub
+Private Sub cmdWrite_Click()
+  Goals("home") = 3
+End Sub
+Private Sub cmdQualified_Click()
+  n = Scoreboard.Goals("away")
+End Sub
+Private Sub cmdQualifiedWrite_Click()
+  Scoreboard.Goals("away") = 1
+End Sub
+Private Sub cmdCall_Click()
+  Call Goals("home")
+End Sub
+`);
+    expect(reach([bas, frm], "cmdRead_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@2"]);
+    expect(reach([bas, frm], "cmdWrite_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@5"]);
+    expect(reach([bas, frm], "cmdQualified_Click")).toEqual(["Scoreboard.Goals -> Scoreboard.bas::Goals@2"]);
+    expect(reach([bas, frm], "cmdQualifiedWrite_Click")).toEqual(["Scoreboard.Goals -> Scoreboard.bas::Goals@5"]);
+    expect(reach([bas, frm], "cmdCall_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@2"]);
+  });
+
+  it("links a write to the Set of a property that has one, in a class module too", () => {
+    const cls = read("Squad.cls", `Attribute VB_Name = "Squad"
+Private mCaptain As Object
+Public Property Get Captain(ByVal slot As Long) As Object
+  Set Captain = mCaptain
+End Property
+Public Property Set Captain(ByVal slot As Long, ByVal v As Object)
+  Set mCaptain = v
+End Property
+Public Sub Pick()
+  Set Captain(1) = Nothing
+End Sub
+Public Sub Peek()
+  Set x = Captain(1)
+End Sub
+`);
+    expect(reach([cls], "Pick")).toEqual(["Captain -> Squad.cls::Captain@6"]);
+    expect(reach([cls], "Peek")).toEqual(["Captain -> Squad.cls::Captain@3"]);
+  });
+
+  it("tells Let from Set where a property has both: Set names the object write", () => {
+    const cls = read("Slot.cls", `Attribute VB_Name = "Slot"
+Public Property Get Value(ByVal i As Long) As Variant
+End Property
+Public Property Let Value(ByVal i As Long, ByVal v As Variant)
+End Property
+Public Property Set Value(ByVal i As Long, ByVal v As Variant)
+End Property
+Public Sub Fill()
+  Value(1) = 3
+  Set Value(2) = Nothing
+End Sub
+Public Sub Fill2()
+  Set Value(2) = Nothing
+End Sub
+`);
+    expect(reach([cls], "Fill")).toEqual(["Value -> Slot.cls::Value@4"]);
+    expect(reach([cls], "Fill2")).toEqual(["Value -> Slot.cls::Value@6"]);
+  });
+
+  it("reads the write of a With member as a write", () => {
+    const frm = read("Match.frm", `VERSION 5.00
+Private Sub cmdFill_Click()
+  With Me
+    .Goals("home") = 4
+  End With
+End Sub
+`);
+    expect(reach([bas, frm], "cmdFill_Click").length).toBeLessThanOrEqual(1);
+    expect(frm.functions[0]!.calls.find((c) => c.name === "Goals")?.written).toBe(true);
+  });
+
+  it("keeps a comparison and an argument list's own equals sign a read", () => {
+    const frm = read("Match.frm", `VERSION 5.00
+Private Sub cmdCheck_Click()
+  If Goals("home") = 3 Then n = 1
+End Sub
+Private Sub cmdWrap_Click()
+  Show Goals("home") = 3
+End Sub
+`);
+    expect(reach([bas, frm], "cmdCheck_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@2"]);
+    expect(reach([bas, frm], "cmdWrap_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@2"]);
+  });
+});
+
+describe("VB conditional compilation arms", () => {
+  it("ends a header that stands alone in its arm there, so the twin is no nested function and the next one is not either", () => {
+    const bas = read("Pointers.bas", `Attribute VB_Name = "Pointers"
+#If Win64 Then
+Public Function LoWord(ByVal v As LongLong) As Long
+#Else
+Public Function LoWord(ByVal v As Long) As Long
+#End If
+  LoWord = v And &HFFFF&
+End Function
+
+Public Function HiWord(ByVal v As Long) As Long
+  HiWord = v
+End Function
+`);
+    expect(bas.functions.map((f) => f.name)).toEqual(["LoWord", "LoWord", "HiWord"]);
+    expect(bas.functions.map((f) => f.endLine)).toEqual([3, 8, 12]);
+    expect(buildSymbolLinks([bas]).length).toBe(0);
+    expect(bas.projectGlobals?.map((g) => g.name).sort()).toEqual(["HiWord", "LoWord", "LoWord"]);
+    const frm = read("Match.frm", "VERSION 5.00\nPrivate Sub cmdGo_Click()\n  n = HiWord(1)\nEnd Sub\n");
+    expect(reach([bas, frm], "cmdGo_Click")).toEqual(["HiWord -> Pointers.bas::HiWord@10"]);
+  });
+
+  it("keeps an inner #Else of a function's body out of the block count", () => {
+    const bas = read("Pointers.bas", `Attribute VB_Name = "Pointers"
+Public Function Wide(ByVal v As Long) As Long
+#If Win64 Then
+  Wide = 1
+#Else
+  Wide = 2
+#End If
+End Function
+Public Function Narrow() As Long
+End Function
+`);
+    expect(bas.functions.map((f) => [f.name, f.endLine])).toEqual([["Wide", 8], ["Narrow", 10]]);
+  });
+});
+
+describe("VB.NET Module namespaces", () => {
+  const module = read("Rules.vb", `Namespace League
+    Public Module Rules
+        Public Sub Whistle()
+        End Sub
+    End Module
+End Namespace
+`);
+  const global = read("Plain.vb", `Public Module Plain
+    Public Sub Cheer()
+    End Sub
+End Module
+`);
+
+  it("links a caller that imports the namespace or sits inside it, and no other", () => {
+    const imports = read("A.vb", "Imports League\nPublic Class A\n    Public Sub Run()\n        Whistle()\n        Rules.Whistle()\n    End Sub\nEnd Class\n");
+    const inside = read("B.vb", "Namespace League.Home\n    Public Class B\n        Public Sub Run()\n            Whistle()\n        End Sub\n    End Class\nEnd Namespace\n");
+    const rooted = read("C.vb", "Imports App.League\nPublic Class C\n    Public Sub Run()\n        Whistle()\n    End Sub\nEnd Class\n");
+    const neither = read("D.vb", "Imports System.IO\nPublic Class D\n    Public Sub Run()\n        Whistle()\n        Cheer()\n    End Sub\nEnd Class\n");
+    const all = [module, global, imports, inside, rooted, neither];
+    expect(reach(all, "A.Run")).toEqual(["Rules.Whistle -> Rules.vb::Rules.Whistle@3", "Whistle -> Rules.vb::Rules.Whistle@3"]);
+    expect(reach(all, "B.Run")).toEqual(["Whistle -> Rules.vb::Rules.Whistle@3"]);
+    expect(reach(all, "C.Run")).toEqual(["Whistle -> Rules.vb::Rules.Whistle@3"]);
+    expect(reach(all, "D.Run")).toEqual(["Cheer -> Plain.vb::Plain.Cheer@2"]);
+  });
+
+  it("tells two modules of one member name apart by the namespace the caller opens", () => {
+    const other = read("Rally.vb", "Namespace Rally\n    Public Module Flags\n        Public Sub Whistle()\n        End Sub\n    End Module\nEnd Namespace\n");
+    const caller = read("A.vb", "Imports Rally\nPublic Class A\n    Public Sub Run()\n        Whistle()\n    End Sub\nEnd Class\n");
+    expect(reach([module, other, caller], "A.Run")).toEqual(["Whistle -> Rally.vb::Flags.Whistle@3"]);
+    const both = read("B.vb", "Imports Rally\nImports League\nPublic Class B\n    Public Sub Run()\n        Whistle()\n    End Sub\nEnd Class\n");
+    expect(reach([module, other, both], "B.Run")).toEqual([]);
+  });
+});
+
+describe("VB.NET framework base members", () => {
+  const util = read("Util.vb", "Public Module Util\n    Public Sub Show()\n    End Sub\n    Public Sub LogIt()\n    End Sub\n    Public Sub Close()\n    End Sub\nEnd Module\n");
+
+  it("links a bare module call from a class of a known framework base, except the base's own members", () => {
+    const form = read("Scoreboard.vb", "Public Class Scoreboard\n    Inherits System.Windows.Forms.Form\n    Public Sub Run()\n        LogIt()\n        Close()\n        Show()\n    End Sub\nEnd Class\n");
+    expect(reach([util, form], "Scoreboard.Run")).toEqual(["LogIt -> Util.vb::Util.LogIt@4"]);
+    const inline = read("Pitch.vb", "Public Class Pitch : Inherits Form\n    Public Sub Run()\n        LogIt()\n    End Sub\nEnd Class\n");
+    expect(reach([util, inline], "Pitch.Run")).toEqual(["LogIt -> Util.vb::Util.LogIt@4"]);
+  });
+
+  it("still links nothing from a class whose base nothing states", () => {
+    const odd = read("Odd.vb", "Public Class Odd\n    Inherits Vendor.Widgets.Gadget\n    Public Sub Run()\n        LogIt()\n    End Sub\nEnd Class\n");
+    expect(reach([util, odd], "Odd.Run")).toEqual([]);
+  });
+});

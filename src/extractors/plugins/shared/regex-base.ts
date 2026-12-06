@@ -65,6 +65,12 @@ export interface KeywordEndConfig {
   openRe: RegExp;
   /** Regex capturing the closing keyword (group 1). Must start with `^\s*`. */
   endRe: RegExp;
+  /**
+   * A line that starts the other arm of a conditional-compile block (VB `#Else`, `#ElseIf x Then`). Where the next code
+   * line repeats a header of the scanned block's kind, the scanned header is alone in its arm: only one arm is
+   * compiled, the two headers share the one body that follows the block, and the block ends before the line.
+   */
+  alternativeArmRe?: RegExp;
 }
 
 /** Additional call patterns beyond the baseline `name(` matcher. */
@@ -319,6 +325,8 @@ export interface RegexLangSpec {
   extractProjectGlobals?: (lines: string[], classes: ClassInfo[], functions: FunctionInfo[], filePath: string) => import("../../../types/analysis.js").ProjectGlobal[];
   /** Names a bare call reaches on the file's own framework type (`FileAnalysis.implicitMembers`). */
   extractImplicitMembers?: (lines: string[], filePath: string) => string[];
+  /** The namespaces whose module procedures the file reaches bare (`FileAnalysis.openNamespaces`). */
+  extractOpenNamespaces?: (lines: string[]) => string[];
   /** The name in the file's package clause, where it splits a directory's files into packages (`FileAnalysis.packageClause`). */
   extractPackageClause?: (lines: string[]) => string | null;
   /** Function values the file's module-level code holds (`HANDLERS = { save: method(:save) }`) → `FileAnalysis.moduleValueFlow`. Runs after the functions and classes are known. */
@@ -460,7 +468,7 @@ export function findEndLine(
 
   if (style === "keyword-end") {
     if (!keywordEnd) return Math.min(startIdx + 30, lines.length);
-    const { openRe, endRe } = keywordEnd;
+    const { openRe, endRe, alternativeArmRe } = keywordEnd;
 
     const startMatch = lines[startIdx].match(openRe);
     if (!startMatch) return Math.min(startIdx + 30, lines.length);
@@ -469,6 +477,9 @@ export function findEndLine(
     let depth = 1;
     for (let i = startIdx + 1; i < lines.length; i++) {
       const line = lines[i];
+      // The header stands alone in its arm: the next arm repeats a header of this kind straight away, so only one of
+      // the two is compiled and both share the body after the block. This one ends where its arm does.
+      if (depth === 1 && alternativeArmRe?.test(line) && repeatsHeader(lines, i + 1, keyword, openRe, endRe)) return i;
       const open = line.match(openRe);
       const close = line.match(endRe);
       // In VB, single-line If / For Each x In y / etc. don't open a block.
@@ -509,6 +520,16 @@ export function findEndLine(
     }
   }
   return Math.min(startIdx + 30, lines.length);
+}
+
+/** True when the first code line from `from` on (blank and `'` comment lines skipped) opens a block of `keyword` that stays open. */
+function repeatsHeader(lines: string[], from: number, keyword: string, openRe: RegExp, endRe: RegExp): boolean {
+  for (let i = from; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "" || /^\s*'/.test(line)) continue;
+    return line.match(openRe)?.[1].toLowerCase() === keyword && !endRe.test(line);
+  }
+  return false;
 }
 
 /** Trailing tokens that mean the declaration continues on the next line. */

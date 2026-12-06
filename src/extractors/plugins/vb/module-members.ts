@@ -23,15 +23,84 @@ export function extractVbProjectGlobals(lines: string[], classes: ClassInfo[], f
     }
     return out;
   }
+  let namespaces: string[] | undefined;
   for (const cls of classes) {
     if (cls.kind !== undefined || !/^\s*(?:(?:Public|Private|Friend|Partial)\s+)*Module\b/i.test(vbCodeText(lines[cls.line - 1] ?? ""))) continue;
     if (/\bPrivate\b/i.test(vbCodeText(lines[cls.line - 1] ?? ""))) continue;
+    const namespace = (namespaces ??= vbNamespaceByLine(lines))[cls.line - 1];
     for (const m of cls.methods) {
       if (hidden(m.line) || /^New$/i.test(m.name) || /^op_/.test(m.name)) continue;
-      out.push({ name: m.name, symbol: `${cls.name}.${m.name}`, module: cls.name });
+      out.push({ name: m.name, symbol: `${cls.name}.${m.name}`, module: cls.name, ...(namespace ? { namespace } : {}) });
     }
   }
   return out;
+}
+
+/** The namespace each line sits in (`League.Home` inside `Namespace League` / `Namespace Home`), "" outside one; index = line - 1. */
+function vbNamespaceByLine(lines: string[]): string[] {
+  const out: string[] = [];
+  const open: string[] = [];
+  for (const line of lines) {
+    const code = vbCodeText(line);
+    const begin = /^\s*Namespace\s+([A-Za-z_][\w.]*)/i.exec(code)?.[1];
+    if (begin) open.push(open.length > 0 ? `${open[open.length - 1]}.${begin}` : begin);
+    out.push(open[open.length - 1] ?? "");
+    if (/^\s*End\s+Namespace\b/i.test(code)) open.pop();
+  }
+  return out;
+}
+
+/**
+ * The namespaces whose module procedures a file's code reaches bare (`FileAnalysis.openNamespaces`): each `Namespace`
+ * block it declares with every enclosing prefix (inside `League.Home` the members of `League` are in scope too), and
+ * each `Imports League` (an alias `Imports L = League` opens nothing).
+ */
+export function extractVbOpenNamespaces(lines: string[]): string[] {
+  const open = new Set<string>();
+  for (const namespace of vbNamespaceByLine(lines)) {
+    for (let at = namespace.length; at > 0; at = namespace.lastIndexOf(".", at - 1)) open.add(namespace.slice(0, at));
+  }
+  for (const line of lines) {
+    const imported = /^\s*Imports\s+([A-Za-z_][\w.]*)\s*$/i.exec(vbCodeText(line))?.[1];
+    if (imported) open.add(imported);
+  }
+  return [...open];
+}
+
+/** Members every .NET object has, which a bare call in any class reaches before a module procedure. */
+const OBJECT_MEMBERS = ["ToString", "Equals", "GetHashCode", "GetType", "Finalize", "MemberwiseClone"];
+/** The members of the WinForms `Control` family (a form, a user control) and of a WPF window a bare call in its code reaches. */
+const WINDOW_MEMBERS = [
+  "Show", "ShowDialog", "Hide", "Close", "Activate", "Focus", "Select", "Refresh", "Invalidate", "Update", "Dispose", "Validate",
+  "BringToFront", "SendToBack", "CenterToScreen", "PerformLayout", "SuspendLayout", "ResumeLayout", "CreateGraphics", "DragMove",
+  "FindForm", "Contains", "GetChildAtPoint", "PointToClient", "PointToScreen", "Scale", "SetBounds", "ScrollControlIntoView",
+];
+/** The members of an ASP.NET `Page` a bare call in its code reaches. */
+const PAGE_MEMBERS = ["DataBind", "FindControl", "MapPath", "RenderControl", "ResolveUrl", "ResolveClientUrl", "Validate", "Dispose", "Focus"];
+/** The framework bases (by their last name segment, case-folded) whose members the plugin lists. */
+const FRAMEWORK_BASES = new Map<string, readonly string[]>([
+  ["form", WINDOW_MEMBERS], ["usercontrol", WINDOW_MEMBERS], ["control", WINDOW_MEMBERS], ["window", WINDOW_MEMBERS],
+  ["page", PAGE_MEMBERS],
+]);
+
+/** `ClassInfo.baseMembers` for a class extending a framework base the plugin lists (`Form`, `System.Windows.Forms.Form`); `undefined` for any other base. */
+export function vbBaseMembers(extendsName: string | null | undefined): string[] | undefined {
+  if (!extendsName) return undefined;
+  const base = FRAMEWORK_BASES.get(extendsName.slice(extendsName.lastIndexOf(".") + 1).trim().toLowerCase());
+  return base ? [...new Set([...base, ...OBJECT_MEMBERS])] : undefined;
+}
+
+/**
+ * Marks `FunctionInfo.accessor` on the VB6 `Property Get` (`"get"`) and `Property Let` / `Property Set` (`"set"`)
+ * procedures: the twins of one name are the two accessors of one property, which a read and a write tell apart.
+ */
+export function markVbAccessors(lines: string[], fns: readonly FunctionInfo[]): void {
+  for (const fn of fns) {
+    const kind = /\bProperty\s+(Get|Let|Set)\b/i.exec(vbCodeText(lines[fn.line - 1] ?? ""))?.[1];
+    if (!kind) continue;
+    fn.accessor = kind.toLowerCase() === "get" ? "get" : "set";
+    if (kind.toLowerCase() === "set") fn.accessorObject = true;
+  }
 }
 
 /** The intrinsic members of a VB6 `Form` / `UserControl` / `PropertyPage` that a bare call in its code reaches (`Show`, `Refresh`, `Print`). */
@@ -84,6 +153,10 @@ export function markVbLocalCalls(code: readonly string[], fns: readonly Function
       }
     }
     for (const call of fn.calls) {
+      if (call.column !== undefined) {
+        const written = assignsTo(code[call.line - 1] ?? "", call.column, call.name);
+        if (written) call.written = written === "object" ? "object" : true;
+      }
       if (call.name.includes(".")) continue;
       // `.Name(…)` in a `With` block is a member of the block's object: never the local, never a module procedure.
       if (call.column !== undefined && code[call.line - 1]?.[call.column - 1] === ".") {
@@ -97,6 +170,26 @@ export function markVbLocalCalls(code: readonly string[], fns: readonly Function
       call.boundLocally = true;
     }
   }
+}
+
+/**
+ * `"object"` when the call written at `column` of `text` is the target of a `Set` assignment, `true` for any other
+ * assignment, else false: only an optional `Set` / `Let` (and a `With` member's dot) before it, and after its argument list (balanced parentheses)
+ * an `=` that is no comparison (`Goals(club) = 3`, `Set Captain(slot) = x`).
+ */
+function assignsTo(text: string, column: number, name: string): boolean | "object" {
+  const lead = /^\s*(?:(Set|Let)\s+)?\.?$/i.exec(text.slice(0, column));
+  if (!lead || !text.startsWith(name, column)) return false;
+  let at = column + name.length;
+  while (text[at] === " " || text[at] === "\t") at++;
+  if (text[at] === "(") {
+    for (let depth = 0; at < text.length; at++) {
+      if (text[at] === "(") depth++;
+      else if (text[at] === ")" && --depth === 0) { at++; break; }
+    }
+  }
+  if (!/^\s*=(?![=<>])/.test(text.slice(at))) return false;
+  return lead[1]?.toLowerCase() === "set" ? "object" : true;
 }
 
 /** The declarators of a `Dim` list: split at commas outside parentheses. */

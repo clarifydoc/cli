@@ -5,7 +5,7 @@ import { vbMemberEffects } from "./member-effects.js";
 import { extractWinFormsScreens } from "./winforms-screens.js";
 import { extractVbDataSources } from "./data-sources.js";
 import { extractVbRoutes } from "./routes.js";
-import { extractVbProjectGlobals, extractVbImplicitMembers, markVbLocalCalls } from "./module-members.js";
+import { extractVbProjectGlobals, extractVbImplicitMembers, extractVbOpenNamespaces, markVbAccessors, markVbLocalCalls, vbBaseMembers } from "./module-members.js";
 import { readVbType, splitVbAttributes } from "./request-schema.js";
 import {
   extractVbDiBindings,
@@ -110,7 +110,8 @@ const vbBase: RegexLangSpec = {
   language: "vb",
   extensions: [".vb", ".bas", ".cls", ".frm", ".vbs"],
   blockStyle: "keyword-end",
-  keywordEnd: { openRe: VB_OPEN_RE, endRe: VB_END_RE },
+  // `#Else` / `#ElseIf` open the other arm of a conditional-compile block: a header it repeats is the first one's alternative.
+  keywordEnd: { openRe: VB_OPEN_RE, endRe: VB_END_RE, alternativeArmRe: /^\s*#\s*Else(?:If)?\b/i },
   // VB line comments: ' (tick) or REM keyword
   lineCommentPrefixes: ["'", "REM ", "rem "],
   // A VBScript file IS its top-level statements (cscript/wscript run them).
@@ -259,6 +260,9 @@ const vbBase: RegexLangSpec = {
     const classes = extractClassesWithSpec(lines, vbBase);
     for (const cls of classes) {
       readHeaderClauses(lines, cls);
+      const baseMembers = vbBaseMembers(cls.extends);
+      if (baseMembers) cls.baseMembers = baseMembers;
+      markVbAccessors(lines, cls.methods);
       let abstractMembers = 0;
       const fields = new Set(cls.properties.map((p) => p.name));
       for (const m of cls.methods) {
@@ -296,6 +300,12 @@ const vbBase: RegexLangSpec = {
 
   extractProjectGlobals: extractVbProjectGlobals,
   extractImplicitMembers: extractVbImplicitMembers,
+  extractOpenNamespaces: extractVbOpenNamespaces,
+  // `Property Get` / `Let` / `Set` twins of one name: a read and a write tell them apart.
+  postProcessFunctions: (lines, fns) => {
+    markVbAccessors(lines, fns);
+    return fns;
+  },
   // A local or parameter of a procedure's name is what a bare call of it names, never a module procedure.
   markLocalCalls: markVbLocalCalls,
 

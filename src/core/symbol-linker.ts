@@ -3080,6 +3080,8 @@ interface LinkMemos {
   classMethodsByName?: Map<string, Map<string, Map<string, FunctionRow>>>;
   /** `directoryFunction` per (caller file, name); the answers are shared, so callers only read them. */
   directoryFunction?: Map<string, { file: string; def: SymbolDef } | null>;
+  /** `accessorTwinLine`: per file, the declaration lines of each property's read and write accessors, by symbol name. */
+  accessorTwins?: Map<FileAnalysis, Map<string, { get?: number; set?: number; setObject?: number; lines: number[] }>>;
   /** `ownerPathType` per (from file, sub-project, written path). */
   ownerPathType?: Map<string, { typeName: string; typeFile: string } | null>;
   /** The value-flow host's `classOfType` per (file, written type). */
@@ -3118,7 +3120,7 @@ interface LinkContext {
   /** Files per directory (with trailing `/`), built on first use by `directoryScope` languages. */
   directoryFiles?: Map<string, string[]>;
   /** `FileAnalysis.projectGlobals` by sub-project, language and (folded) name, built on first use. */
-  projectGlobalIndex?: Map<string, Array<{ file: string; symbol: string; module?: string }>>;
+  projectGlobalIndex?: Map<string, Array<{ file: string; symbol: string; module?: string; namespace?: string }>>;
   /** Names some project function or method bears, built on first use. */
   callableNames?: Set<string>;
   /** `${family}\0${package}` → the files declaring it (`importsNamePackages`), built on first use. */
@@ -7230,6 +7232,10 @@ function resolveCallUnscoped(
   // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
   if (link && call.globalScope && !declaredGlobally(ctx, link)) link = null;
   if (link && call.jump) link = { ...link, jump: true };
+  if (link) {
+    const line = accessorTwinLine(ctx, link.targetFile, link.targetSymbol, link.targetLine, call);
+    if (line !== link.targetLine) link = { ...link, targetLine: line };
+  }
   // One of several values a descriptor holds under a key (`CallInfo.alternative`): whichever strategy found it, never surer than a guess.
   return link && call.alternative && link.confidence !== "AMBIGUOUS" ? { ...link, confidence: "AMBIGUOUS" } : link;
 }
@@ -9907,10 +9913,44 @@ function directoryFunctionUncached(
 }
 
 /**
+ * `targetLine`, moved to the twin that answers the call where the callee is a property with a read and a write accessor
+ * (`FunctionInfo.accessor`, VB6 `Property Get` / `Property Let` under one name): a call that is the target of an
+ * assignment (`CallInfo.written`) runs the write accessor (an object assignment the one taking an object where the
+ * property has both, `FunctionInfo.accessorObject`), any other call the read one. A line that is no accessor of
+ * the symbol, or a property that lacks the wanted accessor, keeps its line.
+ */
+function accessorTwinLine(ctx: LinkContext, file: string, symbol: string, targetLine: number, call: CallInfo): number {
+  if (!pluginFor(ctx.languageOf.get(file) as Language)?.accessorTwinsByAccess) return targetLine;
+  const target = analysisByFileOf(ctx).get(file);
+  if (!target) return targetLine;
+  let twins = (ctx.memos.accessorTwins ??= new Map()).get(target);
+  if (!twins) {
+    twins = new Map();
+    const note = (name: string, fn: FunctionInfo): void => {
+      if (!fn.accessor) return;
+      const entry = twins!.get(name) ?? twins!.set(name, { lines: [] }).get(name)!;
+      entry.lines.push(fn.line);
+      const slot = fn.accessor === "get" ? "get" : fn.accessorObject ? "setObject" : "set";
+      if (entry[slot] === undefined) entry[slot] = fn.line;
+    };
+    for (const fn of target.functions) note(fn.name, fn);
+    for (const cls of target.classes) for (const m of cls.methods) note(`${cls.name}.${m.name}`, m);
+    ctx.memos.accessorTwins!.set(target, twins);
+  }
+  if (twins.size === 0) return targetLine;
+  const entry = twins.get(symbol);
+  if (!entry || !entry.lines.includes(targetLine)) return targetLine;
+  if (!call.written) return entry.get ?? targetLine;
+  return (call.written === "object" ? entry.setObject ?? entry.set : entry.set ?? entry.setObject) ?? targetLine;
+}
+
+/**
  * The one procedure of the caller's sub-project and language that `FileAnalysis.projectGlobals` puts in the global
  * scope under `name` (bare call, `head` ""), or in module `head` (`Helpers.LogIt`). Two procedures of the name, a
- * caller whose own class (or a base, or a base the project does not declare) holds the name, a name the file's framework type holds (`implicitMembers`), and a parameter, local or field of the head's name decide
- * nothing: the caller's scopes come before the project's.
+ * caller whose own class (or a base, or a base the project does not declare and whose members `ClassInfo.baseMembers`
+ * does not list) holds the name, a name the file's framework type holds (`implicitMembers`), and a parameter, local or
+ * field of the head's name decide nothing: the caller's scopes come before the project's. A module in a namespace
+ * (`ProjectGlobal.namespace`) counts only for a caller that opens it (`FileAnalysis.openNamespaces`).
  */
 function projectGlobalMember(
   ctx: LinkContext,
@@ -9924,17 +9964,24 @@ function projectGlobalMember(
   const fold = callablesFoldCase(analysis.language);
   const key = (n: string) => (fold ? n.toLowerCase() : n);
   if (!ctx.projectGlobalIndex) {
-    const index = new Map<string, Array<{ file: string; symbol: string; module?: string }>>();
+    const index = new Map<string, Array<{ file: string; symbol: string; module?: string; namespace?: string }>>();
     for (const a of ctx.analyses) {
       for (const g of a.projectGlobals ?? []) {
         const k = `${a.projectId}\0${a.language}\0${callablesFoldCase(a.language) ? g.name.toLowerCase() : g.name}`;
         const list = index.get(k) ?? index.set(k, []).get(k)!;
-        if (!list.some((e) => e.file === a.filePath && e.symbol === g.symbol)) list.push({ file: a.filePath, symbol: g.symbol, ...(g.module ? { module: g.module } : {}) });
+        if (!list.some((e) => e.file === a.filePath && e.symbol === g.symbol)) list.push({ file: a.filePath, symbol: g.symbol, ...(g.module ? { module: g.module } : {}), ...(g.namespace ? { namespace: g.namespace } : {}) });
       }
     }
     ctx.projectGlobalIndex = index;
   }
-  const entries = ctx.projectGlobalIndex.get(`${analysis.projectId}\0${analysis.language}\0${key(name)}`)?.filter((e) => head === "" || (e.module !== undefined && key(e.module) === key(head)));
+  // A module in a namespace is seen bare only where the caller sits in it or imports it (a root namespace written in front is the same one).
+  const opened = (analysis.openNamespaces ?? []).map(key);
+  const visible = (namespace: string | undefined): boolean => {
+    if (!namespace) return true;
+    const ns = key(namespace);
+    return opened.some((o) => o === ns || o.endsWith(`.${ns}`));
+  };
+  const entries = ctx.projectGlobalIndex.get(`${analysis.projectId}\0${analysis.language}\0${key(name)}`)?.filter((e) => visible(e.namespace) && (head === "" || (e.module !== undefined && key(e.module) === key(head))));
   if (!entries || entries.length !== 1) return null;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const bound = (n: string) => !!callable && (callable.params.some((p) => key(p.name) === key(n)) || !!callable.localTypes?.some((l) => key(l.name) === key(n)));
@@ -9944,7 +9991,10 @@ function projectGlobalMember(
   if (owner) {
     const cls = analysis.classes.find((c) => c.name === owner);
     // A base the project does not declare (a framework `Form`) may hold the name: the bare call is its.
-    if (head === "" && cls?.extends && !typeFileFor(ctx, receiverTypeName(cls.extends, analysis.language) ?? cls.extends, analysis.filePath, analysis.projectId)) return null;
+    // The plugin lists the members of a base it knows (`ClassInfo.baseMembers`); a base nothing states may hold any name.
+    if (head === "" && cls?.extends && !typeFileFor(ctx, receiverTypeName(cls.extends, analysis.language) ?? cls.extends, analysis.filePath, analysis.projectId)) {
+      if (!cls.baseMembers || cls.baseMembers.some((m) => key(m) === key(name))) return null;
+    }
     const holds = (n: string) => !!cls && (cls.methods.some((m) => key(m.name) === key(n)) || cls.properties.some((p) => key(p.name) === key(n)));
     if (head === "" ? holds(name) || !!findMethodInClass(ctx, owner, analysis.filePath, name) : holds(head)) return null;
   }

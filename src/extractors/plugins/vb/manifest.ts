@@ -33,6 +33,8 @@ export const vbManifest: LanguagePluginManifest = {
   caseInsensitiveNames: true,
   // One type spans files here: `Partial Class` splits one type across files.
   typesSpanFiles: true,
+  // `Property Get` / `Let` / `Set` twins: a read and a write of the name run different ones.
+  accessorTwinsByAccess: true,
   externalNamespaceRoots: ["System", "Microsoft"],
   // WinForms designers, the VB counterpart of the C# rule above.
   generatedFilePatterns: [/\.Designer\.vb$/],
