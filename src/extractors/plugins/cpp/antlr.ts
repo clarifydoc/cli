@@ -69,6 +69,12 @@ const CPP_TOKENS: TokenKinds = {
   scope: CPP14Lexer.Doublecolon,
   memberArrow: true,
   namespaceQualified: true,
+  counting: {
+    comma: CPP14Lexer.Comma,
+    opens: new Set([CPP14Lexer.LeftBracket, CPP14Lexer.LeftBrace]),
+    closes: new Set([CPP14Lexer.RightBracket, CPP14Lexer.RightBrace]),
+    unsure: new Set([CPP14Lexer.Ellipsis, CPP14Lexer.Less, CPP14Lexer.TemplateLess]),
+  },
   directives: new Set([CPP14Lexer.Directive, CPP14Lexer.MultiLineMacro]),
   declares: new Set([...TYPE_KEYWORDS, ...SPECIFIER_KEYWORDS, CPP14Lexer.TemplateGreater, CPP14Lexer.Star, CPP14Lexer.And]),
   lexer: (input) => new CPP14Lexer(input),

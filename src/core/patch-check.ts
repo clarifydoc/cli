@@ -76,7 +76,7 @@ export async function checkPatch(
   const wanted = new Set<string>();
   for (const a of proposed.values()) {
     for (const fn of [...a.functions, ...a.classes.flatMap((c) => c.methods)]) {
-      for (const c of fn.calls ?? []) if (c.argCount !== undefined) for (const f of definers.get(c.name.split(".").pop()!) ?? []) wanted.add(f);
+      for (const c of fn.calls ?? []) if (c.argCount !== undefined && !c.argCountApproximate) for (const f of definers.get(c.name.split(".").pop()!) ?? []) wanted.add(f);
     }
   }
   const stored = await loadFileAnalyses(analysisDir, [...wanted].filter((f) => !contents.has(f)));
@@ -102,7 +102,7 @@ export async function checkPatch(
   for (const [file, a] of proposed) {
     for (const fn of [...a.functions, ...a.classes.flatMap((c) => c.methods)]) {
       for (const c of fn.calls ?? []) {
-        if (c.argCount === undefined) continue;
+        if (c.argCount === undefined || c.argCountApproximate) continue;
         const leaf = c.name.split(".").pop()!;
         const ranges = accepts.get(`${extensionFamily(file) ?? getLanguageForFile(file) ?? ""}\0${leaf}`);
         // Only a name the project defines, every definition of it known: nothing to say about a library call.

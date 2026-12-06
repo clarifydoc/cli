@@ -56,9 +56,11 @@ describe("C++ parameter packs and template overloads", () => {
   it("links the family's tie, never one body as INFERRED, where the call does not tell the overloads apart", () => {
     const links = buildSymbolLinks([read(HEADER, "league/kick.h"), read(USER, "league/use.cc")]).filter((l) => l.sourceFile === "league/use.cc" && /kick/.test(l.callName));
     const at = (line: number) => links.filter((l) => l.sourceLine === line);
-    // `kick(score)`, `kick(score, 3, 4)` and `kick<&score>(3)` fit both: the template head tells nothing the arguments state.
-    for (const line of [3, 6, 9]) {
-      expect(at(line).map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
+    // `kick<&score>(3)` writes template arguments and fits both; `kick(score)` and `kick(score, 3, 4)` write none, so the overload
+    // whose `auto Kickoff` nothing deduces (`requiresTemplateArgs`) is no candidate: the runtime-callable one.
+    expect(at(9).map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
+    for (const line of [3, 6]) {
+      expect(at(line).map((l) => l.targetLine)).toEqual([5]);
     }
     // `kick<&score>()` takes no function argument: only the pack overload accepts no argument.
     expect(at(12).map((l) => l.targetLine)).toEqual([9]);

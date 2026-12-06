@@ -1733,6 +1733,12 @@ export interface CallInfo {
    */
   argCount?: number;
   /**
+   * The count was read off the tokens of an unexpanded macro's arguments (C++), not parsed: it may choose among overloads,
+   * but never says that no definition accepts the call (an earlier declaration may give a parameter the default the
+   * definition lacks), so the arity refusals (`unfit`, the patch check's arity finding, the constructor arity rule) skip it.
+   */
+  argCountApproximate?: true;
+  /**
    * What each argument is, as far as its own expression says (`calls.argKindsOf`;
    * Java, Kotlin, C#), so the linker can choose between overloads of one arity:
    * a type name — canonical for a literal (`string`, `int`, `long`, `double`,
@@ -2002,6 +2008,12 @@ export interface FunctionInfo {
    * `["std::string"]`), as written: a call writing the same arguments (`CallInfo.templateArgs`) reaches it.
    */
   specializedOn?: string[];
+  /**
+   * A template parameter of the function no function parameter's type mentions and no default covers
+   * (`template <auto Fn, class... A> auto bind(A&&... a)`): a call writing no template arguments cannot mean it, so it is
+   * no candidate for one beside a namesake that can be called without.
+   */
+  requiresTemplateArgs?: true;
   /**
    * Generated, not written: a member the language or a code generator gives
    * the class from what it declares — a Java record's accessors, Kotlin

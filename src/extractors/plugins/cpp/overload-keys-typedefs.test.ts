@@ -139,9 +139,11 @@ class Mechanic {
     const same = links.find((l) => l.caller === "viaSame")!;
     expect(same.target).toContain("type_identity_t<Token>& t");
     expect(same.confidence).toBe("EXTRACTED");
-    // Decoy: another dependent spelling is unknown, a tie among the overloads.
+    // Another dependent spelling is unknown to the overload that takes it; the two overloads whose `Token` no parameter mentions
+    // cannot be called without template arguments (`requiresTemplateArgs`), so that overload is the one.
     const other = links.find((l) => l.caller === "viaOther")!;
-    expect(other).toMatchObject({ confidence: "AMBIGUOUS", fit: 3 });
+    expect(other.target).toContain("type_identity_t<Token>& t");
+    expect(other.confidence).toBe("EXTRACTED");
   });
 
   it("keeps a pointer to a char typedef a C string, so a literal reaches it", async () => {

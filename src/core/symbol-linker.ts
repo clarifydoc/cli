@@ -1834,7 +1834,7 @@ function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -1853,6 +1853,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
+      ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
       ...(generics ? { typeParameters: generics } : {}),
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
       ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
@@ -1994,6 +1995,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const n = site.call.argCount;
     if (n === undefined) return undefined;
     let fits = overloadsFitting(list, { count: n });
+    // A function with a template parameter nothing deduces is no candidate for a call writing no template arguments, beside one that can be called without.
+    if (!site.call.templateArgs && fits.some((o) => o.requiresTemplateArgs) && fits.some((o) => !o.requiresTemplateArgs)) fits = fits.filter((o) => !o.requiresTemplateArgs);
     // A call writing its template arguments (`convert<int>(x)`) reaches the explicit specialization naming them, else the primary template.
     const written = site!.call.templateArgs;
     if (written && fits.length > 1 && fits[0]!.explicit && fits[0]!.typeKey) {
@@ -2102,7 +2105,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A call no definition's arity accepts: the name is another's (a library's). Where arity is checked
       // (`strictArity`) a lone definition counts too; elsewhere a group whose plugin states parameters does.
       if (list[0]!.strict || list.some((o) => o.stated)) {
-        const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((x) => x.call.argCount);
+        const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
         // An extension method called as a plain function (`Total(club, 3)`) passes its receiver as the first argument.
         const accepts = (o: { min: number; max: number; receiver: boolean }, n: number): boolean => (n >= o.min && n <= o.max) || (o.receiver && n - 1 >= o.min && n - 1 <= o.max);
         // The link names a line, not a column: a nested namesake that starts on it is a candidate too.
@@ -2384,7 +2387,7 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): S
       : link;
   }
   const spelledNew = /^new\s/i.test(call.name);
-  if (call.argCount === undefined && !spelledNew) return link;
+  if ((call.argCount === undefined || call.argCountApproximate) && !spelledNew) return link;
   const cls = ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol));
   if (!cls) return link;
   const callLeaf = call.name.replace(/^new\s+/i, "").replace(/<.*$/s, "").split(/\.|::|\\/).pop();

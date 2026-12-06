@@ -30,6 +30,8 @@ export interface TokenKinds {
   directives: ReadonlySet<number>;
   /** Tokens before a name that make `name(` a declaration: `int f(`. */
   declares: ReadonlySet<number>;
+  /** The tokens that let a call's arguments be counted (`argCount`); unset: a call read off tokens states none. */
+  counting?: { comma: number; opens: ReadonlySet<number>; closes: ReadonlySet<number>; unsure: ReadonlySet<number> };
   /** The language's lexer over a text. */
   lexer: (input: CharStream) => Lexer;
 }
@@ -95,6 +97,31 @@ export function leftOutCalls(also: string, kinds: TokenKinds, found: readonly Ca
 }
 
 /**
+ * How many arguments the call whose `(` is at `open` passes, or undefined where the tokens cannot say: a `...` or a `<`
+ * at the top level of the list (template arguments hold commas, a comparison does not) hides the count, and an
+ * unclosed list ends the run.
+ */
+function argumentCount(tokens: readonly Token[], open: number, counting: NonNullable<TokenKinds["counting"]>, kinds: TokenKinds): number | undefined {
+  let depth = 0;
+  let commas = 0;
+  let any = false;
+  for (let i = open + 1; i < tokens.length; i++) {
+    const type = tokens[i]!.type;
+    if (type === kinds.rightParen && depth === 0) return any ? commas + 1 : 0;
+    if (type === kinds.rightParen || counting.closes.has(type)) depth--;
+    else if (type === kinds.leftParen || counting.opens.has(type)) depth++;
+    else if (depth === 0 && counting.unsure.has(type)) return undefined;
+    else if (depth === 0 && type === counting.comma) {
+      commas++;
+      continue;
+    }
+    if (depth < 0) return undefined;
+    any = true;
+  }
+  return undefined;
+}
+
+/**
  * The calls a run of tokens makes, named as the parse names them: `f(`, `a.b(`, a member after `->` alone (or as
  * after `.`, where the language says `memberArrow`), `Club::create(` on its class and `ns::f(` as `f` (or on its
  * namespace, where the language says `namespaceQualified`). A name after a type or another name (`int f(`, `T f(`)
@@ -135,7 +162,10 @@ export function tokenCalls(tokens: readonly Token[], kinds: TokenKinds, calls: P
         const named = kinds.namespaceQualified && namespaces.length > 0 && steps.length === 1 && leaf.kind === "id"
           ? { name: `${namespaces.at(-1)}.${leaf.name}`, leafName: leaf.name, line: leaf.line, column: leaf.column, receiverType: namespaces.join("::") }
           : nameCall(steps, CHAIN_DEPTH);
-        if (named) calls.push(named);
+        if (named) {
+          const argCount = kinds.counting ? argumentCount(tokens, i, kinds.counting, kinds) : undefined;
+          calls.push(argCount === undefined ? named : { ...named, args: { argCount, approximate: true } });
+        }
       }
       steps = [];
       namespaces = [];

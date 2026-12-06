@@ -271,14 +271,14 @@ function scopedTail(type: string): string {
  * `endLine`), and the type parameters it binds. A head closes at the `>` that balances its `<`, never one inside
  * parentheses (`template<int N = (A > B), class Player>`).
  */
-interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean; /** Every parameter is a plain type parameter (no pack, non-type or template template one), so a name's index is its argument's position. */ positional: boolean }
+interface TemplateHead { /** Each parameter's declaration as written (`auto Fn`, `class... A`, `int N = 3`). */ parts: string[]; line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean; /** Every parameter is a plain type parameter (no pack, non-type or template template one), so a name's index is its argument's position. */ positional: boolean }
 
 /** Every type-parameter name a template head of the file declares (`FileAnalysis.templateParameterNames`). */
 export function templateParameterNamesOf(lines: readonly string[]): string[] {
   return [...new Set(templateHeads(lines).flatMap((h) => h.names))];
 }
 
-function templateHeads(lines: readonly string[]): TemplateHead[] {
+function templateHeads(lines: readonly string[], valueOnly = false): TemplateHead[] {
   const heads: TemplateHead[] = [];
   for (let i = 0; i < lines.length; i++) {
     const start = /^\s*(?:export\s+)?template\s*</.exec(lines[i]!);
@@ -303,12 +303,43 @@ function templateHeads(lines: readonly string[]): TemplateHead[] {
       }
       text += line.slice(0, closed + 1);
       const names = templateParameterNames(text.slice(1, -1));
-      if (names.length > 0) heads.push({ line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)), positional: templateParameterParts(text.slice(1, -1)).every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
+      if (names.length > 0 || (valueOnly && text.length > 2)) heads.push({ parts: templateParameterParts(text.slice(1, -1)), line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)), positional: templateParameterParts(text.slice(1, -1)).every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
       i = k;
       break;
     }
   }
   return heads;
+}
+
+/**
+ * `FunctionInfo.requiresTemplateArgs` for the free functions whose template head declares a type parameter or `auto` (not a
+ * pack, no default) that no function parameter's type mentions (`template <auto Fn, class... A> auto bind(A&&... a)`: `Fn` is
+ * never deduced, so only a call writing template arguments reaches it). A non-type parameter (`size_t N`) is left out: an
+ * array bound the parameter's text drops may deduce it. A member, an explicit specialization and a head separated from its
+ * function by a `;`, `{` or `}` are left alone.
+ */
+export function markNonDeducibleTemplates(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  const heads = templateHeads(lines, true);
+  if (heads.length === 0) return;
+  for (const fn of fns) {
+    if (fn.name.includes(".")) continue;
+    const head = heads.filter((h) => h.endLine <= fn.line).at(-1);
+    if (!head) continue;
+    const own = lines[fn.line - 1] ?? "";
+    const at = own.indexOf(fn.name);
+    if (at < 0) continue;
+    if (head.endLine === fn.line && at <= head.closeColumn) continue;
+    const between = head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
+    if (/[;{}]/.test(between)) continue;
+    const written = fn.params.map((p) => p.typeAsWritten ?? p.type ?? "").join(" ");
+    const required = head.parts.some((part) => {
+      // A type parameter or `auto`; a non-type one (`size_t N`) may be deduced from an array bound the parameter's text drops.
+      if (/=|\.\.\.|\btemplate\b/.test(part) || !/^\s*(?:typename|class|auto)\b/.test(part)) return false;
+      const name = /([A-Za-z_]\w*)\s*$/.exec(part)?.[1];
+      return !!name && !/^(?:class|typename|auto|int|bool|size_t|char|long|unsigned)$/.test(name) && !new RegExp(String.raw`(?<![\w:.])${escapeRegex(name)}(?!\w)`).test(written);
+    });
+    if (required) fn.requiresTemplateArgs = true;
+  }
 }
 
 /**
