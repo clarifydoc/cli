@@ -8660,6 +8660,10 @@ function resolveCallToDefinitionBody(
   if (!def && !isQualified && !reference && call.kind === "internal") {
     const hit = inScopeMember(ctx, analysis, call.name);
     if (hit) return mkLink(hit.file, hit.def.name, hit.def.line, hit.named ? "EXTRACTED" : "INFERRED", "import-file");
+    // A bare `Match(3)` under a single-type or brace import (`import a.b.Match`) in a file with no wildcard import: the class
+    // the import names, as the in-scope step links it beside a wildcard.
+    const bound = boundImportClass(ctx, analysis, call.name);
+    if (bound) return mkLink(bound.file, bound.def.name, bound.def.line, "EXTRACTED", "import-file");
   }
 
   // ── Strategy 6d2: a procedure the project's global scope holds ──
@@ -9861,18 +9865,34 @@ function inScopeMember(
   }
   // The import that binds the name decided before every wildcard: it is the class that import names.
   if (bound && hits.size === 0) {
-    const projectId = analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "";
-    // An alias (`import a.b.{Match => Game}`) names the class by its declared name; a library's class is no project class.
-    const aliased = analysis.imports.some((i) => !i.inScope && ownValue(i.aliases, name) !== undefined);
-    // A brace import lists the class in a package (`import a.b.{Match, Club}`): the class that package declares.
-    const braced = aliased ? undefined : binders.find((i) => !importPath(ctx, i.source, analysis.filePath));
-    const inPackage = braced ? packageClassFile(ctx, braced, name, analysis.filePath) : undefined;
-    const declared = inPackage ? { typeName: name, typeFile: inPackage } : aliased ? (importedLibraryClassIn(ctx, analysis, name) ? undefined : importedTypeRef(ctx, name, analysis.filePath, projectId)) : { typeName: name, typeFile: typeFileFor(ctx, name, analysis.filePath, projectId) };
-    const file = declared?.typeFile;
-    const def = file && ctx.classAt.has(memberKey(file, declared.typeName)) ? symbolIn(ctx, file, declared.typeName) : undefined;
-    if (file && def && def.name === declared.typeName) return { file, def, named: true };
+    const cls = boundImportClass(ctx, analysis, name, binders);
+    if (cls) return { ...cls, named: true };
   }
   return hits.size === 1 ? [...hits.values()][0]! : null;
+}
+
+/**
+ * The project class a single-type or brace import of the file binds to `name` (`import a.b.Match`, `import a.b.{Match, Club}`,
+ * `import a.b.{Match => Game}`), or null: a library's class is no project class. `inScopeMember` reads it after the
+ * wildcards, Strategy 6d for a bare `Match(3)` in a file with no wildcard import.
+ */
+function boundImportClass(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  name: string,
+  binders = analysis.imports.filter((i) => !i.inScope && !i.glob && !i.isNamespace && i.specifiers.includes(name)),
+): { file: string; def: SymbolDef } | null {
+  if (binders.length === 0) return null;
+  const projectId = analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "";
+  // An alias (`import a.b.{Match => Game}`) names the class by its declared name; a library's class is no project class.
+  const aliased = analysis.imports.some((i) => !i.inScope && ownValue(i.aliases, name) !== undefined);
+  // A brace import lists the class in a package (`import a.b.{Match, Club}`): the class that package declares.
+  const braced = aliased ? undefined : binders.find((i) => !importPath(ctx, i.source, analysis.filePath));
+  const inPackage = braced ? packageClassFile(ctx, braced, name, analysis.filePath) : undefined;
+  const declared = inPackage ? { typeName: name, typeFile: inPackage } : aliased ? (importedLibraryClassIn(ctx, analysis, name) ? undefined : importedTypeRef(ctx, name, analysis.filePath, projectId)) : { typeName: name, typeFile: typeFileFor(ctx, name, analysis.filePath, projectId) };
+  const file = declared?.typeFile;
+  const def = file && ctx.classAt.has(memberKey(file, declared.typeName)) ? symbolIn(ctx, file, declared.typeName) : undefined;
+  return file && def && def.name === declared.typeName ? { file, def } : null;
 }
 
 /**
