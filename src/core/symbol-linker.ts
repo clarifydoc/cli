@@ -1832,6 +1832,29 @@ function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked
 }
 
 /**
+ * The key of a variadic parameter's element type (`Object... args` → `object`) and of the array it is typed as (`String[]`);
+ * the element null for a type parameter the overload's class or method binds.
+ */
+function variadicTail(o: { params: readonly ParamInfo[]; typeParameters?: ReadonlySet<string> }, typeKey: (t: string) => string): { tail: string | null; tailArray?: string } {
+  const written = o.params.find((p) => p.variadic)?.type?.trim().replace(/\?$/, "") ?? "";
+  // The element of the array a language types the parameter as (`String[]`, Scala `String*`).
+  const element = written.replace(/(?:\[\]|\*|\.\.\.)$/, "");
+  return element && !o.typeParameters?.has(element) ? { tail: typeKey(element), tailArray: typeKey(`${element}[]`) } : { tail: null };
+}
+
+/** The hierarchy with the language's value supertypes (`calls.valueSupertypes`), where it states them; memoized per hook. */
+const valueSupertypeHierarchies = new WeakMap<object, WeakMap<TypeHierarchy, TypeHierarchy>>();
+function typesWithValueSupertypes(types: TypeHierarchy, calls: { valueSupertypes?(valueKey: string): readonly string[] | undefined } | undefined): TypeHierarchy {
+  const hook = calls?.valueSupertypes;
+  if (!calls || !hook) return types;
+  let byTypes = valueSupertypeHierarchies.get(calls);
+  if (!byTypes) valueSupertypeHierarchies.set(calls, (byTypes = new WeakMap()));
+  let wrapped = byTypes.get(types);
+  if (!wrapped) byTypes.set(types, (wrapped = { ancestors: (t) => types.ancestors(t), valueSupertypes: (k) => hook.call(calls, k) }));
+  return wrapped;
+}
+
+/**
  * Point each link to an overloaded method at the overload the call can mean.
  * The symbol index keys `Class.method` once, so every overload's call landed
  * on the last one declared: with `save(Order)` and `save(Order, boolean)`,
@@ -2092,11 +2115,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         variadic: o.variadic,
         // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
         ...(o.variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
+        // A typed variadic parameter's element type, which the arguments in the tail are scored against (a type parameter: unknown).
+        ...(o.params.some((p) => p.variadic && p.type) && !o.ranked ? variadicTail(o, typeKey) : {}),
       }));
-      const best = bestOverload(kinds, candidates, typesOf(), fits[0]!.ranked);
+      const types = typesWithValueSupertypes(typesOf(), pluginFor(analysisAt.get(fits[0]!.file)?.language as Language)?.calls);
+      const best = bestOverload(kinds, candidates, types, fits[0]!.ranked);
       if (best >= 0) return { line: fits[best]!.line };
       // A tie: the family is the overloads no argument's kind misfits.
-      const possible = possibleOverloads(kinds, candidates, typesOf(), fits[0]!.ranked).map((i) => fits[i]!);
+      const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
       return tied(possible.length > 0 ? possible : fits, fits[0]!.ranked);
     }
     return tied(fits, fits[0]?.ranked);

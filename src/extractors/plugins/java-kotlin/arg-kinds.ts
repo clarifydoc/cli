@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { declaratorDimensions } from "./declarator-dimensions.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -51,6 +52,22 @@ export function javaOverloadTypeKey(type: string): string {
   if (/^->/.test(type)) return type;
   const name = simpleType(type);
   return VALUE_KEYS[name] ?? jdkFunctionalKey(name) ?? name;
+}
+
+/** What the JDK's `String`, boxed numbers, `Character` and `Boolean` are assignable to, besides `Object` (which the chooser reads as the top type). */
+const NUMERIC_KEYS: ReadonlySet<string> = new Set(["int", "long", "short", "byte", "float", "double"]);
+const STRING_SUPERTYPES: readonly string[] = ["CharSequence", "Comparable", "Serializable", "Constable", "ConstantDesc"];
+const NUMBER_SUPERTYPES: readonly string[] = ["Number", "Comparable", "Serializable", "Constable", "ConstantDesc"];
+const CHARACTER_SUPERTYPES: readonly string[] = ["Comparable", "Serializable", "Constable"];
+
+/**
+ * The library types a value key (`string`, a primitive or its box) may be passed as, for `calls.valueSupertypes`: a `String`
+ * argument is never a `Throwable`, an `int` never a `CharSequence`. Undefined for any other key.
+ */
+export function javaValueSupertypes(key: string): readonly string[] | undefined {
+  if (key === "string") return STRING_SUPERTYPES;
+  if (key === "char" || key === "boolean") return CHARACTER_SUPERTYPES;
+  return NUMERIC_KEYS.has(key) ? NUMBER_SUPERTYPES : undefined;
 }
 
 /** Java's keys, plus Kotlin's function types: `() -> Unit` → `->0:void`, `suspend (Club) -> Int` → `->1:value`. */
@@ -287,7 +304,7 @@ export function typeVariableArgs(
     switch (n.type) {
       case "local_variable_declaration": {
         const type = n.childForFieldName("type")?.text;
-        for (const c of n.namedChildren) if (c.type === "variable_declarator") declare(c.childForFieldName("name")?.text, type, c.childForFieldName("value"));
+        for (const c of n.namedChildren) if (c.type === "variable_declarator") declare(c.childForFieldName("name")?.text, type && language === "java" ? `${type}${declaratorDimensions(c)}` : type, c.childForFieldName("value"));
         break;
       }
       case "enhanced_for_statement":

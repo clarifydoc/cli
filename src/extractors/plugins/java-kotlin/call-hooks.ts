@@ -5,7 +5,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
-import { javaArgKinds, javaOverloadTypeKey, kotlinArgKinds, kotlinOverloadTypeKey } from "./arg-kinds.js";
+import { javaArgKinds, javaOverloadTypeKey, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey } from "./arg-kinds.js";
 
 /**
  * Resolve the qualified call name for both JVM grammars.
@@ -243,6 +243,7 @@ export const javaCallHooks: CallExtractionHooks = {
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: javaArgKinds,
   overloadTypeKey: javaOverloadTypeKey,
+  valueSupertypes: javaValueSupertypes,
   argsOf: javaQueryNameArgs,
   // Where each argument comes from: a parameter, a request value, a literal.
   argOriginsOf: jvmArgOriginsOf,
@@ -352,6 +353,7 @@ export const kotlinCallHooks: CallExtractionHooks = {
   argCountOf: kotlinArgCount,
   argKindsOf: kotlinArgKinds,
   overloadTypeKey: kotlinOverloadTypeKey,
+  valueSupertypes: javaValueSupertypes,
   // Where each argument comes from (named arguments by name).
   argOriginsOf: jvmArgOriginsOf,
   // `with(car) { wash() }` / `Car().apply { wash() }`: the lambda's receiver owns a bare name first.

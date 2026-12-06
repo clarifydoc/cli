@@ -72,6 +72,11 @@ function lambdaShape(key: string): { arity: number | null; result: "void" | "val
 export interface TypeHierarchy {
   /** The type's supertypes (transitively), and whether every one of them is a project type (`closed`); null for a type the project does not declare. */
   ancestors(type: string): { names: ReadonlySet<string>; closed: boolean } | null;
+  /**
+   * The library types a value key may be passed as (the language's `calls.valueSupertypes`); undefined where the language does
+   * not say, so a value argument beside a library-typed parameter stays unknown.
+   */
+  valueSupertypes?(valueKey: string): readonly string[] | undefined;
 }
 
 /**
@@ -127,8 +132,11 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (isValueKey(arg, extra)) {
     if (WIDENS_TO[arg]?.includes(param)) return 2;
     if (isValueKey(param, extra) || pLambda) return 0;
-    // A value never is a project class; an external type may be one of its supertypes (`CharSequence`, `Number`).
-    return types.ancestors(param) ? 0 : 1;
+    // A value never is a project class; an external type may be one of its supertypes (`CharSequence`, `Number`), unless the
+    // language lists the ones it may be (`valueSupertypes`).
+    if (types.ancestors(param)) return 0;
+    const takes = types.valueSupertypes?.(arg);
+    return takes && !takes.includes(param) ? 0 : 1;
   }
   // The argument is a class type.
   if (isValueKey(param, extra)) return 0;
@@ -150,6 +158,14 @@ export interface OverloadParams {
    * no parameter: `log(int, const char*, ...)` still compares its format argument).
    */
   restFrom?: number;
+  /**
+   * With a variadic parameter the language types (Java `Object... args`): the key of its element type, or null when unknown
+   * (a type parameter). The arguments from `restFrom` on are scored against it, as against a fixed parameter (an array
+   * passed whole, alone in the tail, matches `tailArray`). Undefined (C's `...`, an untyped pack): those arguments are not compared.
+   */
+  tail?: string | null;
+  /** With `tail`: the key of the array type itself (what the language's type key makes of `String[]`), the one an array argument passed whole matches. */
+  tailArray?: string;
 }
 
 /**
@@ -169,6 +185,17 @@ export function possibleOverloads(argKinds: readonly string[], candidates: reado
   return rank(argKinds, candidates, types, ranked).possible;
 }
 
+/**
+ * How well an argument in a variadic tail fits the element type: 1 where the tail is not typed, else the element's fit. The
+ * array of the element counts too where the argument is the only one in the tail (an array passed whole); a value is never an array.
+ */
+function tailFit(arg: string, o: OverloadParams, argCount: number, types: TypeHierarchy, ranked: Ranking): number {
+  if (!o.tail) return 1;
+  const own = argFit(arg, o.tail, types, ranked);
+  const alone = argCount === (o.restFrom ?? o.types.length - 1) + 1;
+  return isValueKey(arg) || !alone ? own : Math.max(own, argFit(arg, o.tailArray ?? `${o.tail}[]`, types, ranked));
+}
+
 function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking): { best: number; possible: number[] } {
   const all = candidates.map((_, i) => i);
   if (!argKinds.some((k) => k !== "?" && !isDeferredKind(k))) return { best: -1, possible: all };
@@ -176,28 +203,39 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
   // counts when no overload fits without, so a legal call is never left with nothing and a choice already made stays.
   const strict: Ranking = typeof ranked === "object" && ranked.convertsAmong ? { ...ranked, withoutNarrowing: true } : ranked;
   const among = typeof ranked === "object" ? ranked.convertsAmong : undefined;
-  const tiers: Array<{ best: number; bestScore: number; tie: boolean; possible: number[] }> = [
-    { best: -1, bestScore: -1, tie: false, possible: [] },
-    { best: -1, bestScore: -1, tie: false, possible: [] },
+  const tiers: Array<{ best: number; bestScore: number; bestTail: number; tie: boolean; possible: number[] }> = [
+    { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [] },
+    { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [] },
   ];
   candidates.forEach((o, i) => {
     let score = 0;
+    // What the tail's element type adds beyond one point per argument: it tells variadic overloads apart, never lifts one above a fixed overload.
+    let tail = 0;
     let narrowed = false;
     for (let a = 0; a < argKinds.length; a++) {
-      // Arguments past a variadic parameter's position are not compared.
       const param = o.types[a] ?? null;
-      const fit = o.variadic && a >= (o.restFrom ?? o.types.length - 1) ? 1 : argFit(argKinds[a]!, param, types, ranked);
+      // An argument past a variadic parameter's position counts one point, as an unknown one does, unless the element type rules it out.
+      if (o.variadic && a >= (o.restFrom ?? o.types.length - 1)) {
+        const inTail = tailFit(argKinds[a]!, o, argKinds.length, types, ranked);
+        if (inTail === 0) return;
+        score += 1;
+        // Only what the element type says beyond an unknown argument (fit 1) counts, so a longer tail never outweighs a shorter one.
+        tail += o.tail ? Math.max(0, inTail - 1) : 0;
+        continue;
+      }
+      const fit = argFit(argKinds[a]!, param, types, ranked);
       if (fit === 0) return;
       if (among && param && among.includes(argKinds[a]!) && among.includes(param) && argFit(argKinds[a]!, param, types, strict) === 0) narrowed = true;
       score += fit;
     }
     const tier = tiers[narrowed ? 1 : 0]!;
     tier.possible.push(i);
-    if (score > tier.bestScore) {
+    if (score > tier.bestScore || (score === tier.bestScore && tail > tier.bestTail)) {
       tier.best = i;
       tier.bestScore = score;
+      tier.bestTail = tail;
       tier.tie = false;
-    } else if (score === tier.bestScore) tier.tie = true;
+    } else if (score === tier.bestScore && tail === tier.bestTail) tier.tie = true;
   });
   const used = tiers[0]!.possible.length > 0 ? tiers[0]! : tiers[1]!;
   return { best: used.tie ? -1 : used.best, possible: used.possible };

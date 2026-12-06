@@ -1406,6 +1406,13 @@ export interface CallExtractionHooks {
    */
   pointeeConst?(typeAsWritten: string): boolean | null;
   /**
+   * The keys (`overloadTypeKey` results) of the library types a value argument's key may be passed as, besides its own key
+   * and the top type: Java `string` → `CharSequence`, `Comparable`, `Serializable`. A value argument fits no other library type
+   * (`new Failure(log, "text")` never takes a `Throwable`), so the overload pass reads such a parameter as impossible, not
+   * unknown. Undefined for a key the language does not state: its library parameters stay unknown. Unset: all stay unknown.
+   */
+  valueSupertypes?(valueKey: string): readonly string[] | undefined;
+  /**
    * Whether an `overloadTypeKey` result that is no project class still names a known type (C++: every name, the
    * project's type macros, function-local aliases and template parameters being facts the check skips), not a name that
    * may stand for anything. Unset: such a name is unknown.

@@ -15,6 +15,7 @@ import {
 } from "../../shared/node-helpers.js";
 import { callChainText, extractCalls } from "../../shared/call-graph.js";
 import { ownerTypePath, simpleTypeName } from "../../shared/type-parser.js";
+import { declaratorDimensions } from "./declarator-dimensions.js";
 import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from "./di-annotations.js";
 import { javalinSparkAccess } from "./routes/javalin-spark.js";
 import { callArguments, classLiteralArgTypes, expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
@@ -669,10 +670,13 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
           const pType =
             p.childForFieldName("type")?.text ??
             (language === "kotlin" ? kotlinTypeChild(p)?.text : this.findChildByType(p, "user_type")?.text) ??
+            // `Object... args`: the grammar's spread parameter holds its element type as a bare child; the parameter is that array.
+            (p.type === "spread_parameter" ? javaSpreadArrayType(p) : null) ??
             null;
           const param: ParamInfo = {
             name: pName,
-            type: pType,
+            // `int counts[]`: the brackets after the name belong to the type.
+            type: pType && p.type === "formal_parameter" ? `${pType}${declaratorDimensions(p)}` : pType,
             // Kotlin writes `= value` as siblings after the `parameter` node, not inside it.
             defaultValue: p.childForFieldName("value")?.text ?? (p.type === "parameter" && p.nextSibling?.type === "=" ? p.nextSibling.nextSibling?.text ?? null : null),
           };
@@ -1186,7 +1190,7 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
           if (anonymous && !seen.has(local!)) {
             seen.add(local!);
             out.push({ name: local!, type: anonymous });
-          } else push(local, type, value);
+          } else push(local, type && !type.endsWith("]") ? `${type}${declaratorDimensions(c)}` : type, value);
         }
       }
     } else if (language === "kotlin" && n.type === "property_declaration") {
@@ -1399,4 +1403,10 @@ export function kotlinModuleBindings(tree: { rootNode: Node }): ModuleBindingInf
     out.push({ name, type: written, line: member.startPosition.row + 1, exported: !/\bprivate\b/.test(mods) });
   }
   return out;
+}
+
+/** A Java spread parameter's type as the array it is inside the method (`String... names` → `String[]`); null where no type child is readable. */
+function javaSpreadArrayType(spread: Node): string | null {
+  const element = spread.namedChildren.find((c) => c.type !== "modifiers" && c.type !== "variable_declarator" && !c.type.endsWith("annotation") && c.type !== "line_comment" && c.type !== "block_comment");
+  return element ? `${element.text}[]` : null;
 }
