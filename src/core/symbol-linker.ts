@@ -13059,16 +13059,29 @@ function importedLibraryClass(
   return source.imports.some((imp) => {
     if (imp.glob || imp.isNamespace || imp.inScope || !imp.source.endsWith(suffix) || ownValue(imp.aliases, typeName) !== undefined) return false;
     const segments = imp.source.split(".");
-    // `import a.b.Outer.Club`: some prefix `a.b` is a project package declaring `Outer`.
-    for (let i = 1; i < segments.length; i++) {
-      const pkg = segments.slice(0, i).join(".");
-      if (filesOf(segments[i]!).some((f) => analysisOf(f)?.packageName === pkg)) return false;
+    const own = filesOf(typeName);
+    // Scala reads `import model.Club` relative to the enclosing packages (`package a.b` then `model` is `a.b.model`).
+    const enclosing = source.packageName ? source.packageName.split(".") : [];
+    const roots = manifest.importsDeclaredPackages ? [""] : ["", ...enclosing.map((_, k) => `${enclosing.slice(0, k + 1).join(".")}.`)];
+    for (const root of roots) {
+      // `import a.b.Outer.Club`: some prefix `a.b` is a project package declaring `Outer`.
+      for (let i = 1; i < segments.length; i++) {
+        const pkg = root + segments.slice(0, i).join(".");
+        if (filesOf(segments[i]!).some((f) => analysisOf(f)?.packageName === pkg)) return false;
+      }
+      // `import a.b.Fixtures.Kickoff` where `Fixtures` is an object no class record names (Scala): the project class
+      // `Kickoff` declared in package `a.b` is the one the path leads to.
+      if (!manifest.importsDeclaredPackages) {
+        for (let i = 1; i < segments.length - 1; i++) {
+          const pkg = root + segments.slice(0, i).join(".");
+          if (own.some((f) => analysisOf(f)?.packageName === pkg)) return false;
+        }
+      }
     }
-    // `import a.b.Fixtures.Kickoff` where `Fixtures` is an object no class record names (Scala): the project class
-    // `Kickoff` declared in package `a.b` is the one the path leads to.
-    for (let i = 1; i < segments.length - 1; i++) {
-      const pkg = segments.slice(0, i).join(".");
-      if (filesOf(typeName).some((f) => analysisOf(f)?.packageName === pkg)) return false;
+    // A relative import's own package part (`model` of `model.Club`) names a project package.
+    if (!manifest.importsDeclaredPackages) {
+      const pkgPart = segments.slice(0, -1).join(".");
+      if (roots.some((root) => own.some((f) => analysisOf(f)?.packageName === root + pkgPart))) return false;
     }
     return true;
   });

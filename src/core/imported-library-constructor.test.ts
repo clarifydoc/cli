@@ -81,4 +81,25 @@ object Fixtures { case class Kickoff(time: Int) }
       expect(into(scan.summary, "Scout.scala", "Fixtures.scala")).toContain("Kickoff");
     } finally { await scan.done(); }
   });
+
+  it("Scala: a relative import of a project class keeps its links", async () => {
+    const scan = await scanFiles({
+      "src/model/Club.scala": `package com.example.league.model
+case class Club(name: String)
+`,
+      "src/svc/Referee.scala": `package com.example.league
+package svc
+import model.Club
+object Referee { def make() = Club("x") }
+`,
+      "src/svc/Linesman.scala": `package com.example.league
+import model.Club
+object Linesman { def make() = Club("x") }
+`,
+    });
+    try {
+      expect(into(scan.summary, "Referee.scala", "Club.scala")).toContain("Club");
+      expect(into(scan.summary, "Linesman.scala", "Club.scala")).toContain("Club");
+    } finally { await scan.done(); }
+  });
 });
