@@ -159,7 +159,7 @@ function extractGroovyLocalTypes(bodyLines: string[]): NonNullable<FunctionInfo[
         : singleInstanceLookup(init);
       if (type) add(inferred[1]!, type);
       else if (/^new\s/.test(init)) {
-        // A member chain off a construction (`new TestFile(p).absoluteFile`): typed by the declared member the chain ends on.
+        // A member chain off a construction (`new Pitch(p).absoluteFile`): typed by the declared member the chain ends on.
         const from = constructedChain(init.replace(DIAMOND, "$1"));
         if (from && !seen.has(inferred[1]!)) { seen.add(inferred[1]!); out.push({ name: inferred[1]!, type: "", from }); }
       }

@@ -1396,7 +1396,7 @@ export interface CallExtractionHooks {
   /**
    * A closure or lambda argument (`CallInfo.argKinds` `->N`) takes only a parameter typed as a function: a project interface
    * that declares one method fits it (ranked above a type nothing is known of), a project class that is not abstract never
-   * does (Groovy: `value("key") { … }` is `value(String, Action)`, never `value(String, QueryOptions)`). Unset: a closure
+   * does (Groovy: `value("key") { … }` is `value(String, Action)`, never `value(String, KickoffOptions)`). Unset: a closure
    * argument says nothing about a parameter's class.
    */
   closureFitsFunctionalTypes?: boolean;

@@ -45,8 +45,8 @@ class RefereeSpec {
   Match match(String name) { new Match() }
 
   def run() {
-    Referee.value("yaml") { builder -> builder.toString() }
-    Referee.value("yaml", new KickoffOptions())
+    Referee.value("key") { builder -> builder.toString() }
+    Referee.value("key", new KickoffOptions())
     Scanner.scan(match("x"))
     def sub = new Match() {
       void kick(int power) {

@@ -88,8 +88,8 @@ function closureKind(from: string): string {
 }
 
 /**
- * The member chain a whole initializer reads off a construction (`new TestFile(path).absoluteFile`, `new Garage().open().car`), as the
- * chain the linker types by its declared members, with the construction's arguments left out (`new TestFile().absoluteFile`); null
+ * The member chain a whole initializer reads off a construction (`new Pitch(path).absoluteFile`, `new Garage().open().car`), as the
+ * chain the linker types by its declared members, with the construction's arguments left out (`new Pitch().absoluteFile`); null
  * when the text is no such chain (an operator after it, an index, a closure, a safe-navigation `?.`, a construction that does not close
  * on its line, a chain too long).
  */
