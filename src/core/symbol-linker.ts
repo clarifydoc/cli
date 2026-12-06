@@ -8665,7 +8665,10 @@ function resolveCallToDefinitionBody(
       // define the type (a Domain entity AND its EF-scaffold duplicate), the
       // correct binding depends on real type resolution / which `using` is in
       // scope — guessing produces false edges, so leave those to the LSP layer.
-      if (entry && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
+      // A bare type argument a single-type import brings in from a library (`List` under `import java.util.List`) is that
+      // library's class, never a project namesake.
+      const libraryArgument = arg === typeName && importedLibraryClassIn(ctx, analysis, typeName);
+      if (entry && !libraryArgument && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
         return mkLink(entry.file, entry.ctorSymbol ?? typeName, entry.ctorLine ?? entry.classLine, "INFERRED", "type-argument");
       }
     }

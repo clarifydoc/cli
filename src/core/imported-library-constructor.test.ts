@@ -23,9 +23,19 @@ class Referee { Object make() { return new Club("x"); } Object list() { return n
       "src/com/example/league/Linesman.java": `package com.example.league;
 class Linesman { Object make() { return new Club("x"); } }
 `,
+      "src/com/example/kit/Bench.java": `package com.example.kit;
+public class Bench { public static class List { public List() {} } }
+`,
+      "src/com/example/league/Steward.java": `package com.example.league;
+import java.util.List;
+import org.thirdparty.Holder;
+class Steward { Object hold() { return new Holder<List<String>>() {}; } }
+`,
     });
     try {
       expect(into(scan.summary, "Referee.java", "Club.java")).toEqual([]);
+      // a type argument a library import names links no project namesake (`List` under `import java.util.List`)
+      expect(into(scan.summary, "Steward.java", "Bench.java")).toEqual([]);
       // the type argument of a library class still links (Strategy 8)
       expect(into(scan.summary, "Referee.java", "Linesman.java")).toEqual(["new ArrayList<Linesman>"]);
       expect(into(scan.summary, "Linesman.java", "Club.java")).toEqual(["new Club"]);
