@@ -35,7 +35,7 @@ export const groovyMeta: LanguagePluginMeta = {
   },
   regexSpec: groovySpec,
   // A Groovy method's parameter types fold to the keys a call's argument kinds are compared with (overloads of one arity).
-  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: groovyOverloadTypeKey },
+  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: groovyOverloadTypeKey, closureFitsFunctionalTypes: true },
   entities: new GroovyEntityExtractor(),
   builtinTypes: GROOVY_BUILTINS,
 };

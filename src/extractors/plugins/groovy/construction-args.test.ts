@@ -96,7 +96,7 @@ describe("Groovy construction arguments (E-637)", () => {
     expect(read(`new Club(*parts)`)).toBeNull();
     expect(read(`new Club(name,`)).toBeNull();
     expect(read(`new Club("a, b", seats)`)).toEqual({ argCount: 2, argKinds: ["string", "@seats"] });
-    expect(read(`new Club(new Player(1), [1, 2], { it })`)).toEqual({ argCount: 3, argKinds: ["Player", "?", "?"] });
+    expect(read(`new Club(new Player(1), [1, 2], { it })`)).toEqual({ argCount: 3, argKinds: ["Player", "?", "->"] });
     expect(read(`new Club()`)).toEqual({ argCount: 0 });
   });
 

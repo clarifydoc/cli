@@ -51,6 +51,9 @@ export const BRACED_LIST = "{}";
 /** A parameter key no braced list reaches (a template parameter's own type: nothing deduces from the list): the overload pass refuses it. */
 export const NOT_FROM_BRACED_LIST = "!{}";
 
+/** A parameter key no closure or lambda argument fits (a project class that is no functional type): the overload pass refuses it. */
+export const NOT_A_LAMBDA_TARGET = "!->";
+
 /** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` a construction): it says nothing about the overload. */
 export function isDeferredKind(kind: string): boolean {
   return kind.startsWith("@") || kind.startsWith(".") || kind.startsWith("+");
@@ -120,6 +123,7 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
   const pLambda = lambdaShape(param);
   const aLambda = lambdaShape(arg);
+  if (param === NOT_A_LAMBDA_TARGET) return aLambda ? 0 : 1;
   if (aLambda) {
     if (!pLambda) return isValueKey(param, extra) ? 0 : 1;
     if (aLambda.arity != null && pLambda.arity != null && aLambda.arity !== pLambda.arity) return 0;

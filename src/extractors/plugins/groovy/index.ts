@@ -3,7 +3,7 @@ import { extractClassesWithSpec, findEndLine, splitBracketedArgs, type CallPatte
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
 import { markSpockTests } from "./spock.js";
-import { GROOVY_CONSTRUCTION, constructedClass } from "./construction-args.js";
+import { GROOVY_CONSTRUCTION, constructedChain, constructedClass } from "./construction-args.js";
 
 /**
  * Groovy regex spec (Grails, Spock, Gradle-free Groovy, Jenkins pipelines).
@@ -158,12 +158,31 @@ function extractGroovyLocalTypes(bodyLines: string[]): NonNullable<FunctionInfo[
         ? constructedClass(init.replace(DIAMOND, "$1"), true)
         : singleInstanceLookup(init);
       if (type) add(inferred[1]!, type);
+      else if (/^new\s/.test(init)) {
+        // A member chain off a construction (`new TestFile(p).absoluteFile`): typed by the declared member the chain ends on.
+        const from = constructedChain(init.replace(DIAMOND, "$1"));
+        if (from && !seen.has(inferred[1]!)) { seen.add(inferred[1]!); out.push({ name: inferred[1]!, type: "", from }); }
+      }
       continue;
     }
     const declared = line.match(new RegExp(String.raw`^\s*(?:final\s+)?(${TYPE})\s+([a-z_]\w*)\s*=`));
     if (declared) add(declared[2]!, declared[1]!.replace(/\s+/g, "").replace(/<.*$/, ""));
   }
   return out;
+}
+
+/**
+ * Whether the baseline's `name(` at offset `at` of `line` is the name a method declaration line declares (`void kick(int n) {`
+ * inside a feature's anonymous class): a declaration is no call of itself.
+ */
+function declaresNameAt(line: string, at: number): boolean {
+  for (const re of [DEF_METHOD, TYPED_METHOD]) {
+    const m = re.exec(line);
+    if (!m) continue;
+    const open = m.index + m[0].length - 1;
+    if (line.lastIndexOf(m[1]!, open) === at) return true;
+  }
+  return false;
 }
 
 /** 1-based [start, end] of every method / closure-member declaration in the file. */
@@ -233,7 +252,10 @@ export const groovySpec: RegexLangSpec = {
   parseReturnType: parseGroovyReturnType,
   /** `@Transactional` / `@GetMapping("/x")` on the line above a declaration. */
   attributeLine: { pattern: /^\s*@([\w.]+(?:\([^)]*\))?)\s*$/ },
-  callPatterns: [GROOVY_COMMAND_CALL, GROOVY_CONSTRUCTION],
+  callPatterns: [
+    GROOVY_COMMAND_CALL,
+    { ...GROOVY_CONSTRUCTION, claimsLeafAt: (line, at) => GROOVY_CONSTRUCTION.claimsLeafAt!(line, at) || declaresNameAt(line, at) },
+  ],
   extractLocalTypes: (bodyLines) => extractGroovyLocalTypes(bodyLines),
 
   // `package league.clubs` (a Groovy script may lack one).

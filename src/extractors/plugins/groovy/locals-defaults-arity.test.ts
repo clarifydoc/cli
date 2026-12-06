@@ -65,11 +65,11 @@ class MatchSpec {
 };
 
 describe("Groovy locals, default imports and method arity (E-646)", () => {
-  it("types a def local only by a whole construction, never by a builder's product", async () => {
+  it("types a def local by a whole construction, and one built through a call by what that call returns, never by the builder", async () => {
     const scan = await scanFiles(FILES);
     try {
       const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile.endsWith("MatchSpec.groovy") && l.callName.endsWith("whistle"));
-      expect(links.map((l) => `${l.sourceLine} ${l.callName} ${l.targetFile.split("/").pop()}`)).toEqual(["10 whole.whistle Referee.java"]);
+      expect(links.map((l) => `${l.sourceLine} ${l.callName} ${l.targetFile.split("/").pop()}`)).toEqual(["8 made.whistle Garage.java", "10 whole.whistle Referee.java"]);
     } finally {
       await scan.done();
     }
@@ -130,9 +130,9 @@ describe("Groovy locals, default imports and method arity (E-646)", () => {
   it("states a method call's arguments, a trailing closure as one more, and none for a map or a spread", () => {
     const read = (text: string) => methodArguments(text, text.indexOf("(") + 1);
     expect(read(`r.register("foo")`)).toEqual({ argCount: 1, argKinds: ["string"] });
-    expect(read(`r.first(type, Function.identity())`)).toEqual({ argCount: 2, argKinds: ["@type", "?"] });
-    expect(read(`chain.get("x") { render "y" }`)).toEqual({ argCount: 2, argKinds: ["string", "?"] });
-    expect(read(`chain.all() { }`)).toEqual({ argCount: 1 });
+    expect(read(`r.first(type, Function.identity())`)).toEqual({ argCount: 2, argKinds: ["@type", ".Function.identity()"] });
+    expect(read(`chain.get("x") { render "y" }`)).toEqual({ argCount: 2, argKinds: ["string", "->"] });
+    expect(read(`chain.all() { }`)).toEqual({ argCount: 1, argKinds: ["->"] });
     expect(read(`r.run()`)).toEqual({ argCount: 0 });
     expect(read(`render(view: "list", model: m)`)).toBeNull();
     expect(read(`r.add(*parts)`)).toBeNull();

@@ -1394,6 +1394,13 @@ export interface CallExtractionHooks {
    */
   bracedListType?(written: string): boolean;
   /**
+   * A closure or lambda argument (`CallInfo.argKinds` `->N`) takes only a parameter typed as a function: a project interface
+   * that declares one method fits it (ranked above a type nothing is known of), a project class that is not abstract never
+   * does (Groovy: `value("key") { … }` is `value(String, Action)`, never `value(String, QueryOptions)`). Unset: a closure
+   * argument says nothing about a parameter's class.
+   */
+  closureFitsFunctionalTypes?: boolean;
+  /**
    * Whether a parameter written so takes only an argument of its own type or a subtype, never a converted one (C++: a
    * pointer, `Boot*`): a bare call whose variable argument is plainly another type then links nothing (the linker's
    * `directCallMisfit`). Unset: no bare call is checked.
@@ -1742,6 +1749,12 @@ export interface LanguagePluginManifest {
    * declared return type.
    */
   parenlessMemberReads?: boolean;
+  /**
+   * A property read written `club.stadium` runs the class's getter `getStadium()` (`isStadium()` for a boolean) where the class
+   * lists no field of that name (Groovy): a chain read off a construction or a call goes on from the getter's declared return type.
+   * Unset: a member read that is no field decides nothing.
+   */
+  beanPropertyReads?: boolean;
   /**
    * The class a receiver's own name states, in a language whose locals carry
    * no declared type the linker can read (Ruby's `match_report.close!` →

@@ -48,9 +48,65 @@ export function constructedClass(init: string, openIsWhole = false): string | nu
   return /^\s*(?:\{|;|\/\/|\/\*|$)/.test(init.slice(close + 1)) ? m[1]! : null;
 }
 
-/** One argument's kind: a literal's type, `new Club(…)` its class, a variable `@name`; `?` for anything else. */
+/** The longest member access or call chain read as one argument's kind. */
+const CHAIN_MAX = 160;
+
+/**
+ * An argument written as a member access or call chain from a name (`file(path)`, `club.name`, `Garage.open(x).car`), as `.` and
+ * its text: the linker types it by the field's or the method's declared result, as it types a receiver chain. Null for any other
+ * text (a safe-navigation `?.`, an index, an operator, a closure, `new`), a string argument holding a bracket (the chain parser
+ * does not read quotes), or a chain too long to be one.
+ */
+function chainKind(text: string): string | null {
+  if (text.length > CHAIN_MAX || !/^[A-Za-z_]\w*(?:\.|\()/.test(text)) return null;
+  let depth = 0;
+  let quote = "";
+  let plain = true;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = "";
+      else if (/[()[\]{}]/.test(ch)) return null;
+    } else if (ch === "\"" || ch === "'") quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")") { if (--depth < 0) return null; }
+    else if (depth === 0) {
+      // Outside the argument lists only names and dots: no index, no operator, no `?.`, no closure.
+      if (!/[\w.]/.test(ch)) plain = false;
+    } else if (ch === "{" || ch === "}" || ch === "[" || ch === "]") return null;
+  }
+  return plain && depth === 0 && !quote && /[\w)]$/.test(text) ? `.${text}` : null;
+}
+
+/** A closure's kind from the text that opens it: `{ a, b -> … }` is `->2`, `{ -> … }` `->0`, one with no parameter list (an implicit `it`) `->`. */
+function closureKind(from: string): string {
+  const arrow = /^\{\s*([^{}()>]*?)\s*->/.exec(from);
+  if (!arrow) return "->";
+  const names = arrow[1]!.trim();
+  return `->${names === "" ? 0 : names.split(",").length}`;
+}
+
+/**
+ * The member chain a whole initializer reads off a construction (`new TestFile(path).absoluteFile`, `new Garage().open().car`), as the
+ * chain the linker types by its declared members, with the construction's arguments left out (`new TestFile().absoluteFile`); null
+ * when the text is no such chain (an operator after it, an index, a closure, a safe-navigation `?.`, a construction that does not close
+ * on its line, a chain too long).
+ */
+export function constructedChain(init: string): string | null {
+  const made = /^new\s+(?:[A-Za-z_]\w*\.)*[A-Z]\w*\s*\(/.exec(init);
+  if (!made) return null;
+  const close = closeOf(init, made[0].length);
+  if (close < 0) return null;
+  const rest = init.slice(close + 1).replace(/\s*(?:;|\/\/.*|\/\*.*)?\s*$/, "");
+  if (!rest.startsWith(".") || chainKind(`x${rest}`) === null) return null;
+  return `${init.slice(0, made[0].length)})${rest}`;
+}
+
+/** One argument's kind: a literal's type, `new Club(…)` its class, a variable `@name`, a closure literal `->N`, a member access or call chain `.chain`; `?` for anything else. */
 function argKind(arg: string): string {
   const text = arg.trim();
+  if (text.startsWith("{") && text.endsWith("}")) return closureKind(text);
   if (/^(?:"|')/.test(text)) return "string";
   if (/^-?\d+[lL]$/.test(text)) return "long";
   if (/^-?\d+$/.test(text)) return "int";
@@ -60,7 +116,8 @@ function argKind(arg: string): string {
   if (text === "null") return "null";
   const made = /^new\s+(?:[A-Za-z_]\w*\.)*([A-Z]\w*)\s*\(/.exec(text);
   if (made) return made[1]!;
-  return /^[A-Za-z_]\w*$/.test(text) ? `@${text}` : "?";
+  if (/^[A-Za-z_]\w*$/.test(text)) return `@${text}`;
+  return chainKind(text) ?? "?";
 }
 
 /**
@@ -74,11 +131,11 @@ function callArguments(line: string, from: number, close: number, closureAfter: 
   let next = close + 1;
   while (closureAfter && next < line.length && /\s/.test(line[next]!)) next++;
   const trailing = closureAfter && line[next] === "{";
-  if (inner.trim() === "") return { argCount: trailing ? 1 : 0 };
+  if (inner.trim() === "") return trailing ? { argCount: 1, argKinds: [closureKind(line.slice(next))] } : { argCount: 0 };
   const args = splitBracketedArgs(inner).map((a) => a.trim());
   if (args.some((a) => a === "" || a.startsWith("*") || /^(?:[A-Za-z_]\w*|"[^"]*"|'[^']*')\s*:(?!:)/.test(a))) return null;
   const kinds = args.map(argKind);
-  if (trailing) kinds.push("?");
+  if (trailing) kinds.push(closureKind(line.slice(next)));
   return { argCount: kinds.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}) };
 }
 

@@ -50,7 +50,8 @@ import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, 
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { argFit, BRACED_LIST, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { lambdaTargets } from "./lambda-targets.js";
+import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -2004,6 +2005,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const routesBySymbol = new Map<string, Map<string, RouteInfo[]>>();
   let hierarchy: TypeHierarchy | null = null;
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
+  let lambdaTarget: ((name: string) => boolean | null) | undefined;
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
   const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo, pointerWritten?: boolean): string => {
@@ -2091,6 +2093,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return declared === "?" && ctx ? initializedKind(k.slice(1), site!, typed, ctx, keyOf, !!site!.typing) : declared;
       });
       const received = receiverArguments(site);
+      // A closure argument fits a project interface of one method, never a project class that is no function type (the caller's language says so).
+      const closureTyped = !!pluginFor(analysisAt.get(site!.file)?.language as Language)?.calls?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
+      const closureParameter = (key: string | null, kind: string | undefined): string | null => {
+        if (!closureTyped || !key || !kind?.startsWith("->")) return key;
+        const target = (lambdaTarget ??= lambdaTargets(analyses))(key);
+        return target === true ? "->" : target === false ? NOT_A_LAMBDA_TARGET : key;
+      };
       const bracedListType = pluginFor(analysisAt.get(fits[0]!.file)?.language as Language)?.calls?.bracedListType;
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
@@ -2121,7 +2130,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const headOf = (k: string): string => k.replace(/<.*$/s, "");
           if (kinds[a] && kinds[a] !== key && (key.includes("<") || kinds[a]!.includes("<")) && headOf(kinds[a]!) === headOf(key)) return null;
           return o.typeParameters?.has(p.type.trim().replace(/\?$/, "")) && kinds[a] !== key ? null : key;
-        }),
+        }).map((key, a) => closureParameter(key, kinds[a])),
         variadic: o.variadic,
         // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
         ...(o.variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
@@ -10836,7 +10845,7 @@ function resolveThroughDeclaredType(
     const { from, element, argTypes } = call.receiverFrom;
     const bound = (argTypes ? genericHeadChainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, from, argTypes, element === true) : null)
       ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from, ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) }, 0);
-    const p = bound ? walkChain(ctx, bound, receiver.slice(1), false) : null;
+    const p = bound ? walkChain(ctx, bound, receiver.slice(1), false, undefined, analysis.language) : null;
     const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink) : null;
     if (link) return link;
   }
@@ -10870,7 +10879,7 @@ function resolveThroughDeclaredType(
   const fanOut = branches.every((b) => b.choice);
   const out: SymbolLink[] = [];
   for (const b of branches) {
-    const p = walkChain(ctx, b, receiver.slice(1), false);
+    const p = walkChain(ctx, b, receiver.slice(1), false, undefined, analysis.language);
     const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink) : null;
     if (!link) {
       if (fanOut) continue;
@@ -11248,7 +11257,7 @@ function chainPoint(
       }
     }
   }
-  return walkChain(ctx, point, rest, awaited, literals);
+  return walkChain(ctx, point, rest, awaited, literals, analysis.language);
 }
 
 /**
@@ -11297,7 +11306,7 @@ function resultHopPoint(ctx: LinkContext, file: string, def: SymbolDef | undefin
 }
 
 /** Each further segment of a receiver chain, from the point its head is typed as. */
-function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonly ChainSegment[], awaited: boolean, literals?: ChainLiterals): InjectionPoint | null {
+function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonly ChainSegment[], awaited: boolean, literals?: ChainLiterals, language?: string): InjectionPoint | null {
   let point = start;
   for (let i = 0; i < rest.length; i++) {
     const seg = rest[i]!;
@@ -11347,7 +11356,7 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
     point = seg.call
       ? methodResult(ctx, point, seg.name, awaited && i === rest.length - 1, undefined, literalsFor(literals, seg))
       : ctx.memberTypes.get(memberKey(point.typeFile, point.typeName))?.get(nameKey(ctx.languageOf.get(point.typeFile), seg.name)) ??
-        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name);
+        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name);
   }
   return point;
 }
@@ -11616,6 +11625,29 @@ function getterResult(ctx: LinkContext, point: InjectionPoint, name: string): In
   const owner = ctx.analysisAt.get(hit.file);
   if (!owner || !routineAt(owner, hit.symbol)?.getter) return null;
   return methodResult(ctx, point, name);
+}
+
+/** The getters a property read may run (`stadium` is `getStadium()` or, for a boolean, `isStadium()`), in the order the language tries them. */
+const beanGetters = (name: string): string[] => (name ? [`get${name[0]!.toUpperCase()}${name.slice(1)}`, `is${name[0]!.toUpperCase()}${name.slice(1)}`] : []);
+
+/**
+ * A property read that is no field, in a language whose reads run bean getters (`beanPropertyReads`): the class's parameterless
+ * `getName()` / `isName()` the read runs, found on the hop's type; null for a class with no such getter.
+ */
+function beanGetterHit(ctx: LinkContext, language: string | undefined, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): { getter: string } | null {
+  if (!point.typeFile || !manifestFor((language ?? "") as Language)?.beanPropertyReads) return null;
+  for (const getter of beanGetters(name)) {
+    const hit = findMethodInClass(ctx, point.typeName, point.typeFile, getter);
+    const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
+    if (hit && owner && routineAt(owner, hit.symbol)?.params.length === 0) return { getter };
+  }
+  return null;
+}
+
+/** The next receiver a bean property read gives: what its getter returns, as a call hop does. */
+function beanPropertyResult(ctx: LinkContext, language: string | undefined, point: InjectionPoint, name: string): InjectionPoint | null {
+  const hit = beanGetterHit(ctx, language, point, name);
+  return hit ? methodResult(ctx, point, hit.getter) : null;
 }
 
 /** A paren-less member read that is no field: in a language where it may be a method call, what the method returns. */
@@ -12128,7 +12160,7 @@ function genericHeadChainPoint(
     if (rest.length === 0) return null;
     rest = [...rest, { name: ELEMENT_HOP, call: true }];
   }
-  return walkChain(ctx, point, rest, false);
+  return walkChain(ctx, point, rest, false, undefined, analysis.language);
 }
 
 /**
@@ -12384,7 +12416,11 @@ function chainDeclaredType(
     }
   }
   if (!owner?.typeFile) return null;
-  return last.call ? methodDeclaredReturn(ctx, owner, last.name) : fieldDeclaredType(ctx, owner, last.name);
+  if (last.call) return methodDeclaredReturn(ctx, owner, last.name);
+  const field = fieldDeclaredType(ctx, owner, last.name);
+  if (field) return field;
+  const bean = beanGetterHit(ctx, analysis.language, owner, last.name);
+  return bean ? methodDeclaredReturn(ctx, owner, bean.getter) : null;
 }
 
 /** The dotted text of a receiver chain's hops (`ports.repo.inner`). */
