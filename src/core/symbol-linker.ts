@@ -9583,6 +9583,9 @@ function inScopeMember(
   if (scopes.length === 0) return null;
   // `transitive`: the module's own such imports are in scope here too, followed down the chain, each file once.
   const chained = new Set<string>([analysis.filePath]);
+  // An import that binds the name itself (`import a.b.Match`, Scala/Kotlin/Java) decides before a wildcard scope: the
+  // wildcard's member of that name is shadowed (Scala 2 spec 2: an explicit import has higher precedence than a wildcard).
+  const bound = analysis.imports.some((i) => !i.inScope && !i.glob && !i.isNamespace && i.specifiers.includes(name));
   for (const { scope, from, aliases } of scopes) {
     if (scope.transitive) {
       const file = importPath(ctx, scope.module, from);
@@ -9593,11 +9596,18 @@ function inScopeMember(
       }
     }
     const exported = ownValue(aliases, name) ?? name;
+    if (bound && !scope.names) continue;
     if (scope.names && !scope.names.includes(exported)) continue;
     if (scope.except?.includes(exported)) continue;
     for (const hit of moduleMembers(ctx, analysis, scope.module, from, exported)) {
       if (ownFile || hit.file !== analysis.filePath) hits.set(`${hit.file}\0${hit.def.name}`, { ...hit, named: !!scope.names });
     }
+  }
+  // The import that binds the name decided before every wildcard: it is the class that import names.
+  if (bound && hits.size === 0) {
+    const file = typeFileFor(ctx, name, analysis.filePath, analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "");
+    const def = file && ctx.classAt.has(memberKey(file, name)) ? symbolIn(ctx, file, name) : undefined;
+    if (file && def && def.name === name) return { file, def, named: true };
   }
   return hits.size === 1 ? [...hits.values()][0]! : null;
 }
@@ -9670,6 +9680,21 @@ function moduleMembers(
   return found;
 }
 
+/**
+ * Whether the class the file declares at `def` is a member of the module type `moduleName` the file also declares, or no
+ * such module is there to say: a class of the file nested one level further down (`Fixtures.Attr.Match`) or declared
+ * beside the module is not among what an import of the module puts in scope.
+ */
+function declaredDirectlyIn(ctx: LinkContext, file: string, moduleName: string, def: SymbolDef): boolean {
+  const classes = analysisByFileOf(ctx).get(file)?.classes;
+  // A type and its companion share the name (`trait Club`, `object Club`): any of them may be the module.
+  const modules = classes?.filter((c) => c.name === moduleName && c.endLine > c.line);
+  const member = classes?.find((c) => c.name === def.name && c.line === def.line);
+  if (!classes || !modules?.length || !member || modules.includes(member)) return true;
+  const holds = (outer: ClassInfo): boolean => outer !== member && outer.line <= member.line && member.endLine <= outer.endLine;
+  return modules.some((module) => holds(module) && !classes.some((c) => c !== module && holds(c) && module.line <= c.line && c.endLine <= module.endLine && (c.line > module.line || c.endLine < module.endLine)));
+}
+
 function moduleMembersUncached(
   ctx: LinkContext,
   analysis: FileAnalysis,
@@ -9684,7 +9709,7 @@ function moduleMembersUncached(
       if (d) return { file, def: d };
     }
     const d = symbolIn(ctx, file, name);
-    if (d && d.name === name) return { file, def: d };
+    if (d && d.name === name && declaredDirectlyIn(ctx, file, typeName, d)) return { file, def: d };
     // A barrel (`export 'src/club.dart';`) puts the names of the libraries it forwards in scope.
     const fwd = definitionIn(ctx, file, name, 0, new Set());
     return fwd && !fwd.namespace && fwd.file !== file ? { file: fwd.file, def: fwd.def } : undefined;
@@ -9724,6 +9749,9 @@ function moduleMembersUncached(
     const hit = findMethodInClass(ctx, typeName, outer.files[0]!, name);
     const d = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
     if (hit && d) return [{ file: hit.file, def: d }];
+    // A class declared directly in that nested type (`import a.Fixtures.Attr._`: `Attr`'s own `Match`).
+    const nested = symbolIn(ctx, outer.files[0]!, name);
+    if (nested && nested.name === name && ctx.classAt.has(memberKey(outer.files[0]!, name)) && declaredDirectlyIn(ctx, outer.files[0]!, typeName, nested)) return [{ file: outer.files[0]!, def: nested }];
   }
   return inDirectory();
 }
