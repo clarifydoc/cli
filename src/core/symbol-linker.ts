@@ -4642,6 +4642,8 @@ interface NestedScopes {
   functionsByName: Map<string, ScopeNode[]>;
   /** The callables by the leaf of their name (`Club.play` under `play`); built on the first `handsDown` reach. */
   byLeaf?: Map<string, ScopeNode[]>;
+  /** The leaf names a helper's declaring chain reaches (`handsDown`), per helper and called name. */
+  handsDownReach?: Map<ScopeNode, Map<string, Set<string>>>;
   /** Built on the first `spanningNodes` query. */
   index?: { order: Map<ScopeNode, number>; levels: Map<ScopeNode | null, { sorted: ScopeNode[]; maxEnd: number[] }> };
 }
@@ -4847,11 +4849,15 @@ function nestedDefinition(
     // never reaches is its own value (`_build` calls its callback but never hands it on), and a holder further away is no
     // evidence (`menu` reaches `toggle` reaches `note(index)`, which hands the helper nothing).
     const leafOf = (s: string): string => s.slice(Math.max(s.lastIndexOf("."), s.lastIndexOf(":"), s.lastIndexOf("#")) + 1);
-    let reached: Set<string> | undefined;
     const reachedFromDeclarers = (): Set<string> => {
-      if (reached) return reached;
-      reached = new Set();
       const fileScopes = nestedScopesOf(ctx, analysis)!;
+      const perHelper = (fileScopes.handsDownReach ??= new Map());
+      let byName = perHelper.get(candidates[0]!);
+      if (!byName) perHelper.set(candidates[0]!, (byName = new Map()));
+      const known = byName.get(call.name);
+      if (known) return known;
+      const reached = new Set<string>();
+      byName.set(call.name, reached);
       const byLeaf = (fileScopes.byLeaf ??= new Map());
       if (byLeaf.size === 0) {
         for (const s of fileScopes.nodes) {
