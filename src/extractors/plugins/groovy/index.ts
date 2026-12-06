@@ -3,6 +3,7 @@ import { extractClassesWithSpec, findEndLine, splitBracketedArgs, type CallPatte
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
 import { markSpockTests } from "./spock.js";
+import { GROOVY_CONSTRUCTION } from "./construction-args.js";
 
 /**
  * Groovy regex spec (Grails, Spock, Gradle-free Groovy, Jenkins pipelines).
@@ -65,7 +66,8 @@ function buildField(m: RegExpMatchArray): PropertyInfo | null {
   if (/^\{/.test(m[5] ?? "")) return null;
   const prop: PropertyInfo = {
     name,
-    type: rawType === "def" ? null : rawType.replace(/\s+/g, ""),
+    // An untyped property takes the class its initializer constructs (`def made = new Club()`).
+    type: rawType === "def" ? /^new\s+([A-Z]\w*)\s*\(/.exec(m[5] ?? "")?.[1] ?? null : rawType.replace(/\s+/g, ""),
     visibility: /\bprivate\b/.test(mods) ? "private" : /\bprotected\b/.test(mods) ? "protected" : "public",
     isStatic: /\bstatic\b/.test(mods),
     isReadonly: /\bfinal\b/.test(mods),
@@ -215,7 +217,7 @@ export const groovySpec: RegexLangSpec = {
   parseReturnType: parseGroovyReturnType,
   /** `@Transactional` / `@GetMapping("/x")` on the line above a declaration. */
   attributeLine: { pattern: /^\s*@([\w.]+(?:\([^)]*\))?)\s*$/ },
-  callPatterns: [GROOVY_COMMAND_CALL],
+  callPatterns: [GROOVY_COMMAND_CALL, GROOVY_CONSTRUCTION],
   extractLocalTypes: (bodyLines) => extractGroovyLocalTypes(bodyLines),
 
   // `package league.clubs` (a Groovy script may lack one).

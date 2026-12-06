@@ -88,7 +88,7 @@ export interface CallPattern {
    * contents blanked; `rawLine` is the original (same columns), for a key
    * written as a string (`resolve(Repo.self, name: "mem")`).
    */
-  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
+  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; args?: CallArguments; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
   /**
    * Skip a line that continues the statement above it: the previous line
    * (strings blanked, comment dropped) matches this. For a pattern anchored
@@ -1513,7 +1513,7 @@ export function extractCallsFromBody(
         let pm: RegExpExecArray | null;
         while ((pm = re.exec(line)) !== null) {
           const built = cp.buildName(pm, raw);
-          add(built.name, built.leafName, i + 1, pm.index + offset, built);
+          add(built.name, built.leafName, i + 1, pm.index + (built.nameAt ?? 0) + offset, built);
           if (built.name) matched.push([pm.index, pm.index + pm[0].length]);
           if (pm[0].length === 0) re.lastIndex++;
         }
