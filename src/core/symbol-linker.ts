@@ -26,6 +26,7 @@ import {
   type ImportInfo,
   type InteractiveElementInfo,
   type ModuleBindingInfo,
+  type PropertyInfo,
   type NamespaceAliasInfo,
   type ValueCell,
   type ValueFlowFact,
@@ -6047,10 +6048,13 @@ function buildMemberTypes(
         if (!isConstructor(m, cls)) continue;
         for (const p of m.params) add(p.name, p.type, p.qualifier, true, undefined, undefined, p.typePath);
       }
-      for (const prop of cls.properties) add(prop.name, prop.type, prop.qualifier, true, undefined, undefined, prop.typePath);
+      // A field a plugin typed by a library factory's convention (`factory`: `Type.of(…)` builds a `Type`) is that type only
+      // while no project class carries the name: a project companion's own `of` may build anything.
+      const factoryOfProject = (prop: PropertyInfo): boolean => hasMarker(prop, "factory") && !!prop.type && classToFiles.has(prop.type.replace(/[<[].*$/s, ""));
+      for (const prop of cls.properties) if (!factoryOfProject(prop)) add(prop.name, prop.type, prop.qualifier, true, undefined, undefined, prop.typePath);
       for (const partner of partners.get(`${dir}\0${cls.name}`) ?? []) {
         if (partner.cls === cls || partner.a.language !== a.language || partner.cls.fileLocal || cls.fileLocal) continue;
-        for (const prop of partner.cls.properties) add(prop.name, prop.type, prop.qualifier, false, a.filePath, partner.a, undefined, partner.cls);
+        for (const prop of partner.cls.properties) if (!factoryOfProject(prop)) add(prop.name, prop.type, prop.qualifier, false, a.filePath, partner.a, undefined, partner.cls);
       }
       // A part that only extends a class declared elsewhere (C++ bodies in a `.cc`, the class in its header):
       // the declaration's fields are the part's own — the one declaration of that name in the sub-project.

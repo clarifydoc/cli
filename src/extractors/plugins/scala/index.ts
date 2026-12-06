@@ -394,7 +394,9 @@ function wrappedFactoryProperties(lines: readonly string[], cls: ClassInfo): voi
     if (!type || end < 0) continue;
     const closedOn = i + 1 + (code.slice(0, end).match(/\n/g)?.length ?? 0);
     if (code.slice(end).split("\n")[0]!.trim() !== "" || continuedBelow(lines, closedOn)) continue;
-    cls.properties.push(memberOf(m, type));
+    const prop = memberOf(m, type);
+    prop.markers = ["factory"];
+    cls.properties.push(prop);
   }
 }
 
@@ -483,6 +485,7 @@ export const scalaSpec: RegexLangSpec = {
         const type = scalaFactoryType(m[5]!.trim());
         if (!type) return null;
         const prop = memberOf(m, type);
+        prop.markers = ["factory"];
         INFERRED_MEMBERS.add(prop);
         return prop;
       },
