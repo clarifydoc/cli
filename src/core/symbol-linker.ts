@@ -3927,10 +3927,23 @@ function ownImportFile(ctx: LinkContext, source: string, fromFile: string): stri
   return file && ctx.filePathMap.get(file) === file ? file : null;
 }
 
-/** Does the file `target`, found by an import's name alone, declare a package the import's `source` does not spell? */
-function importsOtherPackage(ctx: LinkContext, source: string, target: string): boolean {
-  const declared = analysisByFileOf(ctx).get(target)?.packageName;
-  return !!declared && source !== declared && !source.startsWith(`${declared}.`);
+/**
+ * Does the file `target`, found by an import's name alone, declare a package the import's `source` does not spell?
+ * `relativeTo`: the importer's package, where a path may also be read from one of its enclosing packages (Scala
+ * `import Helpers.{trim}` in `package a.b` is `a.b.Helpers`); read so, the path leaves the declared package at a type
+ * the target declares, never into a package of the same name below it (`org.rocksdb` in `package a.b` is no `a.b.org`).
+ */
+function importsOtherPackage(ctx: LinkContext, source: string, target: string, relativeTo?: string | null): boolean {
+  const targetAnalysis = analysisByFileOf(ctx).get(target);
+  const declared = targetAnalysis?.packageName;
+  if (!declared) return false;
+  if (source === declared || source.startsWith(`${declared}.`)) return false;
+  const enclosing = relativeTo ? relativeTo.split(".") : [];
+  return !enclosing.some((_, k) => {
+    const path = `${enclosing.slice(0, k + 1).join(".")}.${source}`;
+    if (path === declared) return true;
+    return path.startsWith(`${declared}.`) && !!targetAnalysis!.classes.some((c) => c.name === path.slice(declared.length + 1).split(".")[0]);
+  });
 }
 
 function importPathUncached(ctx: LinkContext, source: string, fromFile: string): string | null {
@@ -15691,7 +15704,7 @@ function buildReverseReferenceLinks(
       const targetFile = resolveTarget(imp.source, analysis.filePath, filePathMap);
       if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, imp.source, analysis.filePath, targetFile)) continue;
       // A single-type import of another package's class is no reference to a project namesake found by file name.
-      if (declaredPackages && importsOtherPackage(ctx, imp.source, targetFile)) continue;
+      if (declaredPackages && importsOtherPackage(ctx, imp.source, targetFile, manifest?.importsDeclaredPackages ? null : analysis.packageName)) continue;
 
       const targetSymbols = symbolIndex.get(targetFile);
       if (!targetSymbols) continue;
