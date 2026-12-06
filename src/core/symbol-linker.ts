@@ -804,15 +804,9 @@ export function buildSymbolLinks(
       const declared = new Set<string>();
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
-      // Two classes of one name that both declare a member of one name (a `Fan` nested in each of two test functions).
-      const members = new Map<string, Set<string>>();
-      for (const c of twins ? [] : a?.classes ?? []) {
-        const held = members.get(c.name);
-        if (held) twins ||= c.methods.some((m) => held.has(m.name));
-        const set = held ?? new Set<string>();
-        for (const m of c.methods) set.add(m.name);
-        members.set(c.name, set);
-      }
+      // Two classes of one name that both declare a member of one name, each nested in a function of another name (a `Fan` in
+      // each of two test functions): never a class and its extension, nor the overloads of one function.
+      twins ||= !!a && twinNestedClasses(a);
       ix = a && twins ? ownerIndex(a) : null;
       twinCallers.set(link.sourceFile, ix);
     }
@@ -5757,6 +5751,21 @@ function buildNamespaceSuffixIndex(
  * Used to resolve inherited method calls.
  */
 /**
+ * Whether a base written with a qualifier (`org.example.lib.Club`) can be the class `file` declares: where that file states
+ * its package, the qualifier is that package (or its tail, a namespace written relative), or a class the file declares
+ * (`Outer.Inner`). A fully qualified library type of a project class's name is the library's. A file with no package, or a
+ * qualifier that is a module alias (Python `panels.Base`), is not judged.
+ */
+function qualifierFits(ctx: LinkContext, written: string, file: string): boolean {
+  const path = written.replace(/<.*$/s, "").trim().split(/\.|::/);
+  if (path.length < 2) return true;
+  const pkg = ctx.analysisByFile?.get(file)?.packageName;
+  if (!pkg) return true;
+  const qualifier = path.slice(0, -1).join(".");
+  return pkg === qualifier || pkg.endsWith(`.${qualifier}`) || qualifier.startsWith(`${pkg}.`) || ctx.classAt.has(memberKey(file, path[0]!));
+}
+
+/**
  * The base class `className` (declared in `classFile`) extends, located the way
  * a type it names is (`locateClass`: its own import, sub-project, then a
  * definition unique in its type space) — never a same-named class of another
@@ -5770,9 +5779,10 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
   const cls = ctx.classAt.get(key);
   // `Base<T>` / `Base[T]` names the class `Base`.
   const parent = cls?.extends ? bareClassName(cls.extends) : "";
-  const parentFile = parent && parent !== className
+  const located = parent && parent !== className
     ? locateClass(ctx, parent, classFile, ctx.projectOf.get(classFile) ?? "root") ?? onlyConcrete(ctx, parent, cls?.kind === "interface", classFile)
     : null;
+  const parentFile = located && cls?.extends && !qualifierFits(ctx, cls.extends, located) ? null : located;
   const out = parentFile ? { parentClass: parent, parentFile } : null;
   cache.set(key, out);
   return out;
@@ -8395,10 +8405,15 @@ function resolveCallToDefinitionBody(
     for (const cls of currentClasses) {
       // `super().x()` runs the method of the base class's chain, never the caller's own class: the first ancestor
       // declaring it (a base that declares none passes the call on to its own base).
-      if (onSuper && !cls.implements?.length) {
-        const base = parentClassOf(ctx, cls.name, sourceFile);
+      // `super(Club, self).x()` starts the walk at the bases of the class it names, not the caller's.
+      const superOf = onSuper ? /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(parts[0]!)?.[1] : undefined;
+      const from = superOf && superOf !== cls.name ? twoArgSuperStart(ctx, superOf, sourceFile, analysis) : { name: cls.name, file: sourceFile, implemented: !!cls.implements?.length };
+      if (onSuper && from && !from.implemented) {
+        const base = parentClassOf(ctx, from.name, from.file);
         const hit = base ? findMethodInClass(ctx, base.parentClass, base.parentFile, leafName) : null;
-        if (hit) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance");
+        // A base declaring the name more than once (overloads: `init(frame:)` beside `init(coder:)`) leaves the pick to the
+        // normal path below and the overload picker after it: the first declaration is no better than another.
+        if (hit && !declaredSeveralTimes(ctx, hit)) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance");
       }
       // What the class's own lookup (C3 order where bases are several) finds: a bare match in a base's file stands
       // only when it is that member, or a member of the base itself.
@@ -16165,6 +16180,57 @@ function explicitImplementations(
   return (cls?.methods ?? [])
     .filter((f) => f.name === method && (f.explicitInterface === bare || (f.traitImpl !== undefined && bareSupertypeName(f.traitImpl) === bare)))
     .map((m) => ({ file: classFile, symbol: `${className}.${method}`, line: m.line }));
+}
+
+/**
+ * Whether the file declares two classes of one name that both declare a member of one name, each written inside another
+ * scope (a function, a method or a class) and those scopes spelling different names: one class of a name per scope. A
+ * class beside its extension (`ClassInfo.extension`), a type's out-of-line parts, classes sharing a scope and the
+ * overloads of one function are one type or one scope, not twins.
+ */
+function twinNestedClasses(a: FileAnalysis): boolean {
+  const scopes: Array<{ name: string; line: number; endLine: number }> = [
+    ...a.functions.map((f) => ({ name: f.name, line: f.line, endLine: f.endLine ?? 0 })),
+    ...a.classes.flatMap((c) => [{ name: c.name, line: c.line, endLine: c.endLine }, ...c.methods.map((m) => ({ name: m.name, line: m.line, endLine: m.endLine ?? 0 }))]),
+  ];
+  const scopeOf = (c: ClassInfo): string | null => {
+    let best: (typeof scopes)[number] | undefined;
+    for (const f of scopes) if (f.line < c.line && c.endLine <= f.endLine && (!best || f.line >= best.line)) best = f;
+    return best?.name ?? null;
+  };
+  const seen = new Map<string, Array<{ scope: string; members: Set<string> }>>();
+  for (const c of a.classes) {
+    if (c.extension) continue;
+    const scope = scopeOf(c);
+    if (scope === null) continue;
+    const members = new Set(c.methods.map((m) => m.name));
+    const held = seen.get(c.name) ?? seen.set(c.name, []).get(c.name)!;
+    if (held.some((h) => h.scope !== scope && [...members].some((m) => h.members.has(m)))) return true;
+    held.push({ scope, members });
+  }
+  return false;
+}
+
+/** The class `super(Name, self)` names, where the caller's file declares or imports it. */
+function twoArgSuperStart(ctx: LinkContext, name: string, file: string, analysis: FileAnalysis): { name: string; file: string; implemented: boolean } | null {
+  const own = analysis.classes.find((c) => c.name === name);
+  const at = own ? file : locateClass(ctx, name, file, ctx.projectOf.get(file) ?? "root");
+  const cls = at ? ctx.classAt.get(memberKey(at, name)) : undefined;
+  return at && cls ? { name, file: at, implemented: !!cls.implements?.length } : null;
+}
+
+/**
+ * Whether the class a member lookup landed in declares that member's name more than once (overloads): in the declaration
+ * holding the hit, and in the parts that extend it (`ClassInfo.extension`: `classAt` keeps the last of them).
+ */
+function declaredSeveralTimes(ctx: LinkContext, hit: { file: string; symbol: string; line: number }): boolean {
+  const dot = hit.symbol.lastIndexOf(".");
+  if (dot <= 0) return false;
+  const owner = hit.symbol.slice(0, dot);
+  const name = hit.symbol.slice(dot + 1);
+  const declarations = (ctx.analysisByFile?.get(hit.file)?.classes ?? []).filter((c) => c.name === owner);
+  const own = declarations.find((c) => c.methods.some((m) => m.name === name && m.line === hit.line));
+  return [own, ...declarations.filter((c) => c.extension && c !== own)].reduce((n, c) => n + (c?.methods.filter((m) => m.name === name).length ?? 0), 0) > 1;
 }
 
 function findMethodInClass(
