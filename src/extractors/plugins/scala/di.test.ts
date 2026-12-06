@@ -161,6 +161,14 @@ describe("scala locals", () => {
     expect(locals("val c = A.as()", "val c = B.as()")).toEqual([]);
   });
 
+  it("reads a generator whose call wraps over lines, and none over a chain", () => {
+    expect(locals("for {", "  res <- league.update(", "    club,", "    5", "  )", "  resp <- Ok(1)", "} yield resp")).toEqual([
+      { name: "res", type: "", from: "league.update()", awaited: true },
+      { name: "resp", type: "", from: "Ok()", awaited: true },
+    ]);
+    expect(locals("res <- league.update(club).map(f)", "other <- league.find(", "  a", ").value")).toEqual([]);
+  });
+
   it("drops a name declared with two different types", () => {
     expect(locals("val x = new PgRepo(a)", "val x = new MemRepo()")).toEqual([]);
   });

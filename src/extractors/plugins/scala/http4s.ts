@@ -165,6 +165,9 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
 /** The `CallInfo`s of a body: the plugin states how calls are read. */
 export type BodyCalls = (startIdx: number, endIdx: number, inline: { line: number; column: number }) => CallInfo[];
 
+/** The locals a route body's lines declare (`RouteInfo.localTypes`): the plugin states how they are read. */
+export type BodyLocals = (bodyLines: string[]) => NonNullable<RouteInfo["localTypes"]>;
+
 /** A body that is exactly one call, as a handler: `showClub(req)` → `showClub`, `ClubHandler.add(req)` → `ClubHandler.add`. */
 function handlerOf(body: string): string | null {
   const m = /^(?:this\.)?(?:([A-Z]\w*)\.)?([a-z]\w*)\s*(?:\[[^\]\n]*\])?\s*\(([^()]*)\)$/.exec(body.trim());
@@ -291,7 +294,7 @@ function operandBounds(s: string, op: number): { left: [number, number]; right: 
   return { left: [p, leftEnd], right: [rightStart, r] };
 }
 
-export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefined, bodyCalls: BodyCalls): RouteInfo[] {
+export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefined, bodyCalls: BodyCalls, bodyLocals?: BodyLocals): RouteInfo[] {
   // Fast gate over the file's lines, never a multiline whole-text scan.
   if (!lines.some((l) => l.includes("org.http4s"))) return [];
   const code = SCALA_CODE.codeLines(lines);
@@ -356,7 +359,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
   const collect = (i: number, open: number, owner: string | null): void => {
     const close = closeOf(code, i, open);
     if (!close) return;
-    routes.push(...casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r)));
+    routes.push(...casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls, bodyLocals).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r)));
   };
   if (hasRoutes) {
     for (let i = 0; i < code.length; i++) {
@@ -581,6 +584,7 @@ function casesOf(
   constants: ReadonlyMap<string, string>,
   queryKeys: ReadonlyMap<string, { key: string; type: string | null }>,
   bodyCalls: BodyCalls,
+  bodyLocals?: BodyLocals,
 ): RouteInfo[] {
   // The top-level `case` lines: depth 1 at the line start (the block's own brace is depth 0 after it).
   const starts: Array<{ line: number; col: number }> = [];
@@ -646,8 +650,10 @@ function casesOf(
     const oneLine = /^\s*$/.test(code.slice(arrow.line + 1, bodyEnd).join(""));
     const handler = oneLine ? handlerOf(bodyText) : null;
     const calls = bodyCalls(arrow.line + 1, Math.min(bodyEnd, code.length), { line: arrow.line, column: arrow.col });
+    // The body's own bindings (`res <- club.add(c)`), from the arrow on: a name several cases of one handler bind is each case's own.
+    const localTypes = bodyLocals?.([bodyText, ...kept.slice(arrow.line + 1, Math.min(bodyEnd, kept.length))]);
     for (const verb of verbs) {
-      const route: RouteInfo = { path: path.path, httpMethod: verb, kind: "api", handler, calls, middleware: [], line: s.line + 1 };
+      const route: RouteInfo = { path: path.path, httpMethod: verb, kind: "api", handler, calls, middleware: [], line: s.line + 1, ...(localTypes?.length ? { localTypes } : {}) };
       applyRouteMeta(route, { params: params.map((p) => ({ ...p })) });
       routes.push(route);
     }

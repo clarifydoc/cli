@@ -2876,6 +2876,12 @@ export interface RouteInfo {
   pathUnresolved?: string[];
   calls: CallInfo[];
   /**
+   * The locals the route's own body binds (an http4s case: `res <- club.add(c)`), as `FunctionInfo.localTypes` states them,
+   * read per route. The enclosing function's list is flat — a name several cases bind keeps the first — so an argument
+   * named so in one case is typed by this list first. Absent when the body binds none, or the reader states none.
+   */
+  localTypes?: NonNullable<FunctionInfo["localTypes"]>;
+  /**
    * Guards and filters applied to the route, as readable strings: Express
    * middleware names, ASP.NET `Authorize(Policy=…)` / `AllowAnonymous`
    * attributes (class-level ones inherited by every action). The structured

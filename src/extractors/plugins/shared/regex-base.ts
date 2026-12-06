@@ -1366,6 +1366,11 @@ export interface CallArguments {
   argCount: number;
   argKinds?: string[];
   templateArgs?: string[];
+  /**
+   * Where the call sits when a variable argument may be another binding there (a `case` clause of a match: each clause binds
+   * its own names): calls of one name and shape in different scopes stay separate rows. Read by the recorder, never output.
+   */
+  scope?: string;
 }
 
 /**
@@ -1394,7 +1399,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder 
     // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
     const base = receiver?.globalScope ? `${scoped}\0::` : scoped;
     const args = receiver?.args;
-    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}:${args.argKinds?.join(",") ?? ""})` : base;
+    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}:${args.argKinds?.join(",") ?? ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
       if (args) {
         call.argCount = args.argCount;

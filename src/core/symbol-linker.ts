@@ -1896,7 +1896,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // The argument count and kinds of the call behind a link, with the function and class it is made from (whose
   // parameters, locals and fields type a variable argument). Read from the link's own file, one file's calls at a
   // time and only for the files a link into an overloaded symbol comes from.
-  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string };
+  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
   const sitesAt = (file: string, line: number, callName: string): Site[] => {
@@ -1920,6 +1920,22 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       sitesOf.set(file, sites);
     }
     return sites.get(`${line}\u0000${callName}`) ?? [];
+  };
+  /**
+   * A call of a route's body (`link.sourceSymbol` `route:…`) reads the enclosing callable's calls, and types its variable
+   * arguments by that callable's scope with the route's own bindings first (`RouteInfo.localTypes`): the callable's list is
+   * flat, so a name every case of a handler binds would take the first case's type in all of them.
+   */
+  const routeSite = (site: Site, link: SymbolLink): Site => {
+    if (!link.sourceSymbol.startsWith("route:")) return site;
+    const analysis = analysisAt.get(link.sourceFile);
+    let route: RouteInfo | undefined;
+    for (const r of analysis?.routes ?? []) if (r.line <= link.sourceLine && (!route || r.line >= route.line) && routeSymbolName(r) === link.sourceSymbol) route = r;
+    const scope = analysis && route ? callableAtLine(analysis, route.line) : null;
+    if (!analysis || !route || !scope) return site;
+    const own = route.localTypes ?? [];
+    const names = new Set(own.map((l) => l.name));
+    return { ...site, typing: scope, fn: { ...site.fn, localTypes: [...own, ...(site.fn.localTypes ?? []).filter((l) => !names.has(l.name))] } };
   };
   let hierarchy: TypeHierarchy | null = null;
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
@@ -1954,7 +1970,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const choose = (list: Overload[], link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
     // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's.
-    const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, site, link));
+    const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, routeSite(site, link), link));
     if (results.length === 0) return undefined;
     const first = JSON.stringify(results[0]);
     return results.every((r) => JSON.stringify(r) === first) ? results[0] : undefined;
@@ -1984,12 +2000,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
       const keyOf = (t: string): string => keyIn(typeKey, site!.file, t, fits[0]!.ranked, site!.fn);
+      // A route's body is typed in the scope of the callable around it.
+      const typed = site!.typing ? { ...link, sourceSymbol: site!.typing } : link;
       const kinds = site!.call.argKinds.map((k) => {
-        if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site!, link, ctx, keyOf) : "?";
+        if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site!, typed, ctx, keyOf) : "?";
         if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
         if (!k.startsWith("@")) return k;
         const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null);
-        return declared === "?" && ctx ? initializedKind(k.slice(1), site!, link, ctx, keyOf) : declared;
+        return declared === "?" && ctx ? initializedKind(k.slice(1), site!, typed, ctx, keyOf, !!site!.typing) : declared;
       });
       const received = receiverArguments(site);
       const candidates = fits.map((o) => ({
@@ -2164,7 +2182,7 @@ function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo 
  * `localTypes[].from`): the project class that call's declared result names, as a key; `?` when the initializers do not
  * agree on one or the result is no project class.
  */
-function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string, routeScoped = false): string {
   if (!site.fn.localTypes?.some((l) => l.name === name && l.from && !l.type)) return "?";
   const analysis = ctx.analysisAt?.get(link.sourceFile);
   // An awaited local binds what the effect holds: a generic result the language's async types did not unwrap
@@ -2180,6 +2198,17 @@ function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo 
       const element = pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(written, (n) => ctx.classFiles.has(n)) : null;
       return element ? typeKey(element) : "?";
     }
+  }
+  // A route case's own binding is read from the site's list, never the callable's flat one (`scopedName` takes the first).
+  if (routeScoped && analysis) {
+    const local = site.fn.localTypes!.find((l) => l.name === name && l.from && !l.type)!;
+    const chain = receiverChainOf(`${local.from}.x`, analysis.language);
+    const declared = chain && chain.length <= MAX_RECEIVER_CHAIN + 1 ? chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", chain, 0) : null;
+    if (!declared) return "?";
+    const unwrapped = local.awaited ? awaitedType(declared.type.trim(), pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes) : declared.type.trim();
+    const held = local.awaited && unwrapped === declared.type.trim() && /[<[]/.test(unwrapped) ? (pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(unwrapped, (n) => ctx.classFiles.has(n)) : null) : unwrapped;
+    const head = held?.replace(/[<[].*$/s, "").trim().split(/\.|::/).pop() ?? "";
+    return held && head && ctx.classFiles.has(head) ? typeKey(held) : "?";
   }
   const point = analysis ? scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name) : null;
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";

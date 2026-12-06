@@ -120,5 +120,15 @@ export function scalaCallArguments(call: TSNode): CallArguments | undefined {
     if (arg.type === "comment" || arg.type === "block_comment") continue;
     kinds.push(argKind(arg));
   }
-  return { argCount: kinds.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}) };
+  return { argCount: kinds.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...scopeOf(call, kinds) };
+}
+
+/** The `case` clause a call with a variable or member-access argument sits in, as a scope: each clause of a handler binds its own `res`. */
+function scopeOf(call: TSNode, kinds: readonly string[]): { scope?: string } {
+  if (!kinds.some((k) => k.startsWith("@") || k.startsWith("."))) return {};
+  for (let node = call.parent; node; node = node.parent) {
+    if (node.type === "case_clause") return { scope: `case@${node.startIndex}` };
+    if (node.type === "function_definition" || node.type === "class_definition" || node.type === "object_definition") return {};
+  }
+  return {};
 }

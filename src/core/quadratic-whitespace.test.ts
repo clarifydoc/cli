@@ -186,3 +186,15 @@ describe("a trailing run is read once", () => {
     expect(trimTrailingSlashes(s)).toBe(s);
   });
 });
+
+/** The Scala local and route-binding readers (`val x = a.b(…)`, a wrapped generator, a lambda parameter) read a long whitespace run once. */
+describe("Scala binding readers read a whitespace run once", () => {
+  it("reads a long run in a local's initializer, a wrapped generator and a lambda", async () => {
+    const { extractScalaLocalTypes } = await import("../extractors/plugins/scala/di.js");
+    const run = " ".repeat(100_000);
+    const lines = [`val x = a.b(${run}c)`, `res <- league.update(${run}`, "  club", ")", `${run}pick${run}(x)`, `xs.map(a${run}=>${run}a)`];
+    const t = Date.now();
+    extractScalaLocalTypes(lines, { name: "f" });
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+});

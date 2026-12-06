@@ -57,6 +57,11 @@ describe("Scala call arguments", () => {
     expect(argsOf("Referee.go(\"a\".length, xs.map(x => x.id), a + b)")).toEqual({ argCount: 3 });
   });
 
+  it("scopes a call with a variable argument by the case clause it sits in", () => {
+    const calls = readScala("object A {\n  def f(x: Any) = x match {\n    case 1 => go(res)\n    case 2 => go(res)\n  }\n}\n").functions[0]!.calls.filter((c) => c.name === "go");
+    expect(calls.map((c) => c.line)).toEqual([3, 4]);
+  });
+
   it("states none where the count is no evidence of the overload", () => {
     // A spread, a trailing block, a later parameter list, and a capitalised callee (a construction or `apply`).
     expect(argsOf("Referee.go(xs: _*)")).toBeUndefined();

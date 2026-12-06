@@ -1,4 +1,4 @@
-import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
+import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo, RouteInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
 import { closeOf } from "../shared/code-lines.js";
@@ -297,6 +297,32 @@ function opensBrace(lines: string[], startIdx: number): boolean {
   return false;
 }
 
+/**
+ * The locals one route case binds (`RouteInfo.localTypes`): those the body's reading types, and a row with no type for every
+ * other name it binds with `<-`, `val`, `var` or as a lambda parameter, so a name the case binds but nothing reads is no name of the handler's flat list.
+ */
+function routeLocals(body: string[]): NonNullable<RouteInfo["localTypes"]> {
+  const typed = extractScalaLocalTypes(body, { name: "route" });
+  const named = new Set(typed.map((l) => l.name));
+  const out = [...typed];
+  const shadow = (name: string | undefined): void => {
+    if (name && /^[a-z]\w*$/.test(name) && !named.has(name)) {
+      named.add(name);
+      out.push({ name, type: "" });
+    }
+  };
+  for (const line of body) {
+    const m = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-/.exec(line) ?? /\b(?:val|var)\s+([a-z]\w*)\b/.exec(line);
+    shadow(m?.[1]);
+    // A lambda's parameters (`res => …`, `(a, b) => …`) and a pattern's binding (`case res =>`) are the case's names too.
+    for (const l of line.matchAll(/(?<![\w.])([a-z]\w*)\s*=>|\(([^()]*)\)\s*=>/g)) {
+      if (l[1]) shadow(l[1]);
+      else for (const part of l[2]!.split(",")) shadow(/^\s*([a-z]\w*)\s*(?::|$)/.exec(part)?.[1]);
+    }
+  }
+  return out;
+}
+
 /** Inline annotations and member modifiers before `val` / `var`. */
 const MEMBER_PREFIX = String.raw`^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)((?:(?:private|protected)(?:\s*\[[^\]]*\])?\s+|(?:override|final|lazy|implicit)\s+)*)`;
 
@@ -420,6 +446,7 @@ export const scalaSpec: RegexLangSpec = {
     const callLines = SCALA_CODE.callSourceLines(lines) as string[];
     const http4s = extractHttp4sRoutes(lines, facts, (start, end, inline) =>
       extractCallsFromBody(callLines, start, end, scalaSpec.lineCommentPrefixes, scalaSpec.callPatterns, inline, scalaSpec.bareCallsAreSelf),
+      (body) => routeLocals(body),
     );
     return [...jaxrs, ...http4s];
   },

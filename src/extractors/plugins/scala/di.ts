@@ -151,7 +151,7 @@ export function uniqueLocals(entries: NonNullable<FunctionInfo["localTypes"]>): 
   return [...byName.values()].filter((e): e is NonNullable<FunctionInfo["localTypes"]>[number] => e !== null);
 }
 
-const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*)\s*(?::\s*([^=]+?))?\s*(?:=\s*(.+?))?\s*$/;
+const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*)\s*(?::\s*([^=\s](?:[^=]*[^=\s])?))?\s*(?:=\s*(.+))?$/;
 
 /**
  * Locals whose type the body states — `val r: Repo = …`, `val r = new
@@ -161,7 +161,7 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
   const out: NonNullable<FunctionInfo["localTypes"]> = [];
   let called: Set<string> | undefined;
   for (const [i, statement, last] of statementsWithLine(bodyLines, ["val", "var"])) {
-    const m = statement.match(LOCAL_RE);
+    const m = statement.trimEnd().match(LOCAL_RE);
     if (!m) continue;
     if (last && m[3] && continuedBelow(bodyLines, i)) continue;
     const declared = m[2]?.trim();
@@ -181,8 +181,8 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
       if (from && !(called ??= bareCalled(bodyLines)).has(m[1]!)) out.push({ name: m[1]!, type: "", from });
     }
   }
-  for (const line of bodyLines) {
-    const generated = generatorLocal(line);
+  for (let i = 0; i < bodyLines.length; i++) {
+    const generated = generatorLocal(bodyLines, i);
     if (generated) out.push(generated);
   }
   return uniqueLocals(out);
@@ -222,19 +222,23 @@ function initializerCall(rhs: string): string | null {
 
 const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\n]*([A-Za-z_][\w.]*)\(/;
 
+/** How many lines a generator's call may run over: its arguments wrap, a body does not. */
+const GENERATOR_LINES = 12;
+
 /**
- * A for-comprehension generator over one call (`res <- league.update(club)`): the name is bound to what the call's
- * effect holds, so the local is stated as that call, awaited (`F[TransferResult]` → `TransferResult`, per `asyncResultTypes`).
- * A generator over anything else (a collection, a chain of calls, a pattern) states nothing.
+ * A local a for-comprehension generator over one call binds (`res <- league.update(club)`, the call's arguments on
+ * following lines too): the name is bound to what the call's effect holds, so the local is stated as that call,
+ * awaited (`F[TransferResult]` → `TransferResult`, per `asyncResultTypes`). A generator over anything else (a collection,
+ * a chain of calls, a pattern) states nothing.
  */
-function generatorLocal(line: string): NonNullable<FunctionInfo["localTypes"]>[number] | null {
-  const m = GENERATOR_RE.exec(line);
+function generatorLocal(lines: readonly string[], at: number): NonNullable<FunctionInfo["localTypes"]>[number] | null {
+  const m = GENERATOR_RE.exec(lines[at]!);
   if (!m) return null;
-  const open = m[0].length - 1;
-  const end = closeOf(line, open);
+  const text = lines.slice(at, at + GENERATOR_LINES).join("\n");
+  const end = closeOf(codeOf(text), m[0].length - 1);
   if (end < 0) return null;
-  // Nothing but the closing of the comprehension, a guard or its `yield` may follow the call.
-  if (!/^\s*(?:[})]|;|yield\b|if\b|$)/.test(line.slice(end))) return null;
+  // Nothing but the closing of the comprehension, a guard or its `yield` may follow the call on its last line.
+  if (!/^\s*(?:[})]|;|yield\b|if\b|$)/.test(text.slice(end).split("\n", 1)[0]!)) return null;
   return { name: m[1]!, type: "", from: `${m[2]}()`, awaited: true };
 }
 
