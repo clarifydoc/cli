@@ -21,6 +21,7 @@ import {
   namedQualifier,
   scalaDiCallPatterns,
   scalaInitializerType,
+  scalaAppliedType,
 } from "./di.js";
 
 /** Words after which a name followed by `{` or `:` is a declaration or a type, not a call. */
@@ -109,9 +110,25 @@ function declarationHeader(lines: string[], startIdx: number): string {
  * (`command: A` is a `Command`), so it is no class named `A`.
  */
 function markScalaTypeParameters(lines: readonly string[], fn: FunctionInfo): void {
-  const header = lines[fn.line - 1] ?? "";
-  const at = header.search(new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\s*\[`));
-  if (at < 0) return;
+  const bounds = typeParameterBounds(lines[fn.line - 1] ?? "", new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\s*\[`));
+  if (!bounds) return;
+  fn.typeParameterNames = [...bounds.keys()];
+  for (const p of fn.params) {
+    const bound = boundedType(p.type, bounds);
+    if (bound && bound !== p.type) p.type = bound;
+  }
+}
+
+/** `ClassInfo.typeParameterNames` of a `class Table[A](…)` / `trait Store[A, B]`: what its members write as `A` is a placeholder, no project class. */
+function markScalaClassTypeParameters(lines: readonly string[], cls: ClassInfo): void {
+  const bounds = typeParameterBounds(lines[cls.line - 1] ?? "", new RegExp(String.raw`\b(?:class|trait)\s+${escapeRegex(cls.name)}\s*\[`));
+  if (bounds) cls.typeParameterNames = [...bounds.keys()];
+}
+
+/** The type parameters a header's `[…]` list (opened where `opener` matches) declares, each with its upper bound; null when none. */
+function typeParameterBounds(header: string, opener: RegExp): Map<string, string | null> | null {
+  const at = header.search(opener);
+  if (at < 0) return null;
   const open = header.indexOf("[", at);
   const entries: string[] = [];
   let depth = 0;
@@ -132,13 +149,9 @@ function markScalaTypeParameters(lines: readonly string[], fn: FunctionInfo): vo
     const m = /^\s*[+-]?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*(?:>:\s*[^<:]+?\s*)?(?:<:\s*([^:]+?))?\s*(?::.*)?$/.exec(entry);
     if (m) bounds.set(m[1]!, m[2]?.trim() || null);
   }
-  if (bounds.size === 0) return;
+  if (bounds.size === 0) return null;
   dropLetterBounds(bounds);
-  fn.typeParameterNames = [...bounds.keys()];
-  for (const p of fn.params) {
-    const bound = boundedType(p.type, bounds);
-    if (bound && bound !== p.type) p.type = bound;
-  }
+  return bounds;
 }
 
 function parseScalaParam(paramText: string): ParamInfo | null {
@@ -289,6 +302,8 @@ const MEMBER_PREFIX = String.raw`^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)((?:(?:priva
 
 /** Members typed by their initializer rather than an annotation (see the second property pattern). */
 const INFERRED_MEMBERS = new WeakSet<PropertyInfo>();
+/** The members typed by an `apply` (`val id = Stat[String]("id")`): left off an `object`, whose namesake class they would hide. */
+const APPLIED_MEMBERS = new WeakSet<PropertyInfo>();
 
 function memberOf(m: RegExpMatchArray, type: string | null): PropertyInfo {
   const mods = m[2]!;
@@ -368,6 +383,19 @@ export const scalaSpec: RegexLangSpec = {
         return prop;
       },
     },
+    {
+      // Unannotated, built by a companion's `apply` (`val id = Stat[String]("id")`): the field is a `Stat`. Read only
+      // where the initializer is that one call, and kept by core as a type of the project's own or not at all.
+      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+?)\s*$`),
+      build: (m) => {
+        const type = scalaAppliedType(m[5]!);
+        if (!type) return null;
+        const prop = memberOf(m, type);
+        INFERRED_MEMBERS.add(prop);
+        APPLIED_MEMBERS.add(prop);
+        return prop;
+      },
+    },
   ],
 
   parseParam: parseScalaParam,
@@ -417,6 +445,8 @@ export const scalaSpec: RegexLangSpec = {
       // tell a method's `val x = new Foo` from a field's: only annotated
       // members are kept there, as before.
       if (!opensBrace(lines, cls.line - 1)) cls.properties = cls.properties.filter((p) => !INFERRED_MEMBERS.has(p));
+      // A companion object's applied members (`val T = Sheet(None)`) would make the object the one `RClub` that field lookups find, hiding its case class's fields.
+      if (/\bobject\b/.test(header)) cls.properties = cls.properties.filter((p) => !APPLIED_MEMBERS.has(p));
       // …and one whose initializer wraps onto a chain below states no type.
       cls.properties = cls.properties.filter((p) => {
         if (!INFERRED_MEMBERS.has(p)) return true;
@@ -442,6 +472,7 @@ export const scalaSpec: RegexLangSpec = {
   // Writes and throws: a method's with the members its type declares, a free function's without.
   postProcessClasses: (lines, classes) => {
     for (const cls of classes) {
+      markScalaClassTypeParameters(lines, cls);
       const members = scalaDeclaredMembers(lines, cls, classes);
       for (const m of cls.methods) {
         applyEffects(m, scalaMemberEffects(lines, m, members, cls.name));

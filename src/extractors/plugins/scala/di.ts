@@ -137,15 +137,18 @@ export function scalaInitializerType(rhs: string): { type: string; qualifier?: s
   return null;
 }
 
-/** One entry per name; a name declared again with a different type or key is dropped. */
+/**
+ * One entry per name; a name declared again with a different type, key or initializer call is dropped. Generators
+ * (`awaited`) keep the first of a name a function binds again: a handler's `result <- …` is read per route.
+ */
 export function uniqueLocals(entries: NonNullable<FunctionInfo["localTypes"]>): NonNullable<FunctionInfo["localTypes"]> {
-  const byName = new Map<string, { name: string; type: string; qualifier?: string } | null>();
+  const byName = new Map<string, NonNullable<FunctionInfo["localTypes"]>[number] | null>();
   for (const e of entries) {
     const prev = byName.get(e.name);
     if (prev === undefined) byName.set(e.name, e);
-    else if (prev && (prev.type !== e.type || prev.qualifier !== e.qualifier)) byName.set(e.name, null);
+    else if (prev && (prev.type !== e.type || prev.qualifier !== e.qualifier || !!prev.awaited !== !!e.awaited || (!e.awaited && prev.from !== e.from))) byName.set(e.name, null);
   }
-  return [...byName.values()].filter((e): e is { name: string; type: string; qualifier?: string } => e !== null);
+  return [...byName.values()].filter((e): e is NonNullable<FunctionInfo["localTypes"]>[number] => e !== null);
 }
 
 const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*)\s*(?::\s*([^=]+?))?\s*(?:=\s*(.+?))?\s*$/;
@@ -156,6 +159,7 @@ const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*
  */
 export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string }): NonNullable<FunctionInfo["localTypes"]> {
   const out: NonNullable<FunctionInfo["localTypes"]> = [];
+  let called: Set<string> | undefined;
   for (const [i, statement, last] of statementsWithLine(bodyLines, ["val", "var"])) {
     const m = statement.match(LOCAL_RE);
     if (!m) continue;
@@ -170,12 +174,50 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
     }
     const inferred = m[3] ? scalaInitializerType(m[3]) : null;
     if (inferred) out.push({ name: m[1]!, ...inferred });
+    else if (m[3] && last) {
+      const from = initializerCall(m[3]);
+      // A name the body also calls bare (`pick(x)` beside `val pick = …` in another branch) is not one local: the
+      // function's locals are flat, so the value would hide the function the other call reaches.
+      if (from && !(called ??= bareCalled(bodyLines)).has(m[1]!)) out.push({ name: m[1]!, type: "", from });
+    }
   }
   for (const line of bodyLines) {
     const generated = generatorLocal(line);
     if (generated) out.push(generated);
   }
   return uniqueLocals(out);
+}
+
+/**
+ * The class a field's initializer applies: `Stat[String]("id")`, `Club(1)` → `Stat`, `Club` — the one call of a
+ * capitalised name, nothing after it. The type of a case class's or companion's `apply`, which this reading takes for the class.
+ */
+export function scalaAppliedType(rhs: string): string | null {
+  const text = rhs.replace(/\/\/.*$/, "").trim();
+  const m = /^([A-Z]\w*)\s*(?:\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(/.exec(text);
+  if (!m) return null;
+  const code = codeOf(text);
+  return closeOf(code, m[0].length - 1) === text.length ? m[1]! : null;
+}
+
+/** The names the lines call bare (`name(`, `name[`; not `.name(`), read once. */
+function bareCalled(lines: readonly string[]): Set<string> {
+  const names = new Set<string>();
+  for (const line of lines) for (const m of line.matchAll(/(?<![\w.])([A-Za-z_]\w*)\s*[([]/g)) names.add(m[1]!);
+  return names;
+}
+
+/**
+ * A local initialized by one method call (`val c = RClub.as("c")`, `val n = league.size(x)`): the call, spelled as a chain
+ * with empty arguments (`RClub.as()`), for the linker to type the local by the callee's declared result. A capitalised
+ * callee is no read (`Club(1)` is a construction or an `apply`, which may return anything), nor is anything after the call.
+ */
+function initializerCall(rhs: string): string | null {
+  const text = rhs.replace(/\/\/.*$/, "").trim();
+  const m = /^((?:[A-Za-z_]\w*\s*\.\s*)*[a-z_]\w*)\s*\(/.exec(text);
+  if (!m) return null;
+  const open = m[0].length - 1;
+  return closeOf(codeOf(text), open) === text.length ? `${m[1]!.replace(/\s+/g, "")}()` : null;
 }
 
 const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\n]*([A-Za-z_][\w.]*)\(/;

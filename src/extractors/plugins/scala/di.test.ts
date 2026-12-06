@@ -88,7 +88,7 @@ describe("scala fields", () => {
     ]);
   });
 
-  it("types an unannotated field from a construction or lookup, but not a method local", () => {
+  it("types an unannotated field from a construction, a lookup or an applied companion, but not a method local", () => {
     expect(
       props(
         [
@@ -110,7 +110,13 @@ describe("scala fields", () => {
       ["repo", "PgRepo", "private", undefined],
       ["wired", "MemRepo", "public", undefined],
       ["looked", "Cache", "public", undefined],
+      ["built", "Repo", "public", undefined],
     ]);
+  });
+
+  it("keeps an applied member only where the class is no object (its namesake class's fields must stay found)", () => {
+    const cls = classes(["object Repo {", "  val T = Sheet(None)", "}", "class Repo {", "  val id = Stat[String](\"id\")", "}"].join("\n"));
+    expect(cls.map((c) => [c.name, c.properties.map((p) => `${p.name}:${p.type}`)])).toEqual([["Repo", []], ["Repo", ["id:Stat"]]]);
   });
 
   it("drops initializer-typed members of a braceless (Scala 3) class", () => {
@@ -142,7 +148,17 @@ describe("scala locals", () => {
       { name: "n", type: "MemRepo" },
       { name: "a", type: "Runnable" },
       { name: "w", type: "PgRepo" },
+      { name: "x", type: "", from: "compute()" },
     ]);
+  });
+
+  it("states a local one method call initializes as that call, unless the body calls the name bare", () => {
+    expect(locals("val c = RClub.as(\"c\")", "val n = league.size(x)", "val k = Club(1)", "val d = a.b(1).c")).toEqual([
+      { name: "c", type: "", from: "RClub.as()" },
+      { name: "n", type: "", from: "league.size()" },
+    ]);
+    expect(locals("val pick = Garage.find(a)", "pick(x)")).toEqual([]);
+    expect(locals("val c = A.as()", "val c = B.as()")).toEqual([]);
   });
 
   it("drops a name declared with two different types", () => {

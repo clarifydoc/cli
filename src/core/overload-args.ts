@@ -46,6 +46,11 @@ export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Reado
     : true;
 }
 
+/** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` a construction): it says nothing about the overload. */
+export function isDeferredKind(kind: string): boolean {
+  return kind.startsWith("@") || kind.startsWith(".") || kind.startsWith("+");
+}
+
 /** A key no class can stand for: a primitive or the string type. */
 export function isValueKey(key: string, extra?: readonly string[]): boolean {
   return key in WIDENS_TO || key === "string" || !!extra?.includes(key);
@@ -98,7 +103,7 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
 const promoteOrConvert = (arg: string, param: string): number => (PROMOTES_TO[arg]?.includes(param) ? 3 : 2);
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
-  if (!param || param === "?" || arg === "?" || arg.startsWith("@")) return 1;
+  if (!param || param === "?" || arg === "?" || isDeferredKind(arg)) return 1;
   // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
   const pLambda = lambdaShape(param);
@@ -159,7 +164,7 @@ export function possibleOverloads(argKinds: readonly string[], candidates: reado
 
 function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking): { best: number; possible: number[] } {
   const all = candidates.map((_, i) => i);
-  if (!argKinds.some((k) => k !== "?" && !k.startsWith("@"))) return { best: -1, possible: all };
+  if (!argKinds.some((k) => k !== "?" && !isDeferredKind(k))) return { best: -1, possible: all };
   // The ranking without the plugin's narrowing conversions: an overload that fits only through one (`int` to `uint8_t`)
   // counts when no overload fits without, so a legal call is never left with nothing and a choice already made stays.
   const strict: Ranking = typeof ranked === "object" && ranked.convertsAmong ? { ...ranked, withoutNarrowing: true } : ranked;

@@ -41,7 +41,20 @@ describe("Scala call arguments", () => {
       argKinds: ["@res", "string", "int", "long", "double", "boolean", "null", "Club", "->1"],
     });
     expect(argsOf("Referee.go()")).toEqual({ argCount: 0 });
-    expect(argsOf("Referee.go(Club(1), a.b)")).toEqual({ argCount: 2 });
+    expect(argsOf("Referee.go(Club(1), 2 + 3)")).toEqual({ argCount: 2, argKinds: ["+Club", "?"] });
+  });
+
+  it("states a member access or call chain as `.chain`, and Some, None and parseFrom by their type", () => {
+    expect(argsOf("Referee.go(c.id, club.name(), league.find(id).club)")).toEqual({
+      argCount: 3,
+      argKinds: [".c.id", ".club.name()", ".league.find(id).club"],
+    });
+    expect(argsOf("Referee.go(Some(x), None, Proto.Club.parseFrom(bytes), count(c.id))")).toEqual({
+      argCount: 4,
+      argKinds: ["Option", "Option", "Club", ".count(c.id)"],
+    });
+    // A chain on a literal, a lambda in the chain and an operator are no chain from a name.
+    expect(argsOf("Referee.go(\"a\".length, xs.map(x => x.id), a + b)")).toEqual({ argCount: 3 });
   });
 
   it("states none where the count is no evidence of the overload", () => {

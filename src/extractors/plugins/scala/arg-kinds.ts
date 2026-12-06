@@ -39,7 +39,30 @@ export function scalaOverloadTypeKey(type: string): string {
   return VALUE_KEYS[name] ?? name;
 }
 
-/** One argument's key, or `?`: a literal's canonical type, `new Club(…)` its type, a variable `@name`, a lambda `->N`. */
+/**
+ * An argument written as a member access or a call chain (`c.id`, `club.name()`, `league.find(id).club`), as `.` and its text:
+ * the linker types it by the field's or the method's declared result. Null where the text is no plain chain from a name
+ * (a block, a lambda, an operator, a chain on a literal), or too long to be one.
+ */
+function chainKind(arg: TSNode): string | null {
+  let root: TSNode | null = arg;
+  while (root && (root.type === "field_expression" || root.type === "call_expression")) root = root.childForFieldName(root.type === "field_expression" ? "value" : "function");
+  if (!root || (root.type !== "identifier" && root.type !== "this")) return null;
+  const text = arg.text.replace(/\s+/g, " ");
+  return text.length > 160 || /[{}]|=>/.test(text) ? null : `.${text}`;
+}
+
+/** A call written `Name(…)` with a capitalised `Name`: `Some(x)` is an `Option`, any other the construction of `Name` (`+Name`, which the linker keeps only for a project class). */
+function appliedKind(fn: TSNode): string {
+  if (fn.text === "Some") return "Option";
+  return /^[A-Z]\w*$/.test(fn.text) ? `+${fn.text}` : "?";
+}
+
+/**
+ * One argument's key, or `?`: a literal's canonical type, `new Club(…)` its type, `Some(…)`/`None` an `Option`, a variable
+ * `@name`, a lambda `->N`, a protobuf `Message.parseFrom(…)` its message, a member access or call chain `.chain` and a
+ * construction `+Name` (both typed by the linker).
+ */
 function argKind(arg: TSNode): string {
   switch (arg.type) {
     case "string": return "string";
@@ -48,7 +71,18 @@ function argKind(arg: TSNode): string {
     case "boolean_literal": return "boolean";
     case "character_literal": return "char";
     case "null_literal": return "null";
-    case "identifier": return `@${arg.text}`;
+    case "identifier": return arg.text === "None" ? "Option" : `@${arg.text}`;
+    case "field_expression": return chainKind(arg) ?? "?";
+    case "call_expression": {
+      const fn = arg.childForFieldName("function");
+      if (!fn) return "?";
+      if (fn.type === "identifier") return /^[A-Z]/.test(fn.text) ? appliedKind(fn) : chainKind(arg) ?? "?";
+      if (fn.type !== "field_expression") return "?";
+      // A generated message's factory hands back its own message: `Proto.Club.parseFrom(bytes)` is a `Club`.
+      const receiver = fn.childForFieldName("value")?.text;
+      if (fn.childForFieldName("field")?.text === "parseFrom" && receiver && /^[A-Z]\w*(?:\.[A-Z]\w*)*$/.test(receiver)) return scalaOverloadTypeKey(receiver);
+      return chainKind(arg) ?? "?";
+    }
     case "instance_expression": {
       for (let i = 0; i < arg.namedChildCount; i++) {
         const part = arg.namedChild(i)!;

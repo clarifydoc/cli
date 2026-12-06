@@ -1805,6 +1805,15 @@ function buildSymbolIndex(
 }
 
 /**
+ * The type parameters whose placeholders an overload's parameters may write: its class's (`typeParameters`, or the names a
+ * plugin without generic substitution states, but not where a ranked language binds them by position) and its own.
+ */
+function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked: Ranking | undefined): ReadonlySet<string> | undefined {
+  const names = [...(owner?.typeParameters ?? (ranked ? [] : owner?.typeParameterNames ?? [])), ...(fn.typeParameterNames ?? [])];
+  return names.length > 0 ? new Set(names) : undefined;
+}
+
+/**
  * Point each link to an overloaded method at the overload the call can mean.
  * The symbol index keys `Class.method` once, so every overload's call landed
  * on the last one declared: with `save(Order)` and `save(Order, boolean)`,
@@ -1843,7 +1852,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
-      ...(owner?.typeParameters?.length ? { typeParameters: new Set(owner.typeParameters) } : {}),
+      ...(typeParametersOf(fn, owner, flags?.ranked) ? { typeParameters: typeParametersOf(fn, owner, flags?.ranked)! } : {}),
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
       ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
@@ -1976,6 +1985,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const typeKey = fits[0]!.typeKey;
       const keyOf = (t: string): string => keyIn(typeKey, site!.file, t, fits[0]!.ranked, site!.fn);
       const kinds = site!.call.argKinds.map((k) => {
+        if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site!, link, ctx, keyOf) : "?";
+        if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
         if (!k.startsWith("@")) return k;
         const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null);
         return declared === "?" && ctx ? initializedKind(k.slice(1), site!, link, ctx, keyOf) : declared;
@@ -2128,6 +2139,24 @@ function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: Class
     ?? site.fn.localTypes?.find((l) => l.name === name && l.type)?.type
     ?? constructedType(site.fn.localTypes?.filter((l) => l.name === name), isProjectClass)
     ?? site.cls?.properties.find((p) => p.name === name)?.type;
+}
+
+/**
+ * An argument written as a member access or call chain (`CallInfo.argKinds` `.c.id`, `.club.name()`), typed the way a
+ * receiver chain is: the declared type of the field or the declared result of the method its last hop names, read from
+ * the calling function's scope. `?` where nothing declares it.
+ */
+function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+  const analysis = ctx.analysisAt?.get(link.sourceFile);
+  const chain = analysis ? receiverChainOf(`${chainText}.x`, analysis.language) : null;
+  if (!analysis || !chain || chain.length > MAX_RECEIVER_CHAIN + 1) return "?";
+  const consumer = site.cls?.name ?? "";
+  const declared = chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0);
+  if (declared) return typeKey(declared.type);
+  // A type the declared-type walk cannot reach (the hop's class shares its name with a companion) may still be one the
+  // chain walk places: a project class.
+  const point = chainPoint(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0, false);
+  return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
 }
 
 /**
