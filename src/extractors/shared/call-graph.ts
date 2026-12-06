@@ -83,12 +83,19 @@ export function registerCallExtraction(language: Language, hooks: CallExtraction
  * (a bare call's view, `unextractedFunctionValues`): a function value the plugin
  * does not extract is a value the function holds, so its name is bound.
  */
-function collectBoundNames(site: Node, into: Set<string>, nested: ReadonlySet<string>, tables: BindingTables, type: string = site.type, values = false): void {
+function collectBoundNames(site: Node, into: Set<string>, nested: ReadonlySet<string>, tables: BindingTables, type: string = site.type, values = false, functionValues?: Set<string>): void {
   const fields = tables.sites.get(type);
   if (!fields) return;
   if (!nested.has(type)) {
     const value = site.childForFieldName("value") ?? site.childForFieldName("right");
-    if (value && nested.has(value.type) && !(values && tables.opaque.has(value.type))) return;
+    if (value && nested.has(value.type) && !(values && tables.opaque.has(value.type))) {
+      // The function the plugin extracts under that name: not a value binding, but it is the name's binding here.
+      if (functionValues) for (const field of fields) {
+        const bound = field === "*" ? null : site.childForFieldName(field);
+        if (bound) collectPatternNames(bound, functionValues, tables.patterns);
+      }
+      return;
+    }
   }
   for (const field of fields) {
     // "*": every name the site lists (`nonlocal a, b`).
@@ -108,7 +115,7 @@ function isFunctionLike(type: string, tables: BindingTables): boolean {
  * The names a function's own body binds: its statements' binding sites, never those of a function or class written
  * inside it, anonymous or not (a callback's parameter assigned in its body is the callback's).
  */
-function collectLocalsOf(fn: Node, into: Set<string>, nested: ReadonlySet<string>, anonymous: ReadonlySet<string>, tables: BindingTables, callTypes: ReadonlySet<string>): void {
+function collectLocalsOf(fn: Node, into: Set<string>, nested: ReadonlySet<string>, anonymous: ReadonlySet<string>, tables: BindingTables, callTypes: ReadonlySet<string>, functionValues?: Set<string>): void {
   const body = fn.childForFieldName("body");
   if (!body) return;
   const visit = (node: Node): void => {
@@ -120,7 +127,7 @@ function collectLocalsOf(fn: Node, into: Set<string>, nested: ReadonlySet<string
     // declaration a sibling's call reaches, not a value shadowing it.
     const value = node.childForFieldName("value");
     const handsOnFunction = !!value && callTypes.has(value.type) && !!value.childForFieldName("arguments")?.namedChildren.some((a) => nested.has(a.type));
-    if (!handsOnFunction) collectBoundNames(node, into, nested, tables, type, true);
+    if (!handsOnFunction) collectBoundNames(node, into, nested, tables, type, true, functionValues);
     for (const child of node.namedChildren) visit(child);
   };
   visit(body);
@@ -440,8 +447,13 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     collectBoundNames(p, boundHere, nested, bindings);
     if (isFunctionLike(p.type, bindings)) {
       const own = new Set<string>();
-      collectLocalsOf(p, own, nested, anonymous, bindings, hooks.callNodeTypes);
-      for (const name of own) if (!declaredNearer.has(name)) ancestorLocals.add(name);
+      const functionValues = new Set<string>();
+      collectLocalsOf(p, own, nested, anonymous, bindings, hooks.callNodeTypes, functionValues);
+      // A name the scope itself declares as a function is that function there, not a local value.
+      const declaredHere = new Set(hooks.declaredFunctionNames?.(p) ?? []);
+      for (const name of own) if (!declaredNearer.has(name) && !declaredHere.has(name)) ancestorLocals.add(name);
+      // A function the scope holds under a name (`var run = function () {…}`) is what that name is there, whatever a scope outside it binds.
+      for (const name of functionValues) declaredNearer.add(name);
     }
     if (hooks.declaredFunctionNames) for (const name of hooks.declaredFunctionNames(p)) declaredNearer.add(name);
   }

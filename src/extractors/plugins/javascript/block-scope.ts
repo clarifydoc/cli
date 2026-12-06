@@ -22,11 +22,28 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>> } | null = null;
+let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>>; published?: Set<string> } | null = null;
 const memo = (node: Node) => {
   if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), tops: new Map() };
   return cache;
 };
+
+/**
+ * Whether the file publishes `name` under `path` (`YAHOO.widget.Club = Club`): the assignments of a plain name to a member
+ * path, read once per tree.
+ */
+function publishes(decl: Node, path: string, name: string): boolean {
+  const m = memo(decl);
+  if (!m.published) {
+    m.published = new Set();
+    for (const a of decl.tree.rootNode.descendantsOfType("assignment_expression")) {
+      const left = a.childForFieldName("left");
+      const right = a.childForFieldName("right");
+      if (left?.type === "member_expression" && right?.type === "identifier") m.published.add(`${left.text.replace(/\s+/g, "")}=${right.text}`);
+    }
+  }
+  return m.published.has(`${path}=${name}`);
+}
 
 function patternNames(pattern: Node | null | undefined, into: Set<string>): void {
   if (!pattern) return;
@@ -42,11 +59,23 @@ function patternNames(pattern: Node | null | undefined, into: Set<string>): void
   }
 }
 
+/**
+ * The name `var Club = YAHOO.widget.Club` declares where the file sets `YAHOO.widget.Club = Club` from its own function: an
+ * alias of that function, which a call of the name reaches, never another value hiding it. Null for any other declarator.
+ */
+function publishedAlias(decl: Node): string | null {
+  const value = decl.childForFieldName("value");
+  const name = decl.childForFieldName("name");
+  if (value?.type !== "member_expression" || name?.type !== "identifier" || value.childForFieldName("property")?.text !== name.text) return null;
+  return publishes(decl, value.text.replace(/\s+/g, ""), name.text) ? name.text : null;
+}
+
 function declaratorNames(decl: Node, into: Set<string>): void {
   for (const d of decl.namedChildren) {
     if (d.type !== "variable_declarator") continue;
     const value = d.childForFieldName("value");
     if (value && FUNCTION_VALUES.has(value.type)) continue;
+    if (publishedAlias(d)) continue;
     patternNames(d.childForFieldName("name"), into);
   }
 }
@@ -123,13 +152,20 @@ function varsOf(fn: Node): Set<string> {
 
 /**
  * The hook `CallExtractionHooks.declaredFunctionNames`: the functions the statements directly in a function's body
- * declare (`function lap() {}`). Such a name is that function throughout the body, whatever an outer scope binds.
+ * declare (`function lap() {}`), and the aliases of the file's own functions it declares (`publishedAlias`). Such a name is that function throughout the body, whatever an outer scope binds.
  */
 export function declaredFunctionNames(fn: Node): Set<string> {
   const out = new Set<string>();
   const body = fn.childForFieldName("body");
   if (body?.type !== "statement_block") return out;
   for (const stmt of body.namedChildren) {
+    if (stmt.type === "variable_declaration" || stmt.type === "lexical_declaration") {
+      for (const d of stmt.namedChildren) {
+        const alias = d.type === "variable_declarator" ? publishedAlias(d) : null;
+        if (alias) out.add(alias);
+      }
+      continue;
+    }
     if (stmt.type !== "function_declaration" && stmt.type !== "generator_function_declaration") continue;
     const name = stmt.childForFieldName("name");
     if (name) out.add(name.text);

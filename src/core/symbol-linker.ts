@@ -1861,6 +1861,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number] } : {}) });
   };
   let twinClasses: Set<string> | undefined;
+  /** The functions an anonymous function's body holds (`FunctionInfo.localTo`), by file, name and line: a link onto one is that scope's, no overload's pick. */
+  const scopeBound = new Set<string>();
   for (const a of analyses) {
     const calls = pluginFor(a.language)?.calls;
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
@@ -1876,9 +1878,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     twinClasses = undefined;
     for (const cls of a.classes) if (seenClasses.size === seenClasses.add(cls.name).size) (twinClasses ??= new Set()).add(cls.name);
     for (const fn of a.functions) {
+      if (fn.localTo) scopeBound.add(`${a.filePath}\u0000${fn.name}\u0000${fn.line}`);
       if (!nesting?.get(fn)?.parent) add(a.filePath, fn.name, fn, typeKey, strict, flags);
-      // Where columns are stated (a minified line holds several functions) a nested namesake is a candidate of its line too.
-      else if (fn.column !== undefined) {
+      // A nested namesake is a candidate of its own line (a link names a line): its arity is no other scope's overload's.
+      else {
         const key = `${a.filePath}\u0000${fn.name}\u0000${fn.line}`;
         const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver), fn.variadic);
         (sameLineNested.get(key) ?? sameLineNested.set(key, []).get(key)!).push({ min, max, receiver: fn.params.some((p) => p.isReceiver) });
@@ -2076,6 +2079,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return !!choice && "line" in choice;
   };
   for (const link of links) {
+    // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
+    const scoped = scopeBound.size > 0 && scopeBound.has(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
     const callLeaf = leafOf(link.callName);
     let list = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
     // A call through an owner path (`Right.Builder.build`) onto one of two nested namesakes of one file: only the
@@ -2118,10 +2123,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       touched.add(link);
       const choice = choose(list, link);
-      if (settle(link, choice)) link.targetLine = choice.line;
+      if (settle(link, choice)) {
+        if (!scoped) link.targetLine = choice.line;
       // A tie: the link rests on one of the tied overloads — where it already is, else the first declared — never on a body outside them.
-      else if (choice && "tie" in choice) {
-        if (!choice.lines.includes(link.targetLine)) link.targetLine = Math.min(...choice.lines);
+      } else if (choice && "tie" in choice) {
+        if (!scoped && !choice.lines.includes(link.targetLine)) link.targetLine = Math.min(...choice.lines);
         link.confidence = "AMBIGUOUS";
       }
       continue;
@@ -5123,8 +5129,11 @@ function nestedDefinition(
   if (named && candidates?.length === 0 && named.every((c) => !reachable(c) && c.fn.localTo)) return null;
   if (!scopes || !candidates?.some((c) => c.parent)) {
     // Every nested one is a block's, out of reach of this site: the top-level function of the name is what it calls.
-    const top = named && candidates && candidates.length < named.length && call.kind !== "cross-file" && !call.boundLocally ? candidates.filter((c) => !c.parent) : [];
-    return top.length > 0 ? { node: top[top.length - 1]!, confidence: "EXTRACTED" } : undefined;
+    const free = named && candidates && call.kind !== "cross-file" && !call.boundLocally ? candidates.filter((c) => !c.parent) : [];
+    // One an anonymous function's body holds the call in (`FunctionInfo.localTo`) is the nearer binding of the name.
+    const near = free.filter((c) => c.fn.localTo);
+    const pick = near.length > 0 ? near : candidates && named && candidates.length < named.length ? free : [];
+    return pick.length > 0 ? { node: pick[pick.length - 1]!, confidence: "EXTRACTED" } : undefined;
   }
   // The caller: the callable of that symbol whose span holds the call, innermost first — or, for
   // a callback that is no symbol of its own (`useEffect(() => …)`), the innermost callable holding it.
@@ -5153,6 +5162,10 @@ function nestedDefinition(
   // A name the caller binds itself (`CallInfo.boundLocally`) is never the top-level function of that name.
   const visible = candidates.filter((c) => (c.parent === null ? !imported && !call.boundLocally : ancestors.has(c.parent)));
   if (visible.length > 0) {
+    // A call inside one of them is that one's own name (a recursion, or a function handing itself on): where scopes the
+    // plugin does not place give several namesakes, the callable holding the call is the one it names.
+    const own = visible.length > 1 ? visible.filter((c) => c.line <= call.line && call.line <= c.endLine && holds(c)) : [];
+    if (own.length > 0) return { node: own.reduce((a, b) => (b.depth >= a.depth ? b : a)), confidence: "EXTRACTED" };
     // Two of one scope (a redeclaration): the later, as the symbol index keeps it.
     return { node: visible.reduce((a, b) => (b.depth >= a.depth ? b : a)), confidence: "EXTRACTED" };
   }
@@ -7581,7 +7594,7 @@ function resolveCallToDefinitionBody(
   if (bareName && pluginFor(analysis.language)?.lexicalCallScope) {
     // Where names are lexical, the caller's own declarations come first — a class or function
     // its body declares —, then its parameters, then what the scopes around it declare.
-    const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
+    const caller = callableHolding(ctx, analysis, sourceSymbol, call);
     const inCaller = (line: number, endLine: number) => !!caller && caller.line < line && endLine <= caller.endLine;
     const local = localClassDefinition(ctx, analysis, call);
     if (local && inCaller(local.line, local.endLine)) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
@@ -8968,6 +8981,25 @@ function functionsNamed(ctx: LinkContext, analysis: FileAnalysis): Map<string, F
     memo.set(analysis.filePath, by);
   }
   return by;
+}
+
+/**
+ * The callable of `sourceSymbol` the call sits in: of several functions spelling one name (a minified file's `i`), the one whose
+ * span holds the call (by column on a shared line), else the first, as `findEnclosingCallable`.
+ */
+function callableHolding(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): FunctionRow | null {
+  const named = functionsNamed(ctx, analysis).get(sourceSymbol);
+  if (named && named.length > 1) {
+    const col = call.column;
+    let best: FunctionRow | null = null;
+    for (const f of named) {
+      const holds = (f.line < call.line || col === undefined || f.column === undefined || f.column <= col) && f.line <= call.line
+        && (call.line < f.endLine || col === undefined || f.endColumn === undefined || col < f.endColumn) && call.line <= f.endLine;
+      if (holds && (!best || f.line > best.line || (f.line === best.line && (f.column ?? 0) >= (best.column ?? 0)))) best = f;
+    }
+    if (best) return best;
+  }
+  return findEnclosingCallable(ctx, analysis, sourceSymbol);
 }
 
 /** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`. */
