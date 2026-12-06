@@ -14,6 +14,8 @@ export const groovyManifest: LanguagePluginManifest = {
   family: "jvm",
   // Gradle declares Groovy's dependencies (read by java-kotlin's gradle manager).
   packageEcosystems: ["maven"],
+  // `import org.thirdparty.Club` names a declared package, as Java's does (see java-kotlin's manifest).
+  importsDeclaredPackages: true,
   parsing: "regex",
   extensions: [".groovy", ".gvy", ".gy", ".gsh"],
   // Gradle/Maven source sets: below `src/<set>/groovy/` every directory is a package.

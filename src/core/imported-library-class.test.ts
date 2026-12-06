@@ -100,3 +100,41 @@ class Linesman { fun name(club: Club): String = club.getName() }
     }
   });
 });
+
+describe("an imported library class beats a project namesake (Groovy)", () => {
+  it("links no project member, construction or import reference through a library import", async () => {
+    const scan = await scanFiles({
+      "src/main/groovy/league/Club.groovy": `package league
+class Club { void kickoff() {} }
+`,
+      "src/main/groovy/app/Referee.groovy": `package app
+import org.thirdparty.Club
+class Referee {
+  Club own
+  void run() { def made = new Club(); own.kickoff(); made.kickoff() }
+}
+`,
+      "src/main/groovy/app/Scout.groovy": `package app
+import league.Club
+class Scout {
+  Club own
+  void run() { own.kickoff() }
+}
+`,
+      "src/main/groovy/league/Steward.groovy": `package league
+class Steward {
+  Club own
+  void run() { own.kickoff() }
+}
+`,
+    });
+    try {
+      const into = (file: string) => scan.summary.symbolLinks.filter((l) => l.sourceFile.endsWith(file) && l.targetFile.endsWith("Club.groovy"));
+      expect(into("Referee.groovy")).toEqual([]);
+      expect(into("Scout.groovy").map((l) => l.callName).sort()).toEqual(["Club", "own.kickoff"]);
+      expect(into("Steward.groovy").map((l) => l.callName)).toEqual(["own.kickoff"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});

@@ -218,6 +218,16 @@ export const groovySpec: RegexLangSpec = {
   callPatterns: [GROOVY_COMMAND_CALL],
   extractLocalTypes: (bodyLines) => extractGroovyLocalTypes(bodyLines),
 
+  // `package league.clubs` (a Groovy script may lack one).
+  extractPackageName: (lines) => {
+    for (const line of lines) {
+      const m = /^\s*package\s+([\w.]+)\s*;?\s*(?:\/\/.*)?$/.exec(line);
+      if (m) return m[1]!;
+      if (/^\s*(?:import|class|interface|trait|enum|def|@)/.test(line)) break;
+    }
+    return null;
+  },
+
   importPatterns: [
     {
       // import a.b.C / import a.b.C as D / import static a.b.C.m / import a.b.*
