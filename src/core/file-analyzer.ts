@@ -93,11 +93,18 @@ export interface FileTask {
    * state, so the main thread's list reaches it here; absent: none.
    */
   testDirectories?: readonly string[];
+  /** Read only this many characters of the file (cut at a line end): how a generated file left unread is asked for its imports. */
+  sourceHead?: number;
 }
 
 /** A file its plugin refused by content: what `analyzeFile` returns for it when the task sets `reportSkips`. */
 export interface SkippedFile {
   skipped: string;
+  /**
+   * A generated file left unread for its size: its language and the module specifiers its head imports (as the importing
+   * file's alias rewriting leaves them). Its uses are unknown, so dead-code analysis follows these imports.
+   */
+  generated?: { language: Language; imports: string[] };
 }
 
 /**
@@ -139,6 +146,8 @@ export const FRONT_END_MAX_CHARS = 2_000_000;
  * 17 GB. Past it the file is skipped like one its plugin refuses.
  */
 export const GENERATED_MAX_CHARS = 4_000_000;
+/** How much of a generated file left unread for its size is read for its imports. */
+const GENERATED_HEAD_CHARS = 262_144;
 
 /**
  * A parser front end's reading of a regex-language file: the language's
@@ -443,9 +452,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // A worker thread has one file in hand, so it reads without a round trip
     // through the I/O threads; the main thread keeps several files in flight.
     const encoding = filePlugin?.sourceEncoding ?? "utf-8";
-    const rawSource = encoding === "utf-8"
+    const fullSource = encoding === "utf-8"
       ? (isMainThread ? await readSourceText(file.absolutePath) : readSourceTextSync(file.absolutePath))
       : isMainThread ? await readFile(file.absolutePath, encoding) : readFileSync(file.absolutePath, encoding);
+    const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
     // Flag minified/bundled artifacts once; every branch below stamps it on
     // the analysis so project-level detectors can exclude these files.
     let minified = isMinifiedSource(rawSource);
@@ -457,7 +467,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (generated && rawSource.length > GENERATED_MAX_CHARS) {
       const skip = `generated, ${(rawSource.length / 1e6).toFixed(1)} MB`;
       if (verbose) console.log(`    Skipping ${file.relativePath}: ${skip}`);
-      return task.reportSkips ? { skipped: skip } : null;
+      // Its head still names what it loads: read as a file of its own, never stored.
+      const head = await analyzeFileOutcome({ ...task, sourceHead: GENERATED_HEAD_CHARS, deferWrite: true, reportSkips: false });
+      const imports = head && "analysis" in head ? [...new Set(head.analysis.imports.map((i) => i.source))] : [];
+      return { skipped: skip, generated: { language: file.language, imports } };
     }
 
     // Formats with their own dedicated parser (e.g. Delphi .dfm — no tree-sitter)

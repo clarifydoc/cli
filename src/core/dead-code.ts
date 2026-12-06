@@ -298,6 +298,11 @@ export interface ReachabilityInput {
    * one may be what it loads: its directory is never reported dead.
    */
   opaqueFiles?: readonly string[];
+  /**
+   * Generated files left unread for their size, with the module specifiers their heads import. Such a file is read as
+   * generated code that imports each of them whole (its uses are unknown), so what only it imports stays alive.
+   */
+  skippedGenerated?: ReadonlyArray<{ filePath: string; projectId: string; language: Language; imports: readonly string[] }>;
   /** The file's source, for the "still used in its own file" check on unused exports. */
   readSource(filePath: string): string | undefined;
   /**
@@ -312,6 +317,12 @@ export interface ReachabilityInput {
    * a project whose only such file is one is not judged.
    */
   passiveEntries?: ReadonlyArray<{ filePath: string; reason: string }>;
+}
+
+/** A generated file left unread, as the file it is for reachability: unauthored, importing each module its head names whole. */
+function skippedGeneratedStub(g: NonNullable<ReachabilityInput["skippedGenerated"]>[number]): FileAnalysis {
+  const imports = g.imports.map((source) => ({ source, specifiers: [], isDefault: false, isNamespace: true, isType: false, line: 1 }));
+  return { filePath: g.filePath, language: g.language, frameworks: [], projectId: g.projectId, imports, exports: [], functions: [], classes: [], routes: [], dataSources: [], dataMutations: [], subComponents: [], interactiveElements: [], events: [], screens: [], generated: true };
 }
 
 /**
@@ -347,8 +358,13 @@ export interface ReachabilityInput {
  * exports are never judged — a framework or a package consumer reads them.
  */
 export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | undefined {
-  const { analyses, models } = input;
+  const { models } = input;
   if (models.size === 0) return undefined;
+  // A generated file left unread stands in as an unauthored file importing each module its head names, whole.
+  const stubs = (input.skippedGenerated ?? []).filter((g) => !input.analyses.some((a) => a.filePath === g.filePath)).map(skippedGeneratedStub);
+  const analyses = stubs.length > 0 ? [...input.analyses, ...stubs] : input.analyses;
+  const stubbed = new Set(stubs.map((a) => a.filePath));
+  const isUnauthored = (f: string): boolean => stubbed.has(f) || input.isUnauthored(f);
   const byPath = new Map(analyses.map((a) => [a.filePath, a]));
   const projectOf = (a: FileAnalysis): string => a.projectId ?? "root";
 
@@ -387,7 +403,7 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
       passive.push(a.filePath);
       continue;
     }
-    if (test || (FIXTURE_DIR_RE.test(a.filePath) && FIXTURE_DIR_RE.test(folderRolePrefix(a.filePath, a.language))) || model.isAmbient?.(a.filePath) || input.isUnauthored(a.filePath)) {
+    if (test || (FIXTURE_DIR_RE.test(a.filePath) && FIXTURE_DIR_RE.test(folderRolePrefix(a.filePath, a.language))) || model.isAmbient?.(a.filePath) || isUnauthored(a.filePath)) {
       passive.push(a.filePath);
       continue;
     }
@@ -573,7 +589,7 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
             addEdge(from, t);
             explained.add(t);
             requests.push([t, "*"]);
-            if (!input.isTest(from, a.language) && !input.isUnauthored(from)) anchors.push(t);
+            if (!input.isTest(from, a.language) && !isUnauthored(from)) anchors.push(t);
           }
         }
       }

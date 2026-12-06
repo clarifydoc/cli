@@ -1052,6 +1052,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   }
   const newManifestEntries: Record<string, ManifestEntry> = {};
   const newSkipped: Record<string, ManifestEntry> = {};
+  /** Generated files left unread for their size, with what their heads import (dead-code analysis follows it). */
+  const skippedGenerated: Array<{ filePath: string; projectId: string; language: Language; imports: string[] }> = [];
   let unchangedCount = 0;
   let reparsedCount = 0;
   // Files whose CONTENT changed since the previous manifest (changed + new).
@@ -1158,7 +1160,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
         if (refused) {
           const classification = await classifyFileForCache(file.absolutePath, refused);
           if (classification.state === "unchanged" && refused.resolver === resolver) {
-            newSkipped[manifestKey] = refused.mtime === classification.mtime ? refused : stamped({ mtime: classification.mtime, sha256: classification.sha256 });
+            newSkipped[manifestKey] = refused.mtime === classification.mtime ? refused : stamped({ mtime: classification.mtime, sha256: classification.sha256, ...(refused.generated ? { generated: refused.generated } : {}) });
+            if (refused.generated) skippedGenerated.push({ filePath: file.relativePath, projectId, language: refused.generated.language as Language, imports: refused.generated.imports });
             return null;
           }
         }
@@ -1195,7 +1198,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
         }
         if (outcome && "skipped" in outcome) {
           const entry = newManifestEntries[manifestKey] ?? stamped(await classifyFileForCache(file.absolutePath, undefined).then((c) => ({ mtime: c.mtime, sha256: c.sha256 })));
-          newSkipped[manifestKey] = entry;
+          newSkipped[manifestKey] = outcome.generated ? { ...entry, generated: outcome.generated } : entry;
+          if (outcome.generated) skippedGenerated.push({ filePath: file.relativePath, projectId, ...outcome.generated });
         }
         const result = outcome && "skipped" in outcome ? null : outcome;
         if (result === null) {
@@ -1921,7 +1925,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   {
     const loaded = new Map<ReachabilityHooks, ReachabilityModel>();
     // Unreadable files are still files: an import of one resolves to it.
-    const analyzedFiles = new Set([...allAnalyses.map((a) => a.filePath), ...skippedSensitive, ...skippedSymlinks, ...failedFiles.map((f) => f.path)]);
+    const analyzedFiles = new Set([...allAnalyses.map((a) => a.filePath), ...skippedSensitive, ...skippedSymlinks, ...failedFiles.map((f) => f.path), ...skippedGenerated.map((g) => g.filePath)]);
     // One context for every model: plugins share per-analysis work through it
     // (the configuration-file listing).
     const loadContext = { projectRoot, roots: subProjects.map((sp) => sp.root), files: analyzedFiles };
@@ -2691,6 +2695,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     isTest: isTestFile,
     isUnauthored,
     opaqueFiles: [...skippedSensitive, ...skippedSymlinks, ...failedFiles.map((f) => f.path)],
+    skippedGenerated,
     readSource: (f) => {
       const raw = rawSources.get(f);
       if (raw !== undefined) return raw;

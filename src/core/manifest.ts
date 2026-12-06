@@ -82,6 +82,11 @@ export interface ManifestEntry {
    * from), project-relative POSIX path → SHA-256. The cached analysis is reused only while each still has that hash.
    */
   reads?: Record<string, string>;
+  /**
+   * On a `skipped` entry: the file is generated and was left unread for its size; its language and the module specifiers
+   * its head imports, so a rerun that skips it again still tells dead-code analysis what it loads.
+   */
+  generated?: { language: string; imports: string[] };
 }
 
 /**
