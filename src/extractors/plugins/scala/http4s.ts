@@ -34,7 +34,7 @@ const ROUTES_OF_RE = /\b(?:(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of|TSecAut
 /** A value or block that holds a routes block of its own. */
 const HOLDS_ROUTES_RE = /\b(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of\b|\bTSecAuthService\b/;
 const EQUALS_RE = /(?<![<>!=])=(?![>=])/;
-const ROUTER_RE = /\bRouter\s*(?:\[[^\]\n]*\])?\s*\(/g;
+const ROUTER_RE = /\bRouter(?:\s*\[[^\]\n]*\])?\s*\(/g;
 const DECL_RE = /^\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:private|protected|override|final|lazy|implicit|sealed|abstract|case)(?:\[\w+\])?\s+)*(def|val|object|class|trait)\s+(\w+)/;
 const CONST_RE = /\b(?:(?:val|def)\s+)?(\w+)\s*(?::\s*String\s*)?=\s*"([^"\n]*)"/g;
 const QUERY_KEY_RE = /\bobject\s+(\w+)\s+extends\s+\w*QueryParam\w*(?:\[([^\]\n]*)\])?\s*\(\s*"([^"\n]+)"/g;
@@ -171,7 +171,7 @@ export type BodyLocals = (bodyLines: string[]) => NonNullable<RouteInfo["localTy
 
 /** A body that is exactly one call, as a handler: `showClub(req)` → `showClub`, `ClubHandler.add(req)` → `ClubHandler.add`. */
 function handlerOf(body: string): string | null {
-  const m = /^(?:this\.)?(?:([A-Z]\w*)\.)?([a-z]\w*)\s*(?:\[[^\]\n]*\])?\s*\(([^()]*)\)$/.exec(body.trim());
+  const m = /^(?:this\.)?(?:([A-Z]\w*)\.)?([a-z]\w*)(?:\s*\[[^\]\n]*\])?\s*\(([^()]*)\)$/.exec(body.trim());
   if (!m || NOT_A_MOUNT.has(m[2]!)) return null;
   return m[1] ? `${m[1]}.${m[2]}` : m[2]!;
 }
@@ -181,13 +181,13 @@ function mountCallees(written: string): string[] {
   const out: string[] = [];
   // A member chain broken over lines (`UserRoutes\n  .routes(x)`) reads as one path.
   // A whitespace run is read once: the patterns below never see two blanks in a row.
-  const rhs = joinChains(written).replace(/\s{2,}/g, " ").replace(/\bnew\s+([A-Z]\w*)\s*(?:\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?(?=\s*\.)/g, "$1");
+  const rhs = joinChains(written).replace(/\s{2,}/g, " ").replace(/\bnew\s+([A-Z]\w*)(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?(?=\s*\.)/g, "$1");
   // `a <+> b`: each side on its own.
   const sides = topLevelSplit(stripParens(rhs), "<+>");
   if (sides.length > 1) return [...new Set(sides.flatMap((side) => mountCallees(stripParens(side))))];
   // A constructor is no router function: only its member (`new Club(x).routes`, below) is.
-  const text = rhs.replace(/\bnew\s+[A-Z]\w*\s*(?:\[[^\]\n]*\])?\s*\(/g, "(");
-  for (const m of text.matchAll(/([A-Za-z_][\w.]*)\s*(?:\[[^\]\n]*\])?\s*[({]/g)) {
+  const text = rhs.replace(/\bnew\s+[A-Z]\w*(?:\s*\[[^\]\n]*\])?\s*\(/g, "(");
+  for (const m of text.matchAll(/([A-Za-z_][\w.]*)(?:\s*\[[^\]\n]*\])?\s*[({]/g)) {
     const name = m[1]!.replace(/\.apply$/, "");
     const leaf = name.slice(name.lastIndexOf(".") + 1);
     // A method called on a value (`backend.item.get(id)`) is no router function; a plain path (`templates.doc`) may be.
@@ -195,7 +195,7 @@ function mountCallees(written: string): string[] {
     if (!NOT_A_MOUNT.has(leaf) && !onValue) out.push(name);
   }
   // `new Club(x).routes`: the member after the constructor.
-  for (const m of rhs.matchAll(/\bnew\s+([A-Z]\w*)\s*(?:\[[^\]\n]*\])?\s*\(/g)) {
+  for (const m of rhs.matchAll(/\bnew\s+([A-Z]\w*)(?:\s*\[[^\]\n]*\])?\s*\(/g)) {
     const close = closeOfText(rhs, rhs.indexOf("(", m.index!));
     const member = close === null ? null : /^\s*\.\s*(\w+)/.exec(rhs.slice(close + 1))?.[1];
     if (member) out.push(`${m[1]}.${member}`);
@@ -424,7 +424,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
           const out: string[] = [];
           if (routesVals.has(owner)) out.push(owner);
           // A router written in the val mounts its own pairs where it is written.
-          if (/\bRouter\s*(?:\[[^\]\n]*\])?\s*\(/.test(local.rhs) || HOLDS_ROUTES_RE.test(local.rhs)) return out;
+          if (/\bRouter(?:\s*\[[^\]\n]*\])?\s*\(/.test(local.rhs) || HOLDS_ROUTES_RE.test(local.rhs)) return out;
           if (!seen.has(owner) && seen.size < 4) {
             seen.add(owner);
             for (const inner of mountCallees(local.rhs)) if (!/\.of$/.test(inner)) out.push(...calleesOf(inner, local.decl.start, seen));
@@ -432,7 +432,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
           return out;
         }
         // `club.routes` where `val club = new ClubRoutes(x)`: the type's member.
-        const made = /^\s*(?:new\s+)?([A-Z]\w*)\s*(?:\[[^\]\n]*\])?\s*\(/.exec(local.rhs);
+        const made = /^\s*(?:new\s+)?([A-Z]\w*)(?:\s*\[[^\]\n]*\])?\s*\(/.exec(local.rhs);
         if (made) return [`${made[1]}.${callee.slice(dot + 1)}`];
         return [callee];
       }
@@ -820,7 +820,7 @@ function boundRouters(rhs: string): string[] {
   }
   if (bound.size === 0) return [];
   const typeOf = (name: string): string | null => {
-    const made = /^(?:new\s+)?([A-Z]\w*)\s*(?:\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?\s*\(/.exec(bound.get(name) ?? "");
+    const made = /^(?:new\s+)?([A-Z]\w*)(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?\s*\(/.exec(bound.get(name) ?? "");
     return made ? made[1]! : null;
   };
   const out: string[] = [];
@@ -868,12 +868,6 @@ export const http4sRouterResolver: RouteResolver = {
   consumes: [ROUTER_CALL],
   resolve(analyses: FileAnalysis[]): void {
     const project = new Map(analyses.map((a) => [a.filePath, a.projectId]));
-    // The rows of router functions, by identity: a row that comes out of the pass as the same object was left as written.
-    const written = new Map<RouteInfo, string>();
-    for (const a of analyses) {
-      if (a.language !== "scala") continue;
-      for (const r of a.routes) if (r.owner?.startsWith("fn:")) written.set(r, r.owner.slice(3));
-    }
     resolveRouterFunctions(analyses, {
       unitOf: (f) => f,
       target(callee, caller, keysNamed) {
@@ -911,27 +905,5 @@ export const http4sRouterResolver: RouteResolver = {
         return null;
       },
     });
-    markUnmountedTwins(analyses, written);
   },
 };
-
-/**
- * Two router functions nothing mounts, in two files, can state one method and path (`GET /players` in a scouting and an
- * academy router): as written each is only the tail of a path nothing completes, and the route map would keep one. Those
- * rows say so (`prefixUnresolved`), which keeps them apart; a row that was placed, or has no twin, is left alone.
- */
-function markUnmountedTwins(analyses: readonly FileAnalysis[], written: ReadonlyMap<RouteInfo, string>): void {
-  const groups = new Map<string, Array<{ file: string; row: RouteInfo; owner: string }>>();
-  for (const a of analyses) {
-    for (const row of a.routes) {
-      const owner = written.get(row);
-      if (owner === undefined) continue;
-      const key = `${a.projectId ?? ""} ${row.httpMethod ?? ""} ${row.path}`;
-      (groups.get(key) ?? groups.set(key, []).get(key)!).push({ file: a.filePath, row, owner });
-    }
-  }
-  for (const rows of groups.values()) {
-    if (new Set(rows.map((r) => r.file)).size < 2) continue;
-    for (const { row, owner } of rows) row.prefixUnresolved ??= `mount:${owner}`;
-  }
-}

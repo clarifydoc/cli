@@ -21,6 +21,9 @@ import { buildAuth, type GuardAttr } from "../../shared/route-metadata.js";
  *
  * The `fn:` marker lives only during the pass: at its end every row it collected loses `owner` (served, kept
  * uncalled, or dropped-dead's neighbours), since the symbol linker reads `owner` as a class name.
+ * Rows left as written because nothing placed them (a function no call reaches, or one past `maxPlacements`) say so when
+ * a twin sits in another file: `prefixUnresolved: "mount:<function>"` keeps `GET /clubs` of two unmounted routers apart.
+ * A call may know only the tail of its prefix (`RouterCall.unresolved`): the rows it places carry that mark too.
  * `skipPlain` leaves a function whose every call hands on the bare root as written; `served` tells the plugin which
  * calls reached a function this pass composed. A plugin that reads its calls itself (Rust's nests) hands them in
  * through `calls`; `maxPlacements`, `maxDepth` and `keepRootPlacement` bound and shape the fan-out of a function
@@ -100,16 +103,43 @@ interface Mount {
   unresolved?: string;
 }
 
+/** A row of a router function nothing placed: left as written, so only the tail of a path nothing completes. */
+interface Unplaced {
+  file: FileAnalysis;
+  row: RouteInfo;
+  owner: string;
+}
+
 export function resolveRouterFunctions(analyses: FileAnalysis[], rules: RouterFunctionRules): void {
   const owners = new Map<string, FileAnalysis[]>();
-  composeOwned(analyses, rules, owners);
+  markUnplacedTwins(composeOwned(analyses, rules, owners));
   // The marker lives only during the pass: no reader after it takes `fn:` for anything.
   for (const files of owners.values()) {
     for (const a of files) for (const r of a.routes) if (r.owner?.startsWith("fn:")) delete r.owner;
   }
 }
 
-function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owners: Map<string, FileAnalysis[]>): void {
+/**
+ * Two router functions nothing mounts, in two files, can state one method and path (`GET /players` in a scouting and an
+ * academy router): as written each is only the tail of a path nothing completes, and `dedupeRoutes` would keep one row
+ * for both. Those rows say so (`prefixUnresolved: "mount:<function>"`), which keeps them apart; a row that was placed, or
+ * has no twin in another file, is left alone.
+ */
+function markUnplacedTwins(unplaced: readonly Unplaced[]): void {
+  const groups = new Map<string, Unplaced[]>();
+  for (const u of unplaced) {
+    const key = `${u.file.projectId ?? ""} ${u.row.httpMethod ?? ""} ${u.row.path}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(u);
+  }
+  for (const rows of groups.values()) {
+    if (new Set(rows.map((u) => u.file.filePath)).size < 2) continue;
+    for (const { row, owner } of rows) row.prefixUnresolved ??= `mount:${owner}`;
+  }
+}
+
+function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owners: Map<string, FileAnalysis[]>): Unplaced[] {
+  /** The rows of functions no call placed (or placed too widely): the twins among them are marked. */
+  const left: Unplaced[] = [];
   const byName = new Map<string, Set<string>>();
   // A method (`Handler.Register`) answers to its own name too: a call on a value names only that.
   const add = (fn: string, key: string) => {
@@ -125,7 +155,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
       add(fn, key);
     }
   }
-  if (owners.size === 0) return;
+  if (owners.size === 0) return left;
   const leafOf = (fn: string) => fn.slice(fn.lastIndexOf(".") + 1);
   // The bare names any call in the scan names (`registerOld`, `users.Register` → `Register`, `h.Mount` → `Mount`).
   let called: Set<string> | null = null;
@@ -169,7 +199,14 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     for (const key of plain) incoming.delete(key);
   }
   for (const edges of incoming.values()) for (const e of edges) rules.served?.(e.fact, e.caller);
-  if (incoming.size === 0 && !rules.uncalledIsDead) return;
+  /** Rows left as written by a function nothing mounts (a function every call hands on the root is placed there, not unmounted). */
+  const leave = (files: readonly FileAnalysis[], owner: string): void => {
+    for (const file of files) for (const row of file.routes) if (row.owner === owner) left.push({ file, row, owner: owner.slice(3) });
+  };
+  if (incoming.size === 0 && !rules.uncalledIsDead) {
+    for (const [key, files] of owners) if (!plain.has(key)) leave(files, `fn:${key.slice(key.indexOf("#") + 1)}`);
+    return left;
+  }
 
   const deadMemo = new Map<string, boolean>();
   /** No call reaches the function, nothing names it, and the plugin sees every place that could. */
@@ -226,10 +263,12 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     const owner = `fn:${key.slice(key.indexOf("#") + 1)}`;
     if (!incoming.has(key)) {
       if (isDead(key)) for (const a of files) a.routes = a.routes.filter((r) => r.owner !== owner);
+      else if (!plain.has(key)) leave(files, owner);
       continue;
     }
     const at = mounts(key);
     const asWritten = unplaced.has(key);
+    if (asWritten) leave(files, owner);
     for (const a of files) {
       a.routes = a.routes.flatMap((r): RouteInfo[] => {
         if (r.owner !== owner || asWritten) return [r];
@@ -237,6 +276,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
       });
     }
   }
+  return left;
 }
 
 function withMount(r: RouteInfo, m: Mount, rules: RouterFunctionRules): RouteInfo {

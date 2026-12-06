@@ -37,6 +37,38 @@ describe("router functions: a mount that knows only the tail of its prefix", () 
   });
 });
 
+describe("router functions: twin rows nothing places (E-624)", () => {
+  const twins = () => [file("scouts.go", [route("/clubs", "fn:Scouts")]), file("youth.go", [route("/clubs", "fn:Youth")])];
+  const paired = (a: FileAnalysis[]) => a.map((f) => f.routes.map((r) => [r.path, r.prefixUnresolved]));
+
+  it("marks two uncalled functions of two files stating one path, and nothing else", () => {
+    const [scouts, youth] = twins();
+    const lone = file("lone.go", [route("/clubs/lone", "fn:Lone"), route("/kept", "fn:Kept")]);
+    const main = file("main.go", [], [call("Kept", "")]);
+    resolveRouterFunctions([scouts!, youth!, lone, main], { unitOf: (p) => p, target: named });
+    expect(paired([scouts!, youth!])).toEqual([[["/clubs", "mount:Scouts"]], [["/clubs", "mount:Youth"]]]);
+    expect(lone.routes.map((r) => [r.path, r.prefixUnresolved])).toEqual([["/clubs/lone", undefined], ["/kept", undefined]]);
+  });
+
+  it("marks them when no call reaches any function, and leaves a twin placed at the root as written", () => {
+    const [scouts, youth] = twins();
+    resolveRouterFunctions([scouts!, youth!], { unitOf: (p) => p, target: named });
+    expect(paired([scouts!, youth!]).flat()).toEqual([["/clubs", "mount:Scouts"], ["/clubs", "mount:Youth"]]);
+    const [a, b] = twins();
+    resolveRouterFunctions([a!, b!, file("main.go", [], [call("Scouts", ""), call("Youth", "")])], { unitOf: (p) => p, target: named, skipPlain: true });
+    expect(paired([a!, b!]).flat()).toEqual([["/clubs", undefined], ["/clubs", undefined]]);
+  });
+
+  it("does not mark twins inside one file, or a function a call placed", () => {
+    const one = file("both.go", [route("/clubs", "fn:Scouts"), route("/clubs", "fn:Youth")]);
+    resolveRouterFunctions([one], { unitOf: (p) => p, target: named });
+    expect(one.routes.map((r) => r.prefixUnresolved)).toEqual([undefined, undefined]);
+    const [scouts, youth] = twins();
+    resolveRouterFunctions([scouts!, youth!, file("main.go", [], [call("Scouts", "/scouts")])], { unitOf: (p) => p, target: named });
+    expect(paired([scouts!, youth!])).toEqual([[["/scouts/clubs", undefined]], [["/clubs", undefined]]]);
+  });
+});
+
 describe("router functions: calls a plugin reads itself, and the limits on placements", () => {
   const rel = (callee: string, prefix: string) => ({ callee, prefix, relative: true, guards: [] });
   const abs = (callee: string, prefix: string) => ({ callee, prefix, relative: false, guards: [] });

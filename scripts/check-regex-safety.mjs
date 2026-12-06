@@ -16,7 +16,12 @@
 //               (`/\s+$/`, `/[\s(]+$/`): nothing fixes where a match starts, so the engine retries the run from every
 //               position of a long run that is not at the end, and the cost is quadratic. Find the run's start with a
 //               backward scan (`trimEnd`, a loop), or put a fixed character in front of it.
-//  5. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
+//  5. adjacent — two unbounded runs of shared characters in one sequence with an optional group (and nothing else
+//               mandatory) between them, and a part after them that rejects (`\s*(?:\[[^\]]*\])?\s*\(`): adjacent when the
+//               group is empty, so a failing match splits the one stretch between them at every position (polynomial).
+//               Put the first run inside the group (`(?:\s*\[…\])?\s*\(`). Checked in the readers of router mounts only
+//               (ADJACENT_FILES below); `REGEX_SAFETY_ADJACENT=all` lists the shape everywhere.
+//  6. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
 //               also ends at `--!>`, so write `--!?>`.
 //
 // Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates (a `${…}` reads
@@ -35,6 +40,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const srcDirs = process.argv[2] ? [process.argv[2]] : [join(root, "src"), join(root, "scripts")];
 const allowPath = process.argv[3] ?? join(root, "scripts", "regex-safety-allow.json");
 const ESCAPE_HOME = join("extractors", "plugins", "shared", "path-utils.ts");
+// The `adjacent` rule reads the readers of router mounts and pairs, whose patterns run over a mount's whole text (a whitespace
+// run there is not bounded by a line). The same shape is the idiom of the per-line patterns elsewhere (about two hundred of
+// them), so it is checked only here; `REGEX_SAFETY_ADJACENT=all` lists it everywhere.
+const ADJACENT_FILES = /(?:^|\/)(?:scala\/http4s|java-kotlin\/routes\/ktor|go\/router-fn-resolver|javascript\/routes\/express-(?:router-functions|mounted-routers)|rust\/nest-resolver|shared\/router-functions)\.ts$/;
+const ADJACENT_ALL = process.env.REGEX_SAFETY_ADJACENT === "all";
 
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -239,6 +249,53 @@ function ambiguousSeparator(tree) {
   return visit(tree.alts, []);
 }
 
+/**
+ * Two unbounded runs of shared characters in one sequence with only optional parts between them (`\s*(?:\[[^\]]*\])?\s*\(`,
+ * `\s*,?\s*x`, `\s*\s*x`): when the optional part matches nothing the runs are adjacent, and a failing match tries every way of
+ * splitting the one stretch between them, polynomial in its length. Not a repeated group's business only: the sequence can sit anywhere.
+ */
+function adjacentRuns(tree) {
+  const optional = (n) => n.min === 0 || n.kind === "assert";
+  const overlaps = (a, b) => [...a].some((c) => b.has(c));
+  /** Whether what follows must reject the stretch the two runs share: a mandatory part that no run of those characters absorbs, or `$`. */
+  const rejects = (tail, x) => {
+    for (let i = 0; i < tail.length; i++) {
+      const n = tail[i];
+      if (n.kind === "assert") {
+        if (n.at === "$") return true;
+        continue;
+      }
+      if (n.kind === "set") {
+        if (n.max === Infinity && overlaps(n.set, x.set)) return false;
+        if (n.min > 0) return true;
+        continue;
+      }
+      if (n.min === 0) continue;
+      const rest = tail.slice(i + 1);
+      return n.alts.every((a) => rejects([...a, ...rest], x));
+    }
+    return false;
+  };
+  const visit = (alts, outerTail) => {
+    for (const alt of alts)
+      for (let k = 0; k < alt.length; k++) {
+        const x = alt[k];
+        if (x.kind === "set" && x.max === Infinity && x.set.size > 0) {
+          let group = false;
+          for (let j = k + 1; j < alt.length; j++) {
+            const y = alt[j];
+            if (y.kind === "set" && y.max === Infinity && overlaps(y.set, x.set) && group && rejects([...alt.slice(j + 1), ...outerTail], x)) return true;
+            if (!optional(y)) break;
+            if (y.kind === "group") group = true;
+          }
+        }
+        if (x.kind === "group" && visit(x.alts, [...alt.slice(k + 1), ...outerTail])) return true;
+      }
+    return false;
+  };
+  return visit(tree.alts, []);
+}
+
 /** A pattern whose only unbounded part is a run at its start, directly before `$`: tried from every position of a long run. */
 function trailingRun(tree) {
   return tree.alts.some((alt) => {
@@ -325,6 +382,7 @@ function check(file, text) {
     if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });
     if (ambiguousSeparator(parsed)) found.push({ line, rule: "separator", pattern: source });
     if (trailingRun(parsed)) found.push({ line, rule: "trailing", pattern: source });
+    if ((ADJACENT_ALL || ADJACENT_FILES.test(file.split(sep).join("/"))) && adjacentRuns(parsed)) found.push({ line, rule: "adjacent", pattern: source });
   };
   const stack = [tree.rootNode];
   while (stack.length) {
@@ -368,6 +426,7 @@ const ADVICE = {
   nested: "a repeated group holds a run that can swallow a whole iteration: exponential backtracking on a failing match",
   separator: "two runs of the same characters with only optional parts between them (across iterations too): the run between two items splits at every position, polynomial on a failing match",
   trailing: "a run at the start of the pattern right before `$` is retried from every position of a long run: quadratic; scan back from the end instead",
+  adjacent: "two runs of the same characters with only optional parts between them (`\\s*(?:…)?\\s*x`): when the optional part is empty they are adjacent, and a failing match splits the stretch at every position; read the whitespace once (`\\s{2,}` → one space first) or make the part between them not optional",
   comment: "an HTML comment also ends at `--!>`: write `--!?>`",
 };
 if (problems.length) {

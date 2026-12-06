@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,9 +8,10 @@ import { describe, expect, it } from "vitest";
 const script = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "check-regex-safety.mjs");
 
 /** Runs the check over one file holding `source`, with an optional allow-list; its exit status and report. */
-function check(source: string, allow: Record<string, string> = {}): { status: number | null; report: string } {
+function check(source: string, allow: Record<string, string> = {}, name = "club.ts"): { status: number | null; report: string } {
   const dir = mkdtempSync(join(tmpdir(), "regex-safety-"));
-  writeFileSync(join(dir, "club.ts"), source);
+  mkdirSync(dirname(join(dir, name)), { recursive: true });
+  writeFileSync(join(dir, name), source);
   writeFileSync(join(dir, "allow.json"), JSON.stringify(allow));
   const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
   return { status: run.status, report: run.stderr };
@@ -49,6 +50,16 @@ describe("check-regex-safety", () => {
       "/\\(\\s*this\\.car(?:\\s+(?:as|satisfies)\\s[^()]*|\\s*)\\)/g",
     ])
       expect(check(`const SHAPE = ${shape};`).status, shape).toBe(0);
+  });
+
+  it("fails on two runs around an optional group in a router-mount reader, and passes the run moved into the group", () => {
+    const bad = check("const CALL = /([A-Za-z_][\\w.]*)\\s*(?:\\[[^\\]\\n]*\\])?\\s*[({]/g;", {}, "scala/http4s.ts");
+    expect(bad.status).toBe(1);
+    expect(bad.report).toContain("adjacent");
+    expect(check("const CALL = /([A-Za-z_][\\w.]*)(?:\\s*\\[[^\\]\\n]*\\])?\\s*[({]/g;", {}, "scala/http4s.ts").status).toBe(0);
+    // Elsewhere the per-line idiom stands, and a pattern the rest absorbs (`.*` after the runs) cannot fail there.
+    expect(check("const CALL = /([A-Za-z_][\\w.]*)\\s*(?:\\[[^\\]\\n]*\\])?\\s*[({]/g;").status).toBe(0);
+    expect(check("const CALL = /^\\s*(?:\\[[^\\]]*\\])?\\s*(.*)$/;", {}, "scala/http4s.ts").status).toBe(0);
   });
 
   it("fails on a repeated group whose optional separator lets two runs share the text between items", () => {
