@@ -1,5 +1,6 @@
 import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
+import { closeOf } from "../shared/code-lines.js";
 
 /**
  * Scala 3 extension methods:
@@ -19,10 +20,11 @@ const HEADER_RE = /^(\s*)extension\s*(?:\[[^\]]*\]\s*)?\(\s*(?:using\s+)?([A-Za-
 
 export function applyScalaExtensions(analysis: FileAnalysis, raw: string): void {
   const implicit = raw.includes("implicit");
-  if (!raw.includes("extension") && !implicit) return;
+  const extension = raw.includes("extension");
+  if (!extension && !implicit) return;
   const lines = raw.split(/\r?\n/);
   if (implicit) applyImplicitClasses(analysis, lines);
-  if (!raw.includes("extension")) return;
+  if (!extension) return;
   const indentOf = (s: string): number => s.length - s.trimStart().length;
   for (let i = 0; i < lines.length; i++) {
     const header = HEADER_RE.exec(lines[i]!);
@@ -81,18 +83,6 @@ function braceEnd(lines: string[], start: number): number {
 
 const IMPLICIT_CLASS_RE = /^\s*(?:(?:final|private|protected|sealed)\s+)*implicit\s+(?:(?:final|private|protected)\s+)*class\s+([A-Za-z_]\w*)/;
 
-/** The index just past the bracket pair opened at `at` (`[` or `(`), or -1 where it does not close. */
-function pastPair(text: string, at: number): number {
-  const open = text[at]!;
-  const close = open === "[" ? "]" : ")";
-  let depth = 0;
-  for (let i = at; i < text.length; i++) {
-    if (text[i] === open) depth++;
-    else if (text[i] === close && --depth === 0) return i + 1;
-  }
-  return -1;
-}
-
 /** Each method of an `implicit class` takes the class's one constructor parameter as its receiver (`isReceiver`). */
 function applyImplicitClasses(analysis: FileAnalysis, lines: string[]): void {
   for (let i = 0; i < lines.length; i++) {
@@ -105,11 +95,11 @@ function applyImplicitClasses(analysis: FileAnalysis, lines: string[]): void {
     let at = header[0].length;
     while (/\s/.test(text[at] ?? "")) at++;
     if (text[at] === "[") {
-      at = pastPair(text, at);
+      at = closeOf(text, at);
       while (at > 0 && /\s/.test(text[at] ?? "")) at++;
     }
     if (at < 0 || text[at] !== "(") continue;
-    const end = pastPair(text, at);
+    const end = closeOf(text, at);
     if (end < 0) continue;
     const params = splitTopLevel(text.slice(at + 1, end - 1), { brackets: "()[]{}", quotes: "\"'", tail: "keep" });
     // A parameter list holding more than the one value (an implicit evidence after it is a later list) is no extension.

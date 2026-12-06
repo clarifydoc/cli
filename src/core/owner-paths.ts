@@ -129,7 +129,7 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   const seen = new Set<string>();
   // Functions of one name starting on one line, each with its own column (a minified bundle's `e`s): each is a node of its own.
   const twinsAtLine = new Set<string>();
-  {
+  if ((a.functions ?? []).some((f) => f.column !== undefined)) {
     const first = new Map<string, number | undefined>();
     for (const f of a.functions ?? []) {
       const key = `${f.name}|${f.line}`;
@@ -268,7 +268,6 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
 
   const classByKey = new Map<string, Node>();
   const fnByKey = new Map<string, Node>();
-  const fnByColumn = new Map<string, Node>();
   const fnTwins = new Map<string, Node[]>();
   const fnsByName = new Map<string, Node[]>();
   const fnsByLine = new Map<number, Node[]>();
@@ -277,7 +276,6 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
     if (n.kind === "class") classByKey.set(`${n.name}|${n.line}`, n);
     else {
       if (n.column !== undefined && twinsAtLine.has(`${n.name}|${n.line}`)) {
-        fnByColumn.set(`${n.name}|${n.line}|${n.column}`, n);
         const at = fnTwins.get(`${n.name}|${n.line}`);
         if (at) at.push(n);
         else fnTwins.set(`${n.name}|${n.line}`, [n]);
@@ -312,9 +310,11 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
     unsplitOverloadGroups: overloads.unsplit,
     classSymbol: (name, line) => classByKey.get(`${name}|${line}`)?.q ?? name,
     functionSymbol: (name, line, column) => {
-      const twin = column !== undefined ? fnByColumn.get(`${name}|${line}|${column}`) : undefined;
-      if (twin) return twin.q!;
-      const exact = fnByKey.get(`${name}|${line}`);
+      const key = `${name}|${line}`;
+      const twins = column !== undefined ? fnTwins.get(key) : undefined;
+      // The last twin at the column, as one map by (name, line, column) would keep.
+      for (let i = (twins?.length ?? 0) - 1; i >= 0; i--) if (twins![i]!.column === column) return twins![i]!.q!;
+      const exact = fnByKey.get(key);
       if (exact) return exact.q!;
       // A leaf name at a declaration line (LSP merge, a bare handler): the function that starts there.
       const leaf = bareSymbol(name);
@@ -338,14 +338,19 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       for (const n of nodes) if (n.name === name) qs.add(n.q!);
       return qs.size === 1 ? [...qs][0] : qs.size === 0 ? name : undefined;
     },
-    functionsAt: (name, line) => (fnTwins.get(`${name}|${line}`) ?? (fnByKey.has(`${name}|${line}`) ? [fnByKey.get(`${name}|${line}`)!] : [])).map((n) => n.q!),
+    functionsAt: (name, line) => {
+      const key = `${name}|${line}`;
+      const single = fnByKey.get(key);
+      return (fnTwins.get(key) ?? (single ? [single] : [])).map((n) => n.q!);
+    },
     functionContaining: (name, line, column) => {
       // On a line other functions start or end on, a site is held only between the columns of the function.
       const holds = (n: Node): boolean =>
         column === undefined || n.column === undefined || n.endColumn === undefined ||
         ((n.line < line || n.column <= column) && (line < n.endLine || column < n.endColumn));
       const named = fnsByName.get(name)?.filter((n) => n.line <= line && line <= n.endLine);
-      const hit = named?.some(holds) ? named.filter(holds) : named;
+      const held = named?.filter(holds);
+      const hit = held?.length ? held : named;
       if (hit?.length) return hit.reduce((best, n) => (n.line > best.line || (n.line === best.line && (n.column ?? 0) > (best.column ?? 0)) ? n : best)).q!;
       const cls = classes.filter((c) => c.name === name && c.line <= line && line <= c.endLine);
       return cls.length ? classByKey.get(`${name}|${cls[0]!.line}`)?.q ?? name : name;
@@ -541,11 +546,12 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
   for (const l of project.symbolLinks ?? []) {
     delete l.twin;
     delete l.overload;
+    if (indexes.size === 0) {
+      delete l.sourceColumn;
+      delete l.targetColumn;
+    }
   }
-  if (indexes.size === 0) {
-    for (const l of project.symbolLinks ?? []) { delete l.sourceColumn; delete l.targetColumn; }
-    return counts;
-  }
+  if (indexes.size === 0) return counts;
 
   for (const l of project.symbolLinks ?? []) {
     const target = indexes.get(l.targetFile);

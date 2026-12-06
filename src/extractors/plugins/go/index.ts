@@ -230,7 +230,7 @@ export const goSpec: RegexLangSpec = {
     const code = blankCodeInStrings(GO_CODE.commentFreeLines(lines));
     // A route handled by an inline closure carries its own body's calls.
     const callLines = GO_CODE.callSourceLines(lines) as string[];
-    const closureCalls: ClosureCalls = (start, end, inline) => extractCallsFromBody(callLines, start, end, ["//"], goSpec.callPatterns, inline, undefined, true);
+    const closureCalls: ClosureCalls = (start, end, inline) => extractCallsFromBody(callLines, start, end, ["//"], goSpec.callPatterns, inline, undefined, goSpec.keywordsCaseSensitive);
     const routes = [...extractGoRoutes(code, facts, closureCalls), ...extractHumaRoutes(code, facts, closureCalls)];
     if (facts) facts.push(...thriftHandlerFacts(code.join("\n"), "go"), ...grpcRegisterFacts(code.join("\n"), "go"));
     if (facts) {

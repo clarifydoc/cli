@@ -184,6 +184,14 @@ function isParameterOfEnclosing(name: string, at: Node): boolean {
   });
 }
 
+/** Per tree, whether it holds a lambda at all: a file without one is never walked (a memo that lives and dies with its tree). */
+const lambdaTrees = new WeakMap<Node["tree"], boolean>();
+function hasLambda(tree: Node["tree"]): boolean {
+  let known = lambdaTrees.get(tree);
+  if (known === undefined) lambdaTrees.set(tree, (known = tree.rootNode.descendantsOfType("lambda").length > 0));
+  return known;
+}
+
 /** The names a lambda's parameter list binds: plain, defaulted and `*args` / `**kw` ones. */
 function lambdaParameterNames(lambda: Node): Set<string> {
   const names = new Set<string>();
@@ -201,7 +209,7 @@ function lambdaParameterNames(lambda: Node): Set<string> {
  * `def` or class ends the walk, its parameters being the linker's too.
  */
 function lambdaParameterAt(site: Node, name: string): boolean {
-  if (name.includes(".")) return false;
+  if (name.includes(".") || !hasLambda(site.tree)) return false;
   let child: Node = site;
   for (let p = site.parent; p; child = p, p = p.parent) {
     if (p.type === "function_definition" || p.type === "class_definition") return false;

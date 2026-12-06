@@ -15,15 +15,16 @@ export interface ImportDirectoryResolver {
  */
 export function packageRootsOf(subProjects: readonly SubProject[]): Map<string, PackageRoot[]> {
   const out = new Map<string, PackageRoot[]>();
+  const listOf = (ecosystem: string): PackageRoot[] => out.get(ecosystem) ?? out.set(ecosystem, []).get(ecosystem)!;
   const add = (ecosystem: string, name: string, root: string) => {
-    const list = out.get(ecosystem) ?? out.set(ecosystem, []).get(ecosystem)!;
+    const list = listOf(ecosystem);
     if (!list.some((p) => p.name === name && p.root === root)) list.push({ name, root });
   };
   for (const p of subProjects) {
     const root = p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "");
     if (p.packageName && p.packageEcosystem) add(p.packageEcosystem, p.packageName, root);
     for (const pkg of p.requiredPackages ?? []) {
-      const list = out.get(pkg.ecosystem) ?? out.set(pkg.ecosystem, []).get(pkg.ecosystem)!;
+      const list = listOf(pkg.ecosystem);
       if (!list.some((q) => q.name === pkg.name)) list.push({ name: pkg.name, root, external: true });
     }
     for (const pkg of p.packages ?? []) add(pkg.ecosystem, pkg.name, pkg.root ?? root);

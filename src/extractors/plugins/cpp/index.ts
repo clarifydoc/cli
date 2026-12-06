@@ -20,6 +20,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
+import { withoutTypeArguments } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -173,7 +174,7 @@ export function followClassAliasCalls(lines: readonly string[], classes: readonl
   const parameters = new Set(templateParameterNamesOf(lines));
   for (const a of extractCFamilyTypeAliases(lines)) {
     if (!a.name.includes("::")) continue;
-    const head = stripTypeArgumentsOf(a.type).trim();
+    const head = withoutTypeArguments(a.type).trim();
     if (!/^(?:::)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(head) || /^(?:::)?(?:std|boost|absl)\s*::/.test(head)) continue;
     const target = head.replace(/^::/, "").replace(/\s+/g, "").split("::").at(-1)!;
     if (!parameters.has(head.replace(/^::/, "").split("::")[0]!.trim())) aliases.set(a.name, target);
@@ -193,12 +194,6 @@ export function followClassAliasCalls(lines: readonly string[], classes: readonl
 }
 
 /** A type without its template arguments: `Engine<T>` → `Engine`, `Box<Pair<A, B>>::Item` → `Box::Item`. */
-function stripTypeArgumentsOf(type: string): string {
-  const lt = type.indexOf("<");
-  const gt = type.lastIndexOf(">");
-  return lt >= 0 && gt > lt ? type.slice(0, lt) + type.slice(gt + 1) : type;
-}
-
 function stripCppType(raw: string): string {
   // Drop the standard library's namespace: `std::vector<User>` → `vector<User>` → `vector`; and a constant
   // pointer's `const` (`Env* const` is an `Env*`). A class scope stays (`Paddock::Iterator`, a nested class), its

@@ -51,14 +51,14 @@ const headOf = (from: string): string => /^[A-Za-z_]\w*/.exec(from)?.[0] ?? "";
 /** Drops from the functions' `localTypes` the entries only an initializer call of a library head states. */
 export function dropLibraryLocals(lines: readonly string[], fns: readonly FunctionInfo[]): void {
   let imports: Map<string, string | null> | undefined;
+  const importedRoot = (name: string): string | null => {
+    const path = imports!.get(name);
+    return path ? rootOf(path) : null;
+  };
   for (const fn of fns) {
     const locals = fn.localTypes;
     if (!locals || !locals.some((l) => !l.type && l.from && !l.awaited)) continue;
     imports ??= importedPaths(lines);
-    const importedRoot = (name: string): string | null => {
-      const path = imports!.get(name);
-      return path ? rootOf(path) : null;
-    };
     const kept = locals.filter((l) => {
       if (l.type || !l.from || l.awaited) return true;
       const head = headOf(l.from);

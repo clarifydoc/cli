@@ -543,6 +543,9 @@ function describe(seq: string, decl: DeclaratorContext | null, init?: string): D
   return { cls, key, text: seq, pointer, ...(iterOf ? { iterOf } : {}) };
 }
 
+/** Whether `scope` declares a name, as `argumentsOf` asks (no scope, no answer). */
+const declaredIn = (scope: Scope | undefined): ((name: string) => boolean) | undefined =>
+  scope ? (name) => lookupIn(scope, name) !== undefined : undefined;
 const lookupIn = (scope: Scope, name: string): Declared | undefined =>
   scope.locals.get(name) ?? (scope.owner ? scope.fields().get(scope.owner)?.get(name) : undefined);
 
@@ -969,7 +972,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
   const deref = scope ? (name: string): string | null => wrappedPointee(lookupIn(scope, name), scope) : undefined;
   const builtin = scope ? (name: string): string | null => builtinKind(scope, name) : undefined;
   const pointee = scope ? (name: string): string | null => pointeeKind(scope, name) : undefined;
-  const declared = scope ? (name: string): boolean => lookupIn(scope, name) !== undefined : undefined;
+  const declared = declaredIn(scope);
   // The class the head of the chain is known to be (`it->`, `(*it).`, `std::next(it)->`): the head step then reads as that class.
   let typed: { cls: string; deref: boolean; pointer?: boolean; orig?: CalleeStep } | null = null;
   // The element class of `std::next(it)`'s iterator, until the arrow that takes it.
@@ -1165,7 +1168,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
   const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
   const qualified = isNamespacePath(written) && !inStandardNamespace(written) && named.name === name.text && named.receiverType === undefined;
-  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, scope ? (n) => lookupIn(scope, n) !== undefined : undefined)));
+  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope))));
 }
 
 /** The call with the arguments it passes, when they are all told. */

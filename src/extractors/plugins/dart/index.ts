@@ -875,7 +875,7 @@ function flutterClosureFunctions(lines: string[]): FunctionInfo[] {
     });
     const calls = c.bare || c.tearOff
       ? [{ name: (c.bare ?? c.tearOff)!, kind: "internal" as const, target: null, line: c.line, column: c.startCol, confidence: "EXTRACTED" as const }]
-      : extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns, undefined, true, true);
+      : extractCallsFromBody(span, c.start, c.end + 1, dartSpec.lineCommentPrefixes, dartSpec.callPatterns, undefined, dartSpec.bareCallsAreSelf, dartSpec.keywordsCaseSensitive);
     // A closure that only pops with a value (`() => Navigator.pop(ctx, true)`) holds no call the reader keeps, yet it is the
     // click's handler: its function stays, for `dialogResultContinuations` to give it the way on.
     if (calls.length === 0 && !(mayPop && POP_WITH_VALUE.test(span.slice(c.start, c.end + 1).join("\n")))) continue;

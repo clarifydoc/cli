@@ -2008,7 +2008,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return results.every((r) => JSON.stringify(r) === first) ? results[0] : undefined;
   };
   /** A field the caller's class inherits, typed from the ancestor that declares it (no context, no inherited field). */
-  const inheritedOf = (file: string): ((cls: ClassInfo, name: string) => string | undefined) | undefined => (ctx ? (cls, name) => inheritedFieldType(ctx, cls, file, name) : undefined);
+  const inheritedOf = (file: string): ((cls: ClassInfo, name: string) => string | undefined) | undefined => (ctx ? inheritedFieldOf(ctx, file) : undefined);
   /** The type a call's receiver variable is declared with, as a class and its template arguments (`ops.push(x)` on `Queue<match> ops`). */
   const receiverArguments = (site: Site): { name: string; args: string[] } | null => {
     const head = /^(?:this(?:\.|->))?(\w+)(?:\.|->)\w+$/.exec(site.call.name)?.[1];
@@ -2253,6 +2253,23 @@ function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: Class
  * whose classes list a superclass in `ClassInfo.extends` reaches it.
  */
 function inheritedFieldType(ctx: LinkContext, cls: ClassInfo, file: string, name: string): string | undefined {
+  const memo = (ctx.memos.inheritedField ??= new Map());
+  let perClass = memo.get(cls);
+  if (!perClass) memo.set(cls, (perClass = new Map()));
+  const key = `${file}\0${name}`;
+  const known = perClass.get(key);
+  if (known !== undefined) return known ?? undefined;
+  const found = inheritedFieldWalk(ctx, cls, file, name);
+  perClass.set(key, found ?? null);
+  return found;
+}
+
+/** `inheritedFieldType` as the callback `declaredVariableType` takes, for a caller in `file`. */
+function inheritedFieldOf(ctx: LinkContext, file: string): (cls: ClassInfo, name: string) => string | undefined {
+  return (cls, name) => inheritedFieldType(ctx, cls, file, name);
+}
+
+function inheritedFieldWalk(ctx: LinkContext, cls: ClassInfo, file: string, name: string): string | undefined {
   const seen = new Set<string>();
   let at = cls;
   let near = file;
@@ -3072,6 +3089,14 @@ function enclosingClassLine(classes: readonly ClassInfo[], cls: ClassInfo): numb
  * declares the name once.
  */
 function companionClasses(ctx: LinkContext, file: string, name: string): ClassInfo[] {
+  const memo = (ctx.memos.companionClasses ??= new Map());
+  const key = `${file}\0${name}`;
+  let found = memo.get(key);
+  if (!found) memo.set(key, (found = companionClassesOf(ctx, file, name)));
+  return found;
+}
+
+function companionClassesOf(ctx: LinkContext, file: string, name: string): ClassInfo[] {
   const primary = ctx.classAt.get(memberKey(file, name));
   const analysis = analysisByFileOf(ctx).get(file);
   const bare = plainSymbol(name);
@@ -3340,6 +3365,10 @@ interface LinkMemos {
   classesInSight?: Map<string, Set<string>>;
   /** `declarerUnderWrittenPath` results by file, head class and member name (null: none). */
   writtenPathDeclarer?: Map<string, SymbolDef | null>;
+  /** `inheritedFieldType` results per class, by file and field name (null: none). */
+  inheritedField?: Map<ClassInfo, Map<string, string | null>>;
+  /** `companionClasses` results by file and name. */
+  companionClasses?: Map<string, ClassInfo[]>;
   /** Per class (`memberKey`), its properties marked `embedded` (a Go struct's promoted members): built on first ask. */
   embeddedProps?: Map<string, NonNullable<ClassInfo["properties"]>>;
   projectStatic: Map<string, string[]>;
@@ -11550,7 +11579,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   return own.some((call) => call.argKinds!.some((arg, i) => {
     const param = params[i];
     if (!param?.type || param.variadic) return false;
-    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, (c, n) => inheritedFieldType(ctx, c, sourceFile, n)) : arg;
+    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile)) : arg;
     return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
   }));
 }
@@ -11601,7 +11630,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
     if (!arg.startsWith("@") || !param.type || !param.typeAsWritten || !calls.misfitCheckedParam!(param.typeAsWritten)) return false;
     const want = typeKey(param.type);
     if (!types.ancestors(want)) return false;
-    const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, (c, n) => inheritedFieldType(ctx, c, sourceFile, n));
+    const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile));
     // A name that is no project class is a fact only where the plugin says so (`knownForeignType`); otherwise it may stand for anything.
     const known = types.ancestors(kind) !== null || calls.knownForeignType?.(kind) === true;
     return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !renaming.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
