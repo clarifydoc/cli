@@ -2855,8 +2855,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             : undefined;
           if (member) {
             functions.push(this.parseJsArrowOrExpr(member, right!, true));
-            const body = right!.childForFieldName("body");
-            if (body?.type === "statement_block") this.extractJsFunctions(body, functions, false);
+            if (this.extractFunctionValueBody(right!, functions)) continue;
           } else if (path && right && isFunction &&
             !/^(?:module\.)?exports\b|^this\./.test(path) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(path)) {
             const parts = path.split(".");
@@ -2864,8 +2863,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             const name = proto > 0 ? `${parts[proto - 1]}.${parts.slice(proto + 1).join(".")}` : parts[parts.length - 1]!;
             if (name && !name.endsWith(".")) {
               functions.push(this.parseJsArrowOrExpr(name, right, false));
-              const body = right.childForFieldName("body");
-              if (body?.type === "statement_block") this.extractJsFunctions(body, functions, false);
+              if (this.extractFunctionValueBody(right, functions)) continue;
             }
           }
         }
@@ -3008,6 +3006,20 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         this.extractJsFunctions(child, functions, false);
       }
     }
+  }
+
+  /**
+   * The named functions inside a function value a statement stores (`Club.prototype.run = function () { … }`,
+   * `exports.run = () => { … }`), read once: the caller then skips the generic descent, which would list them again.
+   * False for a concise arrow body, which the generic descent still reads.
+   */
+  private extractFunctionValueBody(fn: Node, functions: FunctionInfo[]): boolean {
+    const body = fn.childForFieldName("body");
+    if (body?.type !== "statement_block") return false;
+    this.extractJsFunctions(body, functions, false);
+    const params = fn.childForFieldName("parameters");
+    if (params) this.extractJsFunctions(params, functions, false);
+    return true;
   }
 
   private parseJsFunction(node: Node, isExported: boolean): FunctionInfo {
