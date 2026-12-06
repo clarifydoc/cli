@@ -20,15 +20,40 @@ export interface OverloadAliases {
 const MAX_HOPS = 4;
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
 
+/** Whether a line lies in some class of the file: the class ranges merged once, then a binary search per line. */
+function classRanges(a: FileAnalysis): (line: number) => boolean {
+  const sorted = a.classes.map((c) => [c.line, c.endLine] as const).sort((x, y) => x[0] - y[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [from, to] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return (line) => {
+    let lo = 0;
+    let hi = merged.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const [from, to] = merged[mid]!;
+      if (line < from) hi = mid - 1;
+      else if (line > to) lo = mid + 1;
+      else return true;
+    }
+    return false;
+  };
+}
+
 export function buildOverloadAliases(analyses: readonly FileAnalysis[]): OverloadAliases | null {
   const byName = new Map<string, Array<{ file: string; type: string }>>();
   const declared = new Set<string>();
   for (const a of analyses) {
-    for (const alias of a.typeAliases ?? []) {
+    if (!a.typeAliases?.length) continue;
+    const inClass = classRanges(a);
+    for (const alias of a.typeAliases) {
       const name = alias.name.split(/::|\./).pop()!;
       if (alias.type.trim() === name) continue;
       declared.add(name);
-      if (a.classes.some((c) => alias.line >= c.line && alias.line <= c.endLine)) continue;
+      if (inClass(alias.line)) continue;
       const list = byName.get(name);
       if (list) list.push({ file: a.filePath, type: alias.type });
       else byName.set(name, [{ file: a.filePath, type: alias.type }]);

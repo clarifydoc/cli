@@ -120,4 +120,16 @@ describe("C++ overload keys for typedefs, narrow integers and dependent types (E
     const other = links.find((l) => l.caller === "viaOther")!;
     expect(other).toMatchObject({ confidence: "AMBIGUOUS", fit: 3 });
   });
+
+  it("keeps a pointer to a char typedef a C string, so a literal reaches it", async () => {
+    const source = `typedef char Byte;
+void honk(const Byte* p) {}
+void honk(int n) {}
+void call() { honk("abc"); }
+`;
+    const links = await picked("honk.cc", source);
+    const honk = links.find((l) => l.caller === "call")!;
+    expect(honk.target).toContain("honk(const Byte* p)");
+    expect(honk.confidence).not.toBe("AMBIGUOUS");
+  });
 });

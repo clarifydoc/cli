@@ -1911,10 +1911,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
-  const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo): string => {
+  const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo, pointerWritten?: boolean): string => {
     const key = typeKey(written);
     const known = aliases === undefined ? (aliases = buildOverloadAliases(analyses)) : aliases;
     if (!known) return key;
+    // A pointer to an alias of `char` is a C string, not a `char`: the stripped key cannot say so, so the alias stays unfolded.
+    if (written.includes("*") || pointerWritten) return key;
     const primitives = typeof ranked === "object" ? ranked.convertsAmong : undefined;
     const folded = known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, (k) => isValueKey(k, primitives));
     // A variable typed by an alias nothing folds (a class's own `Offset`, a view of a class) is known by its spelling only:
@@ -1981,7 +1983,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           // A parameter a template head left untyped but writes as a type over another (`std::unique_ptr<Base>&&`) still
           // says what it takes, outermost: a pointer to a class is no such wrapper. Its arguments stay unread.
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
-          const key = keyIn(typeKey, o.file, p.type, o.ranked);
+          const key = keyIn(typeKey, o.file, p.type, o.ranked, undefined, p.typeAsWritten?.includes("*"));
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
           // parameter's own type parameters may stand for. Unknown, never a misfit.
           // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
