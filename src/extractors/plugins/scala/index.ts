@@ -325,6 +325,8 @@ function routeLocals(body: string[]): NonNullable<RouteInfo["localTypes"]> {
 
 /** Inline annotations and member modifiers before `val` / `var`. */
 const MEMBER_PREFIX = String.raw`^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)((?:(?:private|protected)(?:\s*\[[^\]]*\])?\s+|(?:override|final|lazy|implicit)\s+)*)`;
+/** An unannotated `val` / `var` with an initializer: `private val repo = new PgRepo(db)`. */
+const INITIALIZED_MEMBER = new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+)$`);
 
 /** Members typed by their initializer rather than an annotation (see the second property pattern). */
 const INFERRED_MEMBERS = new WeakSet<PropertyInfo>();
@@ -399,7 +401,7 @@ export const scalaSpec: RegexLangSpec = {
       // Unannotated, but typed by what the initializer constructs or looks up:
       // `private val repo = new PgRepo(db)`, `lazy val repo = wire[PgRepo]`,
       // `val repo = injector.instanceOf[Repo]`.
-      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+)$`),
+      pattern: INITIALIZED_MEMBER,
       build: (m) => {
         const init = scalaInitializerType(m[5]!.trim());
         if (!init) return null;
@@ -412,7 +414,7 @@ export const scalaSpec: RegexLangSpec = {
     {
       // Unannotated, built by a companion's `apply` (`val id = Stat[String]("id")`): the field is a `Stat`. Read only
       // where the initializer is that one call, and kept by core as a type of the project's own or not at all.
-      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+)$`),
+      pattern: INITIALIZED_MEMBER,
       build: (m) => {
         const type = scalaAppliedType(m[5]!.trim());
         if (!type) return null;
@@ -446,7 +448,7 @@ export const scalaSpec: RegexLangSpec = {
     const callLines = SCALA_CODE.callSourceLines(lines) as string[];
     const http4s = extractHttp4sRoutes(lines, facts, (start, end, inline) =>
       extractCallsFromBody(callLines, start, end, scalaSpec.lineCommentPrefixes, scalaSpec.callPatterns, inline, scalaSpec.bareCallsAreSelf),
-      (body) => routeLocals(body),
+      routeLocals,
     );
     return [...jaxrs, ...http4s];
   },

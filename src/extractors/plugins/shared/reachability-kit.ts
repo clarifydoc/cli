@@ -1,4 +1,4 @@
-import { open, readdir, readFile, stat } from "fs/promises";
+import { readdir, readFile, stat } from "fs/promises";
 import { sharedEntries } from "../../shared/dir-listings.js";
 import { join } from "path";
 import type { FileAnalysis } from "../../../types/analysis.js";
@@ -7,7 +7,7 @@ import type {
   ReachabilityLoadContext,
   ReachabilityModel,
 } from "../../../types/language-plugin.js";
-import { findShebangScripts, SCRIPT_DIRS } from "./shebang-scripts.js";
+import { findShebangScripts, readHead, SCRIPT_DIRS } from "./shebang-scripts.js";
 
 /**
  * Builds a dead-code reachability model from a declarative spec — for the
@@ -384,21 +384,6 @@ function listProjectFiles(ctx: ReachabilityLoadContext): Promise<string[]> {
     listings.set(ctx, p);
   }
   return p;
-}
-
-/** The first `bytes` bytes of a file, decoded; null when it cannot be opened. */
-async function readHead(path: string, bytes: number): Promise<string | null> {
-  let handle: import("fs/promises").FileHandle | undefined;
-  try {
-    handle = await open(path, "r");
-    const buffer = Buffer.alloc(bytes);
-    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
-    return buffer.toString("utf-8", 0, bytesRead);
-  } catch {
-    return null;
-  } finally {
-    await handle?.close();
-  }
 }
 
 export async function readText(path: string): Promise<string | null> {

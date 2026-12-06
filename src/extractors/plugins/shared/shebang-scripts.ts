@@ -48,7 +48,8 @@ export const SCRIPT_DIRS: readonly string[] = ["bin", "scripts", "tools"];
 const MAX_SCRIPT_BYTES = 512 * 1024;
 const CREDENTIAL_NAME_RE = /^id_|key|secret|token|passw|credential|htpasswd/i;
 
-async function readHead(path: string, bytes: number): Promise<string | null> {
+/** The first `bytes` bytes of a file, decoded; null when it cannot be opened. */
+export async function readHead(path: string, bytes: number): Promise<string | null> {
   let fh: import("fs/promises").FileHandle | undefined;
   try {
     fh = await open(path, "r");

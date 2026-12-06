@@ -303,7 +303,10 @@ function templateHeads(lines: readonly string[], valueOnly = false): TemplateHea
       }
       text += line.slice(0, closed + 1);
       const names = templateParameterNames(text.slice(1, -1));
-      if (names.length > 0 || (valueOnly && text.length > 2)) heads.push({ parts: templateParameterParts(text.slice(1, -1)), line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)), positional: templateParameterParts(text.slice(1, -1)).every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
+      if (names.length > 0 || (valueOnly && text.length > 2)) {
+        const parts = templateParameterParts(text.slice(1, -1));
+        heads.push({ parts, line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)), positional: parts.every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
+      }
       i = k;
       break;
     }

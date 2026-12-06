@@ -59,7 +59,7 @@ export function verbCallee(call: Node): { target: Node; verb: "call" | "apply" }
   // `rpc.call("kickoff", match)`) is the function verb only where the arguments are those of the verb: `call` is handed a
   // receiver (no string, number or template: those are a method's own data), `apply` a receiver and a list, or `this`,
   // `null` or `undefined` alone.
-  const args = call.childForFieldName("arguments")?.namedChildren.filter((a): a is Node => !!a && a.type !== "comment") ?? [];
+  const args = argumentNodes(call);
   const first = args[0];
   if (!first || first.type === "spread_element" || DATA_ARGUMENT.has(first.type)) return null;
   if (verb === "apply") {
@@ -75,12 +75,17 @@ export function verbCallee(call: Node): { target: Node; verb: "call" | "apply" }
   return { target, verb };
 }
 
+/** The argument nodes of a call, comments left out. */
+export function argumentNodes(call: Node): Node[] {
+  return call.childForFieldName("arguments")?.namedChildren.filter((a): a is Node => !!a && a.type !== "comment") ?? [];
+}
+
 /**
  * The arguments the called function receives: all of a plain call's, a `call`'s but the receiver, none of an `apply`'s
  * (null: its list is one value).
  */
 export function receivedArguments(call: Node): Node[] | null {
-  const args = call.childForFieldName("arguments")?.namedChildren.filter((a): a is Node => !!a && a.type !== "comment") ?? [];
+  const args = argumentNodes(call);
   const through = verbCallee(call);
   if (!through) return args;
   return through.verb === "apply" ? null : args.slice(1);

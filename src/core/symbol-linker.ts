@@ -601,7 +601,7 @@ export function buildSymbolLinks(
               }
               candidates++;
               first ??= { filePath, def };
-              const ns = ownerNamespace !== null ? (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(filePath)?.declaredNamespace : undefined;
+              const ns = ownerNamespace !== null ? ctx.analysisAt.get(filePath)?.declaredNamespace : undefined;
               if (ns !== undefined && ns.split(/\\|::|\./).filter(Boolean).join("\\").toLowerCase() === ownerNamespace && def.name === `${classPart}.${handlerName}`) {
                 declared ??= { filePath, def };
                 declaredCount++;
@@ -657,7 +657,7 @@ export function buildSymbolLinks(
       }
       // The guards a route inherits from its mount site are named in the mount's file: they resolve there.
       for (const { file, calls } of route.inheritedMiddleware ?? []) {
-        const mounted = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
+        const mounted = ctx.analysisAt.get(file);
         if (!mounted) continue;
         for (const name of calls) {
           if (name === route.handler) continue;
@@ -777,7 +777,7 @@ export function buildSymbolLinks(
   // Each call to an overloaded method points at the overload it means, before
   // the dedupe below: `score("a", 1)` and `score(new Object(), "t")` from one
   // method reach two bodies, and stay two links.
-  const overloaded = pickOverloads(links, analyses, (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))), ctx);
+  const overloaded = pickOverloads(links, analyses, ctx.analysisAt, ctx);
   for (const l of overloaded) markOverloadLink(l);
 
   // Deduplicate links (same source→target with same call can appear from handler + calls).
@@ -790,7 +790,7 @@ export function buildSymbolLinks(
   const callerTwin = (link: SymbolLink): string => {
     let ix = twinCallers.get(link.sourceFile);
     if (ix === undefined) {
-      const a = (ctx.analysisAt ??= new Map(ctx.analyses.map((x) => [x.filePath, x]))).get(link.sourceFile);
+      const a = ctx.analysisAt.get(link.sourceFile);
       const declared = new Set<string>();
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
@@ -994,7 +994,7 @@ function optionsMember(text: string, key: string): string | null {
 }
 
 function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolLink[] {
-  const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+  const analysisAt = ctx.analysisAt;
   const NAME = /^[\w$]+$/;
   // `typed`: the parameter states a type, so only call sites handing an options object literal state what it holds.
   type Candidate = { analysis: FileAnalysis; fn: FunctionInfo; owner: FunctionInfo; index: number; call: CallInfo; typed: boolean };
@@ -1284,7 +1284,7 @@ function handedClientLinks(links: readonly SymbolLink[], ctx: LinkContext): Symb
     if (l.strategy !== "factory-via") continue;
     const factory = fnAt.get(`${l.targetFile}\0${l.targetSymbol}`);
     const leaf = l.callName.split(".").pop()!;
-    const analysis = ctx.analysisAt?.get(l.targetFile) ?? ctx.analyses.find((a) => a.filePath === l.targetFile);
+    const analysis = ctx.analysisAt.get(l.targetFile) ?? ctx.analyses.find((a) => a.filePath === l.targetFile);
     if (!factory || !analysis || !l.callName.includes(".")) continue;
     for (const c of factory.fn.calls) {
       if (!c.args) continue;
@@ -1804,10 +1804,6 @@ function buildSymbolIndex(
   return index;
 }
 
-/**
- * The type parameters whose placeholders an overload's parameters may write: its class's (`typeParameters`, or the names a
- * plugin without generic substitution states, but not where a ranked language binds them by position) and its own.
- */
 /** The methods of a class written inside another of its methods (an anonymous instance's override): one sweep by start line. */
 function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
   const out = new Set<FunctionInfo>();
@@ -1825,6 +1821,10 @@ function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
   return out;
 }
 
+/**
+ * The type parameters whose placeholders an overload's parameters may write: its class's (`typeParameters`, or the names a
+ * plugin without generic substitution states, but not where a ranked language binds them by position) and its own.
+ */
 function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked: Ranking | undefined): ReadonlySet<string> | undefined {
   const names = [...(owner?.typeParameters ?? (ranked ? [] : owner?.typeParameterNames ?? [])), ...(fn.typeParameterNames ?? [])];
   return names.length > 0 ? new Set(names) : undefined;
@@ -2149,8 +2149,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // A call on a receiver of a declared type (or the reference that type keeps) rests on a member of the type, never on
         // a method written inside another one (the override of an anonymous instance a factory returns) while a member of
         // the type stands in the family. A bare call may well mean a local helper nested in its caller's scope.
-        const enclosed = new Set(list.filter((o) => o.enclosed).map((o) => o.line));
-        const members = link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy)) ? choice.lines.filter((l) => !enclosed.has(l)) : [];
+        const typed = link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy));
+        const enclosed = typed ? new Set(list.filter((o) => o.enclosed).map((o) => o.line)) : null;
+        const members = enclosed ? choice.lines.filter((l) => !enclosed.has(l)) : [];
         const lines = members.length > 0 ? members : choice.lines;
         if (!scoped && !lines.includes(link.targetLine)) link.targetLine = Math.min(...lines);
         if (lines.length === 1) delete link.overloadsFit;
@@ -2212,7 +2213,7 @@ function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: Class
  * the calling function's scope. `?` where nothing declares it.
  */
 function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
-  const analysis = ctx.analysisAt?.get(link.sourceFile);
+  const analysis = ctx.analysisAt.get(link.sourceFile);
   const chain = analysis ? receiverChainOf(`${chainText}.x`, analysis.language) : null;
   if (!analysis || !chain || chain.length > MAX_RECEIVER_CHAIN + 1) return "?";
   const consumer = site.cls?.name ?? "";
@@ -2231,7 +2232,7 @@ function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo 
  */
 function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string, routeScoped = false): string {
   if (!site.fn.localTypes?.some((l) => l.name === name && l.from && !l.type)) return "?";
-  const analysis = ctx.analysisAt?.get(link.sourceFile);
+  const analysis = ctx.analysisAt.get(link.sourceFile);
   // An awaited local binds what the effect holds: a generic result the language's async types did not unwrap
   // (`Box[Update]`, a project's own wrapper) holds an element this reading cannot name.
   const awaitedLocal = site.fn.localTypes?.find((l) => l.name === name && l.from && !l.type && l.awaited);
@@ -2239,12 +2240,8 @@ function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo 
     const chain = receiverChainOf(`${awaitedLocal.from}.x`, analysis.language);
     const declared = chain && chain.length >= 1 && chain.length <= MAX_RECEIVER_CHAIN + 1 ? chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", chain, 0) : null;
     if (!declared) return "?";
-    const written = declared.type.trim();
-    const asyncTypes = pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes;
-    if (/[<[]/.test(written) && awaitedType(written, asyncTypes) === written) {
-      const element = pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(written, (n) => ctx.classFiles.has(n)) : null;
-      return element ? typeKey(element) : "?";
-    }
+    const read = awaitedHeld(ctx, analysis, declared, true);
+    if (read.wrapped) return read.held ? typeKey(read.held) : "?";
   }
   // A route case's own binding is read from the site's list, never the callable's flat one (`scopedName` takes the first).
   if (routeScoped && analysis) {
@@ -2252,13 +2249,25 @@ function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo 
     const chain = receiverChainOf(`${local.from}.x`, analysis.language);
     const declared = chain && chain.length <= MAX_RECEIVER_CHAIN + 1 ? chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", chain, 0) : null;
     if (!declared) return "?";
-    const unwrapped = local.awaited ? awaitedType(declared.type.trim(), pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes) : declared.type.trim();
-    const held = local.awaited && unwrapped === declared.type.trim() && /[<[]/.test(unwrapped) ? (pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(unwrapped, (n) => ctx.classFiles.has(n)) : null) : unwrapped;
-    const head = held?.replace(/[<[].*$/s, "").trim().split(/\.|::/).pop() ?? "";
+    const { held } = awaitedHeld(ctx, analysis, declared, !!local.awaited);
+    const head = held ? typeHeadName(held) : "";
     return held && head && ctx.classFiles.has(head) ? typeKey(held) : "?";
   }
   const point = analysis ? scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name) : null;
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
+}
+
+/**
+ * What a local initialized from a call holds, given the call's declared result: the result with the language's async
+ * types unwrapped when `awaited`; `wrapped` when an awaited result stays a generic wrapper the async types did not
+ * unwrap (`Box[Update]`, a project's own wrapper), where a generator binds its sole element (`generatorBindsElement`)
+ * and nothing else is known (`held` null).
+ */
+function awaitedHeld(ctx: LinkContext, analysis: FileAnalysis, declared: { type: string; file: string }, awaited: boolean): { held: string | null; wrapped: boolean } {
+  const written = declared.type.trim();
+  const unwrapped = awaited ? awaitedType(written, pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes) : written;
+  if (!awaited || unwrapped !== written || !/[<[]/.test(unwrapped)) return { held: unwrapped, wrapped: false };
+  return { held: pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(unwrapped, (n) => ctx.classFiles.has(n)) : null, wrapped: true };
 }
 
 /**
@@ -2270,16 +2279,14 @@ function soleTypeArgument(written: string, isProjectClass: (name: string) => boo
   const t = written.trim();
   const open = t.search(/[<[]/);
   if (open <= 0 || !t.endsWith(t[open] === "<" ? ">" : "]")) return null;
-  const name = t.slice(0, open).trim().split(/\.|::/).pop() ?? "";
-  if (!isProjectClass(name)) return null;
-  const body = t.slice(open + 1, -1).trim();
-  let depth = 0;
-  for (const ch of body) {
-    if (ch === "<" || ch === "(" || ch === "[") depth++;
-    else if (ch === ">" || ch === ")" || ch === "]") depth--;
-    else if (ch === "," && depth === 0) return null;
-  }
-  return body || null;
+  if (!isProjectClass(typeHeadName(t))) return null;
+  const args = splitTopLevel(t.slice(open + 1, -1), { brackets: "()[]<>", quotes: "", trim: true, tail: "keep" });
+  return args.length === 1 ? args[0]! || null : null;
+}
+
+/** The bare class name a written type starts with (`league.Box<Update>` → `Box`, `League::Box[Update]` → `Box`). */
+function typeHeadName(written: string): string {
+  return written.replace(/[<[].*$/s, "").trim().split(/\.|::/).pop() ?? "";
 }
 
 /** A variable argument's type key, from the calling function's parameters and typed locals, then its class's fields; `?` when none declares it. */
@@ -3405,8 +3412,8 @@ interface LinkContext {
   extensions?: Map<string, ExtensionDef[]>;
   /** Lazy: extension method name → the extensions on a collection of one element type (`on List<Club>`). */
   collectionExtensions?: Map<string, CollectionExtensionDef[]>;
-  /** Lazy: file → its analysis. */
-  analysisAt?: Map<string, FileAnalysis>;
+  /** File → its analysis (built with the context). */
+  analysisAt: Map<string, FileAnalysis>;
   /** The simple names of every function or method marked `getter`: a read of any other name runs nothing. */
   getterNames?: Set<string>;
   /** Lazy, per language: what its plugin says the users of a component pick of a record read at run time (`recordChoice`). */
@@ -3664,7 +3671,7 @@ function importFiles(ctx: LinkContext, imp: ImportInfo, fromFile: string): strin
 function injectedFunction(ctx: LinkContext, analysis: FileAnalysis, name: string): { file: string; name: string; line: number } | null {
   const injects = manifestFor(analysis.language)?.parameterInjector;
   if (!injects) return null;
-  const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+  const analysisAt = ctx.analysisAt;
   const hits: Array<{ file: string; name: string; line: number }> = [];
   for (const file of filesDefining(ctx, name)) {
     const fn = analysisAt.get(file)?.functions.find((f) => f.name === name);
@@ -5734,9 +5741,9 @@ function buildMemberTypes(
         const bare = written ? followTypeAlias(typeAliases, written, a.filePath, (n, near) => inSpace(classToFiles.get(n) ?? [], near).length > 0, via) : written;
         // Where a type's parts are its directory's (Go), an alias of a package-written type (`type Lineups = squad.Lineup[Kind]`)
         // is read as that type written in the alias's file, whose imports name the package.
-        const aliasWritten = bare !== written && via.file && via.written && partsInDirectoryOf(a.language) ? /^\*?([a-z_]\w*\.([A-Za-z_]\w*))(?:\[.*\])?$/.exec(via.written) : null;
-        if (aliasWritten && aliasWritten[2] === bare && analysisOf.has(via.file!)) {
-          type = aliasWritten[1]!;
+        const aliasWritten = bare !== written && via.file && partsInDirectoryOf(a.language) ? packageWrittenAlias(via, bare) : null;
+        if (aliasWritten && analysisOf.has(via.file!)) {
+          type = aliasWritten;
           importer = analysisOf.get(via.file!)!;
         }
         // `Crew* crew_;` in `Garage`, whose `Garage::Crew` another file declares: the nested class (see `nestedTypeRef`).
@@ -6455,7 +6462,7 @@ const GUESSING_STRATEGIES: ReadonlySet<SymbolLinkStrategy> = new Set(["unique-gl
  */
 function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolLink[] {
   if (!ctx.invokeSites) return [];
-  const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+  const analysisAt = ctx.analysisAt;
   const NAME = /^[\w$]+$/;
   const classOfTypeUncached = (file: string, type: string): { file: string; name: string } | null => {
     const language = ctx.languageOf.get(file) as Language | undefined;
@@ -6583,7 +6590,7 @@ function callableMemberQuestion(ctx: LinkContext): CallableMemberQuestion {
 }
 
 function callableMember(ctx: LinkContext, q: Parameters<CallableMemberQuestion>[0]): boolean {
-  const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(q.file);
+  const analysis = ctx.analysisAt.get(q.file);
   if (!analysis) return false;
   const dot = q.symbol.indexOf(".");
   const written = q.receiver === "this"
@@ -6634,7 +6641,7 @@ function judgeFunctionType(ctx: LinkContext, file: string, type: string): boolea
   if (!language) return false;
   const platform = manifestFor(language as Language)?.platformFunctionTypes;
   if (platform?.names.includes(name)) {
-    const own = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
+    const own = ctx.analysisAt.get(file);
     return own ? judgePlatformFunctionType(ctx, own, name, platform, !type.includes(".")) : false;
   }
   if (!ctx.fnTypeDecls) {
@@ -6652,7 +6659,7 @@ function judgeFunctionType(ctx: LinkContext, file: string, type: string): boolea
   }
   const decl = ctx.fnTypeDecls.get(fnTypeKey(language, name));
   if (!decl || decl.aliases.length === 0) return false;
-  const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
+  const analysis = ctx.analysisAt.get(file);
   if (!analysis) return false;
   const decide = (inScope: (f: string) => boolean): boolean | undefined => {
     const alias = decl.aliases.some(inScope);
@@ -6675,7 +6682,7 @@ function judgeFunctionType(ctx: LinkContext, file: string, type: string): boolea
   const seenByPackage = manifest?.importsNamePackages && manifest.directoryScope ? packageScopeOf(analysis, ctx) : undefined;
   return decide((f) => f === file)
     ?? decide((f) => imported.has(f))
-    ?? (seenByPackage === undefined ? undefined : decide((f) => seenByPackage.has(f) && (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(f)?.packageName !== analysis.packageName))
+    ?? (seenByPackage === undefined ? undefined : decide((f) => seenByPackage.has(f) && ctx.analysisAt.get(f)?.packageName !== analysis.packageName))
     ?? (project === undefined ? undefined : decide((f) => ctx.projectOf.get(f) === project))
     ?? decide((f) => importedProjects.has(ctx.projectOf.get(f) ?? ""))
     ?? (references === undefined ? undefined : decide((f) => references.has(ctx.projectOf.get(f) ?? "")))
@@ -6780,7 +6787,7 @@ function resolvePassedName(
     link = viaFactoryLink((c) => resolveCallToDefinition(sourceFile, sourceSymbol, c, analysis, ctx), asCall, bound.factory, bound.source) ?? link;
   }
   if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
-  const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+  const analysisAt = ctx.analysisAt;
   if (link.strategy === "factory-via") {
     // `const m = useUpdateMutation(); save(m)`: the factory's whole result handed on — what it built.
     if (call.member === undefined) return call.name.includes(".") ? null : { ...link, relation: "passes" };
@@ -6830,7 +6837,7 @@ function statedFactoryOf(ctx: LinkContext, symbolIndex: Map<string, Map<string, 
     file = fwd.file;
     def = fwd.def;
   }
-  const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
+  const analysis = ctx.analysisAt.get(file);
   const fn = analysis?.functions.find((f) => f.name === def!.name && f.line === def!.line);
   if (!analysis || !fn?.returnedMembers || fn.returnedSpreads?.length) return null;
   return { file, def, analysis, members: fn.returnedMembers };
@@ -6843,7 +6850,7 @@ function statedFactoryOf(ctx: LinkContext, symbolIndex: Map<string, Map<string, 
  * factory result.
  */
 function exportedFactoryOf(ctx: LinkContext, targetFile: string, head: string, boundName: string | undefined, asDefault: boolean): string | undefined {
-  const target = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(targetFile);
+  const target = ctx.analysisAt.get(targetFile);
   if (!target?.exports.some((e) => e.factoryOf)) return undefined;
   const matches = target.exports.filter((e) => (asDefault ? e.kind === "default" : e.name === (boundName ?? head)) && e.factoryOf);
   return matches.length === 1 ? matches[0]!.factoryOf : undefined;
@@ -6894,7 +6901,7 @@ function spreadMember(
 ): { file: string; symbol: string; line: number } | null {
   const fn = findEnclosingCallable(ctx, factory, factorySymbol);
   if (!fn?.returnedSpreads?.length || depth > 3) return null;
-  const analysisAt = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+  const analysisAt = ctx.analysisAt;
   const found = new Map<string, { file: string; symbol: string; line: number }>();
   for (const local of fn.returnedSpreads) {
     const inits = (fn.localTypes ?? []).filter((l) => l.name === local);
@@ -7161,7 +7168,7 @@ function importedDispatchMapCall(
   const found = importedDefinition(ctx, sourceFile, local, 0, new Set());
   if (!found || found.namespace) return undefined;
   const holder = found.def.name;
-  const owner = ctx.analysisAt?.get(found.file) ?? ctx.analyses.find((a) => a.filePath === found.file);
+  const owner = ctx.analysisAt.get(found.file) ?? ctx.analyses.find((a) => a.filePath === found.file);
   if (!owner || !mapHoldersOf(owner).has(holder)) return undefined;
   let entries = (owner.functions.find((f) => f.name === "<setup>")?.calls ?? []).filter((c) => c.passed === "property" && (c.returnedAs?.startsWith(`${holder}.`) || c.returnedAs?.startsWith(`${holder}[].`)));
   // `ACTIONS.save` (key `save`) or `items[].run` (key `[].run`); with no key, any of the map's own keys.
@@ -7220,7 +7227,7 @@ function resolveReadName(
   if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
   if (link.relation === "instantiates" && !getter) return link;
   if (link.relation !== "calls") return null;
-  const target = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(link.targetFile);
+  const target = ctx.analysisAt.get(link.targetFile);
   const routine = target && routineAt(target, link.targetSymbol);
   // A declared getter runs on the read; a method, a field or a class of that name is a value.
   if (getter) return routine?.getter ? link : null;
@@ -8164,7 +8171,7 @@ function resolveCallToDefinitionBody(
     const bound = boundName ?? parts[0]!;
     if (!targetFile || ctx.classAt.has(memberKey(targetFile, bound))) return bound;
     if (!boundDefault && !analysis.imports.some((i) => defaultBinding(i, parts[0]!))) return undefined;
-    const target = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(targetFile);
+    const target = ctx.analysisAt.get(targetFile);
     const cls = target?.exports.find((e) => e.kind === "default")?.instanceOf;
     return cls && ctx.classAt.has(memberKey(targetFile, cls)) ? cls : undefined;
   };
@@ -8236,10 +8243,10 @@ function resolveCallToDefinitionBody(
     const member = !isQualified ? exported ?? call.name : parts.length === 2 ? leafName : null;
     const factory = fwd ? { file: fwd.file, def: fwd.def } : viaDef ? { file: targetFile, def: viaDef } : null;
     if (member && factory) {
-      const inner = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(factory.file)?.functions
+      const inner = ctx.analysisAt.get(factory.file)?.functions
         .filter((f) => f.name === member && f.line > factory.def.line && f.endLine <= factory.def.endLine);
       if (inner?.length === 1) return mkLink(factory.file, inner[0]!.name, inner[0]!.line, "INFERRED", "direct");
-      const factoryAt = ctx.analysisAt!.get(factory.file);
+      const factoryAt = ctx.analysisAt.get(factory.file);
       const spread = factoryAt ? spreadMember(ctx, factoryAt, factory.def.name, member, 0) : null;
       if (spread) return mkLink(spread.file, spread.symbol, spread.line, "INFERRED", "direct");
     }
@@ -9807,7 +9814,8 @@ function inScopeMember(
   const chained = new Set<string>([analysis.filePath]);
   // An import that binds the name itself (`import a.b.Match`, Scala/Kotlin/Java) decides before a wildcard scope: the
   // wildcard's member of that name is shadowed (Scala 2 spec 2: an explicit import has higher precedence than a wildcard).
-  const bound = analysis.imports.some((i) => !i.inScope && !i.glob && !i.isNamespace && i.specifiers.includes(name));
+  const binders = analysis.imports.filter((i) => !i.inScope && !i.glob && !i.isNamespace && i.specifiers.includes(name));
+  const bound = binders.length > 0;
   for (const { scope, from, aliases } of scopes) {
     if (scope.transitive) {
       const file = importPath(ctx, scope.module, from);
@@ -9831,7 +9839,7 @@ function inScopeMember(
     // An alias (`import a.b.{Match => Game}`) names the class by its declared name; a library's class is no project class.
     const aliased = analysis.imports.some((i) => !i.inScope && ownValue(i.aliases, name) !== undefined);
     // A brace import lists the class in a package (`import a.b.{Match, Club}`): the class that package declares.
-    const braced = aliased ? undefined : analysis.imports.find((i) => !i.inScope && !i.glob && !i.isNamespace && i.specifiers.includes(name) && !importPath(ctx, i.source, analysis.filePath));
+    const braced = aliased ? undefined : binders.find((i) => !importPath(ctx, i.source, analysis.filePath));
     const inPackage = braced ? packageClassFile(ctx, braced, name, analysis.filePath) : undefined;
     const declared = inPackage ? { typeName: name, typeFile: inPackage } : aliased ? (importedLibraryClassIn(ctx, analysis, name) ? undefined : importedTypeRef(ctx, name, analysis.filePath, projectId)) : { typeName: name, typeFile: typeFileFor(ctx, name, analysis.filePath, projectId) };
     const file = declared?.typeFile;
@@ -11147,7 +11155,7 @@ function getterResult(ctx: LinkContext, point: InjectionPoint, name: string): In
   const hit = findMethodInClass(ctx, point.typeName, point.typeFile, name);
   if (!hit) return null;
   // Only a def the plugin marked a parameterless getter is read without a call; a method or a field of the name is a value.
-  const owner = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(hit.file);
+  const owner = ctx.analysisAt.get(hit.file);
   if (!owner || !routineAt(owner, hit.symbol)?.getter) return null;
   return methodResult(ctx, point, name);
 }
@@ -11306,7 +11314,7 @@ const MAX_RESULT_DEPTH = 4;
 
 /** The function a symbol definition names, with the file analysis declaring it. */
 function functionOfDef(ctx: LinkContext, file: string, def: SymbolDef): { analysis: FileAnalysis; fn: FunctionInfo; owner: string } | null {
-  const analysis = (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))).get(file);
+  const analysis = ctx.analysisAt.get(file);
   if (!analysis) return null;
   const fn = analysis.functions.find((f) => f.name === def.name && f.line === def.line) ?? findEnclosingCallable(ctx, analysis, def.name);
   if (!fn) return null;
@@ -11902,9 +11910,9 @@ function chainDeclaredType(
     return field ?? moduleVariableType(ctx, analysis, last.name);
   } else if (prefix.length === 1 && !prefix[0]!.call && SELF_HEADS.has(prefix[0]!.name)) {
     owner = ownClass;
-  } else if (prefix.length <= MAX_STATED_PATH && !last.call && !prefix.some((r) => r.call) && statedMemberLocal(ctx, analysis, sourceSymbol, [...prefix, last].map((r) => r.name).join("."))) {
+  } else if (prefix.length <= MAX_STATED_PATH && !last.call && !prefix.some((r) => r.call) && statedMemberLocal(ctx, analysis, sourceSymbol, dottedPath([...prefix, last]))) {
     // `const r = ports.repo`, `ports.repo.inner`: the member the parameter's inline object type states.
-    const path = [...prefix, last].map((r) => r.name).join(".");
+    const path = dottedPath([...prefix, last]);
     const stated = findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.find((l) => l.name === path);
     return stated ? { type: stated.type, file: sourceFile } : null;
   } else {
@@ -11919,6 +11927,11 @@ function chainDeclaredType(
   }
   if (!owner?.typeFile) return null;
   return last.call ? methodDeclaredReturn(ctx, owner, last.name) : fieldDeclaredType(ctx, owner, last.name);
+}
+
+/** The dotted text of a receiver chain's hops (`ports.repo.inner`). */
+function dottedPath(segments: readonly ChainSegment[]): string {
+  return segments.map((r) => r.name).join(".");
 }
 
 /**
@@ -12215,7 +12228,6 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
   hit ??= findMethodInClass(ctx, point.typeName, point.typeFile, method);
   if (!hit) {
     // An extension function of the type (`fun Garage.inventory(): Report`): the chain goes on from what it returns.
-    ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const owner = ctx.analysisAt.get(point.typeFile);
     hit = owner ? extensionMethodFor(ctx, owner, point.typeFile, point.typeName, point.typeFile, method) : null;
   }
@@ -12293,13 +12305,32 @@ function returnedPoint(
   return ref ? { ...ref, member: "", consumer: receiver.consumer, container: false } : null;
 }
 
+/** Patterns that depend only on a type's name, compiled once per name (none is global: `exec`/`test` keep no state). */
+const LIBRARY_HEAD_PATTERNS = new Map<string, RegExp>();
+const PACKAGE_HEAD_PATTERNS = new Map<string, RegExp>();
+const ALIAS_TARGET_PATTERNS = new Map<string, RegExp>();
+function perTypeName(cache: Map<string, RegExp>, typeName: string, build: (typeName: string) => RegExp): RegExp {
+  let pattern = cache.get(typeName);
+  if (!pattern) cache.set(typeName, (pattern = build(typeName)));
+  return pattern;
+}
+
+/**
+ * The file of `typeName` as `declFile` writes it: the package-qualified class (`qualifiedTypeRef`), else the bare name's
+ * own, never a library package's namesake (`writtenThroughLibraryPackage`).
+ */
+function writtenTypeFile(ctx: LinkContext, written: string | null | undefined, typeName: string, declFile: string): string | null | undefined {
+  const qualified = written ? qualifiedTypeRef(ctx, written, typeName, declFile)?.typeFile : undefined;
+  return qualified ?? (written && writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeFileFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root"));
+}
+
 /**
  * A type written through a package the declaring file imports from outside the project (Go `*stadium.Session` beside the
  * file's own `Session` interface), where a package is the scope: a library's type, never the bare name's namesake.
  */
 function writtenThroughLibraryPackage(ctx: LinkContext, written: string, typeName: string, declFile: string): boolean {
   if (!packageScoped(ctx.languageOf.get(declFile) ?? "")) return false;
-  const head = new RegExp(`(?:^|[^\\w.])([A-Za-z_]\\w*)\\.${escapeRegex(typeName)}(?![\\w.])`).exec(written)?.[1];
+  const head = perTypeName(LIBRARY_HEAD_PATTERNS, typeName, (t) => new RegExp(`(?:^|[^\\w.])([A-Za-z_]\\w*)\\.${escapeRegex(t)}(?![\\w.])`)).exec(written)?.[1];
   const analysis = head ? analysisByFileOf(ctx).get(declFile) : undefined;
   return !!analysis && headNamesForeignPackage(analysis, head!, ctx);
 }
@@ -12312,7 +12343,7 @@ function writtenThroughLibraryPackage(ctx: LinkContext, written: string, typeNam
 function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, declFile: string): { typeName: string; typeFile: string } | null {
   const inPackage = packageTypeRef(ctx, written, typeName, declFile);
   if (inPackage) return inPackage;
-  const pkg = new RegExp(`(?:^|[^\\w.])([a-z_]\\w*)\\.${typeName}(?![\\w.])`).exec(written)?.[1];
+  const pkg = perTypeName(PACKAGE_HEAD_PATTERNS, typeName, (t) => new RegExp(`(?:^|[^\\w.])([a-z_]\\w*)\\.${t}(?![\\w.])`)).exec(written)?.[1];
   if (!pkg) return null;
   // The package the file names `pkg`: by its path's last segment, or by the alias the import binds it to
   // (`leagueprov "example.com/league/prov"`), whose directory then carries the path's own last segment.
@@ -12883,9 +12914,10 @@ function packageTypeRef(ctx: LinkContext, written: string, typeName: string, sou
   const aliasFiles = packageQualifiedType(ctx.importDirectory, consumer, written, typeName, filesIn, (f) => aliasOf(f) !== undefined);
   if (!aliasFiles?.length) return null;
   let found: { typeName: string; typeFile: string } | null = null;
+  const aliasTarget = perTypeName(ALIAS_TARGET_PATTERNS, typeName, (t) => new RegExp(`^\\*?[A-Za-z_]\\w*\\.${escapeRegex(t)}(?:\\[.*\\])?$`, "s"));
   for (const f of aliasFiles) {
     const target = aliasOf(f)!;
-    if (!new RegExp(`^\\*?[A-Za-z_]\\w*\\.${escapeRegex(typeName)}(?:\\[.*\\])?$`, "s").test(target.trim())) return null;
+    if (!aliasTarget.test(target.trim())) return null;
     const ref = packageTypeRef(ctx, target.trim(), typeName, f, hops + 1);
     if (!ref || (found && found.typeFile !== ref.typeFile)) return null;
     found = ref;
@@ -13305,9 +13337,9 @@ function ownerPathType(ctx: LinkContext, written: string, from: string, projectI
   return found;
 }
 
-/** The file → analysis map of the run, built on first use. */
+/** The file → analysis map of the run. */
 function analysisByFileOf(ctx: LinkContext): Map<string, FileAnalysis> {
-  return (ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a])));
+  return ctx.analysisAt;
 }
 
 /** Whether `language`'s owner paths may lead with namespaces (`ownerPathNamespaces`): a path no owner bears out is read by its leaf. */
@@ -13440,9 +13472,17 @@ function aliasedWrittenType(
   if (!ctx.typeAliases || !partsInDirectoryOf(ctx.languageOf.get(sourceFile))) return null;
   const via: { file?: string; written?: string } = {};
   const followed = dealias(ctx, typeName, sourceFile, via);
-  const m = followed !== typeName && via.file && via.written ? /^\*?([a-z_]\w*\.([A-Za-z_]\w*))(?:\[.*\])?$/.exec(via.written) : null;
-  if (!m || m[2] !== followed) return null;
-  return { ref: typeRefForInner(ctx, followed, via.file!, projectId, scope, m[1]!) };
+  const written = followed !== typeName && via.file ? packageWrittenAlias(via, followed) : null;
+  if (!written) return null;
+  return { ref: typeRefForInner(ctx, followed, via.file!, projectId, scope, written) };
+}
+
+const PACKAGE_WRITTEN_TYPE = /^\*?([a-z_]\w*\.([A-Za-z_]\w*))(?:\[.*\])?$/;
+
+/** The package-written type (`squad.Lineup`) an alias `via` followed to `followed` is written as, or null when it is written another way (`via` as `dealias` fills it). */
+function packageWrittenAlias(via: { file?: string; written?: string }, followed: string | null | undefined): string | null {
+  const m = via.written ? PACKAGE_WRITTEN_TYPE.exec(via.written) : null;
+  return m && m[2] === followed ? m[1]! : null;
 }
 
 /** What `typeName` stands for where it is an alias (`followTypeAlias`), else itself. */
@@ -14708,7 +14748,6 @@ function extensionMethodFor(
     const next: Array<{ name: string; file: string }> = [];
     for (const t of frontier) {
       const cls = ctx.classAt.get(memberKey(t.file, t.name));
-      ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const owner = ctx.analysisAt.get(t.file);
       if (!cls || !owner) continue;
       for (const sup of declaredSupertypes(cls, owner)) {
@@ -14733,7 +14772,6 @@ function extensionMethodFor(
  */
 function extensionInScope(analysis: FileAnalysis, def: ExtensionDef, ctx: LinkContext): boolean {
   if (importsFile(analysis, def.file, ctx)) return true;
-  ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const declaring = ctx.analysisAt.get(def.file);
   if (!declaring) return false;
   // The global namespace is in scope everywhere.
@@ -15662,7 +15700,7 @@ function promotedMethod(
     const typeName = receiverTypeName(prop.type, (language ?? "go") as Language);
     if (!typeName) continue;
     // Written with its package (`billingtest.BaseSuite` beside this file's own `BaseSuite`): the package's type.
-    const typeFile = (prop.type ? qualifiedTypeRef(ctx, prop.type, typeName, classFile)?.typeFile : undefined) ?? (prop.type && writtenThroughLibraryPackage(ctx, prop.type, typeName, classFile) ? null : typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root"));
+    const typeFile = writtenTypeFile(ctx, prop.type, typeName, classFile);
     if (!typeFile || seen.has(memberKey(typeFile, typeName))) continue;
     const hit = findMethodInClass(ctx, typeName, typeFile, method);
     if (hit && !found.some((f) => f.file === hit.file && f.symbol === hit.symbol)) found.push(hit);
@@ -15688,7 +15726,7 @@ function embeddedInterfaceMethod(
   const found: Array<{ file: string; symbol: string; line: number }> = [];
   for (const written of cls.embeds) {
     const typeName = bareSupertypeName(written);
-    const typeFile = typeName ? qualifiedTypeRef(ctx, written, typeName, classFile)?.typeFile ?? (writtenThroughLibraryPackage(ctx, written, typeName, classFile) ? null : typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root")) : null;
+    const typeFile = typeName ? writtenTypeFile(ctx, written, typeName, classFile) : null;
     if (!typeName || !typeFile || seen.has(memberKey(typeFile, typeName))) continue;
     // Each embedded interface is walked once per lookup: two interfaces embedding each other end here.
     const walked = new Set(seen);
@@ -16221,7 +16259,6 @@ function annotateTypeArguments(links: SymbolLink[], ctx: LinkContext): void {
         written = sourceClass.typeParameters?.length ? `${sourceClassName}<${sourceClass.typeParameters.join(", ")}>` : sourceClassName;
       } else if (link.sourceSymbol.startsWith("route:")) {
         // A route served through an inherited handler runs on its owner's instance.
-        ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
         written = ctx.analysisAt.get(link.sourceFile)?.routes.find((r) => r.owner && routeSymbolName(r) === link.sourceSymbol)?.owner;
       }
     }

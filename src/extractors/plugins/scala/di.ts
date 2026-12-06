@@ -193,11 +193,15 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
  * capitalised name, nothing after it. The type of a case class's or companion's `apply`, which this reading takes for the class.
  */
 export function scalaAppliedType(rhs: string): string | null {
+  return wholeCall(rhs, /^([A-Z]\w*)\s*(?:\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(/)?.[1] ?? null;
+}
+
+/** The head match of `rhs` (comment stripped) when the whole text is exactly one call opened by `head`'s last character; else null. */
+function wholeCall(rhs: string, head: RegExp): RegExpExecArray | null {
   const text = rhs.replace(/\/\/.*$/, "").trim();
-  const m = /^([A-Z]\w*)\s*(?:\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(/.exec(text);
+  const m = head.exec(text);
   if (!m) return null;
-  const code = codeOf(text);
-  return closeOf(code, m[0].length - 1) === text.length ? m[1]! : null;
+  return closeOf(codeOf(text), m[0].length - 1) === text.length ? m : null;
 }
 
 /** The names the lines call bare (`name(`, `name[`; not `.name(`), read once. */
@@ -213,11 +217,8 @@ function bareCalled(lines: readonly string[]): Set<string> {
  * callee is no read (`Club(1)` is a construction or an `apply`, which may return anything), nor is anything after the call.
  */
 function initializerCall(rhs: string): string | null {
-  const text = rhs.replace(/\/\/.*$/, "").trim();
-  const m = /^((?:[A-Za-z_]\w*\s*\.\s*)*[a-z_]\w*)\s*\(/.exec(text);
-  if (!m) return null;
-  const open = m[0].length - 1;
-  return closeOf(codeOf(text), open) === text.length ? `${m[1]!.replace(/\s+/g, "")}()` : null;
+  const m = wholeCall(rhs, /^((?:[A-Za-z_]\w*\s*\.\s*)*[a-z_]\w*)\s*\(/);
+  return m ? `${m[1]!.replace(/\s+/g, "")}()` : null;
 }
 
 const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\n]*([A-Za-z_][\w.]*)\(/;

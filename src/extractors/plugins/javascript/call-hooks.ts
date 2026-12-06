@@ -1,5 +1,5 @@
 import { argOriginsOf } from "./arg-origins.js";
-import { receivedArguments, verbCallee } from "./call-verb.js";
+import { argumentNodes, receivedArguments, verbCallee } from "./call-verb.js";
 import { blockFunctionAt, boundAtSite, declaredFunctionNames, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
@@ -319,8 +319,7 @@ export const typescriptCallHooks: CallExtractionHooks = {
     const through = verbCallee(node);
     if (through?.verb === "apply") return null;
     let n = 0;
-    for (const a of args.namedChildren) {
-      if (a.type === "comment") continue;
+    for (const a of argumentNodes(node)) {
       if (a.type === "spread_element") return null;
       n++;
     }
@@ -501,7 +500,7 @@ function dispatchKeyOf(node: Node): string | null {
   if (leaf === "queue" || leaf === "queueAll" || leaf === "emit") return jobOrEventKey(node, leaf);
   // `commit('SET_PAGE', page)`: the mutation by its name, as a dispatch names its action.
   if (leaf !== "dispatch" && !(leaf === "commit" && STORE_COMMIT.test(fn?.text ?? ""))) return null;
-  return dispatchKeyOfArgs((node.childForFieldName("arguments")?.namedChildren ?? []).filter((a): a is Node => !!a && a.type !== "comment"));
+  return dispatchKeyOfArgs(argumentNodes(node));
 }
 
 /** `this['clubs/update']` naming a method `mapActions` bound (`mapActions(['clubs/update'])`): `this.clubs/update`. */

@@ -30,11 +30,22 @@ import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall }
  */
 
 const VERBS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
-const ROUTES_OF_RE = /\b(?:(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of|TSecAuthService)\b(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?\s*([{(])/g;
+/** An optional type-argument list: flat (`[F]`), or with one level of nested brackets (`[F, Map[K, V]]`). */
+const TYPE_ARGS = String.raw`(?:\s*\[[^\]\n]*\])?`;
+const TYPE_ARGS_NESTED = String.raw`(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?`;
+const ROUTES_OF_RE = new RegExp(String.raw`\b(?:(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of|TSecAuthService)\b${TYPE_ARGS_NESTED}\s*([{(])`, "g");
 /** A value or block that holds a routes block of its own. */
 const HOLDS_ROUTES_RE = /\b(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of\b|\bTSecAuthService\b/;
 const EQUALS_RE = /(?<![<>!=])=(?![>=])/;
-const ROUTER_RE = /\bRouter(?:\s*\[[^\]\n]*\])?\s*\(/g;
+const ROUTER_RE = new RegExp(String.raw`\bRouter${TYPE_ARGS}\s*\(`, "g");
+const CALL_WITH_ARGS_RE = new RegExp(String.raw`^(?:this\.)?(?:([A-Z]\w*)\.)?([a-z]\w*)${TYPE_ARGS}\s*\(([^()]*)\)$`);
+const NEW_NESTED_RE = new RegExp(String.raw`\bnew\s+([A-Z]\w*)${TYPE_ARGS_NESTED}(?=\s*\.)`, "g");
+const NEW_CALL_HEAD_RE = new RegExp(String.raw`\bnew\s+[A-Z]\w*${TYPE_ARGS}\s*\(`, "g");
+const CALLEE_HEAD_RE = new RegExp(String.raw`([A-Za-z_][\w.]*)${TYPE_ARGS}\s*[({]`, "g");
+const NEW_CLASS_RE = new RegExp(String.raw`\bnew\s+([A-Z]\w*)${TYPE_ARGS}\s*\(`, "g");
+const ROUTER_TEST_RE = new RegExp(ROUTER_RE.source);
+const MADE_LOCAL_RE = new RegExp(String.raw`^\s*(?:new\s+)?([A-Z]\w*)${TYPE_ARGS}\s*\(`);
+const MADE_BOUND_RE = new RegExp(String.raw`^(?:new\s+)?([A-Z]\w*)${TYPE_ARGS_NESTED}\s*\(`);
 const DECL_RE = /^\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:private|protected|override|final|lazy|implicit|sealed|abstract|case)(?:\[\w+\])?\s+)*(def|val|object|class|trait)\s+(\w+)/;
 const CONST_RE = /\b(?:(?:val|def)\s+)?(\w+)\s*(?::\s*String\s*)?=\s*"([^"\n]*)"/g;
 const QUERY_KEY_RE = /\bobject\s+(\w+)\s+extends\s+\w*QueryParam\w*(?:\[([^\]\n]*)\])?\s*\(\s*"([^"\n]+)"/g;
@@ -171,7 +182,7 @@ export type BodyLocals = (bodyLines: string[]) => NonNullable<RouteInfo["localTy
 
 /** A body that is exactly one call, as a handler: `showClub(req)` → `showClub`, `ClubHandler.add(req)` → `ClubHandler.add`. */
 function handlerOf(body: string): string | null {
-  const m = /^(?:this\.)?(?:([A-Z]\w*)\.)?([a-z]\w*)(?:\s*\[[^\]\n]*\])?\s*\(([^()]*)\)$/.exec(body.trim());
+  const m = CALL_WITH_ARGS_RE.exec(body.trim());
   if (!m || NOT_A_MOUNT.has(m[2]!)) return null;
   return m[1] ? `${m[1]}.${m[2]}` : m[2]!;
 }
@@ -181,13 +192,13 @@ function mountCallees(written: string): string[] {
   const out: string[] = [];
   // A member chain broken over lines (`UserRoutes\n  .routes(x)`) reads as one path.
   // A whitespace run is read once: the patterns below never see two blanks in a row.
-  const rhs = joinChains(written).replace(/\s{2,}/g, " ").replace(/\bnew\s+([A-Z]\w*)(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?(?=\s*\.)/g, "$1");
+  const rhs = joinChains(written).replace(/\s{2,}/g, " ").replace(NEW_NESTED_RE, "$1");
   // `a <+> b`: each side on its own.
   const sides = topLevelSplit(stripParens(rhs), "<+>");
   if (sides.length > 1) return [...new Set(sides.flatMap((side) => mountCallees(stripParens(side))))];
   // A constructor is no router function: only its member (`new Club(x).routes`, below) is.
-  const text = rhs.replace(/\bnew\s+[A-Z]\w*(?:\s*\[[^\]\n]*\])?\s*\(/g, "(");
-  for (const m of text.matchAll(/([A-Za-z_][\w.]*)(?:\s*\[[^\]\n]*\])?\s*[({]/g)) {
+  const text = rhs.replace(NEW_CALL_HEAD_RE, "(");
+  for (const m of text.matchAll(CALLEE_HEAD_RE)) {
     const name = m[1]!.replace(/\.apply$/, "");
     const leaf = name.slice(name.lastIndexOf(".") + 1);
     // A method called on a value (`backend.item.get(id)`) is no router function; a plain path (`templates.doc`) may be.
@@ -195,7 +206,7 @@ function mountCallees(written: string): string[] {
     if (!NOT_A_MOUNT.has(leaf) && !onValue) out.push(name);
   }
   // `new Club(x).routes`: the member after the constructor.
-  for (const m of rhs.matchAll(/\bnew\s+([A-Z]\w*)(?:\s*\[[^\]\n]*\])?\s*\(/g)) {
+  for (const m of rhs.matchAll(NEW_CLASS_RE)) {
     const close = closeOfText(rhs, rhs.indexOf("(", m.index!));
     const member = close === null ? null : /^\s*\.\s*(\w+)/.exec(rhs.slice(close + 1))?.[1];
     if (member) out.push(`${m[1]}.${member}`);
@@ -424,7 +435,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
           const out: string[] = [];
           if (routesVals.has(owner)) out.push(owner);
           // A router written in the val mounts its own pairs where it is written.
-          if (/\bRouter(?:\s*\[[^\]\n]*\])?\s*\(/.test(local.rhs) || HOLDS_ROUTES_RE.test(local.rhs)) return out;
+          if (ROUTER_TEST_RE.test(local.rhs) || HOLDS_ROUTES_RE.test(local.rhs)) return out;
           if (!seen.has(owner) && seen.size < 4) {
             seen.add(owner);
             for (const inner of mountCallees(local.rhs)) if (!/\.of$/.test(inner)) out.push(...calleesOf(inner, local.decl.start, seen));
@@ -432,7 +443,7 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
           return out;
         }
         // `club.routes` where `val club = new ClubRoutes(x)`: the type's member.
-        const made = /^\s*(?:new\s+)?([A-Z]\w*)(?:\s*\[[^\]\n]*\])?\s*\(/.exec(local.rhs);
+        const made = MADE_LOCAL_RE.exec(local.rhs);
         if (made) return [`${made[1]}.${callee.slice(dot + 1)}`];
         return [callee];
       }
@@ -820,7 +831,7 @@ function boundRouters(rhs: string): string[] {
   }
   if (bound.size === 0) return [];
   const typeOf = (name: string): string | null => {
-    const made = /^(?:new\s+)?([A-Z]\w*)(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?\s*\(/.exec(bound.get(name) ?? "");
+    const made = MADE_BOUND_RE.exec(bound.get(name) ?? "");
     return made ? made[1]! : null;
   };
   const out: string[] = [];
