@@ -326,14 +326,8 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
   if (heads.length === 0) return;
   for (const fn of fns) {
     if (fn.name.includes(".")) continue;
-    const head = heads.filter((h) => h.endLine <= fn.line).at(-1);
+    const head = ownTemplateHead(lines, heads, fn);
     if (!head) continue;
-    const own = lines[fn.line - 1] ?? "";
-    const at = own.indexOf(fn.name);
-    if (at < 0) continue;
-    if (head.endLine === fn.line && at <= head.closeColumn) continue;
-    const between = head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
-    if (/[;{}]/.test(between)) continue;
     const written = fn.params.map((p) => p.typeAsWritten ?? p.type ?? "").join(" ");
     const required = head.parts.some((part) => {
       // A type parameter or `auto`; a non-type one (`size_t N`) may be deduced from an array bound the parameter's text drops.
@@ -343,6 +337,37 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
     });
     if (required) fn.requiresTemplateArgs = true;
   }
+}
+
+/**
+ * `FunctionInfo.templated` for every function (members of a class template included) declared under a template head of
+ * its own: the head closest before it, with no `;`, `{` or `}` between the head and the function's name. A class template's
+ * head is closed off by its `{`, so its methods have none unless they write one.
+ */
+export function markTemplatedFunctions(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  const heads = templateHeads(lines, true);
+  if (heads.length === 0) return;
+  for (const fn of fns) if (ownTemplateHead(lines, heads, fn)) fn.templated = true;
+}
+
+/** The template head a function's declaration is written under (`markNonDeducibleTemplates`), or undefined. */
+function ownTemplateHead(lines: readonly string[], heads: readonly TemplateHead[], fn: FunctionInfo): TemplateHead | undefined {
+  // The heads come in line order: the last whose end is not past the function.
+  let lo = 0;
+  let hi = heads.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (heads[mid]!.endLine <= fn.line) lo = mid + 1;
+    else hi = mid;
+  }
+  const head = heads[lo - 1];
+  if (!head) return undefined;
+  const own = lines[fn.line - 1] ?? "";
+  const at = own.indexOf(fn.name);
+  if (at < 0) return undefined;
+  if (head.endLine === fn.line && at <= head.closeColumn) return undefined;
+  const between = head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
+  return /[;{}]/.test(between) ? undefined : head;
 }
 
 /**
@@ -746,8 +771,10 @@ const FORWARD_DECLARATION = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+(?
  */
 export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>, direct?: boolean[]): Array<string | undefined> {
   const out: Array<string | undefined> = new Array(lines.length);
-  if (!lines.some((l) => /\bnamespace\b/.test(l))) return out;
+  if (!lines.some((l) => /\bnamespace\b|_BEGIN_NAMESPACE\b/.test(l))) return out;
   const stack: Array<string | null> = [];
+  // The stack depths a macro opened (`FMT_BEGIN_NAMESPACE`): the lowercase prefix names the namespace, `…_END_NAMESPACE` closes it.
+  const macroDepths: number[] = [];
   let pending: string | null | undefined;
   let comment = false;
   for (let i = 0; i < lines.length; i++) {
@@ -767,6 +794,12 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
     const named = names.length > 0 && names[0] !== "std" ? names.join("::") : undefined;
     if (!stack.includes("")) out[i] = named;
     else if (scope) scope[i] = named;
+    const macro = MACRO_NAMESPACE.exec(line);
+    if (macro) { stack.push(macro[1]!.toLowerCase()); macroDepths.push(stack.length); continue; }
+    if (macroDepths.length > 0 && MACRO_NAMESPACE_END.test(line)) {
+      if (macroDepths.at(-1) === stack.length) { stack.pop(); macroDepths.pop(); }
+      continue;
+    }
     const head = /^\s*(?:inline\s+)?namespace\s*([A-Za-z_][\w:]*)?\s*(\{)?/.exec(line);
     let at = 0;
     if (head && !/=/.test(line)) {
@@ -785,10 +818,19 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
   return out;
 }
 
+/**
+ * A line that is a macro opening a namespace, `FMT_BEGIN_NAMESPACE`, read as `namespace fmt {` (the prefix, lowercased), and
+ * the macro closing it. An inline-namespace macro (`ABSL_NAMESPACE_BEGIN` inside `namespace absl`) names no namespace.
+ */
+const MACRO_NAMESPACE = /^\s*([A-Z][A-Z0-9]*)_BEGIN_NAMESPACE\s*(?:\/\/.*)?$/;
+const MACRO_NAMESPACE_END = /^\s*[A-Z][A-Z0-9]*_END_NAMESPACE\s*(?:\/\/.*)?$/;
+
 /** `namespace app {` / `namespace app::detail {` — names that qualify free functions (an alias, `namespace lib = app;`, names none here). */
 export function declaredNamespaces(lines: string[]): Set<string> {
   const out = new Set<string>();
   for (const line of lines) {
+    const macro = MACRO_NAMESPACE.exec(line);
+    if (macro) out.add(macro[1]!.toLowerCase());
     const m = /^\s*(?:inline\s+)?namespace\s+([\w:]+)(?![\w:]|\s*=)/.exec(line);
     if (m) for (const seg of m[1]!.split("::")) if (seg) out.add(seg);
   }

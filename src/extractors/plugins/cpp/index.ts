@@ -7,7 +7,7 @@ import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpe
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, markNonDeducibleTemplates, namespacesByLine, templateParameterNamesOf } from "./classes.js";
+import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, markNonDeducibleTemplates, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -509,12 +509,14 @@ export const cppSpec: RegexLangSpec = {
     for (const cls of classes) {
       for (const m of cls.methods) applyEffects(m, cppMemberEffects(lines, m, true, m.name === cls.name.split("::").pop()));
     }
+    markTemplatedFunctions(lines, classes.flatMap((c) => c.methods));
     return classes;
   },
   // Writes through typed parameters and locals, and the types a free function throws.
   postProcessFunctions: (lines, fns, filePath) => {
     for (const fn of fns) applyEffects(fn, cppMemberEffects(lines, fn, false, false));
     markNonDeducibleTemplates(lines, fns);
+    markTemplatedFunctions(lines, fns);
     if (filePath && isTestFile(filePath, "cpp")) markCppTests(fns);
     return fns;
   },

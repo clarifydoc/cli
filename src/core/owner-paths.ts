@@ -40,6 +40,8 @@ interface Node {
   traitImpl?: string;
   /** `FunctionInfo.cfg`: a platform predicate, whitespace collapsed. */
   cfg?: string;
+  /** `FunctionInfo.templated`: declared under a template head of its own. */
+  templated?: boolean;
   /** Memoized id symbol. */
   q?: string;
 }
@@ -152,15 +154,16 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   for (const f of a.functions ?? []) addFn(f.name, f.line, f.endLine, false, f);
   for (const c of classes) for (const m of c.methods ?? []) addFn(`${c.name}.${m.name}`, m.line, m.endLine, true);
   {
-    const declared = new Map<string, { params: ParamInfo[]; accessor: boolean; traitImpl?: string; cfg?: string }>();
-    for (const f of a.functions ?? []) declared.set(`${f.name}|${f.line}`, { params: f.params ?? [], accessor: !!f.accessor || !!f.getter, traitImpl: f.traitImpl, cfg: f.cfg });
-    for (const c of a.classes ?? []) for (const m of c.methods ?? []) declared.set(`${c.name}.${m.name}|${m.line}`, { params: m.params ?? [], accessor: !!m.accessor || !!m.getter, traitImpl: m.traitImpl, cfg: m.cfg });
+    const declared = new Map<string, { params: ParamInfo[]; accessor: boolean; traitImpl?: string; cfg?: string; templated?: boolean }>();
+    for (const f of a.functions ?? []) declared.set(`${f.name}|${f.line}`, { params: f.params ?? [], accessor: !!f.accessor || !!f.getter, traitImpl: f.traitImpl, cfg: f.cfg, templated: f.templated });
+    for (const c of a.classes ?? []) for (const m of c.methods ?? []) declared.set(`${c.name}.${m.name}|${m.line}`, { params: m.params ?? [], accessor: !!m.accessor || !!m.getter, traitImpl: m.traitImpl, cfg: m.cfg, templated: m.templated });
     for (const n of nodes) {
       const d = n.kind === "fn" ? declared.get(`${n.name}|${n.line}`) : undefined;
       if (!d) continue;
       if (overloading) { n.params = d.params; n.accessor = d.accessor; }
       if (d.traitImpl) n.traitImpl = d.traitImpl;
       if (d.cfg) n.cfg = d.cfg;
+      if (d.templated) n.templated = true;
     }
   }
   {
@@ -403,10 +406,20 @@ function spellOverloads(nodes: Node[]): { groups: number; unsplit: number } {
     const spelled = g.map((n) => `${q}(${parameterTypes(n.params!)})`);
     const count = new Map<string, number>();
     for (const t of spelled) count.set(t, (count.get(t) ?? 0) + 1);
+    // Templates the head tells apart (`FunctionInfo.templated`) are declarations of their own, though they spell alike: the
+    // second and later carry `#2`, `#3`. The ordinal counts the group's templated nodes of that spelling, in line order.
+    const ordinal = new Map<string, number>();
+    const templatedAlike = new Map<string, number>();
+    g.forEach((n, i) => { if (n.templated && count.get(spelled[i]!)! > 1) templatedAlike.set(spelled[i]!, (templatedAlike.get(spelled[i]!) ?? 0) + 1); });
     let alike = false;
     g.forEach((n, i) => {
-      if (count.get(spelled[i]!) === 1) n.q = spelled[i]!;
-      else alike = true;
+      const t = spelled[i]!;
+      if (count.get(t) === 1) n.q = t;
+      else if (n.templated && templatedAlike.get(t) === count.get(t)) {
+        const k = (ordinal.get(t) ?? 0) + 1;
+        ordinal.set(t, k);
+        n.q = k === 1 ? t : `${t}#${k}`;
+      } else alike = true;
     });
     if (alike) stats.unsplit++;
   }

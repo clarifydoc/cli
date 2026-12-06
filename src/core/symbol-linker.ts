@@ -9955,6 +9955,11 @@ function functionThroughNamespace(
       const hiding = qualified.slice(0, Math.max(0, qualified.length - 1 - aliased.depth));
       return namespacedFunction(ctx, analysis, [...hiding, `${aliased.path}::${leafName}`], true);
     }
+    // `using league::club;` then `club::dup(fd)`: the head names what the declaration introduces, so the path also
+    // runs from the declaration's own path (last, as the nearer scopes look first).
+    const [head, ...rest] = path.split("::");
+    const headDeclared = namespaceImports(ctx, analysis).declared.get(head!);
+    if (headDeclared && !headDeclared.declaredIn) qualified.push([headDeclared.source.replace(/^::/, ""), ...rest, leafName].join("::"));
     return namespacedFunction(ctx, analysis, qualified, true);
   }
   // `using namespace league::util;`: an import naming a namespace, not a file.

@@ -2046,6 +2046,12 @@ export interface FunctionInfo {
    */
   requiresTemplateArgs?: true;
   /**
+   * Declared under a template head of its own (`template <class K> int add(key_arg<K>&& k)`). Where two such functions
+   * of one scope spell their parameters alike (the head, an attribute macro or an enable-if parameter tells them apart),
+   * the second and later carry `#2`, `#3` in their ids; non-templated functions that spell alike keep one plain id.
+   */
+  templated?: true;
+  /**
    * Generated, not written: a member the language or a code generator gives
    * the class from what it declares — a Java record's accessors, Kotlin
    * `copy()` / `componentN()`, Lombok getters, setters and builders. Its `line`

@@ -518,7 +518,14 @@ export function findEndLine(
   // so a parameter list spanning several lines isn't mistaken for a complete
   // declaration.
   let head = 0;
+  // Preprocessor conditionals opened since the declaration began (`#if` … `#else` … `#endif` inside a base clause): an
+  // alternate branch that reads as a complete head is not the end of the declaration.
+  let conditionals = 0;
   for (let i = startIdx; i < lines.length; i++) {
+    if (!started && i > startIdx) {
+      if (/^\s*#\s*if/.test(lines[i])) conditionals++;
+      else if (conditionals > 0 && /^\s*#\s*endif\b/.test(lines[i])) conditionals--;
+    }
     for (const ch of lines[i]) {
       // Braces inside the parameter list (Dart's `({required X x})`, a JS `f({ a } = {})`) are the head's.
       if (!started && head > 0 && (ch === "{" || ch === "}")) head += ch === "{" ? 1 : -1;
@@ -532,7 +539,7 @@ export function findEndLine(
     // a Scala abstract `def` or a brace-less `case class`. Without this the
     // scan runs on until the NEXT block closes and adopts it, so the following
     // class's methods and calls are attributed to this declaration.
-    if (!started && head <= 0 && declarationComplete(lines[i]) && !bodyFollows(lines, i + 1)) {
+    if (!started && head <= 0 && conditionals === 0 && declarationComplete(lines[i]) && !bodyFollows(lines, i + 1)) {
       return i + 1;
     }
   }
