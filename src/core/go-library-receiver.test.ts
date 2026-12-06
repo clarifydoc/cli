@@ -183,3 +183,34 @@ func Pair() (Whistle, error) { return Whistle{}, nil }
     expect(reached(summary, "league/match.go", "Finish", "processor.Close")).toEqual(["processor.Close"]);
   });
 });
+
+// A directory named like a major version may hold `package v2`: the import binds that name too.
+describe("Go: an in-module package directory named v2", () => {
+  it("links `v2.NewClub` written through the package clause", async () => {
+    const { summary, done } = await scan({
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "handlers/v2/club.go": `package v2
+
+type Club struct{}
+
+func NewClub() *Club { return &Club{} }
+
+func (c *Club) Promote() {}
+`,
+      "cmd/main.go": `package main
+
+import "example.com/league/handlers/v2"
+
+func main() {
+	c := v2.NewClub()
+	c.Promote()
+}
+`,
+    });
+    try {
+      expect(reached(summary, "cmd/main.go", "main", "v2.NewClub")).toEqual(["NewClub"]);
+    } finally {
+      await done();
+    }
+  });
+});

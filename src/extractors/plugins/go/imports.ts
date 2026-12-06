@@ -6,14 +6,17 @@ const SINGLE = /^\s*import\s+(?:([A-Za-z_]\w*|\.|_)\s+)?"([^"]+)"/;
 const BLOCK_OPEN = /^\s*import\s*\(/;
 
 /**
- * The name a Go import path gives its package when the file names none: the last segment, but a major-version suffix
- * (`github.com/urfave/cli/v2`, `gopkg.in/yaml.v3`) is no name — the package is `cli`, `yaml`.
+ * The names a Go import path gives its package when the file names none: the last segment, and with a major-version
+ * suffix (`github.com/urfave/cli/v2`, `gopkg.in/yaml.v3`) also the name before it — the package is `cli`, `yaml`, or `v2`
+ * when the directory holds `package v2`.
  */
-function packageNameOfPath(source: string): string {
+function packageNamesOfPath(source: string): string[] {
   const segments = source.split("/");
   const last = segments[segments.length - 1]!;
-  if (/^v(?:[2-9]|[1-9]\d+)$/.test(last) && segments.length > 1) return segments[segments.length - 2]!;
-  return last.replace(/\.v\d+$/, "");
+  // A directory `v2` may hold `package v2` (an in-module API version): both spellings are bound.
+  if (/^v(?:[2-9]|[1-9]\d+)$/.test(last) && segments.length > 1) return [segments[segments.length - 2]!, last];
+  const bare = last.replace(/\.v\d+$/, "");
+  return bare === last ? [last] : [bare, last];
 }
 
 /**
@@ -23,7 +26,7 @@ function packageNameOfPath(source: string): string {
  * with a string (`"application/json",` in a slice literal) is not one.
  *
  * Specifiers name the package as the file refers to it — the alias when one
- * is given (`packages_router.CommonRoutes()`), else the path's last segment (`packageNameOfPath`);
+ * is given (`packages_router.CommonRoutes()`), else the path's last segment (`packageNamesOfPath`);
  * a blank import binds nothing, and a dot import puts the package's names
  * in scope (`inScope`).
  *
@@ -34,7 +37,7 @@ function packageNameOfPath(source: string): string {
 export function extractGoImports(lines: string[]): ImportInfo[] {
   const out: ImportInfo[] = [];
   const push = (name: string | undefined, source: string, line: number) => {
-    const specifiers = name === "_" ? [] : name && name !== "." ? [name] : [packageNameOfPath(source)];
+    const specifiers = name === "_" ? [] : name && name !== "." ? [name] : packageNamesOfPath(source);
     out.push({
       source, specifiers, isDefault: false, isNamespace: false, isType: false, line,
       // A dot import's exported names are called bare (`Helper(1)`).
