@@ -274,6 +274,7 @@ export function buildSymbolLinks(
   const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, importReach);
   const ctx: LinkContext = {
     filePathMap,
+    analysisAt,
     memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableMembers: new Map(), importPath: new Map() },
     typeAliases,
     collectionTypes: buildCollectionTypeIndex(analyses, filePathMap),
