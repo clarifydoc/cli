@@ -2006,10 +2006,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const first = JSON.stringify(results[0]);
     return results.every((r) => JSON.stringify(r) === first) ? results[0] : undefined;
   };
+  /** A field the caller's class inherits, typed from the ancestor that declares it (no context, no inherited field). */
+  const inheritedOf = (file: string): ((cls: ClassInfo, name: string) => string | undefined) | undefined => (ctx ? (cls, name) => inheritedFieldType(ctx, cls, file, name) : undefined);
   /** The type a call's receiver variable is declared with, as a class and its template arguments (`ops.push(x)` on `Queue<match> ops`). */
   const receiverArguments = (site: Site): { name: string; args: string[] } | null => {
     const head = /^(?:this(?:\.|->))?(\w+)(?:\.|->)\w+$/.exec(site.call.name)?.[1];
-    const declared = head ? declaredVariableType(head, site, (t) => typesOf().ancestors(t) !== null) : null;
+    const declared = head ? declaredVariableType(head, site, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file)) : null;
     const parsed = declared ? parseGenericType(declared) : null;
     return parsed && parsed.args.length > 0 ? parsed : null;
   };
@@ -2040,7 +2042,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         if (k.startsWith(".")) return ctx && !site!.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site!, typed, ctx, keyOf) : "?";
         if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
         if (!k.startsWith("@")) return k;
-        const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null);
+        const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site!.file));
         return declared === "?" && ctx ? initializedKind(k.slice(1), site!, typed, ctx, keyOf, !!site!.typing) : declared;
       });
       const received = receiverArguments(site);
@@ -2207,12 +2209,45 @@ function boundParameter(written: string | undefined, names: readonly string[], a
   return at >= 0 && !/[&*]\s*[&*]/.test(written!) ? args[at]! : null;
 }
 
-/** The type a variable is declared with, as written: the calling function's parameter, typed local, then its class's field. */
-function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, isProjectClass: (t: string) => boolean): string | null | undefined {
+/**
+ * The type a variable is declared with, as written: the calling function's parameter, typed local, then its class's field,
+ * then (`inherited`) a field one of the class's ancestors declares.
+ */
+function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, isProjectClass: (t: string) => boolean, inherited?: (cls: ClassInfo, name: string) => string | undefined): string | null | undefined {
+  const own = site.cls?.properties.find((p) => p.name === name);
   return site.fn.params.find((p) => p.name === name && !p.isReceiver)?.type
     ?? site.fn.localTypes?.find((l) => l.name === name && l.type)?.type
     ?? constructedType(site.fn.localTypes?.filter((l) => l.name === name), isProjectClass)
-    ?? site.cls?.properties.find((p) => p.name === name)?.type;
+    ?? (own ? own.type : site.cls && inherited ? inherited(site.cls, name) : undefined);
+}
+
+/**
+ * The declared type of a field `cls` inherits: the nearest ancestor along the superclass chain (the project's classes,
+ * located from the file that names them) that declares a field of the name, never a private one, never one typed over that
+ * ancestor's own type parameter. Undefined where an ancestor is out of the project or declares nothing. Every language
+ * whose classes list a superclass in `ClassInfo.extends` reaches it.
+ */
+function inheritedFieldType(ctx: LinkContext, cls: ClassInfo, file: string, name: string): string | undefined {
+  const seen = new Set<string>();
+  let at = cls;
+  let near = file;
+  for (let depth = 0; depth < MAX_BASE_DEPTH && at.extends; depth++) {
+    const base = parseGenericType(at.extends)?.name;
+    const baseFile = base ? locateClass(ctx, base, near, ctx.projectOf.get(near) ?? "root") : null;
+    const declared = base && baseFile ? ctx.classAt.get(memberKey(baseFile, declaredTypeName(ctx, baseFile, base))) : undefined;
+    if (!declared || !baseFile || seen.has(memberKey(baseFile, declared.name))) return undefined;
+    seen.add(memberKey(baseFile, declared.name));
+    const field = declared.properties.find((p) => p.name === name);
+    if (field) {
+      if (field.visibility === "private" || !field.type || field.isStatic) return undefined;
+      // A type written over the ancestor's own type parameter (`F`, `List<F>`) is the ancestor's, not the heir's.
+      const parameters = [...(declared.typeParameters ?? []), ...(declared.typeParameterNames ?? [])];
+      return parameters.length > 0 && field.type.split(/\W+/).some((w) => parameters.includes(w)) ? undefined : field.type;
+    }
+    at = declared;
+    near = baseFile;
+  }
+  return undefined;
 }
 
 /**
@@ -2298,11 +2333,11 @@ function typeHeadName(written: string): string {
 }
 
 /** A variable argument's type key, from the calling function's parameters and typed locals, then its class's fields; `?` when none declares it. */
-function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, typeKey: (t: string) => string, isProjectClass: (t: string) => boolean): string {
+function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, typeKey: (t: string) => string, isProjectClass: (t: string) => boolean, inherited?: (cls: ClassInfo, name: string) => string | undefined): string {
   // `*name`: what a pointer to a class points at; an iterator or a smart pointer states nothing the overloads compare.
   const dereferenced = written.startsWith("*");
   const name = dereferenced ? written.slice(1) : written;
-  const declared = declaredVariableType(name, site, isProjectClass);
+  const declared = declaredVariableType(name, site, isProjectClass, inherited);
   const key = declared ? typeKey(declared) : "?";
   // A type the template's parameter decides (`range_value_t<T>`) is unknown, unless its head is a class of the project;
   // spelled as written (`~`), it still meets a parameter written the same.
@@ -11424,7 +11459,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   return own.some((call) => call.argKinds!.some((arg, i) => {
     const param = params[i];
     if (!param?.type || param.variadic) return false;
-    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null) : arg;
+    const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, (c, n) => inheritedFieldType(ctx, c, sourceFile, n)) : arg;
     return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
   }));
 }
@@ -11475,7 +11510,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
     if (!arg.startsWith("@") || !param.type || !param.typeAsWritten || !calls.misfitCheckedParam!(param.typeAsWritten)) return false;
     const want = typeKey(param.type);
     if (!types.ancestors(want)) return false;
-    const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null);
+    const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, (c, n) => inheritedFieldType(ctx, c, sourceFile, n));
     // A name that is no project class is a fact only where the plugin says so (`knownForeignType`); otherwise it may stand for anything.
     const known = types.ancestors(kind) !== null || calls.knownForeignType?.(kind) === true;
     return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !renaming.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
