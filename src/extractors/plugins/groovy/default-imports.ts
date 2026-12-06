@@ -1,3 +1,5 @@
+import { JAVA_LANG_CLASSES } from "../shared/java-lang-classes.js";
+
 /**
  * The classes Groovy names with no import: every file has `java.io.*`, `java.lang.*`, `java.net.*`, `java.util.*`,
  * `groovy.lang.*` and `groovy.util.*` (and `java.math.BigInteger` / `BigDecimal`). Only the names a project class of
@@ -6,10 +8,9 @@
  */
 export const GROOVY_DEFAULT_IMPORTED_CLASSES: ReadonlySet<string> = new Set([
   // java.lang
-  "Object", "String", "Class", "Enum", "Record", "Thread", "Runnable", "Process", "ProcessBuilder", "Runtime", "System",
-  "StringBuilder", "StringBuffer", "Math", "Number", "Integer", "Long", "Short", "Byte", "Double", "Float", "Boolean",
-  "Character", "Void", "Iterable", "Comparable", "CharSequence", "Cloneable", "AutoCloseable", "ThreadLocal",
-  "Exception", "RuntimeException", "Error", "Throwable", "StackTraceElement", "ClassLoader", "Package", "Module",
+  ...JAVA_LANG_CLASSES,
+  "String", "Enum", "StringBuilder", "Number", "Long", "Short", "Byte", "Double", "Float", "Boolean", "Character",
+  "Iterable", "Comparable", "CharSequence", "Cloneable", "Exception", "RuntimeException", "Error", "Throwable",
   // java.io
   "File", "FileReader", "FileWriter", "FileInputStream", "FileOutputStream", "Reader", "Writer", "BufferedReader",
   "BufferedWriter", "InputStream", "OutputStream", "InputStreamReader", "OutputStreamWriter", "PrintStream",

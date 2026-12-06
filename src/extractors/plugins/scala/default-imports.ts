@@ -1,3 +1,5 @@
+import { JAVA_LANG_CLASSES } from "../shared/java-lang-classes.js";
+
 /**
  * The classes Scala names with no import: every file has `java.lang.*`, `scala.*` (with the aliases its package object
  * states: `List`, `Seq`, `Either`, `Left`, `Right`, `Vector`) and `scala.Predef.*` (`Map`, `Set`, `String`). Only the names a
@@ -15,9 +17,8 @@ export const SCALA_DEFAULT_IMPORTED_CLASSES: ReadonlySet<string> = new Set([
   // scala.Predef
   "Map", "Set", "String", "Manifest",
   // java.lang
-  "Object", "Class", "Thread", "Runnable", "Process", "ProcessBuilder", "Runtime", "System", "Math", "StrictMath", "Integer",
-  "Void", "Record", "AutoCloseable", "StringBuffer", "ThreadLocal", "ClassLoader", "Package", "Module", "StackTraceElement",
-  "InterruptedException", "IllegalArgumentException", "IllegalStateException", "UnsupportedOperationException",
+  ...JAVA_LANG_CLASSES,
+  "StrictMath", "InterruptedException", "IllegalArgumentException", "IllegalStateException", "UnsupportedOperationException",
   "IndexOutOfBoundsException", "NullPointerException", "NumberFormatException", "ArithmeticException", "ClassCastException",
   "Override", "FunctionalInterface", "SafeVarargs", "SuppressWarnings",
 ]);

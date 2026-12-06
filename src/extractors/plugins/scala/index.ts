@@ -40,10 +40,13 @@ function statementContinues(lines: readonly string[], i: number): boolean {
   if (opens.length === 0) return continuedBelow(lines, i);
   const { code } = window(lines as string[], i, 40);
   const end = closeOf(code, opens[0]!);
-  if (end < 0) return true;
-  const closedOn = i + (code.slice(0, end).match(/\n/g)?.length ?? 0);
-  const tail = code.slice(end).split("\n")[0]!;
-  return tail.trim() !== "" || continuedBelow(lines, closedOn);
+  return end < 0 || continuesPastClose(lines, i, code, end);
+}
+
+/** Whether a statement goes on past the bracket closing at `end` of `code` (the window of `lines` from line `from`): code after it on its line, or a continuation below. */
+function continuesPastClose(lines: readonly string[], from: number, code: string, end: number): boolean {
+  const closedOn = from + (code.slice(0, end).match(/\n/g)?.length ?? 0);
+  return code.slice(end).split("\n")[0]!.trim() !== "" || continuedBelow(lines, closedOn);
 }
 
 /** Words after which a name followed by `{` or `:` is a declaration or a type, not a call. */
@@ -375,28 +378,31 @@ function memberOf(m: RegExpMatchArray, type: string | null): PropertyInfo {
   return prop;
 }
 
+/** A member built by a library factory (`NonEmptyList.of[…](…)`), typed as the factory's type. */
+function factoryMemberOf(m: RegExpMatchArray, type: string): PropertyInfo {
+  const prop = memberOf(m, type);
+  prop.markers = ["factory"];
+  return prop;
+}
+
 /** A `val name =` whose initializer starts below, its head perhaps alone on the line (`val all = NonEmptyList⏎    .of[Column[_]](…)`). */
 const WRAPPED_INITIALIZER = new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*([A-Z]\w*)?\s*$`);
 
 /**
  * The fields of `cls` whose library-factory initializer starts below the `val name =` line (the line patterns read only
  * a head on the line itself): typed as `scalaFactoryType` reads the joined lines, when the call closes and nothing
- * follows it.
+ * follows it. `wrapped` holds the file's `WRAPPED_INITIALIZER` matches by line, in line order.
  */
-function wrappedFactoryProperties(lines: readonly string[], cls: ClassInfo): void {
-  for (let i = cls.line; i < Math.min(cls.endLine, lines.length); i++) {
-    const m = WRAPPED_INITIALIZER.exec(lines[i]!);
-    if (!m || cls.properties.some((p) => p.name === m[4])) continue;
+function wrappedFactoryProperties(lines: readonly string[], cls: ClassInfo, wrapped: ReadonlyArray<readonly [number, RegExpExecArray]>): void {
+  const stop = Math.min(cls.endLine, lines.length);
+  for (const [i, m] of wrapped) {
+    if (i < cls.line || i >= stop || cls.properties.some((p) => p.name === m[4])) continue;
     const { raw, code } = window(lines as string[], i + 1, 40);
     const type = scalaFactoryType(`${m[5] ?? ""} ${raw}`.replace(/\s+/g, " ").trim());
     const open = type ? code.indexOf("(", code.search(/\bof\b/)) : -1;
     const end = open < 0 ? -1 : closeOf(code, open);
-    if (!type || end < 0) continue;
-    const closedOn = i + 1 + (code.slice(0, end).match(/\n/g)?.length ?? 0);
-    if (code.slice(end).split("\n")[0]!.trim() !== "" || continuedBelow(lines, closedOn)) continue;
-    const prop = memberOf(m, type);
-    prop.markers = ["factory"];
-    cls.properties.push(prop);
+    if (!type || end < 0 || continuesPastClose(lines, i + 1, code, end)) continue;
+    cls.properties.push(factoryMemberOf(m, type));
   }
 }
 
@@ -486,8 +492,7 @@ export const scalaSpec: RegexLangSpec = {
       build: (m) => {
         const type = scalaFactoryType(m[5]!.trim());
         if (!type) return null;
-        const prop = memberOf(m, type);
-        prop.markers = ["factory"];
+        const prop = factoryMemberOf(m, type);
         INFERRED_MEMBERS.add(prop);
         return prop;
       },
@@ -531,6 +536,10 @@ export const scalaSpec: RegexLangSpec = {
    */
   extractClasses: (lines: string[], _fns: FunctionInfo[]): ClassInfo[] => {
     const classes = extractClassesWithSpec(lines, scalaSpec);
+    const wrapped = lines.flatMap((line, i) => {
+      const m = WRAPPED_INITIALIZER.exec(line);
+      return m ? [[i, m] as const] : [];
+    });
     for (const cls of classes) {
       const header = lines[cls.line - 1] ?? "";
       const { base, mixins } = parseHeritage(declarationHeader(lines, cls.line - 1));
@@ -551,7 +560,7 @@ export const scalaSpec: RegexLangSpec = {
         }
         return true;
       });
-      wrappedFactoryProperties(lines, cls);
+      wrappedFactoryProperties(lines, cls, wrapped);
       for (const p of cls.properties) {
         const q = p.qualifier ?? namedQualifier(p.decorators);
         if (q) p.qualifier = q;

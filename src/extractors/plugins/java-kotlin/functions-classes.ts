@@ -1111,7 +1111,7 @@ export function lastExpressionFact(lambda: Node | null | undefined): ExprFact | 
  */
 function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   if (!body) return [];
-  const out: LocalType[] = [];
+  let out: LocalType[] = [];
   const seen = new Set<string>();
   // Initializer calls wait: a type the body states anywhere beats them. Each
   // distinct call is kept (locals of one name in sibling blocks); the linker
@@ -1126,15 +1126,15 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
     const key = index === undefined ? from : `${index}:${from}`;
     const held = calls.get(key);
     // Java: the block of the declaration, stated when the name is also declared under a type in a sibling block.
-    const at = language === "java" && scope ? { line: declLine, endLine: scope.endPosition.row + 1 } : {};
+    const at = language === "java" && scopeEnd !== undefined ? { line: declLine, endLine: scopeEnd } : {};
     calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}), ...at });
     fromCalls.set(name, calls);
   };
   const push = (name: string | null | undefined, rawType: string | null | undefined, init?: Node | null) =>
     pushFact(name, rawType, init ? expressionFact(init) : null, init);
   // Java: a name declared again in a sibling block under another type is one entry per declaration, each stating the
-  // block it is visible in (`line`/`endLine`); `scope` is the block of the declaration being read.
-  let scope: Node | null = null;
+  // block it is visible in (`line`/`endLine`); `scopeEnd` is the last line of the block of the declaration being read.
+  let scopeEnd: number | undefined;
   let declLine = 0;
   const pushFact = (name: string | null | undefined, rawType: string | null | undefined, fact: ExprFact | null, init?: Node | null) => {
     if (!name || (seen.has(name) && language !== "java")) return;
@@ -1186,9 +1186,9 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
     if (fact?.qualifier) entry.qualifier = fact.qualifier;
     // A name declared again is one entry per declaration; the same type everywhere is read back to one (below).
     seen.add(name);
-    if (scope) {
+    if (scopeEnd !== undefined) {
       entry.line = declLine;
-      entry.endLine = scope.endPosition.row + 1;
+      entry.endLine = scopeEnd;
       scoped.push(entry);
     }
     out.push(entry);
@@ -1196,13 +1196,13 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   const scoped: LocalType[] = [];
   const visit = (n: Node): void => {
     if (language === "java" && n.type === "catch_formal_parameter") {
-      scope = n.parent?.type === "catch_clause" ? n.parent : null;
+      scopeEnd = n.parent?.type === "catch_clause" ? endLineOf(n.parent) : undefined;
       declLine = n.startPosition.row + 1;
       const types = n.namedChildren.find((c) => c.type === "catch_type")?.namedChildren ?? [];
       if (types.length === 1) push(n.childForFieldName("name")?.text, types[0]!.text);
     }
     if (n.type === "local_variable_declaration" || n.type === "enhanced_for_statement") {
-      scope = language === "java" ? (n.type === "enhanced_for_statement" ? n : enclosingScope(n)) : null;
+      scopeEnd = language === "java" ? endLineOf(n.type === "enhanced_for_statement" ? n : enclosingScope(n)) : undefined;
       declLine = n.startPosition.row + 1;
       const type = n.childForFieldName("type")?.text;
       if (n.type === "enhanced_for_statement") {
@@ -1259,23 +1259,30 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   // throughout, a name keeps the one method-wide entry it always had.
   const byName = new Map<string, LocalType[]>();
   for (const e of scoped) (byName.get(e.name) ?? byName.set(e.name, []).get(e.name)!).push(e);
+  const isScoped = new Set(scoped);
+  const unscopedNames = new Set(out.filter((o) => !isScoped.has(o)).map((o) => o.name));
+  const merged = new Set<LocalType>();
   for (const [name, entries] of byName) {
-    if (entries.some((e) => e.type !== entries[0]!.type || e.qualifier !== entries[0]!.qualifier) || out.some((o) => o.name === name && !scoped.includes(o))) continue;
-    for (const e of entries.slice(1)) out.splice(out.indexOf(e), 1);
+    if (entries.some((e) => e.type !== entries[0]!.type || e.qualifier !== entries[0]!.qualifier) || unscopedNames.has(name)) continue;
+    for (const e of entries.slice(1)) merged.add(e);
     delete entries[0]!.line, delete entries[0]!.endLine;
   }
+  if (merged.size > 0) out = out.filter((e) => !merged.has(e));
   // Java: a name typed only in sibling blocks still takes its initializer call at the method level, visible from its declaration on.
-  for (const [name, froms] of fromCalls) if (!seen.has(name) || (language === "java" && out.every((o) => o.name !== name || scoped.includes(o)))) for (const { from, index, choice, member, argTypes, line, endLine } of froms.values()) out.push({ name, type: "", from, ...(seen.has(name) && line !== undefined ? { line, endLine } : {}), ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
+  for (const [name, froms] of fromCalls) if (!seen.has(name) || (language === "java" && !unscopedNames.has(name))) for (const { from, index, choice, member, argTypes, line, endLine } of froms.values()) out.push({ name, type: "", from, ...(seen.has(name) && line !== undefined ? { line, endLine } : {}), ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
   return out;
 }
 
 /** The block a Java local declaration is visible in: its nearest enclosing block, `for` statement or `switch` group; null where none is found. */
 function enclosingScope(n: Node): Node | null {
-  for (let p = n.parent; p; p = p.parent) {
-    if (/^(?:block|constructor_body|for_statement|enhanced_for_statement|switch_block_statement_group|switch_rule|catch_clause|try_with_resources_statement)$/.test(p.type)) return p;
-  }
+  for (let p = n.parent; p; p = p.parent) if (SCOPE_NODES.has(p.type)) return p;
   return null;
 }
+
+const SCOPE_NODES: ReadonlySet<string> = new Set(["block", "constructor_body", "for_statement", "enhanced_for_statement", "switch_block_statement_group", "switch_rule", "catch_clause", "try_with_resources_statement"]);
+
+/** The 1-based last line of `n`; undefined for none. */
+const endLineOf = (n: Node | null): number | undefined => (n ? n.endPosition.row + 1 : undefined);
 
 /**
  * `FunctionInfo.generic` of a method declaring type parameters: a `Class<T>` / `KClass<T>` parameter is written `T`

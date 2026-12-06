@@ -1,3 +1,5 @@
+import { JAVA_LANG_CLASSES } from "../shared/java-lang-classes.js";
+
 /**
  * The classes Kotlin names with no import: every file has `kotlin.*`, `kotlin.annotation.*`, `kotlin.collections.*`,
  * `kotlin.comparisons.*`, `kotlin.io.*`, `kotlin.ranges.*`, `kotlin.sequences.*`, `kotlin.text.*`, `java.lang.*` and
@@ -23,8 +25,7 @@ export const KOTLIN_DEFAULT_IMPORTED_CLASSES: ReadonlySet<string> = new Set([
   "SequenceScope", "StringBuilder", "Regex", "RegexOption", "MatchResult", "MatchGroup", "Charsets", "Appendable",
   "CharCategory", "Typography", "Readable",
   // java.lang
-  "Object", "Class", "Thread", "Runnable", "Process", "ProcessBuilder", "Runtime", "System", "Math", "StrictMath", "Integer",
-  "Void", "Record", "AutoCloseable", "Iterable", "StringBuffer", "ThreadLocal", "ClassLoader", "Package", "Module",
-  "StackTraceElement", "InterruptedException", "CloneNotSupportedException", "SecurityException", "Override", "FunctionalInterface",
-  "SafeVarargs", "SuppressWarnings", "Readable",
+  ...JAVA_LANG_CLASSES,
+  "StrictMath", "Iterable", "InterruptedException", "CloneNotSupportedException", "SecurityException", "Override",
+  "FunctionalInterface", "SafeVarargs", "SuppressWarnings", "Readable",
 ]);
