@@ -931,6 +931,14 @@ describe("symbol-linker — interfaces keyed by definition", () => {
     const links = buildSymbolLinks([part1, part2, decoy, caller]);
     expect(callsFrom(links, "Web/ReportController.cs")[0]).toMatchObject({ targetFile: "App/Report.Render.cs", targetSymbol: "Report.Render" });
   });
+
+  it("finds a partial class's method in another directory of the project, where parts may sit anywhere (C#)", () => {
+    const part1 = file("App/Report.cs", [cls("Report")]);
+    const part2 = file("App/Parts/Report.Render.cs", [cls("Report", { methods: [method("Render", [], [], 8)] })]);
+    const caller = consumer("Web/ReportController.cs", [call("_report.Render")], [prop("_report", "Report")]);
+    const links = buildSymbolLinks([part1, part2, caller]);
+    expect(callsFrom(links, "Web/ReportController.cs")[0]).toMatchObject({ targetFile: "App/Parts/Report.Render.cs", targetSymbol: "Report.Render" });
+  });
 });
 
 describe("symbol-linker — structural interfaces", () => {

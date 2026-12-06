@@ -219,3 +219,118 @@ func keep(c db.Club, edges any) any { return edges }
     }
   });
 });
+
+describe("a call on an interface-typed value never lands on one namesake struct of another package (real-repo FP)", () => {
+  const league = {
+    "go.mod": "module example.com/league\n\ngo 1.22\n",
+    "notify/notify.go": `package notify
+
+type Provider[C any] interface {
+	Send(m string) error
+	Fetch(id string) string
+}
+
+type WebhookProvider Provider[int]
+`,
+    "noop/noop.go": `package noop
+
+type WebhookProvider struct{}
+
+func (WebhookProvider) Send(m string) error { return nil }
+
+func (WebhookProvider) Fetch(id string) string { return "" }
+`,
+    "svix/svix.go": `package svix
+
+import "example.com/league/notify"
+
+type Provider struct{}
+
+func (Provider) Send(m string) error { return nil }
+
+func (Provider) Fetch(id string) string { return id }
+
+func New() (notify.WebhookProvider, error) { return Provider{}, nil }
+`,
+    "svix/svix_test.go": `package svix
+
+import "testing"
+
+func TestFetch(t *testing.T) {
+	provider, _ := New()
+	provider.Fetch("a")
+}
+`,
+  };
+
+  it("links the interface method and fans out to every implementer", async () => {
+    const scan = await scanFiles(league);
+    try {
+      const links = scan.summary.symbolLinks ?? [];
+      const call = links.filter((l) => l.sourceFile === "svix/svix_test.go" && l.callName === "provider.Fetch");
+      expect(call.map((l) => `${l.sourceLine}>${l.targetFile}:${l.targetSymbol}`)).toEqual(["7>notify/notify.go:Provider.Fetch"]);
+      const fan = links.filter((l) => l.strategy === "interface-fanout" && l.targetSymbol.endsWith(".Fetch")).map((l) => l.targetFile).sort();
+      expect(fan).toEqual(["noop/noop.go", "svix/svix.go"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+describe("a Go type's parts are its package directory's (real-repo FP)", () => {
+  const link = (scan: Awaited<ReturnType<typeof scanFiles>>, file: string, callName: string) =>
+    (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === file && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}`);
+
+  it("takes a bare type name in a file that only uses it as the declaration of its own directory", async () => {
+    const files: Record<string, string> = { "go.mod": "module example.com/league\n\ngo 1.22\n" };
+    for (const pkg of ["club", ...Array.from({ length: 6 }, (_, i) => `league${i}`)]) {
+      files[`${pkg}/handler.go`] = `package ${pkg}\n\ntype handler struct{}\n`;
+      files[`${pkg}/kickoff.go`] = `package ${pkg}\n\nfunc (h *handler) Kickoff() {}\n`;
+    }
+    files["club/handler_test.go"] = `package club
+
+func TestKickoff() {
+	h := &handler{}
+	h.Kickoff()
+}
+`;
+    const scan = await scanFiles(files);
+    try {
+      expect(link(scan, "club/handler_test.go", "h.Kickoff")).toEqual(["club/kickoff.go:handler.Kickoff"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("walks an embedded field written with its package to that package's type, though this package has a namesake", async () => {
+    const scan = await scanFiles({
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "base/suite.go": `package base
+
+type Suite struct{}
+
+func (s *Suite) Provision() {}
+`,
+      "game/suite.go": `package game
+
+import "example.com/league/base"
+
+type Suite struct {
+	base.Suite
+}
+`,
+      "game/play_test.go": `package game
+
+func TestPlay() {
+	s := &Suite{}
+	s.Provision()
+}
+`,
+    });
+    try {
+      expect(link(scan, "game/play_test.go", "s.Provision")).toEqual(["base/suite.go:Suite.Provision"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});

@@ -1894,6 +1894,12 @@ export interface LanguagePluginManifest {
    */
   typesBeyondDirectory?: boolean;
   /**
+   * With `typesSpanFiles`: a type's parts are the files of ITS directory only (Go: a package IS its directory), so a
+   * same-named type another directory declares is another type, never a part of this one whatever its project. Omitted
+   * where a part may sit anywhere (C# `partial`, a Rust `impl Trait for T` in the crate that defines the trait).
+   */
+  typePartsInDirectory?: boolean;
+  /**
    * A type name a fact states is the type's whole name (an Elixir module, `File.Error`): core's member-effects lookup
    * matches it whole, never by its last segment.
    */

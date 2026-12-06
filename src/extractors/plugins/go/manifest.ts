@@ -40,6 +40,8 @@ export const goManifest: LanguagePluginManifest = {
   extensions: [".go"],
   // One type spans files here: a type's methods sit in any file of its package directory.
   typesSpanFiles: true,
+  // A same-named type of another package directory is another type, never a part of this one.
+  typePartsInDirectory: true,
   // A package variable is seen by every file of its directory.
   directoryNamesShared: true,
   structuralMatch: goStructuralMatch,

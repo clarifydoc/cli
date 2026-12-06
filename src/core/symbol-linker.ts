@@ -2847,6 +2847,11 @@ function caseInsensitive(language: string | undefined): boolean {
   return !!language && pluginFor(language as Language)?.caseInsensitiveNames === true;
 }
 
+/** Are a type's parts the files of its own directory only (`typePartsInDirectory`: Go)? */
+function partsInDirectoryOf(language: string | undefined): boolean {
+  return !!language && pluginFor(language as Language)?.typePartsInDirectory === true;
+}
+
 /** Does an import put the imported file's top-level functions in scope (`importsShareScope`)? */
 function importsShareScope(language: string | undefined): boolean {
   return !!language && pluginFor(language as Language)?.importsShareScope === true;
@@ -13662,7 +13667,10 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // Where the package is a directory and a type spans its files (a Go struct beside the files holding its methods),
   // the source's own part is that type: its richest part stands for it, never a namesake another package declares —
   // which a catalog of the name's first few declarations may list instead.
-  if (declOf(sourceFile, typeName) && typesSpanFiles(languageOf(sourceFile)) && packageScoped(languageOf(sourceFile) ?? "")) {
+  // Where a type's parts are its directory's only (`typePartsInDirectory`), a file that merely uses the name (a test beside
+  // the struct) means the package's declaration too: another package's namesake never does.
+  const inOwnPackage = partsInDirectoryOf(languageOf(sourceFile));
+  if ((declOf(sourceFile, typeName) || inOwnPackage) && typesSpanFiles(languageOf(sourceFile)) && packageScoped(languageOf(sourceFile) ?? "")) {
     const dir = sourceFile.slice(0, sourceFile.lastIndexOf("/") + 1);
     // Parts that only extend a type declared elsewhere (a C++ `.cc` beside its header's class, a Rust `impl`) are not it.
     const parts = ((ctx.directoryFiles ??= filesByDirectory(ctx.analyses)).get(dir) ?? []).filter((f) => {
@@ -15355,7 +15363,8 @@ function promotedMethod(
   for (const prop of embedded) {
     const typeName = receiverTypeName(prop.type, (language ?? "go") as Language);
     if (!typeName) continue;
-    const typeFile = typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root");
+    // Written with its package (`billingtest.BaseSuite` beside this file's own `BaseSuite`): the package's type.
+    const typeFile = (prop.type ? qualifiedTypeRef(ctx, prop.type, typeName, classFile)?.typeFile : undefined) ?? typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root");
     if (!typeFile || seen.has(memberKey(typeFile, typeName))) continue;
     const hit = findMethodInClass(ctx, typeName, typeFile, method);
     if (hit && !found.some((f) => f.file === hit.file && f.symbol === hit.symbol)) found.push(hit);
@@ -15381,7 +15390,7 @@ function embeddedInterfaceMethod(
   const found: Array<{ file: string; symbol: string; line: number }> = [];
   for (const written of cls.embeds) {
     const typeName = bareSupertypeName(written);
-    const typeFile = typeName ? typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root") : null;
+    const typeFile = typeName ? qualifiedTypeRef(ctx, written, typeName, classFile)?.typeFile ?? typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root") : null;
     if (!typeName || !typeFile || seen.has(memberKey(typeFile, typeName))) continue;
     // Each embedded interface is walked once per lookup: two interfaces embedding each other end here.
     const walked = new Set(seen);
@@ -15417,6 +15426,9 @@ function methodBesideClass(
   // part of this type. A part beside the declaration still counts (a Rust `impl` in a sibling module may declare a getter
   // named like its field).
   const holdsField = ctx.classAt.get(memberKey(classFile, className))?.properties.some((p) => p.name === method) === true;
+  // Go: a package is its directory, so a namesake type of another directory is another type (a call on an interface-typed
+  // value reaches the interface's method and its implementers, not one same-named struct).
+  const partsInDirectory = partsInDirectoryOf(language);
   const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
   const projectId = ctx.projectOf.get(classFile);
   const family = extensionFamily(classFile);
@@ -15429,7 +15441,7 @@ function methodBesideClass(
     // A class inside an anonymous namespace is its own file's: never a part of the type another file declares.
     if (part?.fileLocal) return false;
     if (f.slice(0, f.lastIndexOf("/") + 1) === dir) return true;
-    if (!part || holdsField) return false;
+    if (!part || holdsField || partsInDirectory) return false;
     // A part implementing an interface for the type may come from any sub-project (Rust `impl Trait for T` in
     // the crate that defines `Trait`).
     return ctx.projectOf.get(f) === projectId || (part.extension === true && part.implements.length > 0);
