@@ -14,7 +14,11 @@ object Results {
   def outcome(r: AddResult, msg: String): Result = ???
   def outcome(r: TransferResult, msg: String): Result = ???
   def outcome(e: Either[Throwable, _], msg: String): Result = ???
+  def outcome(u: Update, msg: String): Result = ???
 }
+
+final case class Update(n: Int)
+final case class Holder(value: Update)
 
 sealed trait AddResult
 sealed trait TransferResult
@@ -25,6 +29,7 @@ final case class Result(ok: Boolean)
 trait League[F[_]] {
   def transfer(club: String): F[TransferResult]
   def add(club: String): F[AddResult]
+  def hold(club: String): F[Holder]
 }
 `,
   "src/main/scala/league/ClubRoutes.scala": `package league
@@ -34,6 +39,16 @@ import org.http4s.dsl.Http4sDsl
 
 object ClubRoutes {
   def apply[F[_]](league: League[F]): HttpRoutes[F] = HttpRoutes.of[F] {
+    case GET -> Root / "holds" =>
+      for {
+        res <- league.hold("a")
+        resp <- Ok(Results.outcome(res.value, "Held"))
+      } yield resp
+    case GET -> Root / "moves" =>
+      for {
+        res <- league.transfer("a")
+        resp <- Ok(Results.outcome(res.value, "Moved"))
+      } yield resp
     case POST -> Root / "clubs" =>
       for {
         res <- league.add("a")
@@ -76,6 +91,11 @@ describe("Scala overloads in http4s route bodies", () => {
   it("reads a generator whose call wraps over lines, and leaves a name a case binds by a chain untyped", () => {
     expect(target("route:PUT /transfers")).toEqual(["Results.outcome(TransferResult,String)"]);
     const [link] = scan.summary.symbolLinks!.filter((l) => l.sourceSymbol === "route:DELETE /clubs" && l.callName === "Results.outcome");
+    expect(link!.confidence).toBe("AMBIGUOUS");
+  });
+
+  it("leaves a member access on a name the case itself binds untyped (the handler's flat list may be another case's)", () => {
+    const [link] = scan.summary.symbolLinks!.filter((l) => l.sourceSymbol === "route:GET /moves" && l.callName === "Results.outcome");
     expect(link!.confidence).toBe("AMBIGUOUS");
   });
 

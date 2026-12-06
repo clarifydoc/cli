@@ -1845,6 +1845,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
+    const generics = typeParametersOf(fn, owner, flags?.ranked);
     const key = `${file}\u0000${name}`;
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
@@ -1852,7 +1853,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
-      ...(typeParametersOf(fn, owner, flags?.ranked) ? { typeParameters: typeParametersOf(fn, owner, flags?.ranked)! } : {}),
+      ...(generics ? { typeParameters: generics } : {}),
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
       ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
@@ -1896,7 +1897,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // The argument count and kinds of the call behind a link, with the function and class it is made from (whose
   // parameters, locals and fields type a variable argument). Read from the link's own file, one file's calls at a
   // time and only for the files a link into an overloaded symbol comes from.
-  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string };
+  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
   const sitesAt = (file: string, line: number, callName: string): Site[] => {
@@ -1929,14 +1930,21 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const routeSite = (site: Site, link: SymbolLink): Site => {
     if (!link.sourceSymbol.startsWith("route:")) return site;
     const analysis = analysisAt.get(link.sourceFile);
+    let bySymbol = routesBySymbol.get(link.sourceFile);
+    if (!bySymbol) {
+      routesBySymbol.set(link.sourceFile, (bySymbol = new Map()));
+      for (const r of analysis?.routes ?? []) (bySymbol.get(routeSymbolName(r)) ?? bySymbol.set(routeSymbolName(r), []).get(routeSymbolName(r))!).push(r);
+    }
+    // The route of that name that starts last at or before the call's line.
     let route: RouteInfo | undefined;
-    for (const r of analysis?.routes ?? []) if (r.line <= link.sourceLine && (!route || r.line >= route.line) && routeSymbolName(r) === link.sourceSymbol) route = r;
+    for (const r of bySymbol.get(link.sourceSymbol) ?? []) if (r.line <= link.sourceLine && (!route || r.line >= route.line)) route = r;
     const scope = analysis && route ? callableAtLine(analysis, route.line) : null;
     if (!analysis || !route || !scope) return site;
     const own = route.localTypes ?? [];
     const names = new Set(own.map((l) => l.name));
-    return { ...site, typing: scope, fn: { ...site.fn, localTypes: [...own, ...(site.fn.localTypes ?? []).filter((l) => !names.has(l.name))] } };
+    return { ...site, typing: scope, routeNames: names, fn: { ...site.fn, localTypes: [...own, ...(site.fn.localTypes ?? []).filter((l) => !names.has(l.name))] } };
   };
+  const routesBySymbol = new Map<string, Map<string, RouteInfo[]>>();
   let hierarchy: TypeHierarchy | null = null;
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
@@ -2003,7 +2011,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A route's body is typed in the scope of the callable around it.
       const typed = site!.typing ? { ...link, sourceSymbol: site!.typing } : link;
       const kinds = site!.call.argKinds.map((k) => {
-        if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site!, typed, ctx, keyOf) : "?";
+        // A chain headed by a name the route itself binds is typed by the callable's flat list, which may be another case's: unknown.
+        if (k.startsWith(".")) return ctx && !site!.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site!, typed, ctx, keyOf) : "?";
         if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
         if (!k.startsWith("@")) return k;
         const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null);
