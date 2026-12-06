@@ -90,13 +90,21 @@ export function extractGoLocalTypes(
   const isValueName = (name: string): boolean =>
     unknown.has(name) || seen.has(name) || shapes.has(name) || params.some((p) => p.name === name) || name === receiver?.name || !!env?.packageVars.has(name);
   // The names the body writes after a dot, read once, on the first initializer that asks.
-  let members: Set<string> | null = null;
-  const memberNames = (): Set<string> => {
+  let members: Map<string, number> | null = null;
+  const memberCounts = (): Map<string, number> => {
     if (!members) {
-      members = new Set();
-      for (const raw of bodyLines) for (const m of blankStringLiterals(stripGoComment(raw)).matchAll(/\.\s*([A-Za-z_]\w*)/g)) members.add(m[1]!);
+      members = new Map();
+      for (const raw of bodyLines) for (const m of blankStringLiterals(stripGoComment(raw)).matchAll(/\.\s*([A-Za-z_]\w*)/g)) members.set(m[1]!, (members.get(m[1]!) ?? 0) + 1);
     }
     return members;
+  };
+  // Whether the body writes `name` as a member anywhere but in the initializer's own right side (`if db := s.db; …`).
+  const writtenAsMemberBeyond = (name: string, own: string): boolean => {
+    const total = memberCounts().get(name) ?? 0;
+    if (total === 0) return false;
+    let inOwn = 0;
+    for (const m of blankStringLiterals(own).matchAll(/\.\s*([A-Za-z_]\w*)/g)) if (m[1] === name) inOwn++;
+    return total > inOwn;
   };
   const isBound = (name: string): boolean => isValueName(name) || fromCalls.has(name) || aliasFroms.has(name) || holderTypes.has(name) || elementFroms.has(name);
   const typed = env ?? { fields: new Map(), packageVars: new Map(), results: new Map() };
@@ -219,7 +227,7 @@ export function extractGoLocalTypes(
         // Two shapes stay as read: a generic call with written type arguments (`ErrorsAs[Foul](err)`, whose result type
         // the library's signature gives), and a name that is also written as a member elsewhere in the body (`desc.exp.Ok()`
         // beside `if exp := …`), which the linker would then read as that local.
-        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && !GENERIC_CALL_RE.test(init[2]!) && names.every((n) => !isBound(n) && !memberNames().has(n))) {
+        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && !GENERIC_CALL_RE.test(init[2]!) && names.every((n) => !isBound(n) && !writtenAsMemberBeyond(n, init[2]!))) {
           names.forEach((n, i) => recordInit(n, init[2]!, i, names.length));
           continue;
         }

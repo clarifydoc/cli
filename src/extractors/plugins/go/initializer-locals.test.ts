@@ -140,3 +140,33 @@ func Path() string {
     }
   });
 });
+
+/** An initializer named like the field it reads (`if captain := c.captain; …`) is still typed: only a member written elsewhere vetoes. */
+describe("a Go initializer named like the field it reads", () => {
+  it("types the name from its own right side", async () => {
+    const scan = await scanFiles({
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "squad/club.go": `package squad
+
+type Player struct{ Label string }
+
+func (p *Player) Name() string { return p.Label }
+
+type Club struct{ captain *Player }
+
+func (c *Club) Pick() string {
+	if captain := c.captain; captain != nil {
+		return captain.Name()
+	}
+	return ""
+}
+`,
+    });
+    try {
+      const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "squad/club.go").map((l) => `${l.callName}>${l.targetSymbol}`);
+      expect(seen).toEqual(["captain.Name>Player.Name"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
