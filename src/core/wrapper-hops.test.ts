@@ -40,6 +40,7 @@ class Factory {
 }
 `,
       "kt/Pitches.kt": `package league.pitches
+import league.*
 class Pitches {
   val declared: kotlin.Lazy<PitchRepo> = lazy { PitchRepo() }
   val box: Box<PitchRepo> = Box(PitchRepo())

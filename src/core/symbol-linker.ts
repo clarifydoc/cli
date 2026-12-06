@@ -10555,7 +10555,8 @@ function extendsEnclosingOf(source: FileAnalysis | undefined, holder: FileAnalys
 /**
  * Where a package holds top-level classes only (`nestedNeedsOwner`), whether `source` can name the top-level class `typeName`
  * of `holder` bare: the same package, or an import naming that package or the class (`import a.b.*`, `import a.b.{Match}`,
- * `import a.b.Match`), or a type written through its package. A file with no package clause, or a nested class, is not judged here.
+ * `import a.b.Match`, an import through a declaration of the holder), or a type written through its package. A file with no package clause, or a
+ * nested class, is not judged here.
  */
 function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, typeName: string): boolean {
   if (!source.packageName || !holder || !topLevelClass(holder, typeName)) return true;
@@ -10566,9 +10567,17 @@ function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, 
   // An import may be relative to the package clause or a parent of it (`package a.b` then `import c._` names `a.b.c`).
   const prefixes = [""];
   for (const seg of source.packageName.split(".")) prefixes.push(`${prefixes[prefixes.length - 1]}${seg}.`);
+  // An import through a declaration of the holder (`import a.b.Fixtures._`, `import a.b.Fixtures.Kickoff`) names its members too.
+  const owners = new Set(holder.classes.map((c) => `${pkg}.${c.name}`));
   const imported = source.imports.some((imp) => {
     const from = imp.source.replace(/^_root_\./, "").replace(/\.[*_]$/, "");
-    return prefixes.some((p) => `${p}${from}` === pkg || `${p}${from}` === path);
+    return prefixes.some((p) => {
+      const full = `${p}${from}`;
+      if (full === pkg || full === path || owners.has(full)) return true;
+      // `import a.b.Fixtures.Kickoff`: one owner segment below the package, whether or not the owner left a record (an empty object).
+      const owner = full.endsWith(`.${typeName}`) ? full.slice(0, -typeName.length - 1) : "";
+      return owner.startsWith(`${pkg}.`) && !owner.slice(pkg.length + 1).includes(".");
+    });
   });
   // A type written through its package (`tv.league.Club?`) names it without an import.
   return imported || !!source.typeReferences?.some((ref) => ref.rawType?.replace(/[?<].*$/s, "") === path);
