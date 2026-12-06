@@ -1369,9 +1369,9 @@ export interface CallExtractionHooks {
    */
   misfitCheckedParam?(typeAsWritten: string): boolean;
   /**
-   * Whether an `overloadTypeKey` result that is no project class still names a known type (C++: a lowercase library
-   * type, `iterator`), not a name that may stand for anything (a capitalised `#define` macro or a function-local alias
-   * the file's aliases do not list). Unset: such a name is unknown.
+   * Whether an `overloadTypeKey` result that is no project class still names a known type (C++: every name, the
+   * project's type macros, function-local aliases and template parameters being facts the check skips), not a name that
+   * may stand for anything. Unset: such a name is unknown.
    */
   knownForeignType?(key: string): boolean;
   /**

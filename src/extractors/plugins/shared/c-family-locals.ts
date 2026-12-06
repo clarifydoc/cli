@@ -50,13 +50,14 @@ const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
  * parameter nor a field of that name may answer it.
  */
 export function extractCFamilyLocalTypes(
-  bodyLines: readonly string[],
+  rawBodyLines: readonly string[],
   params: readonly ParamInfo[],
   /** C++: the element a declared container type states (`vector<Club>` → `Club`); unset where there is no range-for. */
   elementOf?: (type: string, as?: "iterated" | "dereferenced") => string | null,
   /** C++: the key and value classes a declared map type states, each null when it is no class; null for a type that is no map. */
   pairOf?: (type: string) => readonly (string | null)[] | null,
 ): LocalTypes {
+  const bodyLines = joinSplitTypedefs(rawBodyLines);
   const seen = new Map<string, Set<string>>();
   const unknown = new Set<string>();
   const fromCalls = new Map<string, Set<string>>();
@@ -397,12 +398,37 @@ function scopedWithin(typeText: string): boolean {
 }
 
 /**
+ * The lines of a body with each `typedef` split over two or three lines (`typedef std::set<int>` / `    Squad;`) joined on
+ * its first line, the lines it took left blank so every index stays the line it was.
+ */
+export function joinSplitTypedefs(lines: readonly string[]): readonly string[] {
+  if (!lines.some((l) => /\btypedef\b/.test(l))) return lines;
+  const out = [...lines];
+  for (let i = 0; i < out.length; i++) {
+    if (!/^\s*(?:[{}]\s*)*typedef\b/.test(out[i]!) || /[;{}(]/.test(blankCFamilyLine(out[i]!).replace(/^\s*(?:[{}]\s*)*/, ""))) continue;
+    let joined = out[i]!;
+    for (let j = i + 1; j < out.length && j <= i + 2; j++) {
+      const next = blankCFamilyLine(out[j]!);
+      if (/[{}(]/.test(next)) break;
+      joined += ` ${out[j]!.trim()}`;
+      if (next.includes(";")) {
+        out[i] = joined;
+        for (let k = i + 1; k <= j; k++) out[k] = "";
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * The aliases a function body declares (`using Al = Second;`, `typedef Second Al;`), with the line of the body each
  * is on (0-based) and as the file-level reading spells them. A name declared twice is listed twice; where one
  * ends is the linker's no business, it only asks whether a name is an alias in the function.
  */
-export function extractCFamilyLocalAliases(bodyLines: readonly string[]): Array<{ name: string; type: string; index: number }> {
+export function extractCFamilyLocalAliases(rawBodyLines: readonly string[]): Array<{ name: string; type: string; index: number }> {
   const out: Array<{ name: string; type: string; index: number }> = [];
+  const bodyLines = joinSplitTypedefs(rawBodyLines);
   for (let index = 0; index < bodyLines.length; index++) {
     const raw = bodyLines[index]!;
     if (!/\b(?:using|typedef)\b/.test(raw)) continue;

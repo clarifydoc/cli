@@ -6,6 +6,20 @@ import { stripTypeArguments } from "./path-utils.js";
 const USING_ALIAS = /^\s*using\s+([A-Za-z_]\w*)\s*(?:\[\[[^\]]*\]\]\s*)?=\s*(?:typename\s+)?([^;{}]+);/;
 /** `typedef Car Motor;`, `typedef struct car car_t;`, `typedef const Car* CarRef;` — one declarator, no function pointer. */
 const TYPEDEF = /^\s*typedef\s+((?:(?:const|volatile|struct|class|union|enum|typename)\s+)*[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?(?:\s*::\s*[A-Za-z_]\w*)*(?:\s*(?:const\b|[*&]))*)\s*([A-Za-z_]\w*)\s*;/;
+/**
+ * An object-like `#define` whose whole body is a type: `#define BOOTPTR Boot*`, `#define Ride const Car&`. Function-like
+ * macros (`#define PTR(T) T*`) and bodies that are no type (a number, a call, two words that are no qualifier) do not match.
+ * A body of one bare name (`#define fseek _fseeki64`, `#define PATH_MAX _MAX_PATH`) renames a function or a constant as
+ * often as a type, so it is a type only where it is spelled as one (`typeMacroBody`).
+ */
+const TYPE_MACRO = /^\s*#\s*define\s+([A-Za-z_]\w*)[ \t]+((?:(?:const|volatile|struct|class|union|enum|unsigned|signed|long|short)\s+)*[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?(?:\s*::\s*[A-Za-z_]\w*)*(?:\s*(?:const\b|[*&]))*)\s*$/;
+/** Whether a macro body that matched `TYPE_MACRO` is spelled as a type: a pointer, a reference, a scope, template arguments, a qualifier or only arithmetic keywords (`unsigned char`). */
+function typeMacroBody(body: string): boolean {
+  // A qualifier alone (`#define MUTABLE const`) names no type.
+  if (/^(?:(?:const|volatile|struct|class|union|enum)\s*)+$/.test(body)) return false;
+  if (/[*&<:]/.test(body) || /^(?:const|volatile|struct|class|union|enum)\b/.test(body)) return true;
+  return body.split(/\s+/).every((w) => /^(?:int|signed|unsigned|short|long|char|float|double|bool)$/.test(w));
+}
 /** `namespace lib = home;`, `namespace util = league::util;` — a namespace alias, not a type. */
 const NAMESPACE_ALIAS = /^\s*namespace\s+([A-Za-z_]\w*)\s*=\s*((?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)\s*;/;
 /** A class head: `class Car {`, `struct CLUB_API Car : public Base`, `typedef struct car {` — its name, if any. */
@@ -68,7 +82,7 @@ interface Scope {
  */
 export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasInfo[] {
   const out: TypeAliasInfo[] = [];
-  if (!lines.some((l) => /\b(?:using|typedef|namespace)\b/.test(l))) return out;
+  if (!lines.some((l) => /\b(?:using|typedef|namespace|define)\b/.test(l))) return out;
   const stack: Scope[] = [];
   let pending: Scope | null = null;
   let comment = false;
@@ -84,7 +98,15 @@ export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasIn
     line = blankCFamilyLine(line);
     const open = line.indexOf("/*");
     if (open >= 0) { line = line.slice(0, open); comment = true; }
-    if (/^\s*#/.test(line)) continue;
+    if (/^\s*#/.test(line)) {
+      // A type macro at file level (or inside a namespace or class) is an alias for what its body names.
+      const macro = stack.every((s) => s.kind !== "block") ? TYPE_MACRO.exec(line) : null;
+      if (macro && typeMacroBody(macro[2]!) && !/\\$/.test(lines[i]!)) {
+        const type = pointeeOf(macro[2]!.replace(/\b(?:struct|class|union|enum)\s+/g, "").replace(/\s+/g, " ").trim());
+        if (type !== macro[1]) out.push({ name: macro[1]!, type, line: i + 1 });
+      }
+      continue;
+    }
 
     const outsideBodies = stack.every((s) => s.kind !== "block");
     // A template head still waiting for its declaration: a one-line `template <class T> void f(T v) { … }` is whole.

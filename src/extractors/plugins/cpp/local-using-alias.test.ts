@@ -142,12 +142,14 @@ inline void set(int n) { n++; }
     expect(setLinks("void f() {\n  typedef void (*set)(int);\n  set(1);\n}\n")).toEqual([]);
   });
 
-  // Known difference: the regex reading sees a typedef only when one line holds all of it, so a typedef split over two
-  // lines binds nothing there (ANTLR reads it); neither front end invents a link for it.
-  it("a typedef split over two lines is read by ANTLR only; no wrong link either way", () => {
-    const src = "void f() {\n  typedef std::set<int>\n      set;\n  set(1);\n}\n";
-    expect(setLinks(src).length).toBeLessThanOrEqual(1);
-    if (_n === "antlr") expect(setLinks(src)).toEqual([]);
+  it("a typedef split over two lines binds its name in both readers", () => {
+    expect(setLinks("void f() {\n  typedef std::set<int>\n      set;\n  set(1);\n}\n")).toEqual([]);
+    expect(setLinks("void f() {\n  typedef std::set<int>\n      sets;\n  set(1);\n}\n").length).toBe(1);
+  });
+
+  it("a function records a typedef split over two lines at its first line", () => {
+    const fn = read("void run() {\n  typedef Boot*\n      Shelf;\n  Shelf s;\n}\n", "src/run.cpp").functions.find((f) => f.name === "run");
+    expect(fn?.localAliases).toEqual([{ name: "Shelf", type: "Boot", line: 2 }]);
   });
 
   const typesOf = (src: string) => Object.fromEntries((read(src, "src/run.cpp").functions.find((f) => f.name === "run")?.localTypes ?? []).map((l) => [l.name, l.type]));
@@ -169,5 +171,12 @@ inline void set(int n) { n++; }
     const fns = read("using Pit = Car;\nvoid run(Car c) {\n  using Ride = Car;\n  typedef Boot* Shelf;\n  Ride r;\n}\nvoid idle() { }\n", "src/run.cpp").functions;
     expect(fns.find((f) => f.name === "run")?.localAliases).toEqual([{ name: "Ride", type: "Car", line: 3 }, { name: "Shelf", type: "Boot", line: 4 }]);
     expect(fns.find((f) => f.name === "idle")?.localAliases).toBeUndefined();
+  });
+});
+
+describe.each(Object.entries(readers))("C++ type macros (%s)", (_n, read) => {
+  it("a file-level #define whose body is a type is an alias; a macro renaming a function or a constant, and every other macro, are not", () => {
+    const aliases = read("#define BOOTPTR Boot*\n#define KIT const Boot&\n#define PTR(T) T*\n#define LACES 4\n#define kick_off _kick_off64\n#define TOP_SPEED MAX_SPEED\n#define MUTABLE const\n#define BOOL int\n#define BYTE unsigned char\n#define SQUAD std::vector<Boot>\n#define SPEED (1 + 2)\nnamespace pit {\n#define PITPTR Car*\n}\nvoid f() {\n#define SHOE Boot*\n}\n", "src/a.h").typeAliases ?? [];
+    expect(aliases.map((a) => `${a.name}=${a.type}`)).toEqual(["BOOTPTR=Boot", "KIT=Boot", "BOOL=int", "BYTE=unsigned char", "SQUAD=std::vector<Boot>", "PITPTR=Car"]);
   });
 });

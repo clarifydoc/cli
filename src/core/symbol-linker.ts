@@ -11171,7 +11171,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
     const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null);
     // A name that is no project class is a fact only where the plugin says so (`knownForeignType`); otherwise it may stand for anything.
     const known = types.ancestors(kind) !== null || calls.knownForeignType?.(kind) === true;
-    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
+    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
   });
 }
 

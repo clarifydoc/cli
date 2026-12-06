@@ -1,4 +1,5 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
+import { joinSplitTypedefs } from "./c-family-locals.js";
 
 /** A callable a function binds by name: where its scope ends, as `[line, column]` (0-based), or its whole body. */
 interface Binding {
@@ -58,10 +59,12 @@ function bindingsOf(code: readonly string[], fn: FunctionInfo): Binding[] {
   const first = fn.line - 1;
   const last = Math.min(fn.endLine, code.length) - 1;
   const bindings: Binding[] = [];
+  // A typedef split over lines is read whole, on its first line.
+  const lines = joinSplitTypedefs(code.slice(first, last + 1));
   // Brace depth is tracked only to tell the signature (before the first `{`) from the body.
   let opened = false;
   for (let i = first; i <= last; i++) {
-    const text = code[i]!;
+    const text = lines[i - first]!;
     const found: Array<[string, number]> = [];
     for (const re of [POINTER, LAMBDA, FUNCTION_VALUE]) {
       re.lastIndex = 0;
