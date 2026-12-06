@@ -36,6 +36,46 @@ each(["home"], function (side, whistle) { whistle(side); });
     } finally { await scan.done(); }
   });
 
+  it("keeps a destructured parameter, which names a property of the value handed in (real-repo FP)", async () => {
+    const scan = await scanFiles({
+      "squad.js": `export const pickSquad = (x) => x;
+`,
+      "match.js": `export function kickoff(game) {
+  import("./squad").then(({ pickSquad }) => pickSquad(game));
+}
+function fixture(run) {
+  try {
+    const publish = (options = {}) => options;
+    run({ publish });
+  } finally {
+    run({});
+  }
+}
+test("publishes the squad", () => {
+  fixture(({ publish }) => {
+    const result = publish();
+    return result;
+  });
+});
+`,
+    });
+    try {
+      const calls = linksOf(scan.summary, "match.js");
+      expect(calls.some((l) => l.callName === "pickSquad" && l.targetSymbol === "pickSquad")).toBe(true);
+      expect(calls.some((l) => l.callName === "publish")).toBe(true);
+    } finally { await scan.done(); }
+  });
+
+  it("keeps a call of a local the callback assigns over its parameter (real-repo FP)", async () => {
+    const scan = await scanFiles({
+      "locale.js": `wrap(function (e, t, r) { var r = function (n) { return n; }, o = function (n) { return function (a) { return r(a); }; }; return o; });
+`,
+    });
+    try {
+      expect(linksOf(scan.summary, "locale.js").some((l) => l.callName === "r" && l.targetSymbol.endsWith("r"))).toBe(true);
+    } finally { await scan.done(); }
+  });
+
   it("keeps a call of a dependency-injected factory's parameter, which names a module", async () => {
     const scan = await scanFiles({
       "club.js": `function Kit(x) { return x; }

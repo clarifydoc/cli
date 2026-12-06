@@ -22,9 +22,9 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
+let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
 const memo = (node: Node) => {
-  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() };
+  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() };
   return cache;
 };
 
@@ -77,11 +77,11 @@ function publishedAlias(decl: Node): string | null {
   return publishes(decl, value.text.replace(/\s+/g, ""), name.text) ? name.text : null;
 }
 
-function declaratorNames(decl: Node, into: Set<string>): void {
+function declaratorNames(decl: Node, into: Set<string>, functionValues = false): void {
   for (const d of decl.namedChildren) {
     if (d.type !== "variable_declarator") continue;
     const value = d.childForFieldName("value");
-    if (value && FUNCTION_VALUES.has(value.type)) continue;
+    if (!functionValues && value && FUNCTION_VALUES.has(value.type)) continue;
     if (publishedAlias(d)) continue;
     patternNames(d.childForFieldName("name"), into);
   }
@@ -139,21 +139,25 @@ export function blockFunctionAt(site: Node, name: string): string | null {
   return null;
 }
 
-/** The `var` names a function declares anywhere in its body (hoisted), not entering nested functions. */
-function varsOf(fn: Node): Set<string> {
+/**
+ * The `var` names a function declares anywhere in its body (hoisted), not entering nested functions; with
+ * `functionValues`, a `var` holding a function value (`var r = function () {}`) too.
+ */
+function varsOf(fn: Node, functionValues = false): Set<string> {
   const m = memo(fn);
-  const hit = m.vars.get(fn.id);
+  const store = functionValues ? m.allVars : m.vars;
+  const hit = store.get(fn.id);
   if (hit) return hit;
   const out = new Set<string>();
   const walk = (n: Node): void => {
     for (const c of n.namedChildren) {
       if (FUNCTION_BOUNDARIES.has(c.type)) continue;
-      if (c.type === "variable_declaration") declaratorNames(c, out);
+      if (c.type === "variable_declaration") declaratorNames(c, out, functionValues);
       walk(c);
     }
   };
   walk(fn);
-  m.vars.set(fn.id, out);
+  store.set(fn.id, out);
   return out;
 }
 
@@ -307,10 +311,25 @@ export function callbackParameterAt(site: Node, name: string): boolean {
   for (let p = site.parent; p; p = p.parent) {
     if (!FUNCTION_BOUNDARIES.has(p.type)) continue;
     const symbol = SYMBOL_BOUNDARIES.has(p.type) || p.parent?.type === "variable_declarator";
-    if (parametersOnce(p).has(name)) return !symbol && !injectedFactory(p);
+    // A destructured parameter names a property of the value handed in (`then(({ kickoff }) => kickoff())` takes a
+    // module's export), and a `var` of the name in the body is a local the function assigns: neither is a value handed in.
+    if (parametersOnce(p).has(name)) return !symbol && !injectedFactory(p) && plainParameter(p, name) && !varsOf(p, true).has(name);
     if (declaredFunctionsOnce(p).has(name)) return false;
   }
   return false;
+}
+
+/** True where `fn` takes `name` as a parameter of its own name (`name`, `name = x`, `...name`), not destructured from one. */
+function plainParameter(fn: Node, name: string): boolean {
+  const list = fn.childForFieldName("parameters") ?? fn.childForFieldName("parameter");
+  if (!list) return false;
+  if (list.type === "identifier") return list.text === name;
+  return list.namedChildren.some((p) => {
+    let n: Node | null = p.childForFieldName("pattern") ?? p;
+    if (n.type === "assignment_pattern") n = n.childForFieldName("left");
+    else if (n.type === "rest_pattern") n = n.namedChildren[0] ?? null;
+    return n?.type === "identifier" && n.text === name;
+  });
 }
 
 /**
