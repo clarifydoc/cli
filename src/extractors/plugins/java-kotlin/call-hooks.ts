@@ -169,7 +169,8 @@ function kotlinReceiverType(node: Node): { type: string; qualifier?: string } | 
 function lookupType(recv: Node): { type: string; qualifier?: string } | null {
   const fact = recv.type === "parenthesized_expression" ? expressionFact(recv) : containerLookup(recv);
   if (!fact?.type || fact.constructed) return null;
-  return fact.qualifier ? { type: fact.type, qualifier: fact.qualifier } : { type: fact.type };
+  const type = fact.written ?? fact.type;
+  return fact.qualifier ? { type, qualifier: fact.qualifier } : { type };
 }
 
 /**

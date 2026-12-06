@@ -16,6 +16,8 @@ import { classRefName, constantString, simpleName } from "./di-annotations.js";
  */
 export interface ExprFact {
   type?: string;
+  /** The requested type as written through its owner (`Network.Link` for a `get<Network.Link>()`), where `type` is its leaf. */
+  written?: string;
   qualifier?: string;
   /** The value is a construction of `type` (not a container lookup). */
   constructed?: boolean;
@@ -110,7 +112,10 @@ export function containerLookup(node: Node | null | undefined): ExprFact | null 
       .map((v) => v.namedChildren[v.namedChildren.length - 1]!)
       .filter(Boolean);
     const typeArgNames = typeArg ? [simpleName(typeArg.text)].filter((n): n is string => !!n) : [];
-    return lookupFromArgs(name, args, typeArgNames, "kotlin");
+    const fact = lookupFromArgs(name, args, typeArgNames, "kotlin");
+    const written = typeArg?.text.replace(/<[\s\S]*$/, "").replace(/\?$/, "").replace(/\s+/g, "");
+    if (fact && written && fact.type === typeArgNames[0] && /^[A-Z]\w*(\.[A-Z]\w*)+$/.test(written)) fact.written = written;
+    return fact;
   }
   return null;
 }

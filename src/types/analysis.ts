@@ -848,6 +848,12 @@ export interface FileAnalysis {
    */
   packageName?: string;
   /**
+   * Names of the classes the file declares inside a function body or lambda (Kotlin `data class Config(..)` in a test
+   * body). Such a class is no project symbol, but its bare name means it within the file, so a namesake of another file
+   * never stands for it. Omitted when the file declares none.
+   */
+  localTypes?: string[];
+  /**
    * The name in the file's package clause (Go `package club_test`), stated where a directory holds several
    * packages that share nothing: two files of one directory with different clauses see no name of each other
    * (`LanguagePluginManifest.directoryNamesShared`). A `_test` package reaches its subject only through an import.

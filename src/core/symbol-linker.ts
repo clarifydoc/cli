@@ -8865,7 +8865,10 @@ function resolveCallToDefinitionBody(
       // A constructor of a globally-unique type is unambiguous even across
       // sub-projects (`new GetRoleHoldersQuery()` in Api → its record in
       // Application), so allow cross-project resolution here.
-      if (entry && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file)) {
+      // Where a package holds top-level classes only (`nestedNeedsOwner`), a class of a package the caller neither shares nor imports is none.
+      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+      const reachablePackage = !entry || !nestedNeedsOwner(analysis.language) || packageVisible(analysis, ctx.analysisByFile.get(entry.file), className);
+      if (entry && reachablePackage && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file)) {
         return mkLink(
           entry.file,
           literal ? className : entry.ctorSymbol ?? className,
@@ -10549,6 +10552,25 @@ function extendsEnclosingOf(source: FileAnalysis | undefined, holder: FileAnalys
   return holder.classes.some((c) => c !== own && supers.has(c.name) && c.line <= own.line && own.endLine <= c.endLine);
 }
 
+/**
+ * Where a package holds top-level classes only (`nestedNeedsOwner`), whether `source` can name the top-level class `typeName`
+ * of `holder` bare: the same package, or an import naming that package or the class (`import a.b.*`, `import a.b.{Match}`,
+ * `import a.b.Match`), or a type written through its package. A file with no package clause, or a nested class, is not judged here.
+ */
+function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, typeName: string): boolean {
+  if (!source.packageName || !holder || !topLevelClass(holder, typeName)) return true;
+  const pkg = holder.packageName ?? "";
+  if (pkg === source.packageName) return true;
+  if (pkg === "") return false;
+  const path = `${pkg}.${typeName}`;
+  const imported = source.imports.some((imp) => {
+    const from = imp.source.replace(/^_root_\./, "").replace(/\.[*_]$/, "");
+    return from === pkg || from === path;
+  });
+  // A type written through its package (`tv.league.Club?`) names it without an import.
+  return imported || !!source.typeReferences?.some((ref) => ref.rawType?.replace(/[?<].*$/s, "") === path);
+}
+
 /** Whether `analysis` declares a class `name` that no other class of the file encloses (a package member, not a nested type). */
 function topLevelClass(analysis: FileAnalysis | undefined, name: string): boolean {
   const classes = analysis?.classes;
@@ -10856,6 +10878,8 @@ function directoryFunctionUncached(
   sourceFile: string,
   name: string,
 ): { file: string; def: SymbolDef } | null {
+  // A name the file's own function body declares as a class is that class, never a function a neighbouring file declares.
+  if (analysis.localTypes?.includes(name)) return null;
   const dir = sourceFile.slice(0, sourceFile.lastIndexOf("/") + 1);
   ctx.directoryFiles ??= filesByDirectory(ctx.analyses);
   const sourceIsTest = isTestFile(sourceFile, analysis.language);
@@ -14890,6 +14914,9 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // Not where one type spans files (partial classes): there the richest
   // declaration below stands for the type.
   if (declOf(sourceFile, typeName) && !typesSpanFiles(languageOf(sourceFile))) return sourceFile;
+  // A class the file declares inside a function body or lambda (`localTypes`) is what its bare name means there: no project
+  // class, and never a namesake another file declares.
+  if (source?.localTypes?.includes(typeName) && !declOf(sourceFile, typeName)) return null;
   // Where the package is a directory and a type spans its files (a Go struct beside the files holding its methods),
   // the source's own part is that type: its richest part stands for it, never a namesake another package declares —
   // which a catalog of the name's first few declarations may list instead.
@@ -14974,6 +15001,8 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     if (nestedNeedsOwner(source?.language)) {
       const named = source ? [...new Set(ownFiles)].filter((f) => importNamesNested(ctx, source, f, typeName)) : [];
       ownFiles = named.length > 0 ? named : [...new Set(ownFiles)].filter((f) => topLevelClass(ctx.analysisByFile!.get(f), typeName) || extendsEnclosingOf(source, ctx.analysisByFile!.get(f), typeName));
+      // A top-level class of a package the file neither shares nor imports is no class its bare name means.
+      if (source) ownFiles = ownFiles.filter((f) => packageVisible(source, ctx.analysisByFile!.get(f), typeName));
     }
     const pick = ownFiles.length === 1 ? ownFiles[0]! : ownFiles.length > 1 ? pickDefinition(typeName, ownFiles, sourceFile, declOf, languageOf, (f) => includeClosure(ctx, sourceFile).has(f)) : null;
     if (pick) return pick;
@@ -14984,6 +15013,10 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   const files = declaredReferenceFiles(ctx, projectId, declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
     sameTypeSpace(sourceFile, srcLang, f, ctx.languageOf.get(f) ?? "") && reachable(f),
   ))) as string[];
+  // A top-level class of a package the file neither shares nor imports is no class its bare name means (`packageVisible`).
+  const visible = source && nestedNeedsOwner(source.language) ? files.filter((f) => packageVisible(source, ctx.analysisByFile!.get(f), typeName)) : files;
+  if (visible.length === 1) return visible[0]!;
+  if (visible.length !== files.length) return null;
   if (files.length === 1) return files[0]!;
   if (files.length > 1 && new Set(files.map((f) => f.slice(0, f.lastIndexOf("/") + 1))).size === 1) {
     return pickDefinition(typeName, files, sourceFile, declOf, languageOf);

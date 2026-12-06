@@ -992,6 +992,8 @@ export interface AstExtractorHooks {
   facadeFunctions?(tree: Tree, sourceText: string, filePath: string): import("./analysis.js").FunctionInfo[];
   /** The package or namespace the file's declarations belong to → `FileAnalysis.packageName` (C# `namespace League.Clubs;`). */
   packageName?(tree: Tree, sourceText: string): string | null;
+  /** The names of the classes the file declares inside a function body or lambda → `FileAnalysis.localTypes` (Kotlin `data class Config(..)` in a test body). */
+  localTypes?(tree: Tree): string[];
   /**
    * Typed locals of the file's TOP-LEVEL statements (C# `Program.cs`,
    * a script body) → the `<setup>` pseudo-function's `localTypes`, so

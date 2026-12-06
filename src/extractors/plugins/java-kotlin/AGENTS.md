@@ -6,6 +6,7 @@ Reads `.java` (`tree-sitter-java`) and `.kt`/`.kts` (`tree-sitter-kotlin`) with 
 
 - Plugins state facts, core resolves: never pre-resolve a DI binding, wrapper or type in the plugin. Fill `ParamInfo`/`PropertyInfo.type` as written, `localTypes[].from` (+ `member`, `element`, `choice`) for locals, and let core's `walkChain` do the rest.
 - Visibility: a Java method is package-private (`isExported=false`) unless `public`; Kotlin defaults to public. Java `extractAnnotations` keeps the annotation name only (known gap); Kotlin decorators carry arguments.
+- A Kotlin class declared inside a function body or lambda is named in `FileAnalysis.localTypes` ([local-types.ts](local-types.ts)), never added to `classes`; a container lookup written through its owner (`get<Garage.Bay>()`) keeps that path as the call's receiver type (`ExprFact.written`), its leaf staying the DI key.
 - Framework rules (`frameworks.ts`) attach to ONE member meta only (`java`), so the registry sees each rule once.
 - Both languages are in `FLAT_TREE_LANGUAGES`; a hidden zero-width MISSING token (Kotlin's automatic semicolon) is never visited, so `flattenTree` asks the real nodes for `hasError` (`readErrorFlags`).
 - Only a wrapper the `valueOut` hook unwraps is listed; a wrapper with members of its own (`Optional`, `Provider`, Kotlin `Lazy`) is never a `transparentTypeWrappers` entry (see `JVM_UNWRAP_CALLS` in [manifest.ts](manifest.ts)).

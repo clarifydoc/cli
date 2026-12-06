@@ -39,6 +39,8 @@ import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
 import { extractJavaKotlinTypeReferences } from "./type-references.js";
 import { javaCallHooks, kotlinCallHooks } from "./call-hooks.js";
 import { jvmPackageName } from "./package-name.js";
+import { kotlinLocalTypeNames } from "./local-types.js";
+import type { Tree } from "web-tree-sitter";
 import { jvmPackages } from "./packages.js";
 import { JavaKotlinExtractor, kotlinModuleBindings, kotlinModuleValues } from "./functions-classes.js";
 import { JavaKotlinImportExportExtractor } from "./imports-exports.js";
@@ -151,6 +153,7 @@ function jvmMeta(language: Language, opts: {
       ...(language === "kotlin" ? { facadeClass: kotlinFacadeClass, facadeFunctions: (tree, _text, filePath) => kotlinFacadeFunctions(tree, filePath), moduleValues: (tree) => kotlinModuleValues(tree), moduleBindings: (tree) => kotlinModuleBindings(tree) } : {}),
       // `package com.example.league;` — what an `import com.example.league.Club` names, whatever directory holds the file.
       packageName: (tree) => jvmPackageName(tree),
+      ...(language === "kotlin" ? { localTypes: (tree: Tree) => kotlinLocalTypeNames(tree) } : {}),
       // JUnit/TestNG marks are kept for test files only, nested classes under their owners (see ../shared/test-attributes.ts).
       testCases: (fns, classes, isTest) => {
         scopeTestMarks(fns, classes, isTest);
