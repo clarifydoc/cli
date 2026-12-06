@@ -2621,6 +2621,12 @@ export interface ClassInfo {
    */
   embeds?: string[];
   /**
+   * On a Go defined type (`kind: "type"`) written over one named type (`type Referee Whistle[Match]`,
+   * `type Level pkg.Base`): that type's bare name. A defined type over an interface has the interface's method set, a
+   * fact only the analysis can tell from one over a struct, which has none of its methods; the linker decides.
+   */
+  definedOver?: string;
+  /**
    * The modules it mixes in, in the order written, each with how: `include`
    * puts the module's methods after the class's own and before its base's,
    * `prepend` before its own, `extend` on the class itself (`Club.table`, never

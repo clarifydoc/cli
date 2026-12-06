@@ -5163,7 +5163,10 @@ function buildMemberTypes(
   // Where a type spans the files of a directory (Go: a stub per file holding methods), one directory is one
   // definition: a name past the cap still keeps a candidate for each directory declaring it, so the consumer's own
   // directory is never crowded out by a namesake whose methods fill many files.
-  const candidateDirs = new Map<string, Set<string>>();
+  // The file kept for each directory is the first one met; past the cap, a declaration met later takes the place of a
+  // stand-in kept there (`memberSpanOnly`: a file that only attaches methods), so the directory's candidate is the type,
+  // never its stub (`currency.go` of methods sorts before `subscription.go` declaring the struct).
+  const candidateDirs = new Map<string, Map<string, string>>();
   for (const a of analyses) {
     const fileDir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
     for (const cls of a.classes) {
@@ -5171,9 +5174,16 @@ function buildMemberTypes(
       if (!arr) classToFiles.set(cls.name, (arr = []));
       if (arr.length < CLASS_CANDIDATE_CAP * 8 && typesSpanFiles(a.language)) {
         let dirs = candidateDirs.get(cls.name);
-        if (!dirs) candidateDirs.set(cls.name, (dirs = new Set()));
-        if (!dirs.has(fileDir) && arr.length >= CLASS_CANDIDATE_CAP && !arr.includes(a.filePath)) arr.push(a.filePath);
-        dirs.add(fileDir);
+        if (!dirs) candidateDirs.set(cls.name, (dirs = new Map()));
+        const kept = dirs.get(fileDir);
+        if (kept === undefined) {
+          if (arr.length >= CLASS_CANDIDATE_CAP && !arr.includes(a.filePath)) arr.push(a.filePath);
+          dirs.set(fileDir, a.filePath);
+        } else if (arr.length >= CLASS_CANDIDATE_CAP && !cls.memberSpanOnly && kept !== a.filePath && declAt.get(memberKey(kept, cls.name))?.memberSpanOnly) {
+          const at = arr.indexOf(kept);
+          if (at >= 0) arr[at] = a.filePath;
+          dirs.set(fileDir, a.filePath);
+        }
       }
       if (arr.length < CLASS_CANDIDATE_CAP && !arr.includes(a.filePath)) arr.push(a.filePath);
       declAt.set(memberKey(a.filePath, cls.name), cls);
@@ -5750,6 +5760,30 @@ export function buildInterfaceImplMap(
   };
   for (const entry of embedsOf.keys()) flatten(entry, new Set());
 
+  // A defined type written over an interface (Go `type Referee Whistle[Match]`) has that interface's method set: it is an
+  // interface of the same methods, never a method-less type that stands beside a struct of its name. One over a struct or
+  // a basic type, or over a name the analysis cannot place, is none. Over another defined type, once that one is placed.
+  for (let round = 0; round < 3; round++) {
+    let placed = false;
+    for (const a of analyses) {
+      for (const cls of a.classes) {
+        const key = memberKey(a.filePath, cls.name);
+        if (cls.kind !== "type" || !cls.definedOver || map.has(key)) continue;
+        const lang = a.language as string;
+        const defs = (byName.get(cls.definedOver) ?? []).filter((d) => d.structural && d.methods.length > 0 && sameTypeSpace(a.filePath, lang, d.interfaceFile, languageOf.get(d.interfaceFile) ?? ""));
+        const def = closestByDir(defs, a.filePath, (d) => d.interfaceFile);
+        if (!def) continue;
+        const entry: InterfaceImplInfo = { interfaceName: cls.name, interfaceFile: a.filePath, structural: true, methods: def.methods.map((m) => ({ ...m, inherited: true as const })), impls: [], over: { name: def.interfaceName, file: def.interfaceFile } };
+        map.set(key, entry);
+        const named = byName.get(cls.name);
+        if (named) named.push(entry);
+        else byName.set(cls.name, [entry]);
+        placed = true;
+      }
+    }
+    if (!placed) break;
+  }
+
   // The definition an implementing class means by a name: the only one, or
   // (same type space) the one closest to the implementing file. A tie attaches
   // it nowhere rather than to the wrong interface.
@@ -5957,6 +5991,8 @@ export interface InterfaceImplInfo {
   }[];
   /** The interfaces that extend this one (`ISeriesService : IProviderService`): their implementations are its too. */
   extendedBy?: InterfaceImplInfo[];
+  /** A defined type written over an interface (`ClassInfo.definedOver`): the interface whose method set it states. */
+  over?: { name: string; file: string };
 }
 
 /**
@@ -11686,13 +11722,17 @@ function returnedPoint(
 function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, declFile: string): { typeName: string; typeFile: string } | null {
   const pkg = new RegExp(`(?:^|[^\\w.])([a-z_]\\w*)\\.${typeName}(?![\\w.])`).exec(written)?.[1];
   if (!pkg) return null;
-  const sources = (analysisByFileOf(ctx).get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`)).map((i) => i.source);
+  // The package the file names `pkg`: by its path's last segment, or by the alias the import binds it to
+  // (`leagueprov "example.com/league/prov"`), whose directory then carries the path's own last segment.
+  const named = (analysisByFileOf(ctx).get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`) || i.specifiers.includes(pkg));
+  const sources = named.map((i) => i.source);
   if (sources.length === 0) return null;
+  const dirNames = new Set([pkg, ...named.map((i) => i.source.slice(i.source.lastIndexOf("/") + 1))]);
   // Only the declaring file's own language family names a package by directory (`sameTypeSpace`): a generated client's
   // folder of the same name in another family is no candidate, and of several same-named directories the one the import
   // path ends with wins.
   const lang = ctx.languageOf.get(declFile) ?? "";
-  const inDir = (ctx.classFiles.get(typeName) ?? []).filter((f) => f.slice(0, f.lastIndexOf("/")).split("/").pop() === pkg && sameTypeSpace(declFile, lang, f, ctx.languageOf.get(f) ?? ""));
+  const inDir = (ctx.classFiles.get(typeName) ?? []).filter((f) => dirNames.has(f.slice(0, f.lastIndexOf("/")).split("/").pop()!) && sameTypeSpace(declFile, lang, f, ctx.languageOf.get(f) ?? ""));
   // Per declaring file and package: how deep each directory's path ends like one of the imports'.
   const tailsOf = (ctx.memos.qualifiedTails ??= new Map<string, Map<string, number>>());
   const tailKey = `${declFile}\0${pkg}`;
@@ -13814,6 +13854,9 @@ function linkThroughPoint(
     if (!target.symbol.startsWith(`${point.typeName}.`)) Object.assign(link, { viaType: point.typeName, viaTypeFile: point.typeFile });
     return link;
   }
+  // A defined type over an interface declares no method of its own: the call runs the underlying interface's.
+  const over = iface?.over ? findMethodInClass(ctx, iface.over.name, iface.over.file, method) : null;
+  if (over) return mkLink(over.file, over.symbol, over.line, "INFERRED", "injection");
   const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, point.typeFile, method);
   if (ext) return mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection");
   const viaInterface = point.typeFile ? implementedMethod(ctx, baseChain(ctx, point.typeName, point.typeFile), method) : null;
@@ -14887,6 +14930,8 @@ function methodBesideClass(
   const qualified = `${className}.${method}`;
   const files = ctx.qualifiedDefs.get(nameKey(language, qualified));
   if (!files) return null;
+  // A field of the declared type (`Annotations`) is the name: a namesake's method of it is no part of this type.
+  if (ctx.classAt.get(memberKey(classFile, className))?.properties.some((p) => p.name === method)) return null;
   const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
   const projectId = ctx.projectOf.get(classFile);
   const family = extensionFamily(classFile);
