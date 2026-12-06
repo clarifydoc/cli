@@ -652,6 +652,24 @@ describe("http4s: path constants overridden by named constructor arguments (E-63
     }
   });
 
+  it("serves a relay that builds the router in its right side at the call's value, with no default row beside it (E-648)", async () => {
+    const relay = (name: string, built: string, mount: string) => ({
+      [`league/${name}.scala`]: [
+        "package league",
+        ...SCALA_HEAD,
+        `final class ${name}[F[_]](ops: Int) {`,
+        `  def routes: HttpRoutes[F] = ${built}`,
+        "}",
+        `object ${name}Server { def app = Router("${mount}" -> new ${name}(1).routes) }`,
+      ].join("\n"),
+    });
+    const got = await paths({
+      ...relay("Named", 'new MatchSearch[F](ops, "x", searchPath = "query").routes', "/named"),
+      ...relay("Plain", 'new MatchSearch[F](ops, "y").routes', "/plain"),
+    });
+    expect(got).toEqual(["GET /named/query", "GET /named/stats", "GET /plain/search", "GET /plain/stats", "POST /named/query/saved", "POST /plain/search/saved"]);
+  });
+
   it("takes a value the call names itself over the apply's", async () => {
     const got = await paths(caller("Direct", "ops, 1, searchPath = \"find\"", "/direct"));
     expect(got).toEqual(["GET /direct/find", "GET /direct/stats", "POST /direct/find/saved"]);

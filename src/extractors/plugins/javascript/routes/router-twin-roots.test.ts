@@ -39,8 +39,11 @@ describe("router functions handed the application: twin rows at the root (E-634)
         ["registerPlayerRoutes", undefined],
       ]);
       const links = (scan.summary.apiRouteLinks ?? []).filter((l) => l.source === "src/league.test.ts");
-      // Two candidates tie: the link is AMBIGUOUS and names the first (the route linker's rule for every twin).
-      expect(links.map((l) => [l.target, l.confidence])).toEqual([["src/clubs.ts", "AMBIGUOUS"]]);
+      // Two registrar twins tie: one AMBIGUOUS link per twin, the first named first (E-648).
+      expect(links.map((l) => [l.target, l.confidence, l.variant])).toEqual([
+        ["src/clubs.ts", "AMBIGUOUS", true],
+        ["src/players.ts", "AMBIGUOUS", true],
+      ]);
     } finally {
       await scan.done();
     }

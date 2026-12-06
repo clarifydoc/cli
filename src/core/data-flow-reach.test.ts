@@ -248,6 +248,19 @@ describe("computeDataFlows", () => {
     expect(computeDataFlows(reach, [], files, [{ ...screens[0]!, codeFiles: undefined }])).toEqual([]);
   });
 
+  it("reads a page's reach through the route symbol of a registrar that renders it (E-648)", () => {
+    const reach = computeSymbolReach({
+      symbolLinks: [link("srv/clubs.ts", "route:GET /clubs @registerClubs", "srv/service.ts", "save")],
+      symbolDataAccess: [dbRow("srv/service.ts", "save", "cars")],
+      apiCallAccess: [],
+      dbAccessByLine: new Map(),
+    });
+    const routes = [{ ...route("srv/clubs.ts", "/clubs", "GET", null, 6), registrar: "registerClubs" }];
+    const screens = [{ name: "ClubList", filePath: "views/clubs.html", routePath: "/clubs", renderedBy: [{ filePath: "srv/clubs.ts", method: "GET", path: "/clubs", line: 6 }] }];
+    const flows = computeDataFlows(reach, routes, [fns("views/clubs.html")], screens);
+    expect(flows.filter((f) => f.entryKind === "screen").map((f) => `${f.entryLabel} ${f.resource}`)).toEqual(["ClubList /clubs cars"]);
+  });
+
   it("names a routeless screen by name alone, and skips a screen that reaches nothing", () => {
     const reach = computeSymbolReach(chain);
     const flows = computeDataFlows(reach, [], [fns("web/Cars.vue", ["onSave", 5, 9]), fns("web/Empty.vue", ["x", 1, 2])], [

@@ -862,9 +862,25 @@ function readRelays(code: readonly string[], kept: readonly string[], decls: rea
     if (HOLDS_ROUTES_RE.test(body) || /\bRouter\b/.test(body)) continue;
     const rhs = body.slice(body.search(/=(?!>)/) + 1);
     if (!ownerAt(d.start)) continue;
+    // The router the relay's right side builds and takes a member of (`new ClubRoutes(x, path = "q").routes`): the
+    // construction it was built from goes with the call, which the plain mount below would drop as the same key.
+    const direct = builtRouter(rhs);
+    if (direct) emit(d.start, direct.callee, "", undefined, direct.made);
     for (const callee of mountCallees(rhs)) emit(d.start, callee, "");
     for (const b of boundRouters(rhs)) emit(d.start, b.callee, "", undefined, b.made);
   }
+}
+
+/** A relay's right side that is `new Cls(args).member` (or `Cls(args).member`): the member, with the construction's arguments. */
+function builtRouter(rhs: string): BoundRouter | null {
+  const text = rhs.trim();
+  const made = MADE_BOUND_RE.exec(text);
+  if (!made) return null;
+  const open = made[0].length - 1;
+  const close = closeOfText(text, open);
+  const member = close === null ? null : /^\s*\.(\w+)/.exec(text.slice(close + 1));
+  const args = member ? argumentsOf(text, open) : null;
+  return member && args ? { callee: `${made[1]}.${member[1]}`, made: { cls: made[1]!, ...args } } : null;
 }
 
 /**

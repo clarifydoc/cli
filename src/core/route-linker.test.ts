@@ -1382,3 +1382,30 @@ describe("a registration read as a request", () => {
     expect(misses).toEqual([expect.objectContaining({ file: "api/clubs.ts", line: 12, reason: "self-registration" })]);
   });
 });
+
+describe("linkApiCallsToRoutes — registrar twins (E-648)", () => {
+  const twin = (file: string, registrar: string, projectId = "league") => ({ ...route(file, "POST", "/api/clubs/transfer", "", 4), registrar, projectId });
+  const call = apiCall("web/club.ts", "post", "/api/clubs/transfer");
+
+  it("links each of two registrars serving one method and path, AMBIGUOUS, the first named first", () => {
+    const links = linkApiCallsToRoutes([call], [twin("src/clubs.ts", "registerClubs"), twin("src/players.ts", "registerPlayers")]);
+    expect(links.map((l) => [l.target, l.confidence, l.variant])).toEqual([
+      ["src/clubs.ts", "AMBIGUOUS", true],
+      ["src/players.ts", "AMBIGUOUS", true],
+    ]);
+  });
+
+  it("keeps one link for an ordinary tie: two controllers with no registrar, or twins in two sub-projects", () => {
+    const plain = [route("src/a.ts", "POST", "/api/clubs/transfer", "a"), route("src/b.ts", "POST", "/api/clubs/transfer", "b")];
+    expect(linkApiCallsToRoutes([call], plain)).toHaveLength(1);
+    expect(linkApiCallsToRoutes([call], [twin("src/clubs.ts", "registerClubs", "east"), twin("src/players.ts", "registerPlayers", "west")])).toHaveLength(1);
+  });
+});
+
+describe("linkApiCallsToRoutes — registrars called once per parameter (E-648)", () => {
+  it("links one route when the call writes a value where the twins hold a parameter", () => {
+    const row = (file: string, registrar: string) => ({ ...route(file, "POST", "/api/leagues/{name}/join", "", 4), registrar, projectId: "league" });
+    const links = linkApiCallsToRoutes([apiCall("web/league.ts", "post", "/api/leagues/premier/join")], [row("src/files.ts", "registerFileLeague"), row("src/shared.ts", "registerSharedLeague")]);
+    expect(links).toHaveLength(1);
+  });
+});

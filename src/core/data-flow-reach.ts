@@ -736,6 +736,10 @@ export function computeDataFlows(
   // through its `<component>` pseudo-symbol, which its tags' events anchor on;
   // the frontend route the screen is (a Web Flow flow, whose actions run on its
   // own synthetic symbol) reaches what the page does.
+  // A route a registrar function declares carries ` @<registrar>` in its symbol (`routeSymbolName`): a page
+  // rendered by it names file + line, and the key is the row's own.
+  const routeKeysAt = new Map<string, string[]>();
+  for (const r of routes) if (r.kind === "api" && r.registrar) (routeKeysAt.get(keyOf(r.filePath, String(r.line))) ?? routeKeysAt.set(keyOf(r.filePath, String(r.line)), []).get(keyOf(r.filePath, String(r.line)))!).push(keyOf(r.filePath, routeSymbolName(r)));
   const frontendKeys = new Map<string, string[]>();
   for (const r of routes) {
     if (r.kind !== "frontend") continue;
@@ -749,7 +753,7 @@ export function computeDataFlows(
       ...(screen.codeFiles ?? []).filter((f) => f !== screen.filePath).flatMap((f) => spansFor(f).map((s) => keyOf(f, s.symbol))),
       ...(screen.routePath ? (frontendKeys.get(screen.routePath) ?? []) : []),
       // A server-rendered template shows what the routes rendering it load.
-      ...(screen.renderedBy ?? []).map((r) => keyOf(r.filePath, `route:${r.method ?? "USE"} ${r.path}`)),
+      ...(screen.renderedBy ?? []).flatMap((r) => [keyOf(r.filePath, `route:${r.method ?? "USE"} ${r.path}`), ...(routeKeysAt.get(keyOf(r.filePath, String(r.line))) ?? [])]),
     ];
     const best = new Map<string, { e: ReachedEffect; key: string }>();
     for (const spanKey of keys) {
