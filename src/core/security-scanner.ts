@@ -1,6 +1,6 @@
 import { isSuppressed } from "./security-rules.js";
 import type { SecurityIssue, Language } from "../types/analysis.js";
-import { splitLines } from "../extractors/shared/source-lines.js";
+import { splitAllLines } from "../extractors/shared/source-lines.js";
 import type { SecurityRule } from "../types/language-plugin.js";
 import { pluginFor, securityRulesFor } from "../extractors/registry.js";
 import { isTestFile } from "./test-file-detector.js";
@@ -435,7 +435,7 @@ export function scanSecurity(
   const effectiveSource = plugin?.securityPreprocess
     ? plugin.securityPreprocess(sourceText)
     : sourceText;
-  const lines = splitLines(effectiveSource);
+  const lines = splitAllLines(effectiveSource);
   let originalLines: string[] | null = null; // for snippets, split on first hit
   const isTest = isTestFile(filePath, language);
   // Where the language writes data (a quoted string, a regex literal): a match starting there is no code.
@@ -445,7 +445,7 @@ export function scanSecurity(
   // unless the line says it is not one: a comment, a suppression, a secret
   // read from configuration rather than written into the code, a placeholder.
   const report = (rule: SecurityRule, i: number, col: number, text: string): void => {
-    originalLines ??= splitLines(sourceText);
+    originalLines ??= splitAllLines(sourceText);
     const line = (rule.raw ? originalLines[i] : lines[i]) ?? "";
     // A credential is leaked wherever it is written, comments included; every
     // other rule is about code.
@@ -526,7 +526,7 @@ export function scanSecurity(
       }
       continue;
     }
-    const scanned = rule.raw ? (rawLines ??= splitLines(sourceText)) : lines;
+    const scanned = rule.raw ? (rawLines ??= splitAllLines(sourceText)) : lines;
     for (let i = 0; i < scanned.length; i++) {
       const m = rule.pattern.exec(scanned[i]!);
       if (m) report(rule, i, m.index, m[0]);
@@ -543,7 +543,7 @@ export function scanSecurity(
   // written, since a plugin's preprocess may already have blanked comments.
   const todoMatches: number[] = [];
   if (/\b(TODO|FIXME|HACK|XXX)\b/.test(sourceText)) {
-    originalLines ??= splitLines(sourceText);
+    originalLines ??= splitAllLines(sourceText);
     for (let i = 0; i < originalLines.length; i++) {
       if (TODO_IN_COMMENT_RE.test(originalLines[i]!)) {
         todoMatches.push(i);

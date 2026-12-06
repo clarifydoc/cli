@@ -16,11 +16,40 @@
  */
 
 /**
+ * The longest whitespace run, and the longest line, a per-line reader reads. About two hundred per-line patterns
+ * hold two runs of whitespace with an optional part between them, and a failing match over a minified bundle's one
+ * line of up to a megabyte tries every split of the run, which no pattern's bound can stop. A run past
+ * {@link MAX_READ_RUN} is cut to that length (the line keeps what it says on both sides), and a line still past
+ * {@link MAX_READ_LINE} is blanked (its line number stays). No hand-written line has either; generated markup and
+ * data do, and the tree-sitter and ANTLR front ends read the whole text and are bound by neither.
+ */
+export const MAX_READ_RUN = 256;
+export const MAX_READ_LINE = 100_000;
+const LONG_RUN = new RegExp(String.raw`\s{${MAX_READ_RUN + 1},}`, "g");
+
+/**
  * Split source into lines, dropping the carriage return of CRLF and CR-only
  * files. Line COUNT is unchanged versus splitting on `"\n"` for LF input, so
- * every 1-based line number downstream stays the same.
+ * every 1-based line number downstream stays the same. A whitespace run longer
+ * than {@link MAX_READ_RUN} reads as one that long, and a line still longer than
+ * {@link MAX_READ_LINE} as an empty one.
  */
 export function splitLines(sourceText: string): string[] {
+  const lines = splitAllLines(sourceText);
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    if (line.length <= MAX_READ_RUN) continue;
+    line = line.replace(LONG_RUN, (run) => run.slice(0, MAX_READ_RUN));
+    lines[i] = line.length > MAX_READ_LINE ? "" : line;
+  }
+  return lines;
+}
+
+/**
+ * Every line whole, however long: for a reader that is bound by its own rules, not a pattern list (the secret
+ * scanner reads a minified bundle's line for a key).
+ */
+export function splitAllLines(sourceText: string): string[] {
   return sourceText.split(/\r\n|\r|\n/);
 }
 

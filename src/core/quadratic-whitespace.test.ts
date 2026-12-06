@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { analyzeFile } from "./file-analyzer.js";
 import { EXTENSION_TO_LANGUAGE, loadAllPlugins } from "../extractors/registry.js";
+import { splitLines, MAX_READ_LINE, MAX_READ_RUN } from "../extractors/shared/source-lines.js";
 import { stripHashComment } from "../extractors/plugins/shared/text-scan.js";
 import { parseSource } from "../parsers/parser-manager.js";
 import { negatedGuard } from "../extractors/plugins/shared/handler-taint.js";
@@ -59,6 +60,48 @@ describe("whitespace runs are read once", () => {
       });
     }
   }
+});
+
+/**
+ * A minified bundle under the generated-file limit is one line of up to a megabyte. The per-line readers cap a line
+ * (`splitLines`, `MAX_READ_LINE`) so none of their patterns reads a run that long (E-649).
+ */
+describe("a megabyte line is read in under a second", () => {
+  const LINE = 1_000_000;
+  const LONG = {
+    spaces: `x = 1\n${" ".repeat(LINE)}\n`,
+    name: `a${" ".repeat(LINE)}!\n`,
+    call: `foo(${" ".repeat(LINE)}!\n`,
+  } as const;
+  const EXTENSIONS = [".sql", ".dart", ".nim", ".rs", ".rb", ".go", ".py", ".php", ".java", ".cs", ".scala", ".swift", ".c", ".cpp", ".fs", ".ex", ".cr", ".zig", ".jl", ".ml", ".html"];
+  let root: string;
+  let out: string;
+  beforeAll(async () => {
+    await loadAllPlugins();
+    root = mkdtempSync(join(tmpdir(), "clarifydoc-line-"));
+    out = join(root, "out");
+    mkdirSync(out);
+  }, 60_000);
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  for (const ext of EXTENSIONS) {
+    for (const [name, body] of Object.entries(LONG)) {
+      it(`${ext} ${name}`, async () => {
+        const rel = `probe${ext}`;
+        const abs = join(root, rel);
+        writeFileSync(abs, body);
+        const started = Date.now();
+        await analyzeFile({ file: { absolutePath: abs, relativePath: rel, language: EXTENSION_TO_LANGUAGE[ext]! }, frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map() } as never);
+        expect(Date.now() - started).toBeLessThan(1000);
+      });
+    }
+  }
+
+  it("splitLines cuts a whitespace run past the cap, blanks a line past the line cap, and keeps the line count", () => {
+    const run = " ".repeat(MAX_READ_RUN);
+    const lines = splitLines(`a\n${"b".repeat(MAX_READ_LINE + 1)}\nx${" ".repeat(5000)}y\n${"c".repeat(MAX_READ_RUN + 1)}\nd${run}e`);
+    expect(lines).toEqual(["a", "", `x${run}y`, "c".repeat(MAX_READ_RUN + 1), `d${run}e`]);
+  });
 });
 
 describe("the linear readings equal the patterns they replace", () => {
