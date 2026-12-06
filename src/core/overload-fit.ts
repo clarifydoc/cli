@@ -25,10 +25,17 @@ export interface FitCall { count?: number; labels?: readonly string[] }
 
 /** The fewest and most arguments a definition accepts (any number past a variadic parameter; a `phantom` parameter counts for neither). */
 export function arityOf(params: readonly FitParam[], variadic: boolean | undefined): { min: number; max: number } {
-  const rest = !!variadic || params.some((p) => p.variadic);
-  // A phantom parameter (a constraint a call never passes) is no part of the arity.
-  const real = params.filter((p) => !p.phantom);
-  return { min: real.filter((p) => !p.variadic && !p.optional && p.defaultValue == null).length, max: rest ? Number.POSITIVE_INFINITY : real.length };
+  let rest = !!variadic;
+  let min = 0;
+  let real = 0;
+  for (const p of params) {
+    if (p.variadic) rest = true;
+    // A phantom parameter (a constraint a call never passes) is no part of the arity.
+    if (p.phantom) continue;
+    real++;
+    if (!p.variadic && !p.optional && p.defaultValue == null) min++;
+  }
+  return { min, max: rest ? Number.POSITIVE_INFINITY : real };
 }
 
 /** What tells two definitions apart: their parameter types in order; null when one is untyped (nothing then says two definitions agree). */

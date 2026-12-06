@@ -22,9 +22,11 @@ import { routeSymbolName } from "./route-symbol.js";
  * the dropped row's own handler is stripped.
  */
 
-const leafOf = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
+/** The last dotted segment of a name (`Club.register` → `register`). */
+export const leafOf = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
 
-function functionsOf(a: FileAnalysis): FunctionInfo[] {
+/** A file's functions, then its classes' methods. */
+export function functionsOf(a: FileAnalysis): FunctionInfo[] {
   return [...a.functions, ...a.classes.flatMap((c) => c.methods ?? [])];
 }
 

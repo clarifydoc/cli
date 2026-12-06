@@ -128,7 +128,8 @@ export function aggregateTypeBlast(
   for (const a of analyses) {
     for (const ref of a.typeReferences ?? []) {
       // A private class is no candidate of another file's reference.
-      const candidates = nameToFiles.get(ref.typeName)?.filter((f) => f === ref.sourceFile || !privateTypes.has(`${f}::${ref.typeName}`));
+      const named = nameToFiles.get(ref.typeName);
+      const candidates = privateTypes.size === 0 ? named : named?.filter((f) => f === ref.sourceFile || !privateTypes.has(`${f}::${ref.typeName}`));
       if (!candidates || candidates.length === 0) continue;
 
       let targetFile: string;

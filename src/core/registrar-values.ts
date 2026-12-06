@@ -1,9 +1,8 @@
 import type { CallInfo, FileAnalysis, RouteInfo, SymbolLink } from "../types/analysis.js";
+import { functionsOf, leafOf } from "./route-liveness.js";
 
 /** A route entry as the cross-tier join sees it: the row with its file. */
 type Entry = RouteInfo & { filePath: string };
-
-const leafOf = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
 
 /**
  * The values a registrar's calls hand its path holes. A registrar function declares a route at a path with a hole its
@@ -32,14 +31,16 @@ export function registrarValues(
     if (keys.has(key)) (sites.get(key) ?? sites.set(key, []).get(key)!).push(l);
   }
   const named = new Map<string, number>();
-  const callsAt = new Map<string, CallInfo[]>();
+  // The first call at each file, line and name.
+  const callsAt = new Map<string, CallInfo>();
   for (const a of analyses.values()) {
-    for (const fn of [...a.functions, ...a.classes.flatMap((c) => c.methods ?? [])]) {
+    for (const fn of functionsOf(a)) {
       for (const c of fn.calls) {
         const leaf = leafOf(c.name);
         if (leaves.has(leaf)) {
           named.set(leaf, (named.get(leaf) ?? 0) + 1);
-          (callsAt.get(`${a.filePath}\0${c.line}\0${c.name}`) ?? callsAt.set(`${a.filePath}\0${c.line}\0${c.name}`, []).get(`${a.filePath}\0${c.line}\0${c.name}`)!).push(c);
+          const key = `${a.filePath}\0${c.line}\0${c.name}`;
+          if (!callsAt.has(key)) callsAt.set(key, c);
         }
       }
     }
@@ -54,8 +55,7 @@ export function registrarValues(
       const values = new Set<string>();
       let known = true;
       for (const site of distinct) {
-        const [file, line, name] = site.split("\0");
-        const call = callsAt.get(`${file}\0${line}\0${name}`)?.[0];
+        const call = callsAt.get(site);
         const given = call?.argOrigins?.find((o) => o.index === param && o.field === undefined && o.origin.kind === "literal");
         if (!given || given.origin.kind !== "literal") {
           known = false;

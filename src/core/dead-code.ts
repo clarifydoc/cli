@@ -1,6 +1,6 @@
 import { vendoredMinoritySet } from "./security-scanner.js";
 import { isApiContractLanguage, LIBRARY_FOLDERS } from "../extractors/registry.js";
-import { DEAD_CODE_ENTRY_LIMIT } from "../types/analysis.js";
+import { createEmptyAnalysis, DEAD_CODE_ENTRY_LIMIT } from "../types/analysis.js";
 import type {
   Confidence,
   DeadCodeReport,
@@ -322,7 +322,7 @@ export interface ReachabilityInput {
 /** A generated file left unread, as the file it is for reachability: unauthored, importing each module its head names whole. */
 function skippedGeneratedStub(g: NonNullable<ReachabilityInput["skippedGenerated"]>[number]): FileAnalysis {
   const imports = g.imports.map((source) => ({ source, specifiers: [], isDefault: false, isNamespace: true, isType: false, line: 1 }));
-  return { filePath: g.filePath, language: g.language, frameworks: [], projectId: g.projectId, imports, exports: [], functions: [], classes: [], routes: [], dataSources: [], dataMutations: [], subComponents: [], interactiveElements: [], events: [], screens: [], generated: true };
+  return { ...createEmptyAnalysis(g.filePath, g.language), projectId: g.projectId, imports, generated: true };
 }
 
 /**
@@ -361,7 +361,8 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
   const { models } = input;
   if (models.size === 0) return undefined;
   // A generated file left unread stands in as an unauthored file importing each module its head names, whole.
-  const stubs = (input.skippedGenerated ?? []).filter((g) => !input.analyses.some((a) => a.filePath === g.filePath)).map(skippedGeneratedStub);
+  const analyzed = input.skippedGenerated?.length ? new Set(input.analyses.map((a) => a.filePath)) : undefined;
+  const stubs = (input.skippedGenerated ?? []).filter((g) => !analyzed!.has(g.filePath)).map(skippedGeneratedStub);
   const analyses = stubs.length > 0 ? [...input.analyses, ...stubs] : input.analyses;
   const stubbed = new Set(stubs.map((a) => a.filePath));
   const isUnauthored = (f: string): boolean => stubbed.has(f) || input.isUnauthored(f);

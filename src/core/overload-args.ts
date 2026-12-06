@@ -259,7 +259,7 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
         if (inTail === 0) return;
         score += 1;
         // Only what the element type says beyond an unknown argument (fit 1) counts, so a longer tail never outweighs a shorter one.
-        tail += o.tail ? Math.max(0, inTail - 1) : 0;
+        tail += Math.max(0, inTail - 1);
         continue;
       }
       const fit = argFit(argKinds[a]!, param, types, ranked);
