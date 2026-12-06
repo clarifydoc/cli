@@ -20,6 +20,23 @@ function typeMacroBody(body: string): boolean {
   if (/[*&<:]/.test(body) || /^(?:const|volatile|struct|class|union|enum)\b/.test(body)) return true;
   return body.split(/\s+/).every((w) => /^(?:int|signed|unsigned|short|long|char|float|double|bool)$/.test(w));
 }
+/** An object-like `#define` whose body is one bare name: `#define TRUNK Boot`, `#define fseek _fseeki64`. */
+const RENAMING_MACRO = /^\s*#\s*define\s+([A-Za-z_]\w*)[ \t]+[A-Za-z_]\w*[ \t]*(?:\/\/.*|\/\*.*)?$/;
+/**
+ * The names of the object-like macros whose body is one bare name. Such a macro stands for a type as often as for a
+ * function or a constant, so it is no `typeAliases` entry, but a variable declared with its name is of unknown type
+ * (`FileAnalysis.renamingMacros`).
+ */
+export function extractCFamilyRenamingMacros(lines: readonly string[]): string[] {
+  const names = new Set<string>();
+  for (const line of lines) {
+    if (line.length > 4 && line.includes("define")) {
+      const m = RENAMING_MACRO.exec(line);
+      if (m) names.add(m[1]!);
+    }
+  }
+  return [...names];
+}
 /** `namespace lib = home;`, `namespace util = league::util;` — a namespace alias, not a type. */
 const NAMESPACE_ALIAS = /^\s*namespace\s+([A-Za-z_]\w*)\s*=\s*((?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)\s*;/;
 /** A class head: `class Car {`, `struct CLUB_API Car : public Base`, `typedef struct car {` — its name, if any. */

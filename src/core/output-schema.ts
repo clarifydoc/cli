@@ -97,6 +97,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   collectionTypes: "optional",
   namespaceAliases: "optional",
   templateParameterNames: "optional",
+  renamingMacros: "optional",
   macros: "optional",
   nameAliases: "optional",
   moduleBindings: "optional",

@@ -360,6 +360,8 @@ export interface RegexLangSpec {
   extractNamespaceAliases?: (lines: string[]) => NamespaceAliasInfo[];
   /** Every type-parameter name a template head of the file declares (C++) → `FileAnalysis.templateParameterNames`. */
   extractTemplateParameterNames?: (lines: string[]) => string[];
+  /** Names of the object-like macros whose body is one bare name (C++ `#define TRUNK Boot`) → `FileAnalysis.renamingMacros`. */
+  extractRenamingMacros?: (lines: string[]) => string[];
   /** Function-like macros the file defines outside function bodies (C family `#define`) → `FileAnalysis.macros`. */
   extractMacros?: (lines: string[], analysis: FileAnalysis) => MacroInfo[];
   /**

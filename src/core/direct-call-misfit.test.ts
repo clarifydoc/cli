@@ -34,6 +34,8 @@ void Garage::tidy(Garage::Shelf shelf) { next(shelf); }
 #define BOOTPTR Boot*
 void macroTyped(BOOTPTR boot) { next(boot); }
 void libraryCapital(Referee whistle) { next(whistle); }
+#define TRUNK Boot
+void viaRenamingMacro() { TRUNK* held = nullptr; next(held); }
 void viaMacroLocal(BOOTPTR boot) { BOOTPTR held = boot; next(held); }
 void localAlias(Boot* boot) { using Local = Boot*; Local held = boot; next(held); }
 
@@ -70,7 +72,7 @@ describe("a bare call whose arguments misfit the project function of its name", 
   });
 
   it("keeps the link for an argument of unknown type or of a type alias, macro or local alias", () => {
-    expect(callers("boot.cpp")).toEqual(expect.arrayContaining(["deduced", "unknownLocal", "generic", "aliased", "tidy", "macroTyped", "viaMacroLocal", "localAlias"]));
+    expect(callers("boot.cpp")).toEqual(expect.arrayContaining(["deduced", "unknownLocal", "generic", "aliased", "tidy", "macroTyped", "viaMacroLocal", "localAlias", "viaRenamingMacro"]));
   });
 
   it("links nothing for a capitalised library type that is no alias, macro or template parameter", () => {

@@ -13,7 +13,7 @@ import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
 import { extractCFamilyLocalAliases, extractCFamilyLocalTypes, keepTypeScopes } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppRangeBindings } from "./collection-element.js";
-import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
+import { extractCFamilyRenamingMacros, extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCppNamespaceAliases } from "./namespace-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-family-code.js";
@@ -436,6 +436,7 @@ export const cppSpec: RegexLangSpec = {
   // `namespace fixtures = club::league_internal::fixtures;`: core reads a call qualified by the alias in the namespace it names.
   extractNamespaceAliases: extractCppNamespaceAliases,
   extractTemplateParameterNames: templateParameterNamesOf,
+  extractRenamingMacros: extractCFamilyRenamingMacros,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition (and, through
   // `MacroInfo.calls`, to the calls its body makes).
   extractMacros: (lines, analysis) => extractCFamilyMacros(lines, analysis, true),

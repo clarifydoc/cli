@@ -789,6 +789,12 @@ export interface FileAnalysis {
    */
   templateParameterNames?: string[];
   /**
+   * The object-like macros whose body is one bare name (C++ `#define TRUNK Boot`). Such a name is no `typeAliases` entry (it
+   * renames functions and constants as often as types), but a variable declared with it has an unknown type, never a foreign one.
+   * Omitted when the file defines none.
+   */
+  renamingMacros?: string[];
+  /**
    * The function-like macros a C-family file `#define`s outside any function body (`#define for_each_club(c, l) \`),
    * which a call of that name in a file that includes this one, or in this one, resolves to when no function of the
    * name is in scope. Not functions: a macro has no body to judge, so dead code, complexity and health never see

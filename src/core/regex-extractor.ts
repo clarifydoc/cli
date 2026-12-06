@@ -102,6 +102,8 @@ export function extractWithRegex(
   if (namespaceAliases && namespaceAliases.length > 0) analysis.namespaceAliases = namespaceAliases;
   const templateParameterNames = spec.extractTemplateParameterNames?.(lines);
   if (templateParameterNames && templateParameterNames.length > 0) analysis.templateParameterNames = templateParameterNames;
+  const renamingMacros = spec.extractRenamingMacros?.(lines);
+  if (renamingMacros && renamingMacros.length > 0) analysis.renamingMacros = renamingMacros;
   const macros = spec.extractMacros?.(lines, analysis);
   if (macros && macros.length > 0) analysis.macros = macros;
   const packageName = spec.extractPackageName?.(lines, filePath);

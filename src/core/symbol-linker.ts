@@ -3274,6 +3274,8 @@ interface LinkContext {
   chainSite?: { file: string; symbol: string; line: number };
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
   aliasNames?: Set<string>;
+  /** Names of the object-like macros whose body is one bare name, over the project (`FileAnalysis.renamingMacros`). */
+  renamingMacroNames?: Set<string>;
   /** The project's classes and their supertypes (`projectTypeHierarchy`), built on first use by `argumentsMisfit`. */
   typeHierarchy?: TypeHierarchy;
   /** `packageTest` per file, filled on first use. */
@@ -11165,6 +11167,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   if (!callable) return false;
   const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
   const aliases = (ctx.aliasNames ??= new Set(ctx.analyses.flatMap((a) => (a.typeAliases ?? []).map((t) => t.name.split(/::|\./).pop()!))));
+  const renaming = (ctx.renamingMacroNames ??= new Set(ctx.analyses.flatMap((a) => a.renamingMacros ?? [])));
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
   return call.argKinds.some((arg, i) => {
     const param = params[i]!;
@@ -11174,7 +11177,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
     const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null);
     // A name that is no project class is a fact only where the plugin says so (`knownForeignType`); otherwise it may stand for anything.
     const known = types.ancestors(kind) !== null || calls.knownForeignType?.(kind) === true;
-    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
+    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !renaming.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
   });
 }
 
