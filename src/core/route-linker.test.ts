@@ -1409,3 +1409,27 @@ describe("linkApiCallsToRoutes — registrars called once per parameter (E-648)"
     expect(links).toHaveLength(1);
   });
 });
+
+describe("linkApiCallsToRoutes — registrar values (E-664)", () => {
+  const row = (file: string, registrar: string) => ({ ...route(file, "POST", "/api/leagues/{name}/join", "", 4), registrar, projectId: "league" });
+  const files = row("src/files.ts", "registerFileLeague");
+  const shared = row("src/shared.ts", "registerSharedLeague");
+  const values = new Map([
+    [files, new Map([["{name}", new Set(["premier", "serie-a"])]])],
+    [shared, new Map([["{name}", new Set(["bundesliga"])]])],
+  ]);
+
+  it("links only the registrar called with the value the call writes", () => {
+    const at = (name: string) => linkApiCallsToRoutes([apiCall("web/league.ts", "post", `/api/leagues/${name}/join`)], [files, shared], { registrarValues: values }).map((l) => [l.target, l.confidence]);
+    expect(at("premier")).toEqual([["src/files.ts", "INFERRED"]]);
+    expect(at("serie-a")).toEqual([["src/files.ts", "INFERRED"]]);
+    expect(at("bundesliga")).toEqual([["src/shared.ts", "INFERRED"]]);
+  });
+
+  it("links both twins where the value is a hole, and decides nothing where no registrar is called with it", () => {
+    const hole = linkApiCallsToRoutes([apiCall("web/league.ts", "post", "/api/leagues/${name}/join")], [files, shared], { registrarValues: values });
+    expect(hole.map((l) => [l.target, l.confidence]).sort()).toEqual([["src/files.ts", "AMBIGUOUS"], ["src/shared.ts", "AMBIGUOUS"]]);
+    const none = linkApiCallsToRoutes([apiCall("web/league.ts", "post", "/api/leagues/ligue-1/join")], [files, shared], { registrarValues: values });
+    expect(none.map((l) => [l.target, l.confidence])).toEqual([["src/files.ts", "AMBIGUOUS"]]);
+  });
+});

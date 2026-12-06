@@ -164,6 +164,7 @@ import { vendoredMinoritySet } from "./security-scanner.js";
 import { buildEntityGraph, reconcileEntityInheritance, propagateStiRelations, linkEntityModels, synthesizeReferencedTableEntities, synthesizeDeployedTableEntities } from "./entity-graph.js";
 import { reconcileProjectEntities } from "../extractors/entities/index.js";
 import { detectMigrations } from "./migration-detector.js";
+import { registrarValues } from "./registrar-values.js";
 import { linkApiCallsToRoutesDetailed, dedupeRoutes, isJoinableRoute, pairContractTwins, implementedContracts } from "./route-linker.js";
 import { buildProjectDependencies, projectServesClosure } from "./project-dependencies.js";
 import { readProjectConfig, readProjectProxies, readRouteBases } from "./config-values.js";
@@ -1850,6 +1851,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     projectOf: (f) => analysisByPath.get(f)?.projectId,
     servedBy: projectServesClosure(componentGraph, (f) => analysisByPath.get(f)?.projectId),
     contractTwins,
+    // A registrar serving one route per name its calls hand it: the call that names one reaches only its own.
+    registrarValues: registrarValues(allRoutes, symbolLinks, analysisByPath),
     // A vendored copy of a contract (a client's own `.proto`) yields to the copy its service implements.
     implementedContracts: implementedContractRows,
   });

@@ -324,6 +324,7 @@ function scalarParam(type: string | null | undefined): boolean {
 function addArgOrigins(lines: readonly string[], fn: FunctionInfo, scopes: readonly Scope[]): void {
   const scope = scopes.find((s) => s.start === fn.line - 1) ?? scopeAt(scopes, fn.line - 1);
   if (!scope) return;
+  const apiParams = fn.params.filter((p) => /^huma\.API$/.test((p.type ?? "").trim())).map((p) => p.name);
   for (const call of fn.calls) {
     const args = callArgsAt(lines, call.line - 1, call.name, scope.end);
     if (!args || args.length === 0 || args.length > 12) continue;
@@ -367,6 +368,14 @@ function addArgOrigins(lines: readonly string[], fn: FunctionInfo, scopes: reado
       const o = goValueOrigin(a, scope, 0, call.line - 1);
       if (kept(o)) out.push({ index, origin: o.origin, ...(o.transform ? { transform: o.transform } : {}) });
     });
+    // A call handing on the Huma API the function was given (`registerClub(api, "derby")`): the string literals it passes,
+    // which fill the holes of the routes the callee registers (`RouteInfo.registrarHoles`).
+    if (apiParams.length > 0 && args.some((a) => apiParams.includes(a.trim()))) {
+      args.forEach((a, index) => {
+        const lit = STRING_LIT.exec(a.trim());
+        if (lit && !out.some((x) => x.index === index)) out.push({ index, origin: { kind: "literal", value: lit[1] ?? lit[2]! } });
+      });
+    }
     if (out.length > 0) call.argOrigins = out;
   }
 }

@@ -3042,6 +3042,12 @@ export interface RouteInfo {
    */
   registrar?: string;
   /**
+   * The `{name}` holes of `path` that are parameters of the registrar function (`Path: "/club/" + name + "/migrate"` in
+   * `func registerClub(api huma.API, name string)`): the hole as written and the parameter's position, so a project pass
+   * can read the literal each call of the registrar hands there (`registrarValues`). Absent when no hole is a parameter.
+   */
+  registrarHoles?: Array<{ hole: string; param: number }>;
+  /**
    * An outer prefix exists but could not be resolved, and `path` is only the
    * known tail of what a caller requests. The value names why: `base:X` (an
    * unresolved base controller), `attribute:X` (a routing attribute whose

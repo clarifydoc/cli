@@ -75,9 +75,28 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
     }
     return found;
   };
-  const push = (method: string, path: string, handlerArg: string, offset: number, end: number): void => {
+  // The parameter names of the function declared at `name` (its position in `funcStarts`), receiver excluded.
+  const paramsOf = (offset: number): string[] => {
+    let at = -1;
+    for (let i = 0; i < funcStarts.length && funcStarts[i]!.at <= offset; i++) at = i;
+    if (at < 0) return [];
+    const head = /^func\s+(?:\([^)]*\)\s*)?[A-Za-z_]\w*\s*(?:\[[^\]\n]*\]\s*)?\(/.exec(text.slice(funcStarts[at]!.at, funcStarts[at]!.at + 400));
+    if (!head) return [];
+    const args = callArgs(text, funcStarts[at]!.at + head[0].length - 1);
+    return (args ?? []).map((p) => /^[A-Za-z_]\w*/.exec(p)?.[0] ?? "");
+  };
+  const push = (method: string, path: string, handlerArg: string, offset: number, end: number, written: readonly string[]): void => {
     const inline = /^func\s*\(/.test(handlerArg.trim());
     const registrar = registrarAt(offset);
+    // A hole that is a parameter of the registrar: its call sites' literals fill it (`registrarHoles`).
+    const holes: Array<{ hole: string; param: number }> = [];
+    if (registrar && written.length > 0) {
+      const names = paramsOf(offset);
+      for (const name of written) {
+        const param = names.indexOf(name);
+        if (param >= 0 && !holes.some((h) => h.hole === `{${name}}`)) holes.push({ hole: `{${name}}`, param });
+      }
+    }
     routes.push({
       path,
       httpMethod: method,
@@ -88,6 +107,7 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
       line: lineAt(offset),
       owner: HUMA_OWNER,
       ...(registrar ? { registrar } : {}),
+      ...(holes.length > 0 ? { registrarHoles: holes } : {}),
       prefixUnresolved: "base:huma",
     });
   };
@@ -105,17 +125,19 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
     if (wrapped) op = wrapped[1]!.replace(/^&/, "");
     if (!/^huma\.Operation\s*\{/.test(op)) continue;
     const method = fieldMethod(op);
-    const path = pathValue(field(op, "Path"), consts);
+    const written: string[] = [];
+    const path = pathValue(field(op, "Path"), consts, written);
     if (!method || !path?.startsWith("/")) continue;
-    push(method, path, args[2]!, at, matching(text, callStart));
+    push(method, path, args[2]!, at, matching(text, callStart), written);
   }
   for (const m of text.matchAll(VERB_RE)) {
     const open = m.index! + m[0].length - 1;
     const args = callArgs(text, open);
     if (!args || args.length < 3) continue;
-    const path = pathValue(args[1], consts);
+    const written: string[] = [];
+    const path = pathValue(args[1], consts, written);
     if (!path?.startsWith("/")) continue;
-    push(VERB_FUNCS[m[1]!]!, path, args[2]!, m.index!, matching(text, open));
+    push(VERB_FUNCS[m[1]!]!, path, args[2]!, m.index!, matching(text, open), written);
   }
 
   if (facts) {
@@ -147,7 +169,7 @@ function serverFact(expr: string, consts: Map<string, string>): HumaServerFact {
  * constant gives stands for one segment (`/migration/{name}/auth`), the way a
  * route parameter does. Anything else (a call, an index) is not a path.
  */
-function pathValue(expr: string | null | undefined, consts: Map<string, string>): string | null {
+function pathValue(expr: string | null | undefined, consts: Map<string, string>, names?: string[]): string | null {
   if (!expr) return null;
   const parts = splitPlus(expr);
   if (parts.length === 0) return null;
@@ -155,7 +177,10 @@ function pathValue(expr: string | null | undefined, consts: Map<string, string>)
   for (const part of parts) {
     const v = stringValue(part, consts);
     if (v !== null) out += v;
-    else if (/^[A-Za-z_]\w*$/.test(part) && /\/$/.test(out)) out += `{${part}}`;
+    else if (/^[A-Za-z_]\w*$/.test(part) && /\/$/.test(out)) {
+      out += `{${part}}`;
+      names?.push(part);
+    }
     else return null;
   }
   return out;
