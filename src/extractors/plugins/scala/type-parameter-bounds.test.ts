@@ -17,11 +17,11 @@ sealed trait Command
 final case class Transfer(id: Int) extends Command
 
 class Queue {
-  def insertParams(cmds: NonEmptyList[Command]): List[String] = Nil
-  def insertParams(cmd: Command): String = ""
+  def enqueue(cmds: NonEmptyList[Command]): List[String] = Nil
+  def enqueue(cmd: Command): String = ""
 
-  def send[A <: Command](command: A): String = insertParams(command)
-  def sendAll(commands: NonEmptyList[Command]): List[String] = insertParams(commands)
+  def send[A <: Command](command: A): String = enqueue(command)
+  def sendAll(commands: NonEmptyList[Command]): List[String] = enqueue(commands)
   def echo[+B, C <: B: Ordering](value: C, other: B): String = ""
 }
 `,
@@ -30,10 +30,10 @@ class Queue {
   afterAll(() => scan.done());
 
   const target = (caller: string) =>
-    scan.summary.symbolLinks.find((l) => l.sourceSymbol.startsWith(`Queue.${caller}`) && l.callName === "insertParams")?.targetSymbol;
+    scan.summary.symbolLinks.find((l) => l.sourceSymbol.startsWith(`Queue.${caller}`) && l.callName === "enqueue")?.targetSymbol;
 
   it("reads a parameter typed by a bounded type parameter as its bound", () => {
-    expect(target("send")).toBe("Queue.insertParams(Command)");
-    expect(target("sendAll")).toBe("Queue.insertParams(NonEmptyList[Command])");
+    expect(target("send")).toBe("Queue.enqueue(Command)");
+    expect(target("sendAll")).toBe("Queue.enqueue(NonEmptyList[Command])");
   });
 });
