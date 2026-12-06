@@ -80,6 +80,12 @@ const QUALIFIER = String.raw`(?:[A-Za-z_]\w*(?:<[^<>;()]*>)?::)*`;
 /** One character of a return type: the word `operator` starts a name (a conversion operator's), never a return type. */
 const RETURN_CHAR = String.raw`(?:(?!(?<!\w)operator\b)[\w:<>,*&\s])`;
 /** The defined name: an identifier, a destructor, an operator (`operator==`, or a conversion `operator std::string`). */
+/**
+ * A parameter list that may hold a nested declarator in parentheses (`void (*fn)(int)`, `const char (&name)[8]`): a
+ * parenthesis opening on `*` or `&`, one level deep, without the list's outer pair. Any other nested parenthesis
+ * (`m_part(MOVE(part)) {` in a member-initializer list) is no parameter.
+ */
+const PARAMS = String.raw`(?:[^()]|\(\s*[*&][^()]*\)(?:\s*\([^()]*\))?)*`;
 const NAME = String.raw`(?!(?:constexpr|consteval|requires|decltype|noexcept|alignas|static_assert)\b)(~?[A-Za-z_]\w*|operator\s+(?:(?:const|unsigned|signed|long|short|typename)\s+)*(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?(?:\s*[*&]+)?(?:\s*\[\])?|operator\s*(?:\(\)|\[\]|[^\s\w(]+))`;
 
 
@@ -282,14 +288,14 @@ export const cppSpec: RegexLangSpec = {
     {
       // Definitions: `[modifiers] [return] Name(...)` or `ns::Class::Name(...)`
       // followed by `{` or `:` (member-init list) on the same line.
-      pattern: new RegExp(String.raw`^\s*(?!\s)${NOT_A_STATEMENT}${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*\([^)]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
+      pattern: new RegExp(String.raw`^\s*(?!\s)${NOT_A_STATEMENT}${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*\(${PARAMS}\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
       isExported: (line) => !/^\s*static\b/.test(line),
       isAsync: () => false,
       accept: definitionAt(CPP_CODE),
     },
     {
       // An explicit specialization (`template<> void Run<Player>(Player& x) {`): the template arguments follow the name.
-      pattern: new RegExp(String.raw`^\s*template\s*<\s*>\s*${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*<[^;(){}]*>\s*\([^)]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
+      pattern: new RegExp(String.raw`^\s*template\s*<\s*>\s*${MODIFIERS}(?:${RETURN_CHAR}+?[*&\s>])?${QUALIFIER}${NAME}\s*<[^;(){}]*>\s*\(${PARAMS}\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|:[^;:])`),
       isExported: (line) => !/^\s*static\b/.test(line),
       isAsync: () => false,
       accept: definitionAt(CPP_CODE),

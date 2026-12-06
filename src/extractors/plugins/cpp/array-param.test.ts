@@ -41,6 +41,13 @@ describe("C++ array-reference parameters", () => {
     expect(cppSpec.parseParam!("Car cars[4]")).toMatchObject({ name: "cars", type: "Car" });
   });
 
+  it("reads a signature with a nested parenthesis where only the patterns read it (function pointer, array reference)", () => {
+    const src = "struct Car { int id; };\nvoid apply(void (*fn)(int), int n) { }\nvoid paint(const char (&name)[8], int n) { }\ntemplate <> void paint<Car>(Car (&cars)[2], int n) { }\nvoid run() { }\n";
+    const names = extractWithRegex(src, "club.cc", "cpp").functions.map((f) => `${f.name}@${f.line}`);
+    expect(names).toEqual(["apply@2", "paint@3", "paint@4", "run@5"]);
+    expect(extractWithRegex(src, "club.cc", "cpp").functions[1]!.params.map((p) => p.type)).toEqual(["const char[]", "int"]);
+  });
+
   it("picks the array overload for a string literal and never for a Car", () => {
     for (const src of [SRC, PLAIN]) {
       const links = buildSymbolLinks([extractWithRegex(src, "club.cc", "cpp", undefined, readCpp(src))]);
