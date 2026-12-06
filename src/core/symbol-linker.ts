@@ -40,6 +40,7 @@ import { isExternalImportSource, importResolveContext as buildImportResolveConte
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
 import { receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
+import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
 import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
@@ -9085,6 +9086,10 @@ function resolveCallToDefinitionBody(
         const chainType = parts.length > 2 && !call.receiverType ? chainReceiverType(ctx, analysis, sourceFile, sourceSymbol, call) : null;
         const declared = (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
           ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2));
+        // A receiver declared with a library's or the language's own type (`absl::string_view`, `String`) names no
+        // class the typed strategies read: the project's unique method of the leaf is a namesake.
+        const libraryDeclared = declared === null && parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) &&
+          !!receiverDeclaredLibrary(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), call);
         const tgtClass = entry.def.name.includes(".") ? entry.def.name.split(".")[0]! : null;
         const declEntry = declared ? classEntryFor(classCatalog.get(declared), sourceFile) : undefined;
         // An extension method is called on a type that does not declare it
@@ -9120,7 +9125,7 @@ function resolveCallToDefinitionBody(
         const qualifiedAway = !!tgtClass && parts.length >= 3 && parts[parts.length - 2] === tgtClass && !parts.some((p) => p.includes("(")) &&
           declared === null && !shadowedLocally(ctx, analysis, sourceSymbol, head) &&
           qualifiedElsewhere(ctx, entry.file, parts.slice(0, -1).join("."), tgtClass, sourceFile, analysis);
-        const contradicted = foreignModule || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        const contradicted = foreignModule || (libraryDeclared && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);
@@ -9388,6 +9393,43 @@ function receiverDeclaredType(
     if (prop?.type) return asDeclared(prop.type);
   }
   return null;
+}
+
+/** Declared types that stand for any value (a dynamic or inferred receiver): never a library's type. */
+const DYNAMIC_TYPES: ReadonlySet<string> = new Set(["any", "Any", "unknown", "object", "Object", "this", "Self", "self", "var", "auto", "dynamic", "id", "nullptr", "null", "undefined", "void", "Void", "None", "nil"]);
+
+/**
+ * The leaf of the type `head` is DECLARED with where that type is a library's or the language's own: a builtin
+ * the plugin lists (`String`, `string_view`) that no project class, alias or typedef spells. Such a receiver
+ * dispatches to that type, so a project method of the called name is a namesake, never its.
+ */
+function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, head: string, call: CallInfo): string | null {
+  // Of several overloads of the caller's name, the one whose span holds the call declares the head; none that does, no fact.
+  const dotAt = sourceSymbol.indexOf(".");
+  const named = functionsNamed(ctx, analysis).get(sourceSymbol);
+  const spelled: FunctionRow[] = named ?? (dotAt > 0
+    ? analysis.classes.filter((c) => c.name === sourceSymbol.slice(0, dotAt)).flatMap((c) => c.methods ?? []).filter((m) => m.name === sourceSymbol.slice(dotAt + 1))
+    : []);
+  const holding = spelled.length > 1 ? spelled.filter((f) => f.line <= call.line && call.line <= f.endLine) : spelled;
+  if (holding.length !== 1) return null;
+  const callable = holding[0]!;
+  let raw: string | undefined;
+  const local = callable?.localTypes?.find((l) => l.name === head);
+  if (local) raw = local.soft ? undefined : local.type;
+  else {
+    const param = callable?.params?.find((p) => p.name === head);
+    if (param) raw = param.typeAsWritten ?? param.type ?? undefined;
+    else {
+      const dot = sourceSymbol.indexOf(".");
+      raw = dot > 0 ? analysis.classes.find((c) => c.name === sourceSymbol.slice(0, dot))?.properties?.find((p) => p.name === head)?.type ?? undefined : undefined;
+    }
+  }
+  if (!raw || receiverTypeName(raw, analysis.language)) return null;
+  const leaf = raw.replace(/<.*$/s, "").replace(/\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b/g, "").replace(/[&*?!\s]+/g, "").split(/::|\./).pop() ?? "";
+  if (!/^[A-Za-z_$][\w$]*$/.test(leaf) || DYNAMIC_TYPES.has(leaf) || !isBuiltinType(leaf, analysis.language as Language)) return null;
+  if (ctx.classCatalog.has(leaf)) return null;
+  const aliases = (ctx.aliasNames ??= new Set(ctx.analyses.flatMap((a) => (a.typeAliases ?? []).map((t) => t.name.split(/::|\./).pop()!))));
+  return aliases.has(leaf) ? null : leaf;
 }
 
 type FunctionRow = FileAnalysis["functions"][number];
