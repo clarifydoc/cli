@@ -15227,8 +15227,10 @@ function methodBesideClass(
   const qualified = `${className}.${method}`;
   const files = ctx.qualifiedDefs.get(nameKey(language, qualified));
   if (!files) return null;
-  // A field of the declared type (`Annotations`) is the name: a namesake's method of it is no part of this type.
-  if (ctx.classAt.get(memberKey(classFile, className))?.properties.some((p) => p.name === method)) return null;
+  // A field of the declared type (`Annotations`) is the name: a method of it in another directory is a namesake's, no
+  // part of this type. A part beside the declaration still counts (a Rust `impl` in a sibling module may declare a getter
+  // named like its field).
+  const holdsField = ctx.classAt.get(memberKey(classFile, className))?.properties.some((p) => p.name === method) === true;
   const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
   const projectId = ctx.projectOf.get(classFile);
   const family = extensionFamily(classFile);
@@ -15241,7 +15243,7 @@ function methodBesideClass(
     // A class inside an anonymous namespace is its own file's: never a part of the type another file declares.
     if (part?.fileLocal) return false;
     if (f.slice(0, f.lastIndexOf("/") + 1) === dir) return true;
-    if (!part) return false;
+    if (!part || holdsField) return false;
     // A part implementing an interface for the type may come from any sub-project (Rust `impl Trait for T` in
     // the crate that defines `Trait`).
     return ctx.projectOf.get(f) === projectId || (part.extension === true && part.implements.length > 0);
