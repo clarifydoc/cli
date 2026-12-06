@@ -212,3 +212,24 @@ describe("a library namespace written before a static call does not take a proje
     expect(rows(summary, /League\.Garage\.File\.Exists$/)).toEqual(["Run.cs:3 League.Garage.File.Exists -> File.cs"]);
   });
 });
+
+describe("a value chain through a property named like its type is not a namespace", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Player.cs": "namespace League.Squad { public class Player { public void Transfer() {} } }\n",
+      "Club.cs": "namespace League.Squad { public class Club { public Player Player { get; set; } } }\n",
+      "Run.cs": [
+        "namespace App { public class Run {",
+        "  public void Go(object o) { var x = Lookup.Find(o); x.Player.Transfer(); }",
+        "} }",
+      ].join("\n"),
+    }));
+  }, 60_000);
+  afterAll(() => done());
+
+  it("x.Player.Transfer keeps its link to the project class", () => {
+    expect(rows(summary, /x\.Player\.Transfer$/)).toEqual(["Run.cs:2 x.Player.Transfer -> Player.cs"]);
+  });
+});

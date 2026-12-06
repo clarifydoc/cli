@@ -8324,8 +8324,10 @@ function resolveCallToDefinitionBody(
         // project class of that simple name, whatever unique member the project's namesake declares.
         const importedLibraryType = !!declared && importedLibraryClassIn(ctx, analysis, declared);
         // A class written through a namespace or package that is no project's (`System.IO.File.Exists`) is that
-        // library's, never the project's namesake `File`.
+        // library's, never the project's namesake `File`. A head that is a value (a local, a parameter, or a receiver
+        // with a declared type) is no namespace: `x.Player.Transfer` keeps the type its property is named after.
         const qualifiedAway = !!tgtClass && parts.length >= 3 && parts[parts.length - 2] === tgtClass && !parts.some((p) => p.includes("(")) &&
+          declared === null && !shadowedLocally(ctx, analysis, sourceSymbol, head) &&
           qualifiedElsewhere(ctx, entry.file, parts.slice(0, -1).join("."), tgtClass, sourceFile, analysis);
         const contradicted = foreignModule || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
