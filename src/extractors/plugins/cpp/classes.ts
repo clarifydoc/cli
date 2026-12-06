@@ -319,7 +319,7 @@ function templateHeads(lines: readonly string[], valueOnly = false): TemplateHea
  * pack, no default) that no function parameter's type mentions (`template <auto Fn, class... A> auto bind(A&&... a)`: `Fn` is
  * never deduced, so only a call writing template arguments reaches it). A non-type parameter (`size_t N`) is left out: an
  * array bound the parameter's text drops may deduce it. A member, an explicit specialization and a head separated from its
- * function by a `;`, `{` or `}` are left alone.
+ * function by a `;`, `{` or `}` are left alone. The same head states `FunctionInfo.templateParameterKinds`.
  */
 export function markNonDeducibleTemplates(lines: readonly string[], fns: readonly FunctionInfo[]): void {
   const heads = templateHeads(lines, true);
@@ -336,7 +336,25 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
       return !!name && !/^(?:class|typename|auto|int|bool|size_t|char|long|unsigned)$/.test(name) && !new RegExp(String.raw`(?<![\w:.])${escapeRegex(name)}(?!\w)`).test(written);
     });
     if (required) fn.requiresTemplateArgs = true;
+    if (head.parts.length > 0) fn.templateParameterKinds = head.parts.map(templateParameterKind);
   }
+  // A plain function beside a template of its name (`int twin(int)` after `template <class T> int twin(T)`) is stated no template
+  // (`[]`) where the code line before it ends a declaration: not after a preprocessor line (a twin under `#else` shares the head
+  // above the `#if`), a head the reading missed or an attribute line.
+  const templated = new Set(fns.filter((f) => f.templateParameterKinds && !f.name.includes(".")).map((f) => f.name));
+  for (const fn of fns) {
+    if (fn.templateParameterKinds || fn.name.includes(".") || !templated.has(fn.name)) continue;
+    let k = fn.line - 2;
+    while (k >= 0 && /^\s*(?:\/\/.*|\/\*.*\*\/\s*|\*.*)?$/.test(lines[k]!)) k--;
+    if (k < 0 || /[};]\s*(?:\/\/.*)?$/.test(lines[k]!)) fn.templateParameterKinds = [];
+  }
+}
+
+/** The kind of one template parameter's declaration (`class T` type, `auto Fn` and `size_t N` value, `class... A` pack). */
+function templateParameterKind(part: string): "type" | "value" | "pack" | "template" {
+  if (/\btemplate\s*</.test(part)) return "template";
+  if (/\.\.\./.test(part)) return "pack";
+  return /^\s*(?:typename|class)\b/.test(part) ? "type" : "value";
 }
 
 /**

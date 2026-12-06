@@ -1407,6 +1407,13 @@ export interface CallExtractionHooks {
    */
   misfitCheckedParam?(typeAsWritten: string): boolean;
   /**
+   * What a template argument a call writes (`CallInfo.templateArgs`, as written) is: a `type` (`std::string`, `int`, `Box<T>`), a
+   * `value` (`&kick`, `3`, `true`) or null where it cannot tell (a bare name may be a constant or a type). With
+   * `FunctionInfo.templateParameterKinds`, a call writing template arguments no longer reaches a function whose head cannot
+   * take them.
+   */
+  templateArgumentKind?(written: string): "type" | "value" | null;
+  /**
    * Whether a parameter written so is a pointer to const (`const Car*` true, `Car*` false, `Car` or `const Car&` null: no
    * pointer), the linker's way to tell two overloads apart that differ only there (`CallInfo.argPointee`). Unset: no
    * overload is told apart by the constness of a pointee.

@@ -81,3 +81,14 @@ export function cppPointeeConst(written: string): boolean | null {
   if (stars.length !== 2 || /[&\[]/.test(bare) || /[^\s\w]/.test(stars[1]!) || stars[1]!.split(/\s+/).some((w) => w !== "" && !/^(?:const|volatile|restrict|__restrict|__restrict__)$/.test(w))) return null;
   return /\bconst\b/.test(stars[0]!);
 }
+
+/**
+ * What a template argument written in a call is: a value (`&kick`, `3`, `-1`, `true`, `nullptr`, a character or string literal), a
+ * type (a primitive, a template-id, a pointer or reference), or null for a bare or qualified name (a constant or a type).
+ */
+export function cppTemplateArgumentKind(written: string): "type" | "value" | null {
+  const t = written.trim();
+  if (/^(?:&|-?\d|"|'|true$|false$|nullptr$)/.test(t)) return "value";
+  if (/^(?:(?:const|volatile|unsigned|signed)\s+)*(?:int|long|short|char|float|double|bool|void|auto|wchar_t|size_t|u?int\d+_t)\b/.test(t) || /[<*&]/.test(t)) return "type";
+  return null;
+}

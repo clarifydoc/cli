@@ -1881,7 +1881,7 @@ function typesWithValueSupertypes(types: TypeHierarchy, calls: { valueSupertypes
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -1902,6 +1902,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(enclosed ? { enclosed: true as const } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
+      ...(fn.templateParameterKinds ? { templateKinds: fn.templateParameterKinds } : {}),
       ...(generics ? { typeParameters: generics } : {}),
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
       ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
@@ -2063,6 +2064,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let fits = overloadsFitting(list, { count: n });
     // A function with a template parameter nothing deduces is no candidate for a call writing no template arguments, beside one that can be called without.
     if (!site.call.templateArgs && fits.some((o) => o.requiresTemplateArgs) && fits.some((o) => !o.requiresTemplateArgs)) fits = fits.filter((o) => !o.requiresTemplateArgs);
+    // A call writing template arguments reaches only a function whose template head can take them (a function the plugin states
+    // no parameters for, `templateParameterKinds: []`, never does, nor `bind_front<&Fn>(s)` the overload whose head is `class F, class... A`), when one is left.
+    const argKind = site.call.templateArgs && fits.length > 1 ? pluginFor(analysisAt.get(fits[0]!.file)?.language as Language)?.calls?.templateArgumentKind : undefined;
+    if (site.call.templateArgs && argKind) {
+      const kinds = site.call.templateArgs.map(argKind);
+      const takes = (o: Overload): boolean => {
+        if (o.specializedOn) return true;
+        if (!o.templateKinds) return true;
+        const pack = o.templateKinds.indexOf("pack");
+        return kinds.every((k, i) => {
+          if (i >= o.templateKinds!.length) return pack >= 0;
+          const declared = i >= pack && pack >= 0 ? "pack" : o.templateKinds![i]!;
+          return k === null || declared === "pack" || declared === "template" || declared === k;
+        });
+      };
+      const takers = fits.filter(takes);
+      if (takers.length > 0 && takers.length < fits.length) fits = takers;
+    }
     // A call writing its template arguments (`convert<int>(x)`) reaches the explicit specialization naming them, else the primary template.
     const written = site!.call.templateArgs;
     if (written && fits.length > 1 && fits[0]!.explicit && fits[0]!.typeKey) {

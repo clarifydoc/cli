@@ -71,9 +71,8 @@ describe("a template parameter nothing deduces (E-575)", () => {
       const lines = NON_DEDUCIBLE.split("\n");
       const at = (caller: string, name: string) => scan.summary.symbolLinks!.filter((l) => l.sourceSymbol === caller && l.callName === name).map((l) => `${lines[l.targetLine - 1]!.slice(0, 30).trim()} ${l.confidence}`);
       expect(at("plain", "pass_front")).toEqual(["template <class F, class... A> EXTRACTED"]);
-      // Decoy: the call writing its template arguments keeps both candidates.
-      expect(at("named", "pass_front").length).toBe(1);
-      expect(at("named", "pass_front")[0]).toContain("AMBIGUOUS");
+      // The call writing its template arguments (`<&kick>`, a value) reaches the overload whose head takes one (`auto Fn`).
+      expect(at("named", "pass_front")).toEqual(["template <auto Fn, class... A> EXTRACTED"]);
       expect(at("seeded", "forge")).toEqual(["int forge(int seed) { return s EXTRACTED"]);
       expect(at("written", "forge").length).toBe(1);
       expect(at("written", "forge")[0]).toContain("template <class T> T forge()");

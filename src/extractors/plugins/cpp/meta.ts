@@ -5,7 +5,7 @@ import { cppSpec } from "./index.js";
 import { nativePackages } from "./packages.js";
 import { C_BUILTINS } from "../c/meta.js";
 import { cppManifest } from "./manifest.js";
-import { cppOverloadTypeKey, cppPointeeConst } from "./arg-kinds.js";
+import { cppOverloadTypeKey, cppPointeeConst, cppTemplateArgumentKind } from "./arg-kinds.js";
 import { cFamilyReachability } from "../shared/c-family-reachability.js";
 import { cppGrpcService } from "../shared/grpc-stubs.js";
 import { isObjcHeader } from "../shared/objc-header.js";
@@ -49,6 +49,6 @@ export const cppMeta: LanguagePluginMeta = {
   // file only.
   // The parse states each call's argument count and kinds (`CallInfo.argCount`/`argKinds`); the linker chooses among
   // same-named definitions by them. No tree-sitter reading, so no call node types.
-  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: cppOverloadTypeKey, conversionRanks: true, convertsTo: { basic_string: ["string_view"] }, convertsAmong: ["boolean", "char", "uchar", "short", "ushort", "int", "uint", "long", "ulong", "float", "double"], signedTwin: { uchar: "char", ushort: "short", uint: "int", ulong: "long" }, placeholderType: (key) => key === "auto" || key.startsWith("decltype"), bracedListType: (written) => /^(?:const\s+)?(?:::)?(?:std::)?initializer_list\s*</.test(written), misfitCheckedParam: (written) => written.trimEnd().endsWith("*"), pointeeConst: cppPointeeConst, knownForeignType: () => true, hidesInheritedOverloads: true, explicitSpecializations: true },
+  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: cppOverloadTypeKey, conversionRanks: true, convertsTo: { basic_string: ["string_view"] }, convertsAmong: ["boolean", "char", "uchar", "short", "ushort", "int", "uint", "long", "ulong", "float", "double"], signedTwin: { uchar: "char", ushort: "short", uint: "int", ulong: "long" }, placeholderType: (key) => key === "auto" || key.startsWith("decltype"), bracedListType: (written) => /^(?:const\s+)?(?:::)?(?:std::)?initializer_list\s*</.test(written), misfitCheckedParam: (written) => written.trimEnd().endsWith("*"), pointeeConst: cppPointeeConst, templateArgumentKind: cppTemplateArgumentKind, knownForeignType: () => true, hidesInheritedOverloads: true, explicitSpecializations: true },
   projectPasses: [cppHeaderPairsPass, cppDeclaredDefaultsPass],
 };
