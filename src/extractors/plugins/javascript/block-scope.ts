@@ -22,10 +22,13 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
-const memo = (node: Node) => {
-  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() };
-  return cache;
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> }
+/** One memo per tree, dropped with it: a tree object never reads another file's facts. */
+const memos = new WeakMap<object, ScopeMemo>();
+const memo = (node: Node): ScopeMemo => {
+  let m = memos.get(node.tree);
+  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() });
+  return m;
 };
 
 /**

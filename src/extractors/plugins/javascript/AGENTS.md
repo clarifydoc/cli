@@ -157,6 +157,7 @@ A wrapper's own routes and a callback written in place take the wrapper's mounts
 ## Gotchas
 
 - Plugins keep no module state: one process analyzes many projects.
+  The scope memo of [block-scope.ts](block-scope.ts) and the known-names, project-imports and module-flow memos of [value-flow.ts](value-flow.ts) are `WeakMap`s keyed by the file's tree, so a memo lives and dies with its tree and no `let` cache holds the last file's facts.
 - Do not add lazily-created cache properties to tree-sitter nodes; keep per-file data in `Map<node.id, value>` memos.
 - A decoy is as important as a link: a namesake class, object, guard or constant of another file must never bind (see the "never a leaf-name guess" rules above).
 - Bump `EXTRACTOR_VERSION` for any change in output for the same bytes.

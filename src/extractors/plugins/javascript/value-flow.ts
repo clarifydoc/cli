@@ -158,11 +158,11 @@ interface ModuleFlow {
 /** Parameter types that hold data, never a function: such a parameter's value is not followed. */
 const DATA_TYPE = /^(?:string|number|boolean|bigint|symbol|null|undefined|never|void|Date|Error|RegExp|Buffer|Uint8Array|Request|Response)\b|\[\]$|^(?:Array|Record|Promise|Set|Map)</;
 
-let knownTree: Tree | null = null;
-let knownMemo: Set<string> = new Set();
+const knownMemo = new WeakMap<Tree, Set<string>>();
 /** The names a file can bind to a function, read once per tree: the module flow and every class field's flow share it. */
 function knownNamesOf(tree: Tree): Set<string> {
-  if (tree === knownTree) return knownMemo;
+  const cached = knownMemo.get(tree);
+  if (cached) return cached;
   const out = new Set<string>();
   for (const st of tree.rootNode.namedChildren) {
     if (st.type !== "import_statement") continue;
@@ -179,15 +179,14 @@ function knownNamesOf(tree: Tree): Set<string> {
       if (value && (isFunctionLike(value) || (value.type === "call_expression" && value.childForFieldName("function")?.text === "require"))) out.add(name.text);
     }
   }
-  knownTree = tree;
-  knownMemo = out;
+  knownMemo.set(tree, out);
   return out;
 }
-let importsTree: Tree | null = null;
-let importsMemo: Set<string> = new Set();
+const importsMemo = new WeakMap<Tree, Set<string>>();
 /** Lower-case names a file imports from its own project (`./store`, `../state`, `@/state`): the objects other modules hand it. */
 function projectImportsOf(tree: Tree): Set<string> {
-  if (tree === importsTree) return importsMemo;
+  const cached = importsMemo.get(tree);
+  if (cached) return cached;
   const out = new Set<string>();
   for (const st of tree.rootNode.namedChildren) {
     if (st.type !== "import_statement") continue;
@@ -197,16 +196,15 @@ function projectImportsOf(tree: Tree): Set<string> {
     if (!clause) continue;
     for (const id of clause.descendantsOfType("identifier")) if (id && /^[a-z_$]/.test(id.text)) out.add(id.text);
   }
-  importsTree = tree;
-  importsMemo = out;
+  importsMemo.set(tree, out);
   return out;
 }
-let memoTree: Tree | null = null;
-let memo: ModuleFlow | null = null;
+const flowMemo = new WeakMap<Tree, ModuleFlow>();
 
 /** Module-scope names (declared at the top level with no function value), and what the file's own code writes to them. */
 export function moduleFlowOf(tree: Tree): ModuleFlow {
-  if (tree === memoTree && memo) return memo;
+  const cached = flowMemo.get(tree);
+  if (cached) return cached;
   const names = new Set<string>();
   for (const st of tree.rootNode.namedChildren) {
     const decl = st.type === "export_statement" ? st.namedChildren.find((c) => c.type === "lexical_declaration" || c.type === "variable_declaration") ?? st : st;
@@ -232,9 +230,9 @@ export function moduleFlowOf(tree: Tree): ModuleFlow {
     }
   }
   flow.finish();
-  memoTree = tree;
-  memo = { facts: dedupe(flow.facts), names, written, known };
-  return memo;
+  const flowOf: ModuleFlow = { facts: dedupe(flow.facts), names, written, known };
+  flowMemo.set(tree, flowOf);
+  return flowOf;
 }
 
 /** Whether a function around `node` declares `name` (a parameter or a local), so an assignment is not the module's. */
