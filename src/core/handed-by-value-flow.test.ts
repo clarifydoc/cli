@@ -1,0 +1,79 @@
+import { describe, it, expect } from "vitest";
+import { buildSymbolLinks } from "./symbol-linker.js";
+import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink, ValueFlowFact } from "../types/analysis.js";
+
+const call = (name: string, line: number, extra: Partial<CallInfo> = {}): CallInfo => ({ name, kind: "internal", target: null, line, ...extra });
+const param = (name: string) => ({ name, type: null }) as never;
+const fn = (name: string, line: number, calls: CallInfo[] = [], extra: Partial<FunctionInfo> = {}, endLine = line): FunctionInfo =>
+  ({ name, line, endLine, params: [], calls, returnType: null, isAsync: false, isExported: true, decorators: [], ...extra });
+const file = (filePath: string, functions: FunctionInfo[]): FileAnalysis =>
+  ({ filePath, projectId: "root", language: "javascript", functions, classes: [], imports: [], exports: [], routes: [], dataSources: [] }) as unknown as FileAnalysis;
+const arg = (callName: string, line: number, index: number, name: string): ValueFlowFact => ({ kind: "arg", call: callName, line, index, from: { name } });
+const from = (links: SymbolLink[], sourceSymbol: string, callName: string) => links.filter((l) => l.sourceSymbol === sourceSymbol && l.callName === callName);
+
+describe("the handed-parameter rule follows the arguments the calls state", () => {
+  it("links a helper handed through calls that state it, however many (a .call hand-off included)", () => {
+    // `startMatch` declares `whistle` and hands it to `playMatch.call(null, 1, whistle)`, which hands it on four calls down;
+    // `endMatch(n, whistle)` calls its parameter.
+    const script = file("src/kickoff.js", [
+      fn("startMatch", 1, [call("playMatch.call", 3), call("whistle", 3, { passed: "argument" })], {
+        valueFlow: [{ kind: "copy", from: { name: "whistle" }, to: { name: "<arg@3#0>" }, line: 3 }, arg("playMatch.call", 3, 2, "<arg@3#0>")],
+      }, 4),
+      fn("whistle", 2),
+      fn("playMatch", 5, [call("stepMatch", 5)], { params: [param("n"), param("cb")], valueFlow: [arg("stepMatch", 5, 1, "cb")] }),
+      fn("stepMatch", 6, [call("checkMatch.call", 6)], { params: [param("n"), param("cb")], valueFlow: [arg("checkMatch.call", 6, 2, "cb")] }),
+      fn("checkMatch", 7, [call("scoreMatch", 7)], { params: [param("n"), param("cb")], valueFlow: [arg("scoreMatch", 7, 1, "cb")] }),
+      fn("scoreMatch", 8, [call("endMatch", 8)], { params: [param("n"), param("cb")], valueFlow: [arg("endMatch", 8, 1, "cb")] }),
+      fn("endMatch", 9, [call("whistle", 9)], { params: [param("n"), param("whistle")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "endMatch", "whistle")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+
+  it("states no link four calls down where the calls state nothing (the hop count stays)", () => {
+    const script = file("src/kickoff.js", [
+      fn("startMatch", 1, [call("playMatch", 3), call("whistle", 3, { passed: "argument" })], {}, 4),
+      fn("whistle", 2),
+      fn("playMatch", 5, [call("stepMatch", 5)], { params: [param("n"), param("cb")] }),
+      fn("stepMatch", 6, [call("checkMatch", 6)], { params: [param("n"), param("cb")] }),
+      fn("checkMatch", 7, [call("scoreMatch", 7)], { params: [param("n"), param("cb")] }),
+      fn("scoreMatch", 8, [call("endMatch", 8)], { params: [param("n"), param("cb")] }),
+      fn("endMatch", 9, [call("whistle", 9)], { params: [param("n"), param("whistle")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "endMatch", "whistle")).toHaveLength(0);
+  });
+
+  it("does not link a holder every call hands another value", () => {
+    // `warmUp` reaches `playFriendly` within two calls but hands it its own `extra`, never the helper.
+    const script = file("src/league.js", [
+      fn("openLeague", 1, [call("warmUp", 3)], {}, 4),
+      fn("anthem", 2),
+      fn("warmUp", 5, [call("playFriendly", 5)], { params: [param("n"), param("extra")], valueFlow: [arg("playFriendly", 5, 1, "extra")] }),
+      fn("playFriendly", 6, [call("anthem", 6)], { params: [param("n"), param("anthem")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "playFriendly", "anthem")).toHaveLength(0);
+  });
+
+  it("keeps the link when one call of the holder hands the helper", () => {
+    const script = file("src/cup.js", [
+      fn("openCup", 1, [call("warmUp", 3), call("anthem", 3, { passed: "argument" })], { valueFlow: [arg("warmUp", 3, 1, "anthem")] }, 4),
+      fn("anthem", 2),
+      fn("warmUp", 5, [call("playFriendly", 5), call("playFriendly", 6)], {
+        params: [param("n"), param("cb"), param("extra")],
+        valueFlow: [arg("playFriendly", 5, 1, "cb"), arg("playFriendly", 6, 1, "extra")],
+      }),
+      fn("playFriendly", 7, [call("anthem", 7)], { params: [param("n"), param("anthem")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "playFriendly", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+
+  it("keeps the link where a call states nothing about the formal", () => {
+    // `warmUp` hands `playFriendly` something the facts do not follow (a spread): within two calls, the hop count decides.
+    const script = file("src/cup.js", [
+      fn("openCup", 1, [call("warmUp", 3)], {}, 4),
+      fn("anthem", 2),
+      fn("warmUp", 5, [call("playFriendly", 5)], { params: [param("n")] }),
+      fn("playFriendly", 7, [call("anthem", 7)], { params: [param("n"), param("anthem")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "playFriendly", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+});

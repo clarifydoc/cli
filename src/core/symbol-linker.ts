@@ -26,6 +26,8 @@ import {
   type InteractiveElementInfo,
   type ModuleBindingInfo,
   type NamespaceAliasInfo,
+  type ValueCell,
+  type ValueFlowFact,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
@@ -4651,8 +4653,10 @@ interface NestedScopes {
   functionsByName: Map<string, ScopeNode[]>;
   /** The callables by the leaf of their name (`Club.play` under `play`); built on the first `handsDown` reach. */
   byLeaf?: Map<string, ScopeNode[]>;
-  /** The leaf names a helper's declaring chain reaches (`handsDown`), per helper and called name. */
-  handsDownReach?: Map<ScopeNode, Map<string, Set<string>>>;
+  /** The calls of the file by the leaf of the function they run (`calledByLeaf`), built on first use. */
+  callsByLeaf?: Map<string, Array<{ fn: FunctionInfo; call: CallInfo; skip: number }>>;
+  /** What a helper's declaring chain hands down (`handsDown`), per helper and called name. */
+  handsDownReach?: Map<ScopeNode, Map<string, HandedReach>>;
   /** Built on the first `spanningNodes` query. */
   index?: { order: Map<ScopeNode, number>; levels: Map<ScopeNode | null, { sorted: ScopeNode[]; maxEnd: number[] }> };
 }
@@ -4772,10 +4776,141 @@ function spanHolds(span: NonNullable<FunctionInfo["localTo"]>, call: CallInfo): 
 
 /**
  * How many calls from a function declaring an inner helper may lead to the function whose parameter holds it
- * (`nestedDefinition`): two, or three when a declarer hands the helper's name on as an argument or attribute.
+ * (`nestedDefinition`) where the calls state nothing about their arguments: two, or three when a declarer hands the
+ * helper's name on as an argument or attribute. A call whose stated arguments (`ValueFlowFact` `arg`) hand the helper
+ * on, or a copy of it, costs none.
  */
 const HANDS_DOWN_HOPS = 2;
 const HANDS_DOWN_HOPS_NAMED = 3;
+
+/** What the functions a helper's declarers call hand down: the leaf names they reach, and the names that hold the helper per function. */
+interface HandedReach {
+  reached: Set<string>;
+  holders: Map<FunctionInfo, Set<string>>;
+  /** Per holder, whether every call of it states another value (`handedOther`). */
+  other: Map<FunctionInfo, boolean>;
+}
+
+/** The leaf of a callable's name (`Browser.show`, `self:show`, `Club#show` → `show`). */
+function leafOfName(s: string): string {
+  return s.slice(Math.max(s.lastIndexOf("."), s.lastIndexOf(":"), s.lastIndexOf("#")) + 1);
+}
+
+/**
+ * A call spelled through the function's own `call` (`run.call(this, x)`): the name of the function it runs, and how many
+ * leading arguments are no formal's (the receiver). `apply` hands its arguments as one list and states none.
+ */
+function throughCall(name: string): { name: string; skip: number } | null {
+  if (name.endsWith(".call") && name.length > 5) return { name: name.slice(0, -5), skip: 1 };
+  return name.endsWith(".apply") && name.length > 6 ? null : { name, skip: 0 };
+}
+
+/** The names `fn` holds a value under once `held` does: a plain copy of one is another. */
+function growHolders(fn: FunctionInfo, held: Set<string>): boolean {
+  let grew = false;
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const f of fn.valueFlow ?? []) {
+      if (f.kind !== "copy" || f.from.member !== undefined || f.from.module || f.to.member !== undefined || f.to.module || !held.has(f.from.name) || held.has(f.to.name)) continue;
+      held.add(f.to.name);
+      changed = grew = true;
+    }
+  }
+  return grew;
+}
+
+type ArgFact = Extract<ValueFlowFact, { kind: "arg" }>;
+const argFactsOf = new WeakMap<FunctionInfo, Map<string, ArgFact[]>>();
+
+/** The `arg` facts a function states for its call `c` (`ValueFlowFact`), indexed once per function by line and call name. */
+function argumentFacts(fn: FunctionInfo, c: CallInfo): readonly ArgFact[] {
+  let byCall = argFactsOf.get(fn);
+  if (!byCall) {
+    byCall = new Map();
+    for (const f of fn.valueFlow ?? []) {
+      if (f.kind !== "arg" || f.name !== undefined) continue;
+      const key = `${f.line}\0${f.call}`;
+      const list = byCall.get(key);
+      if (list) list.push(f);
+      else byCall.set(key, [f]);
+    }
+    argFactsOf.set(fn, byCall);
+  }
+  return byCall.get(`${c.line}\0${c.name}`) ?? [];
+}
+
+/** The cell `fn`'s facts state at argument `index` of its call `c`, undefined where no fact does (a spread, a literal, an expression the plugin does not follow). */
+function statedArgument(fn: FunctionInfo, c: CallInfo, index: number): ValueCell | undefined {
+  return argumentFacts(fn, c).find((f) => f.index === index)?.from;
+}
+
+/**
+ * What the declarers of a helper hand down, by value flow where the calls state their arguments. From each function that
+ * declares the helper (`from`) the search follows the calls its holders make: a call whose stated argument is a name holding
+ * the helper (the helper itself, or a copy of it) hands it to that formal of the callee at no cost, however far, and the
+ * formal holds it there too; any other call costs one hop, of `limit`. `reached`: the leaf names a call within reach names.
+ */
+function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper: string, limit: number): HandedReach {
+  const reached = new Set<string>();
+  const holders = new Map<FunctionInfo, Set<string>>();
+  const best = new Map<FunctionInfo, number>();
+  const byLeaf = (scopes.byLeaf ??= new Map());
+  if (byLeaf.size === 0) {
+    for (const s of scopes.nodes) {
+      const list = byLeaf.get(leafOfName(s.name));
+      if (list) list.push(s);
+      else byLeaf.set(leafOfName(s.name), [s]);
+    }
+  }
+  // Items wait in the bucket of the hop count they were found at; one found again with more formals holding the helper
+  // is walked again at its own count, in the bucket being walked.
+  const buckets: Array<Array<{ fn: FunctionInfo; hops: number }>> = Array.from({ length: limit + 1 }, () => []);
+  for (const d of from) {
+    holders.set(d, new Set([helper]));
+    best.set(d, 0);
+    buckets[0]!.push({ fn: d, hops: 0 });
+  }
+  for (let level = 0; level <= limit; level++) {
+    const bucket = buckets[level]!;
+    for (let at = 0; at < bucket.length; at++) {
+      const { fn, hops } = bucket[at]!;
+      if (best.get(fn)! < hops) continue;
+      const held = holders.get(fn)!;
+      growHolders(fn, held);
+      for (const c of fn.calls) {
+        const through = throughCall(c.name);
+        if (!through) continue;
+        const leaf = leafOfName(through.name);
+        const candidates = byLeaf.get(leaf) ?? [];
+        // The formals this call hands the helper to: a stated argument that is a name holding it.
+        const formals: Array<{ fn: FunctionInfo; name: string }> = [];
+        for (const f of argumentFacts(fn, c)) {
+          if (f.from.member !== undefined || !held.has(f.from.name)) continue;
+          const index = f.index - through.skip;
+          if (index < 0) continue;
+          for (const node of candidates) {
+            const formal = node.fn.params[index];
+            if (formal && !formal.variadic && /^[\w$]+$/.test(formal.name)) formals.push({ fn: node.fn, name: formal.name });
+          }
+        }
+        const cost = hops + (formals.length > 0 ? 0 : 1);
+        if (cost > limit) continue;
+        reached.add(leaf);
+        for (const node of candidates) {
+          const names = holders.get(node.fn) ?? holders.set(node.fn, new Set()).get(node.fn)!;
+          let grew = false;
+          for (const f of formals) if (f.fn === node.fn && !names.has(f.name)) (names.add(f.name), (grew = true));
+          const known = best.get(node.fn) ?? Infinity;
+          if (!grew && known <= cost) continue;
+          const at = Math.min(known, cost);
+          best.set(node.fn, at);
+          buckets[Math.max(at, level)]!.push({ fn: node.fn, hops: at });
+        }
+      }
+    }
+  }
+  return { reached, holders, other: new Map() };
+}
 
 /**
  * The function a bare call names where functions nest in its file: one
@@ -4851,51 +4986,64 @@ function nestedDefinition(
     const scopes = [caller, ...ancestors];
     const handed = (n: ScopeNode): boolean =>
       n.fn.params.some((p) => p.name === call.name || (p.name.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(call.name));
-    // A parameter hands the helper down only when a function declaring the helper reaches the holder within two calls, through
-    // the file's own functions, by the holder's leaf name (`Browser.show` is called `self:show(…)`; `<Keybind handler={handler} />`
-    // reaches the `useKeybind` that `Keybind` calls); three when a declarer writes the helper's name as an argument or attribute
-    // (`addListener(obj, type, handler)` reaches `startPointer`, which calls `handlePointer`). A parameter the declaring chain
-    // never reaches is its own value (`_build` calls its callback but never hands it on), and a holder further away is no
+    // A parameter hands the helper down when a function declaring the helper reaches the holder, through the file's own functions,
+    // by the holder's leaf name (`Browser.show` is called `self:show(…)`; `<Keybind handler={handler} />` reaches the `useKeybind`
+    // that `Keybind` calls): by the arguments the calls state where they do (`handedReach`: a call whose argument holds the helper
+    // hands it on at no cost, `run.call(this, x)` included), else within two calls, three when a declarer writes the helper's name
+    // as an argument or attribute (`addListener(obj, type, handler)` reaches `startPointer`, which calls `handlePointer`). A holder
+    // every call of which states another value at that formal is handed none of it (`finish(n, other)`). A parameter the declaring
+    // chain never reaches is its own value (`_build` calls its callback but never hands it on), and a holder further away is no
     // evidence (`menu` reaches `toggle` reaches `note(index)`, which hands the helper nothing).
-    const leafOf = (s: string): string => s.slice(Math.max(s.lastIndexOf("."), s.lastIndexOf(":"), s.lastIndexOf("#")) + 1);
-    const reachedFromDeclarers = (): Set<string> => {
+    const handedFrom = (): HandedReach => {
       const fileScopes = nestedScopesOf(ctx, analysis)!;
       const perHelper = (fileScopes.handsDownReach ??= new Map());
       let byName = perHelper.get(candidates[0]!);
       if (!byName) perHelper.set(candidates[0]!, (byName = new Map()));
       const known = byName.get(call.name);
       if (known) return known;
-      const reached = new Set<string>();
-      byName.set(call.name, reached);
-      const byLeaf = (fileScopes.byLeaf ??= new Map());
-      if (byLeaf.size === 0) {
-        for (const s of fileScopes.nodes) {
-          const list = byLeaf.get(leafOf(s.name));
-          if (list) list.push(s);
-          else byLeaf.set(leafOf(s.name), [s]);
-        }
-      }
-      let level: FunctionInfo[] = [];
+      const declarers: FunctionInfo[] = [];
       let handedOn = false;
       for (let d = candidates[0]!.parent; d; d = d.parent) {
-        level.push(d.fn);
+        declarers.push(d.fn);
         handedOn ||= d.fn.calls.some((c) => c.name === call.name && (c.passed === "argument" || c.passed === "attribute"));
       }
-      for (let hop = 0; hop < (handedOn ? HANDS_DOWN_HOPS_NAMED : HANDS_DOWN_HOPS) && level.length > 0; hop++) {
-        const next: FunctionInfo[] = [];
-        for (const fn of level) {
-          for (const c of fn.calls) {
-            const leaf = leafOf(c.name);
-            if (reached.has(leaf)) continue;
-            reached.add(leaf);
-            for (const s of byLeaf.get(leaf) ?? []) next.push(s.fn);
+      const reach = handedReach(fileScopes, declarers, call.name, handedOn ? HANDS_DOWN_HOPS_NAMED : HANDS_DOWN_HOPS);
+      byName.set(call.name, reach);
+      return reach;
+    };
+    /** Whether every call of the holder `n` in the file states, at the formal named like the call, a plain name that is not the helper. */
+    const handedOther = (n: ScopeNode, reach: HandedReach): boolean => {
+      const known = reach.other.get(n.fn);
+      if (known !== undefined) return known;
+      const index = n.fn.params.findIndex((p) => p.name === call.name);
+      const fileScopes = nestedScopesOf(ctx, analysis)!;
+      if (!fileScopes.callsByLeaf) {
+        fileScopes.callsByLeaf = new Map();
+        for (const m of fileScopes.nodes) {
+          for (const c of m.fn.calls) {
+            const through = throughCall(c.name);
+            if (!through) continue;
+            const leaf = leafOfName(through.name);
+            const list = fileScopes.callsByLeaf.get(leaf);
+            if (list) list.push({ fn: m.fn, call: c, skip: through.skip });
+            else fileScopes.callsByLeaf.set(leaf, [{ fn: m.fn, call: c, skip: through.skip }]);
           }
         }
-        level = next;
       }
-      return reached;
+      const sites = fileScopes.callsByLeaf.get(leafOfName(n.name)) ?? [];
+      const result = index >= 0 && sites.length > 0 && sites.every((site) => {
+        const given = statedArgument(site.fn, site.call, index + site.skip);
+        // Nothing stated, a member, a one-use cell: the call may hand the helper on.
+        return !!given && given.member === undefined && !given.module && !given.name.startsWith("<") && given.name !== call.name && !reach.holders.get(site.fn)?.has(given.name);
+      });
+      reach.other.set(n.fn, result);
+      return result;
     };
-    const handsDown = (n: ScopeNode): boolean => handed(n) && reachedFromDeclarers().has(leafOf(n.name));
+    const handsDown = (n: ScopeNode): boolean => {
+      if (!handed(n)) return false;
+      const reach = handedFrom();
+      return reach.holders.get(n.fn)?.has(call.name) === true || (reach.reached.has(leafOfName(n.name)) && !handedOther(n, reach));
+    };
     if (scopes.some((n) => handsDown(n) || n.fn.calls.some((c) => c.name === factory.name))) return { node: candidates[0]!, confidence: "INFERRED" };
   }
   // A call in a template handler's pseudo-function (`<CollapsedBar@open@660>`, or a `<setup>` call the template wrote) reaching the ONE inner function of that name: a template using what its component's `setup()` returns
