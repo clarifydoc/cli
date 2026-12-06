@@ -30,6 +30,8 @@ export const pythonCallHooks: CallExtractionHooks = {
   },
   // `map(lambda referee: referee(), xs)`: a parameter of a lambda written in place is the value handed in, never a module function.
   callbackBoundAt: lambdaParameterAt,
+  // `super(Club, self).save()` looks `save` up from the bases of `Club`.
+  superStartClass: (head) => /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(head)?.[1] ?? null,
   // `ys = list(map(lambda x: referee(), xs))` at module level: the lambda runs as the module loads.
   runsAtTopLevel: lambdaHandedToCall,
   // A name the function binds itself is a value when passed as an argument,

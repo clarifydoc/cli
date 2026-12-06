@@ -1422,6 +1422,11 @@ export interface CallExtractionHooks {
    */
   pointeeConst?(typeAsWritten: string): boolean | null;
   /**
+   * The class a super call's head names as where the member lookup starts (`super(Club, self)` → `Club`), or null where it names
+   * none (`super()`): the walk starts at the bases of that class, not the caller's. Unset: a super call starts at the caller's class.
+   */
+  superStartClass?(head: string): string | null;
+  /**
    * Name lookup stops at the class that declares the name (C++: a derived class's `handle` hides every `handle` of its
    * bases): a call whose argument count none of that class's overloads accepts reaches no base's overload, so the linker's
    * overload pass drops it instead of climbing into the supertypes. Unset: the supertypes' overloads stay candidates.
@@ -1760,10 +1765,11 @@ export interface LanguagePluginManifest {
   parenlessMemberReads?: boolean;
   /**
    * A property read written `club.stadium` runs the class's getter `getStadium()` (`isStadium()` for a boolean) where the class
-   * lists no field of that name (Groovy): a chain read off a construction or a call goes on from the getter's declared return type.
+   * lists no field of that name (Groovy): the getter names a read of `name` may run, in the order the language tries them. A chain
+   * read off a construction or a call goes on from the first such parameterless getter's declared return type.
    * Unset: a member read that is no field decides nothing.
    */
-  beanPropertyReads?: boolean;
+  beanPropertyReads?(name: string): readonly string[];
   /**
    * The class a receiver's own name states, in a language whose locals carry
    * no declared type the linker can read (Ruby's `match_report.close!` →

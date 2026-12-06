@@ -19,8 +19,8 @@ export const groovyManifest: LanguagePluginManifest = {
   importsDeclaredPackages: true,
   // `java.io.File`, `java.util.Date`, `groovy.lang.Closure`, … need no import (see default-imports.ts).
   defaultImportedClasses: GROOVY_DEFAULT_IMPORTED_CLASSES,
-  // `file.absoluteFile` runs `getAbsoluteFile()` where the class declares no such field.
-  beanPropertyReads: true,
+  // `file.absoluteFile` runs `getAbsoluteFile()` (`isAbsoluteFile()` for a boolean) where the class declares no such field.
+  beanPropertyReads: (name) => (name ? [`get${name[0]!.toUpperCase()}${name.slice(1)}`, `is${name[0]!.toUpperCase()}${name.slice(1)}`] : []),
   parsing: "regex",
   extensions: [".groovy", ".gvy", ".gy", ".gsh"],
   // Gradle/Maven source sets: below `src/<set>/groovy/` every directory is a package.

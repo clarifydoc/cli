@@ -8499,11 +8499,11 @@ function resolveCallToDefinitionBody(
     const walked = ownerClass ?? (isQualified ? callerClass(ctx, analysis, sourceSymbol, call.line) || undefined : undefined);
     const currentClasses = walked === undefined ? analysis.classes : analysis.classes.filter((c) => c.name === walked);
     const onSuper = parts.length === 2 && SUPER_HEADS.has(parts[0]!.replace(/\(.*\)$/, ""));
+    // `super(Club, self).x()` starts the walk at the bases of the class it names, not the caller's (`calls.superStartClass`).
+    const superOf = onSuper ? pluginFor(analysis.language as Language)?.calls?.superStartClass?.(parts[0]!) ?? undefined : undefined;
     for (const cls of currentClasses) {
       // `super().x()` runs the method of the base class's chain, never the caller's own class: the first ancestor
       // declaring it (a base that declares none passes the call on to its own base).
-      // `super(Club, self).x()` starts the walk at the bases of the class it names, not the caller's.
-      const superOf = onSuper ? /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(parts[0]!)?.[1] : undefined;
       const from = superOf && superOf !== cls.name ? twoArgSuperStart(ctx, superOf, sourceFile, analysis) : { name: cls.name, file: sourceFile, implemented: !!cls.implements?.length };
       // A class the call names and nothing declares or imports starts no walk: the caller's own base is not what it means.
       if (onSuper && !from) return null;
@@ -12085,27 +12085,24 @@ function getterResult(ctx: LinkContext, point: InjectionPoint, name: string): In
   return methodResult(ctx, point, name);
 }
 
-/** The getters a property read may run (`stadium` is `getStadium()` or, for a boolean, `isStadium()`), in the order the language tries them. */
-const beanGetters = (name: string): string[] => (name ? [`get${name[0]!.toUpperCase()}${name.slice(1)}`, `is${name[0]!.toUpperCase()}${name.slice(1)}`] : []);
-
 /**
  * A property read that is no field, in a language whose reads run bean getters (`beanPropertyReads`): the class's parameterless
  * `getName()` / `isName()` the read runs, found on the hop's type; null for a class with no such getter.
  */
-function beanGetterHit(ctx: LinkContext, language: string | undefined, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): { getter: string } | null {
-  if (!point.typeFile || !manifestFor((language ?? "") as Language)?.beanPropertyReads) return null;
-  for (const getter of beanGetters(name)) {
-    const hit = findMethodInClass(ctx, point.typeName, point.typeFile, getter);
+function beanGetterHit(ctx: LinkContext, language: string | undefined, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): string | null {
+  const getters = point.typeFile ? manifestFor((language ?? "") as Language)?.beanPropertyReads?.(name) : undefined;
+  for (const getter of getters ?? []) {
+    const hit = findMethodInClass(ctx, point.typeName, point.typeFile!, getter);
     const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
-    if (hit && owner && routineAt(owner, hit.symbol)?.params.length === 0) return { getter };
+    if (hit && owner && routineAt(owner, hit.symbol)?.params.length === 0) return getter;
   }
   return null;
 }
 
 /** The next receiver a bean property read gives: what its getter returns, as a call hop does. */
 function beanPropertyResult(ctx: LinkContext, language: string | undefined, point: InjectionPoint, name: string): InjectionPoint | null {
-  const hit = beanGetterHit(ctx, language, point, name);
-  return hit ? methodResult(ctx, point, hit.getter) : null;
+  const getter = beanGetterHit(ctx, language, point, name);
+  return getter ? methodResult(ctx, point, getter) : null;
 }
 
 /** A paren-less member read that is no field: in a language where it may be a method call, what the method returns. */
@@ -12877,8 +12874,8 @@ function chainDeclaredType(
   if (last.call) return methodDeclaredReturn(ctx, owner, last.name);
   const field = fieldDeclaredType(ctx, owner, last.name);
   if (field) return field;
-  const bean = beanGetterHit(ctx, analysis.language, owner, last.name);
-  return bean ? methodDeclaredReturn(ctx, owner, bean.getter) : null;
+  const getter = beanGetterHit(ctx, analysis.language, owner, last.name);
+  return getter ? methodDeclaredReturn(ctx, owner, getter) : null;
 }
 
 /** The dotted text of a receiver chain's hops (`ports.repo.inner`). */
