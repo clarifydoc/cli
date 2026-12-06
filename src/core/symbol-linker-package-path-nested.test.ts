@@ -170,9 +170,10 @@ describe("a call through a package path to a nested class", () => {
   it("Java: links the nested class's member, by package", async () => {
     const links = await run(JAVA);
     const f = "src/com/example/ref/Referee.java";
-    expect(at(links, f, 5, "com.example.league.Fixtures.Kickoff.open")).toMatchObject({ targetFile: "src/com/example/league/Fixtures.java", targetSymbol: "Fixtures.Kickoff.open", confidence: "INFERRED", strategy: "class-name" });
-    expect(at(links, f, 6, "com.example.cars.Fixtures.Kickoff.open")).toMatchObject({ targetFile: "src/com/example/cars/Fixtures.java", targetSymbol: "Fixtures.Kickoff.open", strategy: "class-name" });
+    expect(at(links, f, 5, "com.example.league.Fixtures.Kickoff.open")).toMatchObject({ targetFile: "src/com/example/league/Fixtures.java", targetSymbol: "Fixtures.Kickoff.open", confidence: "EXTRACTED", strategy: "deep-qualified" });
+    expect(at(links, f, 6, "com.example.cars.Fixtures.Kickoff.open")).toMatchObject({ targetFile: "src/com/example/cars/Fixtures.java", targetSymbol: "Fixtures.Kickoff.open", confidence: "EXTRACTED", strategy: "deep-qualified" });
     expect(at(links, f, 8, "com.example.nowhere")?.strategy).not.toBe("class-name");
+    expect(at(links, f, 8, "com.example.nowhere")?.confidence).not.toBe("EXTRACTED");
   }, 120_000);
 
   it("Java: a chain from a full package path is as certain as the written path; a var from a nested factory is typed", async () => {

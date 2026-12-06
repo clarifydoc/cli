@@ -8701,7 +8701,11 @@ function resolveCallToDefinitionBody(
       if (inPackage.length === 1) {
         const cls = inPackage[0]!.classes.find((c) => c.name === className)!;
         const ctor = ownConstructor(cls, inPackage[0]!.language, !literal);
-        return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, "INFERRED", "constructor");
+        // The path written from the root, whole, is the package that file declares: as certain as an import (a language that completes
+        // a path from the caller's namespaces, or a head a local shadows, keeps the guess).
+        const written = !manifestFor(analysis.language as Language)?.nestedPackageLookup && (inPackage[0]!.packageName ?? inPackage[0]!.declaredNamespace) === qualifier
+          && !shadowedLocally(ctx, analysis, sourceSymbol, qualifier.split(".")[0]!);
+        return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, written ? "EXTRACTED" : "INFERRED", "constructor");
       }
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const pkgImp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(qualifier) || i.includeStem === qualifier));
@@ -13748,7 +13752,12 @@ function packagePathChainFile(ctx: LinkContext, analysis: FileAnalysis, parts: r
  */
 function packagePathMember(ctx: LinkContext, analysis: FileAnalysis, parts: string[], mkLink: MkLink, line: number): SymbolLink | null {
   const owner = packagePathOwner(ctx, analysis, parts.slice(0, -1));
-  return owner ? classNameMember(ctx, analysis, analysis.filePath, parts.slice(owner.k), mkLink, line, undefined, undefined, [owner.file]) : null;
+  const link = owner ? classNameMember(ctx, analysis, analysis.filePath, parts.slice(owner.k), mkLink, line, undefined, undefined, [owner.file]) : null;
+  // A path written from the root (`com.example.league.Fixtures.open`) whose leading run a file declares as its package is as certain
+  // as an import of the class. A path a language completes from the caller's own namespaces (`nestedPackageLookup`: C#) may begin
+  // with a member or a type in scope, so it keeps the class-name guess.
+  if (link?.confidence !== "INFERRED" || link.strategy !== "class-name" || manifestFor(analysis.language as Language)?.nestedPackageLookup) return link;
+  return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
 }
 
 /** `ScoreCalc.Add()` where `ScoreCalc` aliases a class (`using ScoreCalc = League.Scoring.Calc;`): that class's member. */
