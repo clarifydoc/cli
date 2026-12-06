@@ -10563,9 +10563,12 @@ function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, 
   if (pkg === source.packageName) return true;
   if (pkg === "") return false;
   const path = `${pkg}.${typeName}`;
+  // An import may be relative to the package clause or a parent of it (`package a.b` then `import c._` names `a.b.c`).
+  const prefixes = [""];
+  for (const seg of source.packageName.split(".")) prefixes.push(`${prefixes[prefixes.length - 1]}${seg}.`);
   const imported = source.imports.some((imp) => {
     const from = imp.source.replace(/^_root_\./, "").replace(/\.[*_]$/, "");
-    return from === pkg || from === path;
+    return prefixes.some((p) => `${p}${from}` === pkg || `${p}${from}` === path);
   });
   // A type written through its package (`tv.league.Club?`) names it without an import.
   return imported || !!source.typeReferences?.some((ref) => ref.rawType?.replace(/[?<].*$/s, "") === path);
@@ -15014,9 +15017,13 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     sameTypeSpace(sourceFile, srcLang, f, ctx.languageOf.get(f) ?? "") && reachable(f),
   ))) as string[];
   // A top-level class of a package the file neither shares nor imports is no class its bare name means (`packageVisible`).
-  const visible = source && nestedNeedsOwner(source.language) ? files.filter((f) => packageVisible(source, ctx.analysisByFile!.get(f), typeName)) : files;
-  if (visible.length === 1) return visible[0]!;
-  if (visible.length !== files.length) return null;
+  // The tiers below choose among the visible ones; none visible where some exist is no class.
+  const visibleFiles = source && nestedNeedsOwner(source.language) ? files.filter((f) => packageVisible(source, ctx.analysisByFile!.get(f), typeName)) : files;
+  if (visibleFiles.length === 0 && files.length > 0) return null;
+  return pickAmongFiles(ctx, visibleFiles, typeName, sourceFile, source, declOf, languageOf);
+}
+
+function pickAmongFiles(ctx: LinkContext, files: string[], typeName: string, sourceFile: string, source: FileAnalysis | undefined, declOf: Parameters<typeof pickDefinition>[3], languageOf: Parameters<typeof pickDefinition>[4]): string | null {
   if (files.length === 1) return files[0]!;
   if (files.length > 1 && new Set(files.map((f) => f.slice(0, f.lastIndexOf("/") + 1))).size === 1) {
     return pickDefinition(typeName, files, sourceFile, declOf, languageOf);

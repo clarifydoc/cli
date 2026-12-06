@@ -78,3 +78,27 @@ describe("a top-level class of a package the file does not share or import", () 
     expect(rows(a, "wild/Coach.kt").filter((x) => x.startsWith("Club ->"))).toHaveLength(1);
   });
 });
+
+describe("a Scala import relative to the package clause", () => {
+  it("keeps the class a relative import names visible", async () => {
+    const a = await analyzeEach({
+      "src/league/club/Club.scala": "package com.example.league.club\n\nclass Club(val name: String)\n",
+      "src/other/Club.scala": "package com.example.other\n\nclass Club(val name: String)\n",
+      "src/league/Season.scala": "package com.example.league\n\nimport club.Club\n\nclass Season {\n  def open() = new Club(\"home\")\n  def wild() = Club(\"away\")\n}\n",
+    }, { language: "scala" });
+    expect(rows(a, "src/league/Season.scala").filter((x) => x.includes("Club ->") && x.includes("league/club/Club.scala")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("two visible namesakes beside an invisible one", () => {
+  it("still lets the visible ones be chosen among (the invisible one never wins)", async () => {
+    const a = await analyze({
+      "a/Club.kt": "package league.a\n\nclass Club(val name: String)\n",
+      "a/Club2.kt": "package league.a\n\nclass Club(val name: String)\n",
+      "b/Club.kt": "package league.a\n\nclass Club(val name: String)\n",
+      "z/Club.kt": "package league.z\n\nclass Club(val name: String)\n",
+      "app/Fan.kt": "package app\n\nimport league.a.*\n\nclass Fan {\n    fun cheer() = Club(\"home\")\n}\n",
+    });
+    expect(rows(a, "app/Fan.kt").filter((x) => x.startsWith("Club ->") && x.includes("z/Club.kt"))).toEqual([]);
+  });
+});
