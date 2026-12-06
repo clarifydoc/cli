@@ -111,6 +111,29 @@ describe("C++ overload keys for typedefs, narrow integers and dependent types (E
     expect(links.find((l) => l.caller === "Clutch.both")!.target).toContain("emit(Gear g, u32 value)");
   });
 
+  it("never folds an alias written through its class by a namespace alias of the same name (real-repo FP)", async () => {
+    const source = `#include <cstdint>
+#include <cstddef>
+using u32 = uint32_t;
+using Offset = size_t;
+struct Shift { enum Enum { Low, High }; };
+class Gearbox {
+ public:
+  using Offset = u32;
+  void Emit(u32 v) {}
+  void Emit(Shift::Enum e) {}
+};
+class Mechanic {
+  Gearbox box_;
+  void tune(int at) { Gearbox::Offset offset = at; box_.Emit(offset); }
+};
+`;
+    const links = await picked("mechanic.cc", source);
+    const tune = links.find((l) => l.caller === "Mechanic.tune")!;
+    // The class's own `Offset` is known by its spelling only: a tie, never a pick of the enum overload.
+    expect(tune).toMatchObject({ confidence: "AMBIGUOUS", fit: 2 });
+  });
+
   it("takes a dependent argument spelled as the parameter exactly, and no other overload", async () => {
     const links = await picked("start.cc", DEPENDENT);
     const same = links.find((l) => l.caller === "viaSame")!;

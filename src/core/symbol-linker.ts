@@ -1918,7 +1918,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // A pointer to an alias of `char` is a C string, not a `char`: the stripped key cannot say so, so the alias stays unfolded.
     if (written.includes("*") || pointerWritten) return key;
     const primitives = typeof ranked === "object" ? ranked.convertsAmong : undefined;
-    const folded = known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, (k) => isValueKey(k, primitives));
+    // An alias written through a class (`Gearbox::Offset`) is that class's own: a namespace alias of the name is another type.
+    const path = written.replace(/\b(?:const|volatile)\b|[&\s]/g, "").split(/::|\./);
+    const classScoped = path.length > 1 && typesOf().ancestors(path[path.length - 2]!) !== null;
+    const folded = classScoped ? key : known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, (k) => isValueKey(k, primitives));
     // A variable typed by an alias nothing folds (a class's own `Offset`, a view of a class) is known by its spelling only:
     // never a class that no parameter can take, never impossible for the primitive an alias may stand for.
     if (variable && folded === key && typesOf().ancestors(key) === null && (known.declares(key) || variable.localAliases?.some((al) => al.name === key))) return `~${key}`;
