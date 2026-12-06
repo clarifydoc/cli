@@ -28,6 +28,8 @@ int libc(int fd) { return write(fd); }
 int global(int fd) { return ::select(fd) + ::write(fd); }
 int qualified(const Car& car) { return fmt::format(car) + Box<Car>::format(car); }
 int both(const Car& car) { return fmt::format(car) + format(car); }
+int boxed(const Car& car) { return Box<Car>::format(car) + format(car); }
+int nested(const Car& car) { return detail::format(car) + format(car); }
 `,
 };
 
@@ -43,6 +45,8 @@ describe("C++ bare calls named like library noise", () => {
       expect(from("global")).toEqual([]);
       // The qualified call first does not hide the bare one after it.
       expect(from("both")).toEqual(["format>format"]);
+      expect(from("boxed")).toEqual(["format>format"]);
+      expect(from("nested")).toEqual(["format>format"]);
     } finally { await scan.done(); }
   });
 });
