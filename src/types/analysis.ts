@@ -1553,7 +1553,9 @@ export interface CallInfo {
   /**
    * The row is spelled through a function verb (`parent.refresh.apply(this, args)`) and names the member chain the call
    * runs. The chain's owner is not stated, so a dotted name is never linked by its leaf alone (`unique-global`,
-   * `unique-global-blind`) nor to the factory that built its head (`factory-via`).
+   * `unique-global-blind`) nor to the factory that built its head (`factory-via`). A bare name is the receiver itself
+   * (`kickoff.call(this, x)`): the function `kickoff`, or an object whose method is named `call` / `apply`
+   * (`rpc.call(kickoff, hit)`), which the linker reads when no function of that name stands.
    */
   throughVerb?: true;
   /**

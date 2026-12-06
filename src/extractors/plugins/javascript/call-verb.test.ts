@@ -153,3 +153,29 @@ export function squadTest(club) {
     expect(through.find((c) => c.name === "parent.refresh")?.throughVerb).toBe(true);
   });
 });
+
+/** An object whose method is named `call` or `apply`: the row names the object, and the link goes to the method. */
+describe("a method named call or apply on an object", () => {
+  const files = {
+    "rpc.js": `export const rpc = { call(kickoff, hit) { return hit; }, other() {} };
+export const bus = { apply(kickoff, list) { return list; } };
+function helper(a) { return a; }
+export function play(kickoff, hit) { return rpc.call(kickoff, hit); }
+export function pass(kickoff, list) { return bus.apply(kickoff, list); }
+export function go(a) { return helper.call(null, a); }
+`,
+  };
+
+  it("links the method, and still the function of a real verb call", async () => {
+    const scan = await scanFiles(files);
+    try {
+      const reached = scan.summary.symbolLinks.map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`);
+      expect(reached).toContain("play -> rpc.call");
+      expect(reached).toContain("pass -> bus.apply");
+      expect(reached).toContain("go -> helper");
+      expect(reached).not.toContain("play -> rpc");
+    } finally {
+      await scan.done();
+    }
+  });
+});

@@ -7706,6 +7706,26 @@ function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
   return !(fn.namespace ?? target!.declaredNamespace);
 }
 
+/**
+ * A bare row spelled through a function verb (`CallInfo.throughVerb`: `rpc.call(kickoff, hit)`) reads as a call of the
+ * function `rpc`. Where no function of that name stands (the link is null or names an object that only holds methods),
+ * the call is the method of that name: `rpc.call` or `rpc.apply`, taken when exactly one of the two is defined.
+ */
+function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: CallInfo, link: SymbolLink | null, analysis: FileAnalysis, ctx: LinkContext, reference: boolean): SymbolLink | null {
+  if (link) {
+    const target = analysisByFileOf(ctx).get(link.targetFile);
+    if (!target || target.functions.some((f) => f.name === link.targetSymbol && f.line === link.targetLine)) return link;
+    if (link.targetSymbol !== call.name) return link;
+  }
+  const { throughVerb, ...rest } = call;
+  const members: SymbolLink[] = [];
+  for (const verb of ["call", "apply"]) {
+    const found = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${verb}` }, analysis, ctx, reference);
+    if (found && found.targetSymbol === `${call.name}.${verb}`) members.push({ ...found, callName: call.name });
+  }
+  return members.length === 1 ? members[0]! : link;
+}
+
 function resolveCallUnscoped(
   sourceFile: string,
   sourceSymbol: string,
@@ -7729,6 +7749,7 @@ function resolveCallUnscoped(
   // state: no namesake by leaf alone, and, below the factory's own member (`result.value`), no factory that merely built
   // its head.
   if (link && call.throughVerb && call.name.includes(".") && (link.strategy === "unique-global" || link.strategy === "unique-global-blind" || (link.strategy === "factory-via" && call.name.split(".").length > 2))) link = null;
+  if (call.throughVerb && !call.name.includes(".")) link = verbReceiverMember(sourceFile, sourceSymbol, call, link, analysis, ctx, reference);
   if (link) {
     const line = accessorTwinLine(ctx, link.targetFile, link.targetSymbol, link.targetLine, call);
     if (line !== link.targetLine) link = { ...link, targetLine: line };

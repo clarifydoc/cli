@@ -344,7 +344,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       if (block) candidates[candidates.length - 1]!.block = block;
     }
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
-    if (!isReference && hooks.throughVerbAt && name.includes(".") && hooks.throughVerbAt(node)) candidates[candidates.length - 1]!.verb = true;
+    if (!isReference && hooks.throughVerbAt?.(node)) candidates[candidates.length - 1]!.verb = true;
   };
   const addResult = (name: string, node: Node, passed?: "attribute" | "return" | "property", returnedAs?: string, extra?: { libraryOption?: string }) => {
     if (!name) return;
