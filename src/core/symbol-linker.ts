@@ -8294,7 +8294,10 @@ function resolveCallToDefinitionBody(
   // Without an explicit import this is at best INFERRED.
   // A name that keeps only the last names of a longer path (`CallInfo.receiverCut`: `s.Controller.Delete` read as
   // `Controller.Delete`) names no class — its first name is a field or a value, and a namesake class is a guess.
-  if (!def && isQualified && !cutNameNamesNoType(analysis, call) && !(parts.length === 2 && localHidesClassHead(ctx, analysis, sourceSymbol, parts[0]!))) {
+  if (!def && isQualified && !cutNameNamesNoType(analysis, call) && !(parts.length === 2 && localHidesClassHead(ctx, analysis, sourceSymbol, parts[0]!)) &&
+    // A value a library's type made (`file, err := os.Create(p); file.Close()`) is no project class named like its variable,
+    // unless a function returning that library type builds the class (`func (r *Render) Init() io.WriteCloser { return &processor{} }`).
+    !receiverFromLibrary(ctx, analysis, sourceFile, sourceSymbol, call, parts[parts.length - 2])) {
     const nestedMiss = { value: false };
     const link = classNameMember(ctx, analysis, sourceFile, parts, mkLink, call.line, isPathCall(analysis, call) ? call : undefined, nestedMiss);
     if (link) return link;
@@ -8838,7 +8841,10 @@ function resolveCallToDefinitionBody(
         if (!elementRead && !untypedReceiver && !blindToClass && !outOfScope && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
-          !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name }))) {
+          !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name })) &&
+          // A receiver whose chain passes through a library's type (`in.AsOf.Truncate()` on a `time.Time` field): no project
+          // member of the name is its.
+          !receiverFromLibrary(ctx, analysis, sourceFile, sourceSymbol, call, tgtClass ?? undefined)) {
           return mkLink(
             entry.file,
             entry.def.name,
@@ -10626,6 +10632,87 @@ function chainReceiverType(
   if (!point?.typeName) return null;
   const project = !!point.typeFile && ctx.classAt.has(memberKey(point.typeFile, declaredTypeName(ctx, point.typeFile, point.typeName)));
   return { name: point.typeName, project };
+}
+
+/**
+ * Whether a type as a declaration writes it (`*time.Time`, `mo.Option[Club]`) is a library package's, in a language where
+ * a package is the scope. Not when it may still hold the class `target` a name guess picked: its type arguments name it
+ * (`nullable.Nullable[Club]`, whose `Get()` is a `Club`), or a function or method of the declaring file that returns this type
+ * builds that class (`func newSquad() api.Squad { return &squad{} }`, a library interface the project implements).
+ */
+function writtenFromLibrary(ctx: LinkContext, declared: { type: string; file: string } | null | undefined, target?: string): boolean {
+  if (!declared || !packageScoped(ctx.languageOf.get(declared.file) ?? "")) return false;
+  // Any type the text names through a package no project directory holds, as a collection's element too (`[]cli.Flag`).
+  const holder = analysisByFileOf(ctx).get(declared.file);
+  const qualifier = /(?<![\w.])([A-Za-z_]\w*)\.[A-Za-z_]\w*/g;
+  let library = false;
+  for (let m = qualifier.exec(declared.type); m && holder && !library; m = qualifier.exec(declared.type)) library = headNamesForeignPackage(holder, m[1]!, ctx);
+  if (!library) return false;
+  if (!target) return true;
+  if (new RegExp(`(?<![\\w.])${escapeRegex(target)}(?![\\w])`).test(declared.type)) return false;
+  const builds = (f: { returnType?: string | null; declaredReturn?: string | null; calls: CallInfo[] }): boolean =>
+    (f.declaredReturn ?? f.returnType)?.trim() === declared.type.trim() && f.calls.some((c) => c.construction === "literal" && c.name.split(".").pop() === target);
+  return !(holder?.functions.some(builds) || holder?.classes.some((c) => c.methods.some(builds)));
+}
+
+/**
+ * Whether the value a receiver chain reads comes out of a library type, in a language where a package is the scope
+ * (`packageScoped`): its head is declared through a package no project directory holds (a parameter `end time.Time`, a
+ * package variable `var Cmd = &cli.Command{}`), a hop's declared type is such (`in.AsOf` a `time.Time` field,
+ * `clock.Now()` a project function returning one), or the head is a local initialized from one of these (`v := m.DeletedAt`,
+ * `for _, f := range Cmd.Flags`, `file, err := os.Create(p)`). What a library value's member returns is nobody's
+ * project type, so a name guess never picks a project member of the same name for it. A chain the linker cannot read
+ * is not judged (false).
+ */
+function chainFromLibrary(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  consumer: string,
+  chain: ChainSegment[],
+  depth: number,
+  /** The class the name guess picked, which a library type that may hold it does not refuse. */
+  target?: string,
+): boolean {
+  if (chain.length === 0 || chain.length > MAX_RECEIVER_CHAIN + 1 || depth >= MAX_INITIALIZER_DEPTH) return false;
+  const head = chain[0]!;
+  if (head.ctor) return false;
+  if (!head.call) {
+    const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+    const key = nameKey(analysis.language, head.name);
+    const locals = callable?.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [];
+    const param = callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
+    if (locals.length > 0) {
+      // A name several blocks declare (`img` in each subtest) is a library's only when every declaration is: the call may
+      // sit in any of them.
+      if (locals.every((l) => {
+        if (l.type) return writtenFromLibrary(ctx, { type: l.type, file: sourceFile }, target);
+        const initializer = l.from ? receiverChainOf(`${l.from}.x`, analysis.language) : null;
+        return !!initializer && chainFromLibrary(ctx, analysis, sourceFile, sourceSymbol, consumer, initializer, depth + 1, target);
+      })) return true;
+    } else if (param) {
+      if (param.type && writtenFromLibrary(ctx, { type: param.type, file: sourceFile }, target)) return true;
+    } else if (chain.length >= 2 && headNamesForeignPackage(analysis, head.name, ctx)) {
+      return true;
+    } else if (!callable?.boundNames?.includes(head.name) && writtenFromLibrary(ctx, moduleVariableType(ctx, analysis, head.name), target)) {
+      return true;
+    }
+  }
+  for (let k = chain.length; k >= (head.call ? 1 : 2); k--) {
+    if (writtenFromLibrary(ctx, chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, chain.slice(0, k), depth), target)) return true;
+  }
+  return false;
+}
+
+/** {@link chainFromLibrary} for the receiver of `call` as written (not a name that keeps only the last names of a path). */
+function receiverFromLibrary(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, target?: string): boolean {
+  if (!packageScoped(analysis.language) || receiverCutName(analysis, call) || call.receiverCut) return false;
+  const receiver = receiverChainOf(call.name, analysis.language);
+  if (!receiver || receiver.length === 0) return false;
+  const dot = sourceSymbol.indexOf(".");
+  const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
+  return chainFromLibrary(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, target);
 }
 
 /**

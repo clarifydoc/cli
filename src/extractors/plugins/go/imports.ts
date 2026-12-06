@@ -6,13 +6,24 @@ const SINGLE = /^\s*import\s+(?:([A-Za-z_]\w*|\.|_)\s+)?"([^"]+)"/;
 const BLOCK_OPEN = /^\s*import\s*\(/;
 
 /**
+ * The name a Go import path gives its package when the file names none: the last segment, but a major-version suffix
+ * (`github.com/urfave/cli/v2`, `gopkg.in/yaml.v3`) is no name — the package is `cli`, `yaml`.
+ */
+function packageNameOfPath(source: string): string {
+  const segments = source.split("/");
+  const last = segments[segments.length - 1]!;
+  if (/^v(?:[2-9]|[1-9]\d+)$/.test(last) && segments.length > 1) return segments[segments.length - 2]!;
+  return last.replace(/\.v\d+$/, "");
+}
+
+/**
  * Go imports: `import "fmt"`, `import pr "app/routers/api/packages"`, and
  * every entry of an `import ( … )` block — bare, aliased, blank (`_`) or
  * dot-imported. Only inside an import declaration: a line that merely starts
  * with a string (`"application/json",` in a slice literal) is not one.
  *
  * Specifiers name the package as the file refers to it — the alias when one
- * is given (`packages_router.CommonRoutes()`), else the path's last segment;
+ * is given (`packages_router.CommonRoutes()`), else the path's last segment (`packageNameOfPath`);
  * a blank import binds nothing, and a dot import puts the package's names
  * in scope (`inScope`).
  *
@@ -23,7 +34,7 @@ const BLOCK_OPEN = /^\s*import\s*\(/;
 export function extractGoImports(lines: string[]): ImportInfo[] {
   const out: ImportInfo[] = [];
   const push = (name: string | undefined, source: string, line: number) => {
-    const specifiers = name === "_" ? [] : name && name !== "." ? [name] : [source.slice(source.lastIndexOf("/") + 1)];
+    const specifiers = name === "_" ? [] : name && name !== "." ? [name] : [packageNameOfPath(source)];
     out.push({
       source, specifiers, isDefault: false, isNamespace: false, isType: false, line,
       // A dot import's exported names are called bare (`Helper(1)`).

@@ -39,4 +39,22 @@ var contentTypes = []string{
   it("reads a one-line import block", () => {
     expect(extractGoImports([`import ("os")`]).map((i) => i.source)).toEqual(["os"]);
   });
+
+  it("names a package by the segment before a major-version suffix", () => {
+    const src = `package league
+
+import (
+	"example.com/club/cli/v2"
+	"gopkg.in/referee.v3"
+	"example.com/club/v2/stadium"
+	renamed "example.com/club/pitch/v10"
+)
+`;
+    expect(extractGoImports(src.split("\n")).map((i) => `${i.source} [${i.specifiers.join(",")}]`)).toEqual([
+      "example.com/club/cli/v2 [cli]",
+      "gopkg.in/referee.v3 [referee]",
+      "example.com/club/v2/stadium [stadium]",
+      "example.com/club/pitch/v10 [renamed]",
+    ]);
+  });
 });
