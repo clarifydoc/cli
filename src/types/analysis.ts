@@ -1789,6 +1789,12 @@ export interface CallInfo {
    */
   argKinds?: string[];
   /**
+   * The argument labels the call writes, in order, unlabeled arguments left out (Swift `init(frame: f, style: 1)` →
+   * `["frame", "style"]`): the linker keeps the overloads whose parameters carry them (`ParamInfo.argumentLabel ?? name`).
+   * Absent where the call writes none or the language has no labels.
+   */
+  argLabels?: string[];
+  /**
    * Which arguments are a variable the function declares once as a pointer to a project class, one character per argument:
    * `c` a pointer to const (`const Car* car`), `m` a pointer to a mutable one, `-` any other. Absent when no argument is
    * one. The linker prefers the overload whose parameter has the same constness (`calls.pointeeConst`) over one the

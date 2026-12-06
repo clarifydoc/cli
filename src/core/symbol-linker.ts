@@ -796,6 +796,27 @@ export function buildSymbolLinks(
   const seen = new Map<string, number>();
   const deduped: SymbolLink[] = [];
   const twinCallers = new Map<string, OwnerIndex | null>();
+  /**
+   * Whether the link lands in a twin nested class the caller's own scope holds: the caller is the function it is written in,
+   * or a method of the class it is nested in (a constructor reaching the class its own type declares). Each namesake caller
+   * (an overload) has its own. A link to the twin of another scope is the same wherever it is made from.
+   */
+  const targetInsideCaller = (link: SymbolLink): boolean => {
+    const a = link.targetFile === link.sourceFile ? ctx.analysisAt.get(link.sourceFile) : undefined;
+    const twins = nestedTwins.get(link.sourceFile);
+    if (!a || !twins) return false;
+    const twin = a.classes.filter((c) => twins.has(c.name) && c.line <= link.targetLine && link.targetLine <= c.endLine).sort((x, y) => y.line - x.line)[0];
+    const held = twin ? enclosingScope(scopesOf(a), twin) : undefined;
+    if (!held) return false;
+    const leaf = link.sourceSymbol.slice(link.sourceSymbol.lastIndexOf(".") + 1);
+    const at = (f: { line: number; endLine?: number }): boolean => f.line <= link.sourceLine && link.sourceLine <= (f.endLine ?? f.line);
+    if (!held.isClass) return [...a.functions, ...a.classes.flatMap((c) => c.methods)].some((f) => f.name === leaf && f.line === held.line && at(f));
+    return a.classes.some((c) => c.line === held.line && c.endLine === held.endLine && c.methods.some((m) => m.name === leaf && at(m)));
+  };
+  /** The files whose callers are told apart only inside their twin nested classes (`nestedTwins`), not file-wide. */
+  const fileOwnTwins = new Set<string>();
+  /** Per file: the classes written twice in different scopes (`twinNestedClasses`), whose methods are told apart by their id. */
+  const nestedTwins = new Map<string, ReadonlySet<string>>();
   /** Two functions of one file spelling one name (nested `handleSave`s) are told apart by the id they get last. */
   const callerTwin = (link: SymbolLink): string => {
     let ix = twinCallers.get(link.sourceFile);
@@ -805,12 +826,15 @@ export function buildSymbolLinks(
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
       // Two classes of one name that both declare a member of one name, each nested in a function of another name (a `Fan` in
-      // each of two test functions): never a class and its extension, nor the overloads of one function.
-      twins ||= !!a && twinNestedClasses(a);
-      ix = a && twins ? ownerIndex(a) : null;
+      // each of two test functions): their methods only, never the callers of a class that holds a local type of the name per overload.
+      const classes = a && !twins ? twinNestedClasses(a) : new Set<string>();
+      nestedTwins.set(link.sourceFile, classes);
+      ix = a && (twins || classes.size > 0) ? ownerIndex(a) : null;
       twinCallers.set(link.sourceFile, ix);
+      if (ix && !twins) fileOwnTwins.add(link.sourceFile);
     }
     if (!ix) return "";
+    if (fileOwnTwins.has(link.sourceFile) && !nestedTwins.get(link.sourceFile)!.has(link.sourceSymbol.split(".")[0]!) && !targetInsideCaller(link)) return "";
     const q = ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
     return q === link.sourceSymbol ? "" : q;
   };
@@ -2068,7 +2092,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const chooseIn = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
-    let fits = overloadsFitting(list, { count: n });
+    let fits = overloadsFitting(list, { count: n, ...(site.call.argLabels ? { labels: site.call.argLabels } : {}) });
     // A function with a template parameter nothing deduces is no candidate for a call writing no template arguments, beside one that can be called without.
     if (!site.call.templateArgs && fits.some((o) => o.requiresTemplateArgs) && fits.some((o) => !o.requiresTemplateArgs)) fits = fits.filter((o) => !o.requiresTemplateArgs);
     // A call writing template arguments reaches only a function whose template head can take them (a function the plugin states
@@ -8408,12 +8432,12 @@ function resolveCallToDefinitionBody(
       // `super(Club, self).x()` starts the walk at the bases of the class it names, not the caller's.
       const superOf = onSuper ? /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(parts[0]!)?.[1] : undefined;
       const from = superOf && superOf !== cls.name ? twoArgSuperStart(ctx, superOf, sourceFile, analysis) : { name: cls.name, file: sourceFile, implemented: !!cls.implements?.length };
+      // A class the call names and nothing declares or imports starts no walk: the caller's own base is not what it means.
+      if (onSuper && !from) return null;
       if (onSuper && from && !from.implemented) {
-        const base = parentClassOf(ctx, from.name, from.file);
-        const hit = base ? findMethodInClass(ctx, base.parentClass, base.parentFile, leafName) : null;
-        // A base declaring the name more than once (overloads: `init(frame:)` beside `init(coder:)`) leaves the pick to the
-        // normal path below and the overload picker after it: the first declaration is no better than another.
-        if (hit && !declaredSeveralTimes(ctx, hit)) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance");
+        const reached = superChainTarget(ctx, from, leafName, call);
+        if (reached === null) return null;
+        if (reached) return mkLink(reached.file, reached.symbol, reached.line, "INFERRED", "inheritance");
       }
       // What the class's own lookup (C3 order where bases are several) finds: a bare match in a base's file stands
       // only when it is that member, or a member of the base itself.
@@ -16183,32 +16207,40 @@ function explicitImplementations(
 }
 
 /**
- * Whether the file declares two classes of one name that both declare a member of one name, each written inside another
- * scope (a function, a method or a class) and those scopes spelling different names: one class of a name per scope. A
- * class beside its extension (`ClassInfo.extension`), a type's out-of-line parts, classes sharing a scope and the
- * overloads of one function are one type or one scope, not twins.
+ * The names of the classes the file declares twice with a member name in common, each written inside another scope (a
+ * function, a method or a class) and those scopes spelling different names: one class of a name per scope. A class beside
+ * its extension (`ClassInfo.extension`), a type's out-of-line parts, classes sharing a scope and the overloads of one
+ * function are one type or one scope, not twins.
  */
-function twinNestedClasses(a: FileAnalysis): boolean {
-  const scopes: Array<{ name: string; line: number; endLine: number }> = [
-    ...a.functions.map((f) => ({ name: f.name, line: f.line, endLine: f.endLine ?? 0 })),
-    ...a.classes.flatMap((c) => [{ name: c.name, line: c.line, endLine: c.endLine }, ...c.methods.map((m) => ({ name: m.name, line: m.line, endLine: m.endLine ?? 0 }))]),
-  ];
-  const scopeOf = (c: ClassInfo): string | null => {
-    let best: (typeof scopes)[number] | undefined;
-    for (const f of scopes) if (f.line < c.line && c.endLine <= f.endLine && (!best || f.line >= best.line)) best = f;
-    return best?.name ?? null;
-  };
+function twinNestedClasses(a: FileAnalysis): Set<string> {
+  const twins = new Set<string>();
+  const scopes = scopesOf(a);
   const seen = new Map<string, Array<{ scope: string; members: Set<string> }>>();
   for (const c of a.classes) {
     if (c.extension) continue;
-    const scope = scopeOf(c);
-    if (scope === null) continue;
+    const scope = enclosingScope(scopes, c)?.name;
+    if (scope === undefined) continue;
     const members = new Set(c.methods.map((m) => m.name));
     const held = seen.get(c.name) ?? seen.set(c.name, []).get(c.name)!;
-    if (held.some((h) => h.scope !== scope && [...members].some((m) => h.members.has(m)))) return true;
+    if (held.some((h) => h.scope !== scope && [...members].some((m) => h.members.has(m)))) twins.add(c.name);
     held.push({ scope, members });
   }
-  return false;
+  return twins;
+}
+
+/** The scopes a class can be written in: the file's functions, its classes and their methods, with their lines. */
+function scopesOf(a: FileAnalysis): Array<{ name: string; line: number; endLine: number; isClass: boolean }> {
+  return [
+    ...a.functions.map((f) => ({ name: f.name, line: f.line, endLine: f.endLine ?? 0, isClass: false })),
+    ...a.classes.flatMap((c) => [{ name: c.name, line: c.line, endLine: c.endLine, isClass: true }, ...c.methods.map((m) => ({ name: m.name, line: m.line, endLine: m.endLine ?? 0, isClass: false }))]),
+  ];
+}
+
+/** The innermost scope that holds the class's lines, the class itself and its namesakes apart. */
+function enclosingScope<S extends { line: number; endLine: number }>(scopes: readonly S[], c: ClassInfo): S | undefined {
+  let best: S | undefined;
+  for (const f of scopes) if (f.line < c.line && c.endLine <= f.endLine && (!best || f.line >= best.line)) best = f;
+  return best;
 }
 
 /** The class `super(Name, self)` names, where the caller's file declares or imports it. */
@@ -16220,17 +16252,49 @@ function twoArgSuperStart(ctx: LinkContext, name: string, file: string, analysis
 }
 
 /**
- * Whether the class a member lookup landed in declares that member's name more than once (overloads): in the declaration
- * holding the hit, and in the parts that extend it (`ClassInfo.extension`: `classAt` keeps the last of them).
+ * The methods of one name the class a member lookup landed in declares, in the declaration holding the hit and in the parts
+ * that extend it (`ClassInfo.extension`: `classAt` keeps the last of them): the overloads a call may mean.
  */
-function declaredSeveralTimes(ctx: LinkContext, hit: { file: string; symbol: string; line: number }): boolean {
+function overloadsDeclared(ctx: LinkContext, hit: { file: string; symbol: string; line: number }): FunctionInfo[] {
   const dot = hit.symbol.lastIndexOf(".");
-  if (dot <= 0) return false;
+  if (dot <= 0) return [];
   const owner = hit.symbol.slice(0, dot);
   const name = hit.symbol.slice(dot + 1);
   const declarations = (ctx.analysisByFile?.get(hit.file)?.classes ?? []).filter((c) => c.name === owner);
   const own = declarations.find((c) => c.methods.some((m) => m.name === name && m.line === hit.line));
-  return [own, ...declarations.filter((c) => c.extension && c !== own)].reduce((n, c) => n + (c?.methods.filter((m) => m.name === name).length ?? 0), 0) > 1;
+  return [own, ...declarations.filter((c) => c.extension && c !== own)].flatMap((c) => c?.methods.filter((m) => m.name === name) ?? []);
+}
+
+/**
+ * What `super.x(…)` runs, walking the chain from the bases of `from`: the first ancestor declaring `x`. Where it declares
+ * several (overloads), the call's labels and argument count keep the ones that accept it (the count only where it is
+ * exact): one left is the target, several are the overload picker's to tell apart (undefined: the normal path), and none
+ * means the call is another ancestor's, so the walk goes on. Null when the chain ends without a body that accepts the call
+ * (a library's), undefined when no ancestor of the project declares the name, or the arguments cannot tell.
+ */
+function superChainTarget(
+  ctx: LinkContext,
+  from: { name: string; file: string },
+  leafName: string,
+  call: { argCount?: number; argCountApproximate?: true; argLabels?: string[] },
+): { file: string; symbol: string; line: number } | null | undefined {
+  let at = parentClassOf(ctx, from.name, from.file);
+  const seen = new Set<string>();
+  while (at && !seen.has(memberKey(at.parentFile, at.parentClass))) {
+    seen.add(memberKey(at.parentFile, at.parentClass));
+    const hit = findMethodInClass(ctx, at.parentClass, at.parentFile, leafName);
+    if (!hit) return undefined;
+    const group = overloadsDeclared(ctx, hit);
+    if (group.length < 2) return hit;
+    const count = call.argCountApproximate ? undefined : call.argCount;
+    if (count === undefined && !call.argLabels) return undefined;
+    const fits = overloadsFitting(group.map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic })), { ...(count === undefined ? {} : { count }), ...(call.argLabels ? { labels: call.argLabels } : {}) });
+    if (fits.length === 1) return { file: hit.file, symbol: hit.symbol, line: fits[0]!.line };
+    if (fits.length > 1) return undefined;
+    const owner = hit.symbol.slice(0, hit.symbol.lastIndexOf("."));
+    at = parentClassOf(ctx, owner, hit.file);
+  }
+  return at === null && seen.size > 0 ? null : undefined;
 }
 
 function findMethodInClass(

@@ -2,6 +2,8 @@ import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/languag
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
+import type { CallArguments } from "../shared/regex-base.js";
+import { namedChildren } from "../shared/ts-nodes.js";
 import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
@@ -249,6 +251,30 @@ function stepsOf(node: TSNode): CalleeStep[] {
 }
 
 function callName(node: TSNode, text: string): PatternCallName | null {
+  const named = calleeName(node, text);
+  const suffix = named ? suffixOf(node) : null;
+  return named && suffix ? { ...named, args: argumentsOf(suffix) } : named;
+}
+
+/**
+ * What the call passes: the count (a trailing closure counts) and the labels written, which tell `init(frame:)` from
+ * `init(coder:)`. Approximate: a default value, a variadic or a result-builder closure may make a declaration take more
+ * or fewer than the parameters it lists, so the count chooses among overloads and never refuses a call.
+ */
+function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }): CallArguments {
+  const labels: string[] = [];
+  let count = suffix.trailing ? 1 : 0;
+  for (let i = 0; i < (suffix.args?.namedChildCount ?? 0); i++) {
+    const arg = suffix.args!.namedChild(i)!;
+    if (arg.type !== "value_argument") continue;
+    count++;
+    const label = namedChildren(arg).find((c) => c.type === "value_argument_label")?.text;
+    if (label) labels.push(label);
+  }
+  return { argCount: count, approximate: true, ...(labels.length ? { argLabels: labels } : {}) };
+}
+
+function calleeName(node: TSNode, text: string): PatternCallName | null {
   const suffix = suffixOf(node);
   const callee = node.namedChild(0);
   if (!suffix || !callee || suffix.subscript) return null;

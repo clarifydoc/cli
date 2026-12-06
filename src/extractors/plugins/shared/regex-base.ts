@@ -1408,6 +1408,8 @@ export type CallRecorder = (
 export interface CallArguments {
   argCount: number;
   argKinds?: string[];
+  /** `CallInfo.argLabels`. */
+  argLabels?: string[];
   templateArgs?: string[];
   /**
    * Where the call sits when a variable argument may be another binding there (a `case` clause of a match: each clause binds
@@ -1450,11 +1452,12 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
-    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""})${args.scope ? `\0${args.scope}` : ""}` : base;
+    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
       if (args) {
         call.argCount = args.argCount;
         if (args.argKinds) call.argKinds = args.argKinds;
+        if (args.argLabels?.length) call.argLabels = args.argLabels;
         if (args.templateArgs) call.templateArgs = args.templateArgs;
         if (args.pointee) call.argPointee = args.pointee;
         if (args.approximate) call.argCountApproximate = true;

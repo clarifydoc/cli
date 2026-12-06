@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { analyzeFile } from "./file-analyzer.js";
 import { buildSymbolLinks } from "./symbol-linker.js";
+import { dedupSymbolLinks } from "./symbol-dedup.js";
 import type { FileAnalysis } from "../types/analysis.js";
 
 async function analyze(language: string, rel: string, src: string): Promise<FileAnalysis> {
@@ -54,7 +55,56 @@ class Sign: Banner {
   });
 });
 
+describe("super into an overload the base declares after another", () => {
+  it("Swift labels and arity pick the overload wherever it is declared, and none that excludes the call", async () => {
+    const a = await analyze("swift", "Kit.swift", `class Base {
+    init(coder: Int) {}
+    init(frame: Int) {}
+    func apply(_ a: Int) {}
+    func apply(_ a: Int, _ b: Int) {}
+}
+class Sub: Base {
+    override init(frame: Int) { super.init(frame: frame) }
+    func go() { super.apply(1, 2) }
+    func solo() { super.apply(3) }
+}
+class Odd: Base {
+    init(configuration: Int) { super.init(configuration: configuration) }
+}
+`);
+    expect(show([a], "super.init").filter((l) => l.startsWith("Sub."))).toEqual(["Sub.init -> Kit.swift:Base.init@3"]);
+    expect(show([a], "super.apply")).toEqual(["Sub.go -> Kit.swift:Base.apply@5", "Sub.solo -> Kit.swift:Base.apply@4"]);
+    // no overload carries the label: the call is a library's, never the base's first init
+    expect(show([a], "super.init").filter((l) => l.startsWith("Odd."))).toEqual([]);
+  });
+
+  it("a Java super call reaches the overload its arguments fit when that one is declared second", async () => {
+    const a = await analyze("java", "Base.java", `class Base {
+  void put(int a) {}
+  void put(String a, int b) {}
+}
+class Sub extends Base {
+  void run() { super.put("x", 2); }
+}
+`);
+    expect(show([a], "super.put")).toEqual(["Sub.run -> Base.java:Base.put@3"]);
+  });
+});
+
 describe("Python two-argument super", () => {
+  it("a class the call names and nothing declares starts no walk", async () => {
+    const a = await analyze("python", "league.py", `class Table:
+    def rank(self):
+        return 1
+
+
+class Cup(Table):
+    def rank(self):
+        return super(Unknown, self).rank()
+`);
+    expect(show([a], "super(Unknown, self).rank")).toEqual([]);
+  });
+
   it("super(Named, self) starts the walk at the bases of Named", async () => {
     const a = await analyze("python", "league.py", `class Table:
     def rank(self):
@@ -111,6 +161,38 @@ extension Club {
 }
 `);
     expect(show([a], "tick")).toHaveLength(1);
+  });
+
+  it("overloaded callers holding a local type of one name keep one link, as one caller", async () => {
+    const a = await analyze("cpp", "frame.hpp", `class Frame {
+ public:
+  int finish() {
+    struct Ticket {
+      bool ready() { return false; }
+    };
+    ready();
+    return 0;
+  }
+
+  int transform(int a) {
+    struct Ticket {
+      bool ready() { return true; }
+    };
+    ready();
+    return 1;
+  }
+
+  int transform(char a) {
+    struct Ticket {
+      bool ready() { return true; }
+    };
+    ready();
+    return 2;
+  }
+};
+`);
+    const links = dedupSymbolLinks(buildSymbolLinks([a])).filter((l) => l.callName === "ready" && l.sourceSymbol === "Frame.transform");
+    expect(links).toHaveLength(1);
   });
 
   it("a C++ class and its out-of-line members are one type", async () => {
