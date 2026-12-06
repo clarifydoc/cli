@@ -799,7 +799,7 @@ export function buildSymbolLinks(
       twinCallers.set(link.sourceFile, ix);
     }
     if (!ix) return "";
-    const q = ix.functionContaining(link.sourceSymbol, link.sourceLine);
+    const q = ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
     return q === link.sourceSymbol ? "" : q;
   };
   /**
@@ -810,7 +810,7 @@ export function buildSymbolLinks(
     if (link.targetFile !== link.sourceFile) return false;
     callerTwin(link);
     const ix = twinCallers.get(link.targetFile);
-    return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine) !== link.targetSymbol;
+    return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine, link.targetColumn) !== link.targetSymbol;
   };
   for (const link of links) {
     // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
@@ -7711,6 +7711,7 @@ function resolveCallToDefinitionBody(
       confidence,
       strategy,
       relation: relationForStrategy(strategy),
+      ...(call.column !== undefined ? { sourceColumn: call.column } : {}),
     };
     // A name a route refers to (a class-based view) is the class, not a construction. The construction reads the
     // target as the class's key; the link then spells the class (a twin's key `Table@L12.build` is `Table.build`, its line says which).
@@ -7753,6 +7754,11 @@ function resolveCallToDefinitionBody(
   // A function declared inside the caller, or inside one enclosing it, is what a bare
   // name calls — before the file's top-level namesake or an import of that name.
   const bareName = !isQualified && !reference && (call.kind === "internal" || call.kind === "cross-file");
+  /** The link to a function nested in the file; its column says which of two namesakes of one line (a minified file). */
+  const nestedLink = (node: ScopeNode, confidence: Confidence): SymbolLink => {
+    const link = mkLink(sourceFile, node.name, node.line, confidence, "direct");
+    return node.fn.column === undefined ? link : { ...link, targetColumn: node.fn.column };
+  };
   const nested = bareName ? nestedDefinition(ctx, analysis, sourceSymbol, call) : undefined;
   if (bareName && pluginFor(analysis.language)?.lexicalCallScope) {
     // Where names are lexical, the caller's own declarations come first — a class or function
@@ -7762,19 +7768,19 @@ function resolveCallToDefinitionBody(
     const local = localClassDefinition(ctx, analysis, call);
     if (local && inCaller(local.line, local.endLine)) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
     if (nested && nested.confidence === "EXTRACTED" && inCaller(nested.node.line, nested.node.endLine)) {
-      return mkLink(sourceFile, nested.node.name, nested.node.line, nested.confidence, "direct");
+      return nestedLink(nested.node, nested.confidence);
     }
     // `def build(Club): return Club()` — the parameter, unless it is handed an inner helper of its name
     // or the function the framework injects under that name (a pytest fixture).
     if (call.kind === "internal" && caller?.params.some((p) => p.name === call.name || (/^[{[]/.test(p.name) && bindsName(p.name, call.name)))) {
-      if (nested && nested.confidence === "INFERRED") return mkLink(sourceFile, nested.node.name, nested.node.line, nested.confidence, "direct");
+      if (nested && nested.confidence === "INFERRED") return nestedLink(nested.node, nested.confidence);
       const injected = injectedFunction(ctx, analysis, call.name);
       return injected ? mkLink(injected.file, injected.name, injected.line, injected.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct") : null;
     }
     if (local) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
     if (local === null) return null;
   }
-  if (nested) return mkLink(sourceFile, nested.node.name, nested.node.line, nested.confidence, "direct");
+  if (nested) return nestedLink(nested.node, nested.confidence);
   // A variable the caller binds itself (`sprint = len`, `for sprint in …`) is called, not a function.
   if (call.boundLocally && !isQualified && !reference) return null;
 

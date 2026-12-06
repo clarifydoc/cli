@@ -60,10 +60,18 @@ export interface OwnerIndex {
   classSymbol(name: string, line: number): string;
   /** The class named `name` whose lines contain `line` (innermost): its id symbol; `name` when no class says so. */
   classContaining(name: string, line: number): string;
-  /** The function or method a link spells `name` that starts at `line`: its id symbol. */
-  functionSymbol(name: string, line: number): string;
-  /** The function whose lines contain `line`, by the name a link's source names: its id symbol. */
-  functionContaining(name: string, line: number): string;
+  /**
+   * The function or method a link spells `name` that starts at `line`: its id symbol. Two functions of one name on one
+   * line (a minified file) are told apart by `column`, the column the function starts at.
+   */
+  functionSymbol(name: string, line: number, column?: number): string;
+  /**
+   * The function whose lines contain `line`, by the name a link's source names: its id symbol. `column` places a site on a
+   * line where several functions of the name start or end.
+   */
+  functionContaining(name: string, line: number, column?: number): string;
+  /** The ids of the functions named `name` that start at `line`, in column order: more than one where a line holds twins. */
+  functionsAt(name: string, line: number): readonly string[];
   /** The one id symbol every declaration of `name` has in the file; `undefined` when two differ (the name stands for both). */
   symbolNamed(name: string): string | undefined;
   /** Whether any symbol of the file has an id other than its name (nested, function-local or overloaded). */
@@ -78,6 +86,7 @@ const NONE: OwnerIndex = {
   classContaining: (n) => n,
   functionSymbol: (n) => n,
   functionContaining: (n) => n,
+  functionsAt: (n) => [n],
   symbolNamed: (n) => n,
   nested: false,
   overloadGroups: 0,
@@ -118,16 +127,29 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   if (!lexical && !overloading && modules.length === 0 && !maybeNestedFns && !maybeIdFacts && !classes.some((c) => c.owner || c.idPath)) return NONE;
   const nodes: Node[] = classes.map((c) => ({ kind: "class", name: c.name, line: c.line, endLine: c.endLine, cls: c }));
   const seen = new Set<string>();
-  const addFn = (name: string, line: number, endLine: number | undefined, member = false): void => {
-    const key = `${name}|${line}`;
+  // Functions of one name starting on one line, each with its own column (a minified bundle's `e`s): each is a node of its own.
+  const twinsAtLine = new Set<string>();
+  {
+    const first = new Map<string, number | undefined>();
+    for (const f of a.functions ?? []) {
+      const key = `${f.name}|${f.line}`;
+      if (!first.has(key)) first.set(key, f.column);
+      else if (f.column !== undefined && first.get(key) !== undefined && f.column !== first.get(key)) twinsAtLine.add(key);
+    }
+  }
+  const addFn = (name: string, line: number, endLine: number | undefined, member = false, placed?: FunctionInfo): void => {
+    const column = placed?.column;
+    const at = `${name}|${line}`;
+    const key = twinsAtLine.has(at) ? `${at}|${column ?? ""}` : at;
     if (!name || !(line > 0) || seen.has(key)) return;
     // A generated member states no end line: it is the line it is generated from.
     const end = typeof endLine === "number" && endLine >= line ? endLine : line;
     seen.add(key);
-    nodes.push({ kind: "fn", name, line, endLine: end, member });
+    nodes.push({ kind: "fn", name, line, endLine: end, member, ...(twinsAtLine.has(at) ? { column, endColumn: placed?.endColumn } : {}) });
   };
-  for (const c of a.complexities ?? []) addFn(c.functionName, c.line, c.endLine);
-  for (const f of a.functions ?? []) addFn(f.name, f.line, f.endLine);
+  // A complexities row states no column: the functions of a twin line stand for their rows.
+  for (const c of a.complexities ?? []) if (!twinsAtLine.has(`${c.functionName}|${c.line}`)) addFn(c.functionName, c.line, c.endLine);
+  for (const f of a.functions ?? []) addFn(f.name, f.line, f.endLine, false, f);
   for (const c of classes) for (const m of c.methods ?? []) addFn(`${c.name}.${m.name}`, m.line, m.endLine, true);
   {
     const declared = new Map<string, { params: ParamInfo[]; accessor: boolean; traitImpl?: string; cfg?: string }>();
@@ -149,7 +171,7 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
     if (placed.size > 0) {
       for (const n of nodes) {
         const f = n.kind === "fn" ? placed.get(`${n.name}|${n.line}`) : undefined;
-        if (f) {
+        if (f && n.column === undefined) {
           n.column = f.column;
           n.endColumn = f.endColumn;
         }
@@ -246,13 +268,21 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
 
   const classByKey = new Map<string, Node>();
   const fnByKey = new Map<string, Node>();
+  const fnByColumn = new Map<string, Node>();
+  const fnTwins = new Map<string, Node[]>();
   const fnsByName = new Map<string, Node[]>();
   const fnsByLine = new Map<number, Node[]>();
   for (const n of nodes) {
     symbolOf(n);
     if (n.kind === "class") classByKey.set(`${n.name}|${n.line}`, n);
     else {
-      fnByKey.set(`${n.name}|${n.line}`, n);
+      if (n.column !== undefined && twinsAtLine.has(`${n.name}|${n.line}`)) {
+        fnByColumn.set(`${n.name}|${n.line}|${n.column}`, n);
+        const at = fnTwins.get(`${n.name}|${n.line}`);
+        if (at) at.push(n);
+        else fnTwins.set(`${n.name}|${n.line}`, [n]);
+      }
+      if (!fnByKey.has(`${n.name}|${n.line}`)) fnByKey.set(`${n.name}|${n.line}`, n);
       const list = fnsByName.get(n.name);
       if (list) list.push(n);
       else fnsByName.set(n.name, [n]);
@@ -281,7 +311,9 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
     overloadGroups: overloads.groups,
     unsplitOverloadGroups: overloads.unsplit,
     classSymbol: (name, line) => classByKey.get(`${name}|${line}`)?.q ?? name,
-    functionSymbol: (name, line) => {
+    functionSymbol: (name, line, column) => {
+      const twin = column !== undefined ? fnByColumn.get(`${name}|${line}|${column}`) : undefined;
+      if (twin) return twin.q!;
       const exact = fnByKey.get(`${name}|${line}`);
       if (exact) return exact.q!;
       // A leaf name at a declaration line (LSP merge, a bare handler): the function that starts there.
@@ -306,9 +338,15 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       for (const n of nodes) if (n.name === name) qs.add(n.q!);
       return qs.size === 1 ? [...qs][0] : qs.size === 0 ? name : undefined;
     },
-    functionContaining: (name, line) => {
-      const hit = fnsByName.get(name)?.filter((n) => n.line <= line && line <= n.endLine);
-      if (hit?.length) return hit.reduce((best, n) => (n.line > best.line ? n : best)).q!;
+    functionsAt: (name, line) => (fnTwins.get(`${name}|${line}`) ?? (fnByKey.has(`${name}|${line}`) ? [fnByKey.get(`${name}|${line}`)!] : [])).map((n) => n.q!),
+    functionContaining: (name, line, column) => {
+      // On a line other functions start or end on, a site is held only between the columns of the function.
+      const holds = (n: Node): boolean =>
+        column === undefined || n.column === undefined || n.endColumn === undefined ||
+        ((n.line < line || n.column <= column) && (line < n.endLine || column < n.endColumn));
+      const named = fnsByName.get(name)?.filter((n) => n.line <= line && line <= n.endLine);
+      const hit = named?.some(holds) ? named.filter(holds) : named;
+      if (hit?.length) return hit.reduce((best, n) => (n.line > best.line || (n.line === best.line && (n.column ?? 0) > (best.column ?? 0)) ? n : best)).q!;
       const cls = classes.filter((c) => c.name === name && c.line <= line && line <= c.endLine);
       return cls.length ? classByKey.get(`${name}|${cls[0]!.line}`)?.q ?? name : name;
     },
@@ -504,25 +542,35 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     delete l.twin;
     delete l.overload;
   }
-  if (indexes.size === 0) return counts;
+  if (indexes.size === 0) {
+    for (const l of project.symbolLinks ?? []) { delete l.sourceColumn; delete l.targetColumn; }
+    return counts;
+  }
 
   for (const l of project.symbolLinks ?? []) {
     const target = indexes.get(l.targetFile);
     if (target) {
-      const q = target.functionSymbol(l.targetSymbol, l.targetLine);
+      const q = target.functionSymbol(l.targetSymbol, l.targetLine, l.targetColumn);
       if (q !== l.targetSymbol) { l.targetSymbol = q; counts.symbolLinks++; }
     }
     const source = indexes.get(l.sourceFile);
     if (source) {
-      const q = source.functionContaining(l.sourceSymbol, l.sourceLine);
+      const q = source.functionContaining(l.sourceSymbol, l.sourceLine, l.sourceColumn);
       if (q !== l.sourceSymbol) { l.sourceSymbol = q; counts.symbolLinks++; }
     }
+    delete l.sourceColumn;
+    delete l.targetColumn;
   }
   for (const c of project.complexity ?? []) {
     const ix = indexes.get(c.filePath);
     if (!ix) continue;
+    // Rows of twins on one line (a minified bundle's `e`s) come in column order, one per function.
+    const taken = new Map<string, number>();
     for (const f of c.functions) {
-      const q = ix.functionSymbol(f.functionName, f.line);
+      const at = ix.functionsAt(f.functionName, f.line);
+      const nth = taken.get(`${f.functionName}|${f.line}`) ?? 0;
+      taken.set(`${f.functionName}|${f.line}`, nth + 1);
+      const q = at.length > 1 ? at[Math.min(nth, at.length - 1)]! : ix.functionSymbol(f.functionName, f.line);
       if (q !== f.functionName) { f.functionName = q; counts.complexity++; }
     }
   }

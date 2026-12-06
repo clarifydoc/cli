@@ -5123,6 +5123,13 @@ export interface SymbolLink {
   /** Dedupe identity only, never output: `targetLine` tells which overload of the target the call reaches (deleted at qualification). */
   overload?: true;
   /**
+   * Where the call stands on `sourceLine` and where the target starts on `targetLine`, for a function of a line that holds
+   * another of its name (a minified bundle's `e`s): what tells the twins apart. In-memory only: `qualifyNestedSymbols` reads
+   * them to give the link its ids and deletes them.
+   */
+  sourceColumn?: number;
+  targetColumn?: number;
+  /**
    * When the target is a method of a generic class: what the caller closes the
    * class's type parameters over, in order (`_clubs.All()` on an
    * `IRepository<Club>` reaching `Repository<TModel>.All` → `["Club"]`; null
