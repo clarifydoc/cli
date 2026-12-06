@@ -8128,8 +8128,14 @@ function resolveCallToDefinitionBody(
       // A builder chain typed hop by hop (`Club.builder().name(x).city(y)`) that lands on the member the
       // qualified name alone states (Strategy 3) is as certain as that: the chain only confirms it. A target
       // only the chain found keeps INFERRED.
-      if (link.confidence === "INFERRED" && link.strategy === "injection" && call.kind === "cross-file" && targetFile && call.name.includes(")")) {
-        const states = symbolIndex.get(targetFile);
+      // A chain headed by a full package path the declarations bear out (`com.example.league.Fixtures.Kickoff.open().time()`)
+      // names its class as written: that class's file stands in for the import's.
+      const writtenFile = link.confidence === "INFERRED" && link.strategy === "injection" && call.name.includes(")") && !(call.kind === "cross-file" && targetFile)
+        ? packagePathChainFile(ctx, analysis, parts, shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!))
+        : null;
+      const confirmFile = call.kind === "cross-file" && targetFile ? targetFile : writtenFile;
+      if (link.confidence === "INFERRED" && link.strategy === "injection" && confirmFile && call.name.includes(")")) {
+        const states = symbolIndex.get(confirmFile);
         if (states) {
           for (let i = 1; i < parts.length; i++) {
             const suffixDef = states.get(parts.slice(i).join(".")) ?? states.get(leafName);
@@ -8138,7 +8144,7 @@ function resolveCallToDefinitionBody(
             const declarer = !suffixDef && i === parts.length - 1 && parts.length > 2 && severalDeclared(symbolIndex, targetFile, leafName) ? declarerUnderWrittenPath(ctx, targetFile, states, parts, leafName) : undefined;
             const found = suffixDef ?? declarer;
             if (!found) continue;
-            if (targetFile === link.targetFile && found.name === link.targetSymbol
+            if (confirmFile === link.targetFile && found.name === link.targetSymbol
               && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: found.name })) {
               return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
             }
@@ -13423,6 +13429,18 @@ function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: reado
     return files.length === 1 ? { k, file: files[0]! } : null;
   }
   return null;
+}
+
+/**
+ * The file of the class a call chain's written head names through a full package path (`com.example.league.Fixtures.Kickoff.open().time`,
+ * `parts` the call name split at its dots): the declared package `packagePathOwner` finds, when the path goes on through
+ * capitalized class names up to the first call. Null for a head a local shadows, or one no declaration bears out.
+ */
+function packagePathChainFile(ctx: LinkContext, analysis: FileAnalysis, parts: readonly string[], shadowed: boolean): string | null {
+  if (shadowed) return null;
+  const firstCall = parts.findIndex((p) => p.includes("("));
+  if (firstCall < 3) return null;
+  return packagePathOwner(ctx, analysis, parts.slice(0, firstCall))?.file ?? null;
 }
 
 /**
