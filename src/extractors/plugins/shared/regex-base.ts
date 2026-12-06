@@ -912,7 +912,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const methodEnd = blockEndLine(lines, methodStart, spec);
               const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0) + fm[1].length);
               const callLines = (spec.callSourceLines?.(lines) ?? lines) as string[];
-              const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf);
+              const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
                 params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam),
@@ -1624,7 +1624,7 @@ export function headerLineMethods(line: string, row: number, spec: RegexLangSpec
     const segment = line.slice(s.at, s.to ?? starts[k + 1]?.at ?? line.length);
     const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(segment, segment.indexOf(s.name) + s.name.length);
     const calls = inline >= 0
-      ? extractCallsFromBody([segment], 1, 1, spec.lineCommentPrefixes, spec.callPatterns, { line: 0, column: inline }, spec.bareCallsAreSelf).map((c) => ({ ...c, line: row + 1 }))
+      ? extractCallsFromBody([segment], 1, 1, spec.lineCommentPrefixes, spec.callPatterns, { line: 0, column: inline }, spec.bareCallsAreSelf, spec.keywordsCaseSensitive).map((c) => ({ ...c, line: row + 1 }))
       : [];
     return {
       name: s.name,

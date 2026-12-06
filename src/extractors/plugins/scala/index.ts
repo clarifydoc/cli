@@ -349,6 +349,7 @@ function memberOf(m: RegExpMatchArray, type: string | null): PropertyInfo {
 
 export const scalaSpec: RegexLangSpec = {
   language: "scala",
+  keywordsCaseSensitive: true,
   bareCallsAreSelf: true,
   extensions: [".scala", ".sc"],
   indentBased: false,
@@ -447,7 +448,7 @@ export const scalaSpec: RegexLangSpec = {
     const jaxrs = JAXRS_SCALA_GATE_RE.test(lines.join("\n")) ? extractScalaJaxrsRoutes(lines) : [];
     const callLines = SCALA_CODE.callSourceLines(lines) as string[];
     const http4s = extractHttp4sRoutes(lines, facts, (start, end, inline) =>
-      extractCallsFromBody(callLines, start, end, scalaSpec.lineCommentPrefixes, scalaSpec.callPatterns, inline, scalaSpec.bareCallsAreSelf),
+      extractCallsFromBody(callLines, start, end, scalaSpec.lineCommentPrefixes, scalaSpec.callPatterns, inline, scalaSpec.bareCallsAreSelf, scalaSpec.keywordsCaseSensitive),
       routeLocals,
     );
     return [...jaxrs, ...http4s];

@@ -53,8 +53,8 @@ export function readScalaTree(root: TSNode, text: string): ParsedStructure {
   visit(root, topLevel, walk);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   return {
-    functions: walk.functions.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls, undefined, true) })),
-    topLevelCalls: recordPatternCalls(topLevel, undefined, true),
+    functions: walk.functions.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls, undefined, true, true) })),
+    topLevelCalls: recordPatternCalls(topLevel, undefined, true, true),
     syntaxErrors: countSyntaxErrors(root),
   };
 }

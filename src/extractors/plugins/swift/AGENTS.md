@@ -1,6 +1,6 @@
 # Swift plugin
 
-Reads `.swift` files through a regex `RegexLangSpec` with a tree-sitter front end (`meta.treeSitter`, [tree-sitter.ts](tree-sitter.ts); `parsing` stays `"regex"`, feature `tree-sitter`, off with `no-tree-sitter:swift`) supplying functions and calls; a file with syntax errors keeps the regex reading. Loading and error counting of the grammar are in [parsers/AGENTS.md](../../../parsers/AGENTS.md). This folder also holds what the **storyboard** and **coredata** plugins (see the last two sections) feed into Swift. Swift is a brace language ([code.ts](code.ts): `"""` blocks, quoted strings, `#"…"#` / `#"""…"""#` raw strings, on the shared `braceCodeHooks`).
+Reads `.swift` files through a regex `RegexLangSpec` with a tree-sitter front end (`meta.treeSitter`, [tree-sitter.ts](tree-sitter.ts); `parsing` stays `"regex"`, feature `tree-sitter`, off with `no-tree-sitter:swift`) supplying functions and calls; a file with syntax errors keeps the regex reading. Keywords are lower case (`keywordsCaseSensitive`, in the spec and in the reader's `recordPatternCalls`): a function `When(_:)`, `Do(_:)` or `Try(_:)` is called, `defer`, `do` and `try` are no calls. Loading and error counting of the grammar are in [parsers/AGENTS.md](../../../parsers/AGENTS.md). This folder also holds what the **storyboard** and **coredata** plugins (see the last two sections) feed into Swift. Swift is a brace language ([code.ts](code.ts): `"""` blocks, quoted strings, `#"…"#` / `#"""…"""#` raw strings, on the shared `braceCodeHooks`).
 
 ## Modules, packages and imports
 
