@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "fs/promises";
+import { open, readdir, readFile, stat } from "fs/promises";
 import { sharedEntries } from "../../shared/dir-listings.js";
 import { join } from "path";
 import type { FileAnalysis } from "../../../types/analysis.js";
@@ -99,6 +99,8 @@ export interface Kit {
   roots: readonly string[];
   rootOf(file: string): string;
   readText(projectRelative: string): Promise<string | null>;
+  /** The first `bytes` bytes of a file as text (a generated-code header), without reading the rest; null when unreadable. */
+  readHead(projectRelative: string, bytes: number): Promise<string | null>;
   /** Every regular file of the project (bounded, symlink-free), for config discovery. */
   listFiles(): Promise<string[]>;
 }
@@ -268,6 +270,7 @@ async function loadConventionModel(ctx: ReachabilityLoadContext, spec: Conventio
       roots,
       rootOf,
       readText: (rel) => readCapped(join(ctx.projectRoot, rel)),
+      readHead: (rel, bytes) => readHead(join(ctx.projectRoot, rel), bytes),
       listFiles: () => listProjectFiles(ctx),
     }, { ...model }));
   }
@@ -381,6 +384,21 @@ function listProjectFiles(ctx: ReachabilityLoadContext): Promise<string[]> {
     listings.set(ctx, p);
   }
   return p;
+}
+
+/** The first `bytes` bytes of a file, decoded; null when it cannot be opened. */
+async function readHead(path: string, bytes: number): Promise<string | null> {
+  let handle: import("fs/promises").FileHandle | undefined;
+  try {
+    handle = await open(path, "r");
+    const buffer = Buffer.alloc(bytes);
+    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+    return buffer.toString("utf-8", 0, bytesRead);
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
 }
 
 export async function readText(path: string): Promise<string | null> {

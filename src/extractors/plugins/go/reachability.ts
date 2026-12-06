@@ -96,13 +96,17 @@ export const goReachability = conventionReachability({
       let read = 0;
       for (const f of [...(await kit.listFiles())].sort()) {
         if (!f.endsWith(".go") || analyzed.has(f)) continue;
+        // Only a file whose header marks it generated is read whole and counts toward the cap: an ignored tree of
+        // hand-written code leaves the judgment as it is.
+        const head = await kit.readHead(f, GENERATED_HEAD);
+        if (!head || !GENERATED.test(head)) continue;
         if (read >= UNSEEN_LIMIT) {
           capHit = true;
           break;
         }
         const text = await kit.readText(f);
         read++;
-        if (!text || !GENERATED.test(text.slice(0, 400))) continue;
+        if (!text) continue;
         const uses = usesOf(extractGoImports(text.split("\n")), text);
         const dir = dirOfFile(f);
         if (byDir.has(dir)) (unseen.get(dir) ?? unseen.set(dir, []).get(dir)!).push(uses);
@@ -113,6 +117,8 @@ export const goReachability = conventionReachability({
       // Past the read cap some generated files stay unread: their uses are unknown, so no export is judged.
       judgeExports: !capHit,
       declaredExports: (analysis, source, unit) => declaredGoExports(analysis, source, unit),
+      // A package of an application module outside `internal/` and `cmd/` may be imported by other modules.
+      importableExports: (analysis) => appModules.has(kit.rootOf(analysis.filePath)) && !INTERNAL_OR_CMD.test(analysis.filePath),
       exportUses(analysis, source) {
         const own = usesOf(analysis.imports, source);
         // A generated file discovery skipped (an interpreter's symbol table) still names what it wraps:
@@ -151,8 +157,11 @@ export const goReachability = conventionReachability({
 const PACKAGE_CLAUSE = /^package[^\S\r\n]+([A-Za-z_]\w*)/m;
 /** `alias.Name` (groups 1, 2) or a bare capitalized name not after a word or a selector (group 3); a variadic `...Name` is bare. */
 const QUALIFIED_OR_BARE = /(?<!\w)(?<!\w\.)(?:([A-Za-z_]\w*)\.([A-Z]\w*)|([A-Z]\w*))/g;
-/** Go files read that discovery skipped, at most (a skipped file is rare: an interpreter's symbol table). */
+/** Generated Go files read that discovery skipped, at most (a skipped file is rare: an interpreter's symbol table). */
 const UNSEEN_LIMIT = 400;
+/** How much of a file the generated-code header is looked for in. */
+const GENERATED_HEAD = 400;
+const INTERNAL_OR_CMD = /(?:^|\/)(?:internal|cmd)\//;
 const GENERATED = /^\/\/ Code generated .*DO NOT EDIT\.?$/m;
 const TOOL_ANNOTATION = /^\/\/[^\S\r\n]*(?:@[A-Za-z]+|swagger:)/;
 const NOLINT_UNUSED = /\/\/[^\S\r\n]*nolint:[\w,]*(?:unused|deadcode)/;

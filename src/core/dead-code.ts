@@ -836,6 +836,8 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
     const ownFile = declared ? undefined : models.get(a.language)?.ownFileUses;
     const raw = ownFile ? input.readSource(f) : undefined;
     const inFile = raw === undefined ? undefined : ownFile!(raw, unused.map((e) => e.name), new Set(exports.map((e) => e.line)));
+    // Other programs may import this file's exports: "unused" means only unused inside this project.
+    const importable = models.get(a.language)?.importableExports?.(a) === true;
     for (const e of unused) {
       const usedInFile = inFile?.has(e.name) ?? false;
       const reasons: UnusedExportReason[] = [];
@@ -850,7 +852,7 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
         kind: e.kind,
         line: e.line,
         usedInFile,
-        confidence: reasons.includes("name-referenced") || reasons.includes("unresolved-imports") ? "AMBIGUOUS" : "INFERRED",
+        confidence: reasons.includes("name-referenced") || reasons.includes("unresolved-imports") || importable ? "AMBIGUOUS" : "INFERRED",
         ...(reasons.length > 0 ? { reasons } : {}),
       });
     }

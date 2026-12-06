@@ -3056,6 +3056,12 @@ export interface ReachabilityModel {
     unit: readonly FileAnalysis[],
   ): ReadonlyArray<{ name: string; kind: ExportInfo["kind"]; line: number }>;
   /**
+   * Whether other programs may import this file's exports though nothing inside the project does (a Go package of an
+   * application module that sits outside `internal/` and `cmd/`): its unused exports are rows whose confidence is
+   * `AMBIGUOUS`, since "unused" means only "unused inside this project". Absent: no file is.
+   */
+  importableExports?(analysis: FileAnalysis): boolean;
+  /**
    * What a file uses of other files' exports, when imports do not say it: `names` are bare names read in the
    * file's own compilation unit (`Shared()` beside its declaration, declarations themselves left out), `qualified` are names read through an
    * import (`club.Register` → `{ source: "<import path>", name: "Register" }`; name `"*"` = every export, a dot
