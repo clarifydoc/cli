@@ -1,5 +1,6 @@
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 import { sbtPackageManager } from "./package-manifests.js";
+import { SCALA_DEFAULT_IMPORTED_CLASSES } from "./default-imports.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 import { scalaTestCommand } from "./test-command.js";
 import { scalaProjectCommands } from "./project-commands.js";
@@ -32,6 +33,8 @@ export const scalaManifest: LanguagePluginManifest = {
   importsNamePackages: true,
   // `import org.http4s.headers.Location` binds `Location` over a project class of that name in the file's own package.
   singleTypeImportsShadowPackage: true,
+  // `Option`, `Some`, `Either`, the collections, `Predef` and `java.lang` need no import (see default-imports.ts).
+  defaultImportedClasses: SCALA_DEFAULT_IMPORTED_CLASSES,
   // A value is named for its type more often than not (`gameRepo`, `api` of a `ClubApi`).
   typeNamedByReceiver: (receiver) => (/^[a-z][A-Za-z\d]+$/.test(receiver) ? receiver[0]!.toUpperCase() + receiver.slice(1) : null),
   // Mockito's `groupCaptor.capture`, the class loader's resources and JGit's `resolve` on an untyped receiver are the library's, never a project method of that name.

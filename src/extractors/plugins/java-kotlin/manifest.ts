@@ -8,6 +8,7 @@ import { javaKotlinFrameworkRules } from "./frameworks.js";
 import { mavenPackageManager, gradlePackageManager } from "./package-manifests.js";
 import { jvmServiceConfig } from "./service-config.js";
 import { jvmPlatformFunctionTypes } from "./function-types.js";
+import { KOTLIN_DEFAULT_IMPORTED_CLASSES } from "./default-imports.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 import { JVM_UNTYPED_RECEIVER_MEMBERS } from "../shared/jvm-untyped-receiver-members.js";
 
@@ -208,6 +209,8 @@ export const kotlinManifest: LanguagePluginManifest = {
   packageScope: true,
   bareMembersHideFunctions: true,
   importsDeclaredPackages: true,
+  // `Pair`, `Result`, `Lazy`, the collections and `java.lang` need no import (see default-imports.ts).
+  defaultImportedClasses: KOTLIN_DEFAULT_IMPORTED_CLASSES,
   packageEcosystems: ["maven"],
   // Spring relaxed binding: `person.service.url` ← `PERSON_SERVICE_URL`.
   serviceConfig: jvmServiceConfig,
