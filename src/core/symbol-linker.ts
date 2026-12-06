@@ -3265,6 +3265,8 @@ interface LinkMemos {
   mapFamilies?: Set<string>;
   /** `FileAnalysis.functions` by name per file path (`functionsNamed`); callers only read the lists. */
   functionsByName?: Map<string, Map<string, FunctionRow[]>>;
+  /** `namesakesByPosition` per (file, name). */
+  namesakesByPosition?: Map<string, { sorted: FunctionRow[]; maxEnd: number[] }>;
   /** `includedDefinition` per (file, name). */
   includedDefinition?: Map<string, { file: string; def: SymbolDef } | null>;
   /** The files that include a file and define a name (`includedByLinks`), per (file, name). */
@@ -8990,16 +8992,49 @@ function functionsNamed(ctx: LinkContext, analysis: FileAnalysis): Map<string, F
 function callableHolding(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): FunctionRow | null {
   const named = functionsNamed(ctx, analysis).get(sourceSymbol);
   if (named && named.length > 1) {
+    const { sorted, maxEnd } = namesakesByPosition(ctx, analysis, sourceSymbol, named);
     const col = call.column;
-    let best: FunctionRow | null = null;
-    for (const f of named) {
-      const holds = (f.line < call.line || col === undefined || f.column === undefined || f.column <= col) && f.line <= call.line
-        && (call.line < f.endLine || col === undefined || f.endColumn === undefined || col < f.endColumn) && call.line <= f.endLine;
-      if (holds && (!best || f.line > best.line || (f.line === best.line && (f.column ?? 0) >= (best.column ?? 0)))) best = f;
+    // The last namesake starting at or before the call, then back until one holds it; no earlier one can once
+    // the furthest end so far lies before the call (a flat run of minified namesakes stops at once).
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid]!.line <= call.line) lo = mid + 1;
+      else hi = mid;
     }
-    if (best) return best;
+    for (let i = lo - 1; i >= 0 && maxEnd[i]! >= call.line; i--) {
+      const f = sorted[i]!;
+      const holds = (f.line < call.line || col === undefined || f.column === undefined || f.column <= col)
+        && (call.line < f.endLine || col === undefined || f.endColumn === undefined || col < f.endColumn) && call.line <= f.endLine;
+      if (holds) return f;
+    }
   }
   return findEnclosingCallable(ctx, analysis, sourceSymbol);
+}
+
+/** The namesakes of one function name ordered by start (line, column; list order on a tie), with the furthest end line up to each. */
+function namesakesByPosition(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  name: string,
+  named: FunctionRow[],
+): { sorted: FunctionRow[]; maxEnd: number[] } {
+  const memo = (ctx.memos.namesakesByPosition ??= new Map<string, { sorted: FunctionRow[]; maxEnd: number[] }>());
+  const key = `${analysis.filePath}\0${name}`;
+  let hit = memo.get(key);
+  if (!hit) {
+    const sorted = named
+      .map((f, i) => ({ f, i }))
+      .sort((x, y) => x.f.line - y.f.line || (x.f.column ?? 0) - (y.f.column ?? 0) || x.i - y.i)
+      .map((x) => x.f);
+    const maxEnd: number[] = [];
+    let m = 0;
+    for (const f of sorted) maxEnd.push((m = Math.max(m, f.endLine)));
+    hit = { sorted, maxEnd };
+    memo.set(key, hit);
+  }
+  return hit;
 }
 
 /** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`. */

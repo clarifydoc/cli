@@ -40,7 +40,7 @@ function note(a) { return a; }
 function note(a, b, c) { return a + b + c; }
 `,
     });
-    expect(links.some((l) => /note -> .*note:2$/.test(l))).toBe(true);
+    expect(links).toContain("warn:3 note -> warn.note:2");
   });
 
   it("links an IIFE-level function value past an outer scope's variable of the name", async () => {
@@ -92,5 +92,18 @@ function refuel(a, b) { return a + b; }
     });
     expect(links).toContain("Bar.step:3 step -> Bar.step:3 (passes)");
     expect(links).toContain("Bar.step:7 step -> Bar.step:7 (passes)");
+  });
+
+  it("does not read a re-published alias as the file's function when the file declares no such function", async () => {
+    const links = await linksOf({
+      "pitch2.js": `(function () {
+  var Club = lib.Club;
+  function build() { return new Club(); }
+  lib.Club = Club;
+})();
+function Other() {}
+`,
+    });
+    expect(links.filter((l) => / Club -> /.test(l))).toEqual([]);
   });
 });

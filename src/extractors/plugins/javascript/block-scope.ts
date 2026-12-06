@@ -22,14 +22,14 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>>; published?: Set<string> } | null = null;
+let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
 const memo = (node: Node) => {
   if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), tops: new Map() };
   return cache;
 };
 
 /**
- * Whether the file publishes `name` under `path` (`YAHOO.widget.Club = Club`): the assignments of a plain name to a member
+ * Whether the file publishes `name` under `path` (`YAHOO.widget.Club = Club`) and declares `function name` itself: the assignments of a plain name to a member
  * path, read once per tree.
  */
 function publishes(decl: Node, path: string, name: string): boolean {
@@ -42,7 +42,14 @@ function publishes(decl: Node, path: string, name: string): boolean {
       if (left?.type === "member_expression" && right?.type === "identifier") m.published.add(`${left.text.replace(/\s+/g, "")}=${right.text}`);
     }
   }
-  return m.published.has(`${path}=${name}`);
+  if (!m.declared) {
+    m.declared = new Set();
+    for (const f of decl.tree.rootNode.descendantsOfType(["function_declaration", "generator_function_declaration"])) {
+      const n = f.childForFieldName("name");
+      if (n) m.declared.add(n.text);
+    }
+  }
+  return m.published.has(`${path}=${name}`) && m.declared.has(name);
 }
 
 function patternNames(pattern: Node | null | undefined, into: Set<string>): void {
