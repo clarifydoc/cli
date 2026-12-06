@@ -3,6 +3,121 @@
 User-facing changes to the `clarifydoc` CLI, its MCP server and its library exports. Earlier versions are
 recorded in the git history only.
 
+## 1.4.0 — 2026-12-22
+
+Extractor 1.775.0 → 1.846.0: every cached analysis is read again once.
+
+### Added
+
+- **New languages:** Elm (`.elm` modules, `Http` requests joined to backend routes), GDScript (`.gd` classes,
+  functions, signals, calls), Robot Framework (`.robot` keywords, tests, imports and requests), SystemVerilog
+  (modules, functions, instantiations), Solidity (`.sol` contracts, frontend contract calls joined to them), Nix and
+  Luau (`require` through a script alias). C++ also reads `.ipp`/`.tpp`, and `.def`/`.inc` where they are included.
+- **COBOL, JCL and CICS maps.** Programs, paragraphs, nested programs and `ENTRY` points, `CALL`, `PERFORM`/`GO TO`
+  and `COPY` are read; embedded DB2 SQL (`EXEC SQL`, DCLGEN members) reaches its tables; JCL steps start the programs
+  they `EXEC`, through procedures, `INCLUDE` members, `JCLLIB` order and `SET` symbols; `SEND MAP`/`RECEIVE MAP` reach
+  BMS maps (`SQUADMAP` to `PLAYER01`) and `XCTL` navigates between them.
+- **Go functions and calls are read by tree-sitter** instead of line patterns. Named non-struct types (`type Lap int`)
+  are classes, imports bind their package clause name and both spellings of a versioned path
+  (`example.com/league/v2`), initializer locals, conversions, generic calls and ranges over channels are typed, and
+  unused exported functions and types are judged per package.
+- **Scala and http4s.** A class and its companion object are one type, implicit classes are extension methods,
+  `import Club._` brings members into scope and overloads are picked by argument kind. `HttpRoutes.of` handlers
+  and `Router` mounts are API routes — composed, built in for-comprehensions, TSec-secured, with typed path
+  parameters — so a screen calling `/api/v2/clubs/{id}` reaches its Scala handler.
+- **Tests recognised as tests in more languages:** Python, Go (testify suites, subtests), Java, Kotlin (Kotest), C#,
+  PHP (Pest), Scala, Groovy (Spock), Elixir (ExUnit), Swift (XCTest, Swift Testing), Dart (`testWidgets`), Rails,
+  bats, and tests beside their source in C, C++, Lua and Fortran. A shared hook (`setUp`, `beforeEach`, a base
+  class's hook) names the cases it runs before, so the tests that reach a change are its test cases, not their
+  helpers.
+- **Express routers mounted in more ways:** by a function or a call, routes on a router handed to a function
+  (`mountClubs(app)`) or a held factory router, wrapped mounts with their prefixes and middleware, objects of handlers
+  handed on whole. NestJS and Spring controllers serve handlers inherited from a base class, and every gRPC
+  `google.api.http` binding, `additional_bindings` included, is a route.
+- **Deployment files reference what they use:** Dockerfiles and compose files, GitHub workflows and local actions,
+  Terraform file functions and modules, Kustomize, Ansible playbooks and roles and Makefile recipes name the scripts
+  and files they start, so impact and blast radius cross them (rows of kind `infra`, no risk verdict).
+- **Report blast radius:** a rings diagram, foldable cards, a filter for test files, and the test cases that reach
+  each file by name.
+- **C++ overloads told apart** by pointer and const parameters, integer width and sign, typedefs, template arguments
+  at the call or on the receiver, `std::move`, braced and default arguments, so `Garage::park(Car*)` and
+  `Garage::park(const Car&)` keep their own callers. Namespace aliases, using-declarations and operator members are
+  read, and `new league::Club(...)` links the constructor of the namespace written.
+- **Linking in more languages:** Kotlin, Java, Scala and Groovy default, single-member and `object` star imports and
+  full package paths (`com.example.league.Match.start()`); Groovy `def` locals typed by `new Club(...)`; Visual Basic
+  property pairs, `#If` arms, base-class members and Module imports; Rust crate `[lib]` names, glob re-exports and
+  axum `nest` prefixes across crates; Python `with Garage() as g` and `global`; Java/Kotlin stream chains
+  (`squad.stream().map(p -> p.name())` to `Player.name`); Erlang `m:f`; Svelte `$props()` callbacks; C# nested types;
+  TypeScript union and object type aliases; Elixir `use`-injected functions. An interface call reaches every declared
+  instantiation, and module-level lambdas contribute their calls.
+- **Value flow** through Ruby blocks and `yield`, Dart and Swift callable fields and closures, C++ function-pointer
+  parameters, PHP `$this->$m()` over a literal list and a dialog's popped answer resuming the awaiting Dart method.
+- **Flutter navigation:** the start screen for GoRouter and auto_route, a click handed a callback field runs what the
+  parent passes, and Pigeon channels are read.
+- **Generated clients join the spec:** calls through a generated client's instances and namespaces
+  (`garage.cars.list()`) reach the spec's route; Rust `format!` URLs and Dart helper-built URIs reach theirs.
+- **Import cycles judged by risk:** a cycle is critical only if it can fail at load, and the verdict says which
+  threshold set decided it.
+- **Decorators link to their definition** (`@Cached` on `Squad.load`); Julia notebooks are read, a notebook's
+  definitions stay local to it and `%%sql` cells count as data access.
+- **Summary data:** `ScreenInfo.invokedBy` lists the entry links into a screen, the summary carries the manifest's
+  test folders, and `project-summary.json` keeps each link's `navigational` mark.
+- **Workspaces and ignores:** npm, uv and Cargo workspace members resolve packages from the root lock file, a nested
+  `.clarifydocignore` applies to its folder, a `deps` folder is vendored, and TypeDoc pages are skipped as generated.
+- **More routes and requests joined:** Huma registrars named by the factory they are handed, a serverless HTTP
+  API's default route (`ANY /{proxy+}`), a Dio client's base URL composed into its requests, and an axum router
+  bound by `let` and nested by name.
+- **Overloads chosen by their arguments in more languages:** Swift argument labels (trailing closures counted),
+  Scala curried and block calls, Kotlin extension-receiver lambdas, Java chain, arithmetic and `this` arguments,
+  C# member-chain arguments and generic methods, C++ construction and template-call locals; a JDK or .NET exception
+  fits a `Throwable`/`Exception` overload as a subtype.
+- **Ruby Sorbet-typed receivers** and paren-less reads link; Go table-test rows are typed by their struct fields.
+
+### Changed
+
+- **Faster on large repositories:** linker lookups, chain heads, workspace walks and CODEOWNERS rules are computed
+  once per run; huge lines and whitespace runs are capped; PHP, C-family, Lua, Terraform, Express, Dart, COBOL and Go
+  analysis is quicker, and the MCP server answers `initialize` without loading the parsers.
+- **Symbol ids finished:** local functions have their own ids, C++ operators are escaped and a `#private` member keeps
+  its name.
+- **Route middleware:** `slowDown`, `apicache` and middleware calls are kept, filters classified by whole words.
+- **MCP:** a cut answer closes its code fence, a clamped argument says so, and a file filter no longer hides a failing
+  cycle. `install` writes no path of your machine into a shared project file: Claude Code hooks that name one go to
+  `.claude/settings.local.json` and shared MCP entries start `npx -y clarifydoc`. `install --git-hooks` leaves a
+  non-shell hook alone and keeps its mode.
+- **Express:** path-scoped `use()` middleware covers only its path, and scoped guards reach routers mounted at
+  the root.
+- **dompurify 3.5.1** in the report bundle fixes an advisory.
+
+### Fixed
+
+- **False links to library namesakes:** a class constructed from or imported out of a library, a type written
+  through a library package or a Go library type no longer links a project `Match` or `Club` of that name, and a
+  generic parameter (`T` in `Garage<T>`) no longer links a class named `T`.
+- **Calls stay in scope:** locals, parameters and case bindings are seen only in their block; private and
+  package-private members are not reached by unrelated bare calls; callback and destructured parameters link no
+  namesake function; nested twins (`Left.Builder`, `Right.Builder`) are reached by the path written; a unique-name
+  match stays in the caller's language family and project.
+- **JavaScript functions read once:** IIFEs, stored function values and Vue `setup()` functions no longer yield twins
+  with doubled links, and `x.call()` rows name the callee.
+- **Fewer wrong screen-to-route joins:** no join through a loopback port nothing listens on or into a client-only
+  language; routes of a registrar nothing calls and unproven `use` registrations are dropped.
+- **Security reads:** guard polarity (`if (!ok)`, `?.`) is read from the syntax tree and a check clears taint only
+  when its failing branch leaves; a git ref is never read as an option, and impact and diff markdown escape
+  analyzed text.
+- **Output files are written atomically,** so a killed run leaves no half-written report.
+- **Fewer false links through overloads and namesakes:** a private overload is no candidate outside its class, a
+  local or untyped name hides a class of its name, a library package path guesses no project namesake, and an
+  overload the caller cannot see is never linked. C++ namespaces, inline namespaces, attribute macros, alignment
+  specifiers and split class heads are read right; PHP `use function` and `use const`, Python nested classes and
+  packages, C# namespace lookups and Rust trait impls for library types resolve by scope.
+- **Fewer wrong data rows:** Ruby `delete` counts only on association proxies, SQL comments and `INSERT OVERWRITE`
+  are read right, and a private address nothing here listens on stays external.
+- CODEOWNERS `dir/*` owns only direct children; a C++ comment in a parameter list stays out of the type; Pascal
+  aliases are read; layer violations see every layer of a file and folder roles read repository folders, not route
+  segments; imports of a generated file that was not read no longer look unused; a call link is listed once; regexes
+  are hardened against pathological input.
+
 ## 1.3.0 — 2026-11-27
 
 Extractor 1.723.0 → 1.775.0: every cached analysis is read again once.
