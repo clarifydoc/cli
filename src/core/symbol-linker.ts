@@ -7313,7 +7313,7 @@ function resolveCallToDefinitionBody(
   let def = isQualified
     ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name))
     : imported ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
-  // `const { copyText } = useCopy()`: the member of the factory the call destructures from, never a namesake nested in another factory of the file.
+  // `const { kickoff } = useMatch()`: the member of the factory the call destructures from, never a namesake nested in another factory of the file.
   if (!isQualified && call.kind === "cross-file" && call.member !== undefined && call.via && targetFile !== sourceFile) {
     const own = factoryMemberDef(ctx, targetFile, call.via, exported ?? call.name);
     if (own) def = own;
@@ -14683,8 +14683,8 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string, imported =
 }
 
 /**
- * The function a factory hands back as its member `name` (`useCopy()` → `copyText`): one nested in the factory under that
- * name, or the one a listed key of its returned object names (`return { copyText: copy }`). Undefined where the factory
+ * The function a factory hands back as its member `name` (`useMatch()` → `kickoff`): one nested in the factory under that
+ * name, or the one a listed key of its returned object names (`return { kickoff: start }`). Undefined where the factory
  * nests none, or nests the name more than once without a key naming it.
  */
 function factoryMemberDef(ctx: LinkContext, file: string, factory: string, name: string): SymbolDef | undefined {
