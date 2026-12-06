@@ -282,7 +282,8 @@ function parseCppParam(paramText: string): ParamInfo | null {
     defaultValue = core.slice(eq + 1).trim();
     core = core.slice(0, eq).trim();
   }
-  core = withoutAttributeMacro(core);
+  // A blanked comment leaves a gap in the type (`const   Squad<T>`).
+  core = withoutAttributeMacro(core).replace(/\s{2,}/g, " ");
 
   // An array reference or pointer (`const char (&name)[N]`, `Car (*cars)[4]`) is its element type as an array.
   const arrayRef = /^(.+?)\(\s*[*&]+\s*([a-zA-Z_]\w*)?\s*\)\s*\[[^\]]*\]$/.exec(core);
@@ -441,6 +442,7 @@ export const cppSpec: RegexLangSpec = {
   callSourceLines: CPP_CODE.callSourceLines,
 
   parseParam: parseCppParam,
+  paramComments: true,
   parseReturnType: parseCppReturnType,
 
   // `struct Base { First actions; void Work() {} };`: the members are on the header line.

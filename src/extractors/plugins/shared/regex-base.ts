@@ -2,6 +2,7 @@ import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportIn
 
 import { holdBareNoiseCall, holdNoiseCall } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
+import { blankStringAwareComments } from "./text-scan.js";
 import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
@@ -182,6 +183,8 @@ export interface RegexLangSpec {
    */
   callSourceLines?: (lines: readonly string[]) => readonly string[];
   lineCommentPrefixes: string[]; // e.g. ["//", "#", "--"]
+  /** A parameter list may hold `//` and block comments (C family): they are not part of a parameter's type or name. */
+  paramComments?: true;
   /**
    * The language writes a member call without a receiver (Swift, Dart, Scala, Ruby): a bare call named like stdlib noise
    * (`delete(…)`, `format(…)`) states `CallInfo.bareSelf`, and reads as the enclosing type's own method when it declares one.
@@ -621,7 +624,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
-          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam),
+          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments),
           returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0)) ?? null,
           isAsync: asyncCheck?.(line, lines, i) ?? false,
           isExported: isExported?.(line, m[1]) ?? true,
@@ -739,7 +742,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
       .map((c) => ({ ...c, line: c.line + i }));
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
-      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam),
+      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments),
       returnType: spec.parseReturnType?.(tail, at) ?? null,
       isAsync: asyncCheck?.(tail, view, 0) ?? false,
       isExported: isExported?.(tail, m[1]) ?? true,
@@ -934,7 +937,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
-                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam),
+                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments),
                 returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0)) ?? null,
                 isAsync: asyncCheck?.(bodyLine, lines, methodStart) ?? false,
                 isExported: isExported?.(bodyLine, fm[1]) ?? true,
@@ -1098,7 +1101,14 @@ export function extractParamsFromDeclaration(
   parseParam: ParamParser = defaultParseParam,
   /** Dart's optional groups (`{required this.a, this.b}`, `[int x = 0]`): each entry inside a brace or bracket pair is a parameter. */
   groups = false,
+  /** The list may hold `//` and block comments (C family): they are blanked, column for column, before it is read. */
+  comments = false,
 ): ParamInfo[] {
+  if (comments) {
+    // Same line count and lengths, so the columns read below still hold.
+    lines = blankStringAwareComments(lines.slice(i, i + 12).join("\n"), { quotes: '"', stringsEndAtLine: true }).split("\n");
+    i = 0;
+  }
   const first = lines[i] ?? "";
   // Both ways of finding the list start at a `(` of this line.
   if (!first.includes("(")) return [];

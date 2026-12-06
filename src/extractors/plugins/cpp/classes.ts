@@ -909,7 +909,7 @@ function addPureVirtualMethods(lines: string[], cls: ClassInfo, spec: RegexLangS
         have.add(m[1]!);
         cls.methods.push({
           name: m[1]!,
-          params: extractParamsFromDeclaration(lines, i, m[1]!, spec.parseParam),
+          params: extractParamsFromDeclaration(lines, i, m[1]!, spec.parseParam, false, spec.paramComments),
           returnType: spec.parseReturnType?.(line.replace(/^\s*virtual\s+/, "")) ?? null,
           isAsync: false,
           isExported: true,

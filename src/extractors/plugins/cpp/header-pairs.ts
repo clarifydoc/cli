@@ -57,7 +57,7 @@ function prototypesInClass(lines: readonly string[], clsLine: number, clsEnd: nu
     if (!opened || depth !== 1) continue;
     if (!nameRe.test(line) || !/;\s*(?:\/\/.*)?$/.test(line) || /\bvirtual\b.*=\s*0\s*;/.test(line)) continue;
     if (/\b(?:if|for|while|switch|return)\b/.test(line)) continue;
-    const params = extractParamsFromDeclaration(lines as string[], i, method, cppSpec.parseParam);
+    const params = extractParamsFromDeclaration(lines as string[], i, method, cppSpec.parseParam, false, cppSpec.paramComments);
     out.push({ line: i + 1, key: paramKeyFromTypes(params.map(keyedParamType)) });
   }
   return out;
