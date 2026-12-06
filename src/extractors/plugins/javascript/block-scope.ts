@@ -250,9 +250,21 @@ export function parameterShadowedAt(site: Node, name: string): boolean {
  */
 function injectedFactory(fn: Node): boolean {
   const holder = fn.parent;
-  if (holder?.type === "array") return true;
-  return holder?.type === "arguments" && holder.namedChildren.some((a) => a.type === "array");
+  // A list of dependency names holds strings only, the factory last (a data list beside a callback is no list of modules).
+  const names = (list: Node): boolean => list.namedChildren.length > 0 && list.namedChildren.every((n) => n.type === "string" || n.id === fn.id);
+  const last = (list: Node): boolean => list.namedChildren[list.namedChildren.length - 1]?.id === fn.id;
+  if (holder?.type === "array") return names(holder) && last(holder);
+  if (holder?.type !== "arguments" || !last(holder) || !holder.namedChildren.some((a) => a.type === "array" && names(a))) return false;
+  // `define("club", […], fn)` / `require([…], fn)`, or a module's registration (`app.run([…], fn)`): never `each([…], fn)`.
+  const callee = holder.parent?.childForFieldName("function");
+  const verb = callee?.type === "member_expression" ? callee.childForFieldName("property")?.text : callee?.text;
+  return verb !== undefined && INJECTING_CALLS.has(verb);
 }
+
+/** Calls that hand a factory its dependencies by the names listed beside it (AMD loaders, module registrations). */
+const INJECTING_CALLS: ReadonlySet<string> = new Set([
+  "define", "require", "requirejs", "run", "config", "controller", "factory", "service", "directive", "provider", "component", "filter", "module",
+]);
 
 /** True where a parameter of a function around `site` is `name`: a value handed in, whichever function it is. */
 function parameterAround(site: Node, name: string): boolean {

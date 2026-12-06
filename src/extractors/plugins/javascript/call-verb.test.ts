@@ -99,6 +99,12 @@ export function onKickoff(handler) {
 (function (name, whistle) {
   var run = function () { return whistle.apply(this, arguments); };
 })(1, 2);
+function referee(side) { return side; }
+function linesman(side) { return side; }
+export function round() {
+  each(["home", "away"], function (side, referee) { referee.call(this, side); });
+  [1, 2].map(function (linesman) { return linesman.apply(this, arguments); }, [1]);
+}
 export const league = {
   kit() { return kit.apply(this, arguments); },
   other() { return kit.call(this, "x"); },
@@ -124,13 +130,15 @@ export function squadTest(club) {
     try {
       const reached = scan.summary.symbolLinks.filter((l) => l.sourceFile === "wrap.js").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`);
       expect(reached.filter((r) => /refresh|check/.test(r))).toEqual([]);
-      expect(reached.filter((r) => /handler|whistle/.test(r))).toEqual([]);
+      expect(reached.filter((r) => /referee|linesman/.test(r))).toEqual([]);
       expect(reached.filter((r) => /^league\.kit /.test(r) && /club\.ts:kit/.test(r))).toEqual([]);
       expect(reached).toContain("league.other kit -> club.ts:kit");
       // A class method is no binding of its name: the import is what its body calls.
       expect(reached).toContain("Coach.kit kit -> club.ts:kit");
       // A parameter the dependency list of a factory names is the module, which the project declares.
       expect(reached).toContain("Reserve Bench -> wrap.js:Bench");
+      // A data list beside a callback names no modules: the callback's parameters are values handed in.
+      expect(reached.filter((r) => /referee|linesman/.test(r))).toEqual([]);
     } finally {
       await scan.done();
     }
