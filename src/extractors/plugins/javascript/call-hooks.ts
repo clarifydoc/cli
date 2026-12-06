@@ -1,6 +1,6 @@
 import { argOriginsOf } from "./arg-origins.js";
 import { argumentNodes, receivedArguments, verbCallee } from "./call-verb.js";
-import { blockFunctionAt, boundAtSite, declaredFunctionNames, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
+import { blockFunctionAt, boundAtSite, callbackParameterAt, declaredFunctionNames, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -287,6 +287,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
   // `(this.gadget as GadgetService).buffGadget()`) names its receiver's type.
   receiverTypeOf: (node) => receiverTypeOfCall(node) ?? signalReceiverTypeOfCall(node),
   boundAt: boundAtSite,
+  callbackBoundAt: callbackParameterAt,
   throughVerbAt: (node) => verbCallee(node) !== null,
   blockFunctionAt,
   argsOf: handedArgs,

@@ -1431,12 +1431,16 @@ export type ValueFlowFact =
    * itself never stores into — it is the value's only while some statement writes that same object's member.
    */
   /**
+   * `unresolved`: a module variable of the name exists, but a parameter or local of a scope around the call (a destructured prop, a
+   * callback's parameter, a variable of an enclosing function) binds the name: the call runs a value the facts do not follow, so no
+   * namesake claims it (`suppress`) and no cell is read.
+   *
    * `ifFnType`: the cell is declared with a type this file neither declares nor reads as a function type (a name that may be
    * a class or a function-type alias another file declares); the call runs it only when a file of the same language lists
    * that name in `FileAnalysis.functionTypeAliases`. A `copy` states it the same way: a C parameter typed by a typedef another
    * header may declare as a function type, stored into a field.
    */
-  | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string };
+  | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true };
 
 /** One part of an entry call's target name: a literal as written, or a data item holding the name (`CallInfo.entry`). */
 export interface EntryPart {
@@ -1513,6 +1517,12 @@ export interface CallInfo {
    * function of that name. Only a function nested in reach may answer it.
    */
   boundLocally?: true;
+  /**
+   * `boundLocally` because the name is a parameter of a callback written in place around the call (`each(list, function (side,
+   * referee) { referee(side); })`), a function no `FunctionInfo` lists: the scope holding the call does not bind it, so the
+   * value-flow solver never reads an enclosing function's or the module's cell of that name as what the call runs.
+   */
+  callbackParam?: true;
   /**
    * A template writes the call (a Vue/Svelte/Astro expression, a handler, a prop-bound function) though the scan
    * files it under the component's `<setup>`: the script's own top-level calls never carry it. Set by the plugin

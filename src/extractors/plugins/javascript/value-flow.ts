@@ -50,7 +50,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
-import { boundAtSite, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
+import { boundAtSite, boundInFunctionAt, callbackParameterAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
 import { heldFunction } from "./held-functions.js";
 
 /**
@@ -506,8 +506,10 @@ class Flow {
       case "identifier": {
         if (NOT_VALUES.has(n.text)) return [];
         if (this.names.has(n.text)) return [{ cell: { name: n.text } }];
-        // A parameter of a function expression nested in the walked scope (`this.run = function (score) {…}`) is a value handed in, never the module function of that name.
-        if (this.known.has(n.text) && this.root && this.boundBelowRoot(n)) return [];
+        // A parameter of a function expression nested in the walked scope (`this.run = function (score) {…}`), or of a callback the
+        // walked function is written in (`function (e, t) { function o() { de(t); } }`), is a value handed in, never the module function
+        // of that name. (A parameter of a function that is a symbol of its own is read by the linker's enclosing scopes.)
+        if (this.known.has(n.text) && this.root && (this.boundBelowRoot(n) || callbackParameterAt(n, n.text))) return [];
         return this.known.has(n.text) ? [{ cell: { name: n.text }, fn: n.text }] : [];
       }
       case "member_expression": {
@@ -741,7 +743,11 @@ class Flow {
     if (callee.type === "identifier") {
       // Only where the name is bound at the site: a sibling block's `const save` does not hide the module's `save`.
       const here = this.names.has(callee.text) && (this.formals.has(callee.text) || this.iterNames.has(callee.text) || boundAtSite(node, callee.text));
-      if (here || (!this.names.has(callee.text) && this.moduleView?.written.has(callee.text))) this.facts.push({ kind: "invoke", cell: { name: callee.text }, call: callee.text, line });
+      // A name some function of the file assigns at the top level is that module cell only where no parameter (a destructured prop
+      // included) or local of the walked scopes binds it at the site; there the call runs a value no cell holds (`unresolved`).
+      const writtenAtTop = !this.names.has(callee.text) && this.moduleView?.written.has(callee.text) === true;
+      const unresolved = writtenAtTop && !here && (parameterAround(node, callee.text) || boundInFunctionAt(node, callee.text));
+      if (here || writtenAtTop) this.facts.push({ kind: "invoke", cell: { name: callee.text }, call: callee.text, line, ...(unresolved ? { unresolved: true as const } : {}) });
       return;
     }
     if (callee.type === "subscript_expression") {

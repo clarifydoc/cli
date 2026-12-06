@@ -22,9 +22,9 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
+let cache: { tree: unknown; blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> } | null = null;
 const memo = (node: Node) => {
-  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), tops: new Map() };
+  if (cache?.tree !== node.tree) cache = { tree: node.tree, blocks: new Map(), fnBlocks: new Map(), vars: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() };
   return cache;
 };
 
@@ -266,9 +266,50 @@ const INJECTING_CALLS: ReadonlySet<string> = new Set([
   "define", "require", "requirejs", "run", "config", "controller", "factory", "service", "directive", "provider", "component", "filter", "module",
 ]);
 
-/** True where a parameter of a function around `site` is `name`: a value handed in, whichever function it is. */
-function parameterAround(site: Node, name: string): boolean {
-  for (let p = site.parent; p; p = p.parent) if (FUNCTION_BOUNDARIES.has(p.type) && parameterNames(p).has(name)) return !injectedFactory(p);
+/** The parameter names and the functions declared in the body of `fn`, read once per function (a bundle's wrapper holds thousands of statements, and every call under it asks). */
+function parametersOnce(fn: Node): Set<string> {
+  const m = memo(fn);
+  let out = m.params.get(fn.id);
+  if (!out) m.params.set(fn.id, (out = parameterNames(fn)));
+  return out;
+}
+function declaredFunctionsOnce(fn: Node): Set<string> {
+  const m = memo(fn);
+  let out = m.declaredFns.get(fn.id);
+  if (!out) m.declaredFns.set(fn.id, (out = declaredFunctionNames(fn)));
+  return out;
+}
+
+/**
+ * True where a parameter of a function around `site` is `name`: a value handed in, whichever function it is (a callback
+ * written in place included: `each(["home"], function (side, referee) { referee(side); })`). A function a nearer scope
+ * declares by that name (`function referee() {}` in a body between the site and the parameter) is the name instead.
+ */
+export function parameterAround(site: Node, name: string): boolean {
+  for (let p = site.parent; p; p = p.parent) {
+    if (!FUNCTION_BOUNDARIES.has(p.type)) continue;
+    if (parametersOnce(p).has(name)) return !injectedFactory(p);
+    if (declaredFunctionsOnce(p).has(name)) return false;
+  }
+  return false;
+}
+
+/**
+ * The hook `CallExtractionHooks.callbackBoundAt`: true where a parameter of a callback written in place around `site` is
+ * `name`: `each(["home"], function (side, referee) { referee(side); })` and `!function (e, t, n) { t(n); }()` call values
+ * handed in, never the module function of that name. A function that is a symbol of its own (a declaration, a method, a
+ * function bound to a variable) is read through: its parameters are the linker's, and a callback around it still binds the
+ * name for the calls inside (`new Promise(function (resolve) { function done() { resolve(); } })`); one that declares the
+ * name nearer, or takes it as a parameter itself, ends the walk. A dependency-injected factory's parameters name modules.
+ */
+export function callbackParameterAt(site: Node, name: string): boolean {
+  if (name.includes(".")) return false;
+  for (let p = site.parent; p; p = p.parent) {
+    if (!FUNCTION_BOUNDARIES.has(p.type)) continue;
+    const symbol = SYMBOL_BOUNDARIES.has(p.type) || p.parent?.type === "variable_declarator";
+    if (parametersOnce(p).has(name)) return !symbol && !injectedFactory(p);
+    if (declaredFunctionsOnce(p).has(name)) return false;
+  }
   return false;
 }
 

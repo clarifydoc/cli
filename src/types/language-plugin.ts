@@ -1233,6 +1233,12 @@ export interface CallExtractionHooks {
    */
   boundAt?(node: Node, name: string): boolean;
   /**
+   * Whether the name a bare call (or a name handed on) uses is a parameter of a callback written in place around the site
+   * (an anonymous function no `FunctionInfo` of its own lists, in a function body or at the module's top level). Sets
+   * `CallInfo.boundLocally` and `CallInfo.callbackParam`; part of the call's dedup key.
+   */
+  callbackBoundAt?(node: Node, name: string): boolean;
+  /**
    * The block whose own function value a bare call of `name` reaches at this site (its `FunctionInfo.blockScope`),
    * as a key, or null where none is in scope. Part of the call's dedup key, so `if (a) { const k = () => 1; k() }
    * else { k() }` stays two calls: the linker answers the first from the block's function and the second from the

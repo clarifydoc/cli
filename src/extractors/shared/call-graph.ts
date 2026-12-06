@@ -314,6 +314,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     block?: string;
     /** The plugin's answer to `CallExtractionHooks.receiverReboundAt`. */
     rebound?: boolean;
+    /** `CallExtractionHooks.callbackBoundAt` answered true. */
+    callback?: boolean;
     /** The plugin's answer to `CallExtractionHooks.throughVerbAt`. */
     verb?: boolean;
   }> = [];
@@ -336,6 +338,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   ) => {
     candidates.push({ name, line: node.startPosition.row + 1, column: node.startPosition.column, isReference, passed, receiver, key, args, argCount, argOrigins, argKinds });
     if (!isReference && hooks.boundAt) candidates[candidates.length - 1]!.bound = hooks.boundAt(node, name);
+    if (!isReference && hooks.callbackBoundAt?.(node, name)) candidates[candidates.length - 1]!.callback = true;
     if (!isReference && hooks.blockFunctionAt && !name.includes(".")) {
       const block = hooks.blockFunctionAt(node, name);
       if (block) candidates[candidates.length - 1]!.block = block;
@@ -486,7 +489,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       : c.argCount != null && !hooks.noOverloads ? `${c.name}\0#${c.argCount}${c.argKinds ? `(${c.argKinds.join(",")})` : ""}${typed}` : c.name + typed;
     // A site its own block binds the name of is another claim than one the module's name reaches.
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
-    const seenKey = (c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.verb ? "\0verb" : "");
+    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.verb ? "\0verb" : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
@@ -501,6 +504,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.rebound) call.receiverRebound = true;
     if (c.verb) call.throughVerb = true;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || (ancestorLocals.size > 0 && ancestorLocals.has(c.name)))) call.boundLocally = true;
+    if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
     if (c.args) call.args = c.args;
     if (c.argCount != null) call.argCount = c.argCount;
     if (c.argOrigins?.length) call.argOrigins = c.argOrigins;
@@ -639,6 +643,8 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
   const seen = new Set<string>();
   const callables = new Set<string>();
   const pendingPassed: Array<{ name: string; node: Node; ownMember?: boolean }> = [];
+  /** The plugin's per-site answer: the name is a parameter of a callback written in place around the site. */
+  const callbackBound = (node: Node, name: string): boolean => hooks.callbackBoundAt?.(node, name) === true;
 
   function walk(node: Node, inCallback = false) {
     // Stop at function/class boundaries — those are handled by extractCalls —
@@ -699,8 +705,8 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
       if (name && key && !seen.has(`${name}\0${key}`)) {
         seen.add(`${name}\0${key}`);
         results.push({ name, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, key });
-      } else if (name && !key && !seen.has(handedKey(node, name))) {
-        seen.add(handedKey(node, name));
+      } else if (name && !key && !seen.has(handedKey(node, name) + (callbackBound(node, name) ? "\0callback" : ""))) {
+        seen.add(handedKey(node, name) + (callbackBound(node, name) ? "\0callback" : ""));
         const call: CallInfo = {
           name,
           kind: "internal",
@@ -708,6 +714,9 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
           line: node.startPosition.row + 1,
           column: node.startPosition.column,
         };
+        // A parameter of the callback the module runs in place (`each(list, function (side, referee) { referee(side); })`) is a
+        // value handed in, as in a function body.
+        if (callbackBound(node, name)) { call.boundLocally = true; call.callbackParam = true; }
         // Same rules as `extractCalls`: a lookup chained into the call names
         // its receiver; a noise-named member call is held for the
         // typed-receiver pass rather than dropped.
@@ -758,6 +767,8 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
   for (const p of pendingPassed) {
     const head = p.name.split(".")[0]!;
     if (!p.ownMember && !callables.has(head)) continue;
+    // A name a callback written in place binds (its parameter) is that value, never the module's function of the name.
+    if (!p.ownMember && callbackBound(p.node, head)) continue;
     const k = `${p.name}\0passed`;
     if (seen.has(k)) continue;
     seen.add(k);

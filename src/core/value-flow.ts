@@ -253,6 +253,7 @@ export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: Cal
         // A name a sibling file's package variable may be: a function of that name keeps the name tiers.
         if (f.kind !== "invoke" || f.cell.package) continue;
         const key = callSiteKey(s.file, s.symbol, f.line, f.call);
+        if (f.unresolved) { out.set(key, "suppress"); continue; }
         const { name, member } = f.cell;
         if (member !== undefined) {
           const dot = name.indexOf(".");
@@ -433,11 +434,20 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const enclosingBinder = (s: Scope, name: string): Scope | null => {
     if (!s.fn || (s.cls && !s.fn.enclosingClass) || s.symbol === "<setup>") return null;
     let best: Scope | null = null;
+    const me = s.fn;
+    // On a line a function shares with others (a minified file) the columns say who holds whom: a function that starts after
+    // `me` does, or ends before it does, on their shared line, is a sibling, never an enclosing scope.
+    const outside = (g: FunctionInfo): boolean =>
+      g.line > me.line || g.endLine < me.endLine
+      || (g.line === me.line && g.column !== undefined && me.column !== undefined && g.column > me.column)
+      || (g.endLine === me.endLine && g.endColumn !== undefined && me.endColumn !== undefined && g.endColumn < me.endColumn);
+    /** How much of the file `g` spans: lines first, then (on a one-line function) columns. */
+    const size = (g: FunctionInfo): number => (g.endLine - g.line) * 1e7 + (g.endLine === g.line && g.column !== undefined && g.endColumn !== undefined ? g.endColumn - g.column : 0);
     const consider = (g: FunctionInfo, symbol: string): void => {
-      if (g === s.fn || g.name === "<setup>" || g.line > s.fn!.line || g.endLine < s.fn!.endLine) return;
+      if (g === me || g.name === "<setup>" || outside(g)) return;
       const gs = scopeOfFn.get(g) ?? scopeAt.get(`${s.file}\0${symbol}`);
       if (!gs || !boundNames(gs).has(name)) return;
-      if (!best || g.endLine - g.line < best.fn!.endLine - best.fn!.line) best = gs;
+      if (!best || size(g) < size(best.fn!)) best = gs;
     };
     // A closure reads the locals of the function (or method) it is written in.
     for (const g of s.analysis.functions) consider(g, g.name);
@@ -887,6 +897,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
           break;
         }
         case "invoke": {
+          if (f.unresolved) break;
           const cell = cellOf(s, f.cell);
           if (cell !== null) addInvoke(cell, { scope: s, call: f.call, line: f.line, key: callSiteKey(s.file, s.symbol, f.line, f.call) });
           break;
@@ -895,7 +906,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     }
     // A bare call of a local or parameter (`boundLocally`) runs what that name holds.
     for (const call of s.fn?.calls ?? []) {
-      if (!call.boundLocally || call.passed || call.read) continue;
+      // A parameter of a callback written in place (`CallInfo.callbackParam`) is no cell of this scope, an enclosing one or the module.
+      if (!call.boundLocally || call.callbackParam || call.passed || call.read) continue;
       const parts = call.name.split(".");
       if (parts.length > 2) continue;
       const cell = cellOf(s, parts.length === 1 ? { name: call.name } : { name: parts[0]!, member: parts[1]! });
