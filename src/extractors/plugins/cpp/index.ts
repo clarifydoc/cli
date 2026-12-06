@@ -7,7 +7,7 @@ import { extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "..
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, namespacesByLine } from "./classes.js";
+import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, namespacesByLine, templateParameterNamesOf } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -428,6 +428,7 @@ export const cppSpec: RegexLangSpec = {
   extractLocalAliases: extractCFamilyLocalAliases,
   // `namespace fixtures = club::league_internal::fixtures;`: core reads a call qualified by the alias in the namespace it names.
   extractNamespaceAliases: extractCppNamespaceAliases,
+  extractTemplateParameterNames: templateParameterNamesOf,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition (and, through
   // `MacroInfo.calls`, to the calls its body makes).
   extractMacros: (lines, analysis) => extractCFamilyMacros(lines, analysis, true),

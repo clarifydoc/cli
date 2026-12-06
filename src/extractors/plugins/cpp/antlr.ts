@@ -1204,7 +1204,18 @@ function builtinKind(scope: Scope, name: string): string | null {
   const seen = scope.declared?.get(name);
   const d = scope.locals.get(name);
   if (!seen || seen.count !== 1 || seen.param || !d || d.cls || d.key === "?" || d.key === "basic_string") return null;
-  return /^(?:int|long|short|char|float|double|boolean|string)$/.test(d.key) ? d.key : null;
+  return /^(?:u?(?:int|long|short|char)|float|double|boolean|string)$/.test(d.key) ? d.key : null;
+}
+
+/** `42` is `int`, `42u` `uint`, `42L`/`42ll` `long`, `42UL`/`42ull` `ulong`: the suffix is the trailing `u`/`l` run (no digit of any base spells either). */
+function integerLiteralKind(lower: string): string {
+  let unsigned = false;
+  let long = false;
+  for (let i = lower.length - 1; i >= 0 && (lower[i] === "u" || lower[i] === "l"); i--) {
+    if (lower[i] === "u") unsigned = true;
+    else long = true;
+  }
+  return unsigned ? (long ? "ulong" : "uint") : long ? "long" : "int";
 }
 
 /** The kind the tokens of one expression state; `deref` types `*name` for a smart pointer or an iterator. */
@@ -1220,7 +1231,7 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
   const token = body[0]!;
   const t = (token.text ?? "").toLowerCase();
   switch (token.type) {
-    case CPP14Lexer.IntegerLiteral: return t.includes("l") ? "long" : "int";
+    case CPP14Lexer.IntegerLiteral: return integerLiteralKind(t);
     case CPP14Lexer.FloatingLiteral: return /f$/.test(t) && !t.startsWith("0x") ? "float" : "double";
     case CPP14Lexer.CharacterLiteral: return t.startsWith("'") ? "char" : "?";
     case CPP14Lexer.BooleanLiteral: return "boolean";
@@ -1232,7 +1243,7 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
 
 /**
  * What an expression that names its own type states: `static_cast<const char*>(x)` (and the other three casts) is the string
- * type between the angle brackets (an integer type folds too many spellings to one key and a class name may be a template parameter, so those state nothing), `std::string(x)` / `std::string_view(x)` the string class — a construction of a standard class the call
+ * type between the angle brackets (an integer cast and a class name state nothing: the name may be a template parameter and the overload it would pick may be only declared), `std::string(x)` / `std::string_view(x)` the string class — a construction of a standard class the call
  * cannot mean a function of the project's, unlike a bare `Club(x)`, which may be one. `?` for anything else.
  */
 function convertedKind(body: readonly Token[]): string {
@@ -1255,8 +1266,8 @@ function convertedKind(body: readonly Token[]): string {
       else if (text[i] === ">" && --depth === 0) {
         if (text[i + 1] !== "(" || !closes(i + 1)) return "?";
         // Only a string type: any other name may be a template parameter (`static_cast<Buffer&&>(b)`), which stands for
-        // anything, and an integer type folds signed and unsigned, widths and aliases to one key (`static_cast<uint64_t>(v)`
-        // inside a wrapper of `int64_t` and `uint64_t` overloads would settle on the wrapper itself).
+        // anything, and an integer cast states nothing: `static_cast<uint64_t>(v)` in a wrapper of `int64_t` and `uint64_t`
+        // overloads would settle on the wrapper itself when the `uint64_t` one is only declared (no body, no candidate).
         const key = cppOverloadTypeKey(text.slice(2, i).join(" "));
         return /^(?:string|basic_string|string_view)$/.test(key) ? key : "?";
       }

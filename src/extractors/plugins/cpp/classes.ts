@@ -273,6 +273,11 @@ function scopedTail(type: string): string {
  */
 interface TemplateHead { line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean; /** Every parameter is a plain type parameter (no pack, non-type or template template one), so a name's index is its argument's position. */ positional: boolean }
 
+/** Every type-parameter name a template head of the file declares (`FileAnalysis.templateParameterNames`). */
+export function templateParameterNamesOf(lines: readonly string[]): string[] {
+  return [...new Set(templateHeads(lines).flatMap((h) => h.names))];
+}
+
 function templateHeads(lines: readonly string[]): TemplateHead[] {
   const heads: TemplateHead[] = [];
   for (let i = 0; i < lines.length; i++) {

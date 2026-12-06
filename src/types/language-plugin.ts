@@ -1346,6 +1346,12 @@ export interface CallExtractionHooks {
    */
   convertsAmong?: readonly string[];
   /**
+   * With `convertsAmong`: each unsigned primitive key's signed twin (C++ `uint` to `int`). An unsigned key fits as its twin
+   * does, a conversion at best where the two keys differ (`int` to `unsigned`, `unsigned` to `long`), so sign never makes a
+   * legal widening impossible; a narrowing stays one (`ulong` to `uint`).
+   */
+  signedTwin?: Readonly<Record<string, string>>;
+  /**
    * Whether an `overloadTypeKey` result is a placeholder the compiler deduces (C++ `auto`, `decltype(x)`), so a variable
    * declared with it states no type; a check that reads a declared type as impossible (a call's misfit) leaves it unknown.
    */

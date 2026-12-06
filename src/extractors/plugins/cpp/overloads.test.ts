@@ -87,7 +87,10 @@ describe("C++ overloads", () => {
 
   it("folds declared types to the overload keys", () => {
     expect(["const std::string&", "unsigned long long", "const Club *", "const char *", "std::vector<Club>", "long unsigned int", "bool", "float"].map(cppOverloadTypeKey))
-      .toEqual(["basic_string", "long", "Club", "string", "vector<Club>", "long", "boolean", "float"]);
+      .toEqual(["basic_string", "ulong", "Club", "string", "vector<Club>", "ulong", "boolean", "float"]);
+    // Width and signedness stay in the key.
+    expect(["int32_t", "uint32_t", "int64_t", "uint64_t", "size_t", "unsigned", "unsigned char", "uint8_t", "unsigned short", "long long", "const unsigned char *"].map(cppOverloadTypeKey))
+      .toEqual(["int", "uint", "long", "ulong", "ulong", "uint", "uchar", "uchar", "ushort", "long", "string"]);
   });
 });
 

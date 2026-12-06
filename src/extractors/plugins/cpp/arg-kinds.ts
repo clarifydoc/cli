@@ -1,17 +1,17 @@
 /**
  * How a declared C++ parameter or variable type folds to the key the overload chooser compares an argument kind with
  * (`calls.overloadTypeKey`; the arguments' own kinds are read by `antlr.ts`): qualifiers, references and pointers
- * left off, the arithmetic types and their fixed-width spellings folded to `int`, `long`, `float`, …, a C string
+ * left off, the arithmetic types and their fixed-width spellings folded to `int`, `uint`, `long`, `ulong`, `float`, … (width and signedness kept; `size_t` is `ulong`), a C string
  * (`const char*`) to `string` — what a string literal is — and the string classes (`std::string`, `QString`) to
  * `basic_string` (`wstring` and `u8string` keep their own keys: a wide string is no `string_view`), which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
  */
 
 const KEYS: Readonly<Record<string, string>> = {
-  int32_t: "int", uint32_t: "int", wchar_t: "int", char16_t: "int", char32_t: "int",
-  int16_t: "short", uint16_t: "short",
-  int64_t: "long", uint64_t: "long", size_t: "long", ssize_t: "long", ptrdiff_t: "long", intptr_t: "long", uintptr_t: "long",
-  int8_t: "char", uint8_t: "char",
+  int32_t: "int", uint32_t: "uint", wchar_t: "int", char16_t: "int", char32_t: "int",
+  int16_t: "short", uint16_t: "ushort",
+  int64_t: "long", uint64_t: "ulong", size_t: "ulong", ssize_t: "long", ptrdiff_t: "long", intptr_t: "long", uintptr_t: "ulong",
+  int8_t: "char", uint8_t: "uchar",
   bool: "boolean", boolean: "boolean",
   string: "basic_string", wstring: "wstring", string_view: "string_view", u8string: "u8string", QString: "basic_string",
   cstring: "string",
@@ -23,9 +23,9 @@ function arithmeticKey(words: readonly string[]): string | null {
   if (words.length === 0 || !words.every((w) => /^(?:int|signed|unsigned|short|long|char|float|double)$/.test(w))) return null;
   if (words.includes("double")) return "double";
   if (words.includes("float")) return "float";
-  if (words.includes("char")) return "char";
-  if (words.includes("short")) return "short";
-  return words.includes("long") ? "long" : "int";
+  const base = words.includes("char") ? "char" : words.includes("short") ? "short" : words.includes("long") ? "long" : "int";
+  // Signedness is part of the key (`unsigned long` is `ulong`, `uint8_t` is `uchar`): a plain `char` stays one with the signed.
+  return words.includes("unsigned") ? (base === "int" ? "uint" : `u${base}`) : base;
 }
 
 /** `const std::string&` → `basic_string`, `unsigned long long` → `long`, `const Club *` → `Club`, `const char *` → `string`, `std::vector<Club>` → `vector<Club>`, `long unsigned int` → `long`. */
@@ -50,6 +50,6 @@ export function cppOverloadTypeKey(type: string): string {
   if (args) return `${t}${args}`;
   const key = arithmeticKey(t.split(" ")) ?? KEYS[t];
   // A pointer to a character is a C string; a pointer to `void` takes any pointer.
-  if (pointer && key === "char") return "string";
+  if (pointer && (key === "char" || key === "uchar")) return "string";
   return key ?? t;
 }

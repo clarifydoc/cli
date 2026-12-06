@@ -356,6 +356,8 @@ export interface RegexLangSpec {
   extractCollectionTypes?: (lines: string[]) => TypeAliasInfo[];
   /** Namespace aliases the file declares (C++ `namespace lib = club::lib;`) → `FileAnalysis.namespaceAliases`. */
   extractNamespaceAliases?: (lines: string[]) => NamespaceAliasInfo[];
+  /** Every type-parameter name a template head of the file declares (C++) → `FileAnalysis.templateParameterNames`. */
+  extractTemplateParameterNames?: (lines: string[]) => string[];
   /** Function-like macros the file defines outside function bodies (C family `#define`) → `FileAnalysis.macros`. */
   extractMacros?: (lines: string[], analysis: FileAnalysis) => MacroInfo[];
   /**

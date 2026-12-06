@@ -783,6 +783,12 @@ export interface FileAnalysis {
    */
   namespaceAliases?: NamespaceAliasInfo[];
   /**
+   * Every name a template head of the file declares as a type parameter (C++ `template <class Source>`), wherever the head
+   * sits: a class nested in another may be spelled the same, so the overload pass leaves such a name to the template.
+   * Omitted when the file declares none.
+   */
+  templateParameterNames?: string[];
+  /**
    * The function-like macros a C-family file `#define`s outside any function body (`#define for_each_club(c, l) \`),
    * which a call of that name in a file that includes this one, or in this one, resolves to when no function of the
    * name is in scope. Not functions: a macro has no body to judge, so dead code, complexity and health never see

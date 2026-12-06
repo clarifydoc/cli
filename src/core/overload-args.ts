@@ -36,17 +36,19 @@ const PROMOTES_TO: Readonly<Record<string, readonly string[]>> = {
  * How a language ranks an argument's conversions to a parameter: `false` (every widening equal), `true` (exact >
  * promotion > conversion), or that plus the keys a plugin states one converts to (`convertsTo`, ranked assignable).
  */
-export type Ranking = boolean | { readonly convertsTo: Readonly<Record<string, readonly string[]>>; readonly convertsAmong?: readonly string[] };
+export type Ranking = boolean | { readonly convertsTo: Readonly<Record<string, readonly string[]>>; readonly convertsAmong?: readonly string[]; readonly signedTwin?: Readonly<Record<string, string>>; /** Internal: skip the conversions among `convertsAmong` (they stay primitives). */ readonly withoutNarrowing?: boolean };
 
 /** The ranking a language's call manifest states (`conversionRanks`, `convertsTo`). */
-export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Readonly<Record<string, readonly string[]>>; convertsAmong?: readonly string[] } | undefined): Ranking {
+export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Readonly<Record<string, readonly string[]>>; convertsAmong?: readonly string[]; signedTwin?: Readonly<Record<string, string>> } | undefined): Ranking {
   if (!calls?.conversionRanks) return false;
-  return calls.convertsTo || calls.convertsAmong ? { convertsTo: calls.convertsTo ?? {}, ...(calls.convertsAmong ? { convertsAmong: calls.convertsAmong } : {}) } : true;
+  return calls.convertsTo || calls.convertsAmong
+    ? { convertsTo: calls.convertsTo ?? {}, ...(calls.convertsAmong ? { convertsAmong: calls.convertsAmong } : {}), ...(calls.signedTwin ? { signedTwin: calls.signedTwin } : {}) }
+    : true;
 }
 
 /** A key no class can stand for: a primitive or the string type. */
-export function isValueKey(key: string): boolean {
-  return key in WIDENS_TO || key === "string";
+export function isValueKey(key: string, extra?: readonly string[]): boolean {
+  return key in WIDENS_TO || key === "string" || !!extra?.includes(key);
 }
 
 /** `->N:void` / `->N:value` / `->N` / `->` as arity (null = open) and result (null = either). */
@@ -69,44 +71,55 @@ export interface TypeHierarchy {
  * wider — 4 exact, 3 assignable or a promotion, 2 a conversion between primitives (`int` to `double`), 1 unknown.
  */
 export function argFit(arg: string, param: string | null, types: TypeHierarchy, ranked: Ranking = false): number {
-  const fit = plainFit(arg, param, types);
+  const extra = typeof ranked === "object" ? ranked.convertsAmong : undefined;
+  const fit = plainFit(arg, param, types, extra);
   if (!ranked) return fit;
+  // An unsigned key (C++ `uint`, `ulong`) fits as its signed twin does, a conversion at best where the keys differ: what a
+  // width-only key gave `int` to `unsigned` before the sign was part of it.
+  const twin = typeof ranked === "object" ? ranked.signedTwin : undefined;
+  if (twin && param && arg !== param && (twin[arg] || twin[param]) && fit === 0) {
+    const base = plainFit(twin[arg] ?? arg, twin[param] ?? param, types, extra);
+    if (base === 3) return 2;
+    if (base === 2) return PROMOTES_TO[twin[arg] ?? arg]?.includes(twin[param] ?? param) ? 3 : 2;
+    if (base !== 0) return base;
+  }
   if (fit === 3) return 4;
   // A key the plugin states converts to the parameter's (`convertsTo`): assignable, below an exact match.
   if (typeof ranked === "object" && param && ranked.convertsTo[arg]?.includes(param)) return 3;
   // Primitives the plugin lets convert to one another (C++ `int` to `uint8_t`): a conversion, the lowest rank that fits (a promotion, `bool` to `int`, is higher).
-  if (fit === 0 && typeof ranked === "object" && param && ranked.convertsAmong?.includes(arg) && ranked.convertsAmong.includes(param)) return PROMOTES_TO[arg]?.includes(param) ? 3 : 2;
+  if (fit === 0 && typeof ranked === "object" && !ranked.withoutNarrowing && param && ranked.convertsAmong?.includes(arg) && ranked.convertsAmong.includes(param)) return PROMOTES_TO[arg]?.includes(param) ? 3 : 2;
   if (fit !== 2) return fit;
   // A value kind assignable to another value kind: a promotion, else a conversion.
-  return isValueKey(arg) && isValueKey(param!) && !PROMOTES_TO[arg]?.includes(param!) ? 2 : 3;
+  return isValueKey(arg, extra) && isValueKey(param!, extra) && !PROMOTES_TO[arg]?.includes(param!) ? 2 : 3;
 }
 
-function plainFit(arg: string, param: string | null, types: TypeHierarchy): number {
+function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
   if (!param || param === "?" || arg === "?" || arg.startsWith("@")) return 1;
   // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
   const pLambda = lambdaShape(param);
   const aLambda = lambdaShape(arg);
   if (aLambda) {
-    if (!pLambda) return isValueKey(param) ? 0 : 1;
+    if (!pLambda) return isValueKey(param, extra) ? 0 : 1;
     if (aLambda.arity != null && pLambda.arity != null && aLambda.arity !== pLambda.arity) return 0;
     if (aLambda.result && pLambda.result && aLambda.result !== pLambda.result) return 0;
     return aLambda.arity != null && aLambda.result && pLambda.result ? 3 : 2;
   }
   if (arg === param) return 3;
   if (param === "object") return 1;
-  if (arg === "null") return isValueKey(param) && param !== "string" ? 0 : 1;
-  if (isValueKey(arg)) {
+  if (arg === "null") return isValueKey(param, extra) && param !== "string" ? 0 : 1;
+  if (isValueKey(arg, extra)) {
     if (WIDENS_TO[arg]?.includes(param)) return 2;
-    if (isValueKey(param) || pLambda) return 0;
+    if (isValueKey(param, extra) || pLambda) return 0;
     // A value never is a project class; an external type may be one of its supertypes (`CharSequence`, `Number`).
     return types.ancestors(param) ? 0 : 1;
   }
   // The argument is a class type.
-  if (isValueKey(param)) return 0;
+  if (isValueKey(param, extra)) return 0;
   if (pLambda) return 1;
   const up = types.ancestors(arg);
-  if (up) return up.names.has(param) ? 2 : up.closed ? 0 : 1;
+  // A supertype's ancestors are listed by simple name (`buffer`): a parameter that writes its template arguments (`buffer<Char>`) is that supertype.
+  if (up) return up.names.has(param) || up.names.has(param.replace(/<.*$/s, "")) ? 2 : up.closed ? 0 : 1;
   // A type the project does not declare cannot extend one it does.
   return types.ancestors(param) ? 0 : 1;
 }
@@ -145,7 +158,7 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
   if (!argKinds.some((k) => k !== "?" && !k.startsWith("@"))) return { best: -1, possible: all };
   // The ranking without the plugin's narrowing conversions: an overload that fits only through one (`int` to `uint8_t`)
   // counts when no overload fits without, so a legal call is never left with nothing and a choice already made stays.
-  const strict: Ranking = typeof ranked === "object" && ranked.convertsAmong ? { convertsTo: ranked.convertsTo } : ranked;
+  const strict: Ranking = typeof ranked === "object" && ranked.convertsAmong ? { ...ranked, withoutNarrowing: true } : ranked;
   const among = typeof ranked === "object" ? ranked.convertsAmong : undefined;
   const tiers: Array<{ best: number; bestScore: number; tie: boolean; possible: number[] }> = [
     { best: -1, bestScore: -1, tie: false, possible: [] },

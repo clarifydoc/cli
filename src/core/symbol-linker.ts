@@ -1911,11 +1911,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
-  const keyIn = (typeKey: (t: string) => string, file: string, written: string, variable?: FunctionInfo): string => {
+  const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo): string => {
     const key = typeKey(written);
     const known = aliases === undefined ? (aliases = buildOverloadAliases(analyses)) : aliases;
     if (!known) return key;
-    const folded = known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, isValueKey);
+    const primitives = typeof ranked === "object" ? ranked.convertsAmong : undefined;
+    const folded = known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, (k) => isValueKey(k, primitives));
     // A variable typed by an alias nothing folds (a class's own `Offset`, a view of a class) is known by its spelling only:
     // never a class that no parameter can take, never impossible for the primitive an alias may stand for.
     if (variable && folded === key && typesOf().ancestors(key) === null && (known.declares(key) || variable.localAliases?.some((al) => al.name === key))) return `~${key}`;
@@ -1963,7 +1964,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length === 1) return { line: fits[0]!.line };
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
-      const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, (t) => keyIn(typeKey, site!.file, t, site!.fn), (t) => typesOf().ancestors(t) !== null) : k));
+      const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, (t) => keyIn(typeKey, site!.file, t, fits[0]!.ranked, site!.fn), (t) => typesOf().ancestors(t) !== null) : k));
       const received = receiverArguments(site);
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
@@ -1980,7 +1981,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           // A parameter a template head left untyped but writes as a type over another (`std::unique_ptr<Base>&&`) still
           // says what it takes, outermost: a pointer to a class is no such wrapper. Its arguments stay unread.
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
-          const key = keyIn(typeKey, o.file, p.type);
+          const key = keyIn(typeKey, o.file, p.type, o.ranked);
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
           // parameter's own type parameters may stand for. Unknown, never a misfit.
           // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
@@ -2131,13 +2132,24 @@ function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo 
 function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy {
   const supers = new Map<string, Set<string>>();
   const simple = (t: string): string => t.replace(/<.*$/s, "").split(/\.|::/).pop()!.trim();
+  // A class nested in another (`League::Striker`) is looked up by its simple name, which a call's argument type spells: only where
+  // exactly one class of the project is nested under that name, no class of that name stands at namespace scope, and no
+  // class or function names a template parameter so (`Iterator`); otherwise the name says nothing.
+  const nested = new Map<string, Set<string>>();
+  const parameterNames = new Set<string>();
   for (const a of analyses) {
     for (const cls of a.classes) {
       const set = supers.get(cls.name) ?? new Set<string>();
       for (const t of [cls.extends, ...cls.implements]) if (t) set.add(simple(t));
       supers.set(cls.name, set);
+      const cut = cls.name.lastIndexOf("::");
+      if (cut > 0) (nested.get(cls.name.slice(cut + 2)) ?? nested.set(cls.name.slice(cut + 2), new Set()).get(cls.name.slice(cut + 2))!).add(cls.name);
+      for (const n of [...(cls.typeParameters ?? []), ...(cls.typeParameterNames ?? [])]) parameterNames.add(n);
     }
+    for (const fn of a.functions) for (const n of fn.typeParameterNames ?? []) parameterNames.add(n);
+    for (const n of a.templateParameterNames ?? []) parameterNames.add(n);
   }
+  for (const [leaf, names] of nested) if (names.size === 1 && !supers.has(leaf) && !parameterNames.has(leaf)) supers.set(leaf, supers.get([...names][0]!)!);
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean } | null>();
   return {
     ancestors(type) {

@@ -110,6 +110,13 @@ describe("primitives a plugin lets convert to one another (convertsAmong)", () =
   });
 });
 
+describe("a parameter written with template arguments", () => {
+  it("takes a class derived from its head, as the supertype is listed by its simple name", () => {
+    expect(argFit("Van", "Car<T>", types, true)).toBe(3);
+    expect(argFit("Van", "Truck<T>", types, true)).toBe(0);
+  });
+});
+
 describe("a dependent argument known by its spelling (~key)", () => {
   it("takes the parameter spelled the same exactly, and any other parameter as unknown", () => {
     expect(argFit("~whistle_t<T>", "whistle_t<T>", types, true)).toBe(4);
@@ -157,5 +164,21 @@ describe("possibleOverloads", () => {
   });
   it("is every overload where no argument's kind is known", () => {
     expect(possibleOverloads(["?"], [one("int"), one("Car")], types)).toEqual([0, 1]);
+  });
+});
+
+describe("an unsigned key beside its signed twin (signedTwin)", () => {
+  const ranking = { convertsTo: {}, convertsAmong: ["boolean", "char", "uchar", "int", "uint", "long", "ulong"], signedTwin: { uchar: "char", uint: "int", ulong: "long" } } as const;
+  it("fits as the twin does, a conversion at best where the keys differ", () => {
+    expect(argFit("uint", "uint", types, ranking)).toBe(4);
+    expect(argFit("int", "uint", types, ranking)).toBe(2);
+    expect(argFit("int", "ulong", types, ranking)).toBe(2);
+    expect(argFit("uint", "long", types, ranking)).toBe(2);
+    expect(argFit("uchar", "int", types, ranking)).toBe(3);
+    // A narrowing stays a narrowing: counted only where nothing else fits.
+    expect(argFit("ulong", "uint", types, ranking)).toBe(2);
+    expect(argFit("uint", "Car", types, ranking)).toBe(0);
+    expect(bestOverload(["int"], [{ types: ["uchar"], variadic: false }, { types: ["ulong"], variadic: false }], types, ranking)).toBe(1);
+    expect(bestOverload(["ulong"], [{ types: ["uint"], variadic: false }, { types: ["int"], variadic: false }], types, ranking)).toBe(-1);
   });
 });
