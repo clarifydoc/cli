@@ -64,6 +64,8 @@ export function blockScoper(code: string, firstLine: number): Scoper {
     }
     return firstLine + lo;
   };
+  /** A `case`/`default` word opens a label only at a statement start; `if case`, `guard case`, `while case`, `for case` do not. */
+  const isLabelStart = (i: number): boolean => /(?:^|;)\s*(?:@unknown\s+)?$/.test(clean.slice(clean.lastIndexOf("\n", i - 1) + 1, i));
   /** The last line of the case body whose label holds `pos`; none when the label's colon is not found. */
   const caseBodyEnd = (pos: number): { endLine?: number } => {
     let depth = 0;
@@ -82,7 +84,7 @@ export function blockScoper(code: string, firstLine: number): Scoper {
       else if (c === "}") {
         if (depth === 0) return { endLine: lineAt(i) };
         depth--;
-      } else if (depth === 0 && (c === "c" || c === "d") && !/[\w$.]/.test(clean[i - 1] ?? " ") && /^(?:case|default)\b/.test(clean.slice(i, i + 8))) return { endLine: Math.max(lineAt(pos), lineAt(i) - 1) };
+      } else if (depth === 0 && (c === "c" || c === "d") && !/[\w$.]/.test(clean[i - 1] ?? " ") && /^(?:case|default)\b/.test(clean.slice(i, i + 8)) && isLabelStart(i)) return { endLine: Math.max(lineAt(pos), lineAt(i) - 1) };
     }
     return {};
   };

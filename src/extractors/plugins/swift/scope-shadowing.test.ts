@@ -225,6 +225,26 @@ describe("Swift locals state the block they are visible in", () => {
     expect(by).toContain("note:Note:12-14");
   });
 
+  it("does not end a case body at an `if case`, `guard case` or `for case` inside it", () => {
+    const f = read(
+      [
+        "func f(post: Item) {", // 1
+        "    switch post {", // 2
+        "    case let post as Post:", // 3
+        "        if case .a = post.kind { print(1) }", // 4
+        "        for case let x in post.items { print(x) }", // 5
+        "        post.tag()", // 6
+        "        post.more()", // 7
+        "    default: break", // 8
+        "    }", // 9
+        "}", // 10
+        "",
+      ].join("\n"),
+    ).functions[0]!;
+    const by = (f.localTypes ?? []).map((l) => `${l.name}:${l.type}:${l.line}-${l.endLine}`);
+    expect(by).toContain("post:Post:3-7");
+  });
+
   it("types a construction whose argument holds a URL, an unwrapped one, and a binding on a wrapped condition list", () => {
     const f = read(
       [
