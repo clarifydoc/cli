@@ -12,6 +12,7 @@ import { extractHttp4sRoutes } from "./http4s.js";
 import { extractScalaRequestAccess } from "./request-schema.js";
 import { SCALA_CODE } from "./blocks.js";
 import { addScalaGetterReads } from "./getter-reads.js";
+import { dropLibraryLocals } from "./library-locals.js";
 import {
   codeOf,
   constructorParamLists,
@@ -501,6 +502,7 @@ export const scalaSpec: RegexLangSpec = {
 
   // Writes and throws: a method's with the members its type declares, a free function's without.
   postProcessClasses: (lines, classes) => {
+    dropLibraryLocals(lines, classes.flatMap((c) => c.methods));
     for (const cls of classes) {
       markScalaClassTypeParameters(lines, cls);
       const members = scalaDeclaredMembers(lines, cls, classes);
@@ -512,6 +514,7 @@ export const scalaSpec: RegexLangSpec = {
     return classes;
   },
   postProcessFunctions: (lines, fns) => {
+    dropLibraryLocals(lines, fns);
     for (const fn of fns) {
       applyEffects(fn, scalaMemberEffects(lines, fn, null, null));
       markScalaTypeParameters(lines, fn);
