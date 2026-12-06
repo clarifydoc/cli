@@ -10412,7 +10412,10 @@ function resolveThroughDeclaredType(
     if (written && typeName) {
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
+      // Written through a package an import binds (`[]*club_model.Shirt`): that directory's declaration.
+      const inPackage = !direct && !throughNamespace && !named ? packageTypeRef(ctx, written, typeName, sourceFile) : null;
       if (named) typeFile = named;
+      else if (inPackage) typeFile = inPackage.typeFile;
       else if (named === null && !typeFile) return null;
     }
     // `Garage::park()`: a path call names its type by what is in scope, never by a namesake or a lone declaration
@@ -12253,6 +12256,8 @@ function returnedPoint(
  * the declaring file imports.
  */
 function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, declFile: string): { typeName: string; typeFile: string } | null {
+  const inPackage = packageTypeRef(ctx, written, typeName, declFile);
+  if (inPackage) return inPackage;
   const pkg = new RegExp(`(?:^|[^\\w.])([a-z_]\\w*)\\.${typeName}(?![\\w.])`).exec(written)?.[1];
   if (!pkg) return null;
   // The package the file names `pkg`: by its path's last segment, or by the alias the import binds it to
@@ -12582,7 +12587,8 @@ function moduleBindingPoint(ctx: LinkContext, analysis: FileAnalysis, sourceFile
     }
     const typeName = receiverTypeName(binding.type, holder.language);
     if (!typeName) return null;
-    const ref = typeRefFor(ctx, typeName, holder.filePath, holder.projectId);
+    // Written with its package (`*entity.Session` beside the file's own `Session`): the package's type, as it is declared.
+    const ref = typeRefFor(ctx, typeName, holder.filePath, holder.projectId, undefined, binding.type);
     return { typeName: ref?.typeName ?? typeName, typeFile: ref?.typeFile ?? null, member: name, consumer, container: false };
   };
   // A name inside the namespace body that declares it (Ruby `module League; SERVICE = …`) comes before a top-level namesake.
@@ -12801,6 +12807,38 @@ function declaredInOtherNamespace(
   return !(cls.namespace === qualifier || cls.namespace?.endsWith(`::${qualifier}`));
 }
 
+/**
+ * A type written through the package an import binds (Go `*hub.Config`): the declaration in that import's own directory,
+ * read from the directory's files, so a name declared in more places than `classFiles` keeps still finds it. Null where
+ * the type is not written so, or its package declares no such type.
+ */
+function packageTypeRef(ctx: LinkContext, written: string, typeName: string, sourceFile: string, hops = 0): { typeName: string; typeFile: string } | null {
+  const consumer = analysisByFileOf(ctx).get(sourceFile);
+  if (!consumer) return null;
+  const filesIn = (dir: string): readonly string[] => (ctx.directoryFiles ??= filesByDirectory(ctx.analyses)).get(dir) ?? [];
+  const inPackage = packageQualifiedType(ctx.importDirectory, consumer, written, typeName, filesIn, (f) => ctx.classAt.has(memberKey(f, typeName)));
+  if (inPackage?.length) {
+    const declOf = (f: string, n: string) => ctx.classAt.get(memberKey(f, n));
+    const pick = pickDefinition(typeName, declarationCandidates(ctx.classAt, typeName, inPackage, "all"), sourceFile, declOf, (f) => ctx.languageOf.get(f), (f) => includeClosure(ctx, sourceFile).has(f));
+    return pick ? { typeName, typeFile: pick } : null;
+  }
+  // The package declares no such class but an alias of the same name for another package's (`type Club = squad.Club`):
+  // the class that alias's own file names.
+  if (hops >= 4) return null;
+  const aliasOf = (f: string): string | undefined => analysisByFileOf(ctx).get(f)?.typeAliases?.find((a) => a.name === typeName)?.type;
+  const aliasFiles = packageQualifiedType(ctx.importDirectory, consumer, written, typeName, filesIn, (f) => aliasOf(f) !== undefined);
+  if (!aliasFiles?.length) return null;
+  let found: { typeName: string; typeFile: string } | null = null;
+  for (const f of aliasFiles) {
+    const target = aliasOf(f)!;
+    if (!new RegExp(`^\\*?[A-Za-z_]\\w*\\.${escapeRegex(typeName)}(?:\\[.*\\])?$`, "s").test(target.trim())) return null;
+    const ref = packageTypeRef(ctx, target.trim(), typeName, f, hops + 1);
+    if (!ref || (found && found.typeFile !== ref.typeFile)) return null;
+    found = ref;
+  }
+  return found;
+}
+
 function typeRefForInner(
   ctx: LinkContext,
   typeName: string,
@@ -12816,14 +12854,8 @@ function typeRefForInner(
   if (path !== undefined) return path;
   ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const consumer = written ? ctx.analysisByFile.get(sourceFile) : undefined;
-  const inPackage = consumer
-    ? packageQualifiedType(ctx.importDirectory, consumer, written!, typeName, (dir) => (ctx.directoryFiles ??= filesByDirectory(ctx.analyses)).get(dir) ?? [], (f) => ctx.classAt.has(memberKey(f, typeName)))
-    : undefined;
-  if (inPackage?.length) {
-    const declOf = (f: string, n: string) => ctx.classAt.get(memberKey(f, n));
-    const pick = pickDefinition(typeName, declarationCandidates(ctx.classAt, typeName, inPackage, "all"), sourceFile, declOf, (f) => ctx.languageOf.get(f), (f) => includeClosure(ctx, sourceFile).has(f));
-    if (pick) return { typeName, typeFile: pick };
-  }
+  const inPackage = written ? packageTypeRef(ctx, written, typeName, sourceFile) : null;
+  if (inPackage) return inPackage;
   const inModule = written?.includes(".") ? moduleQualifiedType(ctx, written, typeName, sourceFile) : null;
   if (inModule) return inModule;
   const imported = importedTypeRef(ctx, typeName, sourceFile, projectId);
