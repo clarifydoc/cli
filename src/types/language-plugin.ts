@@ -1329,6 +1329,12 @@ export interface CallExtractionHooks {
    */
   overloadTypeKey?(type: string): string;
   /**
+   * A generator (`res <- league.update(club)`, a local stated `awaited`) binds the one type argument of a project's own generic
+   * wrapper the callee declares (`Box[Update]` binds `Update`): the wrapper is a monad the comprehension runs through (Scala).
+   * Unset where an `await` of a non-async declared result yields the result itself.
+   */
+  generatorBindsElement?: boolean;
+  /**
    * The language ranks the conversions an argument may take to a parameter (C++): an exact match beats a promotion
    * (`char` → `int`, `int` → `long`, `float` → `double`), which beats a conversion (`int` → `double`). Without it
    * every widening is as good as another and a call two overloads accept stays a tie.

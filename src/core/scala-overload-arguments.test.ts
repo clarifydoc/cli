@@ -29,6 +29,7 @@ object Results {
 
 final case class Update(n: Int)
 final case class Box[A](value: A)
+final case class Twin[A, B](first: A, second: B)
 
 sealed trait AddResult
 sealed trait TransferResult
@@ -43,6 +44,7 @@ trait League[F[_]] {
 
 class Boxed {
   def find(club: String): Box[Update] = ???
+  def both(club: String): Twin[Update, Club] = ???
 }
 `,
   "src/main/scala/league/Routes.scala": `package league
@@ -59,6 +61,9 @@ class Routes[F[_]](league: League[F]) {
   }
   def boxed(club: String, svc: Boxed) = {
     for { r <- svc.find(club) } yield Results.outcome(r, "x")
+  }
+  def twinned(club: String, svc: Boxed) = {
+    for { r <- svc.both(club) } yield Results.outcome(r, "x")
   }
   def lambdas() = {
     Results.apply2(x => x + 1)
@@ -96,10 +101,12 @@ describe("Scala overloads", () => {
     expect(link!.confidence).toBe("AMBIGUOUS");
   });
 
-  it("never types a generator's binding by a project-declared wrapper's whole type", () => {
-    const [link] = from("Routes.boxed");
-    expect(link?.targetSymbol).not.toBe("Results.outcome(Box,String)");
-    expect(link?.confidence).toBe("AMBIGUOUS");
+  it("types a generator over a project wrapper by the wrapper's one type argument, never by the wrapper", () => {
+    expect(from("Routes.boxed").map((l) => l.targetSymbol)).toEqual(["Results.outcome(Update,String)"]);
+  });
+
+  it("leaves a generator over a wrapper of several type arguments untyped", () => {
+    expect(from("Routes.twinned").map((l) => l.confidence)).toEqual(["AMBIGUOUS"]);
   });
 
   it("picks the overload a lambda argument and a function-typed parameter name", () => {

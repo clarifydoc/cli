@@ -2176,10 +2176,34 @@ function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo 
     if (!declared) return "?";
     const written = declared.type.trim();
     const asyncTypes = pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes;
-    if (/[<[]/.test(written) && awaitedType(written, asyncTypes) === written) return "?";
+    if (/[<[]/.test(written) && awaitedType(written, asyncTypes) === written) {
+      const element = pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(written, (n) => ctx.classFiles.has(n)) : null;
+      return element ? typeKey(element) : "?";
+    }
   }
   const point = analysis ? scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name) : null;
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
+}
+
+/**
+ * The one type argument of a project class's generic type (`Box[Update]` → `Update`, `Box<Update>`): what a generator over
+ * the class binds, when the class has exactly one. Null for a class the project does not declare or one with several
+ * arguments (which of them a generator binds is the wrapper's own).
+ */
+function soleTypeArgument(written: string, isProjectClass: (name: string) => boolean): string | null {
+  const t = written.trim();
+  const open = t.search(/[<[]/);
+  if (open <= 0 || !t.endsWith(t[open] === "<" ? ">" : "]")) return null;
+  const name = t.slice(0, open).trim().split(/\.|::/).pop() ?? "";
+  if (!isProjectClass(name)) return null;
+  const body = t.slice(open + 1, -1).trim();
+  let depth = 0;
+  for (const ch of body) {
+    if (ch === "<" || ch === "(" || ch === "[") depth++;
+    else if (ch === ">" || ch === ")" || ch === "]") depth--;
+    else if (ch === "," && depth === 0) return null;
+  }
+  return body || null;
 }
 
 /** A variable argument's type key, from the calling function's parameters and typed locals, then its class's fields; `?` when none declares it. */
