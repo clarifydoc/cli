@@ -38,8 +38,12 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
       const [head, ...members] = names;
       if (KEYWORDS.has(head!) && head !== "this") continue;
       if (head === "this" && fields.has(members[0]!)) continue;
+      // `io.map { … }`, `club.rival.filter { … }`: the last member is handed a block, so it is called (a call the reader names
+      // itself, or holds back as noise and restores once the receiver is typed), never a second row of that site read as a
+      // getter; the members before it are still read.
+      const called = /^[ \t]*\{/.test(text.slice(at + m[0].length, at + m[0].length + 20)) && !/\b(?:extends|with|new)\s+$/.test(text.slice(0, at));
       // Every prefix is a read: `club.league.total` reads `club.league`, then `.total` off its result.
-      for (let n = 2; n <= names.length; n++) found.push({ name: names.slice(0, n).join("."), at });
+      for (let n = 2; n <= names.length - (called ? 1 : 0); n++) found.push({ name: names.slice(0, n).join("."), at });
     }
     for (const m of text.matchAll(CHAIN_READ)) {
       const at = m.index!;

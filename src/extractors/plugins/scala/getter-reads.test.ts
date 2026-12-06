@@ -59,6 +59,9 @@ class Board(club: Club, rival: Rival, repo: Repo) extends Club {
     c
   }
   def onForeach = repo.find(1).foreach(c => c)
+  def onMemberBlock = club.rival.map { r =>
+    r
+  }
   def onInfix = repo.find(1) map identity
   def onUnderscore = repo.find(1).map _
   def onUnknown(other: Any): Int = other.find(1).total
@@ -141,6 +144,9 @@ describe.each([["tree-sitter", undefined], ["regex", "no-tree-sitter:scala"]])("
     const r = await links(feature);
     for (const name of ["onBlock", "onForeach", "onInfix", "onUnderscore"]) expect(r.get(`reads:${name}`)?.filter((n) => /map|foreach/.test(n))).toEqual([]);
     expect(r.get("reads:onResult")).toContain("repo.find().total");
+    // A member handed a block is called, not read a second time: the member before it is still read.
+    expect(r.get("reads:onMemberBlock")).toContain("club.rival");
+    expect(r.get("reads:onMemberBlock")).not.toContain("club.rival.map");
     expect(r.get("Board.onNamesake")).toContain("app/Rival.scala:Rival.total");
     expect(r.get("Board.onNamesake")).not.toContain("app/Club.scala:Club.total");
     for (const name of ["onValue", "onPlain", "onUnknown", "onBlock", "onForeach", "onInfix", "onUnderscore"]) expect((r.get(`Board.${name}`) ?? []).filter((t) => t.endsWith(".total"))).toEqual([]);
