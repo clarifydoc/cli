@@ -12289,8 +12289,19 @@ function returnedPoint(
   }
   const typeName = receiverTypeName(written, (ctx.languageOf.get(declFile) ?? "") as Language);
   if (!typeName) return null;
-  const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root");
+  const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? (writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root"));
   return ref ? { ...ref, member: "", consumer: receiver.consumer, container: false } : null;
+}
+
+/**
+ * A type written through a package the declaring file imports from outside the project (Go `*stadium.Session` beside the
+ * file's own `Session` interface), where a package is the scope: a library's type, never the bare name's namesake.
+ */
+function writtenThroughLibraryPackage(ctx: LinkContext, written: string, typeName: string, declFile: string): boolean {
+  if (!packageScoped(ctx.languageOf.get(declFile) ?? "")) return false;
+  const head = new RegExp(`(?:^|[^\\w.])([A-Za-z_]\\w*)\\.${escapeRegex(typeName)}(?![\\w.])`).exec(written)?.[1];
+  const analysis = head ? analysisByFileOf(ctx).get(declFile) : undefined;
+  return !!analysis && headNamesForeignPackage(analysis, head!, ctx);
 }
 
 /**
@@ -15651,7 +15662,7 @@ function promotedMethod(
     const typeName = receiverTypeName(prop.type, (language ?? "go") as Language);
     if (!typeName) continue;
     // Written with its package (`billingtest.BaseSuite` beside this file's own `BaseSuite`): the package's type.
-    const typeFile = (prop.type ? qualifiedTypeRef(ctx, prop.type, typeName, classFile)?.typeFile : undefined) ?? typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root");
+    const typeFile = (prop.type ? qualifiedTypeRef(ctx, prop.type, typeName, classFile)?.typeFile : undefined) ?? (prop.type && writtenThroughLibraryPackage(ctx, prop.type, typeName, classFile) ? null : typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root"));
     if (!typeFile || seen.has(memberKey(typeFile, typeName))) continue;
     const hit = findMethodInClass(ctx, typeName, typeFile, method);
     if (hit && !found.some((f) => f.file === hit.file && f.symbol === hit.symbol)) found.push(hit);
@@ -15677,7 +15688,7 @@ function embeddedInterfaceMethod(
   const found: Array<{ file: string; symbol: string; line: number }> = [];
   for (const written of cls.embeds) {
     const typeName = bareSupertypeName(written);
-    const typeFile = typeName ? qualifiedTypeRef(ctx, written, typeName, classFile)?.typeFile ?? typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root") : null;
+    const typeFile = typeName ? qualifiedTypeRef(ctx, written, typeName, classFile)?.typeFile ?? (writtenThroughLibraryPackage(ctx, written, typeName, classFile) ? null : typeFileFor(ctx, typeName, classFile, ctx.projectOf.get(classFile) ?? "root")) : null;
     if (!typeName || !typeFile || seen.has(memberKey(typeFile, typeName))) continue;
     // Each embedded interface is walked once per lookup: two interfaces embedding each other end here.
     const walked = new Set(seen);
