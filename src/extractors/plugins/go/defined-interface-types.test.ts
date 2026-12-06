@@ -88,7 +88,7 @@ func Play(r prov.Referee) {
   it("answers with the interface's method where several types have them", async () => {
     const scan = await scanFiles({
       ...league,
-      "svix/whistle.go": `package svix
+      "fifa/whistle.go": `package fifa
 
 import "example.com/league/prov"
 

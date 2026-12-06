@@ -11728,7 +11728,8 @@ function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, d
   if (!pkg) return null;
   // The package the file names `pkg`: by its path's last segment, or by the alias the import binds it to
   // (`leagueprov "example.com/league/prov"`), whose directory then carries the path's own last segment.
-  const named = (analysisByFileOf(ctx).get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`) || i.specifiers.includes(pkg));
+  const aliasNamesPackage = typesSpanFiles(ctx.languageOf.get(declFile));
+  const named = (analysisByFileOf(ctx).get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`) || (aliasNamesPackage && i.specifiers.includes(pkg)));
   const sources = named.map((i) => i.source);
   if (sources.length === 0) return null;
   const dirNames = new Set([pkg, ...named.map((i) => i.source.slice(i.source.lastIndexOf("/") + 1))]);
