@@ -34,8 +34,8 @@ export const scalaMeta: LanguagePluginMeta = {
     if (relativePath.toLowerCase().endsWith(".sc") && !SCALA_DECLARATION_RE.test(rawSource)) {
       return { skip: "not a Scala script (no Scala declaration — SuperCollider?)" };
     }
-    // Scala 3 `extension (c: Club) def …`: the block's parameter is its methods' receiver (extensions.ts).
-    return /^[^\S\r\n\u2028\u2029]*extension\s*[(\[]/m.test(rawSource)
+    // Scala 3 `extension (c: Club) def …` and Scala 2 `implicit class ClubOps(c: Club)`: the parameter is its methods' receiver (extensions.ts).
+    return /^[^\S\r\n\u2028\u2029]*extension\s*[(\[]/m.test(rawSource) || /\bimplicit\s+(?:(?:final|private|protected)\s+)*class\b/.test(rawSource)
       ? { sourceText: rawSource, language: "scala", postExtract: applyScalaExtensions }
       : null;
   },

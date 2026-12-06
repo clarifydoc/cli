@@ -1,4 +1,5 @@
 import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 
 /**
  * Scala 3 extension methods:
@@ -17,8 +18,11 @@ import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 const HEADER_RE = /^(\s*)extension\s*(?:\[[^\]]*\]\s*)?\(\s*(?:using\s+)?([A-Za-z_]\w*)\s*:\s*([^)]+?)\s*\)/;
 
 export function applyScalaExtensions(analysis: FileAnalysis, raw: string): void {
-  if (!raw.includes("extension")) return;
+  const implicit = raw.includes("implicit");
+  if (!raw.includes("extension") && !implicit) return;
   const lines = raw.split(/\r?\n/);
+  if (implicit) applyImplicitClasses(analysis, lines);
+  if (!raw.includes("extension")) return;
   const indentOf = (s: string): number => s.length - s.trimStart().length;
   for (let i = 0; i < lines.length; i++) {
     const header = HEADER_RE.exec(lines[i]!);
@@ -73,4 +77,50 @@ function braceEnd(lines: string[], start: number): number {
     if (opened && depth <= 0) return i + 1;
   }
   return lines.length;
+}
+
+const IMPLICIT_CLASS_RE = /^\s*(?:(?:final|private|protected|sealed)\s+)*implicit\s+(?:(?:final|private|protected)\s+)*class\s+([A-Za-z_]\w*)/;
+
+/** The index just past the bracket pair opened at `at` (`[` or `(`), or -1 where it does not close. */
+function pastPair(text: string, at: number): number {
+  const open = text[at]!;
+  const close = open === "[" ? "]" : ")";
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    if (text[i] === open) depth++;
+    else if (text[i] === close && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Each method of an `implicit class` takes the class's one constructor parameter as its receiver (`isReceiver`). */
+function applyImplicitClasses(analysis: FileAnalysis, lines: string[]): void {
+  for (let i = 0; i < lines.length; i++) {
+    const header = IMPLICIT_CLASS_RE.exec(lines[i]!);
+    if (!header) continue;
+    const cls = analysis.classes.find((c) => c.name === header[1] && c.line === i + 1);
+    if (!cls) continue;
+    // The header up to the end of its parameter list, which may wrap over lines.
+    const text = lines.slice(i, i + 8).join("\n");
+    let at = header[0].length;
+    while (/\s/.test(text[at] ?? "")) at++;
+    if (text[at] === "[") {
+      at = pastPair(text, at);
+      while (at > 0 && /\s/.test(text[at] ?? "")) at++;
+    }
+    if (at < 0 || text[at] !== "(") continue;
+    const end = pastPair(text, at);
+    if (end < 0) continue;
+    const params = splitTopLevel(text.slice(at + 1, end - 1), { brackets: "()[]{}", quotes: "\"'", tail: "keep" });
+    // A parameter list holding more than the one value (an implicit evidence after it is a later list) is no extension.
+    const one = params.length === 1 ? /^\s*(?:implicit\s+)?(?:(?:private|protected)\s+)?(?:val\s+)?([A-Za-z_]\w*)\s*:\s*([\s\S]+?)\s*$/.exec(params[0]!) : null;
+    if (!one) continue;
+    const [, name, type] = one as unknown as [string, string, string];
+    // One typed field for the parameter (its methods read `col.s()` through it), never a local row per method.
+    if (!cls.properties.some((p) => p.name === name)) cls.properties.push({ name, type, visibility: "private", isStatic: false, isReadonly: true, isRequired: true });
+    for (const m of cls.methods) {
+      if (m.params.some((p) => p.isReceiver) || m.name === cls.name) continue;
+      m.params.unshift({ name: "this", type, defaultValue: null, isReceiver: true });
+    }
+  }
 }
