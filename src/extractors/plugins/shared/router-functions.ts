@@ -101,7 +101,7 @@ export interface RouterFunctionRules {
    */
   pathConstants?(file: FileAnalysis, row: RouteInfo): ReadonlyArray<{ name: string; index: number }> | undefined;
   /**
-   * True when the function is handed the application itself, not a router that is mounted somewhere (Hono `registerAccountRoutes(app)`): its
+   * True when the function is handed the application itself, not a router that is mounted somewhere (Hono `registerClubRoutes(app)`): its
    * paths are written in full, so a function nothing places is at the root. Two such functions stating one method and path stay two rows
    * (`RouteInfo.registrar`) a call can link to, where an unplaced tail is only a tail (`prefixUnresolved`). Absent: every unplaced twin is a tail.
    */
