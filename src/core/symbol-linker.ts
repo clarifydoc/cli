@@ -3532,6 +3532,8 @@ interface LinkMemos {
   scopedName?: Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>;
   /** A file's classes of each name with their methods by name (the first of a method name wins), for `findEnclosingCallable`. */
   classMethodsByName?: Map<string, Map<string, Map<string, FunctionRow>>>;
+  /** A file's methods spelled by one name more than once in a class (and its twins), by `Class.method`, in declaration order. */
+  methodOverloads?: Map<string, Map<string, FunctionRow[]>>;
   /** `directoryFunction` per (caller file, name); the answers are shared, so callers only read them. */
   directoryFunction?: Map<string, { file: string; def: SymbolDef } | null>;
   /** `accessorTwinLine`: per file, the declaration lines of each property's read and write accessors, by symbol name. */
@@ -3567,6 +3569,8 @@ interface LinkContext {
   chainSite?: { file: string; symbol: string; line: number };
   /** While a call's tail reading (`CallInfo.fallbackName`) resolves: the tail's first name, a member the written head states and no local or parameter. */
   tailHead?: string;
+  /** The call being resolved: `findEnclosingCallable` of its caller's symbol picks the overload holding this line. */
+  callAt?: { symbol: string; line: number };
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
   aliasNames?: Set<string>;
   /** Names of the object-like macros whose body is one bare name, over the project (`FileAnalysis.renamingMacros`). */
@@ -7700,6 +7704,24 @@ function resolveCallToDefinition(
   ctx: LinkContext,
   reference = false,
 ): SymbolLink | null {
+  // Every lookup of the caller's callable below sees the overload holding the call.
+  const outer = ctx.callAt;
+  ctx.callAt = { symbol: sourceSymbol, line: call.line };
+  try {
+    return resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+  } finally {
+    ctx.callAt = outer;
+  }
+}
+
+function resolveCallAt(
+  sourceFile: string,
+  sourceSymbol: string,
+  call: CallInfo,
+  analysis: FileAnalysis,
+  ctx: LinkContext,
+  reference = false,
+): SymbolLink | null {
   // A call on a local a project factory made (`CallInfo.via`) keeps its factory link beside the value-flow one.
   const invoke = !call.passed && !call.via ? ctx.invokeSites?.get(callSiteKey(sourceFile, sourceSymbol, call.line, call.name)) : undefined;
   if (invoke === "suppress") return null;
@@ -9436,20 +9458,48 @@ function namesakesByPosition(
   return hit;
 }
 
-/** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`. */
+/** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`; of overloads, the one holding `line` when given. */
 function findEnclosingCallable(
   ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
+  line = ctx.callAt?.symbol === sourceSymbol ? ctx.callAt.line : undefined,
 ): FileAnalysis["functions"][number] | null {
   const fn = functionsNamed(ctx, analysis).get(sourceSymbol)?.[0];
   if (fn) return fn;
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
     const method = classMethodsNamed(ctx, analysis).get(sourceSymbol.slice(0, dot))?.get(sourceSymbol.slice(dot + 1));
-    if (method) return method;
+    if (method) {
+      if (line !== undefined && (line < method.line || line > method.endLine)) {
+        const own = methodOverloads(ctx, analysis).get(sourceSymbol)?.find((m) => m.line <= line && line <= m.endLine);
+        if (own) return own;
+      }
+      return method;
+    }
   }
   return null;
+}
+
+/** The methods of one `Class.method` spelling declared more than once (overloads; a class and its companion), built once per file. */
+function methodOverloads(ctx: LinkContext, analysis: FileAnalysis): Map<string, FunctionRow[]> {
+  const memo = (ctx.memos.methodOverloads ??= new Map());
+  let by = memo.get(analysis.filePath);
+  if (!by) {
+    by = new Map();
+    const seen = new Map<string, FunctionRow[]>();
+    for (const c of analysis.classes) {
+      for (const m of c.methods) {
+        const key = `${c.name}.${m.name}`;
+        const list = seen.get(key);
+        if (list) list.push(m);
+        else seen.set(key, [m]);
+      }
+    }
+    for (const [k, v] of seen) if (v.length > 1) by.set(k, v);
+    memo.set(analysis.filePath, by);
+  }
+  return by;
 }
 
 /**
@@ -13025,7 +13075,7 @@ function scopedName(
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
   const memo = (ctx.memos.scopedName ??= new Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>());
-  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}`;
+  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}\0${ctx.callAt?.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol) ? ctx.callAt.line : ""}`;
   let hit = memo.get(key);
   if (!hit) {
     const pushed: InjectionPoint[] | undefined = branches ? [] : undefined;
