@@ -10519,10 +10519,17 @@ function chainPoint(
   } else {
     // `provider.get().save()`, `_lazy.Value.Save()`: a head declared as a wrapper, then the hop out of it.
     const wrapped = wrappedHead(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, receiver[1], false);
-    // `ports.repo.save()`: a member of the parameter's inline object type, stated as a local named `ports.repo`.
-    const statedMember = !wrapped && receiver.length >= 2 && !receiver[1]!.call && statedMemberLocal(ctx, analysis, sourceSymbol, head.name, receiver[1]!.name);
-    point = statedMember ? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, `${head.name}.${receiver[1]!.name}`, depth) : wrapped ?? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, depth, branches);
-    rest = receiver.slice(wrapped ? 2 : statedMember ? 2 : 1);
+    // `ports.repo.save()`, `ports.repo.inner.save()`: a member of the parameter's inline object type, stated as a local
+    // named by its whole path; the longest stated path is the point.
+    let stated = 0;
+    if (!wrapped) {
+      for (let k = Math.min(receiver.length, MAX_STATED_PATH); k >= 2 && !stated; k--) {
+        const segments = receiver.slice(0, k);
+        if (!segments.some((r) => r.call) && statedMemberLocal(ctx, analysis, sourceSymbol, segments.map((r) => r.name).join("."))) stated = k;
+      }
+    }
+    point = stated ? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver.slice(0, stated).map((r) => r.name).join("."), depth) : wrapped ?? scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, depth, branches);
+    rest = receiver.slice(wrapped ? 2 : stated || 1);
     // `League::SERVICE.process` — a variable a namespace declares, written by its qualified name
     // (`ModuleBindingInfo.name` of a binding inside a namespace).
     ctx.hasQualifiedBindings ??= ctx.analyses.some((a) => a.moduleBindings?.some((b) => b.name.includes("::") || b.lexical?.name.includes("::")));
@@ -11635,10 +11642,12 @@ function bindTypeParameters(param: string, arg: string, typeParams: readonly str
   }
 }
 
-/** Does the enclosing callable state the type of `head.member` itself (a local named so: a member of an inline object type)? */
-function statedMemberLocal(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, head: string, member: string): boolean {
-  const name = `${head}.${member}`;
-  return !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.some((l) => l.name === name && l.type);
+/** The longest path of an inline object type's members read as one stated local (`ports.repo.inner`). */
+const MAX_STATED_PATH = 4;
+
+/** Does the enclosing callable state the type of `path` itself (a local named so: a member of an inline object type)? */
+function statedMemberLocal(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, path: string): boolean {
+  return !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.some((l) => l.name === path && l.type);
 }
 
 /**
@@ -11679,9 +11688,10 @@ function chainDeclaredType(
     return field ?? moduleVariableType(ctx, analysis, last.name);
   } else if (prefix.length === 1 && !prefix[0]!.call && SELF_HEADS.has(prefix[0]!.name)) {
     owner = ownClass;
-  } else if (prefix.length === 1 && !prefix[0]!.call && !last.call && statedMemberLocal(ctx, analysis, sourceSymbol, prefix[0]!.name, last.name)) {
-    // `const r = ports.repo`: the member the parameter's inline object type states.
-    const stated = findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.find((l) => l.name === `${prefix[0]!.name}.${last.name}`);
+  } else if (prefix.length <= MAX_STATED_PATH && !last.call && !prefix.some((r) => r.call) && statedMemberLocal(ctx, analysis, sourceSymbol, [...prefix, last].map((r) => r.name).join("."))) {
+    // `const r = ports.repo`, `ports.repo.inner`: the member the parameter's inline object type states.
+    const path = [...prefix, last].map((r) => r.name).join(".");
+    const stated = findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.find((l) => l.name === path);
     return stated ? { type: stated.type, file: sourceFile } : null;
   } else {
     owner = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, prefix, depth + 1, false);

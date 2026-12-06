@@ -854,7 +854,7 @@ function scanBody(
           if (armed) for (const a of armed.assignments) armAssignments.add(a.id);
           const locals = picked
             ? [{ local: { name: name.text, type: "", from: `${name.text}[]`, indexOrigin: picked.indexOrigin }, annotated: false }]
-            : armed?.locals ?? conditionalLocals(children, name.text, node.startIndex) ?? [declaredLocal(node, children, name.text, ctx)];
+            : armed?.locals ?? conditionalLocals(node, children, name.text, node.startIndex) ?? [declaredLocal(node, children, name.text, ctx)];
           const list = bindings.get(name.text);
           if (list) list.push(...locals);
           else bindings.set(name.text, locals);
@@ -1017,6 +1017,20 @@ function headIsThisOrParam(node: Node, head: string): boolean {
 }
 
 /**
+ * `const r = this.repo`, `this.repo!`, `this.deps.repo?.inner`: a local copied in one step from a member chain whose head is
+ * `this` or a parameter. A `!` or `?.` hop reads the same property (the declared type of a nullable one names the class), so
+ * the chain is kept without them; a call, index or global head is no copy.
+ */
+function memberCopyLocal(value: Node, name: string, declarator: Node): { local: LocalType; annotated: boolean } | null {
+  let node: Node | null = value;
+  while (node && (node.type === "non_null_expression" || node.type === "parenthesized_expression")) node = node.namedChild(0);
+  if (node?.type !== "member_expression") return null;
+  const chain = node.text.replace(/\?\./g, ".").replace(/!(?=\.)/g, "");
+  if (!PLAIN_MEMBER_CHAIN.test(chain) || !headIsThisOrParam(declarator, chain.slice(0, chain.indexOf(".")))) return null;
+  return { local: { name, type: "", from: chain, member: true }, annotated: false };
+}
+
+/**
  * The type one `variable_declarator` states for its name: the TypeScript
  * annotation, else a JSDoc `@type` on the declaration, else what the
  * initializer constructs / looks up / casts to — with the token a lookup
@@ -1059,10 +1073,7 @@ function declaredLocal(
     // local by the declared type of the last property, as it does a member a pattern reads off the same chain.
     // Only off `this` or a parameter, whose type the function states: a chain off a global (`var Dom = Lib.util.Dom`)
     // types nothing, and as a typed-looking local it would only hand the call to the name guesses.
-    if (value.type === "member_expression" && PLAIN_MEMBER_CHAIN.test(value.text) && headIsThisOrParam(declarator, value.text.slice(0, value.text.indexOf(".")))) {
-      return { local: { name, type: "", from: value.text, member: true }, annotated: false };
-    }
-    return initializerLocal(value, name);
+    return memberCopyLocal(value, name, declarator) ?? initializerLocal(value, name);
   }
   return { local: qualifier ? { name, type, qualifier } : { name, type }, annotated: annotation !== null };
 }
@@ -1356,7 +1367,7 @@ function assignedArms(declarator: Node, children: readonly Node[], body: Node): 
  * arm, each the call it is initialized from — the linker types the name only
  * when the arms agree. Null for any other initializer (or an annotated one).
  */
-function conditionalLocals(children: readonly Node[], name: string, choice: number): Array<{ local: LocalType; annotated: boolean } | null> | null {
+function conditionalLocals(declarator: Node, children: readonly Node[], name: string, choice: number): Array<{ local: LocalType; annotated: boolean } | null> | null {
   let value: Node | null = null;
   for (let i = 1; i < children.length; i++) {
     if (children[i]!.type === "type_annotation") return null;
@@ -1368,7 +1379,7 @@ function conditionalLocals(children: readonly Node[], name: string, choice: numb
   return arms.map((arm) => {
     let a = arm;
     while (a?.type === "parenthesized_expression") a = a.namedChild(0);
-    const typed = a ? initializerLocal(a, name) : null;
+    const typed = a ? (memberCopyLocal(a, name, declarator) ?? initializerLocal(a, name)) : null;
     // The arms are one choice: a caller may link each (see `LocalType.choice`).
     if (typed?.local.from) typed.local.choice = choice;
     return typed;

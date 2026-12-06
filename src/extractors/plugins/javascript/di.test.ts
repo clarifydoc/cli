@@ -281,7 +281,7 @@ describe("typed locals (FunctionInfo.localTypes)", () => {
     const r = await extract(`
       function useClubs(slug: string | null) {
         const api = slug ? useGarage(slug).clubs : (useClubApi());
-        const half = slug ? useClubApi() : slug.length;
+        const half = slug ? useClubApi() : 0;
         const garage = useGarage(slug).clubs;
       }`);
     // `half` has an arm no call types: never typed.

@@ -358,10 +358,10 @@ function assignsTo(line: string, name: string): boolean {
   return !!lhs && lhs[1]!.split(",").some((part) => part.trim() === name);
 }
 
-/** `s.ordersClient` — a local standing for a field of a value, which a pass may type through the field. */
-const FIELD_ALIAS_RE = /^[a-z_]\w*\.[A-Za-z_]\w*$/;
+/** `s.ordersClient`, `s.deps.repo` — a local standing for a field (or a chain of fields) of a value, which a pass may type through the field. */
+const FIELD_ALIAS_RE = /^[a-z_]\w*(?:\.[A-Za-z_]\w*)+$/;
 function fieldAlias(rhs: string): string | null {
-  const m = /^\s*([a-z_]\w*\.[A-Za-z_]\w*)\s*;?\s*$/.exec(rhs);
+  const m = /^\s*([a-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*;?\s*$/.exec(rhs);
   return m ? m[1]! : null;
 }
 
