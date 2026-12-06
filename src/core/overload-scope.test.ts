@@ -90,4 +90,10 @@ describe("overload bodies scope their own parameters", () => {
   it("C#: the second overload's parameter types its receiver", () => {
     expect(reached("Depot.cs", "dock.Service")).toEqual(["Dock.Service"]);
   });
+
+  it("the first overload keeps its own parameters (a pick toward the last overload would lose these)", () => {
+    expect(reached("Garage.java", "car.drive")).toEqual(["Car.drive"]);
+    expect(reached("Workshop.kt", "car.drive")).toEqual(["Racer.drive"]);
+    expect(reached("Depot.cs", "lorry.Drive")).toEqual(["Lorry.Drive"]);
+  });
 });
