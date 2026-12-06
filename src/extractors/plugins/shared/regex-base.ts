@@ -603,8 +603,8 @@ export function resolveBlockStyle(spec: RegexLangSpec): BlockStyle {
 }
 
 /** Set `fn.visibility` from the pattern's own reading of the declaration line, where it states one. */
-function stateVisibility(fn: FunctionInfo, pat: FnPattern | undefined, line: string): void {
-  const v = pat?.visibility?.(line, fn.name);
+function stateVisibility(fn: FunctionInfo, visibility: FnPattern["visibility"], line: string): void {
+  const v = visibility?.(line, fn.name);
   if (v) fn.visibility = v;
 }
 
@@ -615,7 +615,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
     const line = lines[i];
     if (isCommentLine(line, spec.lineCommentPrefixes)) continue;
 
-    for (const { pattern, isExported, isAsync: asyncCheck, accept, keywordNames, rename } of spec.functionPatterns) {
+    for (const { pattern, isExported, isAsync: asyncCheck, accept, keywordNames, rename, visibility } of spec.functionPatterns) {
       const m = line.match(pattern);
       if (m && m[1] && (keywordNames || !isControlFlowKeyword(m[1])) && (!accept || accept(lines, i))) {
         const endLine = blockEndLine(lines, i, spec);
@@ -633,7 +633,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
           line: i + 1,
           endLine,
         };
-        stateVisibility(fn, spec.functionPatterns.find((p) => p.pattern === pattern), line);
+        stateVisibility(fn, visibility, line);
         attachRequestAccess(fn, lines, i + 1, endLine, spec);
         attachLocalTypes(fn, lines, i, inline, endLine, spec);
         fns.push(fn);
@@ -729,7 +729,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
   }
   const tail = " ".repeat(close) + line.slice(close).replace(/^\s*;/, " ");
   if (!tail.trim()) return [];
-  for (const { pattern, isExported, isAsync: asyncCheck, keywordNames, rename } of spec.functionPatterns) {
+  for (const { pattern, isExported, isAsync: asyncCheck, keywordNames, rename, visibility } of spec.functionPatterns) {
     const m = tail.match(pattern);
     if (!m || !m[1] || (!keywordNames && isControlFlowKeyword(m[1]))) continue;
     // The body usually ends on this line; one that runs on is measured from the tail.
@@ -751,7 +751,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
       line: i + 1,
       endLine,
     };
-    stateVisibility(fn, spec.functionPatterns.find((p) => p.pattern === pattern), tail);
+    stateVisibility(fn, visibility, tail);
     attachLocalTypes(fn, view, 0, inline, endLine - i, spec);
     AFTER_CLASS_FUNCTIONS.add(fn);
     return [fn];
@@ -787,7 +787,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
       line: span.line,
       endLine: span.endLine,
     };
-    stateVisibility(fn, pattern, line);
+    stateVisibility(fn, pattern?.visibility, line);
     if (span.isConstructor) fn.isConstructor = true;
     if (span.specializedOn) fn.specializedOn = span.specializedOn;
     if (span.testCase) fn.testCase = span.testCase;
@@ -887,10 +887,9 @@ function attachLocalTypes(fn: FunctionInfo, lines: string[], declLine: number, i
   const body = lines.slice(declLine + 1, Math.min(to, lines.length));
   if (inline >= 0) body.unshift(lines[declLine]!.slice(inline));
   // The 1-based line the body's first line is on: the declaration's own where the body starts on it.
-  const locals = spec.extractLocalTypes?.(body, fn, declLine + (inline >= 0 ? 1 : 2)) ?? [];
-  if (locals.length > 0) fn.localTypes = locals;
-  // The first body line is the declaration's own where the body starts on it.
   const first = declLine + (inline >= 0 ? 1 : 2);
+  const locals = spec.extractLocalTypes?.(body, fn, first) ?? [];
+  if (locals.length > 0) fn.localTypes = locals;
   const aliases = spec.extractLocalAliases?.(body) ?? [];
   if (aliases.length > 0) fn.localAliases = aliases.map((a) => ({ name: a.name, type: a.type, line: first + a.index }));
 }
@@ -926,7 +925,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
           const bodyLine = bodyLines[j];
           if (isCommentLine(bodyLine, spec.lineCommentPrefixes)) continue;
 
-          for (const { pattern: fnPat, isExported, isAsync: asyncCheck, accept, keywordNames, rename } of spec.functionPatterns) {
+          for (const { pattern: fnPat, isExported, isAsync: asyncCheck, accept, keywordNames, rename, visibility } of spec.functionPatterns) {
             const fm = bodyLine.match(fnPat);
             if (fm && accept && !accept(lines, i + 1 + j)) continue;
             if (fm && fm[1] && (keywordNames || !isControlFlowKeyword(fm[1]))) {
@@ -946,7 +945,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
                 line: methodStart + 1,
                 endLine: methodEnd,
               };
-              stateVisibility(method, spec.functionPatterns.find((p) => p.pattern === fnPat), bodyLine);
+              stateVisibility(method, visibility, bodyLine);
               attachRequestAccess(method, lines, methodStart + 1, methodEnd, spec);
               attachLocalTypes(method, lines, methodStart, inline, methodEnd, spec);
               methods.push(method);
@@ -1105,8 +1104,11 @@ export function extractParamsFromDeclaration(
   comments = false,
 ): ParamInfo[] {
   if (comments) {
-    // Same line count and lengths, so the columns read below still hold.
-    lines = blankStringAwareComments(lines.slice(i, i + 12).join("\n"), { quotes: '"', stringsEndAtLine: true }).split("\n");
+    // Same line count and lengths, so the columns read below still hold; with no `/` there is no comment to blank.
+    const window = lines.slice(i, i + 12);
+    lines = window.some((l) => l.includes("/"))
+      ? blankStringAwareComments(window.join("\n"), { quotes: '"', stringsEndAtLine: true }).split("\n")
+      : window;
     i = 0;
   }
   const first = lines[i] ?? "";
