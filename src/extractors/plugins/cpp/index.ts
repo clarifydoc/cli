@@ -242,11 +242,14 @@ function withoutAttributeMacro(core: string): string {
 /**
  * An unnamed parameter written as a SFINAE gadget: an `enable_if`/`constraint` template-id (`constraint_t<is_x<E>::value>`,
  * `std::enable_if_t<cond, int>`) or a template-id whose last argument is a boolean trait (`Gate<is_x<E>::value>`,
- * `Gate<std::is_integral_v<T>>`): no call passes it. A pointer or reference one is no gadget.
+ * `Gate<std::is_integral_v<T>>`, the latter only where it has a default value, the gadget idiom): no call passes it. A pointer or
+ * reference one is no gadget, nor is a tag a call passes (`std::integral_constant<bool, kFast_v>` without a default).
  */
-function isOverloadConstraint(written: string): boolean {
+function isOverloadConstraint(written: string, defaulted: boolean): boolean {
   // A pointer or reference (`enable_if_t<cond>*`, passed `0`) is an argument the overload takes, a priority trick, no gadget.
-  return !/[*&]$/.test(written) && (/\b(?:enable_if|disable_if|constraint)\w*\s*</i.test(written) || /^[A-Za-z_][\w:]*<.*(?:::value|_v)>$/s.test(written));
+  if (/[*&]$/.test(written)) return false;
+  if (/\b(?:enable_if|disable_if|constraint)\w*\s*</i.test(written)) return true;
+  return defaulted && !/\b(?:integral_constant|bool_constant|true_type|false_type)\b/.test(written) && /^[A-Za-z_][\w:]*<.*(?:::value|_v)>$/s.test(written);
 }
 
 /** A word that may follow a pointer's or reference's sign and belongs to the type. */
@@ -301,10 +304,12 @@ function parseCppParam(paramText: string): ParamInfo | null {
       defaultValue,
       ...(pack ? { variadic: true } : {}),
       ...(written && written !== stripped ? { typeAsWritten: written } : {}),
-      ...(name === "_" && isOverloadConstraint(written) ? { phantom: true as const } : {}),
+      ...(name === "_" && isOverloadConstraint(written, defaultValue !== null) ? { phantom: true as const } : {}),
     };
   }
-  const typePart = withoutAnnotationWords((m[1] + m[2]).trim());
+  // An array parameter (`int row[]`, `const int row[4]`) is a pointer to its element: it takes a pointer argument.
+  const decayed = arrayStripped !== core;
+  const typePart = withoutAnnotationWords((m[1] + m[2]).trim()) + (decayed ? "*" : "");
   // A pointer to a character is a C string, which a string literal is: the pointer stays, so overloads can tell
   // `log(const char*)` from `log(char)` (every other pointer and reference is dropped, as a receiver's type is).
   const type = stripCppType(typePart);

@@ -2056,11 +2056,11 @@ export interface FunctionInfo {
   /**
    * The kinds of the template parameters of a function whose template head precedes it, in order (`template <auto Fn, class... A>`
    * → `["value", "pack"]`; `class T` is `type`, `auto Fn` and `size_t N` are `value`, a pack is `pack`, a template template
-   * parameter `template`). Stated for a free function with a head, and `[]` for a plain one the plugin knows is no template (its
+   * parameter `template`, a part the reading cannot classify `unknown`: a concept-constrained one). Stated for a free function with a head, and `[]` for a plain one the plugin knows is no template (its
    * name is a template's in the same file, and the declaration before it ends); a call writing template arguments
    * (`CallInfo.templateArgs`) reaches only a function whose head can take them. Unstated: unknown, never excluded.
    */
-  templateParameterKinds?: Array<"type" | "value" | "pack" | "template">;
+  templateParameterKinds?: Array<"type" | "value" | "pack" | "template" | "unknown">;
   /**
    * Generated, not written: a member the language or a code generator gives
    * the class from what it declares — a Java record's accessors, Kotlin

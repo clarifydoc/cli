@@ -83,12 +83,36 @@ export function cppPointeeConst(written: string): boolean | null {
 }
 
 /**
- * What a template argument written in a call is: a value (`&kick`, `3`, `-1`, `true`, `nullptr`, a character or string literal), a
- * type (a primitive, a template-id, a pointer or reference), or null for a bare or qualified name (a constant or a type).
+ * What a template argument written in a call is: a value (`&kick`, `3`, `-1`, `true`, `nullptr`, a character or string literal,
+ * `sizeof(T)`, `Trait<T>::value`), a type (a primitive, a template-id, a pointer or reference), or null for a bare or qualified
+ * name (a constant or a type) and for any expression (`N & 1`, `A < B`, `sizeof(T) * 2`, `is_x_v<T>`).
  */
 export function cppTemplateArgumentKind(written: string): "type" | "value" | null {
   const t = written.trim();
-  if (/^(?:&|-?\d|"|'|true$|false$|nullptr$)/.test(t)) return "value";
-  if (/^(?:(?:const|volatile|unsigned|signed)\s+)*(?:int|long|short|char|float|double|bool|void|auto|wchar_t|size_t|u?int\d+_t)\b/.test(t) || /[<*&]/.test(t)) return "type";
+  if (/^(?:&|-?\d|"|'|true$|false$|nullptr$|sizeof\b|alignof\b)/.test(t)) return /^(?:sizeof|alignof)\b/.test(t) && !/^(?:sizeof|alignof)\s*(?:\.\.\.\s*)?\([^()]*\)$/.test(t) ? null : "value";
+  // Template arguments between balanced `<>` are cut out; what stays at the top level is read.
+  let depth = 0;
+  let flat = "";
+  let templateId = false;
+  for (const ch of t) {
+    if (ch === "<") {
+      depth++;
+      templateId = true;
+    } else if (ch === ">") {
+      if (--depth < 0) return null;
+    } else if (depth === 0) flat += ch;
+  }
+  if (depth !== 0) return null;
+  if (/::value\s*$/.test(flat)) return "value";
+  // Trailing pointer, reference and qualifier words belong to a type.
+  let bare = flat.trimEnd();
+  let marked = false;
+  for (let prev = ""; prev !== bare; ) {
+    prev = bare;
+    bare = bare.replace(/\s*(?:[*&]+|\bconst|\bvolatile)$/, "");
+    marked ||= prev !== bare;
+  }
+  if (!/^[\w:\s]*$/.test(bare) || bare.trim() === "" || /_v$/.test(bare)) return null;
+  if (templateId || marked || /^(?:(?:const|volatile|unsigned|signed)\s+)*(?:int|long|short|char|float|double|bool|void|auto|wchar_t|size_t|u?int\d+_t)\b/.test(bare)) return "type";
   return null;
 }

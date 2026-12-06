@@ -2076,7 +2076,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return kinds.every((k, i) => {
           if (i >= o.templateKinds!.length) return pack >= 0;
           const declared = i >= pack && pack >= 0 ? "pack" : o.templateKinds![i]!;
-          return k === null || declared === "pack" || declared === "template" || declared === k;
+          return k === null || declared === "pack" || declared === "template" || declared === "unknown" || declared === k;
         });
       };
       const takers = fits.filter(takes);

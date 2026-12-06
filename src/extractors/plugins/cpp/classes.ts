@@ -350,11 +350,19 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
   }
 }
 
-/** The kind of one template parameter's declaration (`class T` type, `auto Fn` and `size_t N` value, `class... A` pack). */
-function templateParameterKind(part: string): "type" | "value" | "pack" | "template" {
+/** A word that starts a non-type template parameter's declaration: a built-in integral type, `auto`, or a standard size type. */
+const NON_TYPE_HEAD = /^\s*(?:(?:const|volatile|unsigned|signed)\s+)*(?:auto|bool|char|short|int|long|float|double|wchar_t|char8_t|char16_t|char32_t|(?:std::)?(?:size_t|ptrdiff_t|u?int\w*_t))\b/;
+
+/**
+ * The kind of one template parameter's declaration (`class T` type, `auto Fn` and `size_t N` value, `class... A` pack). A part
+ * naming a concept (`std::integral T`, `Hashable T`) or any other name before its own is a type parameter or a class-typed
+ * value as far as the reading can tell: `unknown`, which no written argument rules out.
+ */
+function templateParameterKind(part: string): NonNullable<FunctionInfo["templateParameterKinds"]>[number] {
   if (/\btemplate\s*</.test(part)) return "template";
   if (/\.\.\./.test(part)) return "pack";
-  return /^\s*(?:typename|class)\b/.test(part) ? "type" : "value";
+  if (/^\s*(?:typename|class)\b/.test(part)) return "type";
+  return NON_TYPE_HEAD.test(part) || /\*|&/.test(part) ? "value" : "unknown";
 }
 
 /**
