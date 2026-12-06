@@ -144,8 +144,13 @@ export function javaArgKind(node: Node): string {
     }
     case "identifier":
       return `@${node.text}`;
-    case "field_access":
-      return node.childForFieldName("object")?.type === "this" ? `@${node.childForFieldName("field")?.text ?? ""}` : "?";
+    case "field_access": {
+      const object = node.childForFieldName("object");
+      const field = node.childForFieldName("field")?.text ?? "";
+      if (object?.type === "this") return `@${field}`;
+      // `Statement.RETURN_GENERATED_KEYS`: a constant (UPPER_CASE) of a type written by name; its own type is unknown, but it is no array (kind `#`, `CONSTANT_KIND` in core).
+      return (object?.type === "identifier" || object?.type === "field_access") && /^[A-Z][A-Z0-9_]*$/.test(field) && /^[A-Z]/.test(object.text.split(".").pop()!) ? "#" : "?";
+    }
     case "parenthesized_expression": {
       const inner = node.namedChildren[0];
       return inner ? javaArgKind(inner) : "?";

@@ -73,6 +73,14 @@ describe("Kotlin argument kinds", () => {
     expect(kinds(calls, "b.named")).toEqual([null]);
   });
 
+  it("reads an UPPER_CASE field of a named type as a constant, any other field access as unknown", async () => {
+    const calls = await callsOf(`class Pit {
+  void go(Car car) {
+    note("x", Gear.TOP_SPEED, java.util.Gear.LOW, car.GEAR, Gear.top, gear.TOP);
+  }
+}`, "java", "go");
+    expect(kinds(calls, "note")).toEqual([["string", "#", "#", "?", "?", "?"]]);
+  });
   it("folds function types and Kotlin's own names", () => {
     expect(["() -> Unit", "(Car) -> Int", "suspend () -> Unit", "Int", "Any?", "String?", "Long"].map(kotlinOverloadTypeKey))
       .toEqual(["->0:void", "->1:value", "->0:void", "int", "object", "string", "long"]);

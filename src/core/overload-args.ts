@@ -48,6 +48,12 @@ export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Reado
 
 /** A braced list argument's kind (`{a, b}`): its type is what the parameter it initializes says, so it is never told from a class. */
 export const BRACED_LIST = "{}";
+/**
+ * A library constant (`Type.LIMIT`, a plugin's `argKindsOf`): a value of a type nobody states, never an array. It fits every
+ * parameter as unknown but one whose key is an array (ends in `[]`), so `open(path, Mode.READ_ONLY)` never takes the `String[]` overload.
+ */
+export const CONSTANT_KIND = "#";
+
 /** A parameter key no braced list reaches (a template parameter's own type: nothing deduces from the list): the overload pass refuses it. */
 export const NOT_FROM_BRACED_LIST = "!{}";
 
@@ -119,6 +125,7 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (!param || param === "?" || arg === "?" || isDeferredKind(arg)) return 1;
   // A braced list fits no parameter a template parameter types; any other (the list type, a class it may construct) as far as anyone can tell.
   if (arg === BRACED_LIST) return param === NOT_FROM_BRACED_LIST ? 0 : 1;
+  if (arg === CONSTANT_KIND) return param.endsWith("[]") ? 0 : 1;
   // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
   const pLambda = lambdaShape(param);

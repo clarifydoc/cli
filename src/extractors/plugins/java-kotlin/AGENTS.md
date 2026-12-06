@@ -54,3 +54,4 @@ Frameworks
 - Generated classes carry `ClassInfo.yieldsTo`; core's `dropYieldedClasses` ([../../../core/yielded-classes.ts](../../../core/yielded-classes.ts)) drops them where the same sub-project writes the class.
 - A chained constructor (Java `this(…)` / `super(…)`, Kotlin `constructor(…) : this(…)`) is a call row `new Club`; its value-flow facts state the chained arguments as `arg` facts of that row (`Flow.chained`, Kotlin's sit beside the body), and a Java `new Club(f)` states its arguments against the row `new Club`.
 - A Java `new Club(f)` of a class the file imports from a library states no argument fact (`libraryCall` reads the construction's type).
+- A Java argument written `Type.UPPER_CASE` (a field access whose last name is all capitals on a capitalized name) is argument kind `#`, a library constant: its type is unknown but it is no array ([core](../../../core/AGENTS.md), `CONSTANT_KIND`). Any other field access stays `?`.

@@ -1987,6 +1987,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // The argument count and kinds of the call behind a link, with the function and class it is made from (whose
   // parameters, locals and fields type a variable argument). Read from the link's own file, one file's calls at a
   // time and only for the files a link into an overloaded symbol comes from.
+  /** What the arguments chose: a body, a tie among several, or `none` (every overload the class holds misfits a value argument and a library's may be the one called). */
+  type Choice = { line: number } | { tie: number; lines: number[] } | { none: true } | undefined;
   type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
@@ -2073,7 +2075,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * the number that fit when several do and nothing tells them apart (`process(int)` /
    * `process(long)` with `42`).
    */
-  const choose = (list: Overload[], link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
+  const choose = (list: Overload[], link: SymbolLink): Choice => {
     // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's.
     const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, routeSite(site, link), link));
     if (results.length === 0) return undefined;
@@ -2089,7 +2091,45 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const parsed = declared ? parseGenericType(declared) : null;
     return parsed && parsed.args.length > 0 ? parsed : null;
   };
-  const chooseIn = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
+  /** What a call's arguments are, a variable, chain or construction typed as the overload pass types them (`keyOf` folds a declared type to the plugin's key). */
+  const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): string[] => {
+    const keyOf = (t: string): string => keyIn(typeKey, site.file, t, ranked, site.fn);
+    // A route's body is typed in the scope of the callable around it.
+    const typed = site.typing ? { ...link, sourceSymbol: site.typing } : link;
+    return (site.call.argKinds ?? []).map((k) => {
+      // A chain headed by a name the route itself binds is typed by the callable's flat list, which may be another case's: unknown.
+      if (k.startsWith(".")) return ctx && !site.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
+      if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
+      if (!k.startsWith("@")) return k;
+      const declared = variableKind(k.slice(1), site, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file), true);
+      return declared === "?" && ctx ? initializedKind(k.slice(1), site, typed, ctx, keyOf, !!site.typing) : declared;
+    });
+  };
+  /**
+   * Whether a call may reach a library's overload the project's class does not declare: the call's language says what a value
+   * may be passed as (`calls.valueSupertypes`: a library parameter type is then a fact, not unknown) and the class the link
+   * reached has a supertype the project does not declare.
+   */
+  const reachesLibrary = (link: SymbolLink): boolean => {
+    const dot = link.targetSymbol.lastIndexOf(".");
+    if (dot <= 0 || !pluginFor(analysisAt.get(link.targetFile)?.language as Language)?.calls?.valueSupertypes) return false;
+    return typesOf().ancestors(link.targetSymbol.slice(0, dot))?.closed === false;
+  };
+  /**
+   * Whether a literal or primitive argument cannot be passed to the overload: its parameter is a reference type that is
+   * neither one the value converts to (`valueSupertypes`) nor a type parameter, whether the project declares that type or not
+   * (`java.sql.Blob`, `File`).
+   */
+  const valueMisfit = (o: Overload, kinds: readonly string[]): boolean => {
+    if (!o.typeKey) return false;
+    const types = typesWithValueSupertypes(typesOf(), pluginFor(analysisAt.get(o.file)?.language as Language)?.calls);
+    return kinds.some((k, i) => {
+      const p = o.params[i];
+      if (!p?.type || p.variadic || !isValueKey(k) || o.typeParameters?.has(p.type.trim().replace(/\?$/, ""))) return false;
+      return argFit(k, keyIn(o.typeKey!, o.file, p.type, o.ranked), types, o.ranked) === 0;
+    });
+  };
+  const chooseIn = (list: Overload[], site: Site, link: SymbolLink): Choice => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
     let fits = overloadsFitting(list, { count: n, ...(site.call.argLabels ? { labels: site.call.argLabels } : {}) });
@@ -2134,20 +2174,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }));
       if (same.length > 0 && same.length < fits.length) fits = same;
     }
-    if (fits.length === 1) return { line: fits[0]!.line };
+    if (fits.length === 1) {
+      // The one overload of the arity, whose parameters a value argument cannot fill: a library supertype's overload is the call's.
+      const only = fits[0]!;
+      return only.typeKey && site.call.argKinds && reachesLibrary(link) && valueMisfit(only, kindsOf(site, link, only.typeKey, only.ranked)) ? { none: true } : { line: only.line };
+    }
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
-      const keyOf = (t: string): string => keyIn(typeKey, site!.file, t, fits[0]!.ranked, site!.fn);
-      // A route's body is typed in the scope of the callable around it.
-      const typed = site!.typing ? { ...link, sourceSymbol: site!.typing } : link;
-      const kinds = site!.call.argKinds.map((k) => {
-        // A chain headed by a name the route itself binds is typed by the callable's flat list, which may be another case's: unknown.
-        if (k.startsWith(".")) return ctx && !site!.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site!, typed, ctx, keyOf) : "?";
-        if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
-        if (!k.startsWith("@")) return k;
-        const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site!.file), true);
-        return declared === "?" && ctx ? initializedKind(k.slice(1), site!, typed, ctx, keyOf, !!site!.typing) : declared;
-      });
+      const kinds = kindsOf(site!, link, typeKey, fits[0]!.ranked);
       const received = receiverArguments(site);
       // A closure argument fits a project interface of one method, never a project class that is no function type (the caller's language says so).
       const closureTyped = !!pluginFor(analysisAt.get(site!.file)?.language as Language)?.calls?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
@@ -2198,6 +2232,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (best >= 0) return { line: fits[best]!.line };
       // A tie: the family is the overloads no argument's kind misfits.
       const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
+      // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
+      if (possible.length === 0 && reachesLibrary(link) && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
       return tied(possible.length > 0 ? possible : fits, fits[0]!.ranked);
     }
     return tied(fits, fits[0]?.ranked);
@@ -2208,7 +2244,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * call never reaches: an exact override beside the member leaves two exact fits, tying the member with the one whose
    * parameter is a bare type parameter. The second choice counts only where it picks one.
    */
-  const chooseAt = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
+  const chooseAt = (list: Overload[], site: Site, link: SymbolLink): Choice => {
     const first = chooseIn(list, site, link);
     if (!first || !("tie" in first) || !list.some((o) => o.enclosed) || !list.some((o) => !o.enclosed)) return first;
     if (!(link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy)))) return first;
@@ -2229,7 +2265,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** Whether the arguments chose one body; a tie is said (`SymbolLink.overloadsFit`) and left on the link the caller keeps. */
   const spanOwnerIndexes = new Map<string, OwnerIndex>();
-  const settle = (link: SymbolLink, choice: ReturnType<typeof choose>): choice is { line: number } => {
+  const settle = (link: SymbolLink, choice: Choice): choice is { line: number } => {
     if (choice && "tie" in choice) link.overloadsFit = choice.tie;
     return !!choice && "line" in choice;
   };
@@ -2241,7 +2277,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * that accepts every count. The link moves onto it (`inheritance`) and the supertype's overloads choose the body. A language
    * whose name lookup stops at the class that declares the name (`calls.hidesInheritedOverloads`) never climbs.
    */
-  const climbToSupertype = (link: SymbolLink, counts: readonly number[]): boolean => {
+  const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
     if (!ctx || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
     if (link.strategy === "direct" && link.callName.includes(".") && !link.callName.startsWith("this.")) return false;
@@ -2256,7 +2292,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const group = ctx.classAt.get(memberKey(file, symbol.slice(0, at)))?.methods.filter((m) => m.name === symbol.slice(at + 1)) ?? [];
       return group.some((m) => {
         const { min, max } = arityOf(m.params.filter((p) => !p.isReceiver), m.variadic);
-        return counts.every((n) => n >= min && n <= max);
+        // Where the arguments' kinds are read (a call no own overload fits by them), an overload they misfit is not the one taken.
+        const own = fitsKinds ? overloads.get(`${file}\u0000${symbol}`)?.find((o) => o.line === m.line) : undefined;
+        return counts.every((n) => n >= min && n <= max) && (!own || fitsKinds!(own));
       });
     };
     const hit = methodAlongAncestors(ctx, owner, link.targetFile, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => !takes(f, sym));
@@ -2317,6 +2355,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       touched.add(link);
       const choice = choose(list, link);
+      if (choice && "none" in choice) {
+        // The class's own overloads misfit the arguments: a supertype's that fits takes the call, else a library's does.
+        const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+        const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
+        const fitsKinds = (o: Overload): boolean => !o.typeKey || sites.every((x) => !valueMisfit(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
+        if (!climbed.has(link) && counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], fitsKinds)) visit(link);
+        else unfit.add(link);
+        return;
+      }
       if (settle(link, choice)) {
         if (!scoped) link.targetLine = choice.line;
       // A tie: the link rests on one of the tied overloads — where it already is, else the first declared — never on a body outside them.
