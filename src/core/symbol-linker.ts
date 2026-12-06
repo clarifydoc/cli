@@ -15398,7 +15398,14 @@ function namespacedTypeRef(
 
 /** An import of a package or of the language's standard library: what it binds is never a project name. */
 function externalImport(ctx: LinkContext, file: string, source: string): boolean {
-  return isExternalImportSource(file, source, (p) => ctx.filePathMap.get(p) === p);
+  if (!isExternalImportSource(file, source, (p) => ctx.filePathMap.get(p) === p)) return false;
+  // A registered package prefix (`org.apache.`) is no package of a project that declares it: where imports spell the declared
+  // package, an import of the path of a class a project file declares there is that file's.
+  const dot = source.lastIndexOf(".");
+  if (dot < 0 || !manifestFor((ctx.languageOf.get(file) ?? "") as Language)?.importsDeclaredPackages) return true;
+  const byFile = analysisByFileOf(ctx);
+  const name = source.slice(dot + 1);
+  return !(ctx.classFiles.get(name) ?? []).some((f) => byFile.get(f)?.packageName === source.slice(0, dot) && topLevelClass(byFile.get(f), name));
 }
 
 /** `file` takes `name` from a package or the standard library (`from pydantic import BaseModel`). */
