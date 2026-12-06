@@ -531,7 +531,7 @@ function scanBody(
 
   /**
    * `const { itemActions } = useClubData()`: each member the pattern names, as a local that came from that call
-   * (`from` = `useClubData().itemActions`), kept only when the body hands the name on as an argument — what the
+   * (`from` = `useClubData().itemActions`), kept only when the body hands the name on as an argument or an options-object value (`use(name)`, `use({ name })`, `use({ key: name })`) — what the
    * argument pass needs to find the factory behind a composable's collaborator.
    */
   const bindDestructured = (pattern: Node | null, declarator: readonly Node[]): Set<string> => {
@@ -547,7 +547,7 @@ function scanBody(
     for (const p of pattern.namedChildren) {
       const local = p.type === "shorthand_property_identifier_pattern" ? p.text : p.type === "pair_pattern" && p.childForFieldName("value")?.type === "identifier" ? p.childForFieldName("value")!.text : null;
       const member = p.type === "shorthand_property_identifier_pattern" ? p.text : p.childForFieldName("key")?.text;
-      if (!local || !member || !/^[\w$]+$/.test(member) || !new RegExp(`[(,]\\s*${escapeRegex(local)}\\s*[,)]`).test(body.text)) continue;
+      if (!local || !member || !/^[\w$]+$/.test(member) || !new RegExp(`(?:[(,{]|[\\w$'"\\]]\\s*:)\\s*${escapeRegex(local)}\\s*[,)}]`).test(body.text)) continue;
       const entry = { local: { name: local, type: "", from: `${call}.${member}`, destructured: true as const }, annotated: false };
       const list = bindings.get(local);
       if (list) list.push(entry);

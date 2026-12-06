@@ -1062,6 +1062,15 @@ function handedParameterLinks(links: readonly SymbolLink[], ctx: LinkContext): S
       const factory = from && NAME.test(from) ? analysis.imports.find((i) => !i.isType && !i.executes && i.specifiers.includes(from)) : undefined;
       // A name destructured from the factory's result (`const { load } = useMatch()`) is one of its members, not the factory.
       if (factory) synth = { ...synth, kind: "cross-file", target: factory.source, via: from!, ...(held!.destructured && !name.includes(".") ? { member: /\)\.([\w$]+)$/.exec(held!.from!)?.[1] ?? name } : {}) };
+      // A factory of this very file (`const { kickoff } = useMatch()` beside `useMatch`): the member it nests, read in place.
+      const sameFile = !factory && held?.destructured && !name.includes(".") && from && NAME.test(from) && !analysis.imports.some((i) => i.specifiers.includes(from))
+        ? factoryMemberDef(ctx, file, from, /\)\.([\w$]+)$/.exec(held.from!)?.[1] ?? name) : undefined;
+      if (sameFile) {
+        const target = analysis.functions.find((f) => f.name === sameFile.name && f.line === sameFile.line);
+        if (target && isCallableSymbol(analysis, target.name)) {
+          return { sourceFile: file, sourceSymbol: symbol, sourceLine: line, callName: name, targetFile: file, targetSymbol: target.name, targetLine: target.line, confidence: "INFERRED", relation: "calls" };
+        }
+      }
     }
     const link = resolveCallToDefinition(file, symbol, synth, analysis, ctx);
     if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
