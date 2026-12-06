@@ -14803,9 +14803,15 @@ export function declarationCandidates(
   files: readonly string[],
   keep: "declared" | "all" | "parts-last",
 ): string[] {
-  const parts = files.filter((f) => classAt.get(memberKey(f, typeName))?.extension);
+  // A stand-in for a type another file declares (`memberSpanOnly`, a Go stub holding methods) is a part of it wherever the
+  // declaring files are asked for; where a name is looked up with every file as the fallback (`all`) it stays a candidate.
+  const isPart = (f: string): boolean => {
+    const c = classAt.get(memberKey(f, typeName));
+    return !!c && (c.extension === true || (c.memberSpanOnly === true && keep !== "all"));
+  };
+  const parts = files.filter(isPart);
   if (parts.length === 0) return files as string[];
-  const declared = files.filter((f) => !classAt.get(memberKey(f, typeName))?.extension);
+  const declared = files.filter((f) => !isPart(f));
   if (keep === "parts-last") return [...declared, ...parts];
   return keep === "all" && declared.length === 0 ? files as string[] : declared;
 }

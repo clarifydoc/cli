@@ -331,13 +331,16 @@ function newStub(name: string, first: FunctionInfo, stubs: Map<string, ClassInfo
   return stub;
 }
 
-/** `type X struct {` / `type X[T any] interface {`, or the same inside a `type ( … )` group. */
-const TYPE_DECL_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[([^\]]*)\])?\s+(struct|interface)\s*\{/;
+/**
+ * `type X struct {` / `type X[T any] interface {`, or the same inside a `type ( … )` group. A type-parameter list holds one
+ * level of brackets in a constraint (`type Config[C Like[C, B], B any] struct {`).
+ */
+const TYPE_DECL_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[((?:[^[\]]|\[[^[\]]*\])*)\])?\s+(struct|interface)\s*\{/;
 
 /** A type-parameter list: names, then a constraint that starts like a type (`[T any]`, `[K, V ~int]`); `[N + 1]` is a length. */
 const TYPE_PARAMETER_LIST_RE = /^\s*[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s+[A-Za-z_~[]/;
 
-const NAMED_TYPE_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[([^\]]*)\])?\s+(=\s*)?(\S.*)$/;
+const NAMED_TYPE_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[((?:[^[\]]|\[[^[\]]*\])*)\])?\s+(=\s*)?(\S.*)$/;
 
 /**
  * `type Status int`, `type Clubs []Club`, `type Handler func(c Club) error`, `type Level pkg.Base`: a defined type over

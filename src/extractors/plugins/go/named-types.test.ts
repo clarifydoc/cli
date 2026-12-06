@@ -75,6 +75,39 @@ func (h Handler) Run(c Club) error { return nil }
   });
 });
 
+describe("a generic type whose constraint holds brackets is declared", () => {
+  const classes = byName(classesOf(`package league
+
+type Config[C Like[C, B], B any] struct {
+	Name string
+}
+
+type Expand[T Expandable[T]] []T
+
+type Table[K comparable, V Row[K]] interface {
+	Get(k K) V
+}
+
+func (c Config[C, B]) Validate() error {
+	return nil
+}
+
+func (e Expand[T]) Push(x T) int {
+	return 1
+}
+`));
+
+  it("reads a struct, a defined type and an interface whose type-parameter list nests brackets", () => {
+    expect(classes["Config"]).toMatchObject({ line: 3, typeParameterNames: ["C", "B"] });
+    expect(classes["Config"]!.memberSpanOnly).toBeUndefined();
+    expect(classes["Config"]!.methods.map((m) => m.name)).toEqual(["Validate"]);
+    expect(classes["Expand"]).toMatchObject({ kind: "type", typeParameterNames: ["T"] });
+    expect(classes["Expand"]!.memberSpanOnly).toBeUndefined();
+    expect(classes["Expand"]!.methods.map((m) => m.name)).toEqual(["Push"]);
+    expect(classes["Table"]).toMatchObject({ kind: "interface", typeParameterNames: ["K", "V"] });
+  });
+});
+
 describe("a conversion through an import links the type", () => {
   it("links a method-less type and keeps a standard-library namesake out", async () => {
     const scan = await scanFiles({

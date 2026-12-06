@@ -39,6 +39,24 @@ describe("declarationCandidates: the files a type's name means", () => {
   });
 });
 
+describe("declarationCandidates: a Go stub (`memberSpanOnly`) holding methods of a type another file declares", () => {
+  const classAt = catalog([
+    ["pkg/a_methods.go", cls("Club", 3, 4, { memberSpanOnly: true })],
+    ["pkg/club.go", cls("Club", 1, 8)],
+  ]);
+  const files = ["pkg/a_methods.go", "pkg/club.go"];
+
+  it("is a part wherever the declaring files are asked for", () => {
+    expect(declarationCandidates(classAt, "Club", files, "declared")).toEqual(["pkg/club.go"]);
+    expect(declarationCandidates(classAt, "Club", files, "parts-last")).toEqual(["pkg/club.go", "pkg/a_methods.go"]);
+  });
+
+  it("stays a candidate where every file is the fallback, as the only file or beside the declaration", () => {
+    expect(declarationCandidates(classAt, "Club", files, "all")).toEqual(files);
+    expect(declarationCandidates(classAt, "Club", ["pkg/a_methods.go"], "all")).toEqual(["pkg/a_methods.go"]);
+  });
+});
+
 describe("classesOpenAt: the class enclosing a line", () => {
   const outer = cls("Garage", 1, 40);
   const inner = cls("Car", 10, 20);
