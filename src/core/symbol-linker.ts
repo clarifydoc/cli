@@ -4421,6 +4421,8 @@ function classNameMember(
   pathCall?: CallInfo,
   /** Set to true when the owner path names a nested type that holds no such member: no other class is its guess. */
   nestedMiss?: { value: boolean },
+  /** The files of the one package a full package path named (`packagePathMember`): the only candidates, whatever the caller imports. */
+  pinnedFiles?: readonly string[],
 ): SymbolLink | null {
   const { symbolIndex, classNameIndex } = ctx;
   const className = parts[0]!;
@@ -4453,7 +4455,8 @@ function classNameMember(
   // which resolves to no type's file is a namespace import (`using League.Models.Scout;`): it binds no name, so
   // `Scout.Clean()` is still the class the lookup below finds (`League.Lineup.Scout`, in scope through its own import).
   const importedRef = importedTypeRef(ctx, className, sourceFile, analysis.projectId);
-  const imported = importedRef && !importedRef.typeFile && manifestFor(analysis.language as Language)?.nestedPackageLookup ? null : importedRef;
+  const imported = (pinnedFiles || (importedRef && !importedRef.typeFile && manifestFor(analysis.language as Language)?.nestedPackageLookup)) ? null : importedRef;
+  if (pinnedFiles) candidateFiles = [...pinnedFiles];
   if (imported) {
     candidateFiles = imported.typeFile ? [imported.typeFile] : undefined;
     declaredClass = imported.typeName;
@@ -4518,7 +4521,7 @@ function classNameMember(
   }
   // A class a namespace-looked-up language finds only where the file says so: its own file, an import naming it,
   // its own namespace or the full name — never a namesake elsewhere, nor a class the namespace does not hold.
-  if (evidenceSeparator && candidateFiles?.length && !path && !imported) {
+  if (evidenceSeparator && candidateFiles?.length && !path && !imported && !pinnedFiles) {
     candidateFiles = filesNamedByEvidence(ctx, analysis, evidenceSeparator, writtenName, candidateFiles, line);
     if (candidateFiles.length === 0) return null;
   }
@@ -4543,7 +4546,7 @@ function classNameMember(
   // A class name several namespaces declare, in a language whose types live in nested namespaces: the one the
   // compiler finds from here. Where no level of the lookup decides, the call stays unlinked — never the namesake
   // that merely sits nearest. (Parts of one type, split across files of one namespace, are not namesakes.)
-  if (candidateFiles && candidateFiles.length > 1 && plainLookup && !path && !imported && manifestFor(analysis.language as Language)?.nestedPackageLookup) {
+  if (candidateFiles && candidateFiles.length > 1 && plainLookup && !path && !imported && !pinnedFiles && manifestFor(analysis.language as Language)?.nestedPackageLookup) {
     ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     // The index also lists files that merely hold a member of that name (a method `Seed`): they are no class of the
     // name and no namesake of it — where some file declares the class, only those take part.
@@ -8087,9 +8090,13 @@ function resolveCallToDefinitionBody(
         if (states) {
           for (let i = 1; i < parts.length; i++) {
             const suffixDef = states.get(parts.slice(i).join(".")) ?? states.get(leafName);
-            if (!suffixDef) continue;
-            if (targetFile === link.targetFile && suffixDef.name === link.targetSymbol
-              && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: suffixDef.name })) {
+            // No bare entry names the leaf (two classes of the file declare it, as a nested builder's `build` does): the
+            // class the call's written path ends in is the declarer, as the deep-qualified tier below reads it.
+            const declarer = !suffixDef && i === parts.length - 1 && parts.length > 2 && severalDeclared(symbolIndex, targetFile, leafName) ? declarerUnderWrittenPath(ctx, targetFile, states, parts, leafName) : undefined;
+            const found = suffixDef ?? declarer;
+            if (!found) continue;
+            if (targetFile === link.targetFile && found.name === link.targetSymbol
+              && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: found.name })) {
               return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
             }
             break;
@@ -8289,6 +8296,11 @@ function resolveCallToDefinitionBody(
     if (parts.length >= 3 && manifestFor(analysis.language as Language)?.nestedPackageLookup && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const viaNamespace = namespaceHeadMember(ctx, analysis, parts, mkLink, call.line);
       if (viaNamespace) return viaNamespace;
+    }
+    // `com.example.league.Fixtures.Kickoff.open()` written through its full package path.
+    if (parts.length >= 3 && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
+      const viaPackage = packagePathMember(ctx, analysis, parts, mkLink, call.line);
+      if (viaPackage) return viaPackage;
     }
   }
 
@@ -10771,6 +10783,25 @@ function chainPoint(
       point = { ...path, member: "", consumer, container: false };
       rest = receiver.slice(names);
     }
+    // `com.example.league.Fixtures.Kickoff.open().time()`: the chain starts at the class its full package path names
+    // (a class nested in it when the path goes on through capitalized names).
+    // A receiver that is only the class path (`pkg.Fixtures.Kickoff` of a static call) is linked by its class name instead.
+    if (!point && receiver.length >= 3 && !head.call && receiver.some((r) => r.call)) {
+      const names: string[] = [];
+      for (const r of receiver) {
+        if (r.call) break;
+        names.push(r.name);
+      }
+      const owner = names.length >= 2 ? packagePathOwner(ctx, analysis, names) : null;
+      if (owner) {
+        const nested = nestedClassPoint(ctx, owner.file, receiver, owner.k, consumer);
+        const held = nested ?? { point: { typeName: names[owner.k]!, typeFile: owner.file, member: "", consumer, container: false }, rest: receiver.slice(owner.k + 1) };
+        if (nested || owner.k === names.length - 1) {
+          point = held.point;
+          rest = held.rest;
+        }
+      }
+    }
     // `Factory::getInstance()->run()` — a call on a project class itself; `PlayerService.instance.add()` — a
     // static member of one.
     if (!point && rest[0] && /^[A-Z]/.test(head.name)) {
@@ -10778,6 +10809,12 @@ function chainPoint(
       const typeFile = imported ? imported.typeFile : typeFileFor(ctx, head.name, sourceFile, analysis.projectId);
       if (typeFile) {
         point = { typeName: imported?.typeName ?? head.name, typeFile, member: "", consumer, container: false };
+        // `Fixtures.Kickoff.Open().Time()`: a class nested in the head, then a call on it.
+        const nested = !imported && rest[0]!.call === false && rest.some((r) => r.call) ? nestedClassPoint(ctx, typeFile, receiver, 0, consumer) : null;
+        if (nested) {
+          point = nested.point;
+          rest = nested.rest;
+        }
         // `Club.new().train()` (`constructorCalls`): the call constructs the class named, so the chain goes on from the instance.
         if (depth > 0 && rest[0]!.call && isConstructorCall(analysis.language, rest[0]!.name)) rest = rest.slice(1);
       }
@@ -10808,6 +10845,23 @@ function chainPoint(
     }
   }
   return walkChain(ctx, point, rest, awaited, literals);
+}
+
+/**
+ * A receiver chain that goes on from the class at `receiver[at]` (declared in `file`) through capitalized names: the
+ * class nested along that path (`Fixtures.Kickoff` in `Fixtures.Kickoff.Open().Time()`) as the next point, and what
+ * is left of the chain. The longest path some class of the file bears out; null when none does.
+ */
+function nestedClassPoint(ctx: LinkContext, file: string, receiver: readonly ChainSegment[], at: number, consumer: string): { point: InjectionPoint; rest: ChainSegment[] } | null {
+  const classes = ctx.analysisAt.get(file)?.classes;
+  if (!classes) return null;
+  let end = at + 1;
+  while (end < receiver.length && !receiver[end]!.call && /^[A-Z]/.test(receiver[end]!.name)) end++;
+  for (let stop = end; stop > at + 1; stop--) {
+    const typeName = nestedClassByPath(classes, receiver.slice(at, stop).map((r) => r.name).join("."));
+    if (typeName) return { point: { typeName, typeFile: file, member: "", consumer, container: false }, rest: receiver.slice(stop) };
+  }
+  return null;
 }
 
 /** The class literals the first call of a receiver chain is handed (`CallInfo.chainArgTypes`), with that call's segment and the file they are written in. */
@@ -13184,6 +13238,43 @@ function namespaceHeadMember(ctx: LinkContext, analysis: FileAnalysis, parts: st
     memo.set(key, hit);
   }
   return hit ? mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "class-name") : null;
+}
+
+/**
+ * The class a full package or namespace path names: the longest leading run of `names` that is the package some file
+ * declares (where the language looks namespaces up from the caller's, the caller's own enclosing namespaces and
+ * imported ones complete it), then the owner class that package declares at `names[k]`, its own project's first.
+ * `names` holds the path's names up to and including its last owner; `k` is the owner's index, at least 1. Null when
+ * no declared package bears the path out, or when it names two classes.
+ */
+function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: readonly string[]): { k: number; file: string } | null {
+  const relative = !!manifestFor(analysis.language as Language)?.nestedPackageLookup;
+  const own = relative ? analysis.packageName?.split(".") ?? [] : [];
+  const roots = relative ? [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...analysis.imports.filter((i) => i.isNamespace).map((i) => i.source)] : [""];
+  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
+  for (let k = names.length - 1; k >= 1; k--) {
+    const owner = names[k]!;
+    if (!/^[A-Z]/.test(owner) || !names.slice(k + 1).every((p) => /^[A-Z]/.test(p))) continue;
+    const qualifier = names.slice(0, k).join(".");
+    const wanted = new Set(roots.map((r) => (r ? `${r}.${qualifier}` : qualifier)));
+    const declaring = (ctx.classNameIndex.get(owner) ?? []).filter((f) => wanted.has(ctx.analysisByFile!.get(f)?.packageName ?? "\0") && ctx.classAt.has(memberKey(f, owner)));
+    if (declaring.length === 0) continue;
+    const near = declaring.filter((f) => ctx.projectOf.get(f) === analysis.projectId);
+    const files = near.length > 0 ? near : declaring;
+    return files.length === 1 ? { k, file: files[0]! } : null;
+  }
+  return null;
+}
+
+/**
+ * A call written through a package or namespace path to a class, or to a class nested in another
+ * (`com.example.league.Fixtures.Kickoff.open()`, `League.Fixtures.Kickoff.Open()`): the class `packagePathOwner` finds
+ * holds the rest of the path (its nested owners, then the member). Reached by every language whose files state a
+ * `packageName`.
+ */
+function packagePathMember(ctx: LinkContext, analysis: FileAnalysis, parts: string[], mkLink: MkLink, line: number): SymbolLink | null {
+  const owner = packagePathOwner(ctx, analysis, parts.slice(0, -1));
+  return owner ? classNameMember(ctx, analysis, analysis.filePath, parts.slice(owner.k), mkLink, line, undefined, undefined, [owner.file]) : null;
 }
 
 /** `ScoreCalc.Add()` where `ScoreCalc` aliases a class (`using ScoreCalc = League.Scoring.Calc;`): that class's member. */
