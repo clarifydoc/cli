@@ -13,6 +13,7 @@ import { dfmEntityExtractor } from "./dfm-entities.js";
 import { pascalReachability } from "./reachability.js";
 import { pascalDiBindings } from "./di.js";
 import { pascalModuleBindings } from "./module-bindings.js";
+import { pascalTypeAliases } from "./type-aliases.js";
 import { pascalDirectivePreprocess } from "./directives.js";
 
 const PASCAL_BUILTINS: ReadonlySet<string> = new Set<string>([
@@ -95,7 +96,8 @@ export const pascalMeta: LanguagePluginMeta = {
   calls: pascalCallHooks,
   // Spring4D container registrations (see di.ts).
   // Unit-level typed variables (`var dmLeague: TdmLeague;`), see module-bindings.ts.
-  ast: { diBindings: pascalDiBindings, moduleBindings: (tree) => pascalModuleBindings(tree) },
+  // Pointer and plain type aliases (`PCar = ^TCar;`), see type-aliases.ts.
+  ast: { diBindings: pascalDiBindings, moduleBindings: (tree) => pascalModuleBindings(tree), typeAliases: (tree) => pascalTypeAliases(tree) },
   dispatchResolvers: [new PascalUiBridgeResolver()],
 };
 
