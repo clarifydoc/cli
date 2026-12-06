@@ -3,6 +3,8 @@ import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
 import { closeOf } from "../shared/code-lines.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
+import { escapeRegex } from "../shared/path-utils.js";
+import { boundedType, dropLetterBounds } from "../shared/type-parameter-bounds.js";
 import { scalaDeclaredMembers, scalaMemberEffects } from "./member-effects.js";
 import { extractPlayRoutes, isPlayRoutesFile } from "./routes.js";
 import { JAXRS_SCALA_GATE_RE, extractScalaJaxrsRoutes } from "./jaxrs.js";
@@ -101,6 +103,44 @@ function declarationHeader(lines: string[], startIdx: number): string {
 }
 
 /** `id: Long`, `repo: OrderRepo = default` — Scala's `name: Type` parameter form. */
+/**
+ * `FunctionInfo.typeParameterNames` of a `def name[A <: Command, B](…)`: the names its type-parameter list declares (a
+ * variance mark, a lower or context bound dropped); a parameter typed by a bounded one takes its upper bound
+ * (`command: A` is a `Command`), so it is no class named `A`.
+ */
+function markScalaTypeParameters(lines: readonly string[], fn: FunctionInfo): void {
+  const header = lines[fn.line - 1] ?? "";
+  const at = header.search(new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\s*\[`));
+  if (at < 0) return;
+  const open = header.indexOf("[", at);
+  const entries: string[] = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let i = open; i < header.length; i++) {
+    const ch = header[i];
+    if (ch === "[" || ch === "(") depth++;
+    else if ((ch === "]" || ch === ")") && --depth === 0) {
+      entries.push(header.slice(start, i));
+      break;
+    } else if (ch === "," && depth === 1) {
+      entries.push(header.slice(start, i));
+      start = i + 1;
+    }
+  }
+  const bounds = new Map<string, string | null>();
+  for (const entry of entries) {
+    const m = /^\s*[+-]?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*(?:>:\s*[^<:]+?\s*)?(?:<:\s*([^:]+?))?\s*(?::.*)?$/.exec(entry);
+    if (m) bounds.set(m[1]!, m[2]?.trim() || null);
+  }
+  if (bounds.size === 0) return;
+  dropLetterBounds(bounds);
+  fn.typeParameterNames = [...bounds.keys()];
+  for (const p of fn.params) {
+    const bound = boundedType(p.type, bounds);
+    if (bound && bound !== p.type) p.type = bound;
+  }
+}
+
 function parseScalaParam(paramText: string): ParamInfo | null {
   const text = paramText.trim().replace(/^(?:implicit|using|given)\s+/, "").replace(/^(?:val|var)\s+/, "");
   if (!text) return null;
@@ -403,12 +443,18 @@ export const scalaSpec: RegexLangSpec = {
   postProcessClasses: (lines, classes) => {
     for (const cls of classes) {
       const members = scalaDeclaredMembers(lines, cls, classes);
-      for (const m of cls.methods) applyEffects(m, scalaMemberEffects(lines, m, members, cls.name));
+      for (const m of cls.methods) {
+        applyEffects(m, scalaMemberEffects(lines, m, members, cls.name));
+        markScalaTypeParameters(lines, m);
+      }
     }
     return classes;
   },
   postProcessFunctions: (lines, fns) => {
-    for (const fn of fns) applyEffects(fn, scalaMemberEffects(lines, fn, null, null));
+    for (const fn of fns) {
+      applyEffects(fn, scalaMemberEffects(lines, fn, null, null));
+      markScalaTypeParameters(lines, fn);
+    }
     return fns;
   },
 
