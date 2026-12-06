@@ -1808,6 +1808,23 @@ function buildSymbolIndex(
  * The type parameters whose placeholders an overload's parameters may write: its class's (`typeParameters`, or the names a
  * plugin without generic substitution states, but not where a ranked language binds them by position) and its own.
  */
+/** The methods of a class written inside another of its methods (an anonymous instance's override): one sweep by start line. */
+function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
+  const out = new Set<FunctionInfo>();
+  if (cls.methods.length < 2) return out;
+  const byLine = [...cls.methods].sort((x, y) => x.line - y.line);
+  let reach = -Infinity;
+  for (let k = 0; k < byLine.length; ) {
+    // Methods starting on one line are not inside each other: test the group against the earlier ones, then widen.
+    let j = k;
+    while (j < byLine.length && byLine[j]!.line === byLine[k]!.line) j++;
+    for (let g = k; g < j; g++) if (byLine[g]!.endLine <= reach) out.add(byLine[g]!);
+    for (let g = k; g < j; g++) reach = Math.max(reach, byLine[g]!.endLine);
+    k = j;
+  }
+  return out;
+}
+
 function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked: Ranking | undefined): ReadonlySet<string> | undefined {
   const names = [...(owner?.typeParameters ?? (ranked ? [] : owner?.typeParameterNames ?? [])), ...(fn.typeParameterNames ?? [])];
   return names.length > 0 ? new Set(names) : undefined;
@@ -1889,7 +1906,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
     }
     for (const cls of a.classes) {
-      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, cls.methods.some((o) => o !== m && o.line < m.line && m.endLine <= o.endLine));
+      const enclosed = enclosedMethods(cls);
+      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m));
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
     }
@@ -2139,15 +2157,6 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         else {
           link.overloadsFit = lines.length;
           link.confidence = "AMBIGUOUS";
-        }
-      // A construction whose arguments the reader does not state (a regex reader's `new Club(x)`) fits every
-      // constructor alike: the first declared is no better a body than another, so the link names the class.
-      } else if (!choice && ctorOfCalled && sitesAt(link.sourceFile, link.sourceLine, link.callName).length === 0) {
-        const owner = link.targetSymbol.slice(0, dot);
-        const cls = analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && c.line <= link.targetLine && link.targetLine <= c.endLine);
-        if (cls) {
-          link.targetSymbol = cls.name;
-          link.targetLine = cls.line;
         }
       }
       continue;
