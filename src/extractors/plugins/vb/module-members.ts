@@ -213,7 +213,6 @@ function addWrittenTwinRows(code: readonly string[], fn: FunctionInfo): void {
       delete twin.written;
       delete twin.withMember;
       if (written) twin.written = written === "object" ? "object" : true;
-      if (text[m.index - 1] === ".") twin.withMember = true;
       twins.push(twin);
     }
   }

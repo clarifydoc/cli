@@ -95,6 +95,8 @@ export interface FileTask {
   testDirectories?: readonly string[];
   /** Read only this many characters of the file (cut at a line end): how a generated file left unread is asked for its imports. */
   sourceHead?: number;
+  /** The text already read (the head case re-enters with it, so a huge file is not read twice); absent: read the file. */
+  sourceText?: string;
 }
 
 /** A file its plugin refused by content: what `analyzeFile` returns for it when the task sets `reportSkips` (a generated file left unread for its size is reported whatever the task sets). */
@@ -452,7 +454,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // A worker thread has one file in hand, so it reads without a round trip
     // through the I/O threads; the main thread keeps several files in flight.
     const encoding = filePlugin?.sourceEncoding ?? "utf-8";
-    const fullSource = encoding === "utf-8"
+    const fullSource = task.sourceText !== undefined ? task.sourceText : encoding === "utf-8"
       ? (isMainThread ? await readSourceText(file.absolutePath) : readSourceTextSync(file.absolutePath))
       : isMainThread ? await readFile(file.absolutePath, encoding) : readFileSync(file.absolutePath, encoding);
     const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
@@ -468,7 +470,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const skip = `generated, ${(rawSource.length / 1e6).toFixed(1)} MB`;
       if (verbose) console.log(`    Skipping ${file.relativePath}: ${skip}`);
       // Its head still names what it loads: read as a file of its own, never stored.
-      const head = await analyzeFileOutcome({ ...task, sourceHead: GENERATED_HEAD_CHARS, deferWrite: true, reportSkips: false });
+      const head = await analyzeFileOutcome({ ...task, sourceHead: GENERATED_HEAD_CHARS, sourceText: rawSource.slice(0, GENERATED_HEAD_CHARS + 1), deferWrite: true, reportSkips: false });
       const imports = head && "analysis" in head ? [...new Set(head.analysis.imports.map((i) => i.source))] : [];
       return { skipped: skip, generated: { language: file.language, imports } };
     }

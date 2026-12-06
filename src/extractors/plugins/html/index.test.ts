@@ -226,6 +226,8 @@ describe("apiDocGeneratorOf / htmlPreprocess", () => {
     expect(htmlPreprocess(page.replace(/tsd-/g, "t-"))).toBeNull();
     // A component's `className` is no HTML class attribute.
     expect(htmlPreprocess(`<div className="tsd-card">Club</div>`)).toBeNull();
+    // One hand-written `tsd-` class, or a `data-class`, is no TypeDoc page.
+    expect(htmlPreprocess(`<html><body><div class="tsd-card">Club</div><div data-class="tsd-x" data-id="tsd-y"></div></body></html>`)).toBeNull();
   });
 
   it("keeps hand-written pages and SITE-generator output (Hugo)", () => {

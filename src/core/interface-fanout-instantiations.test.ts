@@ -55,4 +55,24 @@ describe("interface fan-out over several instantiations of one generic interface
     expect(fan.filter((l) => l.sourceSymbol === "IRepo.Save").map((l) => l.targetLine).sort()).toEqual([7, 8]);
     expect(fan.filter((l) => l.sourceSymbol === "IPlain.Flush").map((l) => l.targetLine)).toEqual([11]);
   }, 120_000);
+
+  it("C#: overloads share one symbol on each side, so the interface method reaches both explicit members", async () => {
+    const scan = await scanFiles({
+      "Repo.cs": [
+        "namespace League {",
+        "  public class Club { }",
+        "  public class Player { }",
+        "  public interface IRepo { void Save(Club c); void Save(Player p); }",
+        "  public class Both : IRepo {",
+        "    void IRepo.Save(Club c) { }",
+        "    void IRepo.Save(Player p) { }",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    done.push(scan.done);
+    const fan = ((scan.summary.symbolLinks ?? []) as unknown as L[]).filter((l) => l.strategy === "interface-fanout");
+    expect([...new Set(fan.map((l) => l.targetLine))].sort()).toEqual([6, 7]);
+  }, 120_000);
 });
