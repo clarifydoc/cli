@@ -1,5 +1,6 @@
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { lineOfOffset, lineStarts } from "../shared/text-scan.js";
 import { elementType } from "./collection-types.js";
 
 /**
@@ -31,12 +32,9 @@ export function uniqueLocals(entries: NonNullable<FunctionInfo["localTypes"]>): 
 
 /** One entry for a name bound twice alike: visible wherever either binding was; unscoped as soon as one is. */
 function mergedScope(a: Local, b: Local): Local {
-  if (a.line === undefined || b.line === undefined) {
-    const { line: _l, endLine: _e, ...rest } = a;
-    return rest;
-  }
-  const line = Math.min(a.line, b.line);
   const { line: _l, endLine: _e, ...rest } = a;
+  if (a.line === undefined || b.line === undefined) return rest;
+  const line = Math.min(a.line, b.line);
   return a.endLine === undefined || b.endLine === undefined ? { ...rest, line } : { ...rest, line, endLine: Math.max(a.endLine, b.endLine) };
 }
 
@@ -52,17 +50,24 @@ export type Scoper = (pos: number, kind: "next" | "enclosing" | "case") => { lin
 export function blockScoper(code: string, firstLine: number): Scoper {
   if (code.length > 200_000) return () => ({});
   const clean = code.replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
-  const starts = [0];
-  for (let i = 0; i < clean.length; i++) if (clean[i] === "\n") starts.push(i + 1);
-  const lineAt = (pos: number): number => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid]! <= pos) lo = mid;
-      else hi = mid - 1;
+  const starts = lineStarts(clean);
+  const lineAt = (pos: number): number => firstLine - 1 + lineOfOffset(starts, pos);
+  /** The line closing the block opened at each `{` asked for so far, or -1 when it never closes. */
+  const closeLines = new Map<number, number>();
+  const closeLineOf = (open: number): number => {
+    let close = closeLines.get(open);
+    if (close !== undefined) return close;
+    close = -1;
+    let depth = 0;
+    for (let i = open; i < clean.length; i++) {
+      if (clean[i] === "{") depth++;
+      else if (clean[i] === "}" && --depth === 0) {
+        close = lineAt(i);
+        break;
+      }
     }
-    return firstLine + lo;
+    closeLines.set(open, close);
+    return close;
   };
   /** A `case`/`default` word opens a label only at a statement start; `if case`, `guard case`, `while case`, `for case` do not. */
   const isLabelStart = (i: number): boolean => /(?:^|;)\s*(?:@unknown\s+)?$/.test(clean.slice(clean.lastIndexOf("\n", i - 1) + 1, i));
@@ -117,13 +122,8 @@ export function blockScoper(code: string, firstLine: number): Scoper {
       }
     }
     const line = lineAt(pos);
-    if (open < 0) return { line };
-    let depth = 0;
-    for (let i = open; i < clean.length; i++) {
-      if (clean[i] === "{") depth++;
-      else if (clean[i] === "}" && --depth === 0) return { line, endLine: lineAt(i) };
-    }
-    return { line };
+    const endLine = open < 0 ? -1 : closeLineOf(open);
+    return endLine < 0 ? { line } : { line, endLine };
   };
 }
 
@@ -235,8 +235,8 @@ const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["filter", "sorted", "revers
 interface Known {
   /** Names whose declared type is stated: parameters and typed locals. */
   types: Map<string, string>;
-  /** The 1-based line `code` starts on: each narrowing and loop variable then states its line and block. */
-  firstLine?: number;
+  /** `code`'s block scoper, where the line it starts on is known: each narrowing and loop variable then states its line and block. */
+  scoper?: Scoper | null;
 }
 
 /**
@@ -245,7 +245,7 @@ interface Known {
  */
 export function swiftFlowLocals(code: string, known: Known): Local[] {
   const out: Local[] = [];
-  const scoper = known.firstLine === undefined ? null : blockScoper(code, known.firstLine);
+  const { scoper } = known;
   const scope = (pos: number | undefined, kind: "next" | "enclosing" | "case"): Partial<Local> => (scoper && pos !== undefined ? scoper(pos, kind) : {});
   const typeOfExpr = (expr: string): string | null => {
     const e = expr.trim();
@@ -352,7 +352,7 @@ export function addMemberFlowLocals(lines: readonly string[], properties: Readon
   const types = new Map<string, string>();
   for (const p of properties) if (p.type && !declared.has(p.name)) types.set(p.name, p.type);
   if (types.size === 0) return;
-  const found = swiftFlowLocals(code, { types, firstLine: method.line }).filter((l) => !(method.localTypes ?? []).some((e) => e.name === l.name && e.type === l.type && e.from === l.from && e.line === l.line));
+  const found = swiftFlowLocals(code, { types, scoper: blockScoper(code, method.line) }).filter((l) => !(method.localTypes ?? []).some((e) => e.name === l.name && e.type === l.type && e.from === l.from && e.line === l.line));
   if (found.length === 0) return;
   method.localTypes = uniqueLocals([...(method.localTypes ?? []), ...found]);
 }

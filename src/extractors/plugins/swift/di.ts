@@ -1,6 +1,7 @@
 import type { CallInfo, DiBinding, FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { CallPattern } from "../shared/regex-base.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { lineStarts } from "../shared/text-scan.js";
 import { swiftTupleElements } from "./tuple-elements.js";
 import { blockScoper, callFrom, declaredTypes, settleAnonymousReceivers, swiftFlowLocals, uniqueLocals } from "./local-flow.js";
 import { codeOf, splitArgs, closeOf, continuedBelow, statementsWithLine } from "../shared/code-lines.js";
@@ -458,14 +459,9 @@ export function extractSwiftLocalTypes(
   const code = bodyLines.map((l) => blankStringLiterals(l)).join("\n");
   // Each binding states its line and the block it is visible in, where the body's first line is known.
   const scoper = firstLine === undefined ? null : blockScoper(code, firstLine);
-  const lineStarts: number[] = [];
-  let offset = 0;
-  for (const l of bodyLines) {
-    lineStarts.push(offset);
-    offset += l.length + 1;
-  }
+  const starts = lineStarts(code);
   for (const [i, statement, last] of statementsWithLine(bodyLines, ["let", "var"])) {
-    const at = scoper ? scoper(lineStarts[i]! + Math.max(0, bodyLines[i]!.indexOf(statement.trim())), /^\s*(?:if|while)\b/.test(statement) ? "next" : "enclosing") : {};
+    const at = scoper ? scoper(starts[i]! + Math.max(0, bodyLines[i]!.indexOf(statement.trim())), /^\s*(?:if|while)\b/.test(statement) ? "next" : "enclosing") : {};
     const push = (...entries: NonNullable<FunctionInfo["localTypes"]>): void => {
       for (const e of entries) out.push({ ...e, ...at });
     };
@@ -500,7 +496,7 @@ export function extractSwiftLocalTypes(
       }
     }
   }
-  out.push(...swiftFlowLocals(code, { ...declaredTypes(code, fn.params), ...(firstLine === undefined ? {} : { firstLine }) }));
+  out.push(...swiftFlowLocals(code, { ...declaredTypes(code, fn.params), scoper }));
   const locals = uniqueLocals(out);
   settleAnonymousReceivers(fn.calls, locals);
   return locals;
