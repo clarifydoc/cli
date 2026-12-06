@@ -167,6 +167,12 @@ export interface PackageManifestSpec {
    */
   localPackages?(text: string): Array<{ name: string; path: string }>;
   /**
+   * The packages the manifest requires from outside the repository (go.mod `require`). Core keeps those whose name
+   * starts with the sub-project's own package name followed by the ecosystem's separator (`prefixMatch`) into
+   * `SubProject.requiredPackages`: a vanity host serves the project and its libraries under one path.
+   */
+  requiredPackages?(text: string): string[];
+  /**
    * The sibling projects of this repository the manifest declares it builds
    * against (`<ProjectReference Include="..\\Core\\Core.csproj" />`, Gradle
    * `project(':core')`): directories, not packages. Read like `projectImports`
@@ -228,6 +234,12 @@ export interface PackageRoot {
   name: string;
   /** Directory from the analysis root, posix, `""` for the root itself. */
   root: string;
+  /**
+   * A module the manifest requires that sits under the sub-project's own package name (go.mod `module example.com`,
+   * `require example.com/kitlib`): a download, no directory of this repository. Only a plugin's `packageDirectory`
+   * rule reads it; a package of the repository with the same name wins.
+   */
+  external?: true;
 }
 
 /**

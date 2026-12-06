@@ -4,7 +4,17 @@ import { declared } from "../shared/declared-package.js";
 
 /** Go modules: `go.mod` `require` lines and blocks; a `// indirect` one is `transitive`. */
 function parseGoMod(text: string, declaredIn: string): DeclaredPackage[] {
-  const out: DeclaredPackage[] = [];
+  return requiredGoModules(text).map(({ name, version, indirect }) => {
+    const pkg = declared(name, version, "go", "prod", declaredIn);
+    // Required for a dependency's sake, not imported by this module.
+    if (indirect) pkg.transitive = true;
+    return pkg;
+  });
+}
+
+/** Every `require` of a go.mod, single-line and block: module path, version, and whether it is `// indirect`. */
+function requiredGoModules(text: string): Array<{ name: string; version: string; indirect: boolean }> {
+  const out: Array<{ name: string; version: string; indirect: boolean }> = [];
   // require ( <path> <version> [// indirect] ) blocks and single-line requires.
   const lines = text.split(/\r?\n/);
   let inBlock = false;
@@ -21,10 +31,7 @@ function parseGoMod(text: string, declaredIn: string): DeclaredPackage[] {
     if (!body || body.startsWith("//")) continue;
     const parts = body.replace(/\/\/.*$/, "").trim().split(/\s+/);
     if (parts.length < 2) continue;
-    const pkg = declared(parts[0]!, parts[1]!, "go", "prod", declaredIn);
-    // Required for a dependency's sake, not imported by this module.
-    if (/\/\/\s*indirect\b/.test(body)) pkg.transitive = true;
-    out.push(pkg);
+    out.push({ name: parts[0]!, version: parts[1]!, indirect: /\/\/\s*indirect\b/.test(body) });
   }
   return out;
 }
@@ -91,6 +98,7 @@ export const goPackageManager: PackageManagerSpec = {
     parse: (text, file) => parseGoMod(text, file.declaredIn),
     selfName: (text) => /^module\s+(\S+)/m.exec(text)?.[1] ?? null,
     localPackages: goLocalReplacements,
+    requiredPackages: (text) => requiredGoModules(text).map((r) => r.name),
   }, {
     // A workspace's `replace` maps a module path to a directory as go.mod's does. Its `use`
     // lines name modules that carry their own go.mod, which each is a sub-project for.

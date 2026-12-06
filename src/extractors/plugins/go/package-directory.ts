@@ -26,8 +26,10 @@ export function goPackageDirectory(
   if (packages.length === 0) return undefined;
   let best: PackageRoot | null = null;
   for (const p of packages) {
-    if ((source === p.name || source.startsWith(`${p.name}/`)) && (!best || p.name.length > best.name.length)) best = p;
+    if ((source === p.name || source.startsWith(`${p.name}/`)) && (!best || p.name.length > best.name.length || (p.name.length === best.name.length && best.external))) best = p;
   }
+  // A module go.mod requires from under the project's own path (a vanity host) is a download.
+  if (best?.external) return null;
   if (best) return join(best.root, source.slice(best.name.length + 1));
   // `vendor/` of the module the importing file belongs to (the innermost root holding it).
   let own: PackageRoot | null = null;

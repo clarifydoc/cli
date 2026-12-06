@@ -6040,6 +6040,12 @@ export interface SubProject {
    * `packageName` is the only one.
    */
   packages?: Array<{ name: string; ecosystem: PackageEcosystem; root?: string }>;
+  /**
+   * Packages the manifests require from outside the repository whose name sits under `packageName` (go.mod `module
+   * example.com` requiring `example.com/kitlib`): libraries, though an import of them starts with the project's own
+   * path. Absent when there are none.
+   */
+  requiredPackages?: Array<{ name: string; ecosystem: PackageEcosystem }>;
   markers: string[];
   /**
    * Namespaces every source file of the sub-project imports without writing an

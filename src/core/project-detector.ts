@@ -117,13 +117,14 @@ export async function detectSubProjects(
   const declaredEdges = await addDeclaredProjects(root, subProjects, (dir) => ignorePatterns.length > 0 && isIgnored(join(root, dir), root, ignorePatterns));
   subProjects.sort((a, b) => byOrdinal(a.root, b.root));
   await Promise.all(subProjects.map(async (p) => {
-    const { names, local } = await declaredPackages(root, p);
+    const { names, local, required } = await declaredPackages(root, p);
     const [first, ...rest] = names;
     if (first) {
       p.packageName = first.name;
       p.packageEcosystem = first.ecosystem;
     }
     if (rest.length + local.length > 0) p.packages = [...rest, ...local];
+    if (required.length > 0) p.requiredPackages = required;
     const implicit = await implicitImports(root, p);
     if (implicit.length > 0) p.implicitImports = implicit;
   }));
@@ -287,15 +288,20 @@ async function declaredReferences(root: string, project: SubProject, subProjects
 async function declaredPackages(
   root: string,
   project: SubProject,
-): Promise<{ names: Array<{ name: string; ecosystem: PackageEcosystem }>; local: Array<{ name: string; ecosystem: PackageEcosystem; root: string }> }> {
+): Promise<{
+  names: Array<{ name: string; ecosystem: PackageEcosystem }>;
+  local: Array<{ name: string; ecosystem: PackageEcosystem; root: string }>;
+  required: Array<{ name: string; ecosystem: PackageEcosystem }>;
+}> {
   const out: Array<{ name: string; ecosystem: PackageEcosystem }> = [];
+  const required: Array<{ name: string; ecosystem: PackageEcosystem }> = [];
   const local: Array<{ name: string; ecosystem: PackageEcosystem; root: string }> = [];
   const dir = join(root, project.root);
   let entries: string[] | null = null;
   for (const manager of PACKAGE_MANAGERS) {
     let named = out.some((p) => p.ecosystem === manager.ecosystem);
     for (const spec of manager.manifests) {
-      if (!spec.selfName && !spec.localPackages) continue;
+      if (!spec.selfName && !spec.localPackages && !spec.requiredPackages) continue;
       if (spec.glob) {
         // A format spread over many files names its package in the ONE file at the project's root that names one.
         if (!spec.selfName || named) continue;
@@ -324,6 +330,13 @@ async function declaredPackages(
           out.push({ name, ecosystem: manager.ecosystem });
           named = true;
         }
+        const own = out.find((p) => p.ecosystem === manager.ecosystem)?.name;
+        const separator = manager.prefixMatch?.separator;
+        if (own && separator !== undefined && spec.requiredPackages) {
+          for (const name of spec.requiredPackages(text)) {
+            if (name.startsWith(own + separator) && !required.some((r) => r.name === name && r.ecosystem === manager.ecosystem)) required.push({ name, ecosystem: manager.ecosystem });
+          }
+        }
         for (const pkg of spec.localPackages?.(text) ?? []) {
           const dir = posix.normalize(posix.join(project.root.replace(/\\/g, "/"), posix.dirname(file), pkg.path)).replace(/(?<!\/)\/+$/, "");
           if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
@@ -332,7 +345,7 @@ async function declaredPackages(
       }
     }
   }
-  return { names: out, local };
+  return { names: out, local, required };
 }
 
 /** The file-name part of a `**\/*.csproj`-style pattern as a regex over a directory entry. */

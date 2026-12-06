@@ -22,6 +22,10 @@ export function packageRootsOf(subProjects: readonly SubProject[]): Map<string, 
   for (const p of subProjects) {
     const root = p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "");
     if (p.packageName && p.packageEcosystem) add(p.packageEcosystem, p.packageName, root);
+    for (const pkg of p.requiredPackages ?? []) {
+      const list = out.get(pkg.ecosystem) ?? out.set(pkg.ecosystem, []).get(pkg.ecosystem)!;
+      if (!list.some((q) => q.name === pkg.name)) list.push({ name: pkg.name, root, external: true });
+    }
     for (const pkg of p.packages ?? []) add(pkg.ecosystem, pkg.name, pkg.root ?? root);
   }
   return out;
@@ -30,7 +34,7 @@ export function packageRootsOf(subProjects: readonly SubProject[]): Map<string, 
 /** `packageRoot` of an import resolver's context: the ONE root a package name has in an ecosystem. */
 export function packageRootLookup(roots: ReadonlyMap<string, readonly PackageRoot[]>): (ecosystem: string, name: string) => string | null {
   return (ecosystem, name) => {
-    const hits = new Set((roots.get(ecosystem) ?? []).filter((p) => p.name === name).map((p) => p.root));
+    const hits = new Set((roots.get(ecosystem) ?? []).filter((p) => p.name === name && !p.external).map((p) => p.root));
     return hits.size === 1 ? [...hits][0]! : null;
   };
 }
