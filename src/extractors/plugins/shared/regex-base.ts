@@ -181,6 +181,12 @@ export interface RegexLangSpec {
    */
   bareCallsAreSelf?: boolean;
   /**
+   * The language's keywords are written in one case and its names are not bound by them (Go, Dart): a call of a name that
+   * only differs from a keyword in case (`With(opts)`, `Not(x)`, `Or(x)`) is recorded. Absent: keywords match in any case
+   * (VB `If (x)`), which drops such a call.
+   */
+  keywordsCaseSensitive?: boolean;
+  /**
    * Branch keywords and logical operators for the regex-path complexity count
    * (core/complexity-regex.ts). Omitted: the shared C-family + script table.
    */
@@ -592,7 +598,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const endLine = blockEndLine(lines, i, spec);
         const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(line, line.indexOf(m[1], m.index ?? 0) + m[1].length);
         const callLines = (spec.callSourceLines?.(lines) ?? lines) as string[];
-        const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf);
+        const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
           params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam),
@@ -708,7 +714,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
     const endLine = i + blockEndLine(view, 0, spec);
     const at = tail.indexOf(m[1], m.index ?? 0);
     const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(tail, at + m[1].length);
-    const calls = extractCallsFromBody(view, 1, endLine - i, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: 0, column: inline } : undefined, spec.bareCallsAreSelf)
+    const calls = extractCallsFromBody(view, 1, endLine - i, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: 0, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive)
       .map((c) => ({ ...c, line: c.line + i }));
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
@@ -1381,8 +1387,10 @@ export interface CallArguments {
  * Records calls into `calls` the way a body scan does: a keyword is no call, each name is kept once (its
  * first occurrence), and a stdlib-noise name stays only as a member call held for its receiver's type. The
  * regex scan and an ANTLR front end's walk both record through this, so the two read calls by one rule.
+ * Keywords are matched without regard to case (VB `If (`) unless the language's are not (`keywordsCaseSensitive`: a Go
+ * `With(opts)` or `Not(x)` is a call, `with` and `not` are not).
  */
-export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder {
+export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSensitive = false): CallRecorder {
   const seen = new Set<string>();
   // The call kept under each name: one whose receiver a later occurrence spells only in part (`receiverCut`) is
   // marked, since the one record stands for both.
@@ -1390,7 +1398,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false): CallRecorder 
   return (name, shortName, line, column, receiver) => {
     // A pattern returns no name for a match that calls nothing (a CSS built-in).
     // A keyword names no call (`if (x)`); after a dot it is a member name (`cond.And(`, `p.then(`).
-    if (!name || (!/[.:>]/.test(name) && isControlFlowKeyword(shortName))) return;
+    if (!name || (!/[.:>]/.test(name) && (keywordsCaseSensitive ? CONTROL_FLOW_KEYWORDS.has(shortName) : isControlFlowKeyword(shortName)))) return;
     // Calls of one name with different keys stay separate (two templates rendered), and so do calls
     // of one name on types the name does not spell (`new.perform` on two classes a block constructs).
     // A name that spells the type exactly (`Club.save` on `Club`, `league::Club.save`) states it already; a name that
@@ -1476,9 +1484,11 @@ export function extractCallsFromBody(
   inline?: { line: number; column: number },
   /** The language writes a member call without a receiver (`RegexLangSpec.bareCallsAreSelf`): a bare noise-named call states `bareSelf`. */
   bareSelf?: boolean,
+  /** The language's keywords are written in one case (`RegexLangSpec.keywordsCaseSensitive`): a name of another case is a call. */
+  keywordsCaseSensitive?: boolean,
 ): CallInfo[] {
   const calls: CallInfo[] = [];
-  const add = callRecorder(calls, bareSelf);
+  const add = callRecorder(calls, bareSelf, keywordsCaseSensitive);
   const noBaseline = extraCallPatterns.some((cp) => cp.replacesBaseline);
   const leafClaims = extraCallPatterns.flatMap((cp) => (cp.claimsLeafAt ? [cp.claimsLeafAt] : []));
   // Each pattern as a global one, made once per pattern and not once a body or a line: a search that runs to its

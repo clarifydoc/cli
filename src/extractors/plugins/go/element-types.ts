@@ -190,6 +190,9 @@ export function goElementInit(rhs: string, env: GoTypeEnv, typeOfName: (name: st
   return null;
 }
 
+/** How many lines past its opening a composite literal receiver is followed to its closing brace. */
+const MAX_LITERAL_LINES = 60;
+
 /**
  * Calls whose receiver no name spells — `clubs[0].Promote()`, `m["a"].Promote()`, `(&Club{}).Promote()`,
  * `Club{}.Promote()` — which neither front end names. When the receiver's type is known from this file they are added
@@ -202,27 +205,47 @@ export function addExpressionReceiverCalls(
   typeOfName: (name: string) => string | null,
 ): void {
   const have = new Set(fn.calls.map((c) => `${c.line}:${c.name}`));
-  for (let ln = fn.line; ln <= Math.min(fn.endLine, lines.length); ln++) {
+  const last = Math.min(fn.endLine, lines.length);
+  for (let ln = fn.line; ln <= last; ln++) {
     const code = stripGoComment(lines[ln - 1] ?? "");
-    if (!code.includes(").") && !code.includes("].") && !code.includes("}.")) continue;
-    const found: Array<{ name: string; type: string; column: number }> = [];
+    if (!code.includes(").") && !code.includes("].") && !code.includes("}.")) {
+      // A literal whose braces close on a later line (`(&Club{` … `}).Promote()`) shows its method only there.
+      if (!/\{\s*$/.test(code)) continue;
+    }
+    const found: Array<{ name: string; type: string; column: number; line: number }> = [];
+    // The text from the opening brace to the closing one, over later lines when the literal spans them: the close, the
+    // line it is on, and what follows it.
+    const literalEnd = (open: number, spanning: boolean): { close: number; text: string; line: number } | null => {
+      let close = matchingClose(code, open);
+      if (close >= 0) return { close, text: code, line: ln };
+      if (!spanning) return null;
+      // The lines joined once, so the scan stays one pass over at most MAX_LITERAL_LINES lines.
+      let text = code;
+      for (let more = 1; more <= MAX_LITERAL_LINES && ln + more <= last; more++) text += "\n" + stripGoComment(lines[ln + more - 1] ?? "");
+      close = matchingClose(text, open);
+      return close < 0 ? null : { close, text, line: ln + (text.slice(0, close).split("\n").length - 1) };
+    };
     // `(&Club{}).Promote(` / `(Club{}).Promote(`
     for (const m of code.matchAll(/\(\s*&?\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\{/g)) {
-      const open = code.indexOf("{", m.index!);
-      const close = matchingClose(code, open);
-      const after = close >= 0 ? /^\s*\)\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(code.slice(close + 1)) : null;
-      if (after && namesGoType(m[1]) && structLiteralType(code.slice(m.index! + 1, close + 1))) {
-        found.push({ name: `${m[1]}.${after[1]}`, type: m[1]!, column: m.index! });
+      const end = literalEnd(code.indexOf("{", m.index!), true);
+      const after = end ? /^\s*\)\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(end.text.slice(end.close + 1)) : null;
+      if (end && after && namesGoType(m[1]) && structLiteralType(end.text.slice(m.index! + 1, end.close + 1))) {
+        found.push({ name: `${m[1]}.${after[1]}`, type: m[1]!, column: m.index!, line: end.line });
       }
     }
-    // `Club{}.Promote(`
-    for (const m of code.matchAll(/(?<![\w.)\]])([A-Z]\w*(?:\.[A-Za-z_]\w*)?)\s*\{/g)) {
-      const open = m.index! + m[0].length - 1;
-      const close = matchingClose(code, open);
-      const after = close >= 0 ? /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(code.slice(close + 1)) : null;
-      if (after && namesGoType(m[1]) && !/^\s*(?:if|for|switch|func)\b/.test(code.slice(0, m.index!))) {
-        found.push({ name: `${m[1]}.${after[1]}`, type: m[1]!, column: m.index! });
-      }
+    // `Club{}.Promote(`, `model.Club{}.Promote(`: a bare literal, in expression position.
+    for (const m of code.matchAll(/(?<![\w.)\]])((?:[A-Za-z_]\w*\.)?[A-Z]\w*)\s*\{/g)) {
+      // The text before the literal, less a one-line function's own header (`func f() error { return …`).
+      const before = code.slice(0, m.index!).replace(/^\s*func\b[^{]*\{/, "");
+      if (/^\s*(?:if|for|switch|func)\b/.test(before)) continue;
+      // Over lines only where the literal stands in an expression (`x := T{`, `return T{`, `f(T{`), never a block opener.
+      const end = literalEnd(m.index! + m[0].length - 1, /(?:[=(,:&]|\breturn)\s*$/.test(before));
+      const after = end ? /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(end.text.slice(end.close + 1)) : null;
+      if (end && after && namesGoType(m[1])) found.push({ name: `${m[1]}.${after[1]}`, type: m[1]!, column: m.index!, line: end.line });
+    }
+    // `new(Club).Promote(`
+    for (const m of code.matchAll(/(?<![\w.])new\s*\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\)\s*\.\s*([A-Za-z_]\w*)\s*\(/g)) {
+      if (namesGoType(m[1])) found.push({ name: `${m[1]}.${m[2]}`, type: m[1]!, column: m.index!, line: ln });
     }
     // `head[...].Promote(` / `a.b[0].Promote(`
     for (const m of code.matchAll(/(?<![\w.)\]])([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[/g)) {
@@ -231,16 +254,16 @@ export function addExpressionReceiverCalls(
       const after = close >= 0 ? /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(code.slice(close + 1)) : null;
       if (!after) continue;
       const type = goExprType(code.slice(m.index!, close + 1), env, typeOfName);
-      if (namesGoType(type)) found.push({ name: `${m[1]!.replace(/\s+/g, "")}[].${after[1]}`, type: type!, column: m.index! });
+      if (namesGoType(type)) found.push({ name: `${m[1]!.replace(/\s+/g, "")}[].${after[1]}`, type: type!, column: m.index!, line: ln });
     }
     for (const f of found) {
-      if (have.has(`${ln}:${f.name}`)) continue;
-      have.add(`${ln}:${f.name}`);
+      if (have.has(`${f.line}:${f.name}`)) continue;
+      have.add(`${f.line}:${f.name}`);
       const call: CallInfo = {
         name: f.name,
         kind: "internal",
         target: null,
-        line: ln,
+        line: f.line,
         column: f.column,
         receiverType: f.type,
         receiverIsElement: true,

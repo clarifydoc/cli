@@ -149,10 +149,10 @@ export function readGoTreeSitter(source: string): ParsedStructure {
   const raw = readRaw(normalizeSource(source));
   if (raw.e > 0) return { functions: [], topLevelCalls: [], syntaxErrors: raw.e };
   const functions: ParsedFunctionSpan[] = (raw.f ?? []).map((f) => {
-    const span: ParsedFunctionSpan = { name: f.n, line: f.l, endLine: f.el, calls: withPassedValues(recordPatternCalls(f.c as PatternCallName[]), f.p) };
+    const span: ParsedFunctionSpan = { name: f.n, line: f.l, endLine: f.el, calls: withPassedValues(recordPatternCalls(f.c as PatternCallName[], undefined, false, true), f.p) };
     if (f.v.length > 0) span.valueFlow = f.v;
     return span;
   });
   const moduleValueFlow = raw.m ?? [];
-  return { functions, topLevelCalls: recordPatternCalls((raw.t ?? []) as PatternCallName[]), syntaxErrors: 0, ...(moduleValueFlow.length > 0 ? { moduleValueFlow } : {}) };
+  return { functions, topLevelCalls: recordPatternCalls((raw.t ?? []) as PatternCallName[], undefined, false, true), syntaxErrors: 0, ...(moduleValueFlow.length > 0 ? { moduleValueFlow } : {}) };
 }

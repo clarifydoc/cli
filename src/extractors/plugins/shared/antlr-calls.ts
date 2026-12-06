@@ -129,6 +129,8 @@ export function recordPatternCalls(
   patternNamed?: (c: PatternCallName) => boolean,
   /** The language writes a member call without a receiver: a bare noise-named call states `CallInfo.bareSelf`. */
   bareSelf = false,
+  /** The language's keywords are written in one case (`RegexLangSpec.keywordsCaseSensitive`). */
+  keywordsCaseSensitive = false,
 ): CallInfo[] {
   const rank = (c: PatternCallName): number => {
     const depth = chainDepthOf(c.name);
@@ -136,11 +138,11 @@ export function recordPatternCalls(
   };
   found.sort((a, b) => a.line - b.line || rank(a) - rank(b) || a.column - b.column);
   const calls: CallInfo[] = [];
-  const add = callRecorder(calls, bareSelf);
+  const add = callRecorder(calls, bareSelf, keywordsCaseSensitive);
   // A name called once as a local's and once as the file's function (`{ auto kick = …; kick(1); } kick(2);`) is two
   // calls: each recorded once, the local's marked.
   const bound: CallInfo[] = [];
-  const addBound = callRecorder(bound);
+  const addBound = callRecorder(bound, false, keywordsCaseSensitive);
   const handed: PatternCallName[] = [];
   for (const c of found) {
     if (c.passed) {

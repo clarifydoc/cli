@@ -631,12 +631,32 @@ function typeSwitchCalls(lines: readonly string[], fn: FunctionInfo): void {
       if (depth <= 0) { end = i; break; }
     }
     close(end);
+    // One row stands for every call of the name in the function, but the clauses do not all bind one type: the row types
+    // the site it was read at, and each other clause that names a type gets a row of its own (a call in a clause naming
+    // several types or none keeps the untyped row it had).
+    const typeAt = (line: number): string | null => spans.find((s) => line >= s.from && line <= s.to)?.type ?? null;
+    const added: CallInfo[] = [];
     for (const call of fn.calls) {
       const parts = call.name.split(".");
-      if (parts.length !== 2 || parts[0] !== name || call.receiverType) continue;
-      const span = spans.find((s) => call.line >= s.from && call.line <= s.to);
-      if (span) call.receiverType = span.type;
+      if (parts.length !== 2 || parts[0] !== name || call.receiverType || call.line <= ln || call.line > end) continue;
+      const own = typeAt(call.line);
+      if (own) call.receiverType = own;
+      const site = new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*\\.\\s*${escapeRegex(parts[1]!)}\\s*\\(`);
+      const have = new Set<string>(own ? [own] : []);
+      for (const span of spans) {
+        if (have.has(span.type)) continue;
+        for (let at = span.from; at <= span.to; at++) {
+          const m = site.exec(stripGoComment(lines[at - 1] ?? "").replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""'));
+          if (!m) continue;
+          have.add(span.type);
+          const extra: CallInfo = { ...call, line: at, column: m.index, receiverType: span.type };
+          delete extra.boundLocally;
+          added.push(extra);
+          break;
+        }
+      }
     }
+    fn.calls.push(...added);
   }
 }
 

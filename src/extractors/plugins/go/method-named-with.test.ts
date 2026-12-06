@@ -47,4 +47,28 @@ describe("a Go function or method named like another language's keyword", () => 
     expect(fromTreeSitter.functions.map((f) => f.name)).toEqual(NAMES);
     expect(readGo(SOURCE).functions.map((f) => f.name)).toEqual(NAMES);
   });
+
+  // The call guard drops a keyword in any case where a language's names may be spelled like one (VB `If (x)`); Go's
+  // keywords are lowercase, so `With(x)` and `Not(x)` are calls on every reader.
+  const CALLER = `package league
+
+func Compose(l Lineup) Lineup {
+	a := With("x")
+	b := Not(a)
+	if len(b.players) > 0 {
+		b = Try(b)
+	}
+	for _, p := range b.players {
+		defer Do(p)
+	}
+	return b.With(a.players[0])
+}
+`;
+  it("records a bare call of a name that only differs from a keyword in case, on all three readers", () => {
+    const names = (calls: Array<{ name: string }>) => calls.map((c) => c.name);
+    const expected = ["With", "Not", "Try", "Do", "b.With"];
+    expect(names(extractFunctionsWithSpec(CALLER.split("\n"), goSpec)[0]!.calls)).toEqual(expected);
+    expect(names(readGoTreeSitter(CALLER).functions[0]!.calls)).toEqual(expected);
+    expect(names(readGo(CALLER).functions[0]!.calls)).toEqual(expected);
+  });
 });

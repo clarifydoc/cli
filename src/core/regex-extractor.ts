@@ -213,7 +213,7 @@ function addDeclarationCalls(lines: readonly string[], spec: RegexLangSpec, func
   // Only these patterns: the baseline `name(` would read every signature as a call.
   const patterns = (spec.declarationCallPatterns ?? []).map((p) => ({ ...p, replacesBaseline: true }));
   for (const fn of functions) {
-    const read = extractCallsFromBody([...lines], fn.line - 1, fn.endLine, spec.lineCommentPrefixes, patterns);
+    const read = extractCallsFromBody([...lines], fn.line - 1, fn.endLine, spec.lineCommentPrefixes, patterns, undefined, undefined, spec.keywordsCaseSensitive);
     const added = read.filter((c) => !fn.calls.some((k) => k.name === c.name && k.line === c.line));
     if (added.length === 0) continue;
     fn.calls.push(...added);
@@ -307,7 +307,7 @@ function topLevelSetup(lines: string[], analysis: FileAnalysis, spec: RegexLangS
   const attribute = spec.attributeLine?.pattern;
   if (attribute) for (let i = 0; i < outside.length; i++) if (attribute.test(outside[i]!)) outside[i] = "";
   // A parse already knows which calls no function holds.
-  const calls = parsed?.topLevelCalls ?? extractCallsFromBody(outside, 0, outside.length, spec.lineCommentPrefixes, spec.callPatterns);
+  const calls = parsed?.topLevelCalls ?? extractCallsFromBody(outside, 0, outside.length, spec.lineCommentPrefixes, spec.callPatterns, undefined, undefined, spec.keywordsCaseSensitive);
   // Top-level statements that call nothing still run when they read or write
   // data (a view's `json.goals player.goals.count`): that access is `<setup>`'s.
   if (calls.length === 0 && !analysis.dataSources.some((d) => (outside[d.line - 1] ?? "").trim())) return null;

@@ -80,6 +80,12 @@ describe("Dart through tree-sitter", () => {
     expect(calls("registerAll")).toEqual(["Pipeline.addMiddleware().addHandler", "Pipeline.addMiddleware", "Pipeline", "logRequests", "flush"]);
   });
 
+  it("records a bare call of a name that only differs from a keyword in case (`With(x)`, `Not(x)`)", () => {
+    const calls = (body: string) => readDart(`void f() {\n${body}\n}\n`).functions[0]!.calls.map((c) => c.name);
+    expect(calls("final a = With(x); final b = Not(a); final c = Do(b); return Try(c);")).toEqual(["With", "Not", "Do", "Try"]);
+    expect(calls("if (ok) { run(); } while (ok) { run(); }")).toEqual(["run"]);
+  });
+
   it("names no object pattern, and a dot shorthand's member alone (real-repo FP)", () => {
     const calls = (body: string) => readDart(`void f() {\n${body}\n}\n`).functions[0]!.calls.map((c) => c.name);
     expect(calls("switch (result) { case Error<Fixture>(): retry(); case Ok(value: final v): show(v); }")).toEqual(["retry", "show"]);
