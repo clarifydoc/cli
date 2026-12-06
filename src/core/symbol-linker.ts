@@ -5404,7 +5404,8 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
  * function's inner helper is out of reach — unless only one exists and the
  * caller is handed it (INFERRED). Undefined when nesting does not
  * bear on the name (nothing of that name nests); null when every function of
- * that name is out of the caller's reach (or, for an imported name, when none
+ * that name is out of the caller's reach and the file declares no class of
+ * that name (a class goes on to the later lookup) (or, for an imported name, when none
  * nested is in reach: the import stands).
  */
 function nestedDefinition(

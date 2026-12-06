@@ -60,12 +60,17 @@ describe("a class named like a function local to a bundler's module wrapper", ()
     const scan = await scanFiles({
       "bundle.js": `var Match = class { constructor(players = []) { this.players = players; } };
 function kickoff() { return new Match(["a"]); }
-var wrapPitch = build(((e, t) => { function Match(x, y) { return x; } function lap() { return Match(1, 2); } t.exports = lap; }));
+var wrapPitch = build(((e, t) => {
+function Match(x, y) { return x; }
+function lap() { return Match(1, 2); }
+t.exports = lap;
+}));
 `,
     });
     try {
       const links = scan.summary.symbolLinks.filter((l) => l.sourceSymbol === "kickoff");
       expect(links.some((l) => l.targetLine === 1)).toBe(true);
+      expect(links.every((l) => l.targetLine !== 4)).toBe(true);
     } finally {
       await scan.done();
     }
