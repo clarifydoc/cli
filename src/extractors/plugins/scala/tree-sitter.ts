@@ -6,6 +6,7 @@ import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front
 import { scalaDiCallPatterns } from "./di.js";
 import { idStep } from "../shared/callee-names.js";
 import { extendsScalaTestStyle, scalaTestSpans } from "./scalatest.js";
+import { scalaCallArguments } from "./arg-kinds.js";
 
 /** How many calls deep a chain is named (the linker types each step through declared return types). */
 const CHAIN_DEPTH = 8;
@@ -150,7 +151,9 @@ function callName(node: TSNode, text: string): PatternCallName | null {
   const at = fn.startPosition;
   const byPattern = patternNamedCall(`${text.slice(fn.startIndex, args.startIndex)}(`, scalaDiCallPatterns, at.row + 1, at.column);
   if (byPattern !== undefined) return byPattern;
-  return nameCall(stepsOf(fn), CHAIN_DEPTH, { paths: true });
+  const named = nameCall(stepsOf(fn), CHAIN_DEPTH, { paths: true });
+  const passed = named ? scalaCallArguments(node) : undefined;
+  return named && passed ? { ...named, args: passed } : named;
 }
 
 /** `new PgRepo(db)`: the type built, by its last two names, as the patterns read `PgRepo(`. */

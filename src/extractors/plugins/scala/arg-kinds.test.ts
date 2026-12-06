@@ -1,0 +1,73 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadScalaReader } from "./tree-sitter.js";
+import { scalaOverloadTypeKey } from "./arg-kinds.js";
+import { extractWithRegex } from "../../../core/regex-extractor.js";
+import { awaitedType } from "../../shared/awaited-type.js";
+import type { ParsedStructure } from "../../../types/language-plugin.js";
+
+let readScala: (source: string) => ParsedStructure;
+beforeAll(async () => {
+  readScala = await loadScalaReader();
+});
+
+const callsOf = (body: string) => readScala(`object A {\n  def f() = {\n${body}\n  }\n}\n`).functions[0]!.calls;
+
+describe("Scala overload type keys", () => {
+  it("folds value types, top types, generics and function types", () => {
+    expect(scalaOverloadTypeKey("String")).toBe("string");
+    expect(scalaOverloadTypeKey("scala.Int")).toBe("int");
+    expect(scalaOverloadTypeKey("Any")).toBe("object");
+    expect(scalaOverloadTypeKey("Either[Throwable, _]")).toBe("Either");
+    expect(scalaOverloadTypeKey("Club.Id")).toBe("Id");
+    expect(scalaOverloadTypeKey("Player*")).toBe("Player");
+    expect(scalaOverloadTypeKey("=> Int")).toBe("int");
+    expect(scalaOverloadTypeKey("Club => Unit")).toBe("->1:void");
+    expect(scalaOverloadTypeKey("(Club, Match) => Int")).toBe("->2:value");
+    expect(scalaOverloadTypeKey("() => String")).toBe("->0:value");
+    expect(scalaOverloadTypeKey("Map[String, Club => Int]")).toBe("Map");
+    expect(scalaOverloadTypeKey("->1:value")).toBe("->1:value");
+  });
+});
+
+describe("Scala call arguments", () => {
+  const argsOf = (call: string) => {
+    const read = callsOf(`    ${call}`).find((c) => c.name.endsWith("go"));
+    return read?.argCount === undefined ? undefined : { argCount: read.argCount, ...(read.argKinds ? { argKinds: read.argKinds } : {}) };
+  };
+
+  it("states the count and the kind of each argument", () => {
+    expect(argsOf(`Referee.go(res, "msg", 3, 4L, 1.5, true, null, new Club(1), x => 1)`)).toEqual({
+      argCount: 9,
+      argKinds: ["@res", "string", "int", "long", "double", "boolean", "null", "Club", "->1"],
+    });
+    expect(argsOf("Referee.go()")).toEqual({ argCount: 0 });
+    expect(argsOf("Referee.go(Club(1), a.b)")).toEqual({ argCount: 2 });
+  });
+
+  it("states none where the count is no evidence of the overload", () => {
+    // A spread, a trailing block, a later parameter list, and a capitalised callee (a construction or `apply`).
+    expect(argsOf("Referee.go(xs: _*)")).toBeUndefined();
+    expect(argsOf("Referee.go { x => 1 }")).toBeUndefined();
+    expect(argsOf("Referee.go(a)(b)")).toBeUndefined();
+    expect(argsOf("Referee.go(a) { b }")).toBeUndefined();
+    expect(callsOf("    Club(1)").find((c) => c.name === "Club")?.argCount).toBeUndefined();
+  });
+});
+
+describe("Scala parameter lists", () => {
+  const paramsOf = (src: string) => extractWithRegex(src, "A.scala", "scala").classes[0]!.methods.map((m) => [m.name, m.params.map((p) => `${p.name}${p.variadic ? "*" : ""}`)]);
+
+  it("reads no parameters for a def with no list, whatever call its body makes (real-repo FP)", () => {
+    const src = "object Garage {\n  def tempDir = Garage.tempDir(base)\n  def tempDir(base: String): String = base\n  def open[T: Tag](car: Car): T = x\n  def wash(cars: Car*) = 1\n}\n";
+    expect(paramsOf(src)).toEqual([["tempDir", []], ["tempDir", ["base"]], ["open", ["car"]], ["wash", ["cars*"]]]);
+  });
+});
+
+describe("awaitedType with bracketed type arguments", () => {
+  it("takes the first argument of an async wrapper the language names", () => {
+    expect(awaitedType("F[UpdateResult]", ["F", "Future"])).toBe("UpdateResult");
+    expect(awaitedType("Future[Map[String, Club]]", ["Future"])).toBe("Map[String, Club]");
+    expect(awaitedType("Option[Club]", ["Future"])).toBe("Option[Club]");
+    expect(awaitedType("Task<Club[]>", ["Task"])).toBe("Club[]");
+  });
+});

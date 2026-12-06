@@ -1,6 +1,7 @@
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
+import { closeOf } from "../shared/code-lines.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { scalaDeclaredMembers, scalaMemberEffects } from "./member-effects.js";
 import { extractPlayRoutes, isPlayRoutesFile } from "./routes.js";
@@ -85,7 +86,29 @@ function parseScalaParam(paramText: string): ParamInfo | null {
   if (!text) return null;
   const m = text.match(/^([a-zA-Z_]\w*)\s*:\s*([^=]+?)\s*(?:=\s*(.+))?$/);
   if (!m) return /^[a-zA-Z_]\w*$/.test(text) ? { name: text, type: null, defaultValue: null } : null;
-  return { name: m[1]!, type: m[2]!.trim(), defaultValue: m[3]?.trim() ?? null };
+  const type = m[2]!.trim();
+  // `xs: Int*` takes any number of arguments.
+  return { name: m[1]!, type, defaultValue: m[3]?.trim() ?? null, ...(type.endsWith("*") ? { variadic: true } : {}) };
+}
+
+/**
+ * A `def` with no parameter list (`def tempDir = Ctx.tempDir(base)`) has no parameters: the default reading would take
+ * the first parenthesis of the line, the call its body makes, for its list. Undefined (the default reading) where a list
+ * follows the name and its type parameters, or the declaration goes on below.
+ */
+function extractScalaParams(lines: string[], i: number, name: string): ParamInfo[] | undefined {
+  const line = lines[i] ?? "";
+  const head = `def ${name}`;
+  let at = line.indexOf(head);
+  while (at >= 0 && /\w/.test(line[at + head.length] ?? "")) at = line.indexOf(head, at + 1);
+  if (at < 0) return undefined;
+  let rest = line.slice(at + head.length).trimStart();
+  if (rest.startsWith("[")) {
+    const end = closeOf(rest, 0);
+    if (end < 0) return undefined;
+    rest = rest.slice(end).trimStart();
+  }
+  return rest === "" || rest.startsWith("(") ? undefined : [];
 }
 
 /**
@@ -277,6 +300,7 @@ export const scalaSpec: RegexLangSpec = {
   ],
 
   parseParam: parseScalaParam,
+  extractParams: extractScalaParams,
   parseReturnType: parseScalaReturnType,
 
   /** `@JsonProperty("x")` / `@Singleton` on the line above a declaration. */

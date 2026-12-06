@@ -171,7 +171,29 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
     const inferred = m[3] ? scalaInitializerType(m[3]) : null;
     if (inferred) out.push({ name: m[1]!, ...inferred });
   }
+  for (const line of bodyLines) {
+    const generated = generatorLocal(line);
+    if (generated) out.push(generated);
+  }
   return uniqueLocals(out);
+}
+
+const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\n]*([A-Za-z_][\w.]*)\(/;
+
+/**
+ * A for-comprehension generator over one call (`res <- league.update(club)`): the name is bound to what the call's
+ * effect holds, so the local is stated as that call, awaited (`F[UpdateResult]` → `UpdateResult`, per `asyncResultTypes`).
+ * A generator over anything else (a collection, a chain of calls, a pattern) states nothing.
+ */
+function generatorLocal(line: string): NonNullable<FunctionInfo["localTypes"]>[number] | null {
+  const m = GENERATOR_RE.exec(line);
+  if (!m) return null;
+  const open = m[0].length - 1;
+  const end = closeOf(line, open);
+  if (end < 0) return null;
+  // Nothing but the closing of the comprehension, a guard or its `yield` may follow the call.
+  if (!/^\s*(?:[})]|;|yield\b|if\b|$)/.test(line.slice(end))) return null;
+  return { name: m[1]!, type: "", from: `${m[2]}()`, awaited: true };
 }
 
 // ─── Registrations ─────────────────────────────────────────────────────────

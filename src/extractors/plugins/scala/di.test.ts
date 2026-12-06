@@ -239,3 +239,18 @@ describe("scala container registrations", () => {
     ]);
   });
 });
+
+describe("scala for-comprehension generators", () => {
+  const generated = (...lines: string[]) => extractScalaLocalTypes(lines, { name: "f" });
+
+  it("states a generator over one call as that call, awaited", () => {
+    expect(generated("for { res <- league.update(club) } yield Results.outcome(res, \"Saved\")")).toEqual([{ name: "res", type: "", from: "league.update()", awaited: true }]);
+    expect(generated("  for {", "    res <- backend.item.update(club, 3)", "    _ <- audit.log(res)", "  } yield res")).toEqual([{ name: "res", type: "", from: "backend.item.update()", awaited: true }]);
+  });
+
+  it("states nothing for a generator over a chain, a collection or a pattern", () => {
+    expect(generated("    res <- backend.bookmarks.delete(token, id).attempt")).toEqual([]);
+    expect(generated("    club <- clubs")).toEqual([]);
+    expect(generated("    (a, b) <- league.pairs()")).toEqual([]);
+  });
+});

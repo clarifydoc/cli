@@ -772,7 +772,7 @@ export function buildSymbolLinks(
   // Each call to an overloaded method points at the overload it means, before
   // the dedupe below: `score("a", 1)` and `score(new Object(), "t")` from one
   // method reach two bodies, and stay two links.
-  const overloaded = pickOverloads(links, analyses, (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))));
+  const overloaded = pickOverloads(links, analyses, (ctx.analysisAt ??= new Map(ctx.analyses.map((a) => [a.filePath, a]))), ctx);
   for (const l of overloaded) markOverloadLink(l);
 
   // Deduplicate links (same source→target with same call can appear from handler + calls).
@@ -1818,7 +1818,7 @@ function buildSymbolIndex(
  * argument). Returns the links whose
  * target is overloaded (whose `targetLine` tells which overload they reach).
  */
-function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>): Set<SymbolLink> {
+function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
   type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
@@ -1937,7 +1937,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const choose = (list: Overload[], link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
     // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's.
-    const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, site));
+    const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, site, link));
     if (results.length === 0) return undefined;
     const first = JSON.stringify(results[0]);
     return results.every((r) => JSON.stringify(r) === first) ? results[0] : undefined;
@@ -1949,7 +1949,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const parsed = declared ? parseGenericType(declared) : null;
     return parsed && parsed.args.length > 0 ? parsed : null;
   };
-  const chooseAt = (list: Overload[], site: Site): { line: number } | { tie: number; lines: number[] } | undefined => {
+  const chooseAt = (list: Overload[], site: Site, link: SymbolLink): { line: number } | { tie: number; lines: number[] } | undefined => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
     let fits = overloadsFitting(list, { count: n });
@@ -1966,7 +1966,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length === 1) return { line: fits[0]!.line };
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
-      const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, (t) => keyIn(typeKey, site!.file, t, fits[0]!.ranked, site!.fn), (t) => typesOf().ancestors(t) !== null) : k));
+      const keyOf = (t: string): string => keyIn(typeKey, site!.file, t, fits[0]!.ranked, site!.fn);
+      const kinds = site!.call.argKinds.map((k) => {
+        if (!k.startsWith("@")) return k;
+        const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null);
+        return declared === "?" && ctx ? initializedKind(k.slice(1), site!, link, ctx, keyOf) : declared;
+      });
       const received = receiverArguments(site);
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
@@ -2115,6 +2120,18 @@ function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: Class
     ?? site.fn.localTypes?.find((l) => l.name === name && l.type)?.type
     ?? constructedType(site.fn.localTypes?.filter((l) => l.name === name), isProjectClass)
     ?? site.cls?.properties.find((p) => p.name === name)?.type;
+}
+
+/**
+ * A variable argument no declaration types, typed by the call it was initialized from (`res <- league.update(club)`,
+ * `localTypes[].from`): the project class that call's declared result names, as a key; `?` when the initializers do not
+ * agree on one or the result is no project class.
+ */
+function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+  if (!site.fn.localTypes?.some((l) => l.name === name && l.from && !l.type)) return "?";
+  const analysis = ctx.analysisAt?.get(link.sourceFile);
+  const point = analysis ? scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name) : null;
+  return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
 }
 
 /** A variable argument's type key, from the calling function's parameters and typed locals, then its class's fields; `?` when none declares it. */
@@ -6291,7 +6308,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       copies.push(copy);
       return copy;
     });
-    for (const l of pickOverloads(copies, ctx.analyses, analysisAt)) markOverloadLink(l);
+    for (const l of pickOverloads(copies, ctx.analyses, analysisAt, ctx)) markOverloadLink(l);
   }
   return solveValueFlow({
     analyses: ctx.analyses,
