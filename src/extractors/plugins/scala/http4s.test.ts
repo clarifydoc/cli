@@ -239,19 +239,286 @@ describe("http4s: routes joined through their mounts", () => {
     try {
       const paths = scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}`).sort();
       expect(paths).toEqual([
+        "DELETE /api/:version/referees/reports/:id",
+        "GET /api/:version/referees/reports/:id",
+        "GET /api/:version/standings/table",
+        "GET /api/:version/standings/table/:round",
         "GET /api/v2/clubs",
         "GET /api/v2/clubs/:clubId/squad",
         "GET /api/v2/clubs/:id",
         "GET /api/v2/matches/fixtures/:round",
         "GET /api/v2/matches/live/:rest",
+        "GET /api/v3/players",
+        "GET /api/v3/players/:id",
+        "GET /api/v3/scorers",
+        "GET /api/v3/transfers/offers",
+        "GET /pings/ping",
+        "GET /youth/players",
         "PATCH /:id",
         "POST /:id/kickoff",
         "POST /api/v2/clubs",
+        "POST /api/v3/market/bids",
+        "POST /api/v3/transfers/offers/:id/accept",
         "PUT /:id",
+        "PUT /api/:version/referees/:name",
       ]);
     } finally {
       await scan.done();
     }
+  });
+});
+
+const league = (files: Record<string, string>) => scanFiles({ "build.sbt": 'name := "league"\n', ...files });
+const served = async (files: Record<string, string>): Promise<string[]> => {
+  const scan = await league(files);
+  try {
+    return scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}`).sort();
+  } finally {
+    await scan.done();
+  }
+};
+const SCALA_HEAD = ["import org.http4s.HttpRoutes", "import org.http4s.server.Router", "import org.http4s.dsl.Http4sDsl"];
+/** One router function: `object <name> { def apply: HttpRoutes[IO] = HttpRoutes.of[IO] { case GET -> Root / <path> => … } }`. */
+const routesObject = (pkg: string, name: string, ...paths: string[]) =>
+  [`package ${pkg}`, ...SCALA_HEAD, `object ${name} {`, "  def apply: HttpRoutes[IO] = HttpRoutes.of[IO] {", ...paths.map((p) => `    case GET -> Root / "${p}" => Ok(1)`), "  }", "}"].join("\n");
+
+describe("http4s: composed routers", () => {
+  it("mounts the routers a local val composes with <+> under the prefix that names the val", async () => {
+    const paths = await served({
+      "league/ClubRoutes.scala": routesObject("league", "ClubRoutes", "clubs"),
+      "league/MatchRoutes.scala": routesObject("league", "MatchRoutes", "fixtures"),
+      "league/Server.scala": ["package league", ...SCALA_HEAD, "class Server {", "  def app: HttpRoutes[IO] = {", "    val all = ClubRoutes() <+> MatchRoutes()", '    Router("/api" -> all)', "  }", "}"].join("\n"),
+    });
+    expect(paths).toEqual(["GET /api/clubs", "GET /api/fixtures"]);
+  });
+
+  it("mounts a parenthesised composition in a pair and a function that only returns one", async () => {
+    const paths = await served({
+      "league/ClubRoutes.scala": routesObject("league", "ClubRoutes", "clubs"),
+      "league/MatchRoutes.scala": routesObject("league", "MatchRoutes", "fixtures"),
+      "league/RefereeRoutes.scala": routesObject("league", "RefereeRoutes", "referees"),
+      "league/Server.scala": [
+        "package league",
+        ...SCALA_HEAD,
+        "class Server {",
+        "  def both: HttpRoutes[IO] = ClubRoutes() <+> MatchRoutes()",
+        "  def app: HttpRoutes[IO] = Router(",
+        '    "/api" -> (both <+> RefereeRoutes()),',
+        "  )",
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /api/clubs", "GET /api/fixtures", "GET /api/referees"]);
+  });
+
+  it("reads a router built from a local val of a class next to a block of its own", async () => {
+    const paths = await served({
+      "league/ScoutRoutes.scala": ["package league", ...SCALA_HEAD, "class ScoutRoutes {", "  def routes: HttpRoutes[IO] = HttpRoutes.of[IO] {", '    case GET -> Root / "scouts" => Ok(1)', "  }", "}"].join("\n"),
+      "league/PlayerRoutes.scala": [
+        "package league",
+        ...SCALA_HEAD,
+        "object PlayerRoutes {",
+        "  def apply(): HttpRoutes[IO] = {",
+        "    val scouts = ScoutRoutes()",
+        "    scouts.routes <+>",
+        "      HttpRoutes.of[IO] {",
+        '        case GET -> Root / "players" => Ok(1)',
+        "      }",
+        "  }",
+        "}",
+        "object Mount {",
+        '  def app = Router("/api" -> PlayerRoutes())',
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /api/players", "GET /api/scouts"]);
+  });
+
+  it("gives a Router written in a val its own prefix and no copy at the root when it is composed", async () => {
+    const paths = await served({
+      "league/KickoffRoutes.scala": routesObject("league", "KickoffRoutes", "kickoff"),
+      "league/MatchRoutes.scala": routesObject("league", "MatchRoutes", "fixtures"),
+      "league/Server.scala": [
+        "package league",
+        ...SCALA_HEAD,
+        "class Server {",
+        "  def app = {",
+        '    val internal = Router("/internal" -> KickoffRoutes())',
+        "    internal <+> MatchRoutes()",
+        "  }",
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /fixtures", "GET /internal/kickoff"]);
+  });
+});
+
+describe("http4s: a local val mounted in the def that writes it", () => {
+  it("serves each val's block under the prefix its own pair gives it", async () => {
+    const paths = await served({
+      "league/TransferRoutes.scala": [
+        "package league",
+        ...SCALA_HEAD,
+        "class TransferRoutes {",
+        "  def routes: HttpRoutes[IO] = {",
+        "    val offers = HttpRoutes.of[IO] {",
+        '      case GET -> Root / "offers" => Ok(1)',
+        "    }",
+        "    val bids = HttpRoutes.of[IO] {",
+        '      case GET -> Root / "bids" => Ok(2)',
+        "    }",
+        '    Router("/transfers" -> offers, "/market" -> bids)',
+        "  }",
+        "}",
+        "object Mount {",
+        '  def app = Router("/api" -> new TransferRoutes().routes)',
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /api/market/bids", "GET /api/transfers/offers"]);
+  });
+
+  it("hands a val nothing mounts on as the def's own router", async () => {
+    const paths = await served({
+      "league/ClubRoutes.scala": ["package league", ...SCALA_HEAD, "object ClubRoutes {", "  def apply(): HttpRoutes[IO] = {", "    val routes = HttpRoutes.of[IO] {", '      case GET -> Root / "clubs" => Ok(1)', "    }", "    routes", "  }", "}", "object Mount {", '  def app = Router("/api" -> ClubRoutes())', "}"].join("\n"),
+    });
+    expect(paths).toEqual(["GET /api/clubs"]);
+  });
+});
+
+describe("http4s: TSec partial-function endpoints", () => {
+  const referee = [
+    "package league",
+    ...SCALA_HEAD,
+    "import tsec.authentication.{SecuredRequestHandler, TSecAuthService, asAuthed}",
+    "class RefereeEndpoints[F[_]] extends Http4sDsl[F] {",
+    "  private def assignEndpoint: AuthEndpoint[F, A] = {",
+    "    case req @ PUT -> Root / name asAuthed referee => Ok(name)",
+    "  }",
+    "  private def reportEndpoint: AuthEndpoint[F, A] = {",
+    '    case GET -> Root / "reports" / IntVar(id) :? Season(s) asAuthed _ => Ok(id)',
+    "  }",
+    "  def endpoints(auth: SecuredRequestHandler[F, Long, Referee, Jwt[A, Long]]): HttpRoutes[F] = {",
+    "    val authed: AuthService[F, A] =",
+    "      Auth.adminOnly {",
+    "        assignEndpoint.orElse(reportEndpoint)",
+    "      }",
+    "    auth.liftService(authed)",
+    "  }",
+    "  def pings(auth: SecuredRequestHandler[F, Long, Referee, Jwt[A, Long]]): HttpRoutes[F] =",
+    "    auth.liftService(TSecAuthService[Referee, Jwt[A, Long], F] {",
+    '      case GET -> Root / "ping" asAuthed _ => Ok("pong")',
+    "    })",
+    "}",
+    "object RefereeEndpoints {",
+    "  def endpoints[F[_]](auth: SecuredRequestHandler[F, Long, Referee, Jwt[A, Long]]): HttpRoutes[F] =",
+    "    new RefereeEndpoints[F].endpoints(auth)",
+    "}",
+  ].join("\n");
+
+  it("reads an asAuthed case, a def made of cases and an inline TSecAuthService, composed through liftService and orElse", async () => {
+    const paths = await served({
+      "league/RefereeEndpoints.scala": referee,
+      "league/Server.scala": [
+        "package league",
+        ...SCALA_HEAD,
+        "class Server {",
+        "  def app = Router(",
+        '    "/referees" -> RefereeEndpoints.endpoints[IO](auth),',
+        '    "/pings" -> new RefereeEndpoints[IO]',
+        "      .pings(auth)",
+        "  )",
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /pings/ping", "GET /referees/reports/:id", "PUT /referees/:name"]);
+  });
+
+  it("reads the cases of such a def at the path they state when nothing mounts it", async () => {
+    const paths = await served({ "league/RefereeEndpoints.scala": referee });
+    expect(paths).toEqual(["GET /ping", "GET /reports/:id", "PUT /:name"]);
+  });
+
+  it("names an underscore path variable as a parameter", () => {
+    expect(shape(withBlock('    case PUT -> Root / LongVar(_) => Ok(1)'))).toEqual(["PUT /:param"]);
+  });
+});
+
+describe("http4s: router keys and imports", () => {
+  it("keeps the literal head of a key built from a value, a template or a concatenation", async () => {
+    const paths = await served({
+      "league/StandingsRoutes.scala": routesObject("league", "StandingsRoutes", "table"),
+      "league/RefereeRoutes.scala": routesObject("league", "RefereeRoutes", "referees"),
+      "league/CupRoutes.scala": routesObject("league", "CupRoutes", "cups"),
+      "league/Server.scala": [
+        "package league",
+        ...SCALA_HEAD,
+        "class Server(version: String) {",
+        '  private val base = "/season"',
+        "  def app = Router(",
+        '    s"/api/$version/standings" -> StandingsRoutes(),',
+        '    "/api/" + version + "/referees" -> RefereeRoutes(),',
+        '    base + "/cups" -> CupRoutes(),',
+        '    cfg.prefix + "/lost" -> StandingsRoutes(),',
+        "  )",
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /api/:version/referees/referees", "GET /api/:version/standings/table", "GET /season/cups/cups"]);
+  });
+
+  it("reads a pair written as a tuple", async () => {
+    const paths = await served({ "league/ClubRoutes.scala": routesObject("league", "ClubRoutes", "clubs"), "league/Server.scala": ["package league", ...SCALA_HEAD, "class Server {", '  def app = Router(("/api", ClubRoutes()))', "}"].join("\n") });
+    expect(paths).toEqual(["GET /api/clubs"]);
+  });
+
+  it("resolves a lowercase router function imported from an object in another file", async () => {
+    const paths = await served({
+      "league/season/StandingsRoutes.scala": [
+        "package league.season",
+        ...SCALA_HEAD,
+        "object StandingsRoutes {",
+        "  def table: HttpRoutes[IO] = HttpRoutes.of[IO] {",
+        '    case GET -> Root / "table" => Ok(1)',
+        "  }",
+        "}",
+      ].join("\n"),
+      "league/Server.scala": ["package league", "import league.season.StandingsRoutes.table", ...SCALA_HEAD, "class Server {", '  def app = Router("/standings" -> table)', "}"].join("\n"),
+    });
+    expect(paths).toEqual(["GET /standings/table"]);
+  });
+
+  it("keeps a name the file declares itself, even when an object of that name is imported", async () => {
+    const paths = await served({
+      "league/season/StandingsRoutes.scala": routesObject("league.season", "StandingsRoutes", "table").replace("def apply", "def table"),
+      "league/Server.scala": [
+        "package league",
+        "import league.season.StandingsRoutes.table",
+        ...SCALA_HEAD,
+        "class Server {",
+        "  def table: HttpRoutes[IO] = HttpRoutes.of[IO] {",
+        '    case GET -> Root / "own" => Ok(1)',
+        "  }",
+        '  def app = Router("/standings" -> table)',
+        "}",
+      ].join("\n"),
+    });
+    expect(paths).toEqual(["GET /season/own".replace("/season", "/standings"), "GET /table"]);
+  });
+});
+
+describe("http4s: the same route in two files", () => {
+  it("keeps a method and path two files state, unmounted and mounted", async () => {
+    const files = {
+      "league/ScoutRoutes.scala": routesObject("league", "ScoutRoutes", "players"),
+      "league/AcademyRoutes.scala": routesObject("league", "AcademyRoutes", "players"),
+    };
+    expect(await served(files)).toEqual(["GET /players", "GET /players"]);
+    const mounted = await served({
+      ...files,
+      "league/Server.scala": ["package league", ...SCALA_HEAD, "class Server {", '  def app = Router("/scouts" -> ScoutRoutes(), "/youth" -> AcademyRoutes())', "}"].join("\n"),
+    });
+    expect(mounted).toEqual(["GET /scouts/players", "GET /youth/players"]);
   });
 });
 
@@ -266,5 +533,14 @@ describe("http4s: linear on long input", () => {
     expect(rows).toHaveLength(4000);
     expect(facts).toHaveLength(1);
     expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  it("reads thousands of compositions and a long chain in well under a second", () => {
+    const blanks = " ".repeat(50_000);
+    const parts = Array.from({ length: 3000 }, (_, i) => `    part${i}(x)${blanks.slice(0, 10)}<+>`);
+    const src = [...HEAD, "import org.http4s.server.Router", "object R {", "  def all: HttpRoutes[IO] = {", ...parts, `    last${blanks}.routes`, "  }", `  def m = Router("a" ->${blanks}R.all\n${blanks}.routes)`, "}"].join("\n");
+    const started = Date.now();
+    read(src, []);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

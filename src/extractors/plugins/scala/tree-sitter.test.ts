@@ -117,6 +117,15 @@ const KNOWN: Record<string, Record<string, [string[], string[]]>> = {
     "MatchRoutes.referee": [[], ["AuthedRoutes.of"]],
     "MatchRoutes.apply": [[], ["MatchRoutes"]],
   },
+  "test-fixtures/sample-scala-http4s/src/main/scala/league/season/AcademyRoutes.scala": { "AcademyRoutes.routes": [[], ["HttpRoutes.of"]] },
+  "test-fixtures/sample-scala-http4s/src/main/scala/league/season/ScoutRoutes.scala": { "ScoutRoutes.routes": [[], ["HttpRoutes.of"]] },
+  "test-fixtures/sample-scala-http4s/src/main/scala/league/season/StandingsRoutes.scala": { "StandingsRoutes.table": [[], ["HttpRoutes.of"]] },
+  "test-fixtures/sample-scala-http4s/src/main/scala/league/season/RefereeEndpoints.scala": { "RefereeEndpoints.pings": [[], ["TSecAuthService"]] },
+  "test-fixtures/sample-scala-http4s/src/main/scala/league/season/SeasonServer.scala": { "SeasonServer.scouting": [[], ["ScoutRoutes"]] },
+  "test-fixtures/sample-scala-http4s/src/main/scala/league/season/TransferRoutes.scala": {
+    "TransferRoutes.routes": [[], ["HttpRoutes.of"]],
+    "TransferRoutes.apply": [[], ["TransferRoutes"]],
+  },
 };
 
 describe("Scala: tree-sitter and the patterns agree on the fixtures", () => {

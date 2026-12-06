@@ -29,7 +29,10 @@ import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall }
  */
 
 const VERBS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
-const ROUTES_OF_RE = /\b(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of\b(?:\s*\[[^\]\n]*\])?\s*([{(])/g;
+const ROUTES_OF_RE = /\b(?:(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of|TSecAuthService)\b(?:\s*\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?\s*([{(])/g;
+/** A value or block that holds a routes block of its own. */
+const HOLDS_ROUTES_RE = /\b(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of\b|\bTSecAuthService\b/;
+const EQUALS_RE = /(?<![<>!=])=(?![>=])/;
 const ROUTER_RE = /\bRouter\s*(?:\[[^\]\n]*\])?\s*\(/g;
 const DECL_RE = /^\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:private|protected|override|final|lazy|implicit|sealed|abstract|case)(?:\[\w+\])?\s+)*(def|val|object|class|trait)\s+(\w+)/;
 const CONST_RE = /\b(?:(?:val|def)\s+)?(\w+)\s*(?::\s*String\s*)?=\s*"([^"\n]*)"/g;
@@ -88,6 +91,23 @@ function topLevel(text: string, until: (s: string, i: number) => number): number
   return cuts;
 }
 
+/** A member written on the next line (`UserRoutes\n  .routes(x)`) joins the line before it. */
+function joinChains(text: string): string {
+  if (!text.includes("\n")) return text;
+  let out = "";
+  for (const [k, line] of text.split("\n").entries()) {
+    const t = line.trimStart();
+    out = k === 0 ? line : t.startsWith(".") ? out.trimEnd() + t : out + "\n" + line;
+  }
+  return out;
+}
+
+/** `text` cut at every `sep` outside brackets. */
+function topLevelSplit(text: string, sep: string): string[] {
+  const cuts = topLevel(text, (t, i) => (t.startsWith(sep, i) ? sep.length : 0));
+  return [...cuts, text.length].map((cut, k) => text.slice(k === 0 ? 0 : cuts[k - 1]! + sep.length, cut));
+}
+
 /** `(Root / "version")` → `Root / "version"`: one pair of parentheses that encloses the whole text. */
 function stripParens(text: string): string {
   let t = text.trim();
@@ -117,7 +137,7 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
   const segments: string[] = [];
   const params: PathPart["params"] = [];
   const variable = (name: string, type: string | null): string => {
-    const n = /^[A-Za-z_]\w*$/.test(name) ? name : "param";
+    const n = /^(?:[A-Za-z]|_\w)\w*$/.test(name) ? name : "param";
     params.push({ name: n, type });
     return `:${n}`;
   };
@@ -153,8 +173,14 @@ function handlerOf(body: string): string | null {
 }
 
 /** The call names inside a router argument's right-hand side: `Guard(a) { t => secured(t) }` → `Guard`, `secured`; `new Club(x).routes` → `Club.routes`. */
-function mountCallees(rhs: string): string[] {
+function mountCallees(written: string): string[] {
   const out: string[] = [];
+  // A member chain broken over lines (`UserRoutes\n  .routes(x)`) reads as one path.
+  // A whitespace run is read once: the patterns below never see two blanks in a row.
+  const rhs = joinChains(written).replace(/\s{2,}/g, " ").replace(/\bnew\s+([A-Z]\w*)\s*(?:\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?(?=\s*\.)/g, "$1");
+  // `a <+> b`: each side on its own.
+  const sides = topLevelSplit(stripParens(rhs), "<+>");
+  if (sides.length > 1) return [...new Set(sides.flatMap((side) => mountCallees(stripParens(side))))];
   // A constructor is no router function: only its member (`new Club(x).routes`, below) is.
   const text = rhs.replace(/\bnew\s+[A-Z]\w*\s*(?:\[[^\]\n]*\])?\s*\(/g, "(");
   for (const m of text.matchAll(/([A-Za-z_][\w.]*)\s*(?:\[[^\]\n]*\])?\s*[({]/g)) {
@@ -175,6 +201,8 @@ function mountCallees(rhs: string): string[] {
   for (const m of rhs.matchAll(/\b([A-Za-z]\w*)\s*\(\s*([a-z]\w*(?:\.\w+)*)\s*\)/g)) {
     if (m[2]!.includes(".") || /^[a-z]/.test(m[1]!)) out.push(m[2]!);
   }
+  // A router combined through a method: `clubs.orElse(matches)`, `clubs.combineK(matches)`.
+  for (const m of rhs.matchAll(/\b([a-z]\w*)\s*\.\s*(?:orElse|combineK)\s*\(/g)) out.push(m[1]!);
   // A wrapper's block that is only a name: `AdminAuth(cfg) { adminRoutes }`.
   for (const m of rhs.matchAll(/\{\s*([A-Za-z_][\w.]*)\s*\}/g)) out.push(m[1]!);
   const plain = /^\s*([A-Za-z_][\w.]*)\s*$/.exec(rhs);
@@ -182,13 +210,94 @@ function mountCallees(rhs: string): string[] {
   return [...new Set(out)];
 }
 
+/** The longest operand of a `<+>` read: a routes block runs to some tens of kilobytes. */
+const OPERAND_LIMIT = 200_000;
+
+/** Where the operand around a `<+>` starts and ends in `s` (code with strings blanked); null when it is not a plain expression. */
+function operandBounds(s: string, op: number): { left: [number, number]; right: [number, number] } | null {
+  const isId = (c: string | undefined): boolean => c !== undefined && /[\w.$]/.test(c);
+  const openerOf = (at: number): number => {
+    let depth = 0;
+    for (let i = at; i >= 0 && at - i < OPERAND_LIMIT; i--) {
+      const ch = s[i]!;
+      if (ch === ")" || ch === "]" || ch === "}") depth++;
+      else if (ch === "(" || ch === "[" || ch === "{") {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  };
+  const skipBack = (at: number): number => {
+    while (at > 0 && /\s/.test(s[at - 1]!)) at--;
+    return at;
+  };
+  let p = skipBack(op);
+  const leftEnd = p;
+  for (let guard = 0; guard < 64 && p > 0; guard++) {
+    const c = s[p - 1]!;
+    if (c === ")" || c === "]" || c === "}") {
+      const q = openerOf(p - 1);
+      if (q < 0) return null;
+      p = q;
+      const before = q > 0 ? s[q - 1]! : "";
+      // `f(x)`, `f[A](x)`, `f { … }`: the callee is written right before, or after blanks for a block.
+      if (isId(before) || before === "]" || before === ")") continue;
+      if (s[q] === "{") {
+        const w = skipBack(q);
+        if (w < q && (isId(s[w - 1]) || s[w - 1] === "]" || s[w - 1] === ")")) {
+          p = w;
+          continue;
+        }
+      }
+      break;
+    }
+    if (!isId(c)) break;
+    let q = p;
+    while (q > 0 && isId(s[q - 1])) q--;
+    const dotted = s[q] === ".";
+    p = q;
+    const w = skipBack(p);
+    if (/\bnew$/.test(s.slice(Math.max(0, w - 4), w))) {
+      p = w - 3;
+      break;
+    }
+    if (dotted && w > 0 && (isId(s[w - 1]) || s[w - 1] === ")" || s[w - 1] === "]")) {
+      p = w;
+      continue;
+    }
+    if (p > 0 && (s[p - 1] === ")" || s[p - 1] === "]")) continue;
+    break;
+  }
+  // Right: after the operator.
+  let r = op + 3;
+  while (r < s.length && /\s/.test(s[r]!)) r++;
+  const rightStart = r;
+  for (let guard = 0; guard < 64 && r < s.length; guard++) {
+    const c = s[r]!;
+    if (c === "(" || c === "[" || c === "{") {
+      const close = closeOfText(s, r);
+      if (close === null || close - r > OPERAND_LIMIT) return null;
+      r = close + 1;
+    } else if (isId(c)) {
+      while (r < s.length && isId(s[r])) r++;
+    } else break;
+    // Blanks may precede a block argument or a chained member written on the next line.
+    let w = r;
+    while (w < s.length && /\s/.test(s[w]!)) w++;
+    if (s[w] === "{" || (s[w] === "." && /[A-Za-z_]/.test(s[w + 1] ?? ""))) r = w;
+  }
+  if (p >= leftEnd || r <= rightStart) return null;
+  return { left: [p, leftEnd], right: [rightStart, r] };
+}
+
 export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefined, bodyCalls: BodyCalls): RouteInfo[] {
   // Fast gate over the file's lines, never a multiline whole-text scan.
   if (!lines.some((l) => l.includes("org.http4s"))) return [];
   const code = SCALA_CODE.codeLines(lines);
   const kept = SCALA_CODE.commentFreeLines(lines);
-  const hasRoutes = code.some((l) => l.includes(".of"));
-  const hasRouter = code.some((l) => l.includes("Router"));
+  const hasRoutes = code.some((l) => l.includes(".of") || l.includes("TSecAuthService") || l.includes("asAuthed"));
+  const hasRouter = code.some((l) => l.includes("Router") || l.includes("<+>"));
   if (!hasRoutes && !hasRouter) return [];
 
   const decls: Decl[] = [];
@@ -197,22 +306,42 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
     const m = DECL_RE.exec(code[i]!);
     if (m) decls.push({ kind: m[1]!, name: m[2]!, start: i, end: ends.get(i) ?? i + 1 });
   }
+  /** The innermost declaration of `kind` around line `i`. */
+  const innermost = (kind: string, i: number): Decl | null => {
+    let found: Decl | null = null;
+    for (const d of decls) if (d.kind === kind && d.start <= i && d.end > i) found = d;
+    return found;
+  };
   /** Where line `i` is written: the type and the function around it, as the owner name the router calls use. */
-  const ownerAt = (i: number): string | null => {
-    let fn: Decl | null = null;
-    let valMember: Decl | null = null;
+  const ownerOf = (i: number, member: Decl | null): string | null => {
     let type: Decl | null = null;
-    for (const d of decls) {
-      if (d.start > i || d.end <= i) continue;
-      if (d.kind === "def") fn = d;
-      else if (d.kind === "val") valMember = d;
-      else type = d;
-    }
-    const member = fn ?? valMember;
+    for (const d of decls) if (d.kind !== "def" && d.kind !== "val" && d.start <= i && d.end > i) type = d;
     if (!member) return null;
     if (member.name === "apply" && type) return type.name;
     return type ? `${type.name}.${member.name}` : member.name;
   };
+  const ownerAt = (i: number): string | null => ownerOf(i, innermost("def", i) ?? valMemberAt(i));
+  const valMemberAt = (i: number): Decl | null => {
+    const v = innermost("val", i);
+    return v && !innermost("def", i) ? v : null;
+  };
+  /** The `val x = …` declared inside the function `def`, by name, with the text right of its `=`. */
+  const localVals = new Map<Decl, Map<string, { decl: Decl; rhs: string }>>();
+  const valsOf = (fn: Decl): Map<string, { decl: Decl; rhs: string }> => {
+    let known = localVals.get(fn);
+    if (known) return known;
+    known = new Map();
+    for (const d of decls) {
+      if (d.kind !== "val" || d.start <= fn.start || d.start >= fn.end || innermost("def", d.start) !== fn) continue;
+      const body = kept.slice(d.start, Math.min(d.end, d.start + 40)).join("\n");
+      const eq = body.search(EQUALS_RE);
+      if (eq >= 0 && !known.has(d.name)) known.set(d.name, { decl: d, rhs: body.slice(eq + 1) });
+    }
+    localVals.set(fn, known);
+    return known;
+  };
+  /** The owner name of a local `val routes = HttpRoutes.of …`: its rows are the function's, one per val. */
+  const routesValOwner = (fn: Decl, name: string): string => `${ownerAt(fn.start) ?? fn.name}.${name}`;
 
   const text = kept.join("\n");
   const constants = new Map<string, string>();
@@ -222,25 +351,224 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
   for (const m of text.matchAll(QUERY_KEY_RE)) queryKeys.set(m[1]!, { key: m[3]!, type: m[2]?.trim() || null });
 
   const routes: RouteInfo[] = [];
+  /** Routes values of functions (`Owner.val` → the function that holds it). */
+  const routesVals = new Map<string, { fn: Decl; owner: string }>();
+  const collect = (i: number, open: number, owner: string | null): void => {
+    const close = closeOf(code, i, open);
+    if (!close) return;
+    routes.push(...casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r)));
+  };
   if (hasRoutes) {
     for (let i = 0; i < code.length; i++) {
-      if (!code[i]!.includes(".of")) continue;
+      if (!code[i]!.includes(".of") && !code[i]!.includes("TSecAuthService")) continue;
       ROUTES_OF_RE.lastIndex = 0;
       for (let m: RegExpExecArray | null; (m = ROUTES_OF_RE.exec(code[i]!)); ) {
         if (m[1] !== "{") continue;
-        const open = m.index + m[0].length - 1;
-        const close = closeOf(code, i, open);
-        if (!close) continue;
-        const owner = ownerAt(i);
-        routes.push(...casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r)));
+        const fn = innermost("def", i);
+        const val = fn ? innermost("val", i) : null;
+        let owner = ownerAt(i);
+        // A local `val routes = HttpRoutes.of { … }` is a router function of its own, mounted by name in the same def.
+        if (fn && val && val.start > fn.start && innermost("def", val.start) === fn && /^[a-z]/.test(val.name) && valsOf(fn).get(val.name)?.decl === val) {
+          owner = routesValOwner(fn, val.name);
+          routesVals.set(owner, { fn, owner: ownerAt(fn.start) ?? fn.name });
+        }
+        collect(i, m.index + m[0].length - 1, owner);
       }
+    }
+    // A function that is itself a partial function: `def clubEndpoint(…): AuthEndpoint[F] = { case req @ GET -> Root asAuthed _ => … }`.
+    for (const d of decls) {
+      if (d.kind !== "def" || !code[d.start]!.includes("=")) continue;
+      const at = partialFunctionBody(code, d);
+      if (at) collect(at.line, at.col, ownerAt(d.start));
     }
   }
   if (facts) {
-    if (hasRouter) readRouterMounts(code, kept, ownerAt, constants, facts);
-    readRelays(code, kept, decls, ownerAt, facts);
+    const file = readImports(kept);
+    const declared = new Set(decls.map((d) => d.name));
+    const sent = new Set<string>();
+    /** The callees a name stands for in the function at `line`: a local val is its right-hand side's callees; an imported function its object's. */
+    const calleesOf = (callee: string, line: number, seen: Set<string>): string[] => {
+      const fn = innermost("def", line);
+      const dot = callee.indexOf(".");
+      const head = dot < 0 ? callee : callee.slice(0, dot);
+      const local = fn && /^[a-z]/.test(head) ? valsOf(fn).get(head) : undefined;
+      if (local && fn) {
+        if (dot < 0) {
+          const owner = routesValOwner(fn, head);
+          const out: string[] = [];
+          if (routesVals.has(owner)) out.push(owner);
+          // A router written in the val mounts its own pairs where it is written.
+          if (/\bRouter\s*(?:\[[^\]\n]*\])?\s*\(/.test(local.rhs) || HOLDS_ROUTES_RE.test(local.rhs)) return out;
+          if (!seen.has(owner) && seen.size < 4) {
+            seen.add(owner);
+            for (const inner of mountCallees(local.rhs)) if (!/\.of$/.test(inner)) out.push(...calleesOf(inner, local.decl.start, seen));
+          }
+          return out;
+        }
+        // `club.routes` where `val club = new ClubRoutes(x)`: the type's member.
+        const made = /^\s*(?:new\s+)?([A-Z]\w*)\s*(?:\[[^\]\n]*\])?\s*\(/.exec(local.rhs);
+        if (made) return [`${made[1]}.${callee.slice(dot + 1)}`];
+        return [callee];
+      }
+      if (dot < 0 && /^[a-z]/.test(callee) && !declared.has(callee)) {
+        const from = file.named.get(callee);
+        if (from) return [`${from}.${callee}`];
+        if (file.wildcards.length > 0 && file.wildcards.length <= 4) return file.wildcards.map((o) => `${o}.${callee}`);
+      }
+      return [callee];
+    };
+    /** The names a function's mounts and compositions use, by function: a composition val none of them names is what the function hands on. */
+    const mentioned = new Set<string>();
+    const emit = (line: number, callee: string, prefix: string): void => {
+      const owner = ownerAt(line);
+      const around = innermost("def", line);
+      if (around) mentioned.add(`${around.start}:${callee}`);
+      for (const target of calleesOf(callee, line, new Set())) {
+        // A function never mounts itself, nor the bare name of its own method (`endpoints` in `Club.endpoints`).
+        if (target === owner || (owner !== null && target === owner.slice(owner.lastIndexOf(".") + 1))) continue;
+        const key = `${owner ?? ""}|${target}|${prefix}`;
+        if (sent.has(key)) continue;
+        sent.add(key);
+        const call: RouterCall = { callee: target, prefix, relative: owner !== null, guards: [] };
+        facts.push({ kind: ROUTER_CALL, line: line + 1, ...(owner ? { owner } : {}), data: call });
+      }
+    };
+    if (hasRouter) readRouterMounts(code, kept, constants, emit);
+    // A `val all = a <+> b` waits for the function to say what it does with `all`.
+    const localValAt = (line: number): string | null => {
+      const fn = innermost("def", line);
+      const val = fn ? innermost("val", line) : null;
+      return fn && val && val.start > fn.start && valsOf(fn).get(val.name)?.decl === val ? `${fn.start}:${val.name}` : null;
+    };
+    const waiting = readCompositions(code, kept, emit, localValAt);
+    readRelays(code, kept, decls, ownerAt, emit);
+    for (const [key, calls] of waiting) if (!mentioned.has(key)) for (const c of calls) emit(c.line, c.callee, "");
+    // A local routes val nothing in its function mounts is what the function hands on.
+    for (const [valOwner, { fn, owner }] of routesVals) {
+      if ([...sent].some((k) => k.includes(`|${valOwner}|`))) continue;
+      const key = `${owner}|${valOwner}|`;
+      if (sent.has(key)) continue;
+      sent.add(key);
+      facts.push({ kind: ROUTER_CALL, line: fn.start + 1, owner, data: { callee: valOwner, prefix: "", relative: true, guards: [] } satisfies RouterCall });
+    }
   }
   return routes;
+}
+
+/** The `{` that opens a function body made of `case` rows: `def f(x: Int): AuthEndpoint[F] = { case … }`. */
+function partialFunctionBody(code: readonly string[], d: Decl): { line: number; col: number } | null {
+  let depth = 0;
+  let eq: { line: number; col: number } | null = null;
+  for (let i = d.start; i < Math.min(d.end, d.start + 12, code.length) && !eq; i++) {
+    const line = code[i]!;
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c]!;
+      if (ch === "(" || ch === "[" || ch === "{") {
+        if (ch === "{" && depth === 0) return null;
+        depth++;
+      } else if (ch === ")" || ch === "]" || ch === "}") depth--;
+      else if (depth === 0 && ch === "=" && line[c + 1] !== ">" && line[c + 1] !== "=" && !"<>!=".includes(line[c - 1] ?? " ")) {
+        eq = { line: i, col: c + 1 };
+        break;
+      }
+    }
+  }
+  if (!eq) return null;
+  for (let i = eq.line; i < Math.min(code.length, eq.line + 3); i++) {
+    const rest = code[i]!.slice(i === eq.line ? eq.col : 0);
+    if (/^\s*$/.test(rest)) continue;
+    const m = /^\s*\{/.exec(rest);
+    if (!m) return null;
+    const col = (i === eq.line ? eq.col : 0) + m[0].length - 1;
+    const after = rest.slice(m[0].length);
+    if (/^\s*case\s/.test(after)) return { line: i, col };
+    if (!/^\s*$/.test(after)) return null;
+    for (let j = i + 1; j < Math.min(code.length, i + 4); j++) {
+      if (/^\s*$/.test(code[j]!)) continue;
+      return /^\s*case\s/.test(code[j]!) ? { line: i, col } : null;
+    }
+    return null;
+  }
+  return null;
+}
+
+/** The functions a file imports by name (`import league.routes.ClubRoutes.clubRoutes` → `clubRoutes` from `ClubRoutes`) and the objects it imports everything from. */
+function readImports(kept: readonly string[]): { named: Map<string, string>; wildcards: string[] } {
+  const named = new Map<string, string>();
+  const wildcards: string[] = [];
+  for (let i = 0; i < kept.length; i++) {
+    if (!kept[i]!.startsWith("import ")) continue;
+    let stmt = kept[i]!;
+    for (let j = i + 1; j < Math.min(kept.length, i + 8) && (stmt.split("{").length > stmt.split("}").length); j++) stmt += " " + kept[j]!.trim();
+    const m = /^import\s+([\w.]+)\.(?:\{([^}]*)\}|(\w+))\s*$/.exec(stmt.trim());
+    if (!m) continue;
+    const obj = m[1]!.slice(m[1]!.lastIndexOf(".") + 1);
+    if (!/^[A-Z]/.test(obj)) continue;
+    const names = m[2] !== undefined ? m[2].split(",") : [m[3]!];
+    for (const n of names) {
+      const sel = /^\s*(\w+)(?:\s*=>\s*(\w+))?\s*$/.exec(n);
+      if (!sel) continue;
+      if (sel[1] === "_") wildcards.push(obj);
+      else if (/^[a-z]/.test(sel[1]!)) named.set(sel[2] ?? sel[1]!, obj);
+    }
+  }
+  return { named, wildcards };
+}
+
+/** `a <+> b <+> c`: every operand that is a plain name or call hands its routes on at no prefix; the routes blocks written inline are the function's own. */
+function readCompositions(
+  code: readonly string[],
+  kept: readonly string[],
+  emit: (line: number, callee: string, prefix: string) => void,
+  localValAt: (line: number) => string | null,
+): Map<string, Array<{ line: number; callee: string }>> {
+  const waiting = new Map<string, Array<{ line: number; callee: string }>>();
+  if (!code.some((l) => l.includes("<+>"))) return waiting;
+  const flat = code.join("\n");
+  const flatKept = kept.join("\n");
+  const lineAt: number[] = [];
+  for (let i = 0, off = 0; i < code.length; i++) {
+    lineAt.push(off);
+    off += code[i]!.length + 1;
+  }
+  const lineOf = (at: number): number => {
+    let lo = 0;
+    let hi = lineAt.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineAt[mid]! <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  // A `<+>` inside a `Router(…)` pair is part of that pair's mount, at the pair's prefix.
+  const routerSpans: Array<[number, number]> = [];
+  if (flat.includes("Router")) {
+    for (const m of flat.matchAll(ROUTER_RE)) {
+      const open = m.index! + m[0].length - 1;
+      const close = closeOfText(flat, open);
+      if (close !== null) routerSpans.push([open, close]);
+    }
+  }
+  const seen = new Set<number>();
+  for (let at = flat.indexOf("<+>"); at >= 0; at = flat.indexOf("<+>", at + 3)) {
+    if (routerSpans.some(([open, close]) => at > open && at < close)) continue;
+    const bounds = operandBounds(flat, at);
+    if (!bounds) continue;
+    for (const [from, to] of [bounds.left, bounds.right]) {
+      if (seen.has(from)) continue;
+      seen.add(from);
+      const operand = flatKept.slice(from, to);
+      if (HOLDS_ROUTES_RE.test(operand) || /\bRouter\b|\bcase\s/.test(operand)) continue;
+      const line = lineOf(from);
+      const val = localValAt(line);
+      for (const callee of mountCallees(operand)) {
+        if (val) (waiting.get(val) ?? waiting.set(val, []).get(val)!).push({ line, callee });
+        else emit(line, callee, "");
+      }
+    }
+  }
+  return waiting;
 }
 
 /** The `case Method -> Path =>` rows of one `HttpRoutes.of { … }` block. */
@@ -303,7 +631,7 @@ function casesOf(
     const verbs = m[1]!.replace(/[()\s]/g, "").split("|");
     if (verbs.some((v) => !VERBS.has(v))) continue;
     const queryAt = topLevel(m[2]!, (t, i) => (t.startsWith(":?", i) ? 2 : 0))[0];
-    const pathText = (queryAt === undefined ? m[2]! : m[2]!.slice(0, queryAt)).replace(/\s+as\s+\w+\s*$/, "");
+    const pathText = (queryAt === undefined ? m[2]! : m[2]!.slice(0, queryAt)).replace(/\s+as(?:Authed)?\s+\w+\s*$/, "");
     const path = parsePath(pathText, constants);
     if (!path) continue;
     const params: RouteParamInfo[] = path.params.map((p) => inferredParam(p.name, p.type, path.path, "route"));
@@ -327,16 +655,34 @@ function casesOf(
   return routes;
 }
 
+/** A router key written as a string template: its literal leading segments, a segment with a value in it as `:name`; undefined when the first segment is not known. */
+function keyTemplate(expr: string, constants: ReadonlyMap<string, string>): string | undefined {
+  let template = "";
+  const cuts = topLevel(expr, (t, i) => (t[i] === "+" ? 1 : 0));
+  const terms = [...cuts, expr.length].map((cut, k) => expr.slice(k === 0 ? 0 : cuts[k - 1]! + 1, cut));
+  for (const term of terms) {
+    const t = term.trim();
+    let m: RegExpExecArray | null;
+    if ((m = /^"([^"\n]*)"$/.exec(t))) template += m[1];
+    else if ((m = /^s"([^"\n]*)"$/.exec(t))) template += m[1]!.replace(/\$\{([^}]*)\}|\$(\w+)/g, (_x, a: string | undefined, b: string | undefined) => `{${/(\w+)\W*$/.exec(a ?? b ?? "")?.[1] ?? "value"}}`);
+    else if (/^[A-Za-z_]\w*$/.test(t) && constants.has(t)) template += constants.get(t)!;
+    else if ((m = /(\w+)\s*$/.exec(t))) template += `{${m[1]}}`;
+    else return undefined;
+  }
+  const segments = template.split("/").filter(Boolean);
+  if (segments.length === 0 || segments[0]!.includes("{")) return template.includes("{") ? undefined : template;
+  return segments.map((seg) => (seg.includes("{") ? `:${/\{(\w+)\}/.exec(seg)![1]}` : seg)).join("/");
+}
+
 /**
  * `Router("/clubs" -> ClubRoutes(x), "matches" -> routes)`: one `router-call` per call the right-hand side names, at the
  * mount's prefix; a `Router(…)` written inside a pair mounts under that pair's prefix.
  */
-function readRouterMounts(code: readonly string[], kept: readonly string[], ownerAt: (i: number) => string | null, constants: ReadonlyMap<string, string>, facts: RouteFact[]): void {
+function readRouterMounts(code: readonly string[], kept: readonly string[], constants: ReadonlyMap<string, string>, emit: (line: number, callee: string, prefix: string) => void): void {
   const handled = new Set<string>();
   const mount = (line: number, open: number, outer: string): void => {
     const close = closeOf(code, line, open);
     if (!close) return;
-    const owner = ownerAt(line);
     const rows: string[] = [];
     for (let l = line; l <= close.line; l++) {
       const from = l === line ? open + 1 : 0;
@@ -354,18 +700,18 @@ function readRouterMounts(code: readonly string[], kept: readonly string[], owne
     let from = 0;
     for (const cut of [...cuts, body.length]) {
       const pair = body.slice(from, cut);
-      const arrow = /^\s*(?:"([^"\n]*)"|`?([A-Za-z_]\w*)`?)\s*(?:->|→)\s*([\s\S]+)$/.exec(pair);
-      const rhsAt = from + (arrow ? pair.length - arrow[3]!.length : 0);
+      const tuple = /^\s*\(\s*("[^"\n]*")\s*,\s*([\s\S]+?)\s*\)\s*$/.exec(pair);
+      const keyed = tuple ? null : topLevel(pair, (t, k) => (t.startsWith("->", k) ? 2 : t.startsWith("→", k) ? 1 : 0))[0];
+      const arrow = tuple ? { key: tuple[1]!, rhs: tuple[2]! } : keyed === undefined || keyed === null ? null : { key: pair.slice(0, keyed).trim(), rhs: pair.slice(keyed + (pair[keyed] === "→" ? 1 : 2)).trim() };
+      const rhsAt = from + (arrow ? pair.lastIndexOf(arrow.rhs) : 0);
+      const pairLine = locate(from).line;
       from = cut + 1;
-      // The key is a literal or a `val` naming one (`prefixPath -> routes`); any other expression mounts nowhere known.
-      const key = arrow ? arrow[1] ?? constants.get(arrow[2]!) : undefined;
+      // The key is a literal, a `val` naming one, or a template whose leading segments are literal; any other expression mounts nowhere known.
+      const key = arrow ? keyTemplate(arrow.key.replace(/^`(\w+)`$/, "$1"), constants) : undefined;
       if (!arrow || key === undefined) continue;
       const prefix = outer ? joinRoutePrefix(outer, key) : key;
-      for (const callee of mountCallees(arrow[3]!)) {
-        const call: RouterCall = { callee, prefix, relative: owner !== null, guards: [] };
-        facts.push({ kind: ROUTER_CALL, line: line + 1, ...(owner ? { owner } : {}), data: call });
-      }
-      for (const n of arrow[3]!.matchAll(ROUTER_RE)) {
+      for (const callee of mountCallees(arrow.rhs)) emit(pairLine, callee, prefix);
+      for (const n of arrow.rhs.matchAll(ROUTER_RE)) {
         const at = locate(rhsAt + n.index!);
         const key = `${at.line}:${at.col}`;
         if (handled.has(key)) continue;
@@ -385,22 +731,17 @@ function readRouterMounts(code: readonly string[], kept: readonly string[], owne
 }
 
 /** `def apply(...): HttpRoutes[F] = new ClubRoutes[F](...).routes`, `def matches: HttpRoutes[F] = MatchRoutes(x)` — a function that only hands another's router on. */
-function readRelays(code: readonly string[], kept: readonly string[], decls: readonly Decl[], ownerAt: (i: number) => string | null, facts: RouteFact[]): void {
+function readRelays(code: readonly string[], kept: readonly string[], decls: readonly Decl[], ownerAt: (i: number) => string | null, emit: (line: number, callee: string, prefix: string) => void): void {
   for (const d of decls) {
     if (d.kind !== "def") continue;
     const head = code.slice(d.start, Math.min(d.end, d.start + 8)).join("\n");
     const eq = head.search(/=(?!>)/);
     if (!/\b(?:HttpRoutes|AuthedRoutes)\s*\[/.test(eq < 0 ? head : head.slice(0, eq))) continue;
-    const body = kept.slice(d.start, Math.min(d.end, d.start + 12)).join("\n");
-    if (/\b(?:HttpRoutes|AuthedRoutes|ContextRoutes)\.of\b|\bRouter\b/.test(body)) continue;
+    const body = kept.slice(d.start, Math.min(d.end, d.start + 60)).join("\n");
+    if (HOLDS_ROUTES_RE.test(body) || /\bRouter\b/.test(body)) continue;
     const rhs = body.slice(body.search(/=(?!>)/) + 1);
-    const owner = ownerAt(d.start);
-    if (!owner) continue;
-    for (const callee of mountCallees(rhs)) {
-      if (callee === owner) continue;
-      const call: RouterCall = { callee, prefix: "", relative: true, guards: [] };
-      facts.push({ kind: ROUTER_CALL, line: d.start + 1, owner, data: call });
-    }
+    if (!ownerAt(d.start)) continue;
+    for (const callee of mountCallees(rhs)) emit(d.start, callee, "");
   }
 }
 
@@ -437,6 +778,12 @@ export const http4sRouterResolver: RouteResolver = {
   consumes: [ROUTER_CALL],
   resolve(analyses: FileAnalysis[]): void {
     const project = new Map(analyses.map((a) => [a.filePath, a.projectId]));
+    // The rows of router functions, by identity: a row that comes out of the pass as the same object was left as written.
+    const written = new Map<RouteInfo, string>();
+    for (const a of analyses) {
+      if (a.language !== "scala") continue;
+      for (const r of a.routes) if (r.owner?.startsWith("fn:")) written.set(r, r.owner.slice(3));
+    }
     resolveRouterFunctions(analyses, {
       unitOf: (f) => f,
       target(callee, caller, keysNamed) {
@@ -474,5 +821,27 @@ export const http4sRouterResolver: RouteResolver = {
         return null;
       },
     });
+    markUnmountedTwins(analyses, written);
   },
 };
+
+/**
+ * Two router functions nothing mounts, in two files, can state one method and path (`GET /players` in a scouting and an
+ * academy router): as written each is only the tail of a path nothing completes, and the route map would keep one. Those
+ * rows say so (`prefixUnresolved`), which keeps them apart; a row that was placed, or has no twin, is left alone.
+ */
+function markUnmountedTwins(analyses: readonly FileAnalysis[], written: ReadonlyMap<RouteInfo, string>): void {
+  const groups = new Map<string, Array<{ file: string; row: RouteInfo; owner: string }>>();
+  for (const a of analyses) {
+    for (const row of a.routes) {
+      const owner = written.get(row);
+      if (owner === undefined) continue;
+      const key = `${a.projectId ?? ""} ${row.httpMethod ?? ""} ${row.path}`;
+      (groups.get(key) ?? groups.set(key, []).get(key)!).push({ file: a.filePath, row, owner });
+    }
+  }
+  for (const rows of groups.values()) {
+    if (new Set(rows.map((r) => r.file)).size < 2) continue;
+    for (const { row, owner } of rows) row.prefixUnresolved ??= `mount:${owner}`;
+  }
+}
