@@ -52,6 +52,15 @@ describe("a private class outside its file", () => {
     expect(of("cache/Pantry.java")).toEqual(["cache/Pantry.java"]);
   });
 
+  it("a Kotlin class with a private constructor is a public class (real-repo FP)", async () => {
+    const f = {
+      "league/Fixtures.kt": "package com.example.league\n\nclass Fixtures private constructor() {\n  companion object {\n    fun default(): Fixtures = Fixtures()\n  }\n}\n",
+      "league/Season.kt": "package com.example.league\n\nclass Season {\n  fun open() { Fixtures.default() }\n}\n",
+    };
+    const links = buildSymbolLinks(await analyzeEach(f, { language: "kotlin" }));
+    expect(links.filter((l) => l.sourceFile === "league/Season.kt" && l.callName === "Fixtures.default").map((l) => l.targetFile)).toEqual(["league/Fixtures.kt"]);
+  });
+
   it("keeps its own file's reference to it", async () => {
     const a = await analyzeEach(files, { language: "java" });
     const own = buildSymbolLinks(a).filter((l) => l.sourceFile === "cache/Pantry.java").map((l) => `${l.callName} -> ${l.targetFile}`);

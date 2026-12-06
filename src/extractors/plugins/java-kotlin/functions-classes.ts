@@ -829,7 +829,16 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
   private getVisibility(
     node: Node,
   ): "public" | "private" | "protected" | null {
-    return sharedGetVisibility(node);
+    // The declaration's own modifiers, never its primary constructor's (`class Club private constructor()` is a public class).
+    const mods = node.children.find((c) => c?.type === "modifiers");
+    if (mods) {
+      for (const m of mods.children) {
+        const word = m?.text;
+        if (word === "public" || word === "private" || word === "protected") return word;
+      }
+      return null;
+    }
+    return node.children.some((c) => c?.type === "primary_constructor") ? null : sharedGetVisibility(node);
   }
 }
 
