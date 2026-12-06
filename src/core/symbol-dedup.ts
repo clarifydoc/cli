@@ -180,14 +180,23 @@ export function symbolLinkKey(link: SymbolLink): string {
   ].join("::");
 }
 
-function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: readonly SymbolLink[]): SymbolLink[] {
+/**
+ * `dedupSymbolLinks` that keeps two calls apart unless they are exact copies: the same link key AND the same
+ * source line, raw call name and target line. For links whose `viaType` was dropped (it kept two call sites apart);
+ * the returned array is not a base for `dedupSymbolLinksAppend`.
+ */
+export function dedupExactSymbolLinks(links: SymbolLink[]): SymbolLink[] {
+  return dedupInto([], new Map(), links, (l) => `${symbolLinkKey(l)}::${l.sourceLine}::${l.callName}::${l.targetLine}`);
+}
+
+function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: readonly SymbolLink[], keyOf: (l: SymbolLink) => string = symbolLinkKey): SymbolLink[] {
   for (const link of links) {
     // Include sourceSymbol so distinct callers (e.g. route handler vs.
     // helper function in the same file) don't get collapsed into one edge.
     // The normalization on callName is the only loosening over the upstream
     // dedup — it catches case/punctuation variants pointing at the same
     // target symbol from the same caller.
-    const key = symbolLinkKey(link);
+    const key = keyOf(link);
 
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
@@ -216,7 +225,7 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
     }
     result[existingIdx] = kept;
   }
-  SEEN.set(result, { length: result.length, seen });
+  if (keyOf === symbolLinkKey) SEEN.set(result, { length: result.length, seen });
   return result;
 }
 

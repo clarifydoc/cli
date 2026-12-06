@@ -212,6 +212,20 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     expect(joined.some((l) => "viaType" in l)).toBe(false);
   });
 
+  it("keeps two calls of one caller on two lines that reach one inherited method through two subclasses", () => {
+    const base = {
+      sourceFile: "src/Kickoff.java", sourceSymbol: "Kickoff.makeNode", callName: "setType",
+      targetFile: "src/Node.java", targetSymbol: "Node.setType", targetLine: 40, confidence: "INFERRED" as const, strategy: "injection" as const,
+    };
+    const links: SymbolLink[] = [
+      { ...base, sourceLine: 969, viaType: "MatchNode", viaTypeFile: "src/MatchNode.java" },
+      { ...base, sourceLine: 975, viaType: "RefereeNode", viaTypeFile: "src/RefereeNode.java" },
+      { ...base, sourceLine: 975, viaType: "RefereeNode", viaTypeFile: "src/RefereeNode.java" },
+    ];
+    const joined = joinInheritedAndHttpLinks(links, [], []);
+    expect(joined.map((l) => l.sourceLine)).toEqual([969, 975]);
+  });
+
   it("lists a call once when an HTTP link exists but matches no subclass, and keeps the retargeted one apart", () => {
     const base = {
       sourceFile: "web/Club.vue", sourceSymbol: "load", sourceLine: 9, callName: "api.getAll",

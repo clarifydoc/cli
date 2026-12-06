@@ -4,7 +4,7 @@ import { isSpecJoin } from "../types/analysis.js";
 import type { ApiRouteLink, FileAnalysis, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
 import { queueHoleKey } from "./data-access-graph.js";
 import { keyOf } from "./symbol-graph.js";
-import { dedupSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
+import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { requiresServiceTie } from "../extractors/registry.js";
 
 /**
@@ -427,12 +427,13 @@ export function moveInheritedCallsToSubclasses(
  * The finished call links joined with the HTTP-pass links and the inherited-call copies, each link listed once.
  * Moving an inherited call retargets it and drops `viaType`, which can make two links alike that the dedupe key
  * had kept apart (one call reached on two subclasses, neither with a request of its own): the whole list is
- * deduped then; otherwise only what is appended is.
+ * then cleared of exact copies only (same line, call name and target line: two calls on two lines stay two);
+ * otherwise only what is appended is deduped.
  */
 export function joinInheritedAndHttpLinks(links: SymbolLink[], httpLinks: readonly SymbolLink[], analyses: readonly FileAnalysis[]): SymbolLink[] {
   const hadViaType = links.some((l) => l.viaType);
   const inherited = moveInheritedCallsToSubclasses(links, httpLinks, analyses);
-  if (hadViaType) return dedupSymbolLinks([...links, ...inherited, ...httpLinks]);
+  if (hadViaType) return dedupExactSymbolLinks([...links, ...inherited, ...httpLinks]);
   return httpLinks.length > 0 ? dedupSymbolLinksAppend(links, [...inherited, ...httpLinks]) : links;
 }
 
