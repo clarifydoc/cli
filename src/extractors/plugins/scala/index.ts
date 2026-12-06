@@ -1,7 +1,7 @@
 import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo, RouteInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
-import { closeOf } from "../shared/code-lines.js";
+import { closeOf, window } from "../shared/code-lines.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { boundedType, dropLetterBounds } from "../shared/type-parameter-bounds.js";
@@ -23,7 +23,28 @@ import {
   scalaDiCallPatterns,
   scalaInitializerType,
   scalaAppliedType,
+  scalaFactoryType,
 } from "./di.js";
+
+/**
+ * Whether the statement that starts on line `i` goes on past what its first line shows: a chain or operator on the next
+ * code line, or, where a call opened on the line wraps its arguments over more, whatever follows its closing bracket.
+ */
+function statementContinues(lines: readonly string[], i: number): boolean {
+  const first = codeOf(lines[i]!);
+  const opens: number[] = [];
+  for (let c = 0; c < first.length; c++) {
+    if (first[c] === "(" || first[c] === "[") opens.push(c);
+    else if (first[c] === ")" || first[c] === "]") opens.pop();
+  }
+  if (opens.length === 0) return continuedBelow(lines, i);
+  const { code } = window(lines as string[], i, 40);
+  const end = closeOf(code, opens[0]!);
+  if (end < 0) return true;
+  const closedOn = i + (code.slice(0, end).match(/\n/g)?.length ?? 0);
+  const tail = code.slice(end).split("\n")[0]!;
+  return tail.trim() !== "" || continuedBelow(lines, closedOn);
+}
 
 /** Words after which a name followed by `{` or `:` is a declaration or a type, not a call. */
 /** A renaming import selector's arrow: `Club => Team`, Scala 3's `Club as Team`. */
@@ -354,6 +375,29 @@ function memberOf(m: RegExpMatchArray, type: string | null): PropertyInfo {
   return prop;
 }
 
+/** A `val name =` whose initializer starts below, its head perhaps alone on the line (`val all = NonEmptyList⏎    .of[Column[_]](…)`). */
+const WRAPPED_INITIALIZER = new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*([A-Z]\w*)?\s*$`);
+
+/**
+ * The fields of `cls` whose library-factory initializer starts below the `val name =` line (the line patterns read only
+ * a head on the line itself): typed as `scalaFactoryType` reads the joined lines, when the call closes and nothing
+ * follows it.
+ */
+function wrappedFactoryProperties(lines: readonly string[], cls: ClassInfo): void {
+  for (let i = cls.line; i < Math.min(cls.endLine, lines.length); i++) {
+    const m = WRAPPED_INITIALIZER.exec(lines[i]!);
+    if (!m || cls.properties.some((p) => p.name === m[4])) continue;
+    const { raw, code } = window(lines as string[], i + 1, 40);
+    const type = scalaFactoryType(`${m[5] ?? ""} ${raw}`.replace(/\s+/g, " ").trim());
+    const open = type ? code.indexOf("(", code.search(/\bof\b/)) : -1;
+    const end = open < 0 ? -1 : closeOf(code, open);
+    if (!type || end < 0) continue;
+    const closedOn = i + 1 + (code.slice(0, end).match(/\n/g)?.length ?? 0);
+    if (code.slice(end).split("\n")[0]!.trim() !== "" || continuedBelow(lines, closedOn)) continue;
+    cls.properties.push(memberOf(m, type));
+  }
+}
+
 export const scalaSpec: RegexLangSpec = {
   language: "scala",
   keywordsCaseSensitive: true,
@@ -431,6 +475,18 @@ export const scalaSpec: RegexLangSpec = {
         return prop;
       },
     },
+    {
+      // Unannotated, built by a library factory (`val all = NonEmptyList.of[Column[_]](a, b)`): the field is the factory's
+      // type. The call may wrap over lines; one with a chain below is dropped with the other inferred members.
+      pattern: INITIALIZED_MEMBER,
+      build: (m) => {
+        const type = scalaFactoryType(m[5]!.trim());
+        if (!type) return null;
+        const prop = memberOf(m, type);
+        INFERRED_MEMBERS.add(prop);
+        return prop;
+      },
+    },
   ],
 
   parseParam: parseScalaParam,
@@ -486,10 +542,11 @@ export const scalaSpec: RegexLangSpec = {
         if (!INFERRED_MEMBERS.has(p)) return true;
         const re = new RegExp(String.raw`\b(?:val|var)\s+${p.name}\s*=`);
         for (let i = cls.line; i < Math.min(cls.endLine, lines.length); i++) {
-          if (re.test(lines[i]!)) return !continuedBelow(lines, i);
+          if (re.test(lines[i]!)) return !statementContinues(lines, i);
         }
         return true;
       });
+      wrappedFactoryProperties(lines, cls);
       for (const p of cls.properties) {
         const q = p.qualifier ?? namedQualifier(p.decorators);
         if (q) p.qualifier = q;

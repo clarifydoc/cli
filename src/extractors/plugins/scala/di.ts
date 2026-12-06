@@ -196,6 +196,16 @@ export function scalaAppliedType(rhs: string): string | null {
   return wholeCall(rhs, /^([A-Z]\w*)\s*(?:\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(/)?.[1] ?? null;
 }
 
+/**
+ * The type a factory call's head states: `NonEmptyList.of[Column[_]](` → `NonEmptyList[Column[_]]`, `Chain.of(` → `Chain`. By
+ * convention `Type.of[A](…)` builds a `Type[A]`; the call may wrap over lines, and a chain after it is the caller's check
+ * (`continuedBelow`). Core keeps the type for an overload's argument only, as any member's declared type.
+ */
+export function scalaFactoryType(rhs: string): string | null {
+  const m = /^([A-Z]\w*)\s*\.\s*of\s*(?:\[((?:[^\[\]]|\[(?:[^\[\]]|\[[^\]]*\])*\])*)\])?\s*\(/.exec(rhs.replace(/\/\/.*$/, "").trim());
+  return m ? (m[2] ? `${m[1]}[${m[2]}]` : m[1]!) : null;
+}
+
 /** The head match of `rhs` (comment stripped) when the whole text is exactly one call opened by `head`'s last character; else null. */
 function wholeCall(rhs: string, head: RegExp): RegExpExecArray | null {
   const text = rhs.replace(/\/\/.*$/, "").trim();

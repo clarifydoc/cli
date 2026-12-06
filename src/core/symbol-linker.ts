@@ -5913,6 +5913,9 @@ function buildMemberTypes(
     importedLibraryAt(typeName, consumerFile) ? null :
     (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName))?.fileLocal ? consumerFile : null) ??
     importedDecl(typeName, consumerFile) ??
+    // The consumer's own declaration of the name (a class nested in its object, beside a namesake of another file) is the
+    // type its name means there, as `typeFileForInner` reads it; not where one type spans files (partial classes, Go).
+    (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName)) && !declAt.get(memberKey(consumerFile, typeName))!.extension && !typesSpanFiles(languageOfFile.get(consumerFile)) ? consumerFile : null) ??
     pickDefinition(typeName, declaredFirst(typeName, inSpace((classToFiles.get(typeName) ?? []).filter((f) => !confinedAway(typeName, consumerFile, f) && ((f === consumerFile && !(skipOwnLocal && declAt.get(memberKey(f, typeName))?.fileLocal)) || !declAt.get(memberKey(f, typeName))?.fileLocal || closureOf(consumerFile).has(f))), consumerFile)), consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
 
   // One type declared across several files of a directory — a Go struct
