@@ -9519,15 +9519,15 @@ function namesakesByPosition(
   return hit;
 }
 
-/** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`; of overloads, the one holding `line` when given. */
+/** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`; of overloads, the one holding the line of the call being resolved (`ctx.callAt`). */
 function findEnclosingCallable(
   ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
-  line = ctx.callAt?.symbol === sourceSymbol ? ctx.callAt.line : undefined,
 ): FileAnalysis["functions"][number] | null {
   const fn = functionsNamed(ctx, analysis).get(sourceSymbol)?.[0];
   if (fn) return fn;
+  const line = ctx.callAt?.symbol === sourceSymbol ? ctx.callAt.line : undefined;
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
     const method = classMethodsNamed(ctx, analysis).get(sourceSymbol.slice(0, dot))?.get(sourceSymbol.slice(dot + 1));
