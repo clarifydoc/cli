@@ -95,6 +95,17 @@ inline int outside() { return 2; }
     expect(a.functions.map((f) => [f.name, f.namespace])).toEqual([["inside", "league"], ["outside", undefined]]);
   });
 
+  it("opens no namespace for the standard-library or toolkit macros", () => {
+    const a = read(`QT_BEGIN_NAMESPACE
+inline int inside() { return 1; }
+QT_END_NAMESPACE
+STD_BEGIN_NAMESPACE
+inline int inner() { return 2; }
+STD_END_NAMESPACE
+`, "src/toolkit.h");
+    expect(a.functions.map((f) => [f.name, f.namespace])).toEqual([["inside", undefined], ["inner", undefined]]);
+  });
+
   it("leaves an inline-namespace macro alone", () => {
     const a = read(`namespace league {
 LEAGUE_NAMESPACE_BEGIN

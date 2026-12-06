@@ -619,6 +619,26 @@ function newStub(name: string, namespace: string | undefined, first: FunctionInf
 }
 
 /**
+ * The text of a line before its body's `{`: scope openers in front (`namespace league {`, `extern "C++" {`) are skipped, and a
+ * brace inside parentheses or angle brackets is no body.
+ */
+function definitionHead(line: string): string {
+  let from = 0;
+  for (let m: RegExpExecArray | null; (m = /^\s*(?:(?:inline\s+)?namespace(?:\s+[\w:]+)?|extern\s*"[^"]*")\s*\{/.exec(line.slice(from))); ) from += m[0].length;
+  let round = 0;
+  let angle = 0;
+  for (let c = from; c < line.length; c++) {
+    const ch = line[c]!;
+    if (ch === "(") round++;
+    else if (ch === ")" && round > 0) round--;
+    else if (ch === "<" && /[\w>]/.test(line[c - 1] ?? "")) angle++;
+    else if (ch === ">" && angle > 0 && line[c - 1] !== "-") angle--;
+    else if (ch === "{" && round === 0 && angle === 0) return line.slice(from, c);
+  }
+  return line.slice(from);
+}
+
+/**
  * The scope qualifying the definition of `name` on its declaration line, template
  * arguments left off — `User` in `std::string User::displayName() const {`,
  * `Outer::Inner` in `Outer::Inner::run(`, `Stack` in `Stack<T>::push(` — or null
@@ -627,8 +647,7 @@ function newStub(name: string, namespace: string | undefined, first: FunctionInf
  */
 export function outOfLineOwner(line: string, name: string): string | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\~]/g, "\\$&");
-  const brace = line.indexOf("{");
-  const head = brace >= 0 ? line.slice(0, brace) : line;
+  const head = definitionHead(line);
   const m = new RegExp(`(?:^|[^\\w:])((?:[A-Za-z_]\\w*(?:<[^<>;()]*>)?\\s*::\\s*)+)${escaped}\\s*\\(`).exec(head);
   if (!m) return null;
   const segments = m[1]!.split("::").map((s) => s.replace(/<.*$/s, "").trim()).filter(Boolean);
@@ -773,7 +792,7 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
   const out: Array<string | undefined> = new Array(lines.length);
   if (!lines.some((l) => /\bnamespace\b|_BEGIN_NAMESPACE\b/.test(l))) return out;
   const stack: Array<string | null> = [];
-  // The stack depths a macro opened (`FMT_BEGIN_NAMESPACE`): the lowercase prefix names the namespace, `…_END_NAMESPACE` closes it.
+  // The stack depths a macro opened (`LEAGUE_BEGIN_NAMESPACE`): the lowercase prefix names the namespace, `…_END_NAMESPACE` closes it.
   const macroDepths: number[] = [];
   let pending: string | null | undefined;
   let comment = false;
@@ -819,10 +838,10 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
 }
 
 /**
- * A line that is a macro opening a namespace, `FMT_BEGIN_NAMESPACE`, read as `namespace fmt {` (the prefix, lowercased), and
- * the macro closing it. An inline-namespace macro (`ABSL_NAMESPACE_BEGIN` inside `namespace absl`) names no namespace.
+ * A line that is a macro opening a namespace, `LEAGUE_BEGIN_NAMESPACE`, read as `namespace league {` (the prefix, lowercased), and
+ * the macro closing it. An inline-namespace macro (`LEAGUE_NAMESPACE_BEGIN` inside `namespace league`) names no namespace.
  */
-const MACRO_NAMESPACE = /^\s*([A-Z][A-Z0-9]*)_BEGIN_NAMESPACE\s*(?:\/\/.*)?$/;
+const MACRO_NAMESPACE = /^\s*(?!STD_|QT_)([A-Z][A-Z0-9]*)_BEGIN_NAMESPACE\s*(?:\/\/.*)?$/;
 const MACRO_NAMESPACE_END = /^\s*[A-Z][A-Z0-9]*_END_NAMESPACE\s*(?:\/\/.*)?$/;
 
 /** `namespace app {` / `namespace app::detail {` — names that qualify free functions (an alias, `namespace lib = app;`, names none here). */

@@ -95,6 +95,9 @@ int Local::value() const {
     // (real-repo FP) a qualified call in a one-line body is a call, not a definition
     expect(outOfLineOwner("void clear_child(int i) { Chassis::clear_child(3, i); }", "clear_child")).toBeNull();
     expect(outOfLineOwner("void Car::clear(int i) { Chassis::clear(i); }", "clear")).toBe("Car");
+    // a definition after a scope opener on the same line, keeps its owner
+    expect(outOfLineOwner('extern "C++" { int league::Car::stop() { return 1; } }', "stop")).toBe("league::Car");
+    expect(outOfLineOwner("namespace league { int Car::stop() { return 1; } }", "stop")).toBe("Car");
   });
 });
 

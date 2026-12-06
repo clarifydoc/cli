@@ -52,9 +52,9 @@ describe("C++ class-scope alias construction (E-651)", () => {
     }
   });
 
-  it("follows an alias of a class in the absl namespace, and leaves a standard library head alone", async () => {
-    const qualified = GARAGE.replace("using Base = Engine<T>;", "using Base = absl::Engine<T>;");
-    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "garage.h": qualified.replace("template <typename T>\nstruct Engine", "namespace absl {\ntemplate <typename T>\nstruct Engine").replace("template <typename T>\nstruct SparkEngine", "}\ntemplate <typename T>\nstruct SparkEngine"), "node.h": NODE });
+  it("follows an alias of a class in the league namespace, and leaves a standard library head alone", async () => {
+    const qualified = GARAGE.replace("using Base = Engine<T>;", "using Base = league::Engine<T>;");
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "garage.h": qualified.replace("template <typename T>\nstruct Engine", "namespace league {\ntemplate <typename T>\nstruct Engine").replace("template <typename T>\nstruct SparkEngine", "}\ntemplate <typename T>\nstruct SparkEngine"), "node.h": NODE });
     const library = await scanFiles({ "CMakeLists.txt": "project(league)\n", "garage.h": GARAGE.replace("using Base = Engine<T>;", "using Base = std::vector<T>;"), "node.h": NODE });
     try {
       const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "garage.h" && /Engine|Base/.test(l.callName));
