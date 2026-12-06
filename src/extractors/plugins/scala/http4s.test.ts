@@ -464,7 +464,8 @@ describe("http4s: router keys and imports", () => {
         "}",
       ].join("\n"),
     });
-    expect(paths).toEqual(["GET /api/:version/referees/referees", "GET /api/:version/standings/table", "GET /season/cups/cups"]);
+    // The key whose head is unknown (`cfg.prefix`) keeps its tail, marked unplaced (E-627).
+    expect(paths).toEqual(["GET /api/:version/referees/referees", "GET /api/:version/standings/table", "GET /lost/table", "GET /season/cups/cups"]);
   });
 
   it("reads a pair written as a tuple", async () => {
@@ -519,6 +520,73 @@ describe("http4s: the same route in two files", () => {
       "league/Server.scala": ["package league", ...SCALA_HEAD, "class Server {", '  def app = Router("/scouts" -> ScoutRoutes(), "/youth" -> AcademyRoutes())', "}"].join("\n"),
     });
     expect(mounted).toEqual(["GET /scouts/players", "GET /youth/players"]);
+  });
+});
+
+describe("http4s: routers built in other shapes (E-627)", () => {
+  const club = [
+    "package league",
+    ...SCALA_HEAD,
+    "class ClubRoutes[F[_]](x: Int) {",
+    '  def routes: HttpRoutes[F] = HttpRoutes.of[F] { case GET -> Root / "squad" => Ok(1) }',
+    "}",
+    "object ScoutRoutes {",
+    '  def routes[F[_]]: HttpRoutes[F] = HttpRoutes.of[F] { case GET -> Root / "scouts" => Ok(1) }',
+    "}",
+  ].join("\n");
+  const paths = async (extra: Record<string, string>): Promise<string[]> => {
+    const scan = await scanFiles({ "build.sbt": 'name := "league"\n', "league/Club.scala": club, ...extra });
+    try {
+      return scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}${r.prefixUnresolved ? " (unplaced)" : ""}`).sort();
+    } finally {
+      await scan.done();
+    }
+  };
+
+  it("hands on the router a Kleisli's for-comprehension builds and applies, in a file that names no router", async () => {
+    const got = await paths({
+      "league/Kick.scala": [
+        "package league",
+        "import org.http4s.HttpRoutes",
+        "object KickoffRoutes {",
+        "  def apply[F[_]](x: Int): HttpRoutes[F] =",
+        "    Kleisli { req =>",
+        "      for {",
+        "        club <- find(req)",
+        "        part = new ClubRoutes[F](club)",
+        "        routes = part.routes",
+        "        resp <- routes(req)",
+        "      } yield resp",
+        "    }",
+        "}",
+      ].join("\n"),
+      "league/Server.scala": ["package league", ...SCALA_HEAD, "object Server {", '  def app = Router("/kick" -> KickoffRoutes(1))', "}"].join("\n"),
+    });
+    expect(got).toEqual(["GET /kick/squad", "GET /scouts"]);
+  });
+
+  it("reads a typed method parameter as the receiver of a composed router", async () => {
+    const got = await paths({
+      "league/Typed.scala": ["package league", ...SCALA_HEAD, "object Typed {", "  def all(club: ClubRoutes[IO]) = club.routes <+> ScoutRoutes.routes", "}"].join("\n"),
+      "league/Server.scala": ["package league", ...SCALA_HEAD, "object Server {", '  def app(c: ClubRoutes[IO]) = Router("/typed" -> Typed.all(c))', "}"].join("\n"),
+    });
+    expect(got).toEqual(["GET /typed/scouts", "GET /typed/squad"]);
+  });
+
+  it("mounts a router whose key head is unknown at the key's tail, marked unplaced", async () => {
+    const got = await paths({
+      "league/Server.scala": ["package league", ...SCALA_HEAD, "object Server {", '  def app(cfg: Cfg) = Router(cfg.prefix + "/clubs" -> ScoutRoutes.routes, base -> ClubRoutes[IO](1).routes)', "}"].join("\n"),
+    });
+    expect(got).toContain("GET /clubs/scouts (unplaced)");
+  });
+
+  it("serves a routes block written inside a Router pair at the pair's prefix", async () => {
+    const got = await paths({
+      "league/Server.scala": ["package league", ...SCALA_HEAD, "object Server {", '  def app = Router("/api" -> HttpRoutes.of[IO] { case GET -> Root / "ping" => Ok() }, "/v2" -> Router("/pong" -> HttpRoutes.of[IO] { case GET -> Root / "x" => Ok() }))', "}"].join("\n"),
+    });
+    expect(got).toContain("GET /api/ping");
+    expect(got).toContain("GET /v2/pong/x");
+    expect(got).not.toContain("GET /ping");
   });
 });
 

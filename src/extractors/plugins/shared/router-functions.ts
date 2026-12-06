@@ -41,6 +41,12 @@ export interface RouterCall {
    * the call when no one place sets it.
    */
   via?: string;
+  /**
+   * The prefix is only the known tail of a mount whose head is unknown (`cfg.base + "/clubs"`): every row placed by this
+   * call keeps `prefix` as its tail and says so (`prefixUnresolved`, this text), so a later pass does not take it for a
+   * complete path.
+   */
+  unresolved?: string;
 }
 
 export interface RouterFunctionRules {
@@ -90,6 +96,8 @@ interface Mount {
   guards: GuardAttr[];
   /** The file each guard is written in (parallel to `guards`): its callee names resolve there. */
   files: string[];
+  /** The first mount on the chain that only knew the tail of its prefix: the rows say so. */
+  unresolved?: string;
 }
 
 export function resolveRouterFunctions(analyses: FileAnalysis[], rules: RouterFunctionRules): void {
@@ -140,13 +148,13 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
   }
   const keysNamed = (fn: string) => [...(byName.get(fn) ?? [])];
 
-  const incoming = new Map<string, Array<{ from: string | null; file: string; prefix: string; guards: GuardAttr[]; fact: RouteFact; caller: FileAnalysis }>>();
+  const incoming = new Map<string, Array<{ from: string | null; file: string; prefix: string; guards: GuardAttr[]; unresolved?: string; fact: RouteFact; caller: FileAnalysis }>>();
   const addCall = (a: FileAnalysis, f: RouteFact): void => {
     const call = f.data as RouterCall;
     const target = rules.target(call.callee, a, keysNamed);
     if (!target) return;
     const from = call.relative && f.owner ? `${rules.unitOf(a.filePath)}#${f.owner}` : null;
-    (incoming.get(target) ?? incoming.set(target, []).get(target)!).push({ from, file: a.filePath, prefix: call.prefix, guards: call.guards, fact: f, caller: a });
+    (incoming.get(target) ?? incoming.set(target, []).get(target)!).push({ from, file: a.filePath, prefix: call.prefix, guards: call.guards, ...(call.unresolved !== undefined ? { unresolved: call.unresolved } : {}), fact: f, caller: a });
   };
   for (const a of analyses) {
     for (const f of a.routeFacts ?? []) if (f.kind === ROUTER_CALL) addCall(a, f);
@@ -156,7 +164,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
   const plain = new Set<string>();
   if (rules.skipPlain) {
     for (const [key, edges] of incoming) {
-      if (edges.every((e) => e.from === null && e.prefix === "" && e.guards.length === 0)) plain.add(key);
+      if (edges.every((e) => e.from === null && e.prefix === "" && e.guards.length === 0 && e.unresolved === undefined)) plain.add(key);
     }
     for (const key of plain) incoming.delete(key);
   }
@@ -190,12 +198,21 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     for (const e of edges) {
       if (e.from && isDead(e.from)) continue;
       for (const b of e.from ? mounts(e.from, depth + 1) : root()) {
-        out.push({ prefix: rules.keepRootPlacement && b.prefix === "" && e.prefix === "" ? "" : joinRoutePrefix(b.prefix, e.prefix), guards: [...b.guards, ...e.guards], files: [...b.files, ...e.guards.map(() => e.file)] });
+        const unresolved = b.unresolved ?? e.unresolved;
+        out.push({
+          prefix: rules.keepRootPlacement && b.prefix === "" && e.prefix === "" ? "" : joinRoutePrefix(b.prefix, e.prefix),
+          guards: [...b.guards, ...e.guards],
+          files: [...b.files, ...e.guards.map(() => e.file)],
+          ...(unresolved !== undefined ? { unresolved } : {}),
+        });
       }
     }
     onStack.delete(key);
     const seen = new Set<string>();
-    const uniq = out.filter((m) => (seen.has(m.prefix) ? false : (seen.add(m.prefix), true)));
+    const uniq = out.filter((m) => {
+      const id = `${m.prefix}|${m.unresolved ?? ""}`;
+      return seen.has(id) ? false : (seen.add(id), true);
+    });
     if (rules.maxPlacements !== undefined && uniq.length > rules.maxPlacements) {
       unplaced.add(key);
       memo.set(key, root());
@@ -216,7 +233,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
     for (const a of files) {
       a.routes = a.routes.flatMap((r): RouteInfo[] => {
         if (r.owner !== owner || asWritten) return [r];
-        return at.map((m) => (rules.keepRootPlacement && m.prefix === "" && m.guards.length === 0 ? r : withMount(r, m, rules)));
+        return at.map((m) => (rules.keepRootPlacement && m.prefix === "" && m.guards.length === 0 && m.unresolved === undefined ? r : withMount(r, m, rules)));
       });
     }
   }
@@ -224,6 +241,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
 
 function withMount(r: RouteInfo, m: Mount, rules: RouterFunctionRules): RouteInfo {
   const row: RouteInfo = { ...r, path: joinRoutePrefix(m.prefix, r.path) };
+  if (m.unresolved !== undefined) row.prefixUnresolved ??= m.unresolved;
   if (m.guards.length === 0) return row;
   row.middleware = [...m.guards.map((g) => g.text), ...r.middleware];
   // What the mount's guards name is resolved where the mount is written, not in the route's own file.

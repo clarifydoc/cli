@@ -28,6 +28,15 @@ describe("router functions: the owner marker lives only during the pass", () => 
   });
 });
 
+describe("router functions: a mount that knows only the tail of its prefix", () => {
+  it("places the rows at the tail, marked prefixUnresolved", () => {
+    const clubs = file("clubs.scala", [route("/list", "fn:Clubs.routes")]);
+    const server = file("server.scala", [], [{ kind: ROUTER_CALL, line: 3, owner: "Server.app", data: { callee: "Clubs.routes", prefix: "/clubs", relative: true, guards: [], unresolved: "mount:cfg.base" } }]);
+    resolveRouterFunctions([clubs, server], { unitOf: (p) => p, target: named });
+    expect(clubs.routes.map((r) => [r.path, r.prefixUnresolved])).toEqual([["/clubs/list", "mount:cfg.base"]]);
+  });
+});
+
 describe("router functions: calls a plugin reads itself, and the limits on placements", () => {
   const rel = (callee: string, prefix: string) => ({ callee, prefix, relative: true, guards: [] });
   const abs = (callee: string, prefix: string) => ({ callee, prefix, relative: false, guards: [] });

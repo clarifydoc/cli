@@ -2,6 +2,7 @@ import type { CallInfo, FileAnalysis, RouteFact, RouteInfo, RouteParamInfo } fro
 import type { RouteResolver } from "../../route-resolvers/base.js";
 import { applyRouteMeta, inferredParam } from "../../shared/route-metadata.js";
 import { SCALA_CODE } from "./blocks.js";
+import { escapeRegex } from "../shared/path-utils.js";
 import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall } from "../shared/router-functions.js";
 
 /**
@@ -300,7 +301,8 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
   const code = SCALA_CODE.codeLines(lines);
   const kept = SCALA_CODE.commentFreeLines(lines);
   const hasRoutes = code.some((l) => l.includes(".of") || l.includes("TSecAuthService") || l.includes("asAuthed"));
-  const hasRouter = code.some((l) => l.includes("Router") || l.includes("<+>"));
+  // A relay (`def routes: HttpRoutes[F] = …`) mounts or composes nothing itself, so the file need not name a router.
+  const hasRouter = code.some((l) => l.includes("Router") || l.includes("<+>") || l.includes("HttpRoutes[") || l.includes("AuthedRoutes["));
   if (!hasRoutes && !hasRouter) return [];
 
   const decls: Decl[] = [];
@@ -346,6 +348,23 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
   /** The owner name of a local `val routes = HttpRoutes.of …`: its rows are the function's, one per val. */
   const routesValOwner = (fn: Decl, name: string): string => `${ownerAt(fn.start) ?? fn.name}.${name}`;
 
+  /** The declared type of each parameter of the function `fn` that has a capitalized one (`club: ClubRoutes[F]` → `ClubRoutes`). */
+  const paramLists = new Map<Decl, Map<string, string>>();
+  const paramTypes = (fn: Decl): Map<string, string> => {
+    let known = paramLists.get(fn);
+    if (known) return known;
+    known = new Map();
+    const head = code.slice(fn.start, Math.min(fn.end, fn.start + 12)).join("\n");
+    const open = head.indexOf("(");
+    // A def with no parameter list has the first bracket in its body.
+    const close = open < 0 || head.slice(0, open).search(EQUALS_RE) >= 0 ? null : closeOfText(head, open);
+    if (open >= 0 && close !== null) {
+      for (const m of head.slice(open + 1, close).matchAll(/\b([a-z]\w*)\s*:\s*([A-Z]\w*)/g)) if (!known.has(m[1]!)) known.set(m[1]!, m[2]!);
+    }
+    paramLists.set(fn, known);
+    return known;
+  };
+
   const text = kept.join("\n");
   const constants = new Map<string, string>();
   // The first declaration is the default; a later `name = "…"` is an argument elsewhere.
@@ -356,10 +375,14 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
   const routes: RouteInfo[] = [];
   /** Routes values of functions (`Owner.val` → the function that holds it). */
   const routesVals = new Map<string, { fn: Decl; owner: string }>();
+  /** The rows of each routes block, by the position of its `{`. */
+  const blocks = new Map<string, RouteInfo[]>();
   const collect = (i: number, open: number, owner: string | null): void => {
     const close = closeOf(code, i, open);
     if (!close) return;
-    routes.push(...casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls, bodyLocals).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r)));
+    const rows = casesOf(code, kept, i, open, close, constants, queryKeys, bodyCalls, bodyLocals).map((r) => (owner ? { ...r, owner: `fn:${owner}` } : r));
+    blocks.set(`${i}:${open}`, rows);
+    routes.push(...rows);
   };
   if (hasRoutes) {
     for (let i = 0; i < code.length; i++) {
@@ -413,6 +436,9 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
         if (made) return [`${made[1]}.${callee.slice(dot + 1)}`];
         return [callee];
       }
+      // `club.routes` where `club: ClubRoutes[F]` is a parameter: the type's member.
+      const typed = fn && dot > 0 && /^[a-z]/.test(head) ? paramTypes(fn).get(head) : undefined;
+      if (typed) return [`${typed}.${callee.slice(dot + 1)}`];
       if (dot < 0 && /^[a-z]/.test(callee) && !declared.has(callee)) {
         const from = file.named.get(callee);
         if (from) return [`${from}.${callee}`];
@@ -422,21 +448,31 @@ export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefi
     };
     /** The names a function's mounts and compositions use, by function: a composition val none of them names is what the function hands on. */
     const mentioned = new Set<string>();
-    const emit = (line: number, callee: string, prefix: string): void => {
+    const emit = (line: number, callee: string, prefix: string, unresolved?: string): void => {
       const owner = ownerAt(line);
       const around = innermost("def", line);
       if (around) mentioned.add(`${around.start}:${callee}`);
       for (const target of calleesOf(callee, line, new Set())) {
         // A function never mounts itself, nor the bare name of its own method (`endpoints` in `Club.endpoints`).
         if (target === owner || (owner !== null && target === owner.slice(owner.lastIndexOf(".") + 1))) continue;
-        const key = `${owner ?? ""}|${target}|${prefix}`;
+        const key = `${owner ?? ""}|${target}|${prefix}${unresolved === undefined ? "" : `|${unresolved}`}`;
         if (sent.has(key)) continue;
         sent.add(key);
-        const call: RouterCall = { callee: target, prefix, relative: owner !== null, guards: [] };
+        const call: RouterCall = { callee: target, prefix, relative: owner !== null, guards: [], ...(unresolved !== undefined ? { unresolved } : {}) };
         facts.push({ kind: ROUTER_CALL, line: line + 1, ...(owner ? { owner } : {}), data: call });
       }
     };
-    if (hasRouter) readRouterMounts(code, kept, constants, emit);
+    if (hasRouter) {
+      readRouterMounts(code, kept, constants, emit, (line, open, prefix, unresolved) => {
+        const rows = blocks.get(`${line}:${open}`);
+        const owner = ownerAt(line);
+        if (!rows?.length || !owner || rows[0]!.owner !== `fn:${owner}`) return;
+        // The block is a router function of its own, mounted at its pair's prefix.
+        const own = `${owner}.of@${line + 1}`;
+        for (const r of rows) r.owner = `fn:${own}`;
+        emit(line, own, prefix, unresolved);
+      });
+    }
     // A `val all = a <+> b` waits for the function to say what it does with `all`.
     const localValAt = (line: number): string | null => {
       const fn = innermost("def", line);
@@ -661,8 +697,12 @@ function casesOf(
   return routes;
 }
 
-/** A router key written as a string template: its literal leading segments, a segment with a value in it as `:name`; undefined when the first segment is not known. */
-function keyTemplate(expr: string, constants: ReadonlyMap<string, string>): string | undefined {
+/**
+ * A router key written as a string template: its leading segments, a segment with a value in it as `:name`. A key whose
+ * first segment is not known (`cfg.base + "/clubs"`, a value or a call) keeps the segments after it as the tail of a
+ * mount that says so (`unresolved`); a key that is no string expression at all is that unknown head alone.
+ */
+function keyTemplate(expr: string, constants: ReadonlyMap<string, string>): { path: string; unresolved: boolean } {
   let template = "";
   for (const term of topLevelSplit(expr, "+")) {
     const t = term.trim();
@@ -671,20 +711,28 @@ function keyTemplate(expr: string, constants: ReadonlyMap<string, string>): stri
     else if ((m = /^s"([^"\n]*)"$/.exec(t))) template += m[1]!.replace(/\$\{([^}]*)\}|\$(\w+)/g, (_x, a: string | undefined, b: string | undefined) => `{${/(\w+)\W*$/.exec(a ?? b ?? "")?.[1] ?? "value"}}`);
     else if (/^[A-Za-z_]\w*$/.test(t) && constants.has(t)) template += constants.get(t)!;
     else if ((m = /(\w+)\s*$/.exec(t))) template += `{${m[1]}}`;
-    else return undefined;
+    else template += "{value}";
   }
   const segments = template.split("/").filter(Boolean);
-  if (segments.length === 0 || segments[0]!.includes("{")) return template.includes("{") ? undefined : template;
-  return segments.map((seg) => (seg.includes("{") ? `:${/\{(\w+)\}/.exec(seg)![1]}` : seg)).join("/");
+  const named = (seg: string): string => (seg.includes("{") ? `:${/\{(\w+)\}/.exec(seg)![1]}` : seg);
+  if (segments.length === 0) return { path: template, unresolved: template.includes("{") };
+  if (segments[0]!.includes("{")) return { path: segments.slice(1).map(named).join("/"), unresolved: true };
+  return { path: segments.map(named).join("/"), unresolved: false };
 }
 
 /**
  * `Router("/clubs" -> ClubRoutes(x), "matches" -> routes)`: one `router-call` per call the right-hand side names, at the
  * mount's prefix; a `Router(…)` written inside a pair mounts under that pair's prefix.
  */
-function readRouterMounts(code: readonly string[], kept: readonly string[], constants: ReadonlyMap<string, string>, emit: (line: number, callee: string, prefix: string) => void): void {
+function readRouterMounts(
+  code: readonly string[],
+  kept: readonly string[],
+  constants: ReadonlyMap<string, string>,
+  emit: (line: number, callee: string, prefix: string, unresolved?: string) => void,
+  inline: (line: number, col: number, prefix: string, unresolved?: string) => void,
+): void {
   const handled = new Set<string>();
-  const mount = (line: number, open: number, outer: string): void => {
+  const mount = (line: number, open: number, outer: string, outerUnresolved?: string): void => {
     const close = closeOf(code, line, open);
     if (!close) return;
     const rows: string[] = [];
@@ -710,17 +758,27 @@ function readRouterMounts(code: readonly string[], kept: readonly string[], cons
       const rhsAt = from + (arrow ? pair.lastIndexOf(arrow.rhs) : 0);
       const pairLine = locate(from).line;
       from = cut + 1;
-      // The key is a literal, a `val` naming one, or a template whose leading segments are literal; any other expression mounts nowhere known.
-      const key = arrow ? keyTemplate(arrow.key.replace(/^`(\w+)`$/, "$1"), constants) : undefined;
-      if (!arrow || key === undefined) continue;
-      const prefix = outer ? joinRoutePrefix(outer, key) : key;
-      for (const callee of mountCallees(arrow.rhs)) emit(pairLine, callee, prefix);
+      if (!arrow) continue;
+      // The key is a literal, a `val` naming one, or a template whose leading segments are literal; one whose head is not
+      // known mounts its tail unplaced.
+      const key = keyTemplate(arrow.key.replace(/^`(\w+)`$/, "$1"), constants);
+      const prefix = outer ? joinRoutePrefix(outer, key.path) : key.path;
+      const unresolved = outerUnresolved ?? (key.unresolved ? `mount:${arrow.key.replace(/\s+/g, " ").slice(0, 60)}` : undefined);
+      for (const callee of mountCallees(arrow.rhs)) emit(pairLine, callee, prefix, unresolved);
+      const nested: Array<[number, number]> = [];
       for (const n of arrow.rhs.matchAll(ROUTER_RE)) {
+        nested.push([n.index!, closeOfText(arrow.rhs, n.index! + n[0].length - 1) ?? arrow.rhs.length]);
         const at = locate(rhsAt + n.index!);
         const key = `${at.line}:${at.col}`;
         if (handled.has(key)) continue;
         handled.add(key);
-        mount(at.line, at.col + n[0].length - 1, prefix);
+        mount(at.line, at.col + n[0].length - 1, prefix, unresolved);
+      }
+      // A routes block written in the pair itself (`"/api" -> HttpRoutes.of { … }`) is served at the pair's prefix; one inside a nested `Router` is that pair's.
+      for (const n of arrow.rhs.matchAll(ROUTES_OF_RE)) {
+        if (n[1] !== "{" || nested.some(([a, z]) => a < n.index! && n.index! < z)) continue;
+        const at = locate(rhsAt + n.index!);
+        inline(at.line, at.col + n[0].length - 1, prefix, unresolved);
       }
     }
   };
@@ -746,7 +804,35 @@ function readRelays(code: readonly string[], kept: readonly string[], decls: rea
     const rhs = body.slice(body.search(/=(?!>)/) + 1);
     if (!ownerAt(d.start)) continue;
     for (const callee of mountCallees(rhs)) emit(d.start, callee, "");
+    for (const callee of boundRouters(rhs)) emit(d.start, callee, "");
   }
+}
+
+/**
+ * The routers a relay builds in a for-comprehension or a block and applies to the request: `part = new ClubRoutes(x)`,
+ * `routes = part.routes`, `resp <- routes(req)` hands `ClubRoutes.routes` on; a binding is a type's member or a call's result.
+ */
+function boundRouters(rhs: string): string[] {
+  const bound = new Map<string, string>();
+  for (const line of rhs.split("\n")) {
+    const m = /^\s*(?:val\s+)?([a-z]\w*)\s*=(?![=>])(.+)$/.exec(line);
+    if (m && !bound.has(m[1]!)) bound.set(m[1]!, m[2]!.trim());
+  }
+  if (bound.size === 0) return [];
+  const typeOf = (name: string): string | null => {
+    const made = /^(?:new\s+)?([A-Z]\w*)\s*(?:\[(?:[^[\]\n]|\[[^\]\n]*\])*\])?\s*\(/.exec(bound.get(name) ?? "");
+    return made ? made[1]! : null;
+  };
+  const out: string[] = [];
+  for (const [name, value] of bound) {
+    // Only a binding the relay applies to a request is a router it hands on.
+    if (!new RegExp(`\\b${escapeRegex(name)}\\s*(?:\\.run\\s*)?\\(\\s*\\w+\\s*\\)`).test(rhs)) continue;
+    const member = /^([a-z]\w*)\.(\w+)$/.exec(value);
+    const type = member ? typeOf(member[1]!) : null;
+    if (member && type) out.push(`${type}.${member[2]}`);
+    else out.push(...mountCallees(value));
+  }
+  return out;
 }
 
 function closeOfText(text: string, open: number): number | null {
