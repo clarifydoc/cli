@@ -10,6 +10,7 @@ import { goMemberEffects } from "./member-effects.js";
 import { goLiteralParams } from "./literal-params.js";
 import { boundFromTags } from "./bound-tags.js";
 import { goGenericSignature, goTypeParameterNames } from "./generic-signature.js";
+import { libraryGenericResults } from "./library-generics.js";
 import { withHeadPathNames } from "./head-paths.js";
 import { bracketDelta, goContainerResult, goResultTextAt, goResultTypes, splitGoStatements, splitGoTopLevel, stripGoComment } from "./syntax.js";
 import { matchingParen } from "../shared/text-scan.js";
@@ -59,6 +60,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
   const structs = new Map<string, ClassInfo>();
   for (const cls of classes) if (cls.kind !== "interface" && !structs.has(cls.name)) structs.set(cls.name, cls);
   const stubs = new Map<string, ClassInfo>();
+  const libraryGenerics = libraryGenericResults(lines);
   // What this file states about fields, package variables and results, for the types a body does not declare.
   const env: GoTypeEnv = {
     fields: new Map(classes.flatMap((c) => c.properties.filter((p) => p.type).map((p) => [`${c.name}.${p.name}`, p.type!] as const))),
@@ -84,7 +86,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     const body = lines.slice(fn.line, fn.endLine);
     if (inline >= 0) body.unshift(decl.slice(inline));
     const declared = new Set<string>();
-    const reading: GoBodyReading = { env, receiver: receiver?.name ? { name: receiver.name, type: receiver.type } : null, paramTypes: rawParamTypes(lines, fn) };
+    const reading: GoBodyReading = { env, libraryGenerics, receiver: receiver?.name ? { name: receiver.name, type: receiver.type } : null, paramTypes: rawParamTypes(lines, fn) };
     const locals = extractGoLocalTypes(body, fn.params, constructors, declared, reading);
     const generic = goGenericSignature(decl, fn.name, fn, reading.paramTypes ?? new Map());
     if (generic) fn.generic = generic;

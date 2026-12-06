@@ -3447,6 +3447,8 @@ interface LinkContext {
   memos: LinkMemos;
   /** The call whose receiver chain is being typed (`argumentsMisfit` reads the head call written on its line). */
   chainSite?: { file: string; symbol: string; line: number };
+  /** While a call's tail reading (`CallInfo.fallbackName`) resolves: the tail's first name, a member the written head states and no local or parameter. */
+  tailHead?: string;
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
   aliasNames?: Set<string>;
   /** Names of the object-like macros whose body is one bare name, over the project (`FileAnalysis.renamingMacros`). */
@@ -7574,7 +7576,23 @@ function resolveCallToDefinition(
   // resolved as the scan names it when its head types nothing (`CallInfo.fallbackName`).
   if (!link && call.fallbackName) {
     const { fallbackName, fallbackReceiverType, ...rest } = call;
-    link = resolveCallUnscoped(sourceFile, sourceSymbol, { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) }, analysis, ctx, reference);
+    // The tail of a longer written path (`exp.IsCondition` of `desc.exp.IsCondition`): its first name is a member of what the
+    // head names, so a local or parameter of that name, bound elsewhere in the function, is not what it reads. Where that
+    // reading finds nothing sure, the one through the binding stays the guess it was.
+    const tailed = { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) };
+    const tail = fallbackName.includes(".") && call.name.endsWith(`.${fallbackName}`) ? fallbackName.slice(0, fallbackName.indexOf(".")) : undefined;
+    const outer = ctx.tailHead;
+    ctx.tailHead = tail;
+    try {
+      link = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
+      if (tail && (!link || link.confidence === "AMBIGUOUS")) {
+        ctx.tailHead = undefined;
+        const bound = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
+        if (bound && (!link || bound.confidence !== "AMBIGUOUS")) link = bound;
+      }
+    } finally {
+      ctx.tailHead = outer;
+    }
     if (link) link = { ...link, callName: call.name };
   }
   // `<Self as Ranked>::rank(self)` with `Ranked` no project trait: the caller's own type's impl of that trait.
@@ -12806,7 +12824,7 @@ function scopedName(
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
   const memo = (ctx.memos.scopedName ??= new Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>());
-  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}`;
+  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}`;
   let hit = memo.get(key);
   if (!hit) {
     const pushed: InjectionPoint[] | undefined = branches ? [] : undefined;
@@ -12830,7 +12848,9 @@ function scopedNameUncached(
 ): InjectionPoint | null {
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const key = nameKey(analysis.language, name);
-  let local = callable?.localTypes?.find((l) => nameKey(analysis.language, l.name) === key);
+  // The first name of a tail reading is a member, not a binding of this function.
+  const memberOnly = depth === 0 && ctx.tailHead === name;
+  let local = memberOnly ? undefined : callable?.localTypes?.find((l) => nameKey(analysis.language, l.name) === key);
   if (local?.aliasOf !== undefined && !local.type && !local.qualifier && !local.from) {
     // `const q = p`: the alias is typed as the name it was assigned from, when every binding of it names the same one.
     const same = callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).every((l) => !l.type && !l.qualifier && !l.from && l.aliasOf === local!.aliasOf);
@@ -12847,7 +12867,7 @@ function scopedNameUncached(
   }
   // A type read off one assignment (`inferred`) holds only while every other assignment of the name from a call
   // gives the same type; one the linker cannot type, or another class, leaves the local untyped (no fan-out).
-  const inferredLocal = callable?.localTypes?.find((l) => l.inferred && l.type && nameKey(analysis.language, l.name) === key);
+  const inferredLocal = memberOnly ? undefined : callable?.localTypes?.find((l) => l.inferred && l.type && nameKey(analysis.language, l.name) === key);
   if (inferredLocal) {
     const own = receiverTypeName(inferredLocal.type, analysis.language);
     for (const init of callable!.localTypes!.filter((l) => l.from && !l.type && nameKey(analysis.language, l.name) === key)) {
@@ -12885,7 +12905,7 @@ function scopedNameUncached(
     local = undefined;
     if (!callable?.params.some((p) => nameKey(analysis.language, p.name) === key)) return null;
   }
-  const param = local ? undefined : callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
+  const param = local || memberOnly ? undefined : callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
   const declared = local ?? param;
   if (declared) {
     let typeName = receiverTypeName(declared.type, analysis.language, true);

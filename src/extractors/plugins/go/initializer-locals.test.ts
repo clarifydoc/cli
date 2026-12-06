@@ -92,9 +92,9 @@ describe.each([["default", undefined], ["no ANTLR", "no-antlr"], ["no tree-sitte
   });
 });
 
-/** (real-repo FP) an initializer named like a field the body also reads must not hide that field's chain; nor a generic call. */
+/** (real-repo FP) an initializer named like a field the body also reads must not hide that field's chain: the tail reading of the chain names a member. */
 describe("a Go initializer that shares a name with a member written in the body", () => {
-  it("leaves the name untyped, so the field chain keeps its link", async () => {
+  it("is typed, and the field chain keeps its link", async () => {
     const scan = await scanFiles({
       "go.mod": "module example.com/league\n\ngo 1.22\n",
       "tree/node.go": "package tree\n\ntype Node[T any] struct{ v T }\n\nfunc (n *Node[T]) Value() T { return n.v }\n\nfunc (n *Node[T]) IsLeaf() bool { return true }\n",
@@ -141,7 +141,7 @@ func Path() string {
   });
 });
 
-/** An initializer named like the field it reads (`if captain := c.captain; …`) is still typed: only a member written elsewhere vetoes. */
+/** An initializer named like the field it reads (`if captain := c.captain; …`) is typed. */
 describe("a Go initializer named like the field it reads", () => {
   it("types the name from its own right side", async () => {
     const scan = await scanFiles({
@@ -165,6 +165,122 @@ func (c *Club) Pick() string {
     try {
       const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "squad/club.go").map((l) => `${l.callName}>${l.targetSymbol}`);
       expect(seen).toEqual(["captain.Name>Player.Name"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+/** The tail reading of a longer chain (`ref.rule.Describe` read as `rule.Describe`) names a member: no local or parameter of that name types it. */
+describe("a Go chain whose head is another name, beside a parameter or local named like its member", () => {
+  it("links the member's declared type, not the namesake binding's", async () => {
+    const scan = await scanFiles({
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "tree/node.go": "package tree\n\ntype Node[T any] struct{ v T }\n\nfunc (n *Node[T]) Value() T { return n.v }\n",
+      "pitch/path.go": `package pitch
+
+import "example.com/league/tree"
+
+type Rule interface{ Describe() string }
+
+type Whistle struct{}
+
+func (w *Whistle) Describe(loud bool) string { return "" }
+
+type Referee struct{ rule Rule }
+
+func Mixed(n *tree.Node[*Referee], rule *Whistle) string {
+	ref := n.Value()
+	return ref.rule.Describe() + rule.Describe(true)
+}
+
+func Local(n *tree.Node[*Referee]) string {
+	ref := n.Value()
+	rule := &Whistle{}
+	return ref.rule.Describe() + rule.Describe(true)
+}
+`,
+    });
+    try {
+      const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "pitch/path.go" && l.callName.includes("Describe")).map((l) => `${l.sourceSymbol}:${l.callName}>${l.targetSymbol}`);
+      expect(seen.sort()).toEqual([
+        "Local:ref.rule.Describe>Rule.Describe",
+        "Local:rule.Describe>Whistle.Describe",
+        "Mixed:ref.rule.Describe>Rule.Describe",
+        "Mixed:rule.Describe>Whistle.Describe",
+      ]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+/** (real-repo FP) a library generic call writing its result as a type argument (`lo.ErrorsAs[*Foul](err)`) types the first result. */
+describe("a Go library generic call that writes its result type", () => {
+  const files = {
+    "go.mod": "module example.com/league\n\ngo 1.22\n\nrequire github.com/samber/lo v1.47.0\n",
+    "ref/foul.go": `package ref
+
+type Foul struct{ Text string }
+
+func (f *Foul) Message() string { return f.Text }
+
+type Card struct{}
+
+func (c *Card) Message() string { return "" }
+`,
+    "ref/use.go": `package ref
+
+import "github.com/samber/lo"
+
+func Initializer(err error) string {
+	if foul, ok := lo.ErrorsAs[*Foul](err); ok {
+		return foul.Message()
+	}
+	return ""
+}
+
+func Declaration(err error) string {
+	foul, ok := lo.ErrorsAs[*Foul](err)
+	if ok {
+		return foul.Message()
+	}
+	return lo.Empty[*Foul]().Message()
+}
+
+func Inferred(err error) string {
+	foul, ok := lo.ErrorsAs(err)
+	if ok {
+		return foul.Message()
+	}
+	return ""
+}
+`,
+    "other/use.go": `package other
+
+import "example.com/league/lo"
+
+func Own(err error) string {
+	foul, ok := lo.ErrorsAs[*Foul](err)
+	if ok {
+		return foul.Message()
+	}
+	return ""
+}
+
+type Foul struct{}
+`,
+    "lo/lo.go": "package lo\n\nfunc ErrorsAs[T any](err error) (string, bool) { return \"\", false }\n",
+  };
+
+  it("types the name from the written type argument, and only for the library's own import", async () => {
+    const scan = await scanFiles(files);
+    try {
+      const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.callName.endsWith("Message")).map((l) => `${l.sourceFile}:${l.sourceSymbol}:${l.callName}>${l.targetSymbol}`);
+      expect(seen.sort()).toEqual([
+        "ref/use.go:Declaration:foul.Message>Foul.Message",
+        "ref/use.go:Initializer:foul.Message>Foul.Message",
+      ]);
     } finally {
       await scan.done();
     }

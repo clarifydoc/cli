@@ -2,7 +2,7 @@ import type { FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { GO_TYPE_KEYWORDS, matchingClose, stripGoComment } from "./syntax.js";
-import { collectionBuilt, elementHolderType, goCollection, goElementInit, goExprType, namedGoType, structLiteralType, type GoTypeEnv } from "./element-types.js";
+import { collectionBuilt, elementHolderType, goCollection, goElementInit, goExprType, namedGoType, namesGoType, structLiteralType, type GoTypeEnv } from "./element-types.js";
 
 type LocalTypes = NonNullable<FunctionInfo["localTypes"]>;
 
@@ -22,6 +22,8 @@ export interface GoBodyReading {
   receiver?: { name: string; type: string } | null;
   /** Parameter types as written (`[]Club`, `map[string]*Club`), which the parsed parameters bare. */
   paramTypes?: ReadonlyMap<string, string>;
+  /** The library generic calls the file can write (`lo.ErrorsAs`) → the index of the written type argument that is the call's first result (`libraryGenericResults`). */
+  libraryGenerics?: ReadonlyMap<string, number>;
   /** Set by the reading: the type of a bare name as the body states it. */
   typeOfName?: (name: string) => string | null;
 }
@@ -89,22 +91,16 @@ export function extractGoLocalTypes(
   // A name this function or file binds as a value: a qualifier that is one is no package.
   const isValueName = (name: string): boolean =>
     unknown.has(name) || seen.has(name) || shapes.has(name) || params.some((p) => p.name === name) || name === receiver?.name || !!env?.packageVars.has(name);
-  // The names the body writes after a dot, read once, on the first initializer that asks.
-  let members: Map<string, number> | null = null;
-  const memberCounts = (): Map<string, number> => {
-    if (!members) {
-      members = new Map();
-      for (const raw of bodyLines) for (const m of blankStringLiterals(stripGoComment(raw)).matchAll(/\.\s*([A-Za-z_]\w*)/g)) members.set(m[1]!, (members.get(m[1]!) ?? 0) + 1);
-    }
-    return members;
-  };
-  // Whether the body writes `name` as a member anywhere but in the initializer's own right side (`if db := s.db; …`).
-  const writtenAsMemberBeyond = (name: string, own: string): boolean => {
-    const total = memberCounts().get(name) ?? 0;
-    if (total === 0) return false;
-    let inOwn = 0;
-    for (const m of blankStringLiterals(own).matchAll(/\.\s*([A-Za-z_]\w*)/g)) if (m[1] === name) inOwn++;
-    return total > inOwn;
+  // `lo.ErrorsAs[*Foul](err)`: a library generic call whose first result is a type argument it writes. A package name the body
+  // binds as a value (`lo := …`) is no package.
+  const libraryGenericType = (rhs: string): string | null => {
+    const generics = reading?.libraryGenerics;
+    if (!generics || generics.size === 0) return null;
+    const head = /^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\[/.exec(rhs);
+    const at = head ? generics.get(`${head[1]}.${head[2]}`) : undefined;
+    if (!head || at === undefined || isValueName(head[1]!)) return null;
+    const written = genericCall(rhs, typed, typeOfName, isValueName)?.typeArgs?.[at];
+    return written && namesGoType(written) ? written : null;
   };
   const isBound = (name: string): boolean => isValueName(name) || fromCalls.has(name) || aliasFroms.has(name) || holderTypes.has(name) || elementFroms.has(name);
   const typed = env ?? { fields: new Map(), packageVars: new Map(), results: new Map() };
@@ -144,7 +140,7 @@ export function extractGoLocalTypes(
   };
   /** A stated type, else — for the first variable — the one call it is initialised from. */
   const recordInit = (name: string, rhs: string, index: number, count: number): void => {
-    let type = initializerType(rhs, index, count, constructors);
+    let type = initializerType(rhs, index, count, constructors) ?? (index === 0 ? libraryGenericType(rhs) : null);
     if (type === null && index === 0 && name !== "_") {
       // A collection built in place: typed as one for the loops over it, never emitted as a local's type.
       const built = collectionBuilt(rhs);
@@ -224,10 +220,11 @@ export function extractGoLocalTypes(
         }
         // `if p := c.Captain; p != nil {`, `switch q := NewPlayer(); {`: typed like a short declaration, unless the name is
         // bound already (the initializer then shadows it: left untyped) or the header is a type switch's.
-        // Two shapes stay as read: a generic call with written type arguments (`ErrorsAs[Foul](err)`, whose result type
-        // the library's signature gives), and a name that is also written as a member elsewhere in the body (`desc.exp.Ok()`
-        // beside `if exp := …`), which the linker would then read as that local.
-        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && !GENERIC_CALL_RE.test(init[2]!) && names.every((n) => !isBound(n) && !writtenAsMemberBeyond(n, init[2]!))) {
+        // A generic call with written type arguments stays as read unless the library's signature gives the result
+        // (`lo.ErrorsAs[Foul](err)`, `libraryGenericResults`). The tail of a chain through a member named like the
+        // initializer (`desc.exp.Ok()` beside `if exp := …`) is a member, never this local (`ctx.tailHead` in core).
+        const known = libraryGenericType(init[2]!);
+        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && (!GENERIC_CALL_RE.test(init[2]!) || known) && names.slice(0, known ? 1 : names.length).every((n) => !isBound(n))) {
           names.forEach((n, i) => recordInit(n, init[2]!, i, names.length));
           continue;
         }
