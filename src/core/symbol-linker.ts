@@ -5590,7 +5590,15 @@ function buildMemberTypes(
         const name = nameKey(a.language, rawName);
         if (!overwrite && members.has(name)) return;
         const written = renamedType(a, receiverTypeName(type, a.language, true));
-        const bare = written ? followTypeAlias(typeAliases, written, a.filePath, (n, near) => inSpace(classToFiles.get(n) ?? [], near).length > 0) : written;
+        const via: { file?: string; written?: string } = {};
+        const bare = written ? followTypeAlias(typeAliases, written, a.filePath, (n, near) => inSpace(classToFiles.get(n) ?? [], near).length > 0, via) : written;
+        // Where a type's parts are its directory's (Go), an alias of a package-written type (`type Lineups = squad.Lineup[Kind]`)
+        // is read as that type written in the alias's file, whose imports name the package.
+        const aliasWritten = bare !== written && via.file && via.written && partsInDirectoryOf(a.language) ? /^\*?([a-z_]\w*\.([A-Za-z_]\w*))(?:\[.*\])?$/.exec(via.written) : null;
+        if (aliasWritten && aliasWritten[2] === bare && analysisOf.has(via.file!)) {
+          type = aliasWritten[1]!;
+          importer = analysisOf.get(via.file!)!;
+        }
         // `Crew* crew_;` in `Garage`, whose `Garage::Crew` another file declares: the nested class (see `nestedTypeRef`).
         const typeNameWritten = bare ? nestedMemberType(cls.name, bare, declaredIn, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath)) ?? bare : bare;
         // A member injected by key alone (dry-auto_inject `Import["repo"]`,
@@ -10208,14 +10216,17 @@ function resolveThroughDeclaredType(
     if (!typeName && !call.receiverQualifier) return null;
     if (typeName) typeName = unownedPathLeaf(ctx, typeName, sourceFile, analysis.projectId);
     const imported = typeName ? importedTypeRef(ctx, typeName, sourceFile, analysis.projectId) : undefined;
-    if (typeName) typeName = imported?.typeName ?? dealias(ctx, typeName, sourceFile);
+    // A Go alias of a package-written type (`type Expands = expand.Expand[Kind]`) is the class that package declares.
+    const throughAlias = !imported && typeName ? aliasedWrittenType(ctx, typeName, sourceFile, analysis.projectId) : null;
+    if (throughAlias && !throughAlias.ref) return null;
+    if (typeName) typeName = imported?.typeName ?? throughAlias?.ref?.typeName ?? dealias(ctx, typeName, sourceFile);
     // `MatchEvent::HashScore(…)` inside `MatchLog`, which nests `MatchLog::MatchEvent`.
     // A class a barrel or an export alias passes on under the name the call states (`export { Club as Squad }`).
     const reexported = !imported && typeName ? reexportedType(ctx, typeName, sourceFile) : null;
     if (reexported) typeName = reexported.typeName;
     const nested = !imported && !reexported && typeName ? nestedTypeRef(ctx, consumer, typeName, sourceFile, false) : null;
     if (nested) typeName = nested.typeName;
-    const direct = imported ?? reexported ?? nested;
+    const direct = imported ?? throughAlias?.ref ?? reexported ?? nested;
     const written = call.receiverType?.trim().replace(/^::/, "");
     // A type written through its namespace (`league::Table`) is the declaration in that namespace, whichever
     // namesake (`rally::Table`) the bare name could also reach; a path no declaration bears out falls back to the name.
@@ -12639,6 +12650,8 @@ function typeRefForInner(
   if (inModule) return inModule;
   const imported = importedTypeRef(ctx, typeName, sourceFile, projectId);
   if (imported !== undefined) return imported?.typeFile ? { typeName: imported.typeName, typeFile: imported.typeFile } : null;
+  const aliased = aliasedWrittenType(ctx, typeName, sourceFile, projectId, scope);
+  if (aliased) return aliased.ref;
   typeName = dealias(ctx, typeName, sourceFile);
   const reexported = reexportedType(ctx, typeName, sourceFile);
   if (reexported) return reexported;
@@ -13147,14 +13160,35 @@ function declaredTypeName(ctx: LinkContext, file: string, written: string): stri
   return names.size === 1 ? [...names][0]! : written;
 }
 
+/**
+ * Where a type's parts are its directory's (`typePartsInDirectory`: Go), an alias of a type written through its package
+ * (`type Expands = expand.Expand[Kind]`) names the package in the file that declares the alias, so the class is
+ * resolved there and not by the bare name. `ref` is null when the written target names no project class; undefined
+ * as a whole when `typeName` is no such alias.
+ */
+function aliasedWrittenType(
+  ctx: LinkContext,
+  typeName: string,
+  sourceFile: string,
+  projectId: string,
+  scope?: () => NamespaceScope,
+): { ref: { typeName: string; typeFile: string } | null } | null {
+  if (!ctx.typeAliases || !partsInDirectoryOf(ctx.languageOf.get(sourceFile))) return null;
+  const via: { file?: string; written?: string } = {};
+  const followed = dealias(ctx, typeName, sourceFile, via);
+  const m = followed !== typeName && via.file && via.written ? /^\*?([a-z_]\w*\.([A-Za-z_]\w*))(?:\[.*\])?$/.exec(via.written) : null;
+  if (!m || m[2] !== followed) return null;
+  return { ref: typeRefForInner(ctx, followed, via.file!, projectId, scope, m[1]!) };
+}
+
 /** What `typeName` stands for where it is an alias (`followTypeAlias`), else itself. */
-function dealias(ctx: LinkContext, typeName: string, sourceFile: string): string {
+function dealias(ctx: LinkContext, typeName: string, sourceFile: string, via?: { file?: string; written?: string }): string {
   if (!ctx.typeAliases) return typeName;
   const isClass = (name: string, near: string): boolean => {
     const lang = ctx.languageOf.get(near) ?? "";
     return (ctx.classFiles.get(name) ?? []).some((f) => sameTypeSpace(near, lang, f, ctx.languageOf.get(f) ?? ""));
   };
-  const whole = followTypeAlias(ctx.typeAliases, typeName, sourceFile, isClass);
+  const whole = followTypeAlias(ctx.typeAliases, typeName, sourceFile, isClass, via);
   if (whole !== typeName || !typeName.includes("::") || ctx.classFiles.has(typeName)) return whole;
   // An alias used as a scope (`League::Iterator` for `typedef Table League;`): the class nested in what it names.
   const segments = typeName.split("::");

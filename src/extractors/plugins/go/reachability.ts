@@ -94,10 +94,16 @@ export const goReachability = conventionReachability({
     {
       const analyzed = new Set(kit.files);
       let read = 0;
+      let probed = 0;
       for (const f of [...(await kit.listFiles())].sort()) {
         if (!f.endsWith(".go") || analyzed.has(f)) continue;
         // Only a file whose header marks it generated is read whole and counts toward the cap: an ignored tree of
         // hand-written code leaves the judgment as it is.
+        // A tree of tens of thousands of ignored files must not cost one open each: past the probe cap nothing is judged.
+        if (++probed > HEAD_PROBE_LIMIT) {
+          capHit = true;
+          break;
+        }
         const head = await kit.readHead(f, GENERATED_HEAD);
         if (!head || !GENERATED.test(head)) continue;
         if (read >= UNSEEN_LIMIT) {
@@ -159,6 +165,8 @@ const PACKAGE_CLAUSE = /^package[^\S\r\n]+([A-Za-z_]\w*)/m;
 const QUALIFIED_OR_BARE = /(?<!\w)(?<!\w\.)(?:([A-Za-z_]\w*)\.([A-Z]\w*)|([A-Z]\w*))/g;
 /** Generated Go files read that discovery skipped, at most (a skipped file is rare: an interpreter's symbol table). */
 const UNSEEN_LIMIT = 400;
+/** Most unanalyzed `.go` files whose first bytes are read to tell a generated one. */
+const HEAD_PROBE_LIMIT = UNSEEN_LIMIT * 20;
 /** How much of a file the generated-code header is looked for in. */
 const GENERATED_HEAD = 400;
 const INTERNAL_OR_CMD = /(?:^|\/)(?:internal|cmd)\//;

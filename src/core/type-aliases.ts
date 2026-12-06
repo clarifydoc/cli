@@ -16,6 +16,8 @@ interface AliasDef {
   fileScoped?: boolean;
   /** The aliased type, normalized the way a declared type is (`receiverTypeName`). */
   target: string;
+  /** The alias's type as written (`squad.Lineup[Kind]`), where the package qualifier is still on it. */
+  written?: string;
 }
 
 export interface TypeAliasIndex {
@@ -37,7 +39,7 @@ export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathM
       const def = (target: string): AliasDef => ({ file: a.filePath, target, ...(alias.fileScoped ? { fileScoped: true } : {}) });
       const target = receiverTypeName(alias.type, a.language as Language);
       if (!target && receiverTypeCandidates(alias.type, a.language as Language)) appendTo(unions, alias.name, def(alias.type));
-      else if (target && target !== alias.name) appendTo(byName, alias.name, def(target));
+      else if (target && target !== alias.name) appendTo(byName, alias.name, { ...def(target), written: alias.type });
     }
   }
   return finishIndex(analyses, filePathMap, byName, unions);
@@ -92,6 +94,8 @@ export function followTypeAlias(
   typeName: string,
   sourceFile: string,
   isClass: (name: string, nearFile: string) => boolean,
+  /** Set to the file and written type of the last alias followed: that file's imports give the written target its qualifier. */
+  via?: { file?: string; written?: string },
 ): string {
   if (!index) return typeName;
   let name = typeName;
@@ -107,6 +111,10 @@ export function followTypeAlias(
     if (!def) return name;
     name = def.target;
     near = def.file;
+    if (via) {
+      via.file = near;
+      via.written = def.written;
+    }
   }
   return name;
 }
