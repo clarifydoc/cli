@@ -1,0 +1,55 @@
+import { describe, it, expect } from "vitest";
+import "../../registry.js"; // side effect: registers tree-sitter grammars
+import { analyzeEach, scanFiles } from "../../../core/scan-testkit.js";
+
+/**
+ * A bundler wraps each module in an arrow written in place (`build(((e, t) => { … }))`): the functions it declares are
+ * named by that wrapper alone, whatever it hands on under another name (`t.exports = lap`, `return lap`). Only a store
+ * into a global or an outer name leaves the scope by its name. (real-repo FP: namesakes of a minified dashboard bundle)
+ */
+describe("a function declared in a bundler's module wrapper", () => {
+  const files = {
+    "bundle.js": `var Club = 1;
+function kickoff() { return 1; }
+var wrapMatch = build(((e, t) => { function kickoff() { return 2; } function lap() { return kickoff(); } t.exports = lap; })), wrapTable = build(((e, t) => { function kickoff() { return 3; } function whistle() { return 4; } window.referee = whistle; t.exports = kickoff; })), { assist } = build(() => { function assist() { return 6; } return { assist }; }), wrapPage = build((($scope) => { function load() { return 5; } $scope.load = load; }));
+function play() { return kickoff(); }
+function stop() { return whistle(); }
+function refresh() { return load() + assist(); }
+`,
+  };
+
+  it("is local to the wrapper unless a global or outer name receives it", async () => {
+    const [bundle] = await analyzeEach(files);
+    const local = bundle!.functions.filter((f) => f.localTo).map((f) => f.name).sort();
+    expect(local).toEqual(["kickoff", "kickoff", "lap"]);
+    expect(bundle!.functions.find((f) => f.name === "whistle")?.localTo).toBeUndefined();
+    expect(bundle!.functions.find((f) => f.name === "load")?.localTo).toBeUndefined();
+    expect(bundle!.functions.find((f) => f.name === "assist")?.localTo).toBeUndefined();
+  });
+
+  it("is never reached by its name from outside the wrapper", async () => {
+    const scan = await scanFiles(files);
+    try {
+      const reached = scan.summary.symbolLinks.filter((l) => l.sourceSymbol === "play").map((l) => l.targetLine);
+      expect(reached).toEqual([2]);
+      expect(scan.summary.symbolLinks.some((l) => l.sourceSymbol === "stop" && l.targetSymbol === "whistle")).toBe(true);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+/** A callback inside the walked function that takes a parameter of the function's own name reads its own value. */
+describe("a nested function's parameter named like the walked function's", () => {
+  it("is no copy of the walked function's formal", async () => {
+    const [file] = await analyzeEach({
+      "hist.js": `export function createHistory(e) {
+  const listeners = new Set();
+  return { subscribe: (e) => { listeners.add(e); }, notify: () => listeners.forEach((e) => e()), e };
+}
+`,
+    });
+    const flow = file!.functions.find((f) => f.name === "createHistory")!.valueFlow ?? [];
+    expect(flow.filter((f) => f.kind === "copy" && f.from.name === "e" && f.to.name === "listeners")).toEqual([]);
+  });
+});

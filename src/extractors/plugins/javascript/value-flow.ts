@@ -503,7 +503,12 @@ class Flow {
       case "shorthand_property_identifier":
       case "identifier": {
         if (NOT_VALUES.has(n.text)) return [];
-        if (this.names.has(n.text)) return [{ cell: { name: n.text } }];
+        if (this.names.has(n.text)) {
+          // A function written inside the walked one that takes the name as a parameter (`subscribe: (e) => n.add(e)` in a function
+          // with a parameter `e`) reads its own value, not the walked scope's. An element-callback parameter is the walk's own cell.
+          if (this.root && !this.iterNames.has(n.text) && this.boundBelowRoot(n)) return [];
+          return [{ cell: { name: n.text } }];
+        }
         // A parameter of a function expression nested in the walked scope (`this.run = function (score) {…}`), or of a callback the
         // walked function is written in (`function (e, t) { function o() { de(t); } }`), is a value handed in, never the module function
         // of that name. (A parameter of a function that is a symbol of its own is read by the linker's enclosing scopes.)
