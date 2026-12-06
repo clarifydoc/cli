@@ -1,4 +1,5 @@
 import { argOriginsOf } from "./arg-origins.js";
+import { receivedArguments, verbCallee } from "./call-verb.js";
 import { blockFunctionAt, boundAtSite, declaredFunctionNames, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
@@ -207,6 +208,9 @@ export const javascriptCallHooks: CallExtractionHooks = {
   loadedCallName: (node) => loadedMemberCall(node)?.name ?? null,
   resolveCallName: (node) => {
     if (loadedMemberCall(node) || requiredSource(node)) return null;
+    // `kickoff.call(this, match)`, `kickoff.apply(this, args)`: the call of `kickoff`.
+    const through = verbCallee(node);
+    if (through) return genericResolveCallName(node, { calleeOverride: through.target });
     let callee = node.childForFieldName("function");
     // `await pick<Club>(id)` mis-nests as call(function: await_expression(pick), type_arguments, arguments):
     // the generic makes the await bind to the callee alone. The call is still `pick`.
@@ -286,7 +290,14 @@ export const javascriptCallHooks: CallExtractionHooks = {
   blockFunctionAt,
   argsOf: handedArgs,
   indexOriginOf: (node, name) => (name.includes("[]") ? recordIndexOrigin(node.childForFieldName("function") ?? node) : null),
-  argOriginsOf,
+  argOriginsOf: (node) => {
+    const through = verbCallee(node);
+    if (!through) return argOriginsOf(node);
+    // The receiver is no argument, and an `apply` list is one value.
+    if (through.verb === "apply") return null;
+    const origins = argOriginsOf(node)?.filter((o) => o.index > 0).map((o) => ({ ...o, index: o.index - 1 })) ?? [];
+    return origins.some((o) => o.origin.kind !== "literal") ? origins : null;
+  },
 };
 
 /** `<client>.<router>.<procedure>.query` / `.mutate`, never on `this` (the extractor's own rule for an api-call row). */
@@ -303,13 +314,16 @@ export const typescriptCallHooks: CallExtractionHooks = {
     const args = node.childForFieldName("arguments");
     if (!args) return node.type === "new_expression" ? 0 : null;
     if (args.type !== "arguments") return null;
+    // `kickoff.call(this, a)` passes one argument, `kickoff.apply(this, list)` none that can be counted.
+    const through = verbCallee(node);
+    if (through?.verb === "apply") return null;
     let n = 0;
     for (const a of args.namedChildren) {
       if (a.type === "comment") continue;
       if (a.type === "spread_element") return null;
       n++;
     }
-    return n;
+    return through ? Math.max(0, n - 1) : n;
   },
   noOverloads: true,
 };
@@ -331,14 +345,15 @@ const EVENT_NAME = /^['"][\w.:-]+['"]$/;
  */
 function handedArgs(node: Node): string[] | null {
   if (node.type !== "call_expression") return null;
-  const args = node.childForFieldName("arguments")?.namedChildren.filter((a): a is Node => !!a && a.type !== "comment") ?? [];
+  const args = receivedArguments(node);
+  if (args === null) return null;
   // A hook called with nothing (`useFixtureList()`) states that it passes nothing: its parameters take their defaults.
   if (args.length === 0) {
     const callee = node.childForFieldName("function");
     return callee?.type === "identifier" && HOOK_NAME.test(callee.text) && node.childForFieldName("arguments")?.type === "arguments" ? [] : null;
   }
   if (args.length > 8) return null;
-  const fn = node.childForFieldName("function");
+  const fn = verbCallee(node)?.target ?? node.childForFieldName("function");
   // A project wrapper sending the event its caller names (`this.socket.clientSend("match_update", room)`):
   // the literal, quoted as written, for core to fill the wrapper's channel parameter with.
   const leaf = fn?.type === "identifier" ? fn.text : fn?.type === "member_expression" ? fn.childForFieldName("property")?.text ?? "" : "";

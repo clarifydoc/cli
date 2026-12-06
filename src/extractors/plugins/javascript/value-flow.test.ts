@@ -123,7 +123,7 @@ describe("value-flow (js): call and apply", () => {
     ].join("\n"),
   };
   it("runs the function a receiver of .call holds", async () => {
-    expect(flow(buildSymbolLinks(await analyzeAll(files)))).toEqual(["runIt@2 cb.call -> src/club.ts::save"]);
+    expect(flow(buildSymbolLinks(await analyzeAll(files)))).toEqual(["runIt@2 cb -> src/club.ts::save"]);
   });
 });
 

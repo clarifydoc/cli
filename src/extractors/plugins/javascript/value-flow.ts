@@ -45,6 +45,7 @@
  * gives no origin.
  */
 
+import { receivedArguments } from "./call-verb.js";
 import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { javascriptCallHooks } from "./call-hooks.js";
@@ -717,10 +718,11 @@ class Flow {
     }
 
     const name = this.callName(node);
-    if (name && args) {
+    // `kickoff.call(this, match)`: the receiver is no argument, and an `apply` list states none.
+    const given = name && args ? receivedArguments(node) : null;
+    if (name && given) {
       let index = 0;
-      for (const a of args.namedChildren) {
-        if (a.type === "comment") continue;
+      for (const a of given) {
         const at = index++;
         if (a.type === "spread_element") continue;
         const literal = unwrap(a);
