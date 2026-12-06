@@ -730,11 +730,13 @@ export function buildSymbolLinks(
       for (const impl of impls) {
         // Where the method actually is: the class body, a sibling file of its
         // package (Go), or a base class it inherits from.
-        const implMethod = explicitImplementation(ctx, impl.className, impl.classFile, info.interfaceName, ifaceMethod.name)
-          ?? findMethodInClass(ctx, impl.className, impl.classFile, ifaceMethod.name);
+        // A class that implements one generic interface for several arguments (`impl Scout<Pitch> for Club` and
+        // `impl Scout<Ball> for Club`) declares the member once for each: the interface's method reaches every one.
+        const explicit = explicitImplementations(ctx, impl.className, impl.classFile, info.interfaceName, ifaceMethod.name);
+        const declared = explicit.length > 0 ? explicit : [findMethodInClass(ctx, impl.className, impl.classFile, ifaceMethod.name)];
         // An abstract base that names the interface and declares none: what runs is the override of each
         // class below it that inherits the interface through it (`ClubRepo extends BaseRepo implements Repo`).
-        if (!implMethod) {
+        if (!declared[0]) {
           const implIsTest = isTestSupport(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
           for (const target of overridesBelow(ctx, impl.className, impl.classFile, ifaceMethod.name, implIsTest)) {
             links.push({
@@ -745,27 +747,29 @@ export function buildSymbolLinks(
           }
           continue;
         }
-        // A class that declares none takes the interface's own (a C# `class Match : Club`
-        // whose base list names the interface), or an extending interface's restatement
-        // of it: no implementation to fan out to.
-        if (!implMethod || family.some((f) => implMethod.file === f.interfaceFile && implMethod.symbol === `${f.interfaceName}.${ifaceMethod.name}`)) continue;
-        // A test double implementing a production interface is no implementation production code reaches.
-        if (testFileAt(ctx, implMethod.file) && !testFileAt(ctx, info.interfaceFile)) continue;
-        links.push({
-          sourceFile: info.interfaceFile,
-          sourceSymbol: ifaceSymbol,
-          sourceLine: ifaceMethod.line,
-          callName: ifaceMethod.name,
-          targetFile: implMethod.file,
-          targetSymbol: implMethod.symbol,
-          targetLine: implMethod.line,
-          confidence: "INFERRED",
-          strategy: "interface-fanout",
-          relation: "implements",
-          // Navigational only: an interface does not depend on its implementors.
-          // Kept for the trace view, excluded from the dependency/cycle graph.
-          navigational: true,
-        });
+        for (const implMethod of declared) {
+          // A class that declares none takes the interface's own (a C# `class Match : Club`
+          // whose base list names the interface), or an extending interface's restatement
+          // of it: no implementation to fan out to.
+          if (!implMethod || family.some((f) => implMethod.file === f.interfaceFile && implMethod.symbol === `${f.interfaceName}.${ifaceMethod.name}`)) continue;
+          // A test double implementing a production interface is no implementation production code reaches.
+          if (testFileAt(ctx, implMethod.file) && !testFileAt(ctx, info.interfaceFile)) continue;
+          links.push({
+            sourceFile: info.interfaceFile,
+            sourceSymbol: ifaceSymbol,
+            sourceLine: ifaceMethod.line,
+            callName: ifaceMethod.name,
+            targetFile: implMethod.file,
+            targetSymbol: implMethod.symbol,
+            targetLine: implMethod.line,
+            confidence: "INFERRED",
+            strategy: "interface-fanout",
+            relation: "implements",
+            // Navigational only: an interface does not depend on its implementors.
+            // Kept for the trace view, excluded from the dependency/cycle graph.
+            navigational: true,
+          });
+        }
       }
     }
   }
@@ -15701,11 +15705,27 @@ function explicitImplementation(
   iface: string,
   method: string,
 ): { file: string; symbol: string; line: number } | null {
+  return explicitImplementations(ctx, className, classFile, iface, method)[0] ?? null;
+}
+
+/**
+ * Every member the class declares for `iface`: one, unless the class implements the interface for several type arguments
+ * (`impl Scout<Pitch> for Club` beside `impl Scout<Ball> for Club`, C# `void IRepo<Club>.Save()` beside `IRepo<Player>.Save()`),
+ * which compare equal bare. In declaration order.
+ */
+function explicitImplementations(
+  ctx: LinkContext,
+  className: string,
+  classFile: string,
+  iface: string,
+  method: string,
+): Array<{ file: string; symbol: string; line: number }> {
   const cls = ctx.classAt.get(memberKey(classFile, className));
   const bare = bareSupertypeName(iface);
   // C# `void IScout.Report()` / Rust `impl Named for Club { fn name }` (also `impl Scout<Pitch> for Club`, compared bare) — the member that answers a call through the trait.
-  const m = cls?.methods.find((f) => f.name === method && (f.explicitInterface === bare || (f.traitImpl !== undefined && bareSupertypeName(f.traitImpl) === bare)));
-  return m ? { file: classFile, symbol: `${className}.${method}`, line: m.line } : null;
+  return (cls?.methods ?? [])
+    .filter((f) => f.name === method && (f.explicitInterface === bare || (f.traitImpl !== undefined && bareSupertypeName(f.traitImpl) === bare)))
+    .map((m) => ({ file: classFile, symbol: `${className}.${method}`, line: m.line }));
 }
 
 function findMethodInClass(
