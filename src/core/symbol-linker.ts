@@ -804,6 +804,15 @@ export function buildSymbolLinks(
       const declared = new Set<string>();
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
+      // Two classes of one name that both declare a member of one name (a `Fan` nested in each of two test functions).
+      const members = new Map<string, Set<string>>();
+      for (const c of twins ? [] : a?.classes ?? []) {
+        const held = members.get(c.name);
+        if (held) twins ||= c.methods.some((m) => held.has(m.name));
+        const set = held ?? new Set<string>();
+        for (const m of c.methods) set.add(m.name);
+        members.set(c.name, set);
+      }
       ix = a && twins ? ownerIndex(a) : null;
       twinCallers.set(link.sourceFile, ix);
     }
@@ -8382,7 +8391,15 @@ function resolveCallToDefinitionBody(
     // (a `super().partial_update()` reached a sibling class's override through an unrelated mixin's base).
     const walked = ownerClass ?? (isQualified ? callerClass(ctx, analysis, sourceSymbol, call.line) || undefined : undefined);
     const currentClasses = walked === undefined ? analysis.classes : analysis.classes.filter((c) => c.name === walked);
+    const onSuper = parts.length === 2 && SUPER_HEADS.has(parts[0]!.replace(/\(.*\)$/, ""));
     for (const cls of currentClasses) {
+      // `super().x()` runs the method of the base class's chain, never the caller's own class: the first ancestor
+      // declaring it (a base that declares none passes the call on to its own base).
+      if (onSuper && !cls.implements?.length) {
+        const base = parentClassOf(ctx, cls.name, sourceFile);
+        const hit = base ? findMethodInClass(ctx, base.parentClass, base.parentFile, leafName) : null;
+        if (hit) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance");
+      }
       // What the class's own lookup (C3 order where bases are several) finds: a bare match in a base's file stands
       // only when it is that member, or a member of the base itself.
       let resolved: ReturnType<typeof findMethodInClass> | undefined;
