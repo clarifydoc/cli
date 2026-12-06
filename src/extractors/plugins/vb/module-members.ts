@@ -1,4 +1,4 @@
-import type { ClassInfo, FunctionInfo, ProjectGlobal } from "../../../types/analysis.js";
+import type { CallInfo, ClassInfo, FunctionInfo, ProjectGlobal } from "../../../types/analysis.js";
 import { matchingParen } from "../shared/text-scan.js";
 import { vbCodeText } from "./di.js";
 
@@ -171,7 +171,55 @@ export function markVbLocalCalls(code: readonly string[], fns: readonly Function
       if (call.column !== undefined && /\bNew\s+$/i.test((code[call.line - 1] ?? "").slice(0, call.column))) continue;
       call.boundLocally = true;
     }
+    addWrittenTwinRows(code, fn);
   }
+}
+
+/** A procedure's own header line: its name followed by a parameter list is a declaration, no call. */
+const HEADER_LINE = /^\s*(?:(?:Public|Private|Friend|Protected|Static|Shared|Overrides|Overridable|NotOverridable|MustOverride|Overloads|Shadows|Default|Partial|Async|Iterator|ReadOnly|WriteOnly)\s+)*(?:Sub|Function|Property|Event|Declare|Delegate)\b/i;
+
+/** A call site: a name, qualified or not, whose argument list opens after it. */
+const CALL_SITE = /(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?=\s*\()/g;
+
+/**
+ * A procedure that reads and writes one property (`n = Size()` then `Size() = n + 1`) holds the two sites under one
+ * call row, since the recorder keeps a name once: the row says what its first site does. The other kind gets a row of
+ * its own, so each twin of a `Property Get` / `Let` pair is reached. Locals (`Dim Goals(3)`) and names the
+ * procedure only reads or only writes keep their one row.
+ */
+function addWrittenTwinRows(code: readonly string[], fn: FunctionInfo): void {
+  const first = new Map<string, CallInfo>();
+  for (const call of fn.calls) {
+    if (call.boundLocally || call.column === undefined) continue;
+    const key = call.name.toLowerCase();
+    if (!first.has(key)) first.set(key, call);
+  }
+  if (first.size === 0) return;
+  const added = new Set<string>();
+  const twins: CallInfo[] = [];
+  for (let n = fn.line; n <= Math.min(fn.endLine, code.length); n++) {
+    const text = code[n - 1] ?? "";
+    if (!text.includes("(") || HEADER_LINE.test(text)) continue;
+    CALL_SITE.lastIndex = 0;
+    for (let m = CALL_SITE.exec(text); m; m = CALL_SITE.exec(text)) {
+      const row = first.get(m[1]!.toLowerCase());
+      if (!row) continue;
+      const written = assignsTo(text, m.index, m[1]!);
+      if (!!written === !!row.written) continue;
+      const key = `${m[1]!.toLowerCase()}\0${written ? "w" : "r"}`;
+      if (added.has(key)) continue;
+      added.add(key);
+      const twin: CallInfo = { ...row, line: n, column: m.index };
+      delete twin.written;
+      delete twin.withMember;
+      if (written) twin.written = written === "object" ? "object" : true;
+      if (text[m.index - 1] === ".") twin.withMember = true;
+      twins.push(twin);
+    }
+  }
+  if (twins.length === 0) return;
+  fn.calls.push(...twins);
+  fn.calls.sort((a, b) => a.line - b.line);
 }
 
 /**

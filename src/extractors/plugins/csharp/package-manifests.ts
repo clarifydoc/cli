@@ -52,12 +52,14 @@ export function projectFileSelfName(text: string, file: SelfNameContext): string
 
 /** One `<Using …>` item in file order: `Include` adds (an alias is not a namespace import), `Remove` takes the name away. */
 const MSBUILD_USING_RE = /<Using\s+((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/gi;
+/** The Visual Basic spelling of the same item: `<Import Include="League.Clubs" />` (a `.vbproj`'s `Imports`; an `<Import Project>` has no `Include`). */
+const MSBUILD_IMPORT_RE = /<Import\s+((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/gi;
 
 type UsingOp = { op: "add" | "remove"; name: string };
 
-function usingOps(text: string): UsingOp[] {
+function usingOps(text: string, visualBasic = false): UsingOp[] {
   const out: UsingOp[] = [];
-  for (const m of text.matchAll(MSBUILD_USING_RE)) {
+  for (const m of text.matchAll(visualBasic ? MSBUILD_IMPORT_RE : MSBUILD_USING_RE)) {
     const attrs = m[1]!;
     const conditional = /\bCondition\s*=/i.test(attrs);
     const attr = (n: string) => new RegExp(`\\b${n}\\s*=\\s*"([^"]*)"`, "i").exec(attrs)?.[1];
@@ -128,7 +130,8 @@ function importsParentProps(text: string): boolean {
  * The result is `SubProject.implicitImports`. The SDK sets are base / Web / Worker / BlazorWebAssembly (the Blazor
  * WebAssembly SDK adds only Configuration, DependencyInjection and Logging); props files are followed up their
  * `GetPathOfFileAbove` chain. A conditional Remove still counts, a conditional Include does not.
- * `<Using Include Static="true">` (`<Using Static="true">`) is a project-wide `using static` of that type.
+ * `<Using Include Static="true">` (`<Using Static="true">`) is a project-wide `using static` of that type. A `.vbproj`
+ * also states its project-wide `Imports` as `<Import Include="League.Clubs" />` items.
  */
 export async function projectFileUsings(text: string, file: SelfNameContext): Promise<string[]> {
   if (!/\.(?:cs|vb)proj$/i.test(file.fileName)) return [];
@@ -146,8 +149,9 @@ export async function projectFileUsings(text: string, file: SelfNameContext): Pr
   const setting = implicitUsingsSetting(text) ?? chain.map(implicitUsingsSetting).find((v) => v !== null) ?? null;
   const ops: UsingOp[] = [];
   if (sdk && /\.csproj$/i.test(file.fileName) && setting) for (const name of sdk[1]) ops.push({ op: "add", name });
-  for (const props of [...chain].reverse()) ops.push(...usingOps(props));
-  ops.push(...usingOps(text));
+  const vb = /\.vbproj$/i.test(file.fileName);
+  for (const props of [...chain].reverse()) ops.push(...usingOps(props), ...(vb ? usingOps(props, true) : []));
+  ops.push(...usingOps(text), ...(vb ? usingOps(text, true) : []));
   const out = new Set<string>();
   for (const { op, name } of ops) {
     if (op === "add") out.add(name);

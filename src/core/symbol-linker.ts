@@ -10596,7 +10596,7 @@ function accessorTwinLine(ctx: LinkContext, file: string, symbol: string, target
  * caller whose own class (or a base, or a base the project does not declare and whose members `ClassInfo.baseMembers`
  * does not list) holds the name, a name the file's framework type holds (`implicitMembers`), and a parameter, local or
  * field of the head's name decide nothing: the caller's scopes come before the project's. A module in a namespace
- * (`ProjectGlobal.namespace`) counts only for a caller that opens it, or the Module itself (`FileAnalysis.openNamespaces`).
+ * (`ProjectGlobal.namespace`) counts only for a caller that opens it, or the Module itself (`FileAnalysis.openNamespaces`), or one the build imports project-wide (`SubProject.implicitImports`, a `.vbproj`'s `<Import Include>`).
  */
 function projectGlobalMember(
   ctx: LinkContext,
@@ -10621,7 +10621,7 @@ function projectGlobalMember(
     ctx.projectGlobalIndex = index;
   }
   // A module in a namespace is seen bare only where the caller sits in it or imports it (a root namespace written in front is the same one).
-  const opened = (analysis.openNamespaces ?? []).map(key);
+  const opened = [...(analysis.openNamespaces ?? []), ...projectImportsOf(ctx, analysis)].map(key);
   // `Imports League.Rules` opens the Module itself: its namespace plus its name.
   const opens = (ns: string) => opened.some((o) => o === ns || o.endsWith(`.${ns}`));
   const visible = (namespace: string | undefined, module?: string): boolean => {

@@ -95,6 +95,59 @@ End Sub
     expect(reach([cls], "Fill2")).toEqual(["Value -> Slot.cls::Value@6"]);
   });
 
+  it("reaches both twins when one procedure reads and writes the same property", () => {
+    const cls = read("Squad.cls", `Attribute VB_Name = "Squad"
+Private mSize As Long
+Public Property Get Size() As Long
+  Size = mSize
+End Property
+Public Property Let Size(ByVal v As Long)
+  mSize = v
+End Property
+Public Sub Transfer()
+  n = Size()
+  Size() = n + 1
+End Sub
+Public Sub WriteFirst()
+  Size() = 2
+  n = Size()
+End Sub
+Public Sub OneLine()
+  Size() = Size() + 1
+End Sub
+Public Sub ReadOnly()
+  n = Size()
+  m = Size()
+End Sub
+Public Sub Local()
+  Dim Size(3) As Long
+  Size(1) = 2
+  n = Size(2)
+End Sub
+`);
+    const both = ["Size -> Squad.cls::Size@3", "Size -> Squad.cls::Size@6"];
+    expect(reach([cls], "Transfer")).toEqual(both);
+    expect(reach([cls], "WriteFirst")).toEqual(both);
+    expect(reach([cls], "OneLine")).toEqual(both);
+    expect(reach([cls], "ReadOnly")).toEqual(["Size -> Squad.cls::Size@3"]);
+    // A local array of the name is no property: one row, nothing linked.
+    expect(reach([cls], "Local")).toEqual([]);
+    expect(cls.functions.find((f) => f.name === "ReadOnly")!.calls).toHaveLength(1);
+  });
+
+  it("reads no call in a property's own header: a Property Set that writes its name reaches the Let only", () => {
+    const cls = read("Slot.cls", `Attribute VB_Name = "Slot"
+Public Property Get Value(ByVal i As Long) As Variant
+End Property
+Public Property Let Value(ByVal i As Long, ByVal v As Variant)
+End Property
+Public Property Set Value(ByVal i As Long, ByVal v As Variant)
+  Value(i) = v
+End Property
+`);
+    expect(reach([cls], "Value")).toEqual(["Value -> Slot.cls::Value@4"]);
+  });
+
   it("reads the write of a With member as a write", () => {
     const frm = read("Match.frm", `VERSION 5.00
 Private Sub cmdFill_Click()
