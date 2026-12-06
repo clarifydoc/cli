@@ -65,7 +65,7 @@ describe("Scala parameter lists", () => {
 
 describe("awaitedType with bracketed type arguments", () => {
   it("takes the first argument of an async wrapper the language names", () => {
-    expect(awaitedType("F[UpdateResult]", ["F", "Future"])).toBe("UpdateResult");
+    expect(awaitedType("F[TransferResult]", ["F", "Future"])).toBe("TransferResult");
     expect(awaitedType("Future[Map[String, Club]]", ["Future"])).toBe("Map[String, Club]");
     expect(awaitedType("Option[Club]", ["Future"])).toBe("Option[Club]");
     expect(awaitedType("Task<Club[]>", ["Task"])).toBe("Club[]");

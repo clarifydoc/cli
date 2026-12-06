@@ -3,6 +3,7 @@ import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { heldCallsOf, isHandedOnName, isHeldBareCall, restoreHeldCalls } from "../extractors/shared/call-graph.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { manifestFor, pluginFor } from "../extractors/registry.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** Receiver heads that name the current instance (VB spells it `Me`). */
 export const SELF_HEADS: ReadonlySet<string> = new Set(["this", "self", "Self", "$this", "cls", "Me", "me"]);
@@ -89,7 +90,7 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
   // A name an import brings into scope as a member of a module (`ImportInfo.inScope`, Scala `import util.Fmt.format`) is no
   // library's: the project pass keeps it where the module is a type the project declares (`dropUnseenNoiseCalls`).
   const scopedByImport = new Set<string>();
-  for (const imp of analysis.imports) if (imp.inScope?.names && !imp.isNamespace) for (const n of imp.specifiers) if (imp.inScope.names.includes(imp.aliases?.[n] ?? n)) scopedByImport.add(fold(n));
+  for (const imp of analysis.imports) if (imp.inScope?.names && !imp.isNamespace) for (const n of imp.specifiers) if (imp.inScope.names.includes(ownValue(imp.aliases, n) ?? n)) scopedByImport.add(fold(n));
   const namesClass = (head: string): boolean => {
     // A constant path (`League::Helper`, `V2::Reports::Builder`) names a class when its last name could.
     const names = head.split("::");

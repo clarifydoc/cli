@@ -1,5 +1,6 @@
 import type { CallInfo, FileAnalysis } from "../types/analysis.js";
 import { pluginFor } from "../extractors/registry.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * A bare call named like stdlib noise (`format(…)`, `open(…)`, `delete(…)`) stays on its function as
@@ -73,14 +74,19 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
       a.imports.some((imp) => {
         const scope = imp.inScope;
         if (!scope) return false;
-        const exported = imp.aliases?.[name] ?? name;
+        const exported = ownValue(imp.aliases, name) ?? name;
         if ((scope.names && !scope.names.includes(exported)) || scope.except?.includes(exported)) return false;
         return heldBy?.get(scope.module.split(/[./\\:]+/).pop() ?? scope.module)?.has(nameOf(a, exported)) === true;
       });
+    // A name an import lists by name (`show format`, `import util.Fmt.format`) is that module's: a namesake function the
+    // project declares elsewhere is not the call's, only a member of a project type the import names is.
+    const listedByImport = (name: string): boolean =>
+      a.imports.some((imp) => !imp.isNamespace && imp.inScope?.names?.includes(ownValue(imp.aliases, name) ?? name) === true);
     const kept = calls.filter((c) => {
       if (!c.noiseNamed) return true;
       const name = nameOf(a, c.name);
-      if (!(declared?.has(name) || importedMember(c.name)) || types?.has(name) || declaredAt(name, c.line)) {
+      const reached = listedByImport(c.name) ? importedMember(c.name) : declared?.has(name) || importedMember(c.name);
+      if (!reached || types?.has(name) || declaredAt(name, c.line)) {
         total.dropped++;
         return false;
       }

@@ -3,7 +3,7 @@ import { scanFiles, type Scan } from "./scan-testkit.js";
 
 /**
  * A Scala call reaches the overload its arguments name: by count, by a literal's type, and by the type a
- * for-comprehension binding takes from the callee's declared result (`F[UpdateResult]`); where nothing tells the
+ * for-comprehension binding takes from the callee's declared result (`F[TransferResult]`); where nothing tells the
  * overloads of one arity apart the link rests on one of them, AMBIGUOUS (E-606, real-repo shape).
  */
 const FILES: Record<string, string> = {
@@ -12,7 +12,7 @@ const FILES: Record<string, string> = {
 
 object Results {
   def outcome(r: AddResult, msg: String): Result = ???
-  def outcome(r: UpdateResult, msg: String): Result = ???
+  def outcome(r: TransferResult, msg: String): Result = ???
   def outcome(e: Either[Throwable, _], msg: String): Result = ???
   def tally(n: Int): Int = n
   def tally(n: Int, extra: Int): Int = n + extra
@@ -31,13 +31,13 @@ final case class Update(n: Int)
 final case class Box[A](value: A)
 
 sealed trait AddResult
-sealed trait UpdateResult
+sealed trait TransferResult
 final case class Result(ok: Boolean)
 `,
   "src/main/scala/league/League.scala": `package league
 
 trait League[F[_]] {
-  def update(club: String): F[UpdateResult]
+  def update(club: String): F[TransferResult]
   def add(club: String): F[AddResult]
 }
 
@@ -87,7 +87,7 @@ describe("Scala overloads", () => {
   const from = (caller: string) => scan.summary.symbolLinks!.filter((l) => l.sourceSymbol === caller && l.callName.startsWith("Results."));
 
   it("links the overload a generator's binding takes its type from", () => {
-    expect(from("Routes.save").map((l) => l.targetSymbol)).toEqual(["Results.outcome(UpdateResult,String)"]);
+    expect(from("Routes.save").map((l) => l.targetSymbol)).toEqual(["Results.outcome(TransferResult,String)"]);
     expect(from("Routes.create").map((l) => l.targetSymbol)).toEqual(["Results.outcome(AddResult,String)"]);
   });
 

@@ -15,7 +15,7 @@ import { JVM_UNTYPED_RECEIVER_MEMBERS } from "../shared/jvm-untyped-receiver-mem
 export const scalaManifest: LanguagePluginManifest = {
   // Bare stdlib names this language predeclares; every other bare noise name is read against the project.
   predeclaredCalls: ["print", "println", "printf", "String", "Int", "Float", "Array", "Set", "Some", "None", "require"],
-  // A generator's `res <- league.update(club)` takes the type inside the effect the callee declares (`F[UpdateResult]`).
+  // A generator's `res <- league.update(club)` takes the type inside the effect the callee declares (`F[TransferResult]`).
   asyncResultTypes: ["F", "Future", "IO", "Task"],
   docComments: C_STYLE_DOCS,
   language: "scala",

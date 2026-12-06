@@ -182,7 +182,7 @@ const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\
 
 /**
  * A for-comprehension generator over one call (`res <- league.update(club)`): the name is bound to what the call's
- * effect holds, so the local is stated as that call, awaited (`F[UpdateResult]` → `UpdateResult`, per `asyncResultTypes`).
+ * effect holds, so the local is stated as that call, awaited (`F[TransferResult]` → `TransferResult`, per `asyncResultTypes`).
  * A generator over anything else (a collection, a chain of calls, a pattern) states nothing.
  */
 function generatorLocal(line: string): NonNullable<FunctionInfo["localTypes"]>[number] | null {

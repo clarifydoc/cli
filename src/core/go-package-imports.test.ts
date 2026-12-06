@@ -179,7 +179,7 @@ describe("Go package imports", () => {
     expect(linkOf("Respond", "rec.Header")).toBeNull();
     expect(linkOf("Respond", "resp.Header")).toBeNull();
     // A conversion to a project type is a project value.
-    expect(linkOf("Respond", "vans.Inspect")).toBe("internal/fleet/van.go Vans.Inspect unique-global");
+    expect(linkOf("Respond", "vans.Inspect")).toBe("internal/fleet/van.go Vans.Inspect injection");
   });
 
   it("leaves a method of a package the caller's package never imports unlinked", () => {
