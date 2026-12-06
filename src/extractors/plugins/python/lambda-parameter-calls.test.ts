@@ -1,0 +1,51 @@
+import { describe, it, expect, afterAll } from "vitest";
+import { scanFiles } from "../../../core/scan-testkit.js";
+
+/**
+ * A call of a parameter of a lambda written in place is a call of the value handed in: the module function of the
+ * same name is nobody's guess for it. A lambda bound to a name keeps the linker's own parameter reading.
+ */
+type L = { sourceFile: string; sourceSymbol: string; sourceLine: number; callName: string; targetSymbol: string };
+
+const FILES: Record<string, string> = {
+  "league.py": ["def referee():", "    return 1", "", "def whistle(x):", "    return x", ""].join("\n"),
+  "match.py": [
+    "from league import whistle, referee",
+    "",
+    "def plain(xs):",
+    "    return list(map(lambda x: referee(), xs))",
+    "def own(xs):",
+    "    return list(map(lambda referee: referee(), xs))",
+    "def defaulted(xs):",
+    "    return sorted(xs, key=lambda x, referee=whistle: referee(x))",
+    "def nested(xs):",
+    "    return [(lambda x: (lambda referee: referee(x))(x)) for x in xs]",
+    "def bound(xs):",
+    "    k = lambda referee: referee()",
+    "    return k(whistle)",
+    "def beside(xs):",
+    "    return list(map(lambda referee: whistle(referee), xs))",
+    "",
+  ].join("\n"),
+};
+
+describe("Python lambda parameters", () => {
+  const done: Array<() => Promise<void>> = [];
+  afterAll(async () => {
+    for (const d of done) await d();
+  });
+
+  it("a parameter of a lambda written in place links no module function of its name", async () => {
+    const scan = await scanFiles(FILES);
+    done.push(scan.done);
+    const links = (scan.summary.symbolLinks ?? []) as unknown as L[];
+    const at = (symbol: string, name: string) => links.find((l) => l.sourceFile === "match.py" && l.sourceSymbol === symbol && l.callName === name);
+    expect(at("plain", "referee")).toMatchObject({ targetSymbol: "referee" });
+    expect(at("own", "referee")).toBeUndefined();
+    expect(at("defaulted", "referee")).toBeUndefined();
+    expect(at("nested", "referee")).toBeUndefined();
+    expect(at("bound", "referee")).toBeUndefined();
+    // A module function called by its own name beside a lambda that has another parameter still links.
+    expect(at("beside", "whistle")).toMatchObject({ targetSymbol: "whistle" });
+  }, 120_000);
+});

@@ -28,6 +28,8 @@ export const pythonCallHooks: CallExtractionHooks = {
     }
     return out;
   },
+  // `map(lambda referee: referee(), xs)`: a parameter of a lambda written in place is the value handed in, never a module function.
+  callbackBoundAt: lambdaParameterAt,
   // A name the function binds itself is a value when passed as an argument,
   // not a callback reference (see CallExtractionHooks.bindingSites).
   bindingSites: {
@@ -180,4 +182,29 @@ function isParameterOfEnclosing(name: string, at: Node): boolean {
     const id = p.type === "identifier" ? p : p.childForFieldName("name") ?? (p.type === "typed_parameter" ? p.namedChildren[0] : null);
     return id?.type === "identifier" && id.text === name;
   });
+}
+
+/** The names a lambda's parameter list binds: plain, defaulted and `*args` / `**kw` ones. */
+function lambdaParameterNames(lambda: Node): Set<string> {
+  const names = new Set<string>();
+  for (const p of lambda.childForFieldName("parameters")?.namedChildren ?? []) {
+    const id = p.type === "identifier" ? p : p.type === "default_parameter" ? p.childForFieldName("name") : p.namedChildren[0];
+    if (id?.type === "identifier") names.add(id.text);
+  }
+  return names;
+}
+
+/**
+ * The hook `CallExtractionHooks.callbackBoundAt`: true where `name` is a parameter of a lambda written in place around
+ * `site` (`list(map(lambda x, referee=f: referee(x), xs))` calls a value handed in, never a module function `referee`).
+ * A lambda bound to a name (`sel = lambda referee: referee()`) is a function the linker reads the parameters of; a
+ * `def` or class ends the walk, its parameters being the linker's too.
+ */
+function lambdaParameterAt(site: Node, name: string): boolean {
+  if (name.includes(".")) return false;
+  for (let p = site.parent; p; p = p.parent) {
+    if (p.type === "function_definition" || p.type === "class_definition") return false;
+    if (p.type === "lambda" && lambdaParameterNames(p).has(name)) return p.parent?.type !== "assignment";
+  }
+  return false;
 }
