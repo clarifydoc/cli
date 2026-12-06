@@ -3032,6 +3032,28 @@ function typesSpanFiles(language: string | undefined): boolean {
   return !!language && pluginFor(language as Language)?.typesSpanFiles === true;
 }
 
+/** Does `language` write a type and its companion as two same-named declarations of one file (`LanguagePluginManifest.companionPairs`)? */
+function companionPairs(language: string | undefined): boolean {
+  return !!language && pluginFor(language as Language)?.companionPairs === true;
+}
+
+/**
+ * The declarations of `name` in `file` that are one type: the class `classAt` holds and its companions, the same-named
+ * ones the file declares under the same owner path (a class and its object; a nested `Table` of another object is
+ * another type). `name` may be a twin's key (`Player@L3`). Only the class itself where the file declares the name once.
+ */
+function companionClasses(ctx: LinkContext, file: string, name: string): ClassInfo[] {
+  const primary = ctx.classAt.get(memberKey(file, name));
+  const analysis = analysisByFileOf(ctx).get(file);
+  const bare = plainSymbol(name);
+  if (!primary || !analysis || !twinClassNames(analysis.classes)?.has(bare)) return primary ? [primary] : [];
+  const memo = (ctx.memos.twinOwnerIndex ??= new Map());
+  let ix = memo.get(file);
+  if (!ix) memo.set(file, (ix = ownerIndex(analysis)));
+  const owner = ix.classSymbol(primary.name, primary.line);
+  return analysis.classes.filter((c) => c.name === bare && !c.synthetic && ix.classSymbol(c.name, c.line) === owner);
+}
+
 /** Are `language`'s identifiers case-insensitive (VB, Pascal — `caseInsensitiveNames`)? */
 function caseInsensitive(language: string | undefined): boolean {
   return !!language && pluginFor(language as Language)?.caseInsensitiveNames === true;
@@ -5649,6 +5671,7 @@ function buildMemberTypes(
   // directory distance, and the `use` statement says which one is meant.
   const analysisOf = new Map(analyses.map((a) => [a.filePath, a]));
   const ownerIndexes = new Map<string, OwnerIndex>();
+  const companionMembers = new Map<string, Map<string, InjectionPoint>>();
   let pathMap: Map<string, string> | null = null;
   // The files a file reaches through its includes, transitively (itself included), once per file.
   const closures = new Map<string, Set<string>>();
@@ -5918,6 +5941,22 @@ function buildMemberTypes(
         base = renamedType(analysisOf.get(from)!, bareClassName(baseCls.extends));
         baseFile = base ? fileOf(base, from) : null;
         child = null;
+      }
+      // A class and its companion object (`companionPairs`) are one type: the members of the earlier declaration of the
+      // same owner stay, and a name the two declare differently decides nothing.
+      if (companionPairs(a.language) && twinClassNames(a.classes)?.has(cls.name)) {
+        let ix = ownerIndexes.get(a.filePath);
+        if (!ix) ownerIndexes.set(a.filePath, (ix = ownerIndex(a)));
+        const pairKey = `${memberKey(a.filePath, cls.name)}\0${ix.classSymbol(cls.name, cls.line)}`;
+        const prior = companionMembers.get(pairKey);
+        if (prior) {
+          for (const [n, point] of prior) {
+            const own = members.get(n);
+            if (!own) members.set(n, point);
+            else if (own.typeName !== point.typeName || own.typeFile !== point.typeFile) members.delete(n);
+          }
+        }
+        companionMembers.set(pairKey, members);
       }
       if (members.size > 0) out.set(memberKey(a.filePath, cls.name), members);
     }
@@ -12296,8 +12335,10 @@ function fieldDeclaredType(
       : [];
     const found = new Map<string, { type: string; file: string }>();
     for (const f of parts.includes(here) ? parts : [here, ...parts]) {
-      const prop = ctx.classAt.get(memberKey(f, className))?.properties.find((p) => nameKey(ctx.languageOf.get(f), p.name) === key && p.type);
-      if (prop?.type) found.set(prop.type, { type: prop.type, file: f });
+      for (const cls of companionPairs(ctx.languageOf.get(f)) ? companionClasses(ctx, f, className) : [ctx.classAt.get(memberKey(f, className))]) {
+        const prop = cls?.properties.find((p) => nameKey(ctx.languageOf.get(f), p.name) === key && p.type);
+        if (prop?.type) found.set(prop.type, { type: prop.type, file: f });
+      }
     }
     if (found.size > 1) return null;
     if (found.size === 1) return [...found.values()][0]!;

@@ -1921,6 +1921,12 @@ export interface LanguagePluginManifest {
    */
   typesSpanFiles?: boolean;
   /**
+   * A type and its companion are two same-named declarations of one file under one owner (Scala `class RClub` and
+   * `object RClub`): a field lookup reads the members of every one of them, so `RClub.T` finds the object's `val T`
+   * and `club.id` the class's `id`, whichever the file's name map holds. Omitted where a same-named pair is two types.
+   */
+  companionPairs?: boolean;
+  /**
    * The language declares a property's read and write accessors as twins under one name (VB6 `Property Get` /
    * `Property Let`) and marks `FunctionInfo.accessor` on them and `CallInfo.written` on an assignment's target: a call
    * links to the accessor it runs (`accessorTwinLine`). Omitted where twin accessors are not told apart by the call.

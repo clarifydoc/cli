@@ -20,6 +20,8 @@ export const scalaManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
   language: "scala",
   overloadedMembers: true,
+  // `class RClub` and `object RClub` are one type to a field lookup.
+  companionPairs: true,
   testCommand: scalaTestCommand,
   projectCommands: scalaProjectCommands,
   callPathsFromHead: true,

@@ -331,8 +331,6 @@ const INITIALIZED_MEMBER = new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a
 
 /** Members typed by their initializer rather than an annotation (see the second property pattern). */
 const INFERRED_MEMBERS = new WeakSet<PropertyInfo>();
-/** The members typed by an `apply` (`val id = Stat[String]("id")`): left off an `object`, whose namesake class they would hide. */
-const APPLIED_MEMBERS = new WeakSet<PropertyInfo>();
 
 function memberOf(m: RegExpMatchArray, type: string | null): PropertyInfo {
   const mods = m[2]!;
@@ -422,7 +420,6 @@ export const scalaSpec: RegexLangSpec = {
         if (!type) return null;
         const prop = memberOf(m, type);
         INFERRED_MEMBERS.add(prop);
-        APPLIED_MEMBERS.add(prop);
         return prop;
       },
     },
@@ -476,8 +473,6 @@ export const scalaSpec: RegexLangSpec = {
       // tell a method's `val x = new Foo` from a field's: only annotated
       // members are kept there, as before.
       if (!opensBrace(lines, cls.line - 1)) cls.properties = cls.properties.filter((p) => !INFERRED_MEMBERS.has(p));
-      // A companion object's applied members (`val T = Sheet(None)`) would make the object the one `RClub` that field lookups find, hiding its case class's fields.
-      if (/\bobject\b/.test(header)) cls.properties = cls.properties.filter((p) => !APPLIED_MEMBERS.has(p));
       // …and one whose initializer wraps onto a chain below states no type.
       cls.properties = cls.properties.filter((p) => {
         if (!INFERRED_MEMBERS.has(p)) return true;

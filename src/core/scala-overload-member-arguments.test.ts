@@ -117,7 +117,7 @@ describe("Scala overloads by member and applied arguments", () => {
     expect(targets("Query.messages", "load")).toEqual(["Board.load(Proto.Club)"]);
   });
 
-  it("keeps a companion object's applied members off the object, so the case class's fields still answer", () => {
+  it("reads a companion pair as one type: the object's applied member and the case class's fields both answer", () => {
     expect(targets("Query.companion", "m.kind.asString")).toEqual(["Kind.asString"]);
   });
 });

@@ -114,9 +114,9 @@ describe("scala fields", () => {
     ]);
   });
 
-  it("keeps an applied member only where the class is no object (its namesake class's fields must stay found)", () => {
+  it("keeps an applied member of an object beside its namesake class's (the linker reads the pair as one type)", () => {
     const cls = classes(["object Repo {", "  val T = Sheet(None)", "}", "class Repo {", "  val id = Stat[String](\"id\")", "}"].join("\n"));
-    expect(cls.map((c) => [c.name, c.properties.map((p) => `${p.name}:${p.type}`)])).toEqual([["Repo", []], ["Repo", ["id:Stat"]]]);
+    expect(cls.map((c) => [c.name, c.properties.map((p) => `${p.name}:${p.type}`)])).toEqual([["Repo", ["T:Sheet"]], ["Repo", ["id:Stat"]]]);
   });
 
   it("drops initializer-typed members of a braceless (Scala 3) class", () => {
