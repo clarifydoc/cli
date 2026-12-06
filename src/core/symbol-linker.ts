@@ -1834,14 +1834,14 @@ function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
-  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo): void => {
+  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean): void => {
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
@@ -1852,6 +1852,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     list.push({ file, line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
+      ...(enclosed ? { enclosed: true as const } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
       ...(generics ? { typeParameters: generics } : {}),
@@ -1888,7 +1889,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
     }
     for (const cls of a.classes) {
-      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls);
+      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, cls.methods.some((o) => o !== m && o.line < m.line && m.endLine <= o.endLine));
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
     }
@@ -2127,8 +2128,27 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         if (!scoped) link.targetLine = choice.line;
       // A tie: the link rests on one of the tied overloads — where it already is, else the first declared — never on a body outside them.
       } else if (choice && "tie" in choice) {
-        if (!scoped && !choice.lines.includes(link.targetLine)) link.targetLine = Math.min(...choice.lines);
-        link.confidence = "AMBIGUOUS";
+        // A call on a receiver of a declared type (or the reference that type keeps) rests on a member of the type, never on
+        // a method written inside another one (the override of an anonymous instance a factory returns) while a member of
+        // the type stands in the family. A bare call may well mean a local helper nested in its caller's scope.
+        const enclosed = new Set(list.filter((o) => o.enclosed).map((o) => o.line));
+        const members = link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy)) ? choice.lines.filter((l) => !enclosed.has(l)) : [];
+        const lines = members.length > 0 ? members : choice.lines;
+        if (!scoped && !lines.includes(link.targetLine)) link.targetLine = Math.min(...lines);
+        if (lines.length === 1) delete link.overloadsFit;
+        else {
+          link.overloadsFit = lines.length;
+          link.confidence = "AMBIGUOUS";
+        }
+      // A construction whose arguments the reader does not state (a regex reader's `new Club(x)`) fits every
+      // constructor alike: the first declared is no better a body than another, so the link names the class.
+      } else if (!choice && ctorOfCalled && sitesAt(link.sourceFile, link.sourceLine, link.callName).length === 0) {
+        const owner = link.targetSymbol.slice(0, dot);
+        const cls = analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && c.line <= link.targetLine && link.targetLine <= c.endLine);
+        if (cls) {
+          link.targetSymbol = cls.name;
+          link.targetLine = cls.line;
+        }
       }
       continue;
     }
@@ -9801,7 +9821,10 @@ function inScopeMember(
     const projectId = analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "";
     // An alias (`import a.b.{Match => Game}`) names the class by its declared name; a library's class is no project class.
     const aliased = analysis.imports.some((i) => !i.inScope && ownValue(i.aliases, name) !== undefined);
-    const declared = aliased ? (importedLibraryClassIn(ctx, analysis, name) ? undefined : importedTypeRef(ctx, name, analysis.filePath, projectId)) : { typeName: name, typeFile: typeFileFor(ctx, name, analysis.filePath, projectId) };
+    // A brace import lists the class in a package (`import a.b.{Match, Club}`): the class that package declares.
+    const braced = aliased ? undefined : analysis.imports.find((i) => !i.inScope && !i.glob && !i.isNamespace && i.specifiers.includes(name) && !importPath(ctx, i.source, analysis.filePath));
+    const inPackage = braced ? packageClassFile(ctx, braced, name, analysis.filePath) : undefined;
+    const declared = inPackage ? { typeName: name, typeFile: inPackage } : aliased ? (importedLibraryClassIn(ctx, analysis, name) ? undefined : importedTypeRef(ctx, name, analysis.filePath, projectId)) : { typeName: name, typeFile: typeFileFor(ctx, name, analysis.filePath, projectId) };
     const file = declared?.typeFile;
     const def = file && ctx.classAt.has(memberKey(file, declared.typeName)) ? symbolIn(ctx, file, declared.typeName) : undefined;
     if (file && def && def.name === declared.typeName) return { file, def, named: true };
@@ -9878,10 +9901,16 @@ function moduleMembers(
 }
 
 /**
- * Whether the class the file declares at `def` is a member of the module type `moduleName` the file also declares, or no
- * such module is there to say: a class of the file nested one level further down (`Fixtures.Attr.Match`) or declared
- * beside the module is not among what an import of the module puts in scope.
+ * The one file declaring `name` at top level in the package a brace import names (`import a.b.{Match, Club}` in another
+ * file: `a.b.Match`), never a namesake another package or an object nests; undefined when none or several do.
  */
+function packageClassFile(ctx: LinkContext, imp: ImportInfo, name: string, sourceFile: string): string | undefined {
+  const byFile = analysisByFileOf(ctx);
+  const pkg = imp.source.replace(/^_root_\./, "");
+  const declaring = (ctx.classFiles.get(name) ?? []).filter((f) => f !== sourceFile && byFile.get(f)?.packageName === pkg && topLevelClass(byFile.get(f), name));
+  return declaring.length === 1 ? declaring[0] : undefined;
+}
+
 /** Whether `analysis` declares a class `name` that no other class of the file encloses (a package member, not a nested type). */
 function topLevelClass(analysis: FileAnalysis | undefined, name: string): boolean {
   const classes = analysis?.classes;
@@ -9889,6 +9918,11 @@ function topLevelClass(analysis: FileAnalysis | undefined, name: string): boolea
   return !!classes && !!own && !classes.some((c) => c !== own && c.line <= own.line && own.endLine <= c.endLine && (c.line < own.line || own.endLine < c.endLine));
 }
 
+/**
+ * Whether the class the file declares at `def` is a member of the module type `moduleName` the file also declares, or no
+ * such module is there to say: a class of the file nested one level further down (`Fixtures.Attr.Match`) or declared
+ * beside the module is not among what an import of the module puts in scope.
+ */
 function declaredDirectlyIn(ctx: LinkContext, file: string, moduleName: string, def: SymbolDef): boolean {
   const classes = analysisByFileOf(ctx).get(file)?.classes;
   // A type and its companion share the name (`trait Club`, `object Club`): any of them may be the module.
@@ -13054,8 +13088,8 @@ function importedTypeRef(ctx: LinkContext, typeName: string, sourceFile: string,
   // A brace import names a package and lists the class (`import a.b.{Match => Game}`): the class that package declares,
   // before a namesake another import of the file brings in.
   if (!target && imp.specifiers.includes(typeName)) {
-    const inPackage = (ctx.classFiles.get(exported) ?? []).filter((f) => f !== sourceFile && topLevelClass(analysisByFileOf(ctx).get(f), exported) && analysisByFileOf(ctx).get(f)?.packageName === imp.source.replace(/^_root_\./, ""));
-    if (inPackage.length === 1) return { typeName: exported, typeFile: inPackage[0]! };
+    const declaring = packageClassFile(ctx, imp, exported, sourceFile);
+    if (declaring) return { typeName: exported, typeFile: declaring };
   }
   const found = typeFileFor(ctx, exported, sourceFile, projectId);
   // A class the container registers is no export of the module an import names.
