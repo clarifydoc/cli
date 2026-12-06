@@ -193,7 +193,7 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
     if ((m = /^"([^"]*)"$/.exec(tok))) segments.push(m[1]!);
     else if ((m = /^`(\w+)`$/.exec(tok))) {
       const value = constants.get(m[1]!);
-      if (value !== undefined) consts.push({ name: m[1]!, index: segments.length });
+      if (value !== undefined) consts.push({ name: m[1]!, index: segments.join("/").split("/").filter(Boolean).length });
       segments.push(value ?? variable(m[1]!, null));
     }
     else if ((m = /^(\w+)\s*@\s*_\*$/.exec(tok))) segments.push(variable(m[1]!, null));

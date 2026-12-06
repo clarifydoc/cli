@@ -658,6 +658,42 @@ describe("http4s: path constants overridden by named constructor arguments (E-63
   });
 });
 
+describe("http4s: a constant after a segment written with a slash (E-635)", () => {
+  it("replaces the constant, not the segment before it", async () => {
+    const search = [
+      "package league",
+      ...SCALA_HEAD,
+      "final class Roster[F[_]](ops: Int, listPath: String = \"all\") {",
+      "  def routes: HttpRoutes[F] = HttpRoutes.of[F] {",
+      "    case GET -> Root / \"clubs/players\" / `listPath` => Ok(1)",
+      "  }",
+      "}",
+      "object Roster {",
+      "  def apply[F[_]](ops: Int, x: Int): Roster[F] = new Roster[F](ops, listPath = \"squad\")",
+      "}",
+      "object Use {",
+      "  def apply[F[_]](ops: Int): HttpRoutes[F] =",
+      "    Kleisli { req =>",
+      "      for {",
+      "        part = Roster(ops, 1)",
+      "        routes = part.routes",
+      "        resp <- routes(req)",
+      "      } yield resp",
+      "    }",
+      "  def app = Router(\"/api\" -> Use(1))",
+      "}",
+    ].join("\n");
+    const scan = await scanFiles({ "build.sbt": 'name := "league"\n', "league/Roster.scala": search });
+    try {
+      const got = scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => r.path);
+      expect(got).toContain("/api/clubs/players/squad");
+      expect(got).not.toContain("/api/clubs/squad/all");
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
 describe("http4s: linear on long input", () => {
   it("reads a long whitespace run and thousands of cases in well under a second", () => {
     const blanks = " ".repeat(100_000);

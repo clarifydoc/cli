@@ -108,7 +108,7 @@ function templatePaths(sourceText: string): string[] {
 }
 
 /** `import(` / `require(` whose argument is a template with a hole or a string joined to an expression. */
-const COMPUTED_LOAD_RE = /\b(?:import|require)\s*\(\s*(?:`([^`\n]*\$\{[^`\n]*)`|(["'])([^"'\n]*)\2\s*\+[^+),;\n]+?(?:\s*\+\s*(["'])([^"'\n]*)\4\s*)?[,)])/g;
+const COMPUTED_LOAD_RE = /\b(?:import|require)\s*\(\s*(?:`([^`\n]*\$\{[^`\n]*)`|(["'])([^"'\n]*)\2\s*\+[^+),;\n]+?(?:\+\s*(["'])([^"'\n]*)\4\s*)?[,)])/g;
 /** `path.resolve(` / `path.join(` and its arguments up to a closing parenthesis (one nesting level). */
 const PATH_CALL_RE = /\bpath\s*\.\s*(?:resolve|join)\s*\(((?:[^()\n]|\([^()\n]*\))*)\)/g;
 const HOLE_ANY_RE = /\$\{[^}\n]*\}/;

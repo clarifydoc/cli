@@ -36,7 +36,7 @@ const STRINGS_ONLY_GROUP = /\{\$IF(?:N?DEF|OPT)?\b[^}]*\}(?:\s*'(?:[^'\n]|'')*'(
  * are blanked and the declarations kept.
  */
 const DECLARATIONS_GROUP = new RegExp(
-  `((?:class\\s+)?(?:function|procedure|constructor|destructor)\\s+[\\w.]+\\s*(?:\\([^)]*\\)\\s*)?(?::\\s*[\\w.<>,]+(?:\\s+[\\w.<>,]+)*\\s*)?;(?:\\s*(?:${ROUTINE_DIRECTIVE})\\s*;)*\\s*)` +
+  `((?:class\\s+)?(?:function|procedure|constructor|destructor)\\s+[\\w.]+\\s*(?:\\([^)]*\\)\\s*)?(?::\\s*[\\w.<>,]+(?:[^\\S\\r\\n]+[\\w.<>,]+)*\\s*)?;(?:\\s*(?:${ROUTINE_DIRECTIVE})\\s*;)*\\s*)` +
     `(\\{\\$IF(?:N?DEF|OPT)?\\b[^}]*\\})(\\s*(?:var|const|type|label)\\b(?:(?!\\{\\$|\\bbegin\\b)[\\s\\S])*?)(\\{\\$(?:ENDIF|IFEND)\\b[^}]*\\})`,
   "gi",
 );

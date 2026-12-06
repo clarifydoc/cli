@@ -112,7 +112,9 @@ export const expressRouterFunctionResolver: RouteResolver = {
       // A function every call hands the application itself serves its paths as written.
       skipPlain: true,
       // A function declared with the application as a parameter (`app: Hono`) writes full paths.
-      atRoot: (file, fn) => file.functions.some((f) => f.name === fn && f.params.some((p) => APP_PARAM.test(p.name))),
+      atRoot: (file, fn) =>
+        file.functions.some((f) => f.name === fn && f.params.some((p) => APP_PARAM.test(p.name))) &&
+        file.routes.every((r) => r.owner !== `fn:${fn}` || r.path.startsWith("/")),
       // A mount that only carried a router to a function serves nothing of its own.
       served(f, a) {
         const m = (f.data as ExpressRouterCall).mounted;
