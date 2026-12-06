@@ -5,7 +5,7 @@ import { goTestCommand } from "./test-command.js";
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 import { goFrameworkRules } from "./frameworks.js";
 import { goPackageManager } from "./package-manifests.js";
-import { goPackageDirectory } from "./package-directory.js";
+import { goImportBindingNames, goPackageDirectory } from "./package-directory.js";
 import { goStructuralMatch } from "./structural-match.js";
 import { goServiceConfig } from "./service-config.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
@@ -32,6 +32,7 @@ export const goManifest: LanguagePluginManifest = {
   importsNameDirectories: true,
   // An import path is the go.mod module path, then the package's directory under it.
   packageDirectory: goPackageDirectory,
+  importBindingNames: goImportBindingNames,
   packageManagers: [goPackageManager],
   packageEcosystems: ["go"],
   parsing: "regex",

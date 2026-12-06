@@ -3,6 +3,18 @@ import type { PackageRoot } from "../../../types/language-plugin.js";
 const join = (root: string, rest: string): string => (root && rest ? `${root}/${rest}` : root || rest);
 
 /**
+ * The name an unaliased import of a project directory binds: the one package clause its files state (a `_test` clause
+ * is the external test package of the same directory), not both spellings of a versioned path (`club/v2` holding
+ * `package club` binds `club`, and `package v2` binds `v2`). Several clauses (a generator's `package main` file
+ * beside the package) leave the spellings as read.
+ */
+export function goImportBindingNames(_specifiers: readonly string[], clauses: ReadonlySet<string>): string[] | null {
+  const names = new Set([...clauses].map((c) => c.replace(/_test$/, "")));
+  const [name] = names;
+  return names.size === 1 && name && name !== "main" ? [name] : null;
+}
+
+/**
  * The directory a Go import names: the module whose path the import starts
  * with (the longest, so a nested module wins over its parent), then the rest
  * of the import as a directory under that module's root — or a copy under the

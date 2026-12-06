@@ -1,4 +1,4 @@
-import type { Language, SubProject } from "../types/analysis.js";
+import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
 import { manifestFor, packageEcosystemsFor } from "../extractors/registry.js";
 
@@ -37,6 +37,38 @@ export function packageRootLookup(roots: ReadonlyMap<string, readonly PackageRoo
     const hits = new Set((roots.get(ecosystem) ?? []).filter((p) => p.name === name && !p.external).map((p) => p.root));
     return hits.size === 1 ? [...hits][0]! : null;
   };
+}
+
+/**
+ * Narrows the spellings an import reads from its path alone to the name the directory's package clauses state
+ * (`importBindingNames`): in memory, before any linking reads `ImportInfo.specifiers`; the per-file JSON keeps what the
+ * file says. Only an unaliased import of several spellings that the language's own package rule resolves to a
+ * directory of analyzed files is asked.
+ */
+export function narrowImportBindings(analyses: ReadonlyArray<FileAnalysis>, resolver: ImportDirectoryResolver): number {
+  const clausesOf = new Map<string, Set<string>>();
+  for (const a of analyses) {
+    if (!a.packageClause) continue;
+    const dir = a.filePath.slice(0, Math.max(a.filePath.lastIndexOf("/"), 0));
+    (clausesOf.get(dir) ?? clausesOf.set(dir, new Set()).get(dir)!).add(a.packageClause);
+  }
+  if (clausesOf.size === 0) return 0;
+  let narrowed = 0;
+  for (const a of analyses) {
+    const narrow = manifestFor(a.language as Language)?.importBindingNames;
+    if (!narrow) continue;
+    for (const imp of a.imports) {
+      if (imp.specifiers.length < 2 || imp.inScope) continue;
+      const dir = resolver.exact(imp.source, a.filePath);
+      const clauses = typeof dir === "string" ? clausesOf.get(dir) : undefined;
+      const names = clauses && narrow(imp.specifiers, clauses);
+      if (names && names.length > 0 && (names.length !== imp.specifiers.length || names.some((n, i) => n !== imp.specifiers[i]))) {
+        imp.specifiers = names;
+        narrowed++;
+      }
+    }
+  }
+  return narrowed;
 }
 
 /**

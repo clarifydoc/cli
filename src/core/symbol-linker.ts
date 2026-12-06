@@ -45,7 +45,7 @@ import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } 
 import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
-import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
+import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
@@ -260,6 +260,8 @@ export function buildSymbolLinks(
   const analyses = input.every((a, i) => i === 0 || byOrdinal(input[i - 1]!.filePath, a.filePath) <= 0)
     ? input
     : [...input].sort(byOrdinalKey((a) => a.filePath));
+  const packageDirectory = importDirectory ?? buildImportDirectoryResolver(analyses, subProjects);
+  narrowImportBindings(analyses, packageDirectory);
   placeNamespacedParts(analyses);
   const symbolIndex = buildSymbolIndex(analyses);
   const projectOf = new Map(analyses.map((a) => [a.filePath, a.projectId]));
@@ -268,7 +270,6 @@ export function buildSymbolLinks(
   const filePathMap = buildFilePathMap(analyses);
   const analysisAt = new Map(analyses.map((a) => [a.filePath, a]));
   const typeAliases = buildTypeAliasIndex(analyses, filePathMap);
-  const packageDirectory = importDirectory ?? buildImportDirectoryResolver(analyses, subProjects);
   const packageRoots = packageRootsOf(subProjects);
   const importReach = importReachLookup((f) => analysisAt.get(f), filePathMap, packageRoots, analyses);
   const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, importReach);

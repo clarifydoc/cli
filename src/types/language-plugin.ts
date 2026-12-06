@@ -1624,6 +1624,14 @@ export interface LanguagePluginManifest {
    */
   packageDirectory?(importingFile: string, source: string, packages: readonly PackageRoot[], hasDirectory: (dir: string) => boolean): string | null | undefined;
   /**
+   * The names an unaliased import of a directory of this repository binds, given the spellings the extractor read
+   * from the path alone (`ImportInfo.specifiers`, several where a path's last segment may or may not be the name: Go
+   * `club/v2`) and the package clauses the directory's files state (`FileAnalysis.packageClause`, test clauses
+   * included). Null leaves the spellings as read. Core asks it only for an import of several spellings that
+   * `packageDirectory` resolves to a directory holding analyzed files. Leaf code.
+   */
+  importBindingNames?(specifiers: readonly string[], clauses: ReadonlySet<string>): string[] | null;
+  /**
    * The project file an import names by the language's own rules, the path
    * from the analysis root: through a package of this repository by the name
    * its manifest declares (Dart `package:league/models/club.dart` → the
