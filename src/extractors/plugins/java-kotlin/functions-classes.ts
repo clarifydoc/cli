@@ -268,6 +268,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       ...(memberHolder ? { memberHolder } : {}),
       kind: isInterface ? "interface" : isEnum ? "enum" : "class",
       ...(!isInterface && !isEnum && isAbstract(node) ? { abstract: true as const } : {}),
+      // A `private` class (nested in Java, file-private in Kotlin) is nameable in its own file only.
+      ...(vis === "private" ? { markers: ["private"] } : {}),
       extends: extendsName,
       implements: implementsList,
       decorators: isAnnotationType ? [...decorators, "@interface"] : decorators,
@@ -1107,14 +1109,16 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   // types the local only when their return types agree.
   // The value is the `choice` the call is an arm of (a conditional initializer), undefined for a plain initializer.
   // A destructuring position (`fromIndex`) is part of the key: `val (a, b) = load()` binds two names to two elements.
-  type FromCall = { from: string; index?: number; choice: number | undefined; member?: true; argTypes?: Array<string | null> };
+  type FromCall = { from: string; index?: number; choice: number | undefined; member?: true; argTypes?: Array<string | null>; line?: number; endLine?: number };
   const fromCalls = new Map<string, Map<string, FromCall>>();
   const noteFrom = (name: string, from: string, choice?: number, index?: number, member?: true, argTypes?: Array<string | null>): void => {
     const calls = fromCalls.get(name) ?? new Map<string, FromCall>();
     // The same call under another initializer (or none) is no single choice.
     const key = index === undefined ? from : `${index}:${from}`;
     const held = calls.get(key);
-    calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
+    // Java: the block of the declaration, stated when the name is also declared under a type in a sibling block.
+    const at = language === "java" && scope ? { line: declLine, endLine: scope.endPosition.row + 1 } : {};
+    calls.set(key, { from, ...(index !== undefined ? { index } : {}), choice: held && held.choice !== choice ? undefined : choice, ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}), ...at });
     fromCalls.set(name, calls);
   };
   const push = (name: string | null | undefined, rawType: string | null | undefined, init?: Node | null) =>
@@ -1251,7 +1255,8 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
     for (const e of entries.slice(1)) out.splice(out.indexOf(e), 1);
     delete entries[0]!.line, delete entries[0]!.endLine;
   }
-  for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member, argTypes } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
+  // Java: a name typed only in sibling blocks still takes its initializer call at the method level, visible from its declaration on.
+  for (const [name, froms] of fromCalls) if (!seen.has(name) || (language === "java" && out.every((o) => o.name !== name || scoped.includes(o)))) for (const { from, index, choice, member, argTypes, line, endLine } of froms.values()) out.push({ name, type: "", from, ...(seen.has(name) && line !== undefined ? { line, endLine } : {}), ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
   return out;
 }
 

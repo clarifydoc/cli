@@ -102,3 +102,35 @@ describe("two visible namesakes beside an invisible one", () => {
     expect(rows(a, "app/Fan.kt").filter((x) => x.startsWith("Club ->") && x.includes("z/Club.kt"))).toEqual([]);
   });
 });
+
+describe("a Kotlin cast written through its package", () => {
+  const files = {
+    "league/ScoreBoard.kt": "package com.example.league\n\nclass ScoreBoard {\n    fun reload() {}\n}\n",
+    "league/LeagueApp.kt": "package com.example.league\n\nclass LeagueApp {\n    lateinit var scoreBoard: ScoreBoard\n}\n",
+    "other/ScoreBoard.kt": "package com.example.other\n\nclass ScoreBoard {\n    fun reload() {}\n}\n",
+    "screen/Show.kt": [
+      "package com.example.screen", "",
+      "fun show(context: Any) {",
+      "    val app = context.applicationContext as com.example.league.LeagueApp",
+      "    app.scoreBoard.reload()",
+      "}", "",
+    ].join("\n"),
+    "screen/Hide.kt": [
+      "package com.example.screen", "",
+      "fun hide(context: Any) {",
+      "    val app = context.applicationContext as? com.example.league.Other",
+      "    app.scoreBoard.reload()",
+      "}", "",
+    ].join("\n"),
+  };
+
+  it("counts as the package's visibility: the field's type links, never the namesake's", async () => {
+    const r = rows(await analyze(files), "screen/Show.kt").filter((x) => x.startsWith("app.scoreBoard.reload"));
+    expect(r).toEqual(["app.scoreBoard.reload -> league/ScoreBoard.kt::ScoreBoard.reload"]);
+  });
+
+  it("a cast to another class of the package makes no LeagueApp field visible", async () => {
+    const r = rows(await analyze(files), "screen/Hide.kt").filter((x) => x.startsWith("app.scoreBoard.reload"));
+    expect(r).toEqual([]);
+  });
+});

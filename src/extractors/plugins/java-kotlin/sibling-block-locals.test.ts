@@ -110,4 +110,49 @@ class Report {
     expect(links).toContain("se.goals -> Striker.java");
     expect(links).not.toContain("se.message -> Striker.java");
   });
+
+  it("a method-level `var x = own()` after sibling-block locals of the name is typed by the method's return type", async () => {
+    const base = `package league;
+public class Match {
+  public static class BaseSpec { public void setScore(int s) {} public void setVenue(String v) {} }
+  public static class FriendlySpec extends BaseSpec {}
+}
+`;
+    const decoyA = `package league;
+class Fixture { void setScore(int s) {} void setVenue(String v) {} }
+`;
+    const decoyB = `package league;
+class Ticket { void setScore(int s) {} void setVenue(String v) {} }
+`;
+    const src = `package league.test;
+import league.Match;
+class ReportTest {
+  private static Match.BaseSpec spec(Object r) { return null; }
+  Object build(boolean a) {
+    Object resource;
+    if (a) {
+      var spec = new Match.FriendlySpec();
+      spec.setScore(1);
+      resource = spec;
+    } else {
+      var spec = new Match.BaseSpec();
+      spec.setScore(2);
+      resource = spec;
+    }
+    var spec = spec(resource);
+    spec.setScore(3);
+    spec.setVenue("home");
+    return resource;
+  }
+}
+`;
+    const files = await Promise.all([analyze("Match.java", base), analyze("Fixture.java", decoyA), analyze("Ticket.java", decoyB), analyze("ReportTest.java", src)]);
+    const build = method(files[3]!, "build");
+    const spec = (build.localTypes ?? []).filter((l) => l.name === "spec");
+    expect(spec.map((l) => l.from ?? l.type)).toEqual(["Match.FriendlySpec", "Match.BaseSpec", "spec()"]);
+    expect(spec[2]!.line).toBe(16);
+    const links = buildSymbolLinks(files).filter((l) => l.sourceSymbol.endsWith("build")).map((l) => `${l.callName}@${l.sourceLine} -> ${l.targetFile}`);
+    expect(links).toEqual(expect.arrayContaining(["spec.setVenue@18 -> Match.java", "spec.setScore@9 -> Match.java"]));
+    expect(links.filter((l) => /Fixture|Ticket/.test(l))).toEqual([]);
+  });
 });

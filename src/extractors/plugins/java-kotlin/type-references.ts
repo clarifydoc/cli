@@ -63,6 +63,14 @@ function walkJavaLike(
     }
   }
 
+  // Kotlin `x as com.example.Club` / `x as? Club`: the type after the `as` operator (a type written through its package counts as visible).
+  if (t === "as_expression" && language === "kotlin") {
+    const typeNode = node.namedChildren[node.namedChildren.length - 1];
+    if (typeNode && node.namedChildCount > 1 && /type$/.test(typeNode.type)) {
+      emitParsed(typeNode.text, language, "cast", filePath, lineOf(node), enclosing, enclosingClass, out);
+    }
+  }
+
   if (t === "object_creation_expression") {
     const typeNode = node.childForFieldName("type") ?? node.childForFieldName("constructor");
     if (typeNode) {

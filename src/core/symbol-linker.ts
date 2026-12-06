@@ -9369,7 +9369,9 @@ function resolveCallToDefinitionBody(
       // A bare type argument a single-type import brings in from a library (`List` under `import java.util.List`) is that
       // library's class, never a project namesake.
       const libraryArgument = arg === typeName && importedLibraryClassIn(ctx, analysis, typeName);
-      if (entry && !libraryArgument && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
+      // A class its declaration marks `private` is nameable in its own file only: no other file's type argument means it.
+      const privateElsewhere = !!entry && entry.file !== sourceFile && privateClassIn(ctx, entry.file, typeName);
+      if (entry && !libraryArgument && !privateElsewhere && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
         return mkLink(entry.file, entry.ctorSymbol ?? typeName, entry.ctorLine ?? entry.classLine, "INFERRED", "type-argument");
       }
     }
@@ -10628,6 +10630,12 @@ function importSpellsOtherPath(ctx: LinkContext, source: FileAnalysis, imp: Impo
   const spelled = spelledPath(imp, typeName);
   const path = declaredPathOf(ctx.analysisByFile?.get(file), typeName);
   return !!spelled && !!path && spelled !== path;
+}
+
+/** Whether every class `file` declares under `name` is marked `private` (a plugin states it where the language scopes a class to its file or owner). */
+function privateClassIn(ctx: LinkContext, file: string, name: string): boolean {
+  const same = analysisByFileOf(ctx).get(file)?.classes.filter((c) => c.name === name);
+  return !!same?.length && same.every((c) => hasMarker(c, "private"));
 }
 
 /** Whether a class of `source` extends or implements a class of `holder` that encloses its declaration of `name` (a nested class is in scope in its enclosing class's subclasses). */

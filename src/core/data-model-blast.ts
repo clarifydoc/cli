@@ -84,6 +84,8 @@ export function aggregateTypeBlast(
   const classMeta = new Map<string /* file::name */, { line: number; isInterface: boolean }>();
   // A type split across files counts once, at its representative file.
   const splitRep = splitTypeRepresentatives(analyses);
+  // `file::name` of a class its declaration marks `private`: nameable in its own file only.
+  const privateTypes = new Set<string>();
 
   for (const a of analyses) {
     for (const cls of a.classes ?? []) {
@@ -91,6 +93,7 @@ export function aggregateTypeBlast(
       const arr = nameToFiles.get(cls.name) ?? [];
       if (!arr.includes(defFile)) arr.push(defFile);
       nameToFiles.set(cls.name, arr);
+      if (hasMarker(cls, "private")) privateTypes.add(`${defFile}::${cls.name}`);
       if (defFile !== a.filePath) continue;
 
       // Heuristic for interface-vs-class: TS/Java/C# all store interfaces in
@@ -124,7 +127,8 @@ export function aggregateTypeBlast(
 
   for (const a of analyses) {
     for (const ref of a.typeReferences ?? []) {
-      const candidates = nameToFiles.get(ref.typeName);
+      // A private class is no candidate of another file's reference.
+      const candidates = nameToFiles.get(ref.typeName)?.filter((f) => f === ref.sourceFile || !privateTypes.has(`${f}::${ref.typeName}`));
       if (!candidates || candidates.length === 0) continue;
 
       let targetFile: string;
