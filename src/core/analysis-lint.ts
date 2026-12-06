@@ -4,6 +4,7 @@ import { join } from "path";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ProjectAnalysis } from "../types/analysis.js";
 import { routeIdentityKey } from "./route-linker.js";
 import { bareSymbol } from "./owner-paths.js";
+import { isHandedOnName } from "../extractors/shared/call-graph.js";
 
 /**
  * A lint of our own output: contradictions inside one `ProjectAnalysis` that no
@@ -68,7 +69,12 @@ function leafOf(symbol: string): string {
 
 function declaredNames(fa: FileAnalysis): Set<string> {
   const names = new Set<string>();
-  const addFn = (f: FunctionInfo) => names.add(f.name);
+  const addFn = (f: FunctionInfo) => {
+    names.add(f.name);
+    // A callback written in place (`<ScreenHeader:actions[].onPress@25>`) is owned by the function around it, and an owned
+    // function's id takes the part of its name after the last dot (`renderAccount.onPress@25>`): that is its spelling in a link.
+    if (isHandedOnName(f.name) && f.name.includes(".")) names.add(f.name.slice(f.name.lastIndexOf(".") + 1));
+  };
   for (const f of fa.functions ?? []) addFn(f);
   const addClass = (c: ClassInfo) => {
     names.add(c.name);
