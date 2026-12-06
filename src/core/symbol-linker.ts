@@ -16272,10 +16272,13 @@ function buildReverseReferenceLinks(
     for (const imp of analysis.imports) {
       if (imp.isType) continue;
 
-      const targetFile = resolveTarget(imp.source, analysis.filePath, filePathMap);
-      if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, imp.source, analysis.filePath, targetFile)) continue;
+      // A single-member import (`import a.b.Helpers.shout`) ends in the member: the module it names is the file.
+      const memberOf = imp.inScope?.names && !resolveTarget(imp.source, analysis.filePath, filePathMap) ? imp.inScope.module : undefined;
+      const importSource = memberOf ?? imp.source;
+      const targetFile = resolveTarget(importSource, analysis.filePath, filePathMap);
+      if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, importSource, analysis.filePath, targetFile)) continue;
       // A single-type import of another package's class is no reference to a project namesake found by file name.
-      if (declaredPackages && importsOtherPackage(ctx, imp.source, targetFile, manifest?.importsDeclaredPackages ? null : analysis.packageName)) continue;
+      if (declaredPackages && importsOtherPackage(ctx, importSource, targetFile, manifest?.importsDeclaredPackages ? null : analysis.packageName)) continue;
 
       const targetSymbols = symbolIndex.get(targetFile);
       if (!targetSymbols) continue;

@@ -133,7 +133,11 @@ export class JavaKotlinImportExportExtractor extends ImportExportExtractor {
       // one (`import league.util.blowFullTime`) or an object's member (`import a.Config.limit`).
       ...(!isWildcard && parts.length > 1 && /^[a-z_]/.test(lastPart!)
         ? { inScope: { module: parts.slice(0, -1).join("."), names: [lastPart!] } }
-        : {}),
+        // `import a.Fixtures.*`: every member of the object `Fixtures`, as Scala's `import Fixtures._` brings them (core finds
+        // out whether the module is a type the project declares; a package star import names none and links nothing here).
+        : isWildcard && parts.length > 1 && /^[A-Z]/.test(lastPart)
+          ? { inScope: { module: importPath } }
+          : {}),
     };
   }
 
