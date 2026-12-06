@@ -78,6 +78,9 @@ export function collectRouterCalls(
   facts.push(...own, ...atRoot.filter((f) => beside.has((f.data as RouterCall).callee)));
 }
 
+/** A parameter that is the application itself, never a router mounted somewhere. */
+const APP_PARAM = /^(?:app|server|fastify|hono)$/i;
+
 /** The one function a callee names: in the caller's own file, or in the file its import (or a namespace) binds. */
 function targetOf(ctx: ProjectContext) {
   return (callee: string, caller: FileAnalysis, keysNamed: (fn: string) => string[]): string | null => {
@@ -108,6 +111,8 @@ export const expressRouterFunctionResolver: RouteResolver = {
       target: targetOf(ctx),
       // A function every call hands the application itself serves its paths as written.
       skipPlain: true,
+      // A function declared with the application as a parameter (`app: Hono`) writes full paths.
+      atRoot: (file, fn) => file.functions.some((f) => f.name === fn && f.params.some((p) => APP_PARAM.test(p.name))),
       // A mount that only carried a router to a function serves nothing of its own.
       served(f, a) {
         const m = (f.data as ExpressRouterCall).mounted;

@@ -69,6 +69,18 @@ describe("router functions: twin rows nothing places (E-624)", () => {
   });
 });
 
+describe("router functions: twin rows of functions handed the application (E-634)", () => {
+  it("keeps them apart by registrar, not as tails, when the rule says the function is at the root", () => {
+    const scouts = file("scouts.js", [route("/api/clubs", "fn:registerScouts")]);
+    const youth = file("youth.js", [route("/api/clubs", "fn:registerYouth")]);
+    const mounted = file("mounted.js", [route("/api/clubs", "fn:mountClubs")]);
+    resolveRouterFunctions([scouts, youth, mounted], { unitOf: (p) => p, target: named, atRoot: (_f, fn) => fn.startsWith("register") });
+    expect(scouts.routes.map((r) => [r.registrar, r.prefixUnresolved])).toEqual([["registerScouts", undefined]]);
+    expect(youth.routes.map((r) => [r.registrar, r.prefixUnresolved])).toEqual([["registerYouth", undefined]]);
+    expect(mounted.routes.map((r) => [r.registrar, r.prefixUnresolved])).toEqual([[undefined, "mount:mountClubs"]]);
+  });
+});
+
 describe("router functions: calls a plugin reads itself, and the limits on placements", () => {
   const rel = (callee: string, prefix: string) => ({ callee, prefix, relative: true, guards: [] });
   const abs = (callee: string, prefix: string) => ({ callee, prefix, relative: false, guards: [] });

@@ -179,3 +179,16 @@ describe("route guards declared once for a scope", () => {
     expect(auth(routes)).toEqual(["GET /players -", "GET /clubs authenticate"]);
   });
 });
+
+describe("Fastify: a prefix written without its leading slash (E-634)", () => {
+  it("roots the prefix of a registered plugin function", async () => {
+    const routes = await routesOf(`
+      async function clubRoutes(app) {
+        app.get('/list', async () => []);
+      }
+      fastify.register(clubRoutes, { prefix: 'api/clubs' });
+      fastify.register(require('./routes/players'), { prefix: 'api/players' });
+    `);
+    expect(rows(routes)).toEqual(["GET /api/clubs/list", "MOUNT /api/players"]);
+  });
+});

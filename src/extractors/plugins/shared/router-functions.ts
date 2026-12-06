@@ -22,7 +22,8 @@ import { buildAuth, type GuardAttr } from "../../shared/route-metadata.js";
  * The `fn:` marker lives only during the pass: at its end every row it collected loses `owner` (served, kept
  * uncalled, or dropped-dead's neighbours), since the symbol linker reads `owner` as a class name.
  * Rows left as written because nothing placed them (a function no call reaches, or one past `maxPlacements`) say so when
- * a twin sits in another file: `prefixUnresolved: "mount:<function>"` keeps `GET /clubs` of two unmounted routers apart.
+ * a twin sits in another file: `prefixUnresolved: "mount:<function>"` keeps `GET /clubs` of two unmounted routers apart
+ * (`atRoot`: a function handed the application states full paths, so its twin rows keep apart by `registrar` and stay linkable).
  * A call may know only the tail of its prefix (`RouterCall.unresolved`): the rows it places carry that mark too.
  * `skipPlain` leaves a function whose every call hands on the bare root as written; `served` tells the plugin which
  * calls reached a function this pass composed. A plugin that reads its calls itself (Rust's nests) hands them in
@@ -88,6 +89,12 @@ export interface RouterFunctionRules {
    */
   maxPlacements?: number;
   maxDepth?: number;
+  /**
+   * True when the function is handed the application itself, not a router that is mounted somewhere (Hono `registerAccountRoutes(app)`): its
+   * paths are written in full, so a function nothing places is at the root. Two such functions stating one method and path stay two rows
+   * (`RouteInfo.registrar`) a call can link to, where an unplaced tail is only a tail (`prefixUnresolved`). Absent: every unplaced twin is a tail.
+   */
+  atRoot?(file: FileAnalysis, fn: string): boolean;
   /** True: a placement with no prefix at all (not even "/") and no guards leaves a row as written, as `skipPlain` does for a whole function; a nest at "/" respells the path. */
   keepRootPlacement?: true;
 }
@@ -112,7 +119,7 @@ interface Unplaced {
 
 export function resolveRouterFunctions(analyses: FileAnalysis[], rules: RouterFunctionRules): void {
   const owners = new Map<string, FileAnalysis[]>();
-  markUnplacedTwins(composeOwned(analyses, rules, owners));
+  markUnplacedTwins(composeOwned(analyses, rules, owners), rules);
   // The marker lives only during the pass: no reader after it takes `fn:` for anything.
   for (const files of owners.values()) {
     for (const a of files) for (const r of a.routes) if (r.owner?.startsWith("fn:")) delete r.owner;
@@ -125,7 +132,7 @@ export function resolveRouterFunctions(analyses: FileAnalysis[], rules: RouterFu
  * for both. Those rows say so (`prefixUnresolved: "mount:<function>"`), which keeps them apart; a row that was placed, or
  * has no twin in another file, is left alone.
  */
-function markUnplacedTwins(unplaced: readonly Unplaced[]): void {
+function markUnplacedTwins(unplaced: readonly Unplaced[], rules: RouterFunctionRules): void {
   const groups = new Map<string, Unplaced[]>();
   for (const u of unplaced) {
     const key = `${u.file.projectId ?? ""} ${u.row.httpMethod ?? ""} ${u.row.path}`;
@@ -133,7 +140,10 @@ function markUnplacedTwins(unplaced: readonly Unplaced[]): void {
   }
   for (const rows of groups.values()) {
     if (new Set(rows.map((u) => u.file.filePath)).size < 2) continue;
-    for (const { row, owner } of rows) row.prefixUnresolved ??= `mount:${owner}`;
+    for (const { file, row, owner } of rows) {
+      if (rules.atRoot?.(file, owner)) row.registrar ??= owner;
+      else row.prefixUnresolved ??= `mount:${owner}`;
+    }
   }
 }
 

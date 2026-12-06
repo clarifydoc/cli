@@ -187,7 +187,9 @@ function registrations(call: Node): Array<[Node, string]> {
     if (o?.type !== "object") return null;
     const pairs = pairsOf(o);
     const routes = pairs.get("routes");
-    return stringValue(pairs.get("prefix")) ?? (routes?.type === "object" ? stringValue(pairsOf(routes).get("prefix")) : null);
+    const written = stringValue(pairs.get("prefix")) ?? (routes?.type === "object" ? stringValue(pairsOf(routes).get("prefix")) : null);
+    // Fastify roots a prefix written without its leading slash (`{ prefix: "api/clubs" }` is `/api/clubs`).
+    return written && !written.startsWith("/") ? `/${written}` : written;
   };
   const outer = prefixOf(opts);
   // hapi: `register({ plugin, routes: { prefix } })`, or an array of them.
