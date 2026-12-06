@@ -18,6 +18,7 @@ export class ClubService {
   bangDeps() { const r = this.deps.repo!; return r.inspect(); }
   cond(flag: boolean) { const r = flag ? this.repo : this.backup; return r.inspect(); }
   negCond(flag: boolean, o: Shed) { const r = flag ? this.repo : o; return r.save(); }
+  twoTyped(flag: boolean, o: { held: Shed }) { const r = flag ? o.held : this.repo; return r.save(); }
   negBang(o: Shed) { let r = this.repo!; r = o; return r.save(); }
 }
 export const nested = (ports: { repo: { inner: ClubRepo } }) => ports.repo.inner.save();
@@ -66,8 +67,15 @@ describe("a local copied through a chain, a non-null mark or a conditional", () 
     expect(links).toContain(`${caller} -> ${lang}::${target}`);
   });
 
+  it("two typed member arms of different classes link ambiguously to both, never to one alone", () => {
+    const two = links.filter((l) => l.startsWith("ClubService.twoTyped -> ts::"));
+    expect(two.sort()).toEqual(["ClubService.twoTyped -> ts::ClubRepo.save", "ClubService.twoTyped -> ts::Shed.save"]);
+    const rows = scan.summary.symbolLinks.filter((l) => l.sourceSymbol === "ClubService.twoTyped");
+    expect(rows.every((l) => l.confidence === "AMBIGUOUS")).toBe(true);
+  });
+
   it("a rewritten copy, a mixed conditional, an untyped property and a global's member stay untyped; Shed is never a target", () => {
     expect(links.filter((l) => /neg/i.test(l))).toEqual([]);
-    expect(links.filter((l) => l.includes("Shed."))).toEqual([]);
+    expect(links.filter((l) => l.includes("Shed.") && !l.startsWith("ClubService.twoTyped"))).toEqual([]);
   });
 });
