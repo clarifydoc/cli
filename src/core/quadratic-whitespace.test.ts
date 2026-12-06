@@ -197,4 +197,14 @@ describe("Scala binding readers read a whitespace run once", () => {
     extractScalaLocalTypes(lines, { name: "f" });
     expect(Date.now() - t).toBeLessThan(1000);
   });
+
+  it("reads a long run after a member's initializer once", async () => {
+    const { scalaSpec } = await import("../extractors/plugins/scala/index.js");
+    const run = " ".repeat(100_000);
+    const line = `  val club = Club.apply(x)${run}tail`;
+    const re = scalaSpec.propertyPatterns?.map((p: any) => p.pattern) ?? [];
+    const t = Date.now();
+    for (const r of re) r.exec(line);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
 });

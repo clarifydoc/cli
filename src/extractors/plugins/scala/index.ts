@@ -399,9 +399,9 @@ export const scalaSpec: RegexLangSpec = {
       // Unannotated, but typed by what the initializer constructs or looks up:
       // `private val repo = new PgRepo(db)`, `lazy val repo = wire[PgRepo]`,
       // `val repo = injector.instanceOf[Repo]`.
-      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+?)\s*$`),
+      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+)$`),
       build: (m) => {
-        const init = scalaInitializerType(m[5]!);
+        const init = scalaInitializerType(m[5]!.trim());
         if (!init) return null;
         const prop = memberOf(m, init.type);
         if (init.qualifier) prop.qualifier = init.qualifier;
@@ -412,9 +412,9 @@ export const scalaSpec: RegexLangSpec = {
     {
       // Unannotated, built by a companion's `apply` (`val id = Stat[String]("id")`): the field is a `Stat`. Read only
       // where the initializer is that one call, and kept by core as a type of the project's own or not at all.
-      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+?)\s*$`),
+      pattern: new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([a-zA-Z_]\w*)\s*=\s*(.+)$`),
       build: (m) => {
-        const type = scalaAppliedType(m[5]!);
+        const type = scalaAppliedType(m[5]!.trim());
         if (!type) return null;
         const prop = memberOf(m, type);
         INFERRED_MEMBERS.add(prop);
