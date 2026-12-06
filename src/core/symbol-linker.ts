@@ -9096,7 +9096,7 @@ function resolveCallToDefinitionBody(
         const chainType = parts.length > 2 && !call.receiverType ? chainReceiverType(ctx, analysis, sourceFile, sourceSymbol, call) : null;
         const declared = (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
           ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2));
-        // A receiver declared with a library's or the language's own type (`absl::string_view`, `String`) names no
+        // A receiver declared with a library's or the language's own type (`std::string_view`, `String`) names no
         // class the typed strategies read: the project's unique method of the leaf is a namesake.
         const libraryDeclared = declared === null && parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) &&
           !!receiverDeclaredLibrary(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), call);
