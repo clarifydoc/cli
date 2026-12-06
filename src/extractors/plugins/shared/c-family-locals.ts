@@ -59,6 +59,8 @@ export function extractCFamilyLocalTypes(
 ): LocalTypes {
   const bodyLines = joinSplitTypedefs(rawBodyLines);
   const seen = new Map<string, Set<string>>();
+  // Per name, whether each declaration of it is a pointer (`Word* w`): the flag is written only where every one is.
+  const pointerSeen = new Map<string, Set<boolean>>();
   const unknown = new Set<string>();
   const fromCalls = new Map<string, Set<string>>();
   // `auto& q = p;`: the name another name was assigned from; `code` is the cleaned text, searched for later assignments.
@@ -98,6 +100,7 @@ export function extractCFamilyLocalTypes(
     }
     const types = seen.get(d.name) ?? seen.set(d.name, new Set()).get(d.name)!;
     types.add(d.type!);
+    (pointerSeen.get(d.name) ?? pointerSeen.set(d.name, new Set()).get(d.name)!).add(!!d.pointer);
   };
 
   for (const raw of bodyLines) {
@@ -271,7 +274,8 @@ export function extractCFamilyLocalTypes(
       continue;
     }
     if (PRIMITIVES.has(type.split(/[ <]/)[0]!)) continue;
-    out.push({ name, type });
+    const pointers = pointerSeen.get(name);
+    out.push({ name, type, ...(pointers?.size === 1 && pointers.has(true) ? { pointer: true as const } : {}) });
   }
   for (const name of untold) out.push({ name, type: "" });
   return out;
@@ -281,6 +285,8 @@ interface Declared {
   name: string;
   /** The type written or constructed; null when the declaration states none the reading can tell. */
   type: string | null;
+  /** The declarator is a pointer (`Word* w`). */
+  pointer?: true;
   /** The type is written through a scope (`std::list<T>::value_type`, `::Ride`): its last name is no local alias. */
   qualified?: true;
   /** The call that initializes it, when that is all that says its type. */
@@ -382,7 +388,7 @@ function declarator(part: string, typeText: string, needsInit: boolean): Declare
     return alias && alias !== name && !NOT_A_TYPE.has(alias) && alias !== "nullptr" && alias !== "true" && alias !== "false" ? [{ name, type: null, alias }] : [{ name, type: null }];
   }
   const type = cFamilyTypeName(typeText);
-  return type ? [{ name, type, ...(scopedWithin(typeText) ? { qualified: true as const } : {}) }] : null;
+  return type ? [{ name, type, ...(/\*/.test(m[1]!) ? { pointer: true as const } : {}), ...(scopedWithin(typeText) ? { qualified: true as const } : {}) }] : null;
 }
 
 /** Whether a written type has a `::` outside its template arguments (`a::B`, `X<T>::Y`, `::B`). */

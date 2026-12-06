@@ -536,8 +536,8 @@ function describe(seq: string, decl: DeclaratorContext | null, init?: string): D
   const words = valueTypeName(seq);
   const cls = !pointer && !array && !fn && words && !NOT_A_CLASS.test(words) ? words : false;
   const base = /\b(?:auto|decltype)\b/.test(seq) || array || fn ? "?" : cppOverloadTypeKey(pointer ? `${seq} *` : seq);
-  // A pointer states nothing the overloads compare but a C string.
-  const key = pointer && base !== "string" ? "?" : base;
+  // A pointer to a built-in type states its key (`int*`, a C string `string`): it is never the value it points to. Any other pointer states nothing here.
+  const key = pointer && !/^(?:u?(?:int|long|short|char)|float|double|boolean)\*+$|^string$/.test(base) ? "?" : base;
   // `auto it = squad.begin();`: an iterator over what `squad` holds.
   const iterOf = /\bauto\b/.test(seq) && init?.startsWith("=") ? ITERATOR_INIT.exec(init.slice(1))?.[1] : undefined;
   return { cls, key, text: seq, pointer, ...(iterOf ? { iterOf } : {}) };
@@ -1203,7 +1203,7 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
   };
 }
 
-/** The libc globals that are a `FILE*`: the overload key of a parameter written `FILE*` or `std::FILE*` is `FILE`. */
+/** The libc globals that are a `FILE*`: the overload key of a parameter written `FILE*` or `std::FILE*` is `FILE*`. */
 const LIBC_STREAMS: ReadonlySet<string> = new Set(["stdin", "stdout", "stderr"]);
 
 /** One argument's kind: a literal's canonical type, `@name` for a plain name, `?` for any other expression. */
@@ -1212,7 +1212,7 @@ function argumentKind(clause: InitializerClauseContext, stream: readonly Token[]
   const kind = tokenKind(stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), deref);
   // `stdout`, `stderr` and `stdin` are libc's `FILE*` where the function declares no name of the kind (a parameter or local
   // of the name states its own type, which the linker reads).
-  if (kind.startsWith("@std") && LIBC_STREAMS.has(kind.slice(1)) && !declared?.(kind.slice(1))) return "FILE";
+  if (kind.startsWith("@std") && LIBC_STREAMS.has(kind.slice(1)) && !declared?.(kind.slice(1))) return "FILE*";
   return builtin && kind.startsWith("@") && !kind.startsWith("@*") ? builtin(kind.slice(1)) ?? kind : kind;
 }
 
@@ -1234,7 +1234,7 @@ function builtinKind(scope: Scope, name: string): string | null {
   const seen = scope.declared?.get(name);
   const d = scope.locals.get(name);
   if (!seen || seen.count !== 1 || seen.param || !d || d.cls || d.key === "?" || d.key === "basic_string") return null;
-  return /^(?:u?(?:int|long|short|char)|float|double|boolean|string)$/.test(d.key) ? d.key : null;
+  return /^(?:u?(?:int|long|short|char)|float|double|boolean)\*{0,2}$|^string$/.test(d.key) ? d.key : null;
 }
 
 /** `42` is `int`, `42u` `uint`, `42L`/`42ll` `long`, `42UL`/`42ull` `ulong`: the suffix is the trailing `u`/`l` run (no digit of any base spells either). */

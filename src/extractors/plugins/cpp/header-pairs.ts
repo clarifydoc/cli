@@ -15,14 +15,14 @@ import { markOverloadLink } from "../../../core/symbol-dedup.js";
 import { ownerIndex, parameterTypes } from "../../../core/owner-paths.js";
 import type { FileAnalysis, FunctionInfo, SymbolLink } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
-import { cppOverloadTypeKey } from "./arg-kinds.js";
+import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
 import { extractParamsFromDeclaration } from "../shared/regex-base.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { cppSpec } from "./index.js";
 
-/** Parameter list folded the same way for a header declaration and a `.cpp` definition. */
+/** Parameter list folded the same way for a header declaration and a `.cpp` definition: each type as written where it holds a pointer, so a pointer (`wchar_t*`) is no `wchar_t`. */
 function paramKey(fn: FunctionInfo): string {
-  return (fn.params ?? []).map((p) => cppOverloadTypeKey(p.type ?? "") || "_").join(",");
+  return (fn.params ?? []).map((p) => cppOverloadTypeKey(keyedParamType(p)) || "_").join(",");
 }
 
 function paramKeyFromTypes(types: readonly (string | null | undefined)[]): string {
@@ -58,7 +58,7 @@ function prototypesInClass(lines: readonly string[], clsLine: number, clsEnd: nu
     if (!nameRe.test(line) || !/;\s*(?:\/\/.*)?$/.test(line) || /\bvirtual\b.*=\s*0\s*;/.test(line)) continue;
     if (/\b(?:if|for|while|switch|return)\b/.test(line)) continue;
     const params = extractParamsFromDeclaration(lines as string[], i, method, cppSpec.parseParam);
-    out.push({ line: i + 1, key: paramKeyFromTypes(params.map((p) => p.type)) });
+    out.push({ line: i + 1, key: paramKeyFromTypes(params.map(keyedParamType)) });
   }
   return out;
 }

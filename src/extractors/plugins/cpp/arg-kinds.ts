@@ -1,7 +1,7 @@
 /**
  * How a declared C++ parameter or variable type folds to the key the overload chooser compares an argument kind with
- * (`calls.overloadTypeKey`; the arguments' own kinds are read by `antlr.ts`): qualifiers, references and pointers
- * left off, the arithmetic types and their fixed-width spellings folded to `int`, `uint`, `long`, `ulong`, `float`, … (width and signedness kept; `size_t` is `ulong`), a C string
+ * (`calls.overloadTypeKey`; the arguments' own kinds are read by `antlr.ts`): qualifiers and references
+ * left off, a pointer keeping its stars after the type (`int*`, `char**`; `const char*` is a C string and `void*` is `object`), the arithmetic types and their fixed-width spellings folded to `int`, `uint`, `long`, `ulong`, `float`, … (width and signedness kept; `size_t` is `ulong`), a C string
  * (`const char*`) to `string` — what a string literal is — and the string classes (`std::string`, `QString`) to
  * `basic_string` (`wstring` and `u8string` keep their own keys: a wide string is no `string_view`), which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
@@ -28,7 +28,7 @@ function arithmeticKey(words: readonly string[]): string | null {
   return words.includes("unsigned") ? (base === "int" ? "uint" : `u${base}`) : base;
 }
 
-/** `const std::string&` → `basic_string`, `unsigned long long` → `long`, `const Club *` → `Club`, `const char *` → `string`, `std::vector<Club>` → `vector<Club>`, `long unsigned int` → `long`. */
+/** `const std::string&` → `basic_string`, `unsigned long long` → `long`, `const Club *` → `Club*` (core reads a pointer to a project class as the class), `const char *` → `string`, `std::vector<Club>` → `vector<Club>`, `long unsigned int` → `long`. */
 export function cppOverloadTypeKey(type: string): string {
   if (type === "?" || type.startsWith("->")) return type;
   // An array (`const char[]`, an array reference's element): a character array is a C string, which a string literal is.
@@ -44,14 +44,23 @@ export function cppOverloadTypeKey(type: string): string {
   const hasArgs = lt >= 0 && gt > lt;
   const args = hasArgs ? t.slice(lt, gt + 1).replace(/\s+/g, "") : "";
   const bare = hasArgs ? t.slice(0, lt) + t.slice(gt + 1) : t;
-  const pointer = /\*/.test(bare);
+  // The stars of a pointer to a plain type (a function pointer's `(*)` is no such pointer).
+  const stars = bare.includes("(") ? 0 : (bare.match(/\*/g)?.length ?? 0);
   t = bare.replace(/[&*]+/g, " ").replace(/\s+/g, " ").trim();
   t = t.replace(/^(?:::)?(?:std::)/, "").replace(/^.*::/, "");
   if (args) return `${t}${args}`;
   const key = arithmeticKey(t.split(" ")) ?? KEYS[t];
-  // A pointer to a character is a C string; a pointer to `void` takes any pointer.
-  if (pointer && (key === "char" || key === "uchar")) return "string";
-  return key ?? t;
+  // A pointer to a plain `char` is a C string, which a string literal is; a pointer to `void` takes any pointer.
+  if (stars === 1 && key === "char") return "string";
+  if (stars === 1 && key === "object") return "object";
+  // Any other pointer keeps its stars (`int*`, `uchar*`, `char**`), so it is never the value it points to: core folds an alias
+  // under them, and reads a pointer to a class of the project as that class.
+  return `${key ?? t}${"*".repeat(stars)}`;
+}
+
+/** A parameter's type for a key that must see its pointer: as written where it holds a `*` (`type` drops the pointer, but for a character), else `type`. */
+export function keyedParamType(p: { type: string | null; typeAsWritten?: string }): string {
+  return (p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type) ?? "";
 }
 
 /** A type with its outermost template argument span cut out (`Queue<Player>*` → `Queue*`). */

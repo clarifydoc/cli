@@ -51,7 +51,7 @@ import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameT
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -2008,17 +2008,23 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   let lambdaTarget: ((name: string) => boolean | null) | undefined;
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
-  const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo, pointerWritten?: boolean): string => {
-    const key = typeKey(written);
+  const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo): string => {
+    const whole = typeKey(written);
     const known = aliases === undefined ? (aliases = buildOverloadAliases(analyses)) : aliases;
-    if (!known) return key;
-    // A pointer to an alias of `char` is a C string, not a `char`: the stripped key cannot say so, so the alias stays unfolded.
-    if (written.includes("*") || pointerWritten) return key;
+    // A pointer keeps its stars in the key (`int*`): the alias under it folds as the alias alone does, and a pointer to a class
+    // of the project is that class (the hierarchy ranks it as it ranks the class).
+    const pointer = pointerParts(whole);
+    const stars = pointer ? "*".repeat(pointer.stars) : "";
+    const key = pointer ? pointer.element : whole;
+    if (stars && stars.length === 1 && typesOf().ancestors(key) !== null) return key;
+    if (!known) return whole;
     const primitives = typeof ranked === "object" ? ranked.convertsAmong : undefined;
     // An alias written through a class (`Gearbox::Offset`) is that class's own: a namespace alias of the name is another type.
-    const path = written.replace(/\b(?:const|volatile)\b|[&\s]/g, "").split(/::|\./);
+    const path = written.replace(/\b(?:const|volatile)\b|[&*\s]/g, "").split(/::|\./);
     const classScoped = path.length > 1 && typesOf().ancestors(path[path.length - 2]!) !== null;
     const folded = classScoped ? key : known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, (k) => isValueKey(k, primitives));
+    // The pointer to the folded type is keyed as the plugin keys it (`char*` is the C string `string`).
+    if (stars) return typeKey(`${folded}${stars}`);
     // A variable typed by an alias nothing folds (a class's own `Offset`, a view of a class) is known by its spelling only:
     // never a class that no parameter can take, never impossible for the primitive an alias may stand for.
     if (variable && folded === key && typesOf().ancestors(key) === null && (known.declares(key) || variable.localAliases?.some((al) => al.name === key))) return `~${key}`;
@@ -2089,7 +2095,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         if (k.startsWith(".")) return ctx && !site!.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site!, typed, ctx, keyOf) : "?";
         if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
         if (!k.startsWith("@")) return k;
-        const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site!.file));
+        const declared = variableKind(k.slice(1), site!, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site!.file), true);
         return declared === "?" && ctx ? initializedKind(k.slice(1), site!, typed, ctx, keyOf, !!site!.typing) : declared;
       });
       const received = receiverArguments(site);
@@ -2123,7 +2129,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             if (heads?.length && !bracedListType(written) && written.match(/[A-Za-z_]\w*/g)?.some((w) => heads.includes(w))) return NOT_FROM_BRACED_LIST;
           }
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
-          const key = keyIn(typeKey, o.file, p.type, o.ranked, undefined, p.typeAsWritten?.includes("*"));
+          const key = keyIn(typeKey, o.file, p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type, o.ranked);
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
           // parameter's own type parameters may stand for. Unknown, never a misfit.
           // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
@@ -2460,12 +2466,17 @@ function typeHeadName(written: string): string {
 }
 
 /** A variable argument's type key, from the calling function's parameters and typed locals, then its class's fields; `?` when none declares it. */
-function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, typeKey: (t: string) => string, isProjectClass: (t: string) => boolean, inherited?: (cls: ClassInfo, name: string) => string | undefined): string {
+function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, typeKey: (t: string) => string, isProjectClass: (t: string) => boolean, inherited?: (cls: ClassInfo, name: string) => string | undefined, pointers = false): string {
   // `*name`: what a pointer to a class points at; an iterator or a smart pointer states nothing the overloads compare.
   const dereferenced = written.startsWith("*");
   const name = dereferenced ? written.slice(1) : written;
   const declared = declaredVariableType(name, site, isProjectClass, inherited);
-  const key = declared ? typeKey(declared) : "?";
+  // With `pointers`, a variable declared as a pointer is keyed as one (its stars after the type): the parameter as written, a local or a field flagged `pointer`.
+  const param = declared ? site.fn.params.find((p) => p.name === name && !p.isReceiver) : undefined;
+  const pointed = pointers && !!declared && !dereferenced && (param
+    ? !!param.typeAsWritten?.includes("*")
+    : site.fn.localTypes?.some((l) => l.name === name && l.type === declared && l.pointer) || (!site.fn.localTypes?.some((l) => l.name === name) && !!site.cls?.properties.find((p) => p.name === name)?.pointer));
+  const key = declared ? typeKey(pointed ? (param?.typeAsWritten ?? `${declared}*`) : declared) : "?";
   // A type the template's parameter decides (`range_value_t<T>`) is unknown, unless its head is a class of the project;
   // spelled as written (`~`), it still meets a parameter written the same.
   if (declared && site.fn.dependentTyped?.includes(name) && !isProjectClass(key)) return key.startsWith("~") ? key : `~${key}`;

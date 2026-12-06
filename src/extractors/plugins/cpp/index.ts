@@ -20,7 +20,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
-import { withoutTypeArguments } from "./arg-kinds.js";
+import { cppOverloadTypeKey, withoutTypeArguments } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -239,6 +239,22 @@ function withoutAttributeMacro(core: string): string {
   return rest.slice(0, name.index).trim() === "" ? core : rest;
 }
 
+/** A word that may follow a pointer's or reference's sign and belongs to the type. */
+const POINTER_QUALIFIER = /^(?:const|volatile|restrict|__restrict|__restrict__)$/;
+
+/**
+ * A word after the last `*` or `&` that is no qualifier is a nullability or lifetime annotation (`char* absl_nonnull`,
+ * `Car* _Nonnull`): no part of the type, which a pointer parameter's key must not carry.
+ */
+function withoutAnnotationWords(typePart: string): string {
+  const sign = Math.max(typePart.lastIndexOf("*"), typePart.lastIndexOf("&"));
+  const tail = typePart.slice(sign + 1);
+  if (sign < 0 || !/^[\w\s]*$/.test(tail)) return typePart;
+  const words = tail.split(/\s+/).filter((w) => w !== "");
+  const kept = words.filter((w) => POINTER_QUALIFIER.test(w));
+  return kept.length === words.length ? typePart : typePart.slice(0, sign + 1) + kept.map((w) => ` ${w}`).join("");
+}
+
 function parseCppParam(paramText: string): ParamInfo | null {
   const trimmed = paramText.trim().replace(/\/\*.*?\*\//g, "");
   if (!trimmed || trimmed === "void") return null;
@@ -276,7 +292,7 @@ function parseCppParam(paramText: string): ParamInfo | null {
       ...(written && written !== stripped ? { typeAsWritten: written } : {}),
     };
   }
-  const typePart = (m[1] + m[2]).trim();
+  const typePart = withoutAnnotationWords((m[1] + m[2]).trim());
   // A pointer to a character is a C string, which a string literal is: the pointer stays, so overloads can tell
   // `log(const char*)` from `log(char)` (every other pointer and reference is dropped, as a receiver's type is).
   const type = stripCppType(typePart);
@@ -438,12 +454,16 @@ export const cppSpec: RegexLangSpec = {
         if (["public", "private", "protected", "return"].includes(rawType)) return null;
         // `friend class Club;`, `class Builder;`, `typedef … T;`, `X& operator=(…) = delete;` declare no field.
         if (name === "operator" || /^(?:friend|typedef|using)\b|\b(?:class|struct|enum|union)$/.test(rawType)) return null;
+        // The stars sit in the lazy type or in the separator before the name: `Word* w_`, `Word *w_`.
+        const separator = /^[\s*&]+/.exec(m[0].slice(m[0].indexOf(m[1]!) + m[1]!.length))?.[0] ?? "";
+        const pointer = /\*$/.test(cppOverloadTypeKey(`${rawType} ${separator}`));
         return {
           name,
           type: stripCppType(rawType),
           visibility: "public",
           isStatic: /^\s*static\b/.test(m.input ?? ""),
           isReadonly: /^\s*(?:[\w\s]*\s)?const\b/.test(m.input ?? ""),
+          ...(pointer ? { pointer: true as const } : {}),
         };
       },
     },

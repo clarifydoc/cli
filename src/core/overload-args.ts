@@ -133,6 +133,8 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (arg === param) return 3;
   if (param === "object") return 1;
   if (arg === "null") return isValueKey(param, extra) && param !== "string" ? 0 : 1;
+  const pointed = pointerFit(arg, param, types, extra);
+  if (pointed !== null) return pointed;
   if (isValueKey(arg, extra)) {
     if (WIDENS_TO[arg]?.includes(param)) return 2;
     if (isValueKey(param, extra) || pLambda) return 0;
@@ -150,6 +152,29 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (up) return up.names.has(param) || up.names.has(param.replace(/<.*$/s, "")) ? 2 : up.closed ? 0 : 1;
   // A type the project does not declare cannot extend one it does.
   return types.ancestors(param) ? 0 : 1;
+}
+
+/** `int*` → `{ element: "int", stars: 1 }`: a key a plugin gives a pointer to a type that is no class of the project (`calls.overloadTypeKey`); null for any other key. */
+export function pointerParts(key: string): { element: string; stars: number } | null {
+  let stars = 0;
+  while (key.charCodeAt(key.length - 1 - stars) === 42) stars++;
+  return stars > 0 && stars < key.length ? { element: key.slice(0, key.length - stars), stars } : null;
+}
+
+/**
+ * How a pointer key fits (null where neither key is one): two pointers by what they point at (the same depth, the element
+ * as any two keys fit), a value or a string — a known non-pointer — never a pointer, a pointer never a value (a `bool` takes
+ * one), and a class unknown at best (the key of a member chain may have lost its pointer).
+ */
+function pointerFit(arg: string, param: string, types: TypeHierarchy, extra?: readonly string[]): number | null {
+  const a = pointerParts(arg);
+  const p = pointerParts(param);
+  if (!a && !p) return null;
+  if (a && p) return a.stars === p.stars ? plainFit(a.element, p.element, types, extra) : 0;
+  if (a) return param === "boolean" ? 1 : isValueKey(param, extra) ? 0 : 1;
+  if (isValueKey(arg, extra)) return 0;
+  // A class: the key may have lost a pointer (a member chain's type), so it never fits exactly, and what no pointer to it could take stays impossible.
+  return Math.min(plainFit(arg, p!.element, types, extra), 1);
 }
 
 /** One overload's parameters, folded to keys (receivers left out), and whether the last takes any number. */

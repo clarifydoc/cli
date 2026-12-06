@@ -13,7 +13,7 @@ import { readTextFile } from "../../../core/read-text-file.js";
 import { insideRoot } from "../../../core/inside-root.js";
 import type { FileAnalysis, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
-import { cppOverloadTypeKey } from "./arg-kinds.js";
+import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
 import { splitBracketedArgs } from "../shared/regex-base.js";
 import { resolveImport } from "./header-pairs.js";
 import { cppSpec } from "./index.js";
@@ -116,7 +116,7 @@ export function declarationsWithDefaults(text: string): DefaultedDeclaration[] {
   return out;
 }
 
-const keyOf = (params: readonly ParamInfo[]): string => params.map((p) => cppOverloadTypeKey(p.type ?? "") || "_").join(",");
+const keyOf = (params: readonly ParamInfo[]): string => params.map((p) => cppOverloadTypeKey(keyedParamType(p)) || "_").join(",");
 
 /** The line spans of the classes of `a` that declare methods (not out-of-line stubs), only those named `name` when given. */
 const classSpans = (a: FileAnalysis, name?: string): Array<[number, number]> => a.classes.filter((c) => !c.extension && (name === undefined || c.name === name)).map((c) => [c.line, c.endLine]);
