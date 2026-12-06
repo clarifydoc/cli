@@ -6703,6 +6703,14 @@ function shadowedLocally(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   return !!fn && (fn.params.some((p) => p.name === name) || !!fn.localTypes?.some((l) => l.name === name));
 }
 
+/** `shadowedLocally`, or a field of the caller's class (its own or an ancestor's) of that name: the head of a written package path is then a member, not a package. */
+function shadowedByScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
+  if (shadowedLocally(ctx, analysis, sourceSymbol, name)) return true;
+  const dot = sourceSymbol.indexOf(".");
+  const cls = dot > 0 && !sourceSymbol.startsWith("route:") ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot))) : undefined;
+  return !!cls && (cls.properties.some((p) => p.name === name) || inheritedFieldType(ctx, cls, analysis.filePath, name) !== undefined);
+}
+
 /** Resolutions that guess by name alone: a name handed on (`passes`) never takes one. */
 const GUESSING_STRATEGIES: ReadonlySet<SymbolLinkStrategy> = new Set(["unique-global", "unique-global-blind", "type-argument"]);
 
@@ -8601,7 +8609,7 @@ function resolveCallToDefinitionBody(
     }
     // `com.example.league.Fixtures.Kickoff.open()` written through its full package path.
     if (parts.length >= 3 && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
-      const viaPackage = packagePathMember(ctx, analysis, parts, mkLink, call.line);
+      const viaPackage = packagePathMember(ctx, analysis, parts, mkLink, call.line, shadowedByScope(ctx, analysis, sourceSymbol, parts[0]!));
       if (viaPackage) return viaPackage;
     }
   }
@@ -8704,7 +8712,7 @@ function resolveCallToDefinitionBody(
         // The path written from the root, whole, is the package that file declares: as certain as an import (a language that completes
         // a path from the caller's namespaces, or a head a local shadows, keeps the guess).
         const written = !manifestFor(analysis.language as Language)?.nestedPackageLookup && (inPackage[0]!.packageName ?? inPackage[0]!.declaredNamespace) === qualifier
-          && !shadowedLocally(ctx, analysis, sourceSymbol, qualifier.split(".")[0]!);
+          && !shadowedByScope(ctx, analysis, sourceSymbol, qualifier.split(".")[0]!);
         return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, written ? "EXTRACTED" : "INFERRED", "constructor");
       }
       ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
@@ -13750,13 +13758,13 @@ function packagePathChainFile(ctx: LinkContext, analysis: FileAnalysis, parts: r
  * holds the rest of the path (its nested owners, then the member). Reached by every language whose files state a
  * `packageName`.
  */
-function packagePathMember(ctx: LinkContext, analysis: FileAnalysis, parts: string[], mkLink: MkLink, line: number): SymbolLink | null {
+function packagePathMember(ctx: LinkContext, analysis: FileAnalysis, parts: string[], mkLink: MkLink, line: number, headIsMember = false): SymbolLink | null {
   const owner = packagePathOwner(ctx, analysis, parts.slice(0, -1));
   const link = owner ? classNameMember(ctx, analysis, analysis.filePath, parts.slice(owner.k), mkLink, line, undefined, undefined, [owner.file]) : null;
   // A path written from the root (`com.example.league.Fixtures.open`) whose leading run a file declares as its package is as certain
   // as an import of the class. A path a language completes from the caller's own namespaces (`nestedPackageLookup`: C#) may begin
   // with a member or a type in scope, so it keeps the class-name guess.
-  if (link?.confidence !== "INFERRED" || link.strategy !== "class-name" || manifestFor(analysis.language as Language)?.nestedPackageLookup) return link;
+  if (link?.confidence !== "INFERRED" || link.strategy !== "class-name" || manifestFor(analysis.language as Language)?.nestedPackageLookup || headIsMember) return link;
   return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
 }
 

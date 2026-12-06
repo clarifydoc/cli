@@ -86,4 +86,17 @@ describe("a call through a full package path (E-666)", () => {
       await done();
     }
   }, 120_000);
+  it("keeps the guess when the head is a field of the caller's class", async () => {
+    const { links, done } = await scan({
+      ...FILES,
+      "src/main/java/com/example/cars/Garage.java": "package com.example.cars;\npublic class Garage {\n  Holder com;\n  void go() {\n    com.example.league.Fixtures.open();\n    new com.example.league.Fixtures();\n  }\n}\n",
+      "src/main/java/com/example/cars/Holder.java": "package com.example.cars;\npublic class Holder {\n  Fixtures example;\n}\n",
+    });
+    try {
+      expect(at(links, "cars/Garage.java", 5, "com.example.league.Fixtures.open")?.confidence).not.toBe("EXTRACTED");
+      expect(at(links, "cars/Garage.java", 6, "new com.example.league.Fixtures")?.confidence).not.toBe("EXTRACTED");
+    } finally {
+      await done();
+    }
+  });
 });
