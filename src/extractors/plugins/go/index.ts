@@ -151,6 +151,9 @@ export const goSpec: RegexLangSpec = {
       isAsync: () => false,
       // Not a commented-out function, nor one in a code template held in a raw string.
       accept: GO_CODE.startsInCode,
+      // `func` precedes the name, which no Go keyword can be: `With`, `Do`, `Not`, `Try` are plain names here, though
+      // other languages' control-flow words.
+      keywordNames: true,
     },
     {
       // A package-level function variable — `var saveClub = func(…) {…}`, an entry of a `var ( … )` block, or a
