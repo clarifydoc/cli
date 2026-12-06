@@ -148,7 +148,7 @@ export function clientShapedReceiver(receiverNode: Node | null, at: Node): boole
 }
 
 /** `const x = Router()`, `express.Router()`, `new Router()`, `express()`, `new Hono()`, `new Koa()`, `fastify()`, `new Elysia()`, `require("fastify")()`. */
-const SERVER_ROUTER_INIT_RE = /(?:^|[\s,;({])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*(?:new\s+)?(?:(?:express|koa|Koa)\s*\.\s*)?(?:Router|express|Hono|Koa|fastify|Fastify|Elysia|require\s*\(\s*['"](?:fastify|express|koa)['"]\s*\))\s*(?:<[^>\n]*>)?\s*\(/g;
+const SERVER_ROUTER_INIT_RE = /(?:^|[\s,;({])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*(?:new\s+)?(?:(?:express|koa|Koa)\s*\.\s*)?(?:Router|express|Hono|Koa|fastify|Fastify|Elysia|require\s*\(\s*['"](?:fastify|express|koa)['"]\s*\))\s*(?:<[^>\n]*>\s*)?\(/g;
 
 /** Client modules whose verb calls are always outbound, whatever callback follows the URL. */
 const OUTBOUND_CLIENT_MODULES = new Set(["needle", "https", "superagent"]);

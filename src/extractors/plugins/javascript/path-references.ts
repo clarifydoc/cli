@@ -31,7 +31,7 @@
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 // The type argument may hold an arrow type or a nested generic: `<{ default: () => ReactNode }>`, `<Record<string, M>>`.
-const GLOB_CALL_RE = /import\.meta\.glob(?:Eager)?\s*(?:<(?:=>|[^<>]|<[^<>]*>)*>)?\s*\(\s*(\[[^\]]*\]|(["'`])[^"'`\n]*\2)/g;
+const GLOB_CALL_RE = /import\.meta\.glob(?:Eager)?\s*(?:<(?:=>|[^<>]|<[^<>]*>)*>\s*)?\(\s*(\[[^\]]*\]|(["'`])[^"'`\n]*\2)/g;
 const REQUIRE_CONTEXT_RE = /require\.context\(\s*(["'`])([^"'`\n]+)\1\s*(?:,\s*(true|false))?/g;
 const QUOTED_RE = /(["'`])([^"'`\n]*)\1/g;
 /** The module argument of a React Router config call: `route("x", "routes/x.tsx")`, `index("routes/home.tsx")`. */
@@ -55,7 +55,7 @@ const STRING_ARRAY_RE = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?
 const STRING_CONST_RE = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*(["'])([^"'\n]*)\2\s*[;\n]/g;
 /** A name bound to each element of an array: `PAGES.map((page) =>`, `PAGES.forEach(page =>`, `for (const page of PAGES)`. */
 const ELEMENT_BINDING_RES = [
-  /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:map|flatMap|forEach)\s*\(\s*(?:async\s*)?\(?\s*([A-Za-z_$][\w$]*)\s*(?:[,)]|=>)/g,
+  /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:map|flatMap|forEach)\s*\(\s*(?:async\s*)?(?:\(\s*)?([A-Za-z_$][\w$]*)\s*(?:[,)]|=>)/g,
   /\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s+([A-Za-z_$][\w$]*)\s*\)/g,
 ];
 /** More paths than this from one template is a template over something other than a list of names. */
@@ -108,7 +108,7 @@ function templatePaths(sourceText: string): string[] {
 }
 
 /** `import(` / `require(` whose argument is a template with a hole or a string joined to an expression. */
-const COMPUTED_LOAD_RE = /\b(?:import|require)\s*\(\s*(?:`([^`\n]*\$\{[^`\n]*)`|(["'])([^"'\n]*)\2\s*\+\s*[^+),;\n]+?(?:\s*\+\s*(["'])([^"'\n]*)\4)?\s*[,)])/g;
+const COMPUTED_LOAD_RE = /\b(?:import|require)\s*\(\s*(?:`([^`\n]*\$\{[^`\n]*)`|(["'])([^"'\n]*)\2\s*\+[^+),;\n]+?(?:\s*\+\s*(["'])([^"'\n]*)\4\s*)?[,)])/g;
 /** `path.resolve(` / `path.join(` and its arguments up to a closing parenthesis (one nesting level). */
 const PATH_CALL_RE = /\bpath\s*\.\s*(?:resolve|join)\s*\(((?:[^()\n]|\([^()\n]*\))*)\)/g;
 const HOLE_ANY_RE = /\$\{[^}\n]*\}/;

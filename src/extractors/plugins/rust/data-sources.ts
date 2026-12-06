@@ -237,7 +237,7 @@ function urlOfHelperCall(lines: string[], line: string, verbAt: number): string 
   const name = callee;
   let text = joinedText.get(lines);
   if (text === undefined) joinedText.set(lines, (text = lines.join("\n")));
-  const head = modulePath.length > 0 ? null : new RegExp(`(?:^|\\n)[ \\t]*(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?fn\\s+${name}\\s*(?:<[^>]*>)?\\s*\\(`).exec(text);
+  const head = modulePath.length > 0 ? null : new RegExp(`(?:^|\\n)[ \\t]*(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?fn\\s+${name}\\s*(?:<[^>]*>\\s*)?\\(`).exec(text);
   // A helper this file does not declare — imported (`use urls::club_url;`) or reached through its module
   // (`urls::club_url(id)`): the call as a hole, which the project pass fills from the helper's own template
   // (`FunctionInfo.urlTemplate`) once it knows which module the name stands for.

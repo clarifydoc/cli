@@ -43,8 +43,8 @@ const METHOD_CONST: Record<string, string> = {
 const OPERATION_RE = /&?huma\.Operation\s*\{/g;
 // The call head just before it: `huma.Register[In, Out](api, ` / `registerGated(api, `,
 // optionally through one helper that adjusts the operation (`Register(api, withUploadLimits(`).
-const CALL_HEAD_RE = /([\w.]+)\s*(?:\[[^\]\n]*\])?\s*\(\s*[\w.]+\s*,\s*(?:[\w.]+\s*\(\s*)?$/;
-const VERB_RE = /\bhuma\.(Get|Post|Put|Patch|Delete|Head|Options)\s*(?:\[[^\]\n]*\])?\s*\(/g;
+const CALL_HEAD_RE = /([\w.]+)\s*(?:\[[^\]\n]*\]\s*)?\(\s*[\w.]+\s*,\s*(?:[\w.]+\s*\(\s*)?$/;
+const VERB_RE = /\bhuma\.(Get|Post|Put|Patch|Delete|Head|Options)\s*(?:\[[^\]\n]*\]\s*)?\(/g;
 const SERVER_RE = /huma\.Server\s*\{[^}]*?\bURL\s*:\s*([^,}\n]+)/g;
 
 export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureCalls?: ClosureCalls): RouteInfo[] {

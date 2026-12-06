@@ -139,7 +139,7 @@ export function relativeImportNames(sourceText: string): Map<string, string> {
 /** Top-level `const NAME = "text"` values of this file, for an `http.route` that names its path or method by one. */
 export function stringConstants(sourceText: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const m of sourceText.matchAll(/^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w\s"'|]+)?=\s*(["'])([^"'\n]*)\2\s*(?:as\s+const)?\s*;?\s*$/gm)) out.set(m[1]!, m[3]!);
+  for (const m of sourceText.matchAll(/^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[\w\s"'|]+)?=\s*(["'])([^"'\n]*)\2\s*(?:as\s+const\s*)?(?:;\s*)?$/gm)) out.set(m[1]!, m[3]!);
   return out;
 }
 

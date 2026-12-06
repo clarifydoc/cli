@@ -98,13 +98,13 @@ async function detectRoutesFolders(projectRoot: string, root: string): Promise<A
       continue; // no such config file
     }
     const folders: Array<{ folder: string; named: boolean }> = [];
-    const router = /\bVueRouter\s*\(\s*(?:\{([\s\S]*?)\})?\s*\)/.exec(text);
+    const router = /\bVueRouter\s*\(\s*(?:\{([\s\S]*?)\}\s*)?\)/.exec(text);
     if (router || /unplugin-vue-router|vue-router\/vite/.test(text)) {
       // A `getRouteName` option names routes its own way: none is guessed then.
       const options = router?.[1] ?? "";
       folders.push({ folder: /routesFolder\s*:\s*['"`]([^'"`]+)['"`]/.exec(options)?.[1] ?? "src/pages", named: !/\bgetRouteName\b/.test(options) });
     }
-    const pages = /\bPages\s*\(\s*(?:\{([\s\S]*?)\})?\s*\)/.exec(text);
+    const pages = /\bPages\s*\(\s*(?:\{([\s\S]*?)\}\s*)?\)/.exec(text);
     if (pages || /vite-plugin-pages/.test(text)) {
       const body = pages?.[1] ?? "";
       const option = /(?:dirs|pagesDir)\s*:\s*(\[[^\]]*\]|['"`][^'"`]+['"`])/.exec(body)?.[1] ?? "";

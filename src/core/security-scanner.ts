@@ -302,7 +302,7 @@ const LIBRARY_BANNER_RE = /^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+/;
  * comment (a swagger `meta` block) names the license the API is offered under — no
  * grant copied in with someone else's code.
  */
-const LICENSE_FIELD_RE = /^[^\S\n]*(?:\/\/|#|\*|--)?[^\S\n]*License:[^\n]*$/gm;
+const LICENSE_FIELD_RE = /^[^\S\n]*(?:(?:\/\/|#|\*|--)[^\S\n]*)?License:[^\n]*$/gm;
 
 export function isVendoredSource(sourceText: string): boolean {
   return LIBRARY_BANNER_RE.test(sourceText.slice(0, 200)) || THIRD_PARTY_LICENSE_RE.test(sourceText.slice(0, 4096).replace(LICENSE_FIELD_RE, ""));

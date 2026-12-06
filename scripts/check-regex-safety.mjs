@@ -40,10 +40,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const srcDirs = process.argv[2] ? [process.argv[2]] : [join(root, "src"), join(root, "scripts")];
 const allowPath = process.argv[3] ?? join(root, "scripts", "regex-safety-allow.json");
 const ESCAPE_HOME = join("extractors", "plugins", "shared", "path-utils.ts");
-// The `adjacent` rule reads the readers of router mounts and pairs, whose patterns run over a mount's whole text (a whitespace
+// The `adjacent` rule reads the readers of router mounts and pairs, and the whole-text patterns rewritten in E-635 (go/huma,
+// Angular outputs, glob and computed imports, Solidity imports, C# reachability, Rust fn heads, Convex constants, Vue router
+// calls, router inits, Pascal conditional blocks, the license scan), whose patterns run over a whole text (a whitespace
 // run there is not bounded by a line). The same shape is the idiom of the per-line patterns elsewhere (about two hundred of
 // them), so it is checked only here; `REGEX_SAFETY_ADJACENT=all` lists it everywhere.
-const ADJACENT_FILES = /(?:^|\/)(?:scala\/http4s|java-kotlin\/routes\/ktor|go\/router-fn-resolver|javascript\/routes\/express-(?:router-functions|mounted-routers)|rust\/nest-resolver|shared\/router-functions)\.ts$/;
+const ADJACENT_FILES = /(?:^|\/)(?:scala\/http4s|java-kotlin\/routes\/ktor|go\/router-fn-resolver|javascript\/routes\/express-(?:router-functions|mounted-routers)|rust\/nest-resolver|shared\/router-functions|go\/huma|javascript\/events|javascript\/path-references|solidity\/index|csharp\/reachability|rust\/data-sources|javascript\/routes\/(?:convex|file-based|verb-shapes)|pascal\/directives)\.ts$|(?:^|\/)core\/security-scanner\.ts$/;
 const ADJACENT_ALL = process.env.REGEX_SAFETY_ADJACENT === "all";
 
 function* walk(dir) {

@@ -175,7 +175,7 @@ export function solidityImports(lines: readonly string[]): ImportInfo[] {
   const text = lines.join("\n");
   const out: ImportInfo[] = [];
   if (!text.includes("import")) return out;
-  const re = /(?:^|[;}\s])import\s+(?:([^;"']*?)\s+from\s+)?["']([^"'\n]+)["']\s*(?:as\s+([A-Za-z_$][\w$]*))?\s*;/g;
+  const re = /(?:^|[;}\s])import\s+(?:((?:[^\s;"']+\s+)*?[^\s;"']+)\s+from\s+)?["']([^"'\n]+)["']\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?;/g;
   const memo = memoOf(lines);
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {

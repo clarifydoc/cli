@@ -227,3 +227,52 @@ describe("C++ declared-defaults scanner is linear", () => {
     expect(Date.now() - t).toBeLessThan(1000);
   });
 });
+
+/**
+ * Whole-text patterns with an optional part between two whitespace runs (`\s*(?:<…>)?\s*\(`): the runs are adjacent when
+ * the part is empty, and a failing match split a long run at every position (E-635). Each was rewritten to read the run
+ * once; a shape table checks every rewrite finds what the old pattern found, and one pass times the long run.
+ */
+describe("whole-text patterns with an optional part between two runs (E-635)", () => {
+  const random = (() => { let s = 4242; return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; })();
+  const pick = (parts: string[]): string => Array.from({ length: Math.floor(random() * 9) }, () => parts[Math.floor(random() * parts.length)]!).join("");
+  const WS = [" ", "  ", "\n", "\t"];
+  const groups = (re: RegExp, s: string): unknown => { re.lastIndex = 0; const m = re.exec(s); return m ? [m.index, ...m.slice(1)] : null; };
+  const shapes: Array<{ name: string; old: RegExp; now: RegExp; parts: string[] }> = [
+    { name: "huma verb", old: /\bhuma\.(Get|Post)\s*(?:\[[^\]\n]*\])?\s*\(/g, now: /\bhuma\.(Get|Post)\s*(?:\[[^\]\n]*\]\s*)?\(/g, parts: ["huma.Get", "huma.Post", "[T]", "[", "]", "(", ...WS] },
+    { name: "angular output", old: /(?:@Output\(\s*(?:['"]([\w-]+)['"])?\s*\)\s*(?:(?:public|private)\s+)*([A-Za-z_$][\w$]*)\s*(?:[!?]?\s*:[^=;\n]+)?=?|(?:(?:public|private)\s+)*([A-Za-z_$][\w$]*)\s*=\s*(?:output|outputFromObservable)\s*(?:<[\s\S]{0,600}?>)?\s*\()/g, now: /(?:@Output\(\s*(?:['"]([\w-]+)['"]\s*)?\)\s*(?:(?:public|private)\s+)*([A-Za-z_$][\w$]*)(?:\s*(?:[!?]\s*)?:[^=;\n]+)?|(?:(?:public|private)\s+)*([A-Za-z_$][\w$]*)\s*=\s*(?:output|outputFromObservable)\s*(?:<[\s\S]{0,600}?>\s*)?\()/g, parts: ["@Output(", "'a'", ")", "public ", "x", " = ", "output", "<T>", "(", ":", "?", "!", "number", ";", ...WS] },
+    { name: "import.meta.glob", old: /import\.meta\.glob(?:Eager)?\s*(?:<(?:=>|[^<>]|<[^<>]*>)*>)?\s*\(\s*(\[[^\]]*\]|(["'`])[^"'`\n]*\2)/g, now: /import\.meta\.glob(?:Eager)?\s*(?:<(?:=>|[^<>]|<[^<>]*>)*>\s*)?\(\s*(\[[^\]]*\]|(["'`])[^"'`\n]*\2)/g, parts: ["import.meta.glob", "Eager", "<T>", "<", ">", "(", "'./a/*.ts'", "[", "]", ...WS] },
+    { name: "computed import", old: /\b(?:import|require)\s*\(\s*(?:`([^`\n]*\$\{[^`\n]*)`|(["'])([^"'\n]*)\2\s*\+\s*[^+),;\n]+?(?:\s*\+\s*(["'])([^"'\n]*)\4)?\s*[,)])/g, now: /\b(?:import|require)\s*\(\s*(?:`([^`\n]*\$\{[^`\n]*)`|(["'])([^"'\n]*)\2\s*\+[^+),;\n]+?(?:\s*\+\s*(["'])([^"'\n]*)\4\s*)?[,)])/g, parts: ["import(", "require(", "'./a/'", '"b"', " + ", "+", "x", ")", ",", ";", "`a${b}`", ...WS] },
+    { name: "map callback", old: /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:map|forEach)\s*\(\s*(?:async\s*)?\(?\s*([A-Za-z_$][\w$]*)\s*(?:[,)]|=>)/g, now: /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:map|forEach)\s*\(\s*(?:async\s*)?(?:\(\s*)?([A-Za-z_$][\w$]*)\s*(?:[,)]|=>)/g, parts: ["a", ".map(", ".forEach(", "async", "async ", "(", "x", ",", ")", "=>", ...WS] },
+    { name: "solidity import", old: /(?:^|[;}\s])import\s+(?:([^;"']*?)\s+from\s+)?["']([^"'\n]+)["']\s*(?:as\s+([A-Za-z_$][\w$]*))?\s*;/g, now: /(?:^|[;}\s])import\s+(?:((?:[^\s;"']+\s+)*?[^\s;"']+)\s+from\s+)?["']([^"'\n]+)["']\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?;/g, parts: ["import ", "{A, B}", "* as X", "from", " from ", "'./a.sol'", '"b"', " as ", "Y", ";", ...WS] },
+    { name: "csharp extension", old: /^[^\S\r\n]*extension\s*(?:<[^>]*>)?\s*\(/m, now: /^[^\S\r\n]*extension\s*(?:<[^>]*>\s*)?\(/m, parts: ["extension", "<T>", "<", ">", "(", ...WS] },
+    { name: "const string", old: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w\s"'|]+)?=\s*(["'])([^"'\n]*)\2\s*(?:as\s+const)?\s*;?\s*$/gm, now: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[\w\s"'|]+)?=\s*(["'])([^"'\n]*)\2\s*(?:as\s+const\s*)?(?:;\s*)?$/gm, parts: ["const ", "export ", "a", ":", "string", " = ", "=", "'v'", '"w"', " as const", ";", ...WS] },
+    { name: "vue router", old: /\bVueRouter\s*\(\s*(?:\{([\s\S]*?)\})?\s*\)/, now: /\bVueRouter\s*\(\s*(?:\{([\s\S]*?)\}\s*)?\)/, parts: ["VueRouter(", "{", "a: 1", "}", ")", ...WS] },
+    { name: "license field", old: /^[^\S\n]*(?:\/\/|#|\*|--)?[^\S\n]*License:[^\n]*$/gm, now: /^[^\S\n]*(?:(?:\/\/|#|\*|--)[^\S\n]*)?License:[^\n]*$/gm, parts: ["License:", "//", "#", "*", "--", "MIT", ...WS] },
+    { name: "router init", old: /(?:^|[\s,;({])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*(?:new\s+)?(?:Router|Hono)\s*(?:<[^>\n]*>)?\s*\(/g, now: /(?:^|[\s,;({])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*(?:new\s+)?(?:Router|Hono)\s*(?:<[^>\n]*>\s*)?\(/g, parts: ["const ", "let ", "r", ":", "T", "=", "new ", "Router", "Hono", "<A>", "<", "(", ...WS] },
+    { name: "pascal declaration head", old: /((?:class\s+)?(?:function|procedure)\s+[\w.]+\s*(?:\([^)]*\))?\s*(?::\s*[\w.<>, ]+)?\s*;)/gi, now: /((?:class\s+)?(?:function|procedure)\s+[\w.]+\s*(?:\([^)]*\)\s*)?(?::\s*[\w.<>,]+(?:\s+[\w.<>,]+)*\s*)?;)/gi, parts: ["function ", "procedure ", "class ", "F", "(a: T)", "(", ")", ":", "Integer", "TList<T>", ";", ", ", ...WS] },
+  ];
+  for (const { name, old, now, parts } of shapes) {
+    it(`${name}: the rewrite finds what the pattern found`, () => {
+      for (let i = 0; i < 3000; i++) {
+        const s = pick(parts);
+        expect(groups(now, s), `${name} ${JSON.stringify(s)}`).toEqual(groups(old, s));
+      }
+    });
+  }
+
+  it("a long whitespace run after the head of each is read once", async () => {
+    const run = " ".repeat(RUN);
+    const { solidityImports } = await import("../extractors/plugins/solidity/index.js");
+    const { isVendoredSource } = await import("./security-scanner.js");
+    const started = Date.now();
+    solidityImports([`import "a"${run}x`, `import${run}y`]);
+    isVendoredSource(`${run}x`);
+    for (const { now } of shapes.filter((s) => s.name !== "const string")) {
+      const head = now.source.includes("huma") ? "huma.Get" : now.source.includes("Output") ? "@Output(" : now.source.includes("glob") ? "import.meta.glob" : now.source.includes("VueRouter") ? "VueRouter(" : now.source.includes("extension") ? "extension" : "x";
+      now.lastIndex = 0;
+      now.exec(`${head}${run}!`);
+    }
+    expect(Date.now() - started).toBeLessThan(1500);
+  }, 30_000);
+});
