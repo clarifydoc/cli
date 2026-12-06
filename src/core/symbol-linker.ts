@@ -14030,6 +14030,35 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
 }
 
 /**
+ * True when `typeName` is one of the library classes the language names with no import (`defaultImportedClasses`) and
+ * nothing of the file's own reaches a project class of that name: no import spells it or ends in it, no glob names a
+ * class (`import a.Fixtures.*` brings the nested ones), every project declaration of it is nested (a top-level
+ * namesake of the file's package or of a glob it imports is the class meant) and none sits in a class the file extends.
+ */
+function defaultImportedLibraryClass(
+  source: FileAnalysis,
+  typeName: string,
+  defaults: ReadonlySet<string> | undefined,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+): boolean {
+  if (!defaults?.has(typeName)) return false;
+  const imports = source.imports;
+  if (imports.some((imp) => imp.specifiers.includes(typeName) || imp.source.endsWith(`.${typeName}`) || ownValue(imp.aliases, typeName) !== undefined
+    || (imp.glob || imp.isNamespace || imp.specifiers.length === 0) && /^[A-Z]/.test(imp.source.slice(imp.source.lastIndexOf(".") + 1)))) return false;
+  const declaring = filesOf(typeName);
+  if (declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP || !declaring.every((f) => !topLevelClass(analysisOf(f), typeName))) return false;
+  // A class the file extends or implements brings the classes nested in it into scope: its nested namesake is the one meant.
+  const supers = new Set(source.classes.flatMap((c) => [...(c.extends ? [c.extends] : []), ...(c.implements ?? [])].map((t) => t.replace(/<.*$/s, "").split(".").pop()!)));
+  if (supers.size === 0) return true;
+  return !declaring.some((f) => {
+    const classes = analysisOf(f)?.classes ?? [];
+    const own = classes.find((c) => c.name === typeName);
+    return !!own && classes.some((c) => c !== own && supers.has(c.name) && c.line <= own.line && own.endLine <= c.endLine);
+  });
+}
+
+/**
  * True when one of the file's single-type imports (`import org.thirdparty.Club;`) names `typeName` and no project file
  * declares that class: the package it names is none a project file declares, and neither its ancestors with the rest
  * as a nested class path. A brace import (`import org.thirdparty.{Match => Game, Club}`) names the package, the classes it lists
@@ -14058,6 +14087,7 @@ function importedLibraryClass(
   }
   if (!(manifest?.importsDeclaredPackages || manifest?.singleTypeImportsShadowPackage) || typeName.includes(".")) return false;
   if (declares(source.filePath, typeName)) return false;
+  if (defaultImportedLibraryClass(source, typeName, manifest.defaultImportedClasses, filesOf, analysisOf)) return true;
   return source.imports.some((imp) => {
     if (imp.glob || imp.isNamespace || imp.inScope) return false;
     // An import naming the class by its path (`import org.thirdparty.Club`) or, in braces, a package and the classes

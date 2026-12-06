@@ -1,12 +1,13 @@
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 import { groovyFrameworkRules } from "./frameworks.js";
+import { GROOVY_DEFAULT_IMPORTED_CLASSES } from "./default-imports.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 
 /**
  * Static tier of this plugin — the cheap pure data the registry aggregates
  * EAGERLY (extensions, grammar location, framework rules, …). The heavy
  * body (meta.ts and everything it imports) is loaded lazily per language;
- * this module must stay a leaf: types, frameworks.ts and package-manifests.ts only.
+ * this module must stay a leaf: types, frameworks.ts, default-imports.ts and package-manifests.ts only.
  */
 export const groovyManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
@@ -16,6 +17,8 @@ export const groovyManifest: LanguagePluginManifest = {
   packageEcosystems: ["maven"],
   // `import org.thirdparty.Club` names a declared package, as Java's does (see java-kotlin's manifest).
   importsDeclaredPackages: true,
+  // `java.io.File`, `java.util.Date`, `groovy.lang.Closure`, … need no import (see default-imports.ts).
+  defaultImportedClasses: GROOVY_DEFAULT_IMPORTED_CLASSES,
   parsing: "regex",
   extensions: [".groovy", ".gvy", ".gy", ".gsh"],
   // Gradle/Maven source sets: below `src/<set>/groovy/` every directory is a package.

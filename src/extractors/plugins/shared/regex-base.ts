@@ -109,6 +109,11 @@ export interface CallPattern {
    * `<Club as Ranked>::rank(` names its leaf itself), so the baseline does not record it.
    */
   claimsLeafAt?: (line: string, at: number) => boolean;
+  /**
+   * What a call the baseline `name(` / `obj.method(` matcher reads passes (`CallInfo.argCount` / `argKinds`): `from` is the
+   * offset in `rawLine` just after the `(`; null states nothing. Asked once per baseline call, so it reads a bounded span.
+   */
+  baselineArguments?: (rawLine: string, from: number) => CallArguments | null;
 }
 
 /** Additional property detector for class bodies. */
@@ -1491,6 +1496,7 @@ export function extractCallsFromBody(
   const add = callRecorder(calls, bareSelf, keywordsCaseSensitive);
   const noBaseline = extraCallPatterns.some((cp) => cp.replacesBaseline);
   const leafClaims = extraCallPatterns.flatMap((cp) => (cp.claimsLeafAt ? [cp.claimsLeafAt] : []));
+  const baselineArguments = extraCallPatterns.find((cp) => cp.baselineArguments)?.baselineArguments;
   // Each pattern as a global one, made once per pattern and not once a body or a line: a search that runs to its
   // end leaves the pattern where the next line starts, so `lastIndex` is reset at every use. A pattern's
   // `buildName` that re-enters this scan (the global one is busy) gets a private copy.
@@ -1560,7 +1566,8 @@ export function extractCallsFromBody(
       // parsers name it: no cut.
       const ownHead = /(?:^|[^\w$.])(?:self|this|Self)\s*\.$/.test(line.slice(0, m.index));
       const cut = name.includes(".") && m.index > 0 && line[m.index - 1] === "." && !ownHead;
-      add(name, shortName, i + 1, m.index + offset, cut ? { receiverCut: true } : undefined);
+      const args = baselineArguments?.(raw, m.index + m[0].length);
+      add(name, shortName, i + 1, m.index + offset, cut || args ? { ...(cut ? { receiverCut: true } : {}), ...(args ? { args } : {}) } : undefined);
     }
   };
 

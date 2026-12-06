@@ -122,8 +122,17 @@ const GROOVY_COMMAND_CALL: CallPattern = {
   },
 };
 
+/** The class path of a construction, before a `<…>` type argument list that precedes its `(`. */
+const DIAMOND = /^(new\s+(?:[A-Za-z_]\w*\.)*[A-Z]\w*)\s*<[^()]*?>(?=\s*\()/;
+const SINGLE_INSTANCE_CALL = /^([A-Z]\w*)\.(\w+)\s*\(/;
 /** GORM lookups that return ONE instance of the class they are called on. */
 const SINGLE_INSTANCE_LOOKUP = /^(?:get|read|load|lock|first|last|findBy\w+|findOrCreateBy\w+|findOrSaveBy\w+|findWhere)$/;
+
+/** The class of `Book.get(id)` / `Book.findByTitle(t)` (a GORM lookup of one instance), else null. */
+function singleInstanceLookup(init: string): string | null {
+  const m = SINGLE_INSTANCE_CALL.exec(init);
+  return m && SINGLE_INSTANCE_LOOKUP.test(m[2]!) ? m[1]! : null;
+}
 
 /**
  * Locals whose class the body states: `def book = new Book(params)`,
@@ -138,9 +147,16 @@ function extractGroovyLocalTypes(bodyLines: string[]): NonNullable<FunctionInfo[
     if (!seen.has(name)) { seen.add(name); out.push({ name, type }); }
   };
   for (const line of bodyLines) {
-    const inferred = line.match(/^\s*(?:def|final|var)\s+([a-z_]\w*)\s*=\s*(?:new\s+([A-Z]\w*)\s*[(<]|([A-Z]\w*)\.(\w+)\s*\()/);
+    const inferred = line.match(/^\s*(?:def|final|var)\s+([a-z_]\w*)\s*=\s*(.*)$/);
     if (inferred) {
-      const type = inferred[2] ?? (SINGLE_INSTANCE_LOOKUP.test(inferred[4] ?? "") ? inferred[3] : undefined);
+      const init = inferred[2]!;
+      // `new Club(…)` types the local only when the construction is the whole initializer (`new ClubBuilder().build()` is
+      // whatever `build` returns); a diamond (`new Club<>(…)`) is the class too, and a construction whose arguments go on
+      // past the line is read as the whole (its tail is not seen). A path through a package or an outer class
+      // (`new ImmutableList.Builder()`) types nothing: its last segment alone is no class the project declares.
+      const type = /^new\s+[A-Z]\w*\s*[(<]/.test(init)
+        ? constructedClass(init.replace(DIAMOND, "$1"), true)
+        : singleInstanceLookup(init);
       if (type) add(inferred[1]!, type);
       continue;
     }

@@ -1736,6 +1736,14 @@ export interface LanguagePluginManifest {
    */
   singleTypeImportsShadowPackage?: boolean;
   /**
+   * The simple names of the library classes a file names with no import (Groovy's default imports: `java.io.File`,
+   * `java.util.Date`, `groovy.lang.Closure`, …). A bare such name is the library's unless the file declares it, imports it
+   * itself or through a class glob, or a project file declares it at top level (a package member can be the one meant);
+   * a project class nested under the same name (`Fixtures.File`) is reached only by its path or its import, so the name
+   * links no project class. Leaf data. Read through `importedLibraryClass`.
+   */
+  defaultImportedClasses?: ReadonlySet<string>;
+  /**
    * A file sees another file's declarations only through an import, an export or a `part` (Dart: no package or
    * directory scope): a name that a project file declares but no import of the file reaches — transitively, with the
    * library's other parts — is a library's class (`Icon` of `package:flutter/material.dart` beside a project `Icon`),
