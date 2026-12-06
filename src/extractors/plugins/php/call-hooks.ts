@@ -9,6 +9,9 @@ function normalizePhpReceiver(text: string): string {
   return text.replace(/\$/g, "").replace(/\??->/g, ".");
 }
 
+/** The Pest functions that take a closure to run later (a case, a suite, a hook, a dataset). */
+const PEST_REGISTRATION = new Set(["it", "test", "describe", "beforeEach", "afterEach", "beforeAll", "afterAll", "dataset"]);
+
 export const phpCallHooks: CallExtractionHooks = {
   callNodeTypes: new Set([
     "function_call_expression",
@@ -28,6 +31,15 @@ export const phpCallHooks: CallExtractionHooks = {
   // container factory) runs on behalf of the method that wires it: its calls
   // are attributed there, as JS does for inline callbacks.
   anonymousScopeTypes: ["anonymous_function", "anonymous_function_creation_expression", "arrow_function"],
+  // `array_map(function ($x) { return referee(); }, $xs)` at module level: a closure handed to a plain function runs as the
+  // module loads. One handed to a method or a static call (`Route::get('/x', fn () => …)`) is registered, not run.
+  runsAtTopLevel(node) {
+    if (node.type !== "anonymous_function" && node.type !== "anonymous_function_creation_expression" && node.type !== "arrow_function") return false;
+    const args = node.parent?.type === "argument" ? node.parent.parent : null;
+    const call = args?.type === "arguments" && args.parent?.type === "function_call_expression" ? args.parent : null;
+    // A Pest case or hook (`it('…', function () {…})`) is registered for the runner, and its own test case.
+    return !!call && !PEST_REGISTRATION.has(call.childForFieldName("function")?.text ?? "");
+  },
 
   // PHP call shapes. We normalize `$this->prop->method` chains into the
   // dotted form `this.prop.method` so the symbol-linker's injection/property

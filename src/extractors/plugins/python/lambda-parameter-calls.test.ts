@@ -52,4 +52,26 @@ describe("Python lambda parameters", () => {
     expect(at("fromDefault", "referee")).toMatchObject({ targetSymbol: "referee" });
     expect(at("beside", "whistle")).toMatchObject({ targetSymbol: "whistle" });
   }, 120_000);
+
+  it("a lambda handed to a call at module level contributes its calls to the module", async () => {
+    const scan = await scanFiles({
+      "league.py": "def referee():\n    return 1\n\ndef whistle(x):\n    return x\n",
+      "main.py": [
+        "from league import referee, whistle",
+        "",
+        "xs = [1, 2]",
+        "ys = list(map(lambda x: referee(), xs))",
+        "own = list(map(lambda referee: referee(), xs))",
+        "stored = lambda x: whistle(x)",
+        "table = {'a': lambda x: whistle(x)}",
+        "",
+      ].join("\n"),
+    });
+    done.push(scan.done);
+    const links = (scan.summary.symbolLinks ?? []) as unknown as L[];
+    const from = (line: number) => links.filter((l) => l.sourceFile === "main.py" && l.sourceLine === line);
+    expect(from(4).find((l) => l.callName === "referee")).toMatchObject({ sourceSymbol: "<setup>", targetSymbol: "referee" });
+    // The lambda's own parameter is the value handed in.
+    expect(from(5).find((l) => l.callName === "referee")).toBeUndefined();
+  }, 120_000);
 });

@@ -30,6 +30,8 @@ export const pythonCallHooks: CallExtractionHooks = {
   },
   // `map(lambda referee: referee(), xs)`: a parameter of a lambda written in place is the value handed in, never a module function.
   callbackBoundAt: lambdaParameterAt,
+  // `ys = list(map(lambda x: referee(), xs))` at module level: the lambda runs as the module loads.
+  runsAtTopLevel: lambdaHandedToCall,
   // A name the function binds itself is a value when passed as an argument,
   // not a callback reference (see CallExtractionHooks.bindingSites).
   bindingSites: {
@@ -217,4 +219,11 @@ function lambdaParameterAt(site: Node, name: string): boolean {
     if (p.type === "lambda" && child.id === p.childForFieldName("body")?.id && lambdaParameterNames(p).has(name)) return p.parent?.type !== "assignment";
   }
   return false;
+}
+
+/** A lambda written as an argument of a call (`sorted(xs, key=lambda x: referee())`): module code runs it in place, a name-bound or stored one is a value. */
+function lambdaHandedToCall(node: Node): boolean {
+  if (node.type !== "lambda") return false;
+  const at = node.parent?.type === "keyword_argument" ? node.parent.parent : node.parent;
+  return at?.type === "argument_list" && at.parent?.type === "call";
 }
