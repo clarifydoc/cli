@@ -79,7 +79,7 @@ describe("Kotlin argument kinds", () => {
     note("x", Gear.TOP_SPEED, java.util.Gear.LOW, car.GEAR, Gear.top, gear.TOP);
   }
 }`, "java", "go");
-    expect(kinds(calls, "note")).toEqual([["string", "#", "#", "?", "?", "?"]]);
+    expect(kinds(calls, "note")).toEqual([["string", "#Gear", "#Gear", "?", "?", "?"]]);
   });
   it("folds function types and Kotlin's own names", () => {
     expect(["() -> Unit", "(Car) -> Int", "suspend () -> Unit", "Int", "Any?", "String?", "Long"].map(kotlinOverloadTypeKey))

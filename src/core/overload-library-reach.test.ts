@@ -64,6 +64,26 @@ describe("a class chain that reaches a library supertype", () => {
     expect(at(13)).toEqual(["13 MatchBase.open@11 [inheritance]"]);
   });
 
+  it("Java: a constant of a project class may be an array: both overloads stay, no scalar pick", async () => {
+    const a = await analyzeEach({
+      "league/Squad.java": [
+        "package league;",
+        "public class Squad {",
+        "    static final String[] NAMES = {\"a\"};",
+        "    static final int SIZE = 11;",
+        "    public static void pick(String s, int n) {}",
+        "    public static void pick(String s, String[] n) {}",
+        "    void names() { pick(\"x\", Squad.NAMES); }",
+        "    void size() { pick(\"x\", Squad.SIZE); }",
+        "}",
+      ].join("\n"),
+    }, { language: "java" });
+    const calls = callsFrom(a, "league/Squad.java", "pick");
+    // A project constant is of a type the project says: both overloads stay a tie (fit=2) whatever its name.
+    expect(calls).toEqual(["7 Squad.pick@6 [direct fit=2]", "8 Squad.pick@6 [direct fit=2]"]);
+    expect(calls.some((c) => /Squad\.pick@5 \[[^\]]*\]/.test(c) && c.startsWith("7 ") && !c.includes("fit="))).toBe(false);
+  });
+
   it("Java: a supertype of the project that fits takes the call a nearer class's overloads misfit", async () => {
     const a = await analyzeEach({
       "league/Root.java": [
