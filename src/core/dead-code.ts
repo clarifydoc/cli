@@ -15,7 +15,6 @@ import type {
 } from "../types/analysis.js";
 import type { ReachabilityModel } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
-import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { folderRolePrefix } from "./test-file-detector.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
@@ -833,12 +832,12 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
     const exports: ReadonlyArray<{ name: string; kind: ExportInfo["kind"]; line: number }> = declared ?? a.exports;
     const unused = exports.filter((e) => e.name !== "*" && !used?.has(e.name));
     if (unused.length === 0) continue;
-    const raw = input.readSource(f);
-    const source = raw === undefined ? undefined : (models.get(a.language)?.withoutComments?.(raw) ?? raw);
-    const exportLines = new Set(exports.map((e) => e.line));
+    // A model that states its uses counted the bare mentions already: what is left is a comment or a string.
+    const ownFile = declared ? undefined : models.get(a.language)?.ownFileUses;
+    const raw = ownFile ? input.readSource(f) : undefined;
+    const inFile = raw === undefined ? undefined : ownFile!(raw, unused.map((e) => e.name), new Set(exports.map((e) => e.line)));
     for (const e of unused) {
-      // A model that states its uses counted the bare mentions already: what is left is a comment or a string.
-      const usedInFile = !declared && source !== undefined && referencedOutsideDeclaration(source, e.name, exportLines);
+      const usedInFile = inFile?.has(e.name) ?? false;
       const reasons: UnusedExportReason[] = [];
       if (usedInFile) reasons.push("own-file-only");
       const fwd = forwardedNames.get(f);
@@ -911,34 +910,6 @@ function fileStem(filePath: string): string {
 /** Lowercase alphanumerics only, so `my-module`, `MyModule` and `my_module` compare equal. */
 function normName(s: string): string {
   return s.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
-}
-
-/** An export line that declares one name: `export const A`, `export declare function A`. */
-const DECLARED_EXPORT_RE = /^\s*export\s+(?:declare\s+)?(?:abstract\s+)?(?:const|let|var|function\*?|class|interface|type|enum|namespace)\s+([A-Za-z_$][\w$]*)/;
-
-/**
- * Whether `name` is referenced in `source` anywhere other than where it is
- * declared or exported — i.e. dropping the `export` keeps the code compiling.
- */
-function referencedOutsideDeclaration(source: string, name: string, exportLines: ReadonlySet<number>): boolean {
-  if (name === "default" || !/^[A-Za-z_$][\w$]*$/.test(name)) return false;
-  const esc = escapeRegex(name);
-  const word = new RegExp(`(?<![\\w$.])${esc}(?![\\w$])`, "g");
-  const decl = new RegExp(`\\b(?:const|let|var|function\\*?|class|interface|type|enum|namespace)\\s+${esc}(?![\\w$])`);
-  const lines = source.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (exportLines.has(i + 1)) {
-      // An export line states its own name, but it may read another one after it (`export const A: B = …`).
-      const head = DECLARED_EXPORT_RE.exec(line);
-      if (head && head[1] !== name && (line.slice(head[0].length).match(word)?.length ?? 0) > 0) return true;
-      continue;
-    }
-    const hits = line.match(word)?.length ?? 0;
-    if (hits === 0) continue;
-    if (hits > (decl.test(line) ? 1 : 0)) return true;
-  }
-  return false;
 }
 
 const CONFIDENCE_RANK: Record<Confidence, number> = { AMBIGUOUS: 0, INFERRED: 1, EXTRACTED: 2 };

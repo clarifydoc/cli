@@ -62,7 +62,7 @@ function closeOf(code: readonly string[], line: number, col: number): { line: nu
   return null;
 }
 
-/** The text up to the first `until` at bracket depth 0 (strings of `kept` are skipped over), and where it stopped. */
+/** Every offset where `until` matches at bracket depth 0 (strings of `kept` are skipped over), in order. */
 function topLevel(text: string, until: (s: string, i: number) => number): number[] {
   const cuts: number[] = [];
   let depth = 0;
@@ -183,10 +183,10 @@ function mountCallees(rhs: string): string[] {
 }
 
 export function extractHttp4sRoutes(lines: string[], facts: RouteFact[] | undefined, bodyCalls: BodyCalls): RouteInfo[] {
-  const code = SCALA_CODE.codeLines(lines);
-  const kept = SCALA_CODE.commentFreeLines(lines);
   // Fast gate over the file's lines, never a multiline whole-text scan.
   if (!lines.some((l) => l.includes("org.http4s"))) return [];
+  const code = SCALA_CODE.codeLines(lines);
+  const kept = SCALA_CODE.commentFreeLines(lines);
   const hasRoutes = code.some((l) => l.includes(".of"));
   const hasRouter = code.some((l) => l.includes("Router"));
   if (!hasRoutes && !hasRouter) return [];

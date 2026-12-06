@@ -2995,11 +2995,12 @@ export interface ReachabilityModel {
    */
   judgeExports?: boolean;
   /**
-   * The file's text with comments blanked (offsets and lines kept), for the own-file scan that tells an unused export
-   * from one only its own file uses: a doc comment naming the export is no use. Strings stay (a name in a string may
-   * be a property key). Absent: the raw source is scanned.
+   * The own-file scan for a language judged by `exports`: of the unused export `names`, those the file itself reads
+   * outside their declaration and export lines (`exportLines`, 1-based), so dropping the `export` keeps the code
+   * compiling (`own-file-only`). The language's syntax decides what a declaration and a comment are. Absent: no
+   * export is `own-file-only`.
    */
-  withoutComments?(source: string): string;
+  ownFileUses?(source: string, names: readonly string[], exportLines: ReadonlySet<number>): ReadonlySet<string>;
   /**
    * The exports to judge in a file, for a language whose files declare no `exports` (a Go package's capitalized
    * functions and types). Used with `exportUses`; `unit` is the non-test files of the file's compilation unit,

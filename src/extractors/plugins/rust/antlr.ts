@@ -30,7 +30,7 @@ import {
 } from "../../../parsers/antlr/rust/RustParser.js";
 import { normalizeSource, parseSll, parseWithAntlr } from "../../../parsers/antlr/run.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
-import { qualifiedSelfCall } from "./qualified-self.js";
+import { LIBRARY_ROOTS, qualifiedSelfCall } from "./qualified-self.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { rustValueFlow, type RustFlowHooks } from "./value-flow.js";
 
@@ -421,8 +421,6 @@ function pathCallName(callee: ParseTree): PatternCallName | null {
   const named = call(names.map((n) => n.name).join("::"), leaf.name, names[0]!.token);
   return LIBRARY_ROOTS.has(names[0]!.name) ? named : { ...named, keepNoise: true };
 }
-
-const LIBRARY_ROOTS = new Set(["std", "core", "alloc"]);
 
 /** `Html(body)`: a call of a capitalized name builds a value of that tuple struct, so its methods are the type's. */
 function constructedType(attributed: ParseTree): PathName | null {

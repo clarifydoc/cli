@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { afterAll } from "vitest";
 import { javascriptReachability, globToRegExp } from "./reachability.js";
+import { blankJsComments } from "./own-file-uses.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
 const roots: string[] = [];
@@ -271,10 +272,9 @@ describe("JS reachability — Lightning and Aura bundles", () => {
   });
 });
 
-describe("JS reachability — withoutComments", () => {
+describe("JS reachability — own-file uses", () => {
   it("blanks comments for the own-file scan and keeps code, strings and a URL's slashes", async () => {
-    const m = await model(["src/club.ts"]);
-    const out = m.withoutComments!(
+    const out = blankJsComments(
       ["/** Use `transferFee`. */", "// transferFee again", "const url = `https://x/${transferFee}`; // tail", "const k = 'transferFee';", "const o = \"http://x\" + kickoff;"].join("\n"),
     );
     const lines = out.split("\n");
@@ -290,11 +290,16 @@ describe("JS reachability — withoutComments", () => {
   });
 
   it("keeps code after a `//` inside a regex literal or a template line", async () => {
-    const m = await model(["src/club.ts"]);
-    const out = m.withoutComments!(["const re = /\\/\\//; const q = Player;", "const t = `a", "Visit http://club.example/${Match}`;", "const z = 1; // Referee"].join("\n"));
+    const out = blankJsComments(["const re = /\\/\\//; const q = Player;", "const t = `a", "Visit http://club.example/${Match}`;", "const z = 1; // Referee"].join("\n"));
     const lines = out.split("\n");
     expect(lines[0]).toContain("Player");
     expect(lines[2]).toContain("${Match}");
     expect(lines[3]).not.toContain("Referee");
+  });
+
+  it("is the model's own-file scan: a comment naming an export is no use, a real use is", async () => {
+    const m = await model(["src/club.ts"]);
+    const source = ["/** Use `transferFee`. */", "export function transferFee() {}", "export function kickoff() {}", "kickoff();"].join("\n");
+    expect([...m.ownFileUses!(source, ["transferFee", "kickoff"], new Set([2, 3]))]).toEqual(["kickoff"]);
   });
 });

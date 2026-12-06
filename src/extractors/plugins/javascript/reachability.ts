@@ -23,7 +23,7 @@ import type {
 import { stripJsonc } from "../../shared/tsconfig-aliases.js";
 import { JS_PLATFORM_SUFFIXES } from "./manifest.js";
 import { NODE_BUILTINS } from "./node-builtins.js";
-import { blankStringAwareComments } from "../shared/text-scan.js";
+import { ownFileUses } from "./own-file-uses.js";
 import { findShebangScripts, SCRIPT_DIRS } from "../shared/shebang-scripts.js";
 import { normalize, dirOf, readText } from "../shared/reachability-kit.js";
 
@@ -603,7 +603,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
 
     isAmbient: (filePath) => /\.d\.[cm]?ts$/.test(filePath),
 
-    withoutComments: (source) => blankStringAwareComments(source, { quotes: "\"'`", strings: "keep", stringsEndAtLine: true, lineCommentAtBoundary: true }),
+    ownFileUses,
 
     resolve,
 

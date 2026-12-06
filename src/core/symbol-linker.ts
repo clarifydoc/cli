@@ -8053,10 +8053,11 @@ function resolveCallToDefinitionBody(
         const afterCall = parts.slice(1, -1).some((p) => p.endsWith("()"));
         // A type declared in one file and given methods in others leaves a stand-in class in each of those
         // (`memberSpanOnly`): the file that declares it is the one `pkg.Name(x)` (a conversion) names.
-        const declaring = topLevel.length > 1 && !afterCall ? topLevel.filter((h) => !ctx.classAt.get(memberKey(h.file, h.def.name))?.memberSpanOnly) : [];
+        const twoPart = call.name.split(".").length === 2;
+        const declaring = twoPart && topLevel.length > 1 && !afterCall ? topLevel.filter((h) => !ctx.classAt.get(memberKey(h.file, h.def.name))?.memberSpanOnly) : [];
         const found = hits.length === 1 ? (afterCall && topLevel.length === 1 ? undefined : hits[0])
-          : topLevel.length === 1 && call.name.split(".").length === 2 ? topLevel[0]
-          : declaring.length === 1 && declaring.length < topLevel.length && topLevel.every((h) => ctx.classAt.has(memberKey(h.file, h.def.name))) && call.name.split(".").length === 2 ? declaring[0] : undefined;
+          : topLevel.length === 1 && twoPart ? topLevel[0]
+          : declaring.length === 1 && topLevel.every((h) => ctx.classAt.has(memberKey(h.file, h.def.name))) ? declaring[0] : undefined;
         if (found) return mkLink(found.file, found.def.name, found.def.line, "INFERRED", "import-dir");
       }
     } else if (imp) {

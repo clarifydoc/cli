@@ -36,8 +36,13 @@ function withoutGenerics(text: string): string {
  * segment. A module of the library follows the root (`core::Club` is a crate renamed `core` by `use league::club as core`).
  */
 export function isLibraryTypePath(path: string): boolean {
-  return /^(?:::)?(?:std|core|alloc)\s*::\s*[a-z_]\w*\s*::/.test(path);
+  return LIBRARY_TYPE_PATH.test(path);
 }
+
+/** The roots of the standard library's crates, the head of every path into them. */
+export const LIBRARY_ROOTS: ReadonlySet<string> = new Set(["std", "core", "alloc"]);
+
+const LIBRARY_TYPE_PATH = new RegExp(String.raw`^(?:::)?(?:${[...LIBRARY_ROOTS].join("|")})\s*::\s*[a-z_]\w*\s*::`);
 
 const OWNER_PATH = /^(?:[A-Za-z_]\w*::)*[A-Z]\w*$/;
 

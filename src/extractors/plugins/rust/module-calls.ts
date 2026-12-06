@@ -2,6 +2,7 @@ import type { CallInfo, FileAnalysis } from "../../../types/analysis.js";
 import { CALL_NOISE, blockEndLine } from "../shared/regex-base.js";
 import { rustSpec } from "./index.js";
 import { ownValue } from "../../shared/own-value.js";
+import { LIBRARY_ROOTS } from "./qualified-self.js";
 
 /**
  * Calls through a module path, named as written (`tools::wrench`,
@@ -38,7 +39,7 @@ export function promoteModuleCalls(analysis: FileAnalysis, lines: string[]): voi
   // project call and its row goes (`keepNoise`).
   const outside = (c: CallInfo, head: string): boolean => {
     if (!CALL_NOISE.has(c.name.slice(c.name.lastIndexOf("::") + 2))) return false;
-    if (head === "std" || head === "core" || head === "alloc") return true;
+    if (LIBRARY_ROOTS.has(head)) return true;
     const foreign = (src: string): boolean => !/^(?:crate|self|super)(?:::|$)/.test(src) && !src.startsWith(".");
     const src = imported.get(head);
     // `use std::io::{self, Write}` binds `io` without naming it as a specifier: the source's last segment is the head.
@@ -51,7 +52,7 @@ export function promoteModuleCalls(analysis: FileAnalysis, lines: string[]): voi
   const restoreBoundLibraryPath = (c: CallInfo): void => {
     if (c.kind !== "internal" || c.receiverType || c.name.includes(".")) return;
     const segs = c.name.split("::");
-    if (segs.length < 4 || !/^(?:std|core|alloc)$/.test(segs[0]!) || !bound(segs[0]!)) return;
+    if (segs.length < 4 || !LIBRARY_ROOTS.has(segs[0]!) || !bound(segs[0]!)) return;
     const leaf = segs.at(-1)!;
     const owner = segs.at(-2)!;
     if (!/^[A-Z]/.test(owner) || !/^[a-z_]/.test(segs[1]!)) return;

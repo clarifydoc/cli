@@ -1,5 +1,5 @@
 import type { TypeAliasInfo } from "../../../types/analysis.js";
-import { blankStringLiterals } from "./regex-base.js";
+import { blankCFamilyLine } from "./regex-base.js";
 import { stripTypeArguments } from "./path-utils.js";
 
 /** `using Ride = Car;`, `using CarPtr = std::shared_ptr<Car>;` (not a `using namespace` or `using a::b;`). */
@@ -81,7 +81,7 @@ export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasIn
       line = " ".repeat(end + 2) + line.slice(end + 2);
       comment = false;
     }
-    line = blankStringLiterals(line.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+    line = blankCFamilyLine(line);
     const open = line.indexOf("/*");
     if (open >= 0) { line = line.slice(0, open); comment = true; }
     if (/^\s*#/.test(line)) continue;

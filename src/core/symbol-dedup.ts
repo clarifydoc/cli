@@ -145,7 +145,7 @@ export function markTwinCaller(link: SymbolLink, id: string): void {
  * @returns A new array; the survivors keep their first-seen position
  */
 export function dedupSymbolLinks(links: SymbolLink[]): SymbolLink[] {
-  return dedupInto([], new Map(), links);
+  return remembered(dedupInto([], new Map(), links, symbolLinkKey));
 }
 
 /** The key map of each array `dedupSymbolLinks` returned, so links appended to it are deduped without re-keying it. */
@@ -159,7 +159,13 @@ const SEEN = new WeakMap<SymbolLink[], { length: number; seen: Map<string, numbe
 export function dedupSymbolLinksAppend(deduped: SymbolLink[], extra: readonly SymbolLink[]): SymbolLink[] {
   const memo = SEEN.get(deduped);
   if (!memo || memo.length !== deduped.length) return dedupSymbolLinks([...deduped, ...extra]);
-  return dedupInto(deduped.slice(), new Map(memo.seen), extra);
+  return remembered(dedupInto(deduped.slice(), new Map(memo.seen), extra, symbolLinkKey));
+}
+
+/** Registers a `symbolLinkKey` dedupe's result in `SEEN`, so later appends reuse its keys. */
+function remembered({ result, seen }: { result: SymbolLink[]; seen: Map<string, number> }): SymbolLink[] {
+  SEEN.set(result, { length: result.length, seen });
+  return result;
 }
 
 /**
@@ -186,17 +192,22 @@ export function symbolLinkKey(link: SymbolLink): string {
  * the returned array is not a base for `dedupSymbolLinksAppend`.
  */
 export function dedupExactSymbolLinks(links: SymbolLink[]): SymbolLink[] {
-  return dedupInto([], new Map(), links, (l) => `${symbolLinkKey(l)}::${l.sourceLine}::${l.callName}::${l.targetLine}`);
+  return dedupInto([], new Map(), links, (l) => `${symbolLinkKey(l)}::${l.sourceLine}::${l.callName}::${l.targetLine}`).result;
 }
 
-function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: readonly SymbolLink[], keyOf: (l: SymbolLink) => string = symbolLinkKey): SymbolLink[] {
+function dedupInto(
+  result: SymbolLink[],
+  seen: Map<string, number>,
+  links: readonly SymbolLink[],
+  keyFor: (l: SymbolLink) => string,
+): { result: SymbolLink[]; seen: Map<string, number> } {
   for (const link of links) {
     // Include sourceSymbol so distinct callers (e.g. route handler vs.
     // helper function in the same file) don't get collapsed into one edge.
     // The normalization on callName is the only loosening over the upstream
     // dedup — it catches case/punctuation variants pointing at the same
     // target symbol from the same caller.
-    const key = keyOf(link);
+    const key = keyFor(link);
 
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
@@ -225,8 +236,7 @@ function dedupInto(result: SymbolLink[], seen: Map<string, number>, links: reado
     }
     result[existingIdx] = kept;
   }
-  if (keyOf === symbolLinkKey) SEEN.set(result, { length: result.length, seen });
-  return result;
+  return { result, seen };
 }
 
 /** Whether two binding sites are one: the same tag, reached through the same chain of drilled sites. */

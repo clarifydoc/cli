@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { conventionRoots, analyzeUnusedCode, analyzeReachability, atLeastConfidence, parseConfidence, vendoredRoots, dropVendoredFacts, type ReachabilityInput } from "./dead-code.js";
 import { createEmptyAnalysis, type ExportInfo, type FileAnalysis } from "../types/analysis.js";
 import type { ReachabilityModel } from "../types/language-plugin.js";
+import { ownFileUses } from "../extractors/plugins/javascript/own-file-uses.js";
 
 describe("conventionRoots", () => {
   it("marks generated/vendored dirs by path convention (pit-stop FPs)", () => {
@@ -446,6 +447,7 @@ describe("unused export confidence and reasons", () => {
     entryReason: (a) => (a.filePath === "main.ts" ? "convention" : null),
     resolve: (_from, src) => (src.startsWith("?") ? null : src.startsWith("./") ? [`${src.slice(2)}.ts`] : []),
     resolvePath: (_from, ref) => [ref.replace(/^\//, "")],
+    ownFileUses,
   };
   const run = (analyses: FileAnalysis[], extra: Partial<ReachabilityInput> = {}, source?: string) =>
     analyzeReachability({
@@ -472,8 +474,7 @@ describe("unused export confidence and reasons", () => {
     expect(row(r, "helper")).toMatchObject({ confidence: "AMBIGUOUS", reasons: ["own-file-only", "name-referenced"] });
   });
 
-  it("reads a name in a comment as no use when the model blanks comments, and keeps a real same-file use", () => {
-    const withoutComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
+  it("reads a name in a comment as no use, and keeps a real same-file use", () => {
     const analyses = [
       file({ filePath: "main.ts", imports: [{ source: "./club", specifiers: ["keep"], isDefault: false, isNamespace: false, isType: false, line: 1 } as never] }),
       file({ filePath: "club.ts", exports: [exp("keep", 2), exp("transferFee", 5), exp("kickoff", 8)] }),
@@ -483,18 +484,22 @@ describe("unused export confidence and reasons", () => {
       "export function transferFee() { return 1; }", "", "", "export function kickoff() { return 2; }", "",
     ].join("\n");
     const blanking = analyzeReachability({
-      analyses, componentGraph: {}, symbolLinks: [], models: new Map([["typescript", { ...model, withoutComments }]]), frameworks: new Set(),
+      analyses, componentGraph: {}, symbolLinks: [], models: new Map([["typescript", model]]), frameworks: new Set(),
       projectRoots: new Map([["root", ""]]), isTest: () => false, isUnauthored: () => false, readSource: () => source,
     })!;
     expect(row(blanking, "transferFee")).not.toHaveProperty("reasons");
     expect(row(blanking, "kickoff").reasons).toEqual(["own-file-only"]);
-    // A name read on another export's line (`export const A: B = …`) is a use, with or without the hook.
+    // A name read on another export's line (`export const A: B = …`) is a use.
     const typed = [...analyses.slice(0, 1), file({ filePath: "club.ts", exports: [exp("keep", 1), exp("Squad", 3), exp("SQUAD", 4)] })];
     const typedSource = "export function keep() {}\n\nexport interface Squad {}\nexport const SQUAD: Squad = {};\n";
     expect(row(run(typed, {}, typedSource), "Squad").reasons).toEqual(["own-file-only"]);
     expect(row(run(typed, {}, typedSource), "SQUAD")).not.toHaveProperty("reasons");
-    // Without the hook the raw text is scanned: the comment counts.
-    expect(row(run(analyses, {}, source), "transferFee").reasons).toEqual(["own-file-only"]);
+    // A model without the own-file scan reports no own-file use.
+    const bare = analyzeReachability({
+      analyses, componentGraph: {}, symbolLinks: [], models: new Map([["typescript", { ...model, ownFileUses: undefined }]]), frameworks: new Set(),
+      projectRoots: new Map([["root", ""]]), isTest: () => false, isUnauthored: () => false, readSource: () => source,
+    })!;
+    expect(row(bare, "kickoff")).not.toHaveProperty("reasons");
   });
 
   it("is ambiguous when the project has an import it cannot resolve", () => {

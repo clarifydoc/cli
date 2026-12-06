@@ -1,5 +1,5 @@
 import type { FunctionInfo, ParamInfo } from "../../../types/analysis.js";
-import { blankStringLiterals } from "./regex-base.js";
+import { blankCFamilyLine } from "./regex-base.js";
 import { AliasFlow } from "./alias-flow.js";
 import { splitTopLevelCommas as topLevelCommas } from "./text-scan.js";
 
@@ -101,7 +101,7 @@ export function extractCFamilyLocalTypes(
 
   for (const raw of bodyLines) {
     if (!/[A-Za-z_]\w*[\s*&>]+[*&\s]*[A-Za-z_[]/.test(raw) && !(mayAlias && /[{}]/.test(raw))) continue;
-    const line = blankStringLiterals(raw.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+    const line = blankCFamilyLine(raw);
     // Block depth, and the aliases this line declares at it; those of a block this line closes end with it.
     const alias = mayAlias ? LOCAL_ALIAS.exec(line) : null;
     for (let at = 0; mayAlias && at < line.length; at++) {
@@ -406,7 +406,7 @@ export function extractCFamilyLocalAliases(bodyLines: readonly string[]): Array<
   for (let index = 0; index < bodyLines.length; index++) {
     const raw = bodyLines[index]!;
     if (!/\b(?:using|typedef)\b/.test(raw)) continue;
-    const line = blankStringLiterals(raw.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+    const line = blankCFamilyLine(raw);
     const m = LOCAL_ALIAS.exec(line);
     if (!m) continue;
     const name = m[2] ?? m[5]!;

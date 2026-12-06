@@ -142,7 +142,7 @@ A wrapper's own routes and a callback written in place take the wrapper's mounts
 
 [reachability.ts](reachability.ts) is the reference model for `meta.reachability` and [path-references.ts](path-references.ts) its per-file half (glob imports, worker URLs, config-file script paths → `FileAnalysis.pathReferences`).
 
-- `withoutComments` blanks `/* */` and `//` comments (string-aware, a string ends at its line; a `//` opens a comment only at the start or after whitespace or `;,{}()[]`, so a regex literal like `/\/\//` or a URL on a later template line keeps the code after it) for the own-file scan, so a doc comment naming an export does not make it `own-file-only`.
+- `ownFileUses` ([own-file-uses.ts](own-file-uses.ts)) is the own-file scan: an unused export the file reads outside its declaration and export lines is `own-file-only` (a name read on another export's own line counts, `export const A: B = …`). Comments are blanked first (string-aware, a string ends at its line; a `//` opens a comment only at the start or after whitespace or `;,{}()[]`, so a regex literal like `/\/\//` or a URL on a later template line keeps the code after it), so a doc comment naming an export is no use.
 - Files and exports are judged; computed loads are path references, `bin/`, migrations and generator outputs are tool-loaded, framework directory conventions are gated on the framework id, and LWC/Aura bundles are passive ([reachability.ts](reachability.ts), [migration-files.ts](migration-files.ts)).
 - Entry points that are not routes ([entry-points.ts](entry-points.ts)).
 

@@ -1148,6 +1148,11 @@ function extractPropertiesFromBody(
   return properties;
 }
 
+/** A C-family line with its one-line `/* … *\/` comments, its `//` tail and its string literals blanked (offsets kept). */
+export function blankCFamilyLine(line: string): string {
+  return blankStringLiterals(line.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+}
+
 /**
  * `line` with the text inside string literals blanked (same length, so match
  * columns stay true) — `'UserService($baseUrl)'` names no call. Interpolated
