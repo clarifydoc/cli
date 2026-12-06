@@ -250,7 +250,7 @@ function composeOwned(analyses: FileAnalysis[], rules: RouterFunctionRules, owne
       const id = `${m.prefix}|${m.unresolved ?? ""}`;
       return seen.has(id) ? false : (seen.add(id), true);
     });
-    if (rules.maxPlacements !== undefined && uniq.length > rules.maxPlacements) {
+    if (rules.maxPlacements !== undefined && new Set(uniq.map((m) => m.prefix)).size > rules.maxPlacements) {
       unplaced.add(key);
       memo.set(key, root());
       return memo.get(key)!;
