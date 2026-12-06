@@ -53,3 +53,17 @@ export function cppOverloadTypeKey(type: string): string {
   if (pointer && (key === "char" || key === "uchar")) return "string";
   return key ?? t;
 }
+
+/**
+ * Whether a parameter written `const Car*` / `Car const *` points to const (true) or to a mutable value (`Car*`, `Car* const`:
+ * false); null for anything that is no single-level pointer (`Car`, `const Car&`, `Car**`).
+ */
+export function cppPointeeConst(written: string): boolean | null {
+  const lt = written.indexOf("<");
+  const gt = written.lastIndexOf(">");
+  const bare = lt >= 0 && gt > lt ? written.slice(0, lt) + written.slice(gt + 1) : written;
+  const stars = bare.split("*");
+  // One star, and only qualifiers (`const`, `volatile`, `__restrict`) after it.
+  if (stars.length !== 2 || /[&\[]/.test(bare) || /[^\s\w]/.test(stars[1]!) || stars[1]!.split(/\s+/).some((w) => w !== "" && !/^(?:const|volatile|restrict|__restrict|__restrict__)$/.test(w))) return null;
+  return /\bconst\b/.test(stars[0]!);
+}

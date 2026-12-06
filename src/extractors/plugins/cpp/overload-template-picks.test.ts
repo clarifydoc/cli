@@ -101,9 +101,9 @@ describe("C++ overloads over a template-dependent smart pointer", () => {
   it("leaves out the overload whose parameter a raw pointer argument misfits", () => {
     const links = buildSymbolLinks([read(CAST_HEADER, "league/cast.h"), read(CAST_USER, "league/use.cc")]).filter((l) => l.sourceFile === "league/use.cc" && l.callName.endsWith("cast"));
     const at = (line: number) => links.filter((l) => l.sourceLine === line);
-    // The two pointer overloads are the family; the `unique_ptr` one is never where the link rests.
-    expect(at(7).map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
-    expect([5, 7]).toContain(at(7)[0]!.targetLine);
+    // The two pointer overloads are the family, and a pointer to a mutable `Player` is the one of the mutable pointer
+    // (`CallInfo.argPointee`): the `unique_ptr` one is never where the link rests.
+    expect(at(7).map((l) => [l.confidence, l.overloadsFit, l.targetLine])).toEqual([["INFERRED", undefined, 7]]);
     // Nothing known of the argument: all three stay the family.
     expect(at(13).map((l) => l.overloadsFit)).toEqual([3]);
   });

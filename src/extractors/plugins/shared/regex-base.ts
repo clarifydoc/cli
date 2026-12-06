@@ -1386,6 +1386,8 @@ export interface CallArguments {
   scope?: string;
   /** The count was read off tokens (`CallInfo.argCountApproximate`). */
   approximate?: true;
+  /** `CallInfo.argPointee`. */
+  pointee?: string;
 }
 
 /**
@@ -1423,6 +1425,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
         call.argCount = args.argCount;
         if (args.argKinds) call.argKinds = args.argKinds;
         if (args.templateArgs) call.templateArgs = args.templateArgs;
+        if (args.pointee) call.argPointee = args.pointee;
         if (args.approximate) call.argCountApproximate = true;
       }
       return call;

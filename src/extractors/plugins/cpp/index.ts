@@ -122,24 +122,81 @@ export function tagQmlElementClasses(lines: string[], classes: ClassInfo[]): Cla
 
 /**
  * A call through a namespace the file itself opens (`detail::rank(` beside `namespace detail {`) is the file's own
- * function as much as a bare `rank(` is: it goes back to the bare name the linker finds in the file. `std` stays: a
- * file opening it (`namespace std { template <> struct hash<Club> … }`) only specializes the library's templates.
+ * function as much as a bare `rank(` is: it goes back to the bare name the linker finds in the file or its includes. Not
+ * where the file declares a function of that name only outside the namespace (`detail::print(f, …)` in a file whose
+ * `print` sits in the enclosing namespace): the bare name would find that namesake, so the call keeps its qualifier and the
+ * linker looks the namespace up. `std` stays: a file opening it (`namespace std { template <> struct hash<Club> … }`)
+ * only specializes the library's templates.
  */
-export function unqualifyOwnNamespaces(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+export function unqualifyOwnNamespaces(lines: readonly string[], fns: readonly FunctionInfo[], classes: readonly ClassInfo[] = []): void {
   const own = declaredNamespaces(lines as string[]);
   own.delete("std");
   if (own.size === 0) return;
+  const members = classes.flatMap((c) => c.methods);
+  // The lines inside a class: a function declared there is a member, no `ns::name`'s target (counted once per line, linear).
+  const covered = new Int32Array(lines.length + 2);
+  for (const c of classes) { covered[Math.min(c.line, lines.length + 1)]!++; covered[Math.min(c.endLine + 1, lines.length + 1)]!--; }
+  for (let i = 1; i < covered.length; i++) covered[i] = covered[i]! + covered[i - 1]!;
+  const inClass = (line: number): boolean => covered[Math.min(Math.max(line, 0), lines.length + 1)]! > 0;
+  // The namespaces of the file that declare each free function name (`""`: none).
+  const declaredIn = new Map<string, Set<string>>();
   for (const fn of fns) {
+    if (fn.name.includes(".") || inClass(fn.line)) continue;
+    (declaredIn.get(fn.name) ?? declaredIn.set(fn.name, new Set()).get(fn.name)!).add(fn.namespace ?? "");
+  }
+  for (const fn of [...fns, ...members]) {
     for (let i = fn.calls.length - 1; i >= 0; i--) {
       const call = fn.calls[i]!;
       const ns = call.receiverType;
       if (!ns || !/^[a-z_]/.test(ns) || !own.has(ns.split("::").at(-1)!) || call.name !== `${ns.split("::").at(-1)}.${call.name.slice(call.name.indexOf(".") + 1)}`) continue;
       const bare = call.name.slice(call.name.indexOf(".") + 1);
+      const path = ns.replace(/^::/, "");
+      const where = [...(declaredIn.get(bare) ?? [])];
+      if (where.length > 0 && !where.some((d) => d === path || d.endsWith(`::${path}`))) continue;
       if (fn.calls.some((c) => c.name === bare)) { fn.calls.splice(i, 1); continue; }
       call.name = bare;
       delete call.receiverType;
     }
   }
+}
+
+/**
+ * A bare call named by a type alias its own class declares (`using Base = Engine<T>;` then `: Base(args)` in a constructor's
+ * initializer list) is the construction of the type the alias names: the call takes that class's bare name, so a namesake
+ * `Base` elsewhere in the project is not taken for it. Only an alias of a plain (project-looking) class path, never a
+ * library type, a pointer or a function type.
+ */
+export function followClassAliasCalls(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  if (!lines.some((l) => /\busing\b/.test(l))) return;
+  const aliases = new Map<string, string>();
+  // A template parameter (`using allocator_type = Alloc;`) names whatever the instantiation passes, never a class of the project.
+  const parameters = new Set(templateParameterNamesOf(lines));
+  for (const a of extractCFamilyTypeAliases(lines)) {
+    if (!a.name.includes("::")) continue;
+    const head = stripTypeArgumentsOf(a.type).trim();
+    if (!/^(?:::)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(head) || /^(?:::)?(?:std|boost|absl)\s*::/.test(head)) continue;
+    const target = head.replace(/^::/, "").replace(/\s+/g, "").split("::").at(-1)!;
+    if (!parameters.has(head.replace(/^::/, "").split("::")[0]!.trim())) aliases.set(a.name, target);
+  }
+  if (aliases.size === 0) return;
+  for (const cls of classes) {
+    for (const method of cls.methods) {
+      for (let i = method.calls.length - 1; i >= 0; i--) {
+        const call = method.calls[i]!;
+        const target = call.receiverType || call.name.includes(".") ? undefined : aliases.get(`${cls.name}::${call.name}`);
+        if (!target || target === call.name) continue;
+        if (method.calls.some((c) => c.name === target && c.argCount === call.argCount && c.line === call.line)) { method.calls.splice(i, 1); continue; }
+        call.name = target;
+      }
+    }
+  }
+}
+
+/** A type without its template arguments: `Engine<T>` → `Engine`, `Box<Pair<A, B>>::Item` → `Box::Item`. */
+function stripTypeArgumentsOf(type: string): string {
+  const lt = type.indexOf("<");
+  const gt = type.lastIndexOf(">");
+  return lt >= 0 && gt > lt ? type.slice(0, lt) + type.slice(gt + 1) : type;
 }
 
 function stripCppType(raw: string): string {
@@ -153,6 +210,38 @@ function stripCppType(raw: string): string {
 /** Parameter type as written for overload ids (`const std::string&`), whitespace collapsed to one space between words. */
 function rawCppParamType(raw: string): string {
   return raw.trim().replace(/\s+/g, (run, at: number, s: string) => (/\w/.test(s[at - 1] ?? "") && /\w/.test(s[at + run.length] ?? "") ? " " : ""));
+}
+
+/**
+ * A trailing attribute macro after a parameter's name (`const Car* car CLUB_LIFETIME_BOUND`, `Car* car CLUB_GUARDED_BY(mu)`):
+ * an all-caps word with an underscore, which no parameter name is, behind a `type name` that stands on its own. The
+ * parameter is read without it, so the name is `car`, not the macro.
+ */
+const ATTRIBUTE_MACRO = /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/;
+const TYPE_WORD = /^(?:u?(?:int|long|short|char)|unsigned|signed|float|double|bool|auto|const|volatile|struct|class|enum|union|typename)$/;
+
+/** The identifier ending `text` and where it starts, read once backwards. */
+function trailingWord(text: string): { word: string; index: number } | null {
+  let at = text.length;
+  while (at > 0 && /\w/.test(text[at - 1]!)) at--;
+  return at < text.length && /[A-Za-z_]/.test(text[at]!) ? { word: text.slice(at), index: at } : null;
+}
+
+function withoutAttributeMacro(core: string): string {
+  // The macro's own arguments, `(mu)`, then its name: each read once from the end.
+  let head = core.trimEnd();
+  if (head.endsWith(")")) {
+    const open = head.lastIndexOf("(");
+    if (open < 0 || head.slice(open + 1, -1).includes(")")) return core;
+    head = head.slice(0, open).trimEnd();
+  }
+  const macro = trailingWord(head);
+  if (!macro || !ATTRIBUTE_MACRO.test(macro.word) || !/\s/.test(head[macro.index - 1] ?? "")) return core;
+  const rest = head.slice(0, macro.index).trimEnd();
+  // What stays is a `type name` of its own: a name, then something before it that is no type word (`unsigned long SIZE_T`).
+  const name = trailingWord(rest);
+  if (!name || TYPE_WORD.test(name.word) || !/[\w>*&\]\s]/.test(rest[name.index - 1] ?? "")) return core;
+  return rest.slice(0, name.index).trim() === "" ? core : rest;
 }
 
 function parseCppParam(paramText: string): ParamInfo | null {
@@ -169,6 +258,7 @@ function parseCppParam(paramText: string): ParamInfo | null {
     defaultValue = core.slice(eq + 1).trim();
     core = core.slice(0, eq).trim();
   }
+  core = withoutAttributeMacro(core);
 
   // An array reference or pointer (`const char (&name)[N]`, `Car (*cars)[4]`) is its element type as an array.
   const arrayRef = /^(.+?)\(\s*[*&]+\s*([a-zA-Z_]\w*)?\s*\)\s*\[[^\]]*\]$/.exec(core);
@@ -414,11 +504,12 @@ export const cppSpec: RegexLangSpec = {
   // drop class methods from the top-level function list.
   extractClasses: (lines, fns) => {
     const classes = extractCppClasses(lines, fns, cppSpec);
-    unqualifyOwnNamespaces(lines, [...fns, ...classes.flatMap((c) => c.methods)]);
+    unqualifyOwnNamespaces(lines, fns, classes);
     return classes;
   },
   postProcessClasses: (lines, classes) => {
     tagQmlElementClasses(lines, classes);
+    followClassAliasCalls(lines, classes);
     // Writes and throws of a method, inline or out of line (a bare name core keeps where the class declares it).
     for (const cls of classes) {
       for (const m of cls.methods) applyEffects(m, cppMemberEffects(lines, m, true, m.name === cls.name.split("::").pop()));

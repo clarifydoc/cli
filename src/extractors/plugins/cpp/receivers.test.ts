@@ -101,6 +101,41 @@ int table() { return detail::rank(2) + std::max(1, 2); }
     expect(linksOf(read, { "src/table.cc": src })).toEqual(["table@5 rank -> rank"]);
   });
 
+  it("keeps the namespace of a call when the file's own namespace declares no function of that name (real-repo FP)", () => {
+    const src = `namespace league {
+namespace detail {
+int rank(int x) { return x; }
+}
+int service(int x) { return x; }
+int table() { return detail::service(2); }
+}
+`;
+    expect(read(src, "src/table.cc").functions.find((f) => f.name === "table")?.calls.map((c) => c.name)).toEqual(["detail.service"]);
+    expect(linksOf(read, { "src/table.cc": src })).toEqual([]);
+    const other = `namespace league {
+namespace detail {
+int service(int x) { return x; }
+}
+}
+`;
+    expect(linksOf(read, { "src/table.cc": src, "src/other.cc": other })).toEqual(["table@6 detail.service -> service"]);
+  });
+
+  it("counts no member as a function of the namespace the file declares (real-repo FP)", () => {
+    const src = `namespace league {
+namespace detail {
+int rank(int x) { return x; }
+}
+struct Table {
+  int service(int x) const { return x; }
+};
+int table() { return detail::service(2); }
+}
+`;
+    // `service` is a member of `Table`, no function of `detail`: the call goes back to the bare name, as for any namespace the file opens.
+    expect(read(src, "src/table.cc").functions.find((f) => f.name === "table")?.calls.map((c) => c.name)).toEqual(["service"]);
+  });
+
   it("reads the class after an export macro, and a field before an annotation macro", () => {
     const kitH = `#pragma once
 class Mutex {};

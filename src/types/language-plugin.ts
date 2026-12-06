@@ -1388,6 +1388,12 @@ export interface CallExtractionHooks {
    */
   misfitCheckedParam?(typeAsWritten: string): boolean;
   /**
+   * Whether a parameter written so is a pointer to const (`const Car*` true, `Car*` false, `Car` or `const Car&` null: no
+   * pointer), the linker's way to tell two overloads apart that differ only there (`CallInfo.argPointee`). Unset: no
+   * overload is told apart by the constness of a pointee.
+   */
+  pointeeConst?(typeAsWritten: string): boolean | null;
+  /**
    * Whether an `overloadTypeKey` result that is no project class still names a known type (C++: every name, the
    * project's type macros, function-local aliases and template parameters being facts the check skips), not a name that
    * may stand for anything. Unset: such a name is unknown.

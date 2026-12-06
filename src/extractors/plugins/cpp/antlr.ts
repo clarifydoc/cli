@@ -968,6 +968,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
   // `*u` over a smart pointer or an iterator is what it points at, which the overloads compare.
   const deref = scope ? (name: string): string | null => wrappedPointee(lookupIn(scope, name), scope) : undefined;
   const builtin = scope ? (name: string): string | null => builtinKind(scope, name) : undefined;
+  const pointee = scope ? (name: string): string | null => pointeeKind(scope, name) : undefined;
   // The class the head of the chain is known to be (`it->`, `(*it).`, `std::next(it)->`): the head step then reads as that class.
   let typed: { cls: string; deref: boolean; pointer?: boolean; orig?: CalleeStep } | null = null;
   // The element class of `std::next(it)`'s iterator, until the arrow that takes it.
@@ -1017,7 +1018,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (named && scope && !typed) named = pairMemberCall(named, scope) ?? named;
       // `::bind(…)`: the global namespace's function.
       if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
-      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin)));
+      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee)));
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {
       if (type === CPP14Lexer.Arrow && scope && !typed) {
@@ -1185,14 +1186,16 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
  * type, `@name` for a variable the linker types from the function's parameters and fields, `?` otherwise). Undefined
  * where a pack expansion hides the count.
  */
-function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null): CallArguments | undefined {
+function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null): CallArguments | undefined {
   const clauses = list?.initializerList().initializerClause() ?? [];
   if (list && list.initializerList().Ellipsis().length > 0) return undefined;
   const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin));
+  const constness = pointee ? kinds.map((k) => (k.startsWith("@") && !k.startsWith("@*") ? pointee(k.slice(1)) ?? "-" : "-")).join("") : "";
   return {
     argCount: clauses.length,
     ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}),
     ...(templateArgs ? { templateArgs } : {}),
+    ...(/[cm]/.test(constness) ? { pointee: constness } : {}),
   };
 }
 
@@ -1201,6 +1204,14 @@ function argumentKind(clause: InitializerClauseContext, stream: readonly Token[]
   if (!clause.start || !clause.stop) return "?";
   const kind = tokenKind(stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), deref);
   return builtin && kind.startsWith("@") && !kind.startsWith("@*") ? builtin(kind.slice(1)) ?? kind : kind;
+}
+
+/** Whether a variable argument is a pointer to const (`c`) or to a mutable value (`m`) of a project class, a name the function declares once (`CallInfo.argPointee`). */
+function pointeeKind(scope: Scope, name: string): string | null {
+  const seen = scope.declared?.get(name);
+  const d = scope.locals.get(name);
+  if (!seen || seen.count !== 1 || !d || !d.pointer || !classNamed(d.text)) return null;
+  return /\bconst\b/.test(d.text) ? "c" : "m";
 }
 
 /**

@@ -2031,6 +2031,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const chosen = named.length > 0 ? named : primary;
       if (chosen.length > 0 && chosen.length < fits.length) fits = chosen;
     }
+    // A pointer variable the function declares as a pointer to const (or not) takes the overload whose parameter is the same,
+    // when one is: `check(const Car*)` beside `check(Car*)` (`CallInfo.argPointee`, the plugin's `pointeeConst`).
+    const pointeeConst = fits.length > 1 && site.call.argPointee ? pluginFor(analysisAt.get(fits[0]!.file)?.language as Language)?.calls?.pointeeConst : undefined;
+    if (pointeeConst) {
+      const marks = site.call.argPointee!;
+      const same = fits.filter((o) => [...marks].every((m, i) => {
+        const declared = m === "-" ? null : pointeeConst(o.params[i]?.typeAsWritten ?? o.params[i]?.type ?? "");
+        return declared === null || declared === (m === "c");
+      }));
+      if (same.length > 0 && same.length < fits.length) fits = same;
+    }
     if (fits.length === 1) return { line: fits[0]!.line };
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;

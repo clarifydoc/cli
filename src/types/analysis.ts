@@ -1773,6 +1773,13 @@ export interface CallInfo {
    */
   argKinds?: string[];
   /**
+   * Which arguments are a variable the function declares once as a pointer to a project class, one character per argument:
+   * `c` a pointer to const (`const Car* car`), `m` a pointer to a mutable one, `-` any other. Absent when no argument is
+   * one. The linker prefers the overload whose parameter has the same constness (`calls.pointeeConst`) over one the
+   * class key alone cannot tell from it (C++ `check(const Car*)` beside `check(Car*)`).
+   */
+  argPointee?: string;
+  /**
    * The template arguments the call writes on its callee (`convert<int>(x)` → `["int"]`), as written (C++): the linker
    * picks the explicit specialization (`FunctionInfo.specializedOn`) they name.
    */
