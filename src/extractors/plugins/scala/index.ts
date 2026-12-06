@@ -412,6 +412,8 @@ export const scalaSpec: RegexLangSpec = {
     {
       pattern: /\bdef\s+([a-zA-Z_]\w*)\s*[\[(:=]/,
       isExported: (line) => !line.trimStart().startsWith("private"),
+      // `private def` (also `override private def`, `private[this]`): reachable from its own class and companion only; `private[pkg]` is visible to the package.
+      visibility: (line) => /\bprivate(?!\s*\[(?!this\b))/.test(line.slice(0, line.search(/\bdef\b/) >>> 0)) ? "private" : undefined,
       // Not one in a comment or a `"""` template.
       accept: SCALA_CODE.startsInCode,
     },

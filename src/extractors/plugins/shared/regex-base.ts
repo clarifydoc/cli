@@ -13,6 +13,8 @@ import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level
 export interface FnPattern {
   pattern: RegExp;
   isExported?: (line: string, name: string) => boolean;
+  /** The declaration's visibility where the line states one (`FunctionInfo.visibility`); absent or `undefined`: not stated. */
+  visibility?: (line: string, name: string) => FunctionInfo["visibility"] | undefined;
   /** `lines`/`i` let a signature wrapped over several lines say so after its parameter list. */
   isAsync?: (line: string, lines?: readonly string[], i?: number) => boolean;
   /**
@@ -597,6 +599,12 @@ export function resolveBlockStyle(spec: RegexLangSpec): BlockStyle {
   return "brace";
 }
 
+/** Set `fn.visibility` from the pattern's own reading of the declaration line, where it states one. */
+function stateVisibility(fn: FunctionInfo, pat: FnPattern | undefined, line: string): void {
+  const v = pat?.visibility?.(line, fn.name);
+  if (v) fn.visibility = v;
+}
+
 /** Generic regex-based function extraction driven by a spec. */
 export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): FunctionInfo[] {
   const fns: FunctionInfo[] = [];
@@ -622,6 +630,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
           line: i + 1,
           endLine,
         };
+        stateVisibility(fn, spec.functionPatterns.find((p) => p.pattern === pattern), line);
         attachRequestAccess(fn, lines, i + 1, endLine, spec);
         attachLocalTypes(fn, lines, i, inline, endLine, spec);
         fns.push(fn);
@@ -739,6 +748,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
       line: i + 1,
       endLine,
     };
+    stateVisibility(fn, spec.functionPatterns.find((p) => p.pattern === pattern), tail);
     attachLocalTypes(fn, view, 0, inline, endLine - i, spec);
     AFTER_CLASS_FUNCTIONS.add(fn);
     return [fn];
@@ -774,6 +784,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
       line: span.line,
       endLine: span.endLine,
     };
+    stateVisibility(fn, pattern, line);
     if (span.isConstructor) fn.isConstructor = true;
     if (span.specializedOn) fn.specializedOn = span.specializedOn;
     if (span.testCase) fn.testCase = span.testCase;
@@ -931,6 +942,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
                 line: methodStart + 1,
                 endLine: methodEnd,
               };
+              stateVisibility(method, spec.functionPatterns.find((p) => p.pattern === fnPat), bodyLine);
               attachRequestAccess(method, lines, methodStart + 1, methodEnd, spec);
               attachLocalTypes(method, lines, methodStart, inline, methodEnd, spec);
               methods.push(method);
