@@ -164,6 +164,12 @@ function parseCppParam(paramText: string): ParamInfo | null {
     core = core.slice(0, eq).trim();
   }
 
+  // An array reference or pointer (`const char (&name)[N]`, `Car (*cars)[4]`) is its element type as an array.
+  const arrayRef = /^(.+?)\(\s*[*&]+\s*([a-zA-Z_]\w*)?\s*\)\s*\[[^\]]*\]$/.exec(core);
+  if (arrayRef && /[\w>]\s*$/.test(arrayRef[1]!)) {
+    // The type keeps the array marker (`Car[]`), so the variable is no `Car` and an overload pick tells the array from one element.
+    return { name: arrayRef[2] ?? "_", type: `${stripCppType(arrayRef[1]!)}[]`, defaultValue, typeAsWritten: `${rawCppParamType(arrayRef[1]!)}[]` };
+  }
   const arrayStripped = core.replace(/\s*\[[^\]]*\]\s*$/, "");
   const m = arrayStripped.match(/^(.+?)([*&\s])\s*([a-zA-Z_]\w*)\s*$/);
   // A parameter pack (`Args&&... args`, an unnamed `Args&&...`) takes any number of arguments, none included.

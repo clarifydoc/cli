@@ -383,7 +383,8 @@ function untypeTemplateParameters(classes: readonly ClassInfo[], fns: readonly F
     const word = { test: (type: string) => namesTemplateParameter(type, names, declaresClass) || (dependent.size > 0 && dependent.has(scopedTail(type))) };
     const untyped = new Set(fn.untypedLocals);
     for (const p of fn.params) {
-      if (p.type && word.test(p.type)) {
+      // An array of the parameter (`V (&value)[N]`) keeps its type: no class, only an array, can be passed to it.
+      if (p.type && !p.type.endsWith("[]") && word.test(p.type)) {
         // The overload id keeps the spelling (`assign(InputIt,InputIt)` beside `assign(size_type,const_reference)`).
         p.typeAsWritten ??= p.type;
         p.type = null;

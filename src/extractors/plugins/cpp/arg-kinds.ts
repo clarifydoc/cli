@@ -31,6 +31,11 @@ function arithmeticKey(words: readonly string[]): string | null {
 /** `const std::string&` → `basic_string`, `unsigned long long` → `long`, `const Club *` → `Club`, `const char *` → `string`, `std::vector<Club>` → `vector<Club>`, `long unsigned int` → `long`. */
 export function cppOverloadTypeKey(type: string): string {
   if (type === "?" || type.startsWith("->")) return type;
+  // An array (`const char[]`, an array reference's element): a character array is a C string, which a string literal is.
+  if (type.endsWith("[]")) {
+    const element = cppOverloadTypeKey(type.slice(0, -2));
+    return element === "char" ? "string" : `${element}[]`;
+  }
   let t = type.replace(/\b(?:const|volatile|constexpr|static|register|mutable|struct|class|enum|union|typename)\b/g, " ");
   // Template arguments stay, so `Box<int>` and `Box<float>` are two types.
   // From the first `<` to the last `>`, sliced rather than replaced: one cut, nothing left to re-scan.
