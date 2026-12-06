@@ -3573,7 +3573,7 @@ interface LinkContext {
   chainSite?: { file: string; symbol: string; line: number };
   /** While a call's tail reading (`CallInfo.fallbackName`) resolves: the tail's first name, a member the written head states and no local or parameter. */
   tailHead?: string;
-  /** The call being resolved: `findEnclosingCallable` of its caller's symbol picks the overload holding this line. */
+  /** The call being resolved: `findEnclosingCallable` of its caller's symbol picks the overload holding this line, and a local that states its block (`localTypes[].line`/`endLine`) types only the calls inside it. */
   callAt?: { symbol: string; line: number };
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
   aliasNames?: Set<string>;
@@ -7712,13 +7712,17 @@ function resolveCallToDefinition(
   ctx: LinkContext,
   reference = false,
 ): SymbolLink | null {
-  // Every lookup of the caller's callable below sees the overload holding the call.
+  // Every lookup of the caller's callable below sees the overload holding the call, and the call's line scopes its
+  // locals; a name written after `self.` is a member of the caller's type, never a parameter or local.
   const outer = ctx.callAt;
+  const outerTail = ctx.tailHead;
   ctx.callAt = { symbol: sourceSymbol, line: call.line };
+  if (call.selfMember) ctx.tailHead = call.name.split(".")[0];
   try {
     return resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
   } finally {
     ctx.callAt = outer;
+    ctx.tailHead = outerTail;
   }
 }
 
@@ -13178,7 +13182,14 @@ function scopedName(
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
   const memo = (ctx.memos.scopedName ??= new Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>());
-  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}\0${ctx.callAt?.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol) ? ctx.callAt.line : ""}`;
+  // The caller's overloads and a local that states its block make a name resolve per call line.
+  const at = ctx.callAt;
+  const nameLower = nameKey(analysis.language, name);
+  const perLine =
+    at !== undefined &&
+    ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) ||
+      !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.some((l) => (l.line !== undefined || l.endLine !== undefined) && nameKey(analysis.language, l.name) === nameLower));
+  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}${perLine ? `\0${at.line}` : ""}`;
   let hit = memo.get(key);
   if (!hit) {
     const pushed: InjectionPoint[] | undefined = branches ? [] : undefined;
@@ -13200,8 +13211,14 @@ function scopedNameUncached(
   /** Receives one point per branch when the local's initializers type it differently, each typed. */
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
-  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const found = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const key = nameKey(analysis.language, name);
+  // A local that states the block it is declared in types only a call inside it (`FunctionInfo.localTypes[].line`).
+  const callLine = ctx.callAt?.line;
+  const visible = callLine === undefined || !found?.localTypes?.some((l) => l.line !== undefined || l.endLine !== undefined)
+    ? found?.localTypes
+    : found.localTypes.filter((l) => (l.line === undefined || l.line <= callLine) && (l.endLine === undefined || callLine <= l.endLine));
+  const callable = visible === found?.localTypes ? found : found ? { ...found, localTypes: visible } : null;
   // The first name of a tail reading is a member, not a binding of this function.
   const memberOnly = depth === 0 && ctx.tailHead === name;
   let local = memberOnly ? undefined : callable?.localTypes?.find((l) => nameKey(analysis.language, l.name) === key);

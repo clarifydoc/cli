@@ -1696,6 +1696,12 @@ export interface CallInfo {
    */
   receiverIsElement?: true;
   /**
+   * The first name of the call's path was written after `self.` (Swift `self.coach?.brief()`, named `coach.brief`): it
+   * is a member of the enclosing type, never a parameter or local of the caller that has the same name. Stated by the
+   * reader; the linker types that name from the type's member only.
+   */
+  selfMember?: true;
+  /**
    * The name the scan gives a path whose head is a local nothing may type (`ColorOrder.Valid` for
    * `input.ColorOrder.Valid` off `input := m.meta.Input`): the linker resolves it when the whole path finds nothing.
    */
@@ -2237,7 +2243,7 @@ export interface FunctionInfo {
    * `soft`: the type comes from a parameter list of a function nested in this one (Go function literal): it types
    * the calls on the name, but where a chain off it cannot be followed it does not rule out a unique-name match.
    */
-  localTypes?: Array<{ name: string; type: string; /** The name is declared as a pointer to `type` (C/C++ `Word* w`, whose `type` drops the pointer): the overload pass keys it as a pointer, never as the value. */ pointer?: true; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; /** With `elementOfType`: the name is the one variable of a `range`, an index or a key over a slice, a map or an array and the payload over a channel; the declaration says which, and only a channel types it. */ received?: true; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
+  localTypes?: Array<{ name: string; type: string; /** The 1-based line the binding is declared on, with `endLine` the last line of the block it is visible in (unset: to the function's end): a call outside that span is not typed by it. */ line?: number; endLine?: number; /** The name is declared as a pointer to `type` (C/C++ `Word* w`, whose `type` drops the pointer): the overload pass keys it as a pointer, never as the value. */ pointer?: true; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; awaited?: boolean; fromIndex?: number; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; /** With `elementOfType`: the name is the one variable of a `range`, an index or a key over a slice, a map or an array and the payload over a channel; the declaration says which, and only a channel types it. */ received?: true; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
   /**
    * Locals the plugin saw bound to a value whose type the source never states (a Ruby block parameter,
    * `clubs.each { |club| … }`). A call on one is on an unknown type: the linker's last-resort

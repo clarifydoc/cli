@@ -56,3 +56,13 @@ export const CONSTRUCTION_CHAIN_CALL: CallPattern = {
   pattern: /(?<![\w.])([A-Z]\w*)\s*\([^()]*\)\s*[!?]?\s*\.\s*([a-zA-Z_]\w*)\s*\(/g,
   buildName: (m) => ({ name: `${m[1]}.${m[2]}`, leafName: m[2]!, receiverType: m[1]! }),
 };
+
+/**
+ * A call through a property of the object itself: `self.webView.loadMedia(`, `self?.coordinator?.show(`. Named by the
+ * property and the method as the baseline names it (`webView.loadMedia`), and marked `selfMember`: the property is
+ * the type's own, so a parameter of the same name is not what the call reads. Longer paths keep the baseline's reading.
+ */
+export const SELF_MEMBER_CALL: CallPattern = {
+  pattern: /(?<![\w.$])self\s*\??\s*\.\s*([a-z_]\w*)\s*[?!]?\s*\.\s*([a-z_]\w*)\s*\(/g,
+  buildName: (m) => (NOT_A_CALL.has(m[1]!) || NOT_A_CALL.has(m[2]!) ? { name: "", leafName: "" } : { name: `${m[1]}.${m[2]}`, leafName: m[2]!, selfMember: true as const }),
+};

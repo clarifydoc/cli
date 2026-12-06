@@ -2,7 +2,7 @@ import type { CallInfo, DiBinding, FunctionInfo, PropertyInfo } from "../../../t
 import type { CallPattern } from "../shared/regex-base.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { swiftTupleElements } from "./tuple-elements.js";
-import { callFrom, declaredTypes, settleAnonymousReceivers, swiftFlowLocals, uniqueLocals } from "./local-flow.js";
+import { blockScoper, callFrom, declaredTypes, settleAnonymousReceivers, swiftFlowLocals, uniqueLocals } from "./local-flow.js";
 import { codeOf, splitArgs, closeOf, continuedBelow, statementsWithLine } from "../shared/code-lines.js";
 export { continuedBelow };
 
@@ -351,7 +351,18 @@ function lookupName(args: string): string | undefined {
  * — keyed, no type), or a cast (`… as! UserRepo`).
  */
 export function initializerType(rhs: string): { type: string; qualifier?: string } | null {
-  const text = rhs.replace(/\/\/.*$/, "").replace(/^\s*(?:try[?!]?\s+)?(?:await\s+)?/, "").trim();
+  // A comment ends the initializer; a `//` inside a string (a URL) does not.
+  const cut = blankStringLiterals(rhs).indexOf("//");
+  const text = (cut < 0 ? rhs : rhs.slice(0, cut)).replace(/^\s*(?:try[?!]?\s+)?(?:await\s+)?/, "").trim();
+  // `XCTUnwrap(Club(id: 1))` has the type of its first argument, not a type named `XCTUnwrap`.
+  const unwrap = /^XCTUnwrap\s*\(/.exec(text);
+  if (unwrap) {
+    const end = closeOf(text, unwrap[0].length - 1);
+    if (end < 0 || text.slice(end).trim() !== "") return null;
+    const inner = text.slice(unwrap[0].length, end - 1);
+    const first = splitArgs(blankStringLiterals(inner), inner)[0];
+    return first ? initializerType(first.raw) : null;
+  }
   const cast = text.match(/\bas[!?]?\s+((?:any\s+)?[A-Z][\w.]*(?:<[^<>]*>)?)\s*$/);
   if (cast) return { type: cast[1]! };
   const lookup = text.match(/^[A-Za-z_][\w.]*\s*\.\s*(?:resolve|optional)\s*\(\s*(\(\s*(?:any\s+)?[A-Z][\w.]*(?:<[^()]*>)?\s*\)|[A-Z][\w.]*(?:<[^()]*>)?)\s*\.self\s*(,[^()]*)?\)\s*[!?]?\s*(?:\?\?.*)?$/);
@@ -441,15 +452,30 @@ function tupleLocals(names: string, annotation: string | undefined, init: string
 export function extractSwiftLocalTypes(
   bodyLines: string[],
   fn: { name: string; params?: ReadonlyArray<{ name: string; type: string | null }>; calls?: CallInfo[] },
+  firstLine?: number,
 ): NonNullable<FunctionInfo["localTypes"]> {
   const out: NonNullable<FunctionInfo["localTypes"]> = [];
+  const code = bodyLines.map((l) => blankStringLiterals(l)).join("\n");
+  // Each binding states its line and the block it is visible in, where the body's first line is known.
+  const scoper = firstLine === undefined ? null : blockScoper(code, firstLine);
+  const lineStarts: number[] = [];
+  let offset = 0;
+  for (const l of bodyLines) {
+    lineStarts.push(offset);
+    offset += l.length + 1;
+  }
   for (const [i, statement, last] of statementsWithLine(bodyLines, ["let", "var"])) {
+    const at = scoper ? scoper(lineStarts[i]! + Math.max(0, bodyLines[i]!.indexOf(statement.trim())), /^\s*(?:if|while)\b/.test(statement) ? "next" : "enclosing") : {};
+    const push = (...entries: NonNullable<FunctionInfo["localTypes"]>): void => {
+      for (const e of entries) out.push({ ...e, ...at });
+    };
     const tuple = TUPLE_LOCAL_RE.exec(statement);
     if (tuple) {
-      out.push(...tupleLocals(tuple[1]!, tuple[2]?.trim(), tuple[3]!).filter((l) => !reassigned(bodyLines, l.name)));
+      push(...tupleLocals(tuple[1]!, tuple[2]?.trim(), tuple[3]!).filter((l) => !reassigned(bodyLines, l.name)));
       continue;
     }
-    const m = statement.match(LOCAL_RE);
+    // A condition list wrapping onto the next line (`if let c = Club(id: 1),`) ends on its comma: the binding is read before it.
+    const m = (/^\s*(?:if|guard|while)\b/.test(statement) ? statement.replace(/,\s*$/, "") : statement).match(LOCAL_RE);
     if (!m) continue;
     if (last && m[3] && continuedBelow(bodyLines, i)) continue;
     const name = m[1]!;
@@ -458,24 +484,23 @@ export function extractSwiftLocalTypes(
       const entry: { name: string; type: string; qualifier?: string } = { name, type: declared };
       const q = m[3] ? initializerQualifier(m[3]) : undefined;
       if (q) entry.qualifier = q;
-      out.push(entry);
+      push(entry);
       continue;
     }
     const inferred = m[3] ? initializerType(m[3]) : null;
-    if (inferred) out.push({ name, ...inferred });
+    if (inferred) push({ name, ...inferred });
     else if (m[3]) {
       // `let e = car.engine()`: typed through the method's declared return type.
       const call = callFrom(m[3]);
-      if (call) out.push({ name, type: "", ...call });
+      if (call) push({ name, type: "", ...call });
       else if (!/^\s*(?:if|guard|while)\b/.test(statement)) {
         // `let c = club`, `var c = self.club!`: the name is another name (a pattern binding is typed by its narrowing).
         const head = /^(?:self\s*\.\s*)?([a-z_]\w*)\s*[!?]?$/.exec(m[3].trim())?.[1];
-        if (head && head !== name && !ALIAS_NOT_A_NAME.has(head) && !reassigned(bodyLines, name)) out.push({ name, type: "", aliasOf: head });
+        if (head && head !== name && !ALIAS_NOT_A_NAME.has(head) && !reassigned(bodyLines, name)) push({ name, type: "", aliasOf: head });
       }
     }
   }
-  const code = bodyLines.map((l) => blankStringLiterals(l)).join("\n");
-  out.push(...swiftFlowLocals(code, declaredTypes(code, fn.params)));
+  out.push(...swiftFlowLocals(code, { ...declaredTypes(code, fn.params), ...(firstLine === undefined ? {} : { firstLine }) }));
   const locals = uniqueLocals(out);
   settleAnonymousReceivers(fn.calls, locals);
   return locals;

@@ -265,7 +265,17 @@ function callName(node: TSNode, text: string): PatternCallName | null {
     if (NOT_A_CALL.has(ids[0]!.name) || /^[A-Z]/.test(leaf.name)) return null;
     return markElementReceiver({ name: ids.map((s) => s.name).join("."), leafName: leaf.name, line: ids[0]!.line, column: ids[0]!.column }, steps);
   }
-  return markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps);
+  return markSelfMember(markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps), steps);
+}
+
+/**
+ * `self.webView.loadMedia(`, `self?.coordinator?.show(`: the name drops `self.`, and says its first name is the
+ * type's member, so a parameter or local of that name (`func webView(_ webView: …)`) is not what the call reads.
+ */
+function markSelfMember(call: PatternCallName | null, steps: readonly CalleeStep[]): PatternCallName | null {
+  const head = steps[0];
+  if (!call || head?.kind !== "id" || head.name !== "self" || steps.length < 3 || call.name.startsWith("self.")) return call;
+  return { ...call, selfMember: true };
 }
 
 /**

@@ -182,7 +182,7 @@ describe("Swift body bindings", () => {
     const [engine, clubs, plain] = a.classes[0]!.methods;
     expect([engine!.returnType, clubs!.returnType, plain!.returnType]).toEqual(["Engine", "[Club]", null]);
     const f = read("func drive(car: Car) {\n    let e = car.engine()\n    e.start()\n    car.engine().start()\n    car.radio.start()\n}\n").functions[0]!;
-    expect(f.localTypes).toEqual([{ name: "e", type: "", from: "car.engine()" }]);
+    expect(f.localTypes).toEqual([{ name: "e", type: "", from: "car.engine()", line: 2 }]);
     expect(f.calls.map((c) => c.name)).toEqual(["car.engine", "e.start", "car.engine().start", "car.radio.start"]);
   });
 
@@ -220,7 +220,7 @@ describe("Swift body bindings", () => {
     ).functions[0]!;
     expect(f.localTypes).toEqual(
       expect.arrayContaining(
-        ["m", "g", "k", "s", "w", "c", "club", "$0"].map((name) => ({ name, type: "Club" })),
+        ["m", "g", "k", "s", "w", "c", "club", "$0"].map((name) => expect.objectContaining({ name, type: "Club" })),
       ),
     );
   });

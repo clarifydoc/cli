@@ -29,6 +29,8 @@ export interface PatternCallName {
   receiverCut?: true;
   /** The receiver chain passes through an element read (`CallInfo.receiverIsElement`). */
   receiverIsElement?: true;
+  /** The first name of the path was written after `self.` (`CallInfo.selfMember`). */
+  selfMember?: true;
   /** The scan's name for a path named from an untyped head (`CallInfo.fallbackName`). */
   fallbackName?: string;
   /** The receiver type the fallback name is resolved with (`CallInfo.fallbackReceiverType`). */
@@ -155,12 +157,13 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope || c.qualified
+    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.selfMember || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope || c.qualified
       ? {
         ...(c.receiverType ? { receiverType: c.receiverType } : {}),
         ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
         ...(c.receiverCut ? { receiverCut: true } : {}),
         ...(c.receiverIsElement ? { receiverIsElement: true } : {}),
+        ...(c.selfMember ? { selfMember: true } : {}),
         ...(c.fallbackName ? { fallbackName: c.fallbackName } : {}),
         ...(c.fallbackReceiverType ? { fallbackReceiverType: c.fallbackReceiverType } : {}),
         ...(c.fallbackTrait ? { fallbackTrait: c.fallbackTrait } : {}),

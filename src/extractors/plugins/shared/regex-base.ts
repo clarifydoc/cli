@@ -90,7 +90,7 @@ export interface CallPattern {
    * contents blanked; `rawLine` is the original (same columns), for a key
    * written as a string (`resolve(Repo.self, name: "mem")`).
    */
-  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; args?: CallArguments; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
+  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; args?: CallArguments; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; selfMember?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
   /**
    * Skip a line that continues the statement above it: the previous line
    * (strings blanked, comment dropped) matches this. For a pattern anchored
@@ -410,7 +410,7 @@ export interface RegexLangSpec {
    * finished analysis: its functions, methods, calls, locals and classes are all set when this runs.
    */
   extractValueFlow?: (lines: readonly string[], analysis: FileAnalysis) => void;
-  extractLocalTypes?: (bodyLines: string[], fn: { name: string; params: ParamInfo[] }) => NonNullable<FunctionInfo["localTypes"]>;
+  extractLocalTypes?: (bodyLines: string[], fn: { name: string; params: ParamInfo[] }, firstLine?: number) => NonNullable<FunctionInfo["localTypes"]>;
   /** The type aliases a body declares, `index` the 0-based line of `bodyLines` (`FunctionInfo.localAliases`). */
   extractLocalAliases?: (bodyLines: string[]) => Array<{ name: string; type: string; index: number }>;
   /**
@@ -883,7 +883,8 @@ function attachLocalTypes(fn: FunctionInfo, lines: string[], declLine: number, i
   if (!spec.extractLocalTypes && !spec.extractLocalAliases) return;
   const body = lines.slice(declLine + 1, Math.min(to, lines.length));
   if (inline >= 0) body.unshift(lines[declLine]!.slice(inline));
-  const locals = spec.extractLocalTypes?.(body, fn) ?? [];
+  // The 1-based line the body's first line is on: the declaration's own where the body starts on it.
+  const locals = spec.extractLocalTypes?.(body, fn, declLine + (inline >= 0 ? 1 : 2)) ?? [];
   if (locals.length > 0) fn.localTypes = locals;
   // The first body line is the declaration's own where the body starts on it.
   const first = declLine + (inline >= 0 ? 1 : 2);
@@ -1387,7 +1388,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean },
 ) => void;
 
 /**
@@ -1433,7 +1434,8 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     const spelledReceiver = stated ? name.replace(/(?:\.|::|->)[^.:>]*$/, "") : "";
     const spells = (r: string): boolean => r === stated || r.endsWith(`.${stated}`) || r.endsWith(`::${stated}`) || r.endsWith(`->${stated}`);
     const unspelled = stated && name !== stated && !(spelledReceiver !== name && spells(spelledReceiver)) ? stated : undefined;
-    const scoped = receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name;
+    // `self.coach.brief(` and `coach.brief(` are two calls: the first names the member, the second what the function binds.
+    const scoped = (receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name) + (receiver?.selfMember ? "\0self" : "");
     // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
@@ -1459,6 +1461,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     const flagged = (call: CallInfo): CallInfo => {
       if (receiver?.receiverCut) call.receiverCut = true;
       if (receiver?.receiverIsElement) call.receiverIsElement = true;
+      if (receiver?.selfMember) call.selfMember = true;
       if (receiver?.fallbackName) call.fallbackName = receiver.fallbackName;
       if (receiver?.fallbackReceiverType) call.fallbackReceiverType = receiver.fallbackReceiverType;
       if (receiver?.fallbackTrait) call.fallbackTrait = receiver.fallbackTrait;

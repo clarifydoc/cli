@@ -24,8 +24,80 @@ export function uniqueLocals(entries: NonNullable<FunctionInfo["localTypes"]>): 
     const prev = byName.get(e.name);
     if (prev === undefined) byName.set(e.name, e);
     else if (prev && (prev.type !== e.type || prev.qualifier !== e.qualifier || prev.from !== e.from || prev.fromIndex !== e.fromIndex || prev.aliasOf !== e.aliasOf || prev.element !== e.element)) byName.set(e.name, null);
+    else if (prev) byName.set(e.name, mergedScope(prev, e));
   }
   return [...byName.values()].filter((e): e is Entry => e !== null);
+}
+
+/** One entry for a name bound twice alike: visible wherever either binding was; unscoped as soon as one is. */
+function mergedScope(a: Local, b: Local): Local {
+  if (a.line === undefined || b.line === undefined) {
+    const { line: _l, endLine: _e, ...rest } = a;
+    return rest;
+  }
+  const line = Math.min(a.line, b.line);
+  const { line: _l, endLine: _e, ...rest } = a;
+  return a.endLine === undefined || b.endLine === undefined ? { ...rest, line } : { ...rest, line, endLine: Math.max(a.endLine, b.endLine) };
+}
+
+/**
+ * Where a binding sits in a body: its line and the line closing the block it is visible in. `next` is the block a
+ * statement opens (`if let c = club {`, `for p in squad {`), `enclosing` the one around it (`let`, `guard let`).
+ * The block of a body past 200 000 characters is not read: no scope is stated.
+ */
+export type Scoper = (pos: number, kind: "next" | "enclosing") => { line?: number; endLine?: number };
+
+export function blockScoper(code: string, firstLine: number): Scoper {
+  if (code.length > 200_000) return () => ({});
+  const clean = code.replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
+  const starts = [0];
+  for (let i = 0; i < clean.length; i++) if (clean[i] === "\n") starts.push(i + 1);
+  const lineAt = (pos: number): number => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid]! <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    return firstLine + lo;
+  };
+  return (pos, kind) => {
+    let open = -1;
+    if (kind === "next") {
+      let depth = 0;
+      for (let i = pos; i < clean.length; i++) {
+        const c = clean[i];
+        if (c === "(" || c === "[") depth++;
+        else if (c === ")" || c === "]") depth--;
+        else if (c === "{" && depth <= 0) {
+          open = i;
+          break;
+        }
+      }
+    } else {
+      let depth = 0;
+      for (let i = pos - 1; i >= 0; i--) {
+        const c = clean[i];
+        if (c === "}") depth++;
+        else if (c === "{") {
+          if (depth === 0) {
+            open = i;
+            break;
+          }
+          depth--;
+        }
+      }
+    }
+    const line = lineAt(pos);
+    if (open < 0) return { line };
+    let depth = 0;
+    for (let i = open; i < clean.length; i++) {
+      if (clean[i] === "{") depth++;
+      else if (clean[i] === "}" && --depth === 0) return { line, endLine: lineAt(i) };
+    }
+    return { line };
+  };
 }
 
 const codeOf = (line: string): string => {
@@ -136,6 +208,8 @@ const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["filter", "sorted", "revers
 interface Known {
   /** Names whose declared type is stated: parameters and typed locals. */
   types: Map<string, string>;
+  /** The 1-based line `code` starts on: each narrowing and loop variable then states its line and block. */
+  firstLine?: number;
 }
 
 /**
@@ -144,6 +218,8 @@ interface Known {
  */
 export function swiftFlowLocals(code: string, known: Known): Local[] {
   const out: Local[] = [];
+  const scoper = known.firstLine === undefined ? null : blockScoper(code, known.firstLine);
+  const scope = (pos: number | undefined, kind: "next" | "enclosing"): Partial<Local> => (scoper && pos !== undefined ? scoper(pos, kind) : {});
   const typeOfExpr = (expr: string): string | null => {
     const e = expr.trim();
     const cast = /\bas[?!]\s*([A-Z][\w.]*)\s*$/.exec(e);
@@ -154,14 +230,15 @@ export function swiftFlowLocals(code: string, known: Known): Local[] {
   // `if let a = x, let b = y`, `guard let a = x else`, `while let a = x`.
   for (const stmt of code.matchAll(/\b(?:if|guard|while)\b([^{]*)/g)) {
     const clause = stmt[1]!.replace(/\belse\s*$/, "");
+    const at = scope(stmt.index, stmt[0].startsWith("guard") ? "enclosing" : "next");
     for (const m of clause.matchAll(/\b(?:let|var)\s+([a-z_]\w*)\s*=\s*((?:[^,(]|\([^)]*\))+)/g)) {
       const type = typeOfExpr(m[2]!);
-      if (type) out.push({ name: m[1]!, type });
+      if (type) out.push({ name: m[1]!, type, ...at });
     }
     // `if case let .some(c) = maybeClub`, `if case .some(let c) = maybeClub`.
     for (const m of clause.matchAll(/\bcase\s+(?:let\s+)?\.some\s*\(\s*(?:let\s+)?([a-z_]\w*)\s*\)\s*=\s*([^,]+)/g)) {
       const type = typeOfExpr(m[2]!);
-      if (type) out.push({ name: m[1]!, type });
+      if (type) out.push({ name: m[1]!, type, ...at });
     }
   }
   // `case let c as Club:`, `case .a(let c as Club)`: the pattern states the type.
@@ -169,14 +246,14 @@ export function swiftFlowLocals(code: string, known: Known): Local[] {
   // `for p in squad.list()`, `for p in self.repo.players()`: the element of the collection the call is declared to return.
   for (const f of code.matchAll(/\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+([^{\n]+?)\s*(?:\{|$|\bwhere\b)/gm)) {
     const call = callFrom(f[2]!, true);
-    if (call) out.push({ name: f[1]!, type: "", ...call, element: true as const });
+    if (call) out.push({ name: f[1]!, type: "", ...call, element: true as const, ...scope(f.index, "next") });
   }
   // `for c in clubs`, `for (i, c) in clubs.enumerated()`, `for c in clubs.filter { … }`.
   for (const [name, element] of elementsOf(known)) {
     const base = String.raw`(?<![\w$.])(?:self\s*\.\s*)?${name}\b`;
     const chain = String.raw`${base}(?:\s*[?!]?\.\s*(?:${[...KEEPS_ELEMENTS].join("|")}|reversed)\b(?:\s*\([^()]*\))?)*`;
-    for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+${chain}\s*(?:\{|$|where\b)`, "g"))) out.push({ name: f[1]!, type: element });
-    for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+\(\s*[a-z_]\w*\s*,\s*([a-z_]\w*)\s*\)\s+in\s+${chain}\.enumerated\(\)`, "g"))) out.push({ name: f[1]!, type: element });
+    for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+${chain}\s*(?:\{|$|where\b)`, "g"))) out.push({ name: f[1]!, type: element, ...scope(f.index, "next") });
+    for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+\(\s*[a-z_]\w*\s*,\s*([a-z_]\w*)\s*\)\s+in\s+${chain}\.enumerated\(\)`, "g"))) out.push({ name: f[1]!, type: element, ...scope(f.index, "next") });
     // `clubs.forEach { c in … }`, `clubs.filter { $0.a }.map { $0.promote() }`.
     const callbacks = new RegExp(String.raw`${chain}(?:\s*[?!]?\.\s*(${ELEMENT_CALLBACKS})\b)\s*(?:\([^()]*\))?\s*\{\s*(?:\[[^\]]*\]\s*)?(?:\(?\s*([a-z_]\w*)\s*(?:,\s*([a-z_]\w*))?\s*(?::\s*[\w.?]+)?\s*\)?\s+in\b)?`, "g");
     for (const c of code.matchAll(callbacks)) {
@@ -243,7 +320,7 @@ export function addMemberFlowLocals(lines: readonly string[], properties: Readon
   const types = new Map<string, string>();
   for (const p of properties) if (p.type && !declared.has(p.name)) types.set(p.name, p.type);
   if (types.size === 0) return;
-  const found = swiftFlowLocals(code, { types }).filter((l) => !(method.localTypes ?? []).some((e) => e.name === l.name && e.type === l.type && e.from === l.from));
+  const found = swiftFlowLocals(code, { types, firstLine: method.line }).filter((l) => !(method.localTypes ?? []).some((e) => e.name === l.name && e.type === l.type && e.from === l.from && e.line === l.line));
   if (found.length === 0) return;
   method.localTypes = uniqueLocals([...(method.localTypes ?? []), ...found]);
 }

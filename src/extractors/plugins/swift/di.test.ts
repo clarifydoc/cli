@@ -153,14 +153,14 @@ describe("swift locals", () => {
   it("reads each statement of a one-line body", () => {
     const [fn] = extractFunctionsWithSpec(["func go() { let r = PgRepo(); let c = container.resolve(Cache.self)!; r.load(id: 1) }"], swiftSpec);
     expect(fn!.localTypes).toEqual([
-      { name: "r", type: "PgRepo" },
-      { name: "c", type: "Cache" },
+      { name: "r", type: "PgRepo", line: 1 },
+      { name: "c", type: "Cache", line: 1 },
     ]);
   });
 
   it("attaches locals to an extracted method", () => {
     const [fn] = extractFunctionsWithSpec(["func go() {", "    let r = container.resolve(PlayerRepo.self)!", "    r.load(id: 1)", "}"], swiftSpec);
-    expect(fn!.localTypes).toEqual([{ name: "r", type: "PlayerRepo" }]);
+    expect(fn!.localTypes).toEqual([{ name: "r", type: "PlayerRepo", line: 2 }]);
   });
 });
 

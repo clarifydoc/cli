@@ -11,7 +11,7 @@ import { swiftTestTargets } from "./test-targets.js";
 import { extractClassesWithSpec } from "../shared/regex-base.js";
 import { extractVaporRoutes } from "./routes.js";
 import { addMemberFlowLocals, parseSwiftReturnType } from "./local-flow.js";
-import { CONSTRUCTION_CHAIN_CALL, SWIFT_CODE, TRAILING_CLOSURE_CALL } from "./code.js";
+import { CONSTRUCTION_CHAIN_CALL, SELF_MEMBER_CALL, SWIFT_CODE, TRAILING_CLOSURE_CALL } from "./code.js";
 import { extractSwiftDataSources } from "./data-sources.js";
 import { extractSwiftRequestAccess } from "./request-schema.js";
 import {
@@ -362,7 +362,7 @@ export const swiftSpec: RegexLangSpec = {
     },
   ],
 
-  callPatterns: [...swiftDiCallPatterns, CONSTRUCTION_CHAIN_CALL, TRAILING_CLOSURE_CALL],
+  callPatterns: [...swiftDiCallPatterns, SELF_MEMBER_CALL, CONSTRUCTION_CHAIN_CALL, TRAILING_CLOSURE_CALL],
   blockEnds: SWIFT_CODE.blockEnds,
   callSourceLines: SWIFT_CODE.callSourceLines,
   extractLocalTypes: extractSwiftLocalTypes,
