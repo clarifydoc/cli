@@ -7718,10 +7718,13 @@ function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: Call
     if (link.targetSymbol !== call.name) return link;
   }
   const { throughVerb, ...rest } = call;
+  // The object is a project value only where the file declares it or imports the name: a local variable of that name
+  // (`const handler = makeIt()`) is no namesake object of another file.
+  const boundByImport = analysis.imports.some((i) => i.specifiers.some((n) => n === call.name || n.endsWith(` as ${call.name}`)));
   const members: SymbolLink[] = [];
   for (const verb of ["call", "apply"]) {
     const found = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${verb}` }, analysis, ctx, reference);
-    if (found && found.targetSymbol === `${call.name}.${verb}`) members.push({ ...found, callName: call.name });
+    if (found && found.targetSymbol === `${call.name}.${verb}` && (found.targetFile === sourceFile || boundByImport)) members.push({ ...found, callName: call.name });
   }
   return members.length === 1 ? members[0]! : link;
 }

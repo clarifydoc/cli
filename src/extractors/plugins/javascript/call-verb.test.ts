@@ -179,3 +179,17 @@ export function go(a) { return helper.call(null, a); }
     }
   });
 });
+
+describe("a local variable named like an unimported object", () => {
+  it("links no method of that object", async () => {
+    const scan = await scanFiles({
+      "pitch.js": `export function run2() { const handler = makeIt(); handler.call(null, 2); }\n`,
+      "club.js": `export const handler = { call() { return 1; } };\n`,
+    });
+    try {
+      expect(scan.summary.symbolLinks.filter((l) => l.sourceSymbol === "run2")).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+});

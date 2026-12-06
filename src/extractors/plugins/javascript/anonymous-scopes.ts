@@ -16,7 +16,8 @@ const FUNCTIONS: ReadonlySet<string> = new Set([
 ]);
 /** An anonymous function value. */
 const EXPRESSIONS: ReadonlySet<string> = new Set(["function_expression", "function", "generator_function", "arrow_function"]);
-let memo: { tree: unknown; uses: Map<number, Map<string, Node[]>>; handed: Map<number, Map<string, boolean>> } | null = null;
+/** Per tree: each body's reads by name, and the answers of `handedOn` (a WeakMap, so a tree's entry goes with the tree). */
+const memos = new WeakMap<object, { uses: Map<number, Map<string, Node[]>>; handed: Map<number, Map<string, boolean>> }>();
 
 /**
  * The span of the anonymous function whose body declares `decl` (a `function` declaration, or the declarator binding
@@ -36,8 +37,8 @@ export function anonymousHolder(decl: Node, name: string): FunctionInfo["localTo
 }
 
 /**
- * The arrow a bundler wraps a module in (`o(((e, t) => { … }))`, `init = o(() => { … })`): written in place as a call's
- * argument. Its functions are handed to the rest of the file as a module's value (`t.exports = n`, a getter in
+ * An arrow written in place as a call's argument, the shape a bundler wraps a module in (`o(((e, t) => { … }))`; a test
+ * suite's `describe('x', () => { … })` and a hook's callback read the same way). Its functions are handed to the rest of the file as a module's value (`t.exports = n`, a getter in
  * `o(t, { default: () => n })`): they are named by the wrapper's own scope alone. Only a return, or a store into a global, an
  * outer name or a parameter's member (`window.referee = whistle`) makes one reachable by its name (`handsOut`), never every mention.
  */
@@ -87,7 +88,7 @@ function handsOut(site: Node, wrapper: Node): boolean {
         if (head === null) return false;
         // A store into one of the wrapper's own parameters (`$scope.load = load`) is a name its caller reads, except the
         // bundler's own slots for a module's value (`t.exports = n`, `e.default = n`).
-        if (head.type === "identifier" && parameterNames(wrapper).has(head.text)) return !/^[\w$]+\??\.(?:exports|default)(?![\w$])/.test(left?.text ?? "");
+        if (head.type === "identifier" && parameterNames(wrapper).has(head.text)) return head.text !== "exports" && !/^[\w$]+\??\.(?:exports|default)(?![\w$])/.test(left?.text ?? "");
         return outsideWrapper(head, wrapper);
       }
       case "arguments": {
@@ -104,7 +105,8 @@ function handsOut(site: Node, wrapper: Node): boolean {
 
 /** Whether `body` reads `name` as a value that no binding inside the body (a parameter, a `var`, a loop variable) hides; a bundler wrapper's only where the read hands it out. */
 function handedOn(body: Node, name: string, wrapper?: Node): boolean {
-  if (memo?.tree !== body.tree) memo = { tree: body.tree, uses: new Map(), handed: new Map() };
+  let memo = memos.get(body.tree);
+  if (!memo) memos.set(body.tree, (memo = { uses: new Map(), handed: new Map() }));
   let uses = memo.uses.get(body.id);
   if (!uses) {
     uses = new Map();
