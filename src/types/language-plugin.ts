@@ -2836,6 +2836,19 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
    */
   transparentTypeWrappers?: readonly string[];
   /**
+   * Generic wrappers whose first type argument is the value's own type for the library-receiver veto, though a member
+   * call does not pass straight through them (Rust `Option`/`Result`: `if let Some(audit) = &self.audit` binds the
+   * `AuditLog` the field wraps). Never an entry of `transparentTypeWrappers`: `opt.unwrap()` is the wrapper's call.
+   */
+  peeledTypeWrappers?: readonly string[];
+  /**
+   * Type names that compute a type from others (TypeScript `ReturnType`, `Awaited`, `Pick`, `Omit`, `Partial`):
+   * a value declared with one is the computed type's, which names no library type.
+   */
+  typeOperators?: readonly string[];
+  /** A type text that computes its type (TypeScript `typeof setup`, an indexed access `T['ctx']`): no library type either. */
+  computedTypeText?: RegExp;
+  /**
    * A class declared inside another is named by its path (`Paddock::Iterator`),
    * and a type written with one (`Paddock<K>::Iterator*`) means that class:
    * `receiverTypeName` keeps the path's class names instead of the last one.

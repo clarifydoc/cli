@@ -2779,6 +2779,11 @@ export interface ClassInfo {
    */
   extension?: true;
   /**
+   * The methods of this class are added to a type declared elsewhere (an Objective-C `@implementation NSArray (Mapping)`),
+   * as an extension function's are: a call of one on a receiver typed as a library's class is meant, whatever that type declares.
+   */
+  addsMethods?: true;
+  /**
    * The class is a stand-in for a type declared elsewhere (a Go type's methods written in another file), and its
    * `line`..`endLine` only span the members the file attaches to it: no function the parser read between two of
    * them is one of its members because of that extent. Absent for a class the file declares.

@@ -468,7 +468,10 @@ function methodCallName(receiver: ParseTree, segment: PathExprSegmentContext): P
   const leaf = leafCtx.getText();
   // `self.repo.find(` — the last two names of a name path, through fields.
   const prev = lastName(receiver);
-  if (prev) return call(`${prev.name}.${leaf}`, leaf, prev.token);
+  if (prev) {
+    const named = call(`${prev.name}.${leaf}`, leaf, prev.token);
+    return namesLongerPath(receiver) ? { ...named, receiverCut: true } : named;
+  }
   const chain = chainOf(receiver);
   if (chain) return call(`${chain.parts.map((p) => `${p}()`).join(".")}.${leaf}`, leaf, chain.token);
   const built = constructedType(receiver);
@@ -480,6 +483,20 @@ function methodCallName(receiver: ParseTree, segment: PathExprSegmentContext): P
     if (type) return call(`${type}.${leaf}`, leaf, leafCtx.start!, type);
   }
   return isBareReceiver(receiver) ? call(leaf, leaf, leafCtx.start!) : null;
+}
+
+/**
+ * The receiver is a path of more than one name that does not start at `self` (`state.group.approved`): the call is named by
+ * its last two, so the first name of the call is no binding the caller has (`CallInfo.receiverCut`).
+ */
+function namesLongerPath(node: ParseTree): boolean {
+  let count = 1;
+  for (let cur: ParseTree = unattributed(node); ; count++) {
+    const names = pathNames(cur);
+    if (names) return count + names.length - 1 > 1 && names[0]!.name !== "self";
+    if (!isExpression(cur) || cur.children.length !== 3) return false;
+    cur = unattributed(cur.children[0]!);
+  }
 }
 
 /** The last name of a name path or field chain (`a::B`, `self.repo`), or null for anything else. */

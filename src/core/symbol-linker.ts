@@ -39,7 +39,7 @@ import { classEncloses, classesOpenAt } from "./class-nesting.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
-import { receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
+import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
@@ -3500,6 +3500,8 @@ interface LinkMemos {
   typeFile: Map<string, string | null>;
   importedFiles: Map<string, string[]>;
   includeClosure: Map<string, Set<string>>;
+  /** Per field name, the leaves of the types the project's fields of that name hold, wrappers peeled (`fieldNamedHolds`). */
+  fieldTypesByName?: Map<string, Set<string>>;
   /** `classNamedBySuffix` per (file, name). */
   classBySuffix?: Map<string, ClassInfo | undefined>;
   /** Per file that declares a class name twice, its owner index (each twin's id path; `twinUnderWrittenPath`). */
@@ -6694,8 +6696,10 @@ function buildExtensionMethods(analyses: FileAnalysis[]): Set<string> {
   for (const a of analyses) {
     for (const fn of a.functions) if (fn.params.some((p) => p.isReceiver)) out.add(`${a.filePath}\0${fn.name}`);
     for (const cls of a.classes) {
+      // A category of a library's type (`@implementation NSArray (Mapping)`) adds methods the type does not declare.
+      const ofLibraryType = !!cls.addsMethods && isBuiltinType(cls.name, a.language as Language);
       for (const m of cls.methods) {
-        if (!m.params.some((p) => p.isReceiver)) continue;
+        if (!ofLibraryType && !m.params.some((p) => p.isReceiver)) continue;
         // The symbol index keys a method by both spellings (see buildSymbolIndex).
         out.add(`${a.filePath}\0${cls.name}.${m.name}`);
         out.add(`${a.filePath}\0${m.name}`);
@@ -9135,7 +9139,10 @@ function resolveCallToDefinitionBody(
         const qualifiedAway = !!tgtClass && parts.length >= 3 && parts[parts.length - 2] === tgtClass && !parts.some((p) => p.includes("(")) &&
           declared === null && !shadowedLocally(ctx, analysis, sourceSymbol, head) &&
           qualifiedElsewhere(ctx, entry.file, parts.slice(0, -1).join("."), tgtClass, sourceFile, analysis);
-        const contradicted = foreignModule || (libraryDeclared && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        // A cut name (`state.group.board.sign_all` named `board.sign_all`) keeps the head's library type as the veto only
+        // where no field of that name holds the target's class: the head is then a field of some value, not the caller's.
+        const cutHeadHoldsTarget = libraryDeclared && !!call.receiverCut && !!tgtClass && fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass);
+        const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);
@@ -9430,7 +9437,9 @@ function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourc
   const callable = holding[0]!;
   let raw: string | undefined;
   const local = callable?.localTypes?.find((l) => l.name === head);
-  if (local) raw = local.soft ? undefined : local.type;
+  // Only a type the author wrote on the variable vetoes: one read off a call's return, a destructuring, an element or a
+  // pattern binding is the guess of the reader, which a project method of the name may outrank.
+  if (local) raw = local.soft || local.destructured || local.from || local.element || local.iterator || local.received || local.member || local.aliasOf ? undefined : local.type;
   else {
     const param = callable?.params?.find((p) => p.name === head);
     if (param) raw = param.typeAsWritten ?? param.type ?? undefined;
@@ -9440,11 +9449,35 @@ function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourc
     }
   }
   if (!raw || receiverTypeName(raw, analysis.language)) return null;
-  const leaf = raw.replace(/<.*$/s, "").replace(/\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b/g, "").replace(/[&*?!\s]+/g, "").split(/::|\./).pop() ?? "";
+  const peeled = libraryReceiverType(raw, analysis.language as Language);
+  if (!peeled) return null;
+  const leaf = peeled.replace(/<.*$/s, "").replace(/\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b/g, "").replace(/[&*?!\s]+/g, "").split(/::|\./).pop() ?? "";
   if (!/^[A-Za-z_$][\w$]*$/.test(leaf) || DYNAMIC_TYPES.has(leaf) || !isBuiltinType(leaf, analysis.language as Language)) return null;
   if (ctx.classCatalog.has(leaf)) return null;
   const aliases = aliasNameSet(ctx);
   return aliases.has(leaf) ? null : leaf;
+}
+
+/** Whether some class of the project has a field `name` whose type, peeled of its wrappers, is the class `target`. */
+function fieldNamedHolds(ctx: LinkContext, name: string, target: string): boolean {
+  let held = ctx.memos.fieldTypesByName;
+  if (!held) {
+    held = new Map();
+    for (const a of ctx.analyses) {
+      for (const c of a.classes) {
+        for (const p of c.properties ?? []) {
+          const peeled = p.type ? libraryReceiverType(p.type, a.language as Language) : null;
+          const leaf = peeled?.replace(/<.*$/s, "").trim().split(/::|\./).pop();
+          if (!leaf) continue;
+          const types = held.get(p.name);
+          if (types) types.add(leaf);
+          else held.set(p.name, new Set([leaf]));
+        }
+      }
+    }
+    ctx.memos.fieldTypesByName = held;
+  }
+  return held.get(name)?.has(target.split(/::|\./).pop()!) ?? false;
 }
 
 type FunctionRow = FileAnalysis["functions"][number];

@@ -73,6 +73,8 @@ export const rustMeta: LanguagePluginMeta = {
   // trait's `find`. `RefCell`/`Mutex` are not listed — their calls go through
   // `.borrow()` / `.lock()` first.
   transparentTypeWrappers: ["Arc", "Box", "Rc", "Cow", "RefCell", "Mutex", "RwLock"],
+  // `Option<Arc<AuditLog>>` is an `AuditLog` once `if let Some(x)` or `.unwrap()` binds it: no library receiver.
+  peeledTypeWrappers: ["Option", "Result"],
   knownPackages: cargoPackages,
   entities: new RustEntityExtractor(),
   requestSchema: rustRequestSchema,

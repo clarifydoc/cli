@@ -200,6 +200,45 @@ export function registerTransparentTypeWrappers(language: Language, wrappers: re
   if (wrappers && wrappers.length > 0) TRANSPARENT_WRAPPERS.set(language, new Set(wrappers));
 }
 
+/** Per language: wrappers peeled for the library-receiver veto, type operators, and computed-type text. */
+const PEELED_WRAPPERS = new Map<Language, ReadonlySet<string>>();
+const TYPE_OPERATORS = new Map<Language, ReadonlySet<string>>();
+const COMPUTED_TYPE_TEXT = new Map<Language, RegExp>();
+
+/** Called by the registry while aggregating plugin metas. */
+export function registerLibraryTypeFacts(language: Language, peeled: readonly string[] | undefined, operators: readonly string[] | undefined, computed: RegExp | undefined): void {
+  if (peeled && peeled.length > 0) PEELED_WRAPPERS.set(language, new Set(peeled));
+  if (operators && operators.length > 0) TYPE_OPERATORS.set(language, new Set(operators));
+  if (computed) COMPUTED_TYPE_TEXT.set(language, computed);
+}
+
+/**
+ * The type a value declared as `raw` is, for deciding whether it is a library's: references, `dyn`/`mut` and every
+ * wrapper the language states (`transparentTypeWrappers`, `peeledTypeWrappers`) peeled down to the innermost argument
+ * (`Option<Arc<AuditLog>>` is `AuditLog`). Null when the text states no type to decide on: a wrapper with no argument
+ * (`std::sync::Arc` of `Arc::new(...)`), a type operator, a computed type text.
+ */
+export function libraryReceiverType(raw: string, language: Language): string | null {
+  if (COMPUTED_TYPE_TEXT.get(language)?.test(raw)) return null;
+  const transparent = TRANSPARENT_WRAPPERS.get(language);
+  const peeled = PEELED_WRAPPERS.get(language);
+  const operators = TYPE_OPERATORS.get(language);
+  const last = (name: string): string => name.split(/\\|::|\./).pop() ?? "";
+  let s = raw.trim();
+  for (let guard = 0; guard < 12; guard++) {
+    const ref = /^&(?:'\w+\s+)?(?:mut\s+)?(.+)$/s.exec(s) ?? /^(?:dyn|impl|mut)\s+(.+)$/s.exec(s);
+    if (ref) { s = ref[1]!.trim(); continue; }
+    const generic = matchGeneric(s);
+    const name = last(generic ? generic.name : s);
+    if (operators?.has(name)) return null;
+    if (!transparent?.has(name) && !peeled?.has(name)) break;
+    const args = generic ? splitTopLevel(generic.body, [","]) : [];
+    if (args.length === 0) return null;
+    s = args[0]!.trim();
+  }
+  return s;
+}
+
 /**
  * Languages whose nested classes are named by their path (`Paddock::Iterator`):
  * a type written so keeps that path, so it means the nested class and not

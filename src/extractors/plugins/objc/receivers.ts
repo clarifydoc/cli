@@ -205,6 +205,8 @@ export function objcClasses(lines: string[], fns: FunctionInfo[]): ClassInfo[] {
         name: b.name, extends: null, implements: [], decorators: [],
         methods: fns.filter((fn) => fn.line >= b.line && fn.line <= b.endLine),
         properties: propertiesOf(lines, b.line, b.endLine), isExported: true, line: b.line, endLine: b.endLine,
+        // `@implementation NSArray (Mapping)` adds methods to a class declared elsewhere.
+        ...(b.category ? { addsMethods: true as const } : {}),
       };
       byName.set(b.name, cls);
       classes.push(cls);

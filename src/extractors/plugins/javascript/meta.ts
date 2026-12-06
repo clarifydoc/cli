@@ -109,6 +109,11 @@ import { judgeHtmlAssignment, judgeLiteralShellCommand } from "./html-escapes.js
 import { jsLiteralAt } from "./literal-spans.js";
 import { nuxtAutoImports } from "./nuxt-auto-imports.js";
 
+/** Utility types that compute a type: a value declared with one is the computed type's, no library's. */
+const TS_TYPE_OPERATORS: readonly string[] = ["ReturnType", "Awaited", "Parameters", "ConstructorParameters", "InstanceType", "Pick", "Omit", "Partial", "Required", "Readonly", "NonNullable", "Exclude", "Extract"];
+/** `typeof setup`, or an indexed access (`T['ctx']`, `Foo[K]`), computes its type; `string[]` and a tuple do not. */
+const TS_COMPUTED_TYPE_TEXT = /\btypeof\b|[\w\]>)]\s*\[\s*[^\]\s]/;
+
 const TS_BUILTINS: ReadonlySet<string> = new Set<string>([
   ...COMMON_PRIMITIVES,
   "Array", "ReadonlyArray", "Map", "Set", "WeakMap", "WeakSet",
@@ -371,6 +376,8 @@ export const typescriptMeta: LanguagePluginMeta = {
   preprocess: (raw, path) =>
     withMixinScope(withWiredAdapters(withSubjectTriggers(withImportTypeArgs(markdownPagesPreprocess(raw, path) ?? vuePreprocess(raw, path) ?? sveltePreprocess(raw, path) ?? astroPreprocess(raw, path) ?? templateEscapePreprocess(raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript", path),
   builtinTypes: TS_BUILTINS,
+  typeOperators: TS_TYPE_OPERATORS,
+  computedTypeText: TS_COMPUTED_TYPE_TEXT,
   complexity: COMPLEXITY,
   controlFlow: CONTROL_FLOW,
   regexControlFlow: REGEX_CONTROL_FLOW,
@@ -406,6 +413,8 @@ export const javascriptMeta: LanguagePluginMeta = {
   // modules are the project's own, bundled, and their facts come from the source.
   preprocess: (raw, path) => withMixinScope(withWiredAdapters(auraScriptPreprocess(raw, path) ?? bundlePreprocess(raw) ?? templateEscapePreprocess(raw, "javascript"), raw, "javascript"), raw, "javascript", path),
   builtinTypes: TS_BUILTINS,
+  typeOperators: TS_TYPE_OPERATORS,
+  computedTypeText: TS_COMPUTED_TYPE_TEXT,
   complexity: COMPLEXITY,
   controlFlow: CONTROL_FLOW,
   regexControlFlow: REGEX_CONTROL_FLOW,
