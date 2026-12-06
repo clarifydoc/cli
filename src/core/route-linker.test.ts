@@ -425,12 +425,12 @@ describe("linkApiCallsToRoutes — API version", () => {
   });
 
   it("prefers the called version's parameter route over the other version's literal twin", () => {
-    const v1 = route("pkg/routes/routes.go", "GET", "/api/v1/migration/todoist/auth", "TodoistAuth");
+    const v1 = route("pkg/routes/routes.go", "GET", "/api/v1/migration/derby/auth", "DerbyAuth");
     const v2 = route("pkg/routes/api/v2/migration_oauth.go", "GET", "/api/v2/migration/{name}/auth", "migrationAuth");
-    const [link] = linkApiCallsToRoutes([call("/api/v2/migration/todoist/auth")], [v1, v2]);
+    const [link] = linkApiCallsToRoutes([call("/api/v2/migration/derby/auth")], [v1, v2]);
     expect(link).toMatchObject({ target: "pkg/routes/api/v2/migration_oauth.go", matchedVia: "exact" });
     // Without a same-version parameter route the literal twin stays the flagged guess.
-    const [only] = linkApiCallsToRoutes([call("/api/v2/migration/todoist/auth")], [v1]);
+    const [only] = linkApiCallsToRoutes([call("/api/v2/migration/derby/auth")], [v1]);
     expect(only).toMatchObject({ target: "pkg/routes/routes.go", matchedVia: "version-mismatch" });
   });
 

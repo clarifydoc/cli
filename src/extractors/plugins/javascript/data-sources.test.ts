@@ -693,8 +693,8 @@ describe("JS request descriptors and positional request()", () => {
 
   it("takes the method from the verb a descriptor is handed to (hey-api)", async () => {
     const calls = await apiCallsOf(`
-      export const migrate = (options) => (options.client ?? client).post({ url: '/migration/trello/migrate', ...options });`);
-    expect(calls.map((c) => [c.name, c.target])).toEqual([["post", "/migration/trello/migrate"]]);
+      export const migrate = (options) => (options.client ?? client).post({ url: '/migration/derby/migrate', ...options });`);
+    expect(calls.map((c) => [c.name, c.target])).toEqual([["post", "/migration/derby/migrate"]]);
   });
 
   it("says a generated operation's `{id}` comes from its options' `path` object (hey-api)", async () => {
