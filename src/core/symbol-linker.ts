@@ -8244,7 +8244,7 @@ function resolveCallToDefinitionBody(
     }
     // A class an import renames (`new Footballer()` for `use App\Models\Player as Footballer`,
     // Kotlin `Fixer()` for `import garage.Mechanic as Fixer`): the module's class, or nothing.
-    const imported = className && !(literal && qualifier) ? importedTypeRef(ctx, className, sourceFile, analysis.projectId) : undefined;
+    const imported = className && !(literal && qualifier) && !libraryConstruction ? importedTypeRef(ctx, className, sourceFile, analysis.projectId) : undefined;
     if (imported) {
       const cls = imported.typeFile ? ctx.classAt.get(memberKey(imported.typeFile, imported.typeName)) : undefined;
       if (!cls) return null;
@@ -13409,8 +13409,10 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
 /**
  * True when one of the file's single-type imports (`import org.thirdparty.Club;`) names `typeName` and no project file
  * declares that class: the package it names is none a project file declares, and neither its ancestors with the rest
- * as a nested class path. Only where imports spell declared packages (`importsDeclaredPackages`, `singleTypeImportsShadowPackage`); a glob, a static
- * import, a renaming alias and a class the file declares itself never count.
+ * as a nested class path. A brace import (`import org.thirdparty.{Match => Game, Club}`) names the package, the classes it lists
+ * (`ImportInfo.specifiers`, under their local names, `aliases` giving the declared one) the same way. Only where imports spell declared
+ * packages (`importsDeclaredPackages`, `singleTypeImportsShadowPackage`); a glob, a static import, a renaming alias the import does
+ * not list and a class the file declares itself never count.
  */
 function importedLibraryClass(
   source: FileAnalysis,
@@ -13433,11 +13435,19 @@ function importedLibraryClass(
   }
   if (!(manifest?.importsDeclaredPackages || manifest?.singleTypeImportsShadowPackage) || typeName.includes(".")) return false;
   if (declares(source.filePath, typeName)) return false;
-  const suffix = `.${typeName}`;
   return source.imports.some((imp) => {
-    if (imp.glob || imp.isNamespace || imp.inScope || !imp.source.endsWith(suffix) || ownValue(imp.aliases, typeName) !== undefined) return false;
-    const segments = imp.source.split(".");
-    const own = filesOf(typeName);
+    if (imp.glob || imp.isNamespace || imp.inScope) return false;
+    // An import naming the class by its path (`import org.thirdparty.Club`) or, in braces, a package and the classes
+    // listed under their local names (`import org.thirdparty.{Match => Game, Club}`: `Game` is the package's `Match`).
+    const alias = ownValue(imp.aliases, typeName);
+    const exported = alias ?? typeName;
+    const listed = imp.specifiers.includes(typeName);
+    const direct = imp.source.endsWith(`.${exported}`);
+    if (direct ? alias !== undefined && !listed : !listed) return false;
+    const path = direct ? imp.source : `${imp.source}.${exported}`;
+    // `_root_.a.b.Club` (Scala) is the absolute `a.b.Club`.
+    const segments = path.replace(/^_root_\./, "").split(".");
+    const own = filesOf(exported);
     // Scala reads `import model.Club` relative to the enclosing packages (`package a.b` then `model` is `a.b.model`).
     const enclosing = source.packageName ? source.packageName.split(".") : [];
     const roots = manifest.importsDeclaredPackages ? [""] : ["", ...enclosing.map((_, k) => `${enclosing.slice(0, k + 1).join(".")}.`)];
