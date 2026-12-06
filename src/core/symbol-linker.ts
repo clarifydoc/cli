@@ -8323,7 +8323,11 @@ function resolveCallToDefinitionBody(
         // A receiver declared as the library class a single-type import names (`import org.thirdparty.Club;`) is no
         // project class of that simple name, whatever unique member the project's namesake declares.
         const importedLibraryType = !!declared && importedLibraryClassIn(ctx, analysis, declared);
-        const contradicted = foreignModule || evidenceRefused || libraryClassHead || importedLibraryType || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        // A class written through a namespace or package that is no project's (`System.IO.File.Exists`) is that
+        // library's, never the project's namesake `File`.
+        const qualifiedAway = !!tgtClass && parts.length >= 3 && parts[parts.length - 2] === tgtClass && !parts.some((p) => p.includes("(")) &&
+          qualifiedElsewhere(ctx, entry.file, parts.slice(0, -1).join("."), tgtClass, sourceFile, analysis);
+        const contradicted = foreignModule || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           declared !== null && declared !== tgtClass &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);
@@ -12380,6 +12384,17 @@ function packageQualifiedFile(
   return qualifierMayBeNestedOrAlias(qualifier, typeName, filesOf, analysisOf, from) ? undefined : null;
 }
 
+/**
+ * True when the project class `typeName` declared in `file` (a namespaced or packaged language) is written through
+ * a qualifier that is none of the project's namespaces, nested types or aliases: `System.IO.File` is not `League.File`.
+ */
+function qualifiedElsewhere(ctx: LinkContext, file: string, written: string, typeName: string, sourceFile: string, from: FileAnalysis): boolean {
+  const byFile = analysisByFileOf(ctx);
+  const target = byFile.get(file);
+  if (!target || !(target.packageName ?? target.declaredNamespace)) return false;
+  return packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => byFile.get(f), from) === null;
+}
+
 /** True when `qualifier.Type` may still be a nested class or a using/import alias, so the bare name's rules stand. */
 function qualifierMayBeNestedOrAlias(
   qualifier: string,
@@ -14374,8 +14389,8 @@ function explicitImplementation(
 ): { file: string; symbol: string; line: number } | null {
   const cls = ctx.classAt.get(memberKey(classFile, className));
   const bare = bareSupertypeName(iface);
-  // C# `void IScout.Report()` / Rust `impl Named for Club { fn name }` — the member that answers a call through the trait.
-  const m = cls?.methods.find((f) => f.name === method && (f.explicitInterface === bare || f.traitImpl === bare));
+  // C# `void IScout.Report()` / Rust `impl Named for Club { fn name }` (also `impl Scout<Pitch> for Club`, compared bare) — the member that answers a call through the trait.
+  const m = cls?.methods.find((f) => f.name === method && (f.explicitInterface === bare || (f.traitImpl !== undefined && bareSupertypeName(f.traitImpl) === bare)));
   return m ? { file: classFile, symbol: `${className}.${method}`, line: m.line } : null;
 }
 

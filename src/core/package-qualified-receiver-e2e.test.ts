@@ -187,3 +187,28 @@ describe("a library package constructor does not take a project namesake", () =>
     expect(hits).toEqual([]);
   });
 });
+
+describe("a library namespace written before a static call does not take a project namesake", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "File.cs": "namespace League.Garage { public class File { public static bool Exists(string p) { return true; } } }\n",
+      "Run.cs": [
+        "namespace App { public class Run {",
+        "  public bool Lib(string p) { return System.IO.File.Exists(p); }",
+        "  public bool Project(string p) { return League.Garage.File.Exists(p); }",
+        "} }",
+      ].join("\n"),
+    }));
+  }, 60_000);
+  afterAll(() => done());
+
+  it("System.IO.File.Exists is not the project's File.Exists", () => {
+    expect(rows(summary, /System\.IO\.File\.Exists$/)).toEqual([]);
+  });
+
+  it("League.Garage.File.Exists still reaches the project class", () => {
+    expect(rows(summary, /League\.Garage\.File\.Exists$/)).toEqual(["Run.cs:3 League.Garage.File.Exists -> File.cs"]);
+  });
+});
