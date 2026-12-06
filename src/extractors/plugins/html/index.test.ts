@@ -220,6 +220,14 @@ describe("apiDocGeneratorOf / htmlPreprocess", () => {
     expect(htmlPreprocess(page)).toEqual({ skip: "generated API documentation (javadoc)" });
   });
 
+  it("skips TypeDoc pages by their theme's markers, though the head names no generator", () => {
+    const page = `<!DOCTYPE html><html class="default" lang="en"><head><meta charset="utf-8"/><title>Club | league-client</title><script async src="../assets/search.js" id="tsd-search-script"></script></head><body><header class="tsd-page-toolbar"></header>${"<p>x</p>".repeat(40)}</body></html>`;
+    expect(htmlPreprocess(page)).toEqual({ skip: "generated API documentation (typedoc)" });
+    expect(htmlPreprocess(page.replace(/tsd-/g, "t-"))).toBeNull();
+    // A component's `className` is no HTML class attribute.
+    expect(htmlPreprocess(`<div className="tsd-card">Club</div>`)).toBeNull();
+  });
+
   it("keeps hand-written pages and SITE-generator output (Hugo)", () => {
     expect(htmlPreprocess(`<html><head><title>Shop</title></head><body><a href="garage.html">Garage</a></body></html>`)).toBeNull();
     expect(htmlPreprocess(`<html><head><meta name="generator" content="Hugo 0.118.2"></head><body></body></html>`)).toBeNull();
