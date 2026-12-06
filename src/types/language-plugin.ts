@@ -1711,6 +1711,14 @@ export interface LanguagePluginManifest {
    */
   singleTypeImportsShadowPackage?: boolean;
   /**
+   * A file sees another file's declarations only through an import, an export or a `part` (Dart: no package or
+   * directory scope): a name that a project file declares but no import of the file reaches — transitively, with the
+   * library's other parts — is a library's class (`Icon` of `package:flutter/material.dart` beside a project `Icon`),
+   * and links no project class. Needs `importedFile`; no verdict where an import leads to a project path no analyzed
+   * file holds, or past 4000 files.
+   */
+  typesOnlyThroughImports?: boolean;
+  /**
    * With `importsNamePackages`: a type name is looked up as the C# compiler
    * does — in the file's own package, then each enclosing one, innermost
    * first, then among the packages the file imports (its own imports, a

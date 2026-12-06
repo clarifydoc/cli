@@ -15,6 +15,7 @@ import "./meta.js";
 const FILES: Record<string, string> = {
   "pubspec.yaml": "name: garage\ndependencies:\n  dio: ^5.0.0\n",
   "lib/squad.dart": `import 'package:dio/dio.dart';
+import 'other.dart';
 
 class SquadService {
   int get squadSize { Dio().get('/api/squads/size'); return 11; }

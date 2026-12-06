@@ -28,6 +28,8 @@ export const dartManifest: LanguagePluginManifest = {
   packageEcosystems: ["pub"],
   // `package:<name>/x.dart` is that package's `lib/x.dart`; any other URI is relative to the file.
   importedFile: dartImportedFile,
+  // No package or directory scope: another file's class is named only through an import, export or `part`.
+  typesOnlyThroughImports: true,
   parsing: "regex",
   // Read by the `tree-sitter:dart` front end only (meta.treeSitter): the wasm `npm run setup` builds.
   grammar: { variants: { dart: { pkg: "tree-sitter-dart", wasm: "tree-sitter-dart.wasm" } } },

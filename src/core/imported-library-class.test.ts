@@ -138,3 +138,54 @@ class Steward {
     }
   });
 });
+
+describe("a class no import of the file reaches is a library's (Dart)", () => {
+  it("links no project class through a library import, and keeps imports, exports, parts and unknown imports", async () => {
+    const scan = await scanFiles({
+      "pubspec.yaml": "name: league\ndependencies:\n  http: ^1.0.0\n",
+      "lib/client.dart": `class Client {
+  void send() {}
+}
+`,
+      "lib/referee.dart": `import 'package:http/http.dart';
+class Referee {
+  Client client = Client();
+  void run(Client c) { c.send(); client.send(); }
+}
+`,
+      "lib/scout.dart": `import 'client.dart';
+class Scout {
+  void run(Client c) { c.send(); }
+}
+`,
+      "lib/barrel.dart": `export 'client.dart';
+`,
+      "lib/steward.dart": `import 'package:league/barrel.dart';
+class Steward {
+  void run(Client c) { c.send(); }
+}
+`,
+      "lib/match.dart": `import 'client.dart';
+part 'match_part.dart';
+class Match {}
+`,
+      "lib/match_part.dart": `part of 'match.dart';
+class MatchReport {
+  void run(Client c) { c.send(); }
+}
+`,
+      "lib/warden.dart": `import 'generated.dart';
+class Warden {
+  void run(Client c) { c.send(); }
+}
+`,
+    });
+    try {
+      const into = (file: string) => scan.summary.symbolLinks.filter((l) => l.sourceFile === file && l.targetFile === "lib/client.dart" && l.callName.endsWith("send"));
+      expect(into("lib/referee.dart")).toEqual([]);
+      for (const file of ["lib/scout.dart", "lib/steward.dart", "lib/match_part.dart", "lib/warden.dart"]) expect(into(file).length, file).toBe(1);
+    } finally {
+      await scan.done();
+    }
+  });
+});

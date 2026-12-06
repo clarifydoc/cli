@@ -266,9 +266,12 @@ export function buildSymbolLinks(
   const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));
   const { typeDecls, sharedSymbols } = sharedCatalogInputs(analyses, symbolIndex);
   const filePathMap = buildFilePathMap(analyses);
+  const analysisAt = new Map(analyses.map((a) => [a.filePath, a]));
   const typeAliases = buildTypeAliasIndex(analyses, filePathMap);
   const packageDirectory = importDirectory ?? buildImportDirectoryResolver(analyses, subProjects);
-  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory);
+  const packageRoots = packageRootsOf(subProjects);
+  const importReach = importReachLookup((f) => analysisAt.get(f), filePathMap, packageRoots, analyses);
+  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, importReach);
   const ctx: LinkContext = {
     filePathMap,
     memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableMembers: new Map(), importPath: new Map() },
@@ -299,7 +302,8 @@ export function buildSymbolLinks(
     importedFilesCache: new Map(),
     packageProjects: buildPackageProjectIndex(subProjects),
     importDirectory: packageDirectory,
-    packageRoots: packageRootsOf(subProjects),
+    packageRoots,
+    importReach,
     implicitImports: new Map(subProjects.filter((p) => p.implicitImports?.length).map((p) => [p.id, p.implicitImports!])),
     declaredReferences: declaredReferenceClosure(subProjects),
     packagesByLanguage: new Map(),
@@ -3334,6 +3338,8 @@ interface LinkContext {
   importDirectory: ImportDirectoryResolver;
   /** The repository's packages by ecosystem (`import-directories.ts` `packageRootsOf`). */
   packageRoots: Map<string, PackageRoot[]>;
+  /** The files each file reaches through its imports (`typesOnlyThroughImports`), answered once per file. */
+  importReach: ImportReach;
   /** Per sub-project id: the packages its build imports into every file (`SubProject.implicitImports`). */
   implicitImports: Map<string, string[]>;
   /** Per sub-project id: the sub-projects its build declares (`SubProject.references`), closed over what those declare. */
@@ -5375,6 +5381,8 @@ function buildMemberTypes(
   typeAliases: TypeAliasIndex | null = null,
   /** Where a package import leads (`packageQualifiedType`), so a field typed `squadRepo.Repository` is that package's. */
   importDirectory?: ImportDirectoryResolver,
+  /** `typesOnlyThroughImports`: the files each file reaches through its imports. */
+  importReach?: ImportReach,
 ): Map<string, Map<string, InjectionPoint>> {
   // Every definition of a class name (a name can recur across services/features).
   const classToFiles = new Map<string, string[]>();
@@ -5514,7 +5522,7 @@ function buildMemberTypes(
     declOf: (f, n) => declAt.get(memberKey(f, n)),
   });
   // A single-type import of a library class means that class, never a project namesake.
-  const libraryImport = libraryImportLookup((f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f));
+  const libraryImport = libraryImportLookup((f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f), importReach);
   const importedLibraryAt = (typeName: string, consumerFile: string): boolean => {
     const consumer = analysisOf.get(consumerFile);
     return !!consumer && libraryImport(consumer, typeName);
@@ -13381,8 +13389,19 @@ function importedLibraryClass(
   declares: (file: string, name: string) => boolean,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
+  reach?: ImportReach,
 ): boolean {
   const manifest = manifestFor(source.language as Language);
+  // Where a file sees another file's declarations only through its imports (`typesOnlyThroughImports`), a name whose
+  // project declarations no import of the file reaches is a library's.
+  if (manifest?.typesOnlyThroughImports) {
+    if (typeName.includes(".") || declares(source.filePath, typeName)) return false;
+    const declaring = filesOf(typeName);
+    // Past the candidate cap the list may lack the one declaration the file reaches.
+    if (declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP) return false;
+    const seen = reach?.(source);
+    return !!seen && !declaring.some((f) => seen.has(f));
+  }
   if (!(manifest?.importsDeclaredPackages || manifest?.singleTypeImportsShadowPackage) || typeName.includes(".")) return false;
   if (declares(source.filePath, typeName)) return false;
   const suffix = `.${typeName}`;
@@ -13417,6 +13436,82 @@ function importedLibraryClass(
   });
 }
 
+/** The files whose declarations a file sees (`typesOnlyThroughImports`); null when an import leads somewhere the analysis cannot follow. */
+type ImportReach = (source: FileAnalysis) => ReadonlySet<string> | null;
+
+/**
+ * Per file, the files reached through its imports, exports and parts, transitively (itself and its library's other
+ * parts included): the superset of what its code can name. Null — no verdict — when an import is a project path no
+ * analyzed file holds (a generated file), its language states no `importedFile` rule, or the closure passes the cap.
+ */
+function importReachLookup(
+  analysisOf: (file: string) => FileAnalysis | undefined,
+  filePathMap: ReadonlyMap<string, string>,
+  packageRoots: ReadonlyMap<string, PackageRoot[]>,
+  analyses: readonly FileAnalysis[],
+): ImportReach {
+  const memo = new Map<string, ReadonlySet<string> | null>();
+  const packagesByLanguage = new Map<string, PackageRoot[]>();
+  // A `part` file shares the library's imports: the library each part belongs to.
+  let librariesOf: Map<string, string[]> | undefined;
+  const sharers = (file: string): string[] => {
+    if (!librariesOf) {
+      librariesOf = new Map();
+      for (const a of analyses) {
+        const manifest = manifestFor(a.language as Language);
+        if (!manifest?.typesOnlyThroughImports || !manifest.importedFile) continue;
+        for (const imp of a.imports) {
+          if (!imp.inScope?.shared) continue;
+          const part = manifest.importedFile(a.filePath, imp.source, []);
+          if (part && filePathMap.get(part) === part) (librariesOf.get(part) ?? librariesOf.set(part, []).get(part)!).push(a.filePath);
+        }
+      }
+    }
+    return librariesOf.get(file) ?? [];
+  };
+  const targetMemo = new Map<string, string[] | null>();
+  const targetsOf = (a: FileAnalysis): string[] | null => {
+    const known = targetMemo.get(a.filePath);
+    if (known !== undefined) return known;
+    const found = targetsUncached(a);
+    targetMemo.set(a.filePath, found);
+    return found;
+  };
+  const targetsUncached = (a: FileAnalysis): string[] | null => {
+    const rule = manifestFor(a.language as Language)?.importedFile;
+    if (!rule) return null;
+    let packages = packagesByLanguage.get(a.language);
+    if (!packages) packagesByLanguage.set(a.language, (packages = packageEcosystemsFor(a.language as Language).flatMap((e) => packageRoots.get(e) ?? [])));
+    const out: string[] = [];
+    for (const imp of a.imports) {
+      const file = rule(a.filePath, imp.source, packages);
+      if (file === null) continue;
+      if (file === undefined || filePathMap.get(file) !== file) return null;
+      out.push(file);
+    }
+    return out;
+  };
+  return (source) => {
+    if (memo.has(source.filePath)) return memo.get(source.filePath)!;
+    const seen = new Set<string>();
+    const queue = [source.filePath];
+    let complete = true;
+    while (queue.length > 0 && complete) {
+      const at = queue.pop()!;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      if (seen.size > 4000) { complete = false; break; }
+      const a = analysisOf(at);
+      const targets = a ? targetsOf(a) : null;
+      if (!targets) { complete = false; break; }
+      queue.push(...targets, ...sharers(at));
+    }
+    const found = complete ? seen : null;
+    memo.set(source.filePath, found);
+    return found;
+  };
+}
+
 /**
  * `importedLibraryClass`, answered once per file and type name: the one "a library import binds this name" test every
  * type-name entry point asks (the injection-point builder, `typeFileForInner`, the constructor tier, Strategy 8's type
@@ -13426,6 +13521,7 @@ function libraryImportLookup(
   declares: (file: string, name: string) => boolean,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
+  reach?: ImportReach,
 ): (source: FileAnalysis, typeName: string) => boolean {
   const memo = new Map<string, Map<string, boolean>>();
   return (source, typeName) => {
@@ -13433,7 +13529,7 @@ function libraryImportLookup(
     if (!perFile) memo.set(source.filePath, (perFile = new Map()));
     let hit = perFile.get(typeName);
     if (hit === undefined) {
-      hit = importedLibraryClass(source, typeName, declares, filesOf, analysisOf);
+      hit = importedLibraryClass(source, typeName, declares, filesOf, analysisOf, reach);
       perFile.set(typeName, hit);
     }
     return hit;
@@ -13446,6 +13542,7 @@ function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName
     (f, n) => ctx.classAt.has(memberKey(f, n)),
     (n) => ctx.classFiles.get(n) ?? [],
     (f) => analysisByFileOf(ctx).get(f),
+    ctx.importReach,
   );
   return ctx.memos.importedLibrary(source, typeName);
 }
