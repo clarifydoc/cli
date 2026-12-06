@@ -909,8 +909,8 @@ function readConstructions(code: readonly string[], kept: readonly string[], dec
     if (open < 0 || closeParams === null) continue;
     const params = topLevelSplit(head.slice(open + 1, closeParams), ",").filter((p) => p.trim()).length;
     const body = kept.slice(d.start, Math.min(d.end, d.start + 60)).join("\n").slice(closeParams + 1);
-    NEW_CLASS_RE.lastIndex = 0;
-    for (let m: RegExpExecArray | null; (m = NEW_CLASS_RE.exec(body)); ) {
+    // `matchAll` scans a copy: the shared pattern's `lastIndex` stays 0 for its other readers, whatever the file order.
+    for (const m of body.matchAll(NEW_CLASS_RE)) {
       if (m[1] !== owner.name) continue;
       const args = argumentsOf(body, m.index + m[0].length - 1);
       if (!args) continue;
