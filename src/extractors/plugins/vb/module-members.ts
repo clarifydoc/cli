@@ -1,4 +1,5 @@
 import type { ClassInfo, FunctionInfo, ProjectGlobal } from "../../../types/analysis.js";
+import { matchingParen } from "../shared/text-scan.js";
 import { vbCodeText } from "./di.js";
 
 /**
@@ -98,8 +99,9 @@ export function markVbAccessors(lines: string[], fns: readonly FunctionInfo[]): 
   for (const fn of fns) {
     const kind = /\bProperty\s+(Get|Let|Set)\b/i.exec(vbCodeText(lines[fn.line - 1] ?? ""))?.[1];
     if (!kind) continue;
-    fn.accessor = kind.toLowerCase() === "get" ? "get" : "set";
-    if (kind.toLowerCase() === "set") fn.accessorObject = true;
+    const lower = kind.toLowerCase();
+    fn.accessor = lower === "get" ? "get" : "set";
+    if (lower === "set") fn.accessorObject = true;
   }
 }
 
@@ -183,10 +185,9 @@ function assignsTo(text: string, column: number, name: string): boolean | "objec
   let at = column + name.length;
   while (text[at] === " " || text[at] === "\t") at++;
   if (text[at] === "(") {
-    for (let depth = 0; at < text.length; at++) {
-      if (text[at] === "(") depth++;
-      else if (text[at] === ")" && --depth === 0) { at++; break; }
-    }
+    const close = matchingParen(text, at);
+    if (close < 0) return false;
+    at = close + 1;
   }
   if (!/^\s*=(?![=<>])/.test(text.slice(at))) return false;
   return lead[1]?.toLowerCase() === "set" ? "object" : true;

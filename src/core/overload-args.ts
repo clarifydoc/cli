@@ -71,27 +71,31 @@ export interface TypeHierarchy {
  * wider — 4 exact, 3 assignable or a promotion, 2 a conversion between primitives (`int` to `double`), 1 unknown.
  */
 export function argFit(arg: string, param: string | null, types: TypeHierarchy, ranked: Ranking = false): number {
-  const extra = typeof ranked === "object" ? ranked.convertsAmong : undefined;
+  const opts = typeof ranked === "object" ? ranked : undefined;
+  const extra = opts?.convertsAmong;
   const fit = plainFit(arg, param, types, extra);
   if (!ranked) return fit;
   // An unsigned key (C++ `uint`, `ulong`) fits as its signed twin does, a conversion at best where the keys differ: what a
   // width-only key gave `int` to `unsigned` before the sign was part of it.
-  const twin = typeof ranked === "object" ? ranked.signedTwin : undefined;
+  const twin = opts?.signedTwin;
   if (twin && param && arg !== param && (twin[arg] || twin[param]) && fit === 0) {
     const base = plainFit(twin[arg] ?? arg, twin[param] ?? param, types, extra);
     if (base === 3) return 2;
-    if (base === 2) return PROMOTES_TO[twin[arg] ?? arg]?.includes(twin[param] ?? param) ? 3 : 2;
+    if (base === 2) return promoteOrConvert(twin[arg] ?? arg, twin[param] ?? param);
     if (base !== 0) return base;
   }
   if (fit === 3) return 4;
   // A key the plugin states converts to the parameter's (`convertsTo`): assignable, below an exact match.
-  if (typeof ranked === "object" && param && ranked.convertsTo[arg]?.includes(param)) return 3;
+  if (opts && param && opts.convertsTo[arg]?.includes(param)) return 3;
   // Primitives the plugin lets convert to one another (C++ `int` to `uint8_t`): a conversion, the lowest rank that fits (a promotion, `bool` to `int`, is higher).
-  if (fit === 0 && typeof ranked === "object" && !ranked.withoutNarrowing && param && ranked.convertsAmong?.includes(arg) && ranked.convertsAmong.includes(param)) return PROMOTES_TO[arg]?.includes(param) ? 3 : 2;
+  if (fit === 0 && opts && !opts.withoutNarrowing && param && extra?.includes(arg) && extra.includes(param)) return promoteOrConvert(arg, param);
   if (fit !== 2) return fit;
   // A value kind assignable to another value kind: a promotion, else a conversion.
-  return isValueKey(arg, extra) && isValueKey(param!, extra) && !PROMOTES_TO[arg]?.includes(param!) ? 2 : 3;
+  return isValueKey(arg, extra) && isValueKey(param!, extra) ? promoteOrConvert(arg, param!) : 3;
 }
+
+/** 3 where `arg` promotes to `param` (`bool` to `int`), else 2: a conversion. */
+const promoteOrConvert = (arg: string, param: string): number => (PROMOTES_TO[arg]?.includes(param) ? 3 : 2);
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
   if (!param || param === "?" || arg === "?" || arg.startsWith("@")) return 1;

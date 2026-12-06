@@ -48,9 +48,10 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
         for (const f of a.functions) names.add(nameOf(a, f.name));
       }
       if (a.classes.length > 0) {
-        const names = into(classes, projectKey(a));
-        let held = members!.get(projectKey(a));
-        if (!held) members!.set(projectKey(a), (held = new Map()));
+        const key = projectKey(a);
+        const names = into(classes, key);
+        let held = members!.get(key);
+        if (!held) members!.set(key, (held = new Map()));
         for (const c of a.classes) {
           names.add(nameOf(a, c.name));
           let methods = held.get(c.name);
@@ -65,11 +66,12 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
     if (!calls.some((c) => c.noiseNamed)) return;
     if (!functions) index();
     const declared = functions!.get(scopeKey(a));
-    const types = pluginFor(a.language)?.directoryScope ? undefined : classes!.get(projectKey(a));
+    const key = projectKey(a);
+    const types = pluginFor(a.language)?.directoryScope ? undefined : classes!.get(key);
     // A call on the line a function of its name is declared on is the declaration read as a call (a `def format` line).
     const declaredAt = (name: string, line: number): boolean => a.functions.some((f) => f.line === line && nameOf(a, f.name) === name);
     // An import that brings the name in as a member of a type the sub-project declares.
-    const heldBy = members!.get(projectKey(a));
+    const heldBy = members!.get(key);
     const importedMember = (name: string): boolean =>
       a.imports.some((imp) => {
         const scope = imp.inScope;
@@ -85,7 +87,7 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
     const kept = calls.filter((c) => {
       if (!c.noiseNamed) return true;
       const name = nameOf(a, c.name);
-      const reached = listedByImport(c.name) ? importedMember(c.name) : declared?.has(name) || importedMember(c.name);
+      const reached = (!listedByImport(c.name) && declared?.has(name)) || importedMember(c.name);
       if (!reached || types?.has(name) || declaredAt(name, c.line)) {
         total.dropped++;
         return false;

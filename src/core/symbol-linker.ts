@@ -5987,8 +5987,9 @@ export function buildInterfaceImplMap(
     let placed = false;
     for (const a of analyses) {
       for (const cls of a.classes) {
+        if (cls.kind !== "type" || !cls.definedOver) continue;
         const key = memberKey(a.filePath, cls.name);
-        if (cls.kind !== "type" || !cls.definedOver || map.has(key)) continue;
+        if (map.has(key)) continue;
         const lang = a.language as string;
         const defs = (byName.get(cls.definedOver) ?? []).filter((d) => d.structural && d.methods.length > 0 && sameTypeSpace(a.filePath, lang, d.interfaceFile, languageOf.get(d.interfaceFile) ?? ""));
         const def = closestByDir(defs, a.filePath, (d) => d.interfaceFile);

@@ -658,9 +658,7 @@ function casesOf(
 /** A router key written as a string template: its literal leading segments, a segment with a value in it as `:name`; undefined when the first segment is not known. */
 function keyTemplate(expr: string, constants: ReadonlyMap<string, string>): string | undefined {
   let template = "";
-  const cuts = topLevel(expr, (t, i) => (t[i] === "+" ? 1 : 0));
-  const terms = [...cuts, expr.length].map((cut, k) => expr.slice(k === 0 ? 0 : cuts[k - 1]! + 1, cut));
-  for (const term of terms) {
+  for (const term of topLevelSplit(expr, "+")) {
     const t = term.trim();
     let m: RegExpExecArray | null;
     if ((m = /^"([^"\n]*)"$/.exec(t))) template += m[1];

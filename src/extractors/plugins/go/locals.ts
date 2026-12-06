@@ -366,7 +366,8 @@ function fieldAlias(rhs: string): string | null {
 }
 
 /** `repo.Find(id)` / `store.NewRepo()` — the whole expression is ONE call: its chain as a call names it, `repo.Find()`. */
-const GO_PREDECLARED_TYPES = new Set([
+/** Go's predeclared type names. */
+export const GO_PREDECLARED_TYPES: ReadonlySet<string> = new Set([
   "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32",
   "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
 ]);

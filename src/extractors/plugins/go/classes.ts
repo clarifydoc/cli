@@ -2,7 +2,7 @@ import type { CallInfo, ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from 
 import { extractParamsFromDeclaration, findEndLine, type ParamParser } from "../shared/regex-base.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { goFuncVarParams, goInlineBodyColumn } from "./func-vars.js";
-import { extractGoLocalTypes, goPackageVars, initializerType, type GoBodyReading, type GoConstructors } from "./locals.js";
+import { GO_PREDECLARED_TYPES, extractGoLocalTypes, goPackageVars, initializerType, type GoBodyReading, type GoConstructors } from "./locals.js";
 import { addExpressionReceiverCalls, type GoTypeEnv } from "./element-types.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
@@ -374,19 +374,12 @@ function namedTypeDeclaration(lines: string[], i: number, line: string): ClassIn
   const typeParameterNames = m[2] !== undefined && !arrayLength ? goTypeParameterNames(m[2]) : [];
   if (typeParameterNames.length > 0) cls.typeParameterNames = typeParameterNames;
   const over = !arrayLength ? NAMED_UNDERLYING_RE.exec(m[4]!.trim()) : null;
-  if (over && !PREDECLARED_TYPES.has(over[1]!)) cls.definedOver = over[1]!;
+  if (over && !GO_PREDECLARED_TYPES.has(over[1]!)) cls.definedOver = over[1]!;
   return cls;
 }
 
 /** The one named type a defined type is written over: `Whistle[Match]`, `pkg.Base`, `base` (its bare name is the group). */
 const NAMED_UNDERLYING_RE = /^(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\[[^\]]*\])?$/;
-
-/** Predeclared type names: a defined type over one is over no declared type. */
-const PREDECLARED_TYPES: ReadonlySet<string> = new Set([
-  "bool", "byte", "rune", "string", "error", "any", "comparable", "uintptr",
-  "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
-  "float32", "float64", "complex64", "complex128",
-]);
 
 /** Struct and interface declarations, top-level and in `type ( … )` groups. */
 function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassInfo[] {

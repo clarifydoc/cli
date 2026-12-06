@@ -65,9 +65,11 @@ export function buildOverloadAliases(analyses: readonly FileAnalysis[]): Overloa
     fold(key, file, typeKey, isClass, isValue) {
       let at = file;
       let current = key;
+      // Where the walk ends: the name reached, when it is another key and a primitive one, else `key` unchanged.
+      const settle = (reached: string): string => (reached !== key && isValue(reached) ? reached : key);
       for (let hop = 0; hop < MAX_HOPS && IDENTIFIER.test(current); hop++) {
         const defs = byName.get(current);
-        if (!defs || isClass(current)) return isValue(current) && current !== key ? current : key;
+        if (!defs || isClass(current)) return settle(current);
         const own = defs.filter((d) => d.file === at);
         const pool = own.length > 0 ? own : defs;
         // Two definitions that disagree name nothing.
@@ -77,7 +79,7 @@ export function buildOverloadAliases(analyses: readonly FileAnalysis[]): Overloa
         current = next;
         at = pool[0]!.file;
       }
-      return current !== key && isValue(current) ? current : key;
+      return settle(current);
     },
   };
 }

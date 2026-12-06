@@ -1,5 +1,6 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { CallArguments } from "../shared/regex-base.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 
 /**
  * What a Scala call passes (`CallInfo.argCount` / `argKinds`) and how a declared type folds to the key the overload
@@ -24,25 +25,7 @@ function functionKey(type: string): string | null {
   }
   if (arrow <= 0) return null;
   const head = type.slice(0, arrow).trim().replace(/^\((.*)\)$/s, "$1").trim();
-  return `->${head === "" ? 0 : splitTop(head).length}:${type.slice(arrow + 2).trim() === "Unit" ? "void" : "value"}`;
-}
-
-/** The parts of `text` between the commas outside brackets. */
-function splitTop(text: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let from = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "[" || ch === "(") depth++;
-    else if (ch === "]" || ch === ")") depth--;
-    else if (ch === "," && depth === 0) {
-      parts.push(text.slice(from, i));
-      from = i + 1;
-    }
-  }
-  parts.push(text.slice(from));
-  return parts;
+  return `->${head === "" ? 0 : splitTopLevel(head, { brackets: "()[]", quotes: "", tail: "keep" }).length}:${type.slice(arrow + 2).trim() === "Unit" ? "void" : "value"}`;
 }
 
 /** `String` → `string`, `scala.Int` → `int`, `Either[Throwable, _]` → `Either`, `A => B` → `->1:value`, a by-name `=> T` and a repeated `T*` → `T`'s key. */
