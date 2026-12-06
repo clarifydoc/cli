@@ -1692,6 +1692,13 @@ export interface LanguagePluginManifest {
    */
   importsDeclaredPackages?: boolean;
   /**
+   * A single-type import (`import org.thirdparty.Club`) binds the simple name over a class of that name in the file's own
+   * package (JLS 6.4.1; Scala gives an explicit import precedence over another file's package member): when no project
+   * file declares the imported class, the name is a library class and links no project namesake. Implied by
+   * `importsDeclaredPackages`; a language whose imports spell a declared package (Scala) opts in alone.
+   */
+  singleTypeImportsShadowPackage?: boolean;
+  /**
    * With `importsNamePackages`: a type name is looked up as the C# compiler
    * does — in the file's own package, then each enclosing one, innermost
    * first, then among the packages the file imports (its own imports, a

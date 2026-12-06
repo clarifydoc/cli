@@ -26,6 +26,8 @@ export const scalaManifest: LanguagePluginManifest = {
   packageEcosystems: ["maven"],
   // `import league.clubs.Club` names a package, which any directory may declare.
   importsNamePackages: true,
+  // `import org.http4s.headers.Location` binds `Location` over a project class of that name in the file's own package.
+  singleTypeImportsShadowPackage: true,
   // A value is named for its type more often than not (`gameRepo`, `api` of a `ClubApi`).
   typeNamedByReceiver: (receiver) => (/^[a-z][A-Za-z\d]+$/.test(receiver) ? receiver[0]!.toUpperCase() + receiver.slice(1) : null),
   // Mockito's `groupCaptor.capture`, the class loader's resources and JGit's `resolve` on an untyped receiver are the library's, never a project method of that name.

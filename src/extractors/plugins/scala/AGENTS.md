@@ -32,3 +32,4 @@ Reads `.scala` and `.sc` scripts (`family: "jvm"`, `parsing: "regex"`) through t
 ## How core passes read it
 
 - The impact report's test command is `sbt testOnly`.
+- `singleTypeImportsShadowPackage` makes the linker read a single-type import the way Java's (an explicit import beats another file's package member): `Club(…)` under `import org.thirdparty.Club`, where no project file declares that class, links no project `Club`, and the import line's reference link is dropped too. A brace import (`{Club => Game}`) is not read; `import a.b.Fixtures.Kickoff` keeps the project `Kickoff` declared in package `a.b` although the object `Fixtures` has no class record.

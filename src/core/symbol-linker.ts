@@ -7967,6 +7967,9 @@ function resolveCallToDefinitionBody(
         return null;
       }
     }
+    // A single-type import of a class no project file declares binds the name to that library class (`new Club(…)`,
+    // `Club(…)`): the construction links no project namesake (a type argument it carries still links, Strategy 8).
+    const libraryConstruction = !!className && !qualifier && !literal && importedLibraryClassIn(ctx, analysis, className);
     // `new Garage(4)` beside `class Garage` (or inside it): the calling file's own class, by name alone.
     // A file declaring the name twice: the declaration the caller's nesting reaches (`lexicalTwinKey`), not the last one.
     const ownTwin = ctorMatch && className && !(literal && qualifier) ? lexicalTwinKey(ctx, analysis, call.line, className, sourceFile, className) : null;
@@ -7988,7 +7991,7 @@ function resolveCallToDefinitionBody(
     // same-named type elsewhere: a conversion written through its import (`txt.Bool(x)`) is qualified and keeps the type.
     const ownPackageFunction = !isQualified && !ctorMatch && !literal && call.kind === "internal" && !!pluginFor(analysis.language)?.directoryScope
       && ownDirectoryFunction(ctx, analysis, sourceFile, call.name);
-    if (className && !(literal && qualifier) && !ownPackageFunction) {
+    if (className && !(literal && qualifier) && !ownPackageFunction && !libraryConstruction) {
       // `new Lap(…)` inside `LapLog`, which nests `LapLog::Lap`.
       const dot = sourceSymbol.indexOf(".");
       const nested = dot > 0 && !sourceSymbol.startsWith("route:") ? nestedTypeRef(ctx, sourceSymbol.slice(0, dot), className, sourceFile, false) : null;
@@ -13039,7 +13042,7 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
 /**
  * True when one of the file's single-type imports (`import org.thirdparty.Club;`) names `typeName` and no project file
  * declares that class: the package it names is none a project file declares, and neither its ancestors with the rest
- * as a nested class path. Only where imports spell declared packages (`importsDeclaredPackages`); a glob, a static
+ * as a nested class path. Only where imports spell declared packages (`importsDeclaredPackages`, `singleTypeImportsShadowPackage`); a glob, a static
  * import, a renaming alias and a class the file declares itself never count.
  */
 function importedLibraryClass(
@@ -13049,7 +13052,8 @@ function importedLibraryClass(
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
 ): boolean {
-  if (!manifestFor(source.language as Language)?.importsDeclaredPackages || typeName.includes(".")) return false;
+  const manifest = manifestFor(source.language as Language);
+  if (!(manifest?.importsDeclaredPackages || manifest?.singleTypeImportsShadowPackage) || typeName.includes(".")) return false;
   if (declares(source.filePath, typeName)) return false;
   const suffix = `.${typeName}`;
   return source.imports.some((imp) => {
@@ -13059,6 +13063,12 @@ function importedLibraryClass(
     for (let i = 1; i < segments.length; i++) {
       const pkg = segments.slice(0, i).join(".");
       if (filesOf(segments[i]!).some((f) => analysisOf(f)?.packageName === pkg)) return false;
+    }
+    // `import a.b.Fixtures.Kickoff` where `Fixtures` is an object no class record names (Scala): the project class
+    // `Kickoff` declared in package `a.b` is the one the path leads to.
+    for (let i = 1; i < segments.length - 1; i++) {
+      const pkg = segments.slice(0, i).join(".");
+      if (filesOf(typeName).some((f) => analysisOf(f)?.packageName === pkg)) return false;
     }
     return true;
   });
@@ -15160,7 +15170,8 @@ function buildReverseReferenceLinks(
 
   // Build import usage: for each file, which specifiers are imported from which sources
   for (const analysis of analyses) {
-    const declaredPackages = !!manifestFor(analysis.language as Language)?.importsDeclaredPackages;
+    const manifest = manifestFor(analysis.language as Language);
+    const declaredPackages = !!(manifest?.importsDeclaredPackages || manifest?.singleTypeImportsShadowPackage);
     for (const imp of analysis.imports) {
       if (imp.isType) continue;
 
