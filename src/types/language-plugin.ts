@@ -1340,6 +1340,12 @@ export interface CallExtractionHooks {
    */
   convertsTo?: Readonly<Record<string, readonly string[]>>;
   /**
+   * With `conversionRanks`: the primitive keys any of which converts implicitly to any other (C++ arithmetic types:
+   * `int` to `char`, `double` to `int`), ranked a conversion, below every widening and promotion core knows, above no
+   * other. A key outside the list never converts.
+   */
+  convertsAmong?: readonly string[];
+  /**
    * Whether an `overloadTypeKey` result is a placeholder the compiler deduces (C++ `auto`, `decltype(x)`), so a variable
    * declared with it states no type; a check that reads a declared type as impossible (a call's misfit) leaves it unknown.
    */

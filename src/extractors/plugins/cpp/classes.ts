@@ -228,17 +228,19 @@ export function namesTemplateParameter(type: string, names: readonly string[], d
 }
 
 /**
- * Whether a type is a `_t` alias template over a template parameter (`range_value_t<T>`, `std::decay_t<T>`,
- * `uint32_or_64_t<T>`): what the parameter decides, which the file cannot say. A class of the project may be spelled
- * the same way (`use_coro_t<Executor>`), and only the linker knows the project's classes, so this states the fact
- * (`FunctionInfo.dependentTyped`) and leaves the type as written. A head the file declares as its own class is that class.
+ * Whether a type is a template-id over a template parameter whose head no class of the file declares
+ * (`range_value_t<T>`, `std::decay_t<T>`, `merge<Ts...>`, `type_identity_t<Token>`): what the parameter decides, which
+ * the file cannot say. A class of the project may be spelled the same way (`use_coro_t<Executor>`), and only the
+ * linker knows the project's classes, so this states the fact (`FunctionInfo.dependentTyped`) and leaves the type as
+ * written; the overload pass reads such a variable as unknown unless its head is a project class, and as exact
+ * against a parameter spelled the same. A head the file declares as its own class is that class.
  */
 export function namesDependentAlias(type: string, names: readonly string[], declaresClass?: (name: string) => boolean): boolean {
   const t = type.replace(/\b(?:const|volatile|typename)\b/g, " ").replace(/[&*]+|\.\.\./g, " ").trim();
   const open = t.indexOf("<");
   if (open < 0) return false;
   const head = t.slice(0, open).replace(/\s+/g, "").replace(/^::/, "");
-  if (!/(?:^|::)[A-Za-z]\w*_t$/.test(head) || declaresClass?.(head.split("::").pop()!)) return false;
+  if (!/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/.test(head) || declaresClass?.(head.split("::").pop()!)) return false;
   return names.some((n) => new RegExp(String.raw`(?<![\w:.])${escapeRegex(n)}(?!\w)`).test(t.slice(open)));
 }
 

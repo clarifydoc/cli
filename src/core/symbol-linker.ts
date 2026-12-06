@@ -1,3 +1,4 @@
+import { buildOverloadAliases } from "./overload-aliases.js";
 import { arityOf, overloadsFitting } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
@@ -48,7 +49,7 @@ import { buildImportDirectoryResolver, packageRootLookup, packageRootsOf, type I
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { argFit, bestOverload, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, bestOverload, isValueKey, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -1819,7 +1820,7 @@ function buildSymbolIndex(
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number] };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -1833,7 +1834,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const key = `${file}\u0000${name}`;
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
-    list.push({ line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
+    list.push({ file, line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
@@ -1881,7 +1882,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // The argument count and kinds of the call behind a link, with the function and class it is made from (whose
   // parameters, locals and fields type a variable argument). Read from the link's own file, one file's calls at a
   // time and only for the files a link into an overloaded symbol comes from.
-  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null };
+  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
   const sitesAt = (file: string, line: number, callName: string): Site[] => {
@@ -1894,7 +1895,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const key = `${call.line}\u0000${call.name}`;
           const had = sites!.get(key) ?? sites!.set(key, []).get(key)!;
           const same = (h: Site) => h.call.argCount === call.argCount && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join();
-          if (!had.some(same)) had.push({ call, fn, cls });
+          if (!had.some(same)) had.push({ call, fn, cls, file });
         }
       };
       const a = analysisAt.get(file);
@@ -1908,6 +1909,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   let hierarchy: TypeHierarchy | null = null;
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
+  // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
+  let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
+  const keyIn = (typeKey: (t: string) => string, file: string, written: string, variable?: FunctionInfo): string => {
+    const key = typeKey(written);
+    const known = aliases === undefined ? (aliases = buildOverloadAliases(analyses)) : aliases;
+    if (!known) return key;
+    const folded = known.fold(key, file, typeKey, (n) => typesOf().ancestors(n) !== null, isValueKey);
+    // A variable typed by an alias nothing folds (a class's own `Offset`, a view of a class) is known by its spelling only:
+    // never a class that no parameter can take, never impossible for the primitive an alias may stand for.
+    if (variable && folded === key && typesOf().ancestors(key) === null && (known.declares(key) || variable.localAliases?.some((al) => al.name === key))) return `~${key}`;
+    return folded;
+  };
 
   // The arguments describe the target only when the call IS to it: `svc.save(o)`
   // → `save`, `new Builder(x)` → the `Builder` constructor — not a link a type
@@ -1950,7 +1963,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length === 1) return { line: fits[0]!.line };
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
-      const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, typeKey, (t) => typesOf().ancestors(t) !== null) : k));
+      const kinds = site!.call.argKinds.map((k) => (k.startsWith("@") ? variableKind(k.slice(1), site!, (t) => keyIn(typeKey, site!.file, t, site!.fn), (t) => typesOf().ancestors(t) !== null) : k));
       const received = receiverArguments(site);
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
@@ -1967,7 +1980,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           // A parameter a template head left untyped but writes as a type over another (`std::unique_ptr<Base>&&`) still
           // says what it takes, outermost: a pointer to a class is no such wrapper. Its arguments stay unread.
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
-          const key = typeKey(p.type);
+          const key = keyIn(typeKey, o.file, p.type);
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
           // parameter's own type parameters may stand for. Unknown, never a misfit.
           // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
@@ -2108,8 +2121,9 @@ function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo 
   const name = dereferenced ? written.slice(1) : written;
   const declared = declaredVariableType(name, site, isProjectClass);
   const key = declared ? typeKey(declared) : "?";
-  // A type the template's parameter decides (`range_value_t<T>`) is unknown, unless its head is a class of the project.
-  if (declared && site.fn.dependentTyped?.includes(name) && !isProjectClass(key)) return "?";
+  // A type the template's parameter decides (`range_value_t<T>`) is unknown, unless its head is a class of the project;
+  // spelled as written (`~`), it still meets a parameter written the same.
+  if (declared && site.fn.dependentTyped?.includes(name) && !isProjectClass(key)) return key.startsWith("~") ? key : `~${key}`;
   return dereferenced && !isProjectClass(key) ? "?" : key;
 }
 

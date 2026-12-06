@@ -36,16 +36,16 @@ const PROMOTES_TO: Readonly<Record<string, readonly string[]>> = {
  * How a language ranks an argument's conversions to a parameter: `false` (every widening equal), `true` (exact >
  * promotion > conversion), or that plus the keys a plugin states one converts to (`convertsTo`, ranked assignable).
  */
-export type Ranking = boolean | { readonly convertsTo: Readonly<Record<string, readonly string[]>> };
+export type Ranking = boolean | { readonly convertsTo: Readonly<Record<string, readonly string[]>>; readonly convertsAmong?: readonly string[] };
 
 /** The ranking a language's call manifest states (`conversionRanks`, `convertsTo`). */
-export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Readonly<Record<string, readonly string[]>> } | undefined): Ranking {
+export function rankingOf(calls: { conversionRanks?: boolean; convertsTo?: Readonly<Record<string, readonly string[]>>; convertsAmong?: readonly string[] } | undefined): Ranking {
   if (!calls?.conversionRanks) return false;
-  return calls.convertsTo ? { convertsTo: calls.convertsTo } : true;
+  return calls.convertsTo || calls.convertsAmong ? { convertsTo: calls.convertsTo ?? {}, ...(calls.convertsAmong ? { convertsAmong: calls.convertsAmong } : {}) } : true;
 }
 
 /** A key no class can stand for: a primitive or the string type. */
-function isValueKey(key: string): boolean {
+export function isValueKey(key: string): boolean {
   return key in WIDENS_TO || key === "string";
 }
 
@@ -74,6 +74,8 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
   if (fit === 3) return 4;
   // A key the plugin states converts to the parameter's (`convertsTo`): assignable, below an exact match.
   if (typeof ranked === "object" && param && ranked.convertsTo[arg]?.includes(param)) return 3;
+  // Primitives the plugin lets convert to one another (C++ `int` to `uint8_t`): a conversion, the lowest rank that fits (a promotion, `bool` to `int`, is higher).
+  if (fit === 0 && typeof ranked === "object" && param && ranked.convertsAmong?.includes(arg) && ranked.convertsAmong.includes(param)) return PROMOTES_TO[arg]?.includes(param) ? 3 : 2;
   if (fit !== 2) return fit;
   // A value kind assignable to another value kind: a promotion, else a conversion.
   return isValueKey(arg) && isValueKey(param!) && !PROMOTES_TO[arg]?.includes(param!) ? 2 : 3;
@@ -81,6 +83,8 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy): number {
   if (!param || param === "?" || arg === "?" || arg.startsWith("@")) return 1;
+  // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
+  if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
   const pLambda = lambdaShape(param);
   const aLambda = lambdaShape(arg);
   if (aLambda) {
@@ -139,24 +143,33 @@ export function possibleOverloads(argKinds: readonly string[], candidates: reado
 function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking): { best: number; possible: number[] } {
   const all = candidates.map((_, i) => i);
   if (!argKinds.some((k) => k !== "?" && !k.startsWith("@"))) return { best: -1, possible: all };
-  let best = -1;
-  let bestScore = -1;
-  let tie = false;
-  const possible: number[] = [];
+  // The ranking without the plugin's narrowing conversions: an overload that fits only through one (`int` to `uint8_t`)
+  // counts when no overload fits without, so a legal call is never left with nothing and a choice already made stays.
+  const strict: Ranking = typeof ranked === "object" && ranked.convertsAmong ? { convertsTo: ranked.convertsTo } : ranked;
+  const among = typeof ranked === "object" ? ranked.convertsAmong : undefined;
+  const tiers: Array<{ best: number; bestScore: number; tie: boolean; possible: number[] }> = [
+    { best: -1, bestScore: -1, tie: false, possible: [] },
+    { best: -1, bestScore: -1, tie: false, possible: [] },
+  ];
   candidates.forEach((o, i) => {
     let score = 0;
+    let narrowed = false;
     for (let a = 0; a < argKinds.length; a++) {
       // Arguments past a variadic parameter's position are not compared.
-      const fit = o.variadic && a >= (o.restFrom ?? o.types.length - 1) ? 1 : argFit(argKinds[a]!, o.types[a] ?? null, types, ranked);
+      const param = o.types[a] ?? null;
+      const fit = o.variadic && a >= (o.restFrom ?? o.types.length - 1) ? 1 : argFit(argKinds[a]!, param, types, ranked);
       if (fit === 0) return;
+      if (among && param && among.includes(argKinds[a]!) && among.includes(param) && argFit(argKinds[a]!, param, types, strict) === 0) narrowed = true;
       score += fit;
     }
-    possible.push(i);
-    if (score > bestScore) {
-      best = i;
-      bestScore = score;
-      tie = false;
-    } else if (score === bestScore) tie = true;
+    const tier = tiers[narrowed ? 1 : 0]!;
+    tier.possible.push(i);
+    if (score > tier.bestScore) {
+      tier.best = i;
+      tier.bestScore = score;
+      tier.tie = false;
+    } else if (score === tier.bestScore) tier.tie = true;
   });
-  return { best: tie ? -1 : best, possible };
+  const used = tiers[0]!.possible.length > 0 ? tiers[0]! : tiers[1]!;
+  return { best: used.tie ? -1 : used.best, possible: used.possible };
 }

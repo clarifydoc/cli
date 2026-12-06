@@ -88,6 +88,66 @@ describe("a conversion the plugin states (convertsTo)", () => {
   });
 });
 
+describe("primitives a plugin lets convert to one another (convertsAmong)", () => {
+  const among = { convertsTo: {}, convertsAmong: ["boolean", "char", "int", "long", "double"] } as const;
+  it("ranks a narrowing a conversion: below a widening to the same family, above an impossible fit", () => {
+    expect(argFit("int", "char", types, among)).toBe(2);
+    expect(argFit("double", "int", types, among)).toBe(2);
+    expect(argFit("boolean", "int", types, among)).toBe(3);
+    expect(argFit("int", "char", types, true)).toBe(0);
+    expect(argFit("int", "Car", types, among)).toBe(0);
+    expect(argFit("int", "string", types, among)).toBe(0);
+  });
+  it("counts a narrowing only where no overload fits without one", () => {
+    const one = (t: string) => ({ types: [t], variadic: false });
+    // `long` fits `int` by widening: the narrowing to `char` is left out, as it was before the plugin stated it.
+    expect(bestOverload(["int"], [one("char"), one("long")], types, among)).toBe(1);
+    expect(possibleOverloads(["int"], [one("char"), one("long")], types, among)).toEqual([1]);
+    // Nothing else fits: the narrowing is the choice, and two of them tie.
+    expect(bestOverload(["int"], [one("char"), one("Car")], types, among)).toBe(0);
+    expect(bestOverload(["double"], [one("char"), one("int")], types, among)).toBe(-1);
+    expect(possibleOverloads(["double"], [one("char"), one("int"), one("Car")], types, among)).toEqual([0, 1]);
+  });
+});
+
+describe("a dependent argument known by its spelling (~key)", () => {
+  it("takes the parameter spelled the same exactly, and any other parameter as unknown", () => {
+    expect(argFit("~whistle_t<T>", "whistle_t<T>", types, true)).toBe(4);
+    expect(argFit("~whistle_t<T>", "Club", types, true)).toBe(1);
+    expect(bestOverload(["~whistle_t<T>"], [{ types: ["Club"], variadic: false }, { types: ["whistle_t<T>"], variadic: false }], types, true)).toBe(1);
+  });
+});
+
+describe("primitives a plugin lets convert to one another (convertsAmong)", () => {
+  const among = { convertsTo: {}, convertsAmong: ["boolean", "char", "int", "long", "double"] } as const;
+  it("ranks a narrowing a conversion: below a widening to the same family, above an impossible fit", () => {
+    expect(argFit("int", "char", types, among)).toBe(2);
+    expect(argFit("double", "int", types, among)).toBe(2);
+    expect(argFit("boolean", "int", types, among)).toBe(3);
+    expect(argFit("int", "char", types, true)).toBe(0);
+    expect(argFit("int", "Car", types, among)).toBe(0);
+    expect(argFit("int", "string", types, among)).toBe(0);
+  });
+  it("counts a narrowing only where no overload fits without one", () => {
+    const one = (t: string) => ({ types: [t], variadic: false });
+    // `long` fits `int` by widening: the narrowing to `char` is left out, as it was before the plugin stated it.
+    expect(bestOverload(["int"], [one("char"), one("long")], types, among)).toBe(1);
+    expect(possibleOverloads(["int"], [one("char"), one("long")], types, among)).toEqual([1]);
+    // Nothing else fits: the narrowing is the choice, and two of them tie.
+    expect(bestOverload(["int"], [one("char"), one("Car")], types, among)).toBe(0);
+    expect(bestOverload(["double"], [one("char"), one("int")], types, among)).toBe(-1);
+    expect(possibleOverloads(["double"], [one("char"), one("int"), one("Car")], types, among)).toEqual([0, 1]);
+  });
+});
+
+describe("a dependent argument known by its spelling (~key)", () => {
+  it("takes the parameter spelled the same exactly, and any other parameter as unknown", () => {
+    expect(argFit("~whistle_t<T>", "whistle_t<T>", types, true)).toBe(4);
+    expect(argFit("~whistle_t<T>", "Club", types, true)).toBe(1);
+    expect(bestOverload(["~whistle_t<T>"], [{ types: ["Club"], variadic: false }, { types: ["whistle_t<T>"], variadic: false }], types, true)).toBe(1);
+  });
+});
+
 describe("possibleOverloads", () => {
   const one = (...t: (string | null)[]) => ({ types: t, variadic: false });
   it("keeps every overload no argument misfits where the arguments cannot tell them apart", () => {
