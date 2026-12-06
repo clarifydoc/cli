@@ -2833,6 +2833,12 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
             IIFE_BODIES.add(body.id);
             this.extractJsFunctions(body, functions, false);
             IIFE_BODIES.delete(body.id);
+            // The body is read; only the call's arguments and the parameters' defaults are left to the descent.
+            const args = expr!.childForFieldName("arguments");
+            const params = fn.childForFieldName("parameters");
+            if (args) this.extractJsFunctions(args, functions, false);
+            if (params) this.extractJsFunctions(params, functions, false);
+            continue;
           }
         }
         if (expr?.type === "assignment_expression") {
