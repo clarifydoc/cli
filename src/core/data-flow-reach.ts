@@ -739,7 +739,13 @@ export function computeDataFlows(
   // A route a registrar function declares carries ` @<registrar>` in its symbol (`routeSymbolName`): a page
   // rendered by it names file + line, and the key is the row's own.
   const routeKeysAt = new Map<string, string[]>();
-  for (const r of routes) if (r.kind === "api" && r.registrar) (routeKeysAt.get(keyOf(r.filePath, String(r.line))) ?? routeKeysAt.set(keyOf(r.filePath, String(r.line)), []).get(keyOf(r.filePath, String(r.line)))!).push(keyOf(r.filePath, routeSymbolName(r)));
+  for (const r of routes) {
+    if (r.kind !== "api" || !r.registrar) continue;
+    const at = keyOf(r.filePath, String(r.line));
+    let keys = routeKeysAt.get(at);
+    if (!keys) routeKeysAt.set(at, (keys = []));
+    keys.push(keyOf(r.filePath, routeSymbolName(r)));
+  }
   const frontendKeys = new Map<string, string[]>();
   for (const r of routes) {
     if (r.kind !== "frontend") continue;
