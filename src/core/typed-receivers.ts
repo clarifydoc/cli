@@ -86,6 +86,10 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
     if (imp.isNamespace || imp.executes) continue;
     for (const n of imp.specifiers) importedFns.add(fold(n));
   }
+  // A name an import brings into scope as a member of a module (`ImportInfo.inScope`, Scala `import util.Fmt.format`) is no
+  // library's: the project pass keeps it where the module is a type the project declares (`dropUnseenNoiseCalls`).
+  const scopedByImport = new Set<string>();
+  for (const imp of analysis.imports) if (imp.inScope?.names && !imp.isNamespace) for (const n of imp.specifiers) if (imp.inScope.names.includes(imp.aliases?.[n] ?? n)) scopedByImport.add(fold(n));
   const namesClass = (head: string): boolean => {
     // A constant path (`League::Helper`, `V2::Reports::Builder`) names a class when its last name could.
     const names = head.split("::");
@@ -113,7 +117,7 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
         }
         if (!predeclaredNames || call.globalScope || /[.:>]/.test(call.name)) return false;
         const key = fold(call.name);
-        if (predeclaredNames.has(key) || params.has(key) || scope.has(key) || importedFns.has(key)) return false;
+        if (predeclaredNames.has(key) || params.has(key) || scope.has(key) || (importedFns.has(key) && !scopedByImport.has(key))) return false;
         call.noiseNamed = true;
         return true;
       }

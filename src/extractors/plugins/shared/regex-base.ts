@@ -55,6 +55,8 @@ export interface ImpPattern {
   getIncludeStem?: (m: RegExpMatchArray) => string | undefined;
   /** Local name → the name the module declares, for the specifiers bound under another name (`ImportInfo.aliases`). */
   getAliases?: (m: RegExpMatchArray) => Record<string, string> | undefined;
+  /** The members of a type the import brings into bare scope (`ImportInfo.inScope`: Scala `import util.Fmt._`). */
+  getInScope?: (m: RegExpMatchArray) => ImportInfo["inScope"] | undefined;
 }
 
 export type BlockStyle = "brace" | "indent" | "keyword-end";
@@ -986,7 +988,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
 export function extractImportsWithSpec(lines: string[], spec: RegexLangSpec): ImportInfo[] {
   const imports: ImportInfo[] = [];
   for (let i = 0; i < lines.length; i++) {
-    for (const { pattern, getSource, getSpecifiers, getIncludeStem, getAliases } of spec.importPatterns) {
+    for (const { pattern, getSource, getSpecifiers, getIncludeStem, getAliases, getInScope } of spec.importPatterns) {
       const m = lines[i].match(pattern);
       if (m) {
         // An empty source names nothing to load (`@use "sass:math"`, a URL).
@@ -994,6 +996,7 @@ export function extractImportsWithSpec(lines: string[], spec: RegexLangSpec): Im
         if (!source) break;
         const aliases = getAliases?.(m);
         const includeStem = getIncludeStem?.(m);
+        const inScope = getInScope?.(m);
         imports.push({
           source,
           specifiers: getSpecifiers?.(m) ?? [],
@@ -1003,6 +1006,7 @@ export function extractImportsWithSpec(lines: string[], spec: RegexLangSpec): Im
           line: i + 1,
           ...(includeStem ? { includeStem } : {}),
           ...(aliases && Object.keys(aliases).length > 0 ? { aliases } : {}),
+          ...(inScope ? { inScope } : {}),
         });
         break;
       }

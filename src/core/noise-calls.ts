@@ -7,7 +7,8 @@ import { pluginFor } from "../extractors/registry.js";
  * pass, run before the linker, settles it. A call stays when
  *  - a top-level function of its name is declared in the call's sub-project and language (a method needs a receiver, so
  *    only the enclosing type's own method counts, which extraction already settled) — in the call's own directory where
- *    the language's files share a scope by directory (Go's package) —, and
+ *    the language's files share a scope by directory (Go's package) —, or an import brings the name into scope as a member
+ *    of a type the sub-project declares (`ImportInfo.inScope`: Scala `import util.Fmt._` and a method `Fmt.format`), and
  *  - no class of the sub-project and language bears the name (`Bool("t")` beside a `Bool` type elsewhere: the linker
  *    would read the call as that type's construction) — except where files share a scope by directory: a function the
  *    call's own directory declares is the call's, the linker takes it before a type elsewhere (E-586) —, and
@@ -29,9 +30,12 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
   // call asks.
   let functions: Map<string, Set<string>> | undefined;
   let classes: Map<string, Set<string>> | undefined;
+  /** `projectKey` → type name → the names of its methods (a type declared twice holds both). */
+  let members: Map<string, Map<string, Set<string>>> | undefined;
   const index = (): void => {
     functions = new Map();
     classes = new Map();
+    members = new Map();
     const into = (map: Map<string, Set<string>>, key: string): Set<string> => {
       let names = map.get(key);
       if (!names) map.set(key, (names = new Set()));
@@ -44,7 +48,14 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
       }
       if (a.classes.length > 0) {
         const names = into(classes, projectKey(a));
-        for (const c of a.classes) names.add(nameOf(a, c.name));
+        let held = members!.get(projectKey(a));
+        if (!held) members!.set(projectKey(a), (held = new Map()));
+        for (const c of a.classes) {
+          names.add(nameOf(a, c.name));
+          let methods = held.get(c.name);
+          if (!methods) held.set(c.name, (methods = new Set()));
+          for (const m of c.methods) methods.add(nameOf(a, m.name));
+        }
       }
     }
   };
@@ -56,10 +67,20 @@ export function dropUnseenNoiseCalls(analyses: readonly FileAnalysis[]): { kept:
     const types = pluginFor(a.language)?.directoryScope ? undefined : classes!.get(projectKey(a));
     // A call on the line a function of its name is declared on is the declaration read as a call (a `def format` line).
     const declaredAt = (name: string, line: number): boolean => a.functions.some((f) => f.line === line && nameOf(a, f.name) === name);
+    // An import that brings the name in as a member of a type the sub-project declares.
+    const heldBy = members!.get(projectKey(a));
+    const importedMember = (name: string): boolean =>
+      a.imports.some((imp) => {
+        const scope = imp.inScope;
+        if (!scope) return false;
+        const exported = imp.aliases?.[name] ?? name;
+        if ((scope.names && !scope.names.includes(exported)) || scope.except?.includes(exported)) return false;
+        return heldBy?.get(scope.module.split(/[./\\:]+/).pop() ?? scope.module)?.has(nameOf(a, exported)) === true;
+      });
     const kept = calls.filter((c) => {
       if (!c.noiseNamed) return true;
       const name = nameOf(a, c.name);
-      if (!declared?.has(name) || types?.has(name) || declaredAt(name, c.line)) {
+      if (!(declared?.has(name) || importedMember(c.name)) || types?.has(name) || declaredAt(name, c.line)) {
         total.dropped++;
         return false;
       }

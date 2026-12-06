@@ -1,4 +1,4 @@
-import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
+import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
 import { closeOf } from "../shared/code-lines.js";
@@ -26,6 +26,26 @@ import {
 const SCALA_RENAME = /\s*=>\s*|\s+as\s+/;
 /** `league.model.Club as Team` (Scala 3, no braces) → `Club`, `Team`. */
 const SCALA_RENAMED_IMPORT = /(?:^|\.)(\w+)\s+as\s+(\w+)\s*$/;
+
+/**
+ * What an import puts in bare scope (`ImportInfo.inScope`): `import util.Fmt._` every member of `util.Fmt`, `import util.Fmt.{format, map => mapped}`
+ * and `import util.Fmt.format` the lowercase names they list (an uppercase one is a type, no function or value; a selector renamed to `_`
+ * is hidden, a `_` among the selectors brings every member in). Core finds out whether the module is a type the project declares.
+ */
+function scalaImportScope(text: string): ImportInfo["inScope"] | undefined {
+  const t = text.replace(/\/\/.*$/, "").trim();
+  const braces = /^(.+?)\.\{(.*)\}$/.exec(t);
+  if (braces) {
+    const selectors = braces[2]!.split(",").map((s) => s.trim().split(SCALA_RENAME).map((p) => p.trim()));
+    if (selectors.some(([from]) => from === "_" || from === "*" || from === "given")) return { module: braces[1]! };
+    const names = selectors.filter(([from, to]) => to !== "_" && /^[a-z]\w*$/.test(from ?? "")).map(([from]) => from!);
+    return names.length > 0 ? { module: braces[1]!, names } : undefined;
+  }
+  const wildcard = /^(.+)\.(?:_|\*)$/.exec(t);
+  if (wildcard) return { module: wildcard[1]! };
+  const single = /^(.+)\.([a-z]\w*)(?:\s+as\s+\w+)?$/.exec(t.replace(/\s*=>\s*\w+$/, ""));
+  return single ? { module: single[1]!, names: [single[2]!] } : undefined;
+}
 
 const NOT_CALLED_AFTER = String.raw`(?<!\b(?:extends|with|new|class|object|trait|enum|case|def|val|var|given|type|derives|import|package|if|then|else|while|do|yield|match|try|catch|finally|for|return|throw|extension|using|implicit|lazy|override|private|protected|final|sealed|abstract)\s+)`;
 /** Keywords that read like a call taking a block or an indented argument. */
@@ -409,6 +429,7 @@ export const scalaSpec: RegexLangSpec = {
         const parts = m[1].replace(/_$/, "").split(".");
         return [parts[parts.length - 1]].filter((s) => s && s !== "_");
       },
+      getInScope: (m) => scalaImportScope(m[1]),
       // `import league.model.{Club => Team}` (Scala 3: `{Club as Team}`, `import league.model.Club as Team`):
       // the file calls the module's `Club` `Team`. A rename to `_` hides the name.
       getAliases: (m) => {
