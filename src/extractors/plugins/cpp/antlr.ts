@@ -360,7 +360,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const id = over && /\bauto\b/.test(specifierText(ctx.declSpecifierSeq())) && ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : null;
       if (id) scopeOf(calls).locals.set(id.text ?? "", { cls: false, key: "?", text: "auto", pointer: false, rangeOf: over! });
     } else if (calls && ctx instanceof NewExpression_Context) {
-      newCall(ctx, calls, text, stream);
+      newCall(ctx, calls, text, stream, scopeOf(calls));
     } else if (calls && ctx instanceof MemInitializerContext) {
       // `: Player(id), name_(n)`: a base's constructor called, a member initialized — the patterns read both as calls.
       const id = ctx.memInitializerId();
@@ -969,6 +969,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
   const deref = scope ? (name: string): string | null => wrappedPointee(lookupIn(scope, name), scope) : undefined;
   const builtin = scope ? (name: string): string | null => builtinKind(scope, name) : undefined;
   const pointee = scope ? (name: string): string | null => pointeeKind(scope, name) : undefined;
+  const declared = scope ? (name: string): boolean => lookupIn(scope, name) !== undefined : undefined;
   // The class the head of the chain is known to be (`it->`, `(*it).`, `std::next(it)->`): the head step then reads as that class.
   let typed: { cls: string; deref: boolean; pointer?: boolean; orig?: CalleeStep } | null = null;
   // The element class of `std::next(it)`'s iterator, until the arrow that takes it.
@@ -1018,7 +1019,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (named && scope && !typed) named = pairMemberCall(named, scope) ?? named;
       // `::bind(…)`: the global namespace's function.
       if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
-      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee)));
+      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee, declared)));
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {
       if (type === CPP14Lexer.Arrow && scope && !typed) {
@@ -1152,7 +1153,7 @@ function headSteps(link: PostfixExpressionContext): CalleeStep[] {
 }
 
 /** `new Club(…)`: the type is called, named as the patterns read `Club(`. */
-function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: string, stream: readonly Token[]): void {
+function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: string, stream: readonly Token[], scope?: Scope): void {
   const init = ctx.newInitializer_();
   const type = ctx.newTypeId();
   if (!init || !type || init.start?.type !== CPP14Lexer.LeftParen || !type.start || !type.stop || type.stop.type !== CPP14Lexer.Identifier) return;
@@ -1164,7 +1165,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
   const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
   const qualified = isNamespacePath(written) && !inStandardNamespace(written) && named.name === name.text && named.receiverType === undefined;
-  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream)));
+  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, scope ? (n) => lookupIn(scope, n) !== undefined : undefined)));
 }
 
 /** The call with the arguments it passes, when they are all told. */
@@ -1186,10 +1187,10 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
  * type, `@name` for a variable the linker types from the function's parameters and fields, `?` otherwise). Undefined
  * where a pack expansion hides the count.
  */
-function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null): CallArguments | undefined {
+function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean): CallArguments | undefined {
   const clauses = list?.initializerList().initializerClause() ?? [];
   if (list && list.initializerList().Ellipsis().length > 0) return undefined;
-  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin));
+  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin, declared));
   const constness = pointee ? kinds.map((k) => (k.startsWith("@") && !k.startsWith("@*") ? pointee(k.slice(1)) ?? "-" : "-")).join("") : "";
   return {
     argCount: clauses.length,
@@ -1199,10 +1200,16 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
   };
 }
 
+/** The libc globals that are a `FILE*`: the overload key of a parameter written `FILE*` or `std::FILE*` is `FILE`. */
+const LIBC_STREAMS: ReadonlySet<string> = new Set(["stdin", "stdout", "stderr"]);
+
 /** One argument's kind: a literal's canonical type, `@name` for a plain name, `?` for any other expression. */
-function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null): string {
+function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean): string {
   if (!clause.start || !clause.stop) return "?";
   const kind = tokenKind(stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), deref);
+  // `stdout`, `stderr` and `stdin` are libc's `FILE*` where the function declares no name of the kind (a parameter or local
+  // of the name states its own type, which the linker reads).
+  if (kind.startsWith("@std") && LIBC_STREAMS.has(kind.slice(1)) && !declared?.(kind.slice(1))) return "FILE";
   return builtin && kind.startsWith("@") && !kind.startsWith("@*") ? builtin(kind.slice(1)) ?? kind : kind;
 }
 

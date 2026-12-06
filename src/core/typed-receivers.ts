@@ -37,6 +37,9 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
   const fold = (n: string): string => (caseInsensitive ? n.toLowerCase() : n);
   const predeclared = manifestFor(language)?.predeclaredCalls;
   const predeclaredNames = predeclared ? new Set(predeclared.map(fold)) : undefined;
+  // A function the file declares itself and keeps to itself (a C `static int write(…)`, an unexported Go `delete`) is what its
+  // own bare call means, whatever the language predeclares under that name.
+  const ownPrivate = predeclaredNames ? new Set(analysis.functions.filter((f) => f.isExported === false && !/[.:>]/.test(f.name)).map((f) => fold(f.name))) : undefined;
   const declared = (type: string | null | undefined): boolean => receiverTypeName(type, language) !== null;
   const classByName = new Map(analysis.classes.map((c) => [c.name, c]));
   // Where a dotted path is always a path of values, a member called through fields of a typed head (`c.Status.String(`)
@@ -118,7 +121,7 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
         }
         if (!predeclaredNames || call.globalScope || /[.:>]/.test(call.name)) return false;
         const key = fold(call.name);
-        if (predeclaredNames.has(key) || params.has(key) || scope.has(key) || (importedFns.has(key) && !scopedByImport.has(key))) return false;
+        if ((predeclaredNames.has(key) && !ownPrivate!.has(key)) || params.has(key) || scope.has(key) || (importedFns.has(key) && !scopedByImport.has(key))) return false;
         call.noiseNamed = true;
         return true;
       }
