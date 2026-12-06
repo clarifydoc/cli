@@ -115,4 +115,29 @@ class Own { fun make() = Team("x") }
       expect(into("Own.make")).toEqual(["Team>Club.kt"]);
     } finally { await scan.done(); }
   });
+
+  it("Kotlin: a star import of an object that nests a namesake does not move the single-type import's link", async () => {
+    const scan = await scanFiles({
+      "src/com/example/league/Match.kt": `package com.example.league
+class Match(val minutes: Int)
+`,
+      "src/com/example/league/Fixtures.kt": `package com.example.league
+object Fixtures {
+    object Attr {
+        class Match(val label: String)
+    }
+    fun replay(n: Int): Int = n
+}
+`,
+      "src/com/example/cup/Reporter.kt": `package com.example.cup
+import com.example.league.Match
+import com.example.league.Fixtures.*
+class Reporter { fun run() = Pair(Match(3), replay(1)) }
+`,
+    });
+    try {
+      const into = scan.summary.symbolLinks!.filter((x) => x.sourceSymbol === "Reporter.run").map((x) => `${x.callName}>${x.targetFile.split("/").pop()}`).sort();
+      expect(into.filter((l) => l.startsWith("Match"))).toEqual(["Match>Match.kt"]);
+    } finally { await scan.done(); }
+  });
 });
