@@ -175,7 +175,7 @@ export function followClassAliasCalls(lines: readonly string[], classes: readonl
   for (const a of extractCFamilyTypeAliases(lines)) {
     if (!a.name.includes("::")) continue;
     const head = withoutTypeArguments(a.type).trim();
-    if (!/^(?:::)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(head) || /^(?:::)?(?:std|boost|absl)\s*::/.test(head)) continue;
+    if (!/^(?:::)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(head) || inStandardNamespace(head.replace(/^::/, "").replace(/\s+/g, ""))) continue;
     const target = head.replace(/^::/, "").replace(/\s+/g, "").split("::").at(-1)!;
     if (!parameters.has(head.replace(/^::/, "").split("::")[0]!.trim())) aliases.set(a.name, target);
   }

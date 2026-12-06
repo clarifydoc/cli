@@ -1187,7 +1187,7 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
 
 /**
  * How many arguments a call passes and what each is as its own expression says (`CallInfo.argKinds`: a literal's
- * type, `@name` for a variable the linker types from the function's parameters and fields, `?` otherwise). Undefined
+ * type, `@name` for a variable the linker types from the function's parameters and fields, also written `std::move(name)`, `?` otherwise). Undefined
  * where a pack expansion hides the count.
  */
 function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean): CallArguments | undefined {
@@ -1321,5 +1321,7 @@ function convertedKind(body: readonly Token[]): string {
   const head = text[0] === "std" && text[1] === "::" ? text.slice(2, 3).join("") : "";
   // `std::make_tuple(a, b)` is a `tuple` (any of its element types): the parameter `const std::tuple<T...>&` takes it exactly.
   if (head === "make_tuple" && text[3] === "(" && closes(3)) return "tuple";
+  // `std::move(name)` has the type of the variable it moves.
+  if (head === "move" && text.length === 6 && text[3] === "(" && text[5] === ")" && /^[A-Za-z_]\w*$/.test(text[4]!)) return `@${text[4]}`;
   return /^(?:string|string_view|wstring|u8string)$/.test(head) && text[3] === "(" && closes(3) ? cppOverloadTypeKey(head) : "?";
 }
