@@ -535,12 +535,12 @@ describe("http4s: linear on long input", () => {
     expect(Date.now() - started).toBeLessThan(1500);
   });
 
-  it("reads thousands of compositions and a long chain in well under a second", () => {
+  it("reads thousands of compositions and a long chain without a quadratic blow-up", () => {
     const blanks = " ".repeat(50_000);
     const parts = Array.from({ length: 3000 }, (_, i) => `    part${i}(x)${blanks.slice(0, 10)}<+>`);
     const src = [...HEAD, "import org.http4s.server.Router", "object R {", "  def all: HttpRoutes[IO] = {", ...parts, `    last${blanks}.routes`, "  }", `  def m = Router("a" ->${blanks}R.all\n${blanks}.routes)`, "}"].join("\n");
     const started = Date.now();
     read(src, []);
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(Date.now() - started).toBeLessThan(1500);
   });
 });
