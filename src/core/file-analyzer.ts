@@ -97,7 +97,7 @@ export interface FileTask {
   sourceHead?: number;
 }
 
-/** A file its plugin refused by content: what `analyzeFile` returns for it when the task sets `reportSkips`. */
+/** A file its plugin refused by content: what `analyzeFile` returns for it when the task sets `reportSkips` (a generated file left unread for its size is reported whatever the task sets). */
 export interface SkippedFile {
   skipped: string;
   /**
