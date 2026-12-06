@@ -186,6 +186,13 @@ End Module
     expect(reach(all, "D.Run")).toEqual(["Cheer -> Plain.vb::Plain.Cheer@2"]);
   });
 
+  it("links a caller that imports the Module itself, but not one that imports a sibling namespace", () => {
+    const byModule = read("E.vb", "Imports League.Rules\nPublic Class E\n    Public Sub Run()\n        Whistle()\n    End Sub\nEnd Class\n");
+    const sibling = read("F.vb", "Imports League.Home\nPublic Class F\n    Public Sub Run()\n        Whistle()\n    End Sub\nEnd Class\n");
+    expect(reach([module, byModule], "E.Run")).toEqual(["Whistle -> Rules.vb::Rules.Whistle@3"]);
+    expect(reach([module, sibling], "F.Run")).toEqual([]);
+  });
+
   it("tells two modules of one member name apart by the namespace the caller opens", () => {
     const other = read("Rally.vb", "Namespace Rally\n    Public Module Flags\n        Public Sub Whistle()\n        End Sub\n    End Module\nEnd Namespace\n");
     const caller = read("A.vb", "Imports Rally\nPublic Class A\n    Public Sub Run()\n        Whistle()\n    End Sub\nEnd Class\n");

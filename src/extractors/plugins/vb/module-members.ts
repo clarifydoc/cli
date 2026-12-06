@@ -73,10 +73,10 @@ const OBJECT_MEMBERS = ["ToString", "Equals", "GetHashCode", "GetType", "Finaliz
 const WINDOW_MEMBERS = [
   "Show", "ShowDialog", "Hide", "Close", "Activate", "Focus", "Select", "Refresh", "Invalidate", "Update", "Dispose", "Validate",
   "BringToFront", "SendToBack", "CenterToScreen", "PerformLayout", "SuspendLayout", "ResumeLayout", "CreateGraphics", "DragMove",
-  "FindForm", "Contains", "GetChildAtPoint", "PointToClient", "PointToScreen", "Scale", "SetBounds", "ScrollControlIntoView",
+  "FindForm", "Invoke", "BeginInvoke", "EndInvoke", "SelectNextControl", "ResetText", "FindName", "FindResource", "Measure", "Arrange", "UpdateLayout", "Contains", "GetChildAtPoint", "PointToClient", "PointToScreen", "Scale", "SetBounds", "ScrollControlIntoView",
 ];
 /** The members of an ASP.NET `Page` a bare call in its code reaches. */
-const PAGE_MEMBERS = ["DataBind", "FindControl", "MapPath", "RenderControl", "ResolveUrl", "ResolveClientUrl", "Validate", "Dispose", "Focus"];
+const PAGE_MEMBERS = ["DataBind", "FindControl", "MapPath", "RenderControl", "ResolveUrl", "ResolveClientUrl", "LoadControl", "Validate", "Dispose", "Focus"];
 /** The framework bases (by their last name segment, case-folded) whose members the plugin lists. */
 const FRAMEWORK_BASES = new Map<string, readonly string[]>([
   ["form", WINDOW_MEMBERS], ["usercontrol", WINDOW_MEMBERS], ["control", WINDOW_MEMBERS], ["window", WINDOW_MEMBERS],
