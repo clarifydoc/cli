@@ -53,3 +53,24 @@ class Plain { fun go() = kickoff() }
     } finally { await scan.done(); }
   });
 });
+
+describe("Kotlin object star import beside a same-package function", () => {
+  it("keeps the link on the package's own top-level function, which shadows a star import", async () => {
+    const scan = await scanFiles({
+      "src/league/Fixtures.kt": `package league
+object Fixtures { fun kickoff(): Int = 1 }
+`,
+      "src/cup/Pkg.kt": `package cup
+fun kickoff(): Int = 7
+`,
+      "src/cup/Use.kt": `package cup
+import league.Fixtures.*
+class Use { fun go() = kickoff() }
+`,
+    });
+    try {
+      const into = scan.summary.symbolLinks!.filter((x) => x.sourceSymbol === "Use.go").map((x) => `${x.callName}>${x.targetFile}`);
+      expect(into).toEqual(["kickoff>src/cup/Pkg.kt"]);
+    } finally { await scan.done(); }
+  });
+});

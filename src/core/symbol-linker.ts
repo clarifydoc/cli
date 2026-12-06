@@ -9868,7 +9868,11 @@ function inScopeMember(
     const cls = boundImportClass(ctx, analysis, name, binders);
     if (cls) return { ...cls, named: true };
   }
-  return hits.size === 1 ? [...hits.values()][0]! : null;
+  if (hits.size !== 1) return null;
+  const only = [...hits.values()][0]!;
+  // Where the package is the scope (Kotlin), a top-level function the caller's own package declares shadows a star import's member.
+  if (!only.named && pluginFor(analysis.language)?.packageScope && ownDirectoryFunction(ctx, analysis, analysis.filePath, name)) return null;
+  return only;
 }
 
 /**
