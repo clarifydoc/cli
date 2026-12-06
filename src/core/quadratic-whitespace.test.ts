@@ -324,3 +324,18 @@ describe("whole-text patterns with an optional part between two runs (E-635)", (
     expect(Date.now() - started).toBeLessThan(1500);
   }, 30_000);
 });
+
+describe("VB property twin scan reads a long line once", () => {
+  it("a procedure holding whitespace runs, a long dotted chain and a long identifier is read in linear time", async () => {
+    await loadAllPlugins();
+    const { markVbLocalCalls } = await import("../extractors/plugins/vb/module-members.js");
+    const long = `${"a.".repeat(RUN / 2)}b`;
+    const code = ["Public Sub Run()", `  n = Size()${" ".repeat(RUN)}`, `  ${long}(1) = 2${" ".repeat(RUN)}( x`, `  ${"a".repeat(RUN)}`, `  Size() = n + 1`, "End Sub"];
+    const call = (name: string, line: number) => ({ name, kind: "internal" as const, target: null, line, column: 2 });
+    const fn = { name: "Run", params: [], returnType: null, isAsync: false, isExported: true, decorators: [], calls: [call("Size", 2), call(long, 3)], line: 1, endLine: 6 };
+    const started = Date.now();
+    markVbLocalCalls(code, [fn]);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(fn.calls.filter((c) => c.name === "Size")).toHaveLength(2);
+  }, 30_000);
+});
