@@ -76,4 +76,14 @@ describe("the handed-parameter rule follows the arguments the calls state", () =
     ]);
     expect(from(buildSymbolLinks([script]), "playFriendly", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
   });
+
+  it("keeps the link where the holder is handed a local made by a call (a bound copy of the helper)", () => {
+    const script = file("src/derby.js", [
+      fn("openDerby", 1, [call("warmUp", 3)], {}, 4),
+      fn("anthem", 2),
+      fn("warmUp", 5, [call("playFriendly", 5)], { params: [param("n")], valueFlow: [arg("playFriendly", 5, 1, "bound")] }),
+      fn("playFriendly", 6, [call("anthem", 6)], { params: [param("n"), param("anthem")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "playFriendly", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
 });

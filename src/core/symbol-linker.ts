@@ -4822,7 +4822,7 @@ function growHolders(fn: FunctionInfo, held: Set<string>): boolean {
 type ArgFact = Extract<ValueFlowFact, { kind: "arg" }>;
 const argFactsOf = new WeakMap<FunctionInfo, Map<string, ArgFact[]>>();
 
-/** The `arg` facts a function states for its call `c` (`ValueFlowFact`), indexed once per function by line and call name. */
+/** The `arg` facts a function states for its call `c` (`ValueFlowFact`), indexed once per function by line and call name (`valueFlow` is final before linking, so the index never goes stale). */
 function argumentFacts(fn: FunctionInfo, c: CallInfo): readonly ArgFact[] {
   let byCall = argFactsOf.get(fn);
   if (!byCall) {
@@ -5033,8 +5033,10 @@ function nestedDefinition(
       const sites = fileScopes.callsByLeaf.get(leafOfName(n.name)) ?? [];
       const result = index >= 0 && sites.length > 0 && sites.every((site) => {
         const given = statedArgument(site.fn, site.call, index + site.skip);
-        // Nothing stated, a member, a one-use cell: the call may hand the helper on.
-        return !!given && given.member === undefined && !given.module && !given.name.startsWith("<") && given.name !== call.name && !reach.holders.get(site.fn)?.has(given.name);
+        // Nothing stated, a member, a one-use cell: the call may hand the helper on. A local made by a call or a `bind` (no copy
+        // of another name, not a parameter) may be the helper in another shape: it is no evidence of another value.
+        return !!given && given.member === undefined && !given.module && !given.name.startsWith("<") && given.name !== call.name && !reach.holders.get(site.fn)?.has(given.name)
+          && (site.fn.params.some((p) => p.name === given.name) || (site.fn.valueFlow ?? []).some((f) => f.kind === "copy" && f.to.name === given.name && f.to.member === undefined));
       });
       reach.other.set(n.fn, result);
       return result;
