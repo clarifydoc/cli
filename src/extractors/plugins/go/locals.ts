@@ -38,6 +38,8 @@ const IF_INIT_RE = /^\s*(?:else\s+)?(?:if|switch)\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za
 const GENERIC_CALL_RE = /^\s*[A-Za-z_][\w.]*\s*\[/;
 /** A type switch's guard (`switch v := x.(type) {`): the name is one thing per clause, never a stated type. */
 const TYPE_SWITCH_GUARD_RE = /\.\(\s*type\s*\)\s*\{?\s*$/;
+/** A use of the bare name `err` that needs its type: a member read (`err.Error()`), a copy (`e := err`, `e = err`) or its address. */
+const ERR_USE_RE = /(?<![\w.])err\s*\.|(?::=|[^=!<>:]=)\s*&?err\b(?!\s*[.(])|&err\b/;
 /** `var a, b T`, `var a T = rhs`, `var a = rhs`. */
 const VAR_DECL_RE = /^\s*var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/;
 /** Any other `:=` on the line — `if v, ok := …;`, `for _, u := range …`, `switch x := v.(type)`. */
@@ -266,8 +268,12 @@ export function extractGoLocalTypes(
     if (param && (param.type ?? "").replace(/^\*/, "") !== type.replace(/^[*&]/, "")) continue;
     out.push({ name, type });
   }
+  // The error a call returns (`if err := f(); err != nil`) is compared, wrapped and returned, and no link reads its type: a
+  // member written on it (`err.Error()`), a copy of it or its address is the only use a row serves.
+  const errorRead = (): boolean => bodyLines.some((l) => ERR_USE_RE.test(blankStringLiterals(stripGoComment(l))));
   for (const [name, calls] of fromCalls) {
     if (unknown.has(name) || seen.has(name) || params.some((p) => p.name === name)) continue;
+    if (name === "err" && !errorRead()) continue;
     for (const from of calls) {
       // `r := s.repo`: a field read, typed by the field's declared type (`member`); a name written again may hold
       // something else, so it keeps only the plain alias the passes that follow a field's client read.

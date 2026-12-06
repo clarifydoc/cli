@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { scanFiles } from "../../../core/scan-testkit.js";
+import { extractGoLocalTypes } from "./locals.js";
 
 /** (real-repo FP) an if/switch initializer's short declaration types its name; a conversion receiver is a call of its type. */
 const files: Record<string, string> = {
@@ -284,5 +285,20 @@ type Foul struct{}
     } finally {
       await scan.done();
     }
+  });
+});
+
+/** The error a call returns adds no row no link reads; a member read on it (`err.Error()`) or a copy keeps one. */
+describe("a Go `err` initializer", () => {
+  const rows = (body: string) => extractGoLocalTypes(body.split("\n"), [], undefined, undefined, { env: { fields: new Map(), packageVars: new Map(), results: new Map() } }).map((l) => `${l.name}<-${l.from ?? l.type}`);
+
+  it("leaves no row where the name is only compared and returned", () => {
+    expect(rows("if err := load(); err != nil {\n\treturn err\n}\nerr = save()\nif err := other(); err != nil {\n\treturn fmt.Errorf(\"x: %w\", err)\n}")).toEqual([]);
+    expect(rows("err := load()\nif err != nil {\n\treturn err\n}\nclub := find()\nclub.Name()")).toEqual(["club<-find()"]);
+  });
+
+  it("keeps the row where a member is read on the error or the error is copied", () => {
+    expect(rows("if err := load(); err != nil {\n\treturn err.Error()\n}")).toEqual(["err<-load()"]);
+    expect(rows("err := load()\nwrapped := err\n_ = wrapped")).toContain("err<-load()");
   });
 });
