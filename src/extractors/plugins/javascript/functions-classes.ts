@@ -531,9 +531,18 @@ function scanBody(
 
   /**
    * `const { itemActions } = useClubData()`: each member the pattern names, as a local that came from that call
-   * (`from` = `useClubData().itemActions`), kept only when the body hands the name on as an argument or an options-object value (`use(name)`, `use({ name })`, `use({ key: name })`) — what the
+   * (`from` = `useClubData().itemActions`), kept only when the body hands the name on (`handedOn`) — what the
    * argument pass needs to find the factory behind a composable's collaborator.
    */
+  /**
+   * The body passes `local` on: as an argument (`use(name)`), first in an options object written in the call's
+   * parentheses (`use({ name })`), later in one (`use({ a, name })`), or under a key (`use({ key: name })`). A bare
+   * `{name}` (a JSX child, a block) is no hand-on.
+   */
+  const handedOn = (local: string): boolean => {
+    const name = escapeRegex(local);
+    return new RegExp(`(?:[(,]|\\(\\s*\\{|[\\w$'"\\]]\\s*:)\\s*${name}\\s*[,)}]`).test(body.text);
+  };
   const bindDestructured = (pattern: Node | null, declarator: readonly Node[]): Set<string> => {
     const bound = new Set<string>();
     if (pattern?.type !== "object_pattern") return bound;
@@ -547,7 +556,7 @@ function scanBody(
     for (const p of pattern.namedChildren) {
       const local = p.type === "shorthand_property_identifier_pattern" ? p.text : p.type === "pair_pattern" && p.childForFieldName("value")?.type === "identifier" ? p.childForFieldName("value")!.text : null;
       const member = p.type === "shorthand_property_identifier_pattern" ? p.text : p.childForFieldName("key")?.text;
-      if (!local || !member || !/^[\w$]+$/.test(member) || !new RegExp(`(?:[(,{]|[\\w$'"\\]]\\s*:)\\s*${escapeRegex(local)}\\s*[,)}]`).test(body.text)) continue;
+      if (!local || !member || !/^[\w$]+$/.test(member) || !handedOn(local)) continue;
       const entry = { local: { name: local, type: "", from: `${call}.${member}`, destructured: true as const }, annotated: false };
       const list = bindings.get(local);
       if (list) list.push(entry);
