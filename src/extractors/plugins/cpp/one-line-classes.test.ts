@@ -138,3 +138,14 @@ class Pit { Holder<T> cars; };
     expect(a.classes.map((c) => c.name)).toEqual(["Garage", "Car", "Pit"]);
   });
 });
+
+describe.each(Object.entries(readers))("C++ qualified call in a one-line body (%s)", (_reader, read) => {
+  it("mints no stub class for the qualifier (real-repo FP)", () => {
+    const a = read(`class Match {
+ public:
+  void clear_child(int i) { Club::clear_child(3, i); }
+};
+`, "match.h");
+    expect(a.classes.map((c) => c.name)).toEqual(["Match"]);
+  });
+});

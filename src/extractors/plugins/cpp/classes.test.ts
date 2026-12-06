@@ -92,6 +92,9 @@ int Local::value() const {
     expect(outOfLineOwner("Player::~Player() {", "~Player")).toBe("Player");
     expect(outOfLineOwner("std::string helper() {", "helper")).toBeNull();
     expect(outOfLineOwner("static int helper(int x) {", "helper")).toBeNull();
+    // (real-repo FP) a qualified call in a one-line body is a call, not a definition
+    expect(outOfLineOwner("void clear_child(int i) { Chassis::clear_child(3, i); }", "clear_child")).toBeNull();
+    expect(outOfLineOwner("void Car::clear(int i) { Chassis::clear(i); }", "clear")).toBe("Car");
   });
 });
 

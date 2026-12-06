@@ -597,11 +597,14 @@ function newStub(name: string, namespace: string | undefined, first: FunctionInf
  * The scope qualifying the definition of `name` on its declaration line, template
  * arguments left off — `User` in `std::string User::displayName() const {`,
  * `Outer::Inner` in `Outer::Inner::run(`, `Stack` in `Stack<T>::push(` — or null
- * for a plain function. Namespaces in front stay: the caller knows which they are.
+ * for a plain function. Namespaces in front stay: the caller knows which they are. Only the head counts: a
+ * one-line body's `Base::clear(…)` (after the first `{`) is a call, not the definition of a `Base` method.
  */
 export function outOfLineOwner(line: string, name: string): string | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\~]/g, "\\$&");
-  const m = new RegExp(`(?:^|[^\\w:])((?:[A-Za-z_]\\w*(?:<[^<>;()]*>)?\\s*::\\s*)+)${escaped}\\s*\\(`).exec(line);
+  const brace = line.indexOf("{");
+  const head = brace >= 0 ? line.slice(0, brace) : line;
+  const m = new RegExp(`(?:^|[^\\w:])((?:[A-Za-z_]\\w*(?:<[^<>;()]*>)?\\s*::\\s*)+)${escaped}\\s*\\(`).exec(head);
   if (!m) return null;
   const segments = m[1]!.split("::").map((s) => s.replace(/<.*$/s, "").trim()).filter(Boolean);
   return segments.length > 0 ? segments.join("::") : null;
