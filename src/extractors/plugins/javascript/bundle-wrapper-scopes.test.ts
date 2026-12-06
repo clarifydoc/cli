@@ -53,3 +53,21 @@ describe("a nested function's parameter named like the walked function's", () =>
     expect(flow.filter((f) => f.kind === "copy" && f.from.name === "e" && f.to.name === "listeners")).toEqual([]);
   });
 });
+
+/** A top-level class and a wrapper-local function share one name: `new Match()` outside the wrapper is the class. (real-repo FP) */
+describe("a class named like a function local to a bundler's module wrapper", () => {
+  it("is what an instantiation outside the wrapper reaches", async () => {
+    const scan = await scanFiles({
+      "bundle.js": `var Match = class { constructor(players = []) { this.players = players; } };
+function kickoff() { return new Match(["a"]); }
+var wrapPitch = build(((e, t) => { function Match(x, y) { return x; } function lap() { return Match(1, 2); } t.exports = lap; }));
+`,
+    });
+    try {
+      const links = scan.summary.symbolLinks.filter((l) => l.sourceSymbol === "kickoff");
+      expect(links.some((l) => l.targetLine === 1)).toBe(true);
+    } finally {
+      await scan.done();
+    }
+  });
+});

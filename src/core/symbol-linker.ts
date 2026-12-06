@@ -5421,8 +5421,11 @@ function nestedDefinition(
   const held = (c: ScopeNode): boolean => c.parent !== null && !(c.parent.line === c.line && c.parent.endLine === c.endLine);
   const reachable = (c: ScopeNode): boolean => held(c) || !c.fn.localTo || spanHolds(c.fn.localTo, call);
   const candidates = named?.filter((c) => (!c.fn.blockScope || (c.fn.blockScope.line <= call.line && call.line <= c.fn.blockScope.endLine)) && reachable(c));
-  // Every one of the name is such a body's, and the call is outside them all: no function of the file is meant.
-  if (named && candidates?.length === 0 && named.every((c) => !reachable(c) && c.fn.localTo)) return null;
+  // Every one of the name is such a body's, and the call is outside them all: no function of the file is meant —
+  // unless the file also declares a class of that name, which the lookup that follows still reads.
+  if (named && candidates?.length === 0 && named.every((c) => !reachable(c) && c.fn.localTo)) {
+    return analysis.classes.some((c) => c.name === call.name) ? undefined : null;
+  }
   if (!scopes || !candidates?.some((c) => c.parent)) {
     // Every nested one is a block's, out of reach of this site: the top-level function of the name is what it calls.
     const free = named && candidates && call.kind !== "cross-file" && !call.boundLocally ? candidates.filter((c) => !c.parent) : [];
