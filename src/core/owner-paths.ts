@@ -565,6 +565,8 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     const ix = indexes.get(c.filePath);
     if (!ix) continue;
     // Rows of twins on one line (a minified bundle's `e`s) come in column order, one per function.
+    // A row states no column, so the pairing is by position: a plugin that emits the twins' rows in
+    // another order or drops one would shift the ids. A plugin stating `column` must keep the order.
     const taken = new Map<string, number>();
     for (const f of c.functions) {
       const at = ix.functionsAt(f.functionName, f.line);
