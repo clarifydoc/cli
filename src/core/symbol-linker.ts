@@ -8141,11 +8141,11 @@ function resolveCallToDefinitionBody(
             const suffixDef = states.get(parts.slice(i).join(".")) ?? states.get(leafName);
             // No bare entry names the leaf (two classes of the file declare it, as a nested builder's `build` does): the
             // class the call's written path ends in is the declarer, as the deep-qualified tier below reads it.
-            const declarer = !suffixDef && i === parts.length - 1 && parts.length > 2 && severalDeclared(symbolIndex, targetFile, leafName) ? declarerUnderWrittenPath(ctx, targetFile, states, parts, leafName) : undefined;
+            const declarer = !suffixDef && i === parts.length - 1 && parts.length > 2 && severalDeclared(symbolIndex, confirmFile, leafName) ? declarerUnderWrittenPath(ctx, confirmFile, states, parts, leafName) : undefined;
             const found = suffixDef ?? declarer;
             if (!found) continue;
             if (confirmFile === link.targetFile && found.name === link.targetSymbol
-              && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: targetFile, symbol: found.name })) {
+              && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: confirmFile, symbol: found.name })) {
               return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
             }
             break;

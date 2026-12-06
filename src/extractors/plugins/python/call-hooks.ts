@@ -202,9 +202,11 @@ function lambdaParameterNames(lambda: Node): Set<string> {
  */
 function lambdaParameterAt(site: Node, name: string): boolean {
   if (name.includes(".")) return false;
-  for (let p = site.parent; p; p = p.parent) {
+  let child: Node = site;
+  for (let p = site.parent; p; child = p, p = p.parent) {
     if (p.type === "function_definition" || p.type === "class_definition") return false;
-    if (p.type === "lambda" && lambdaParameterNames(p).has(name)) return p.parent?.type !== "assignment";
+    // A default value is evaluated where the lambda is written, outside its body.
+    if (p.type === "lambda" && child.id === p.childForFieldName("body")?.id && lambdaParameterNames(p).has(name)) return p.parent?.type !== "assignment";
   }
   return false;
 }

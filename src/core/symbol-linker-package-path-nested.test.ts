@@ -144,6 +144,15 @@ const BUILDERS: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/c/Scout.java": [
+    "package c;",
+    "public class Scout {",
+    "  void run() {",
+    "    a.Fixtures.Kickoff.builder().name(null).build();",
+    "  }",
+    "}",
+    "",
+  ].join("\n"),
 };
 
 describe("a call through a package path to a nested class", () => {
@@ -193,5 +202,7 @@ describe("a call through a package path to a nested class", () => {
   it("types a builder chain on an imported owner's nested class, as certain as the written path", async () => {
     const links = await run(BUILDERS);
     expect(at(links, "src/b/Referee.java", 5, "Fixtures.Kickoff.builder().name(null).build")).toMatchObject({ targetSymbol: "Fixtures.Kickoff.KickoffBuilder.build", confidence: "EXTRACTED", strategy: "deep-qualified" });
+    // Written through the full package path, the file the path names is the one read for the declarers.
+    expect(at(links, "src/c/Scout.java", 4, "a.Fixtures.Kickoff.builder().name(null).build")).toMatchObject({ targetSymbol: "Fixtures.Kickoff.KickoffBuilder.build", confidence: "EXTRACTED", strategy: "deep-qualified" });
   }, 120_000);
 });

@@ -25,6 +25,8 @@ const FILES: Record<string, string> = {
     "    return k(whistle)",
     "def beside(xs):",
     "    return list(map(lambda referee: whistle(referee), xs))",
+    "def fromDefault(xs):",
+    "    return list(map(lambda referee=referee(): referee, xs))",
     "",
   ].join("\n"),
 };
@@ -46,6 +48,8 @@ describe("Python lambda parameters", () => {
     expect(at("nested", "referee")).toBeUndefined();
     expect(at("bound", "referee")).toBeUndefined();
     // A module function called by its own name beside a lambda that has another parameter still links.
+    // A default value runs where the lambda is written, so its call is the module function's.
+    expect(at("fromDefault", "referee")).toMatchObject({ targetSymbol: "referee" });
     expect(at("beside", "whistle")).toMatchObject({ targetSymbol: "whistle" });
   }, 120_000);
 });
