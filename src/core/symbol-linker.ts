@@ -14645,6 +14645,8 @@ function methodResolutionOrder(ctx: LinkContext, name: string, file: string, dep
     const baseFile = base ? locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root") : null;
     if (base && baseFile) bases.push({ name: base, file: baseFile });
   }
+  // Solidity states the bases most-general first: the last written is the first looked in.
+  if (pluginFor(ctx.languageOf.get(file) as Language)?.rightmostBaseFirst) bases.reverse();
   const lists: Array<Array<{ name: string; file: string }>> = [];
   for (const b of bases) {
     const l = methodResolutionOrder(ctx, b.name, b.file, depth + 1, inner);

@@ -16,4 +16,7 @@ export const solidityManifest: LanguagePluginManifest = {
   // Foundry tests (`Club.t.sol`), scripts (`Deploy.s.sol`) and the `test/` and `script/` folders.
   testFilePatterns: [/\.t\.sol$/, /(?:^|\/)tests?\//],
   testSubjectAffixes: { suffixes: [".t"] },
+  // `contract C is A, B`: bases are contracts, and the right-most one that declares a member answers it.
+  multipleInheritance: true,
+  rightmostBaseFirst: true,
 };

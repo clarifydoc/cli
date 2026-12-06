@@ -2050,6 +2050,11 @@ export interface LanguagePluginManifest {
    */
   multipleInheritance?: boolean;
   /**
+   * With `multipleInheritance`: the base list is linearised right-most first (Solidity `contract C is A, B` takes B's
+   * member before A's), not left-first (Python, C++).
+   */
+  rightmostBaseFirst?: boolean;
+  /**
    * How a call's argument count is judged against a definition of this
    * language (the patch check). Unset: every parameter without a default is
    * required and no more arguments than parameters are accepted.
