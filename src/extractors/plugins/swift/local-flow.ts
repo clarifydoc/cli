@@ -42,10 +42,12 @@ function mergedScope(a: Local, b: Local): Local {
 
 /**
  * Where a binding sits in a body: its line and the line closing the block it is visible in. `next` is the block a
- * statement opens (`if let c = club {`, `for p in squad {`), `enclosing` the one around it (`let`, `guard let`).
+ * statement opens (`if let c = club {`, `for p in squad {`), `enclosing` the one around it (`let`, `guard let`),
+ * `case` the body of the `case` label the position sits in (up to the next `case`/`default` at the same depth or the
+ * switch's closing brace).
  * The block of a body past 200 000 characters is not read: no scope is stated.
  */
-export type Scoper = (pos: number, kind: "next" | "enclosing") => { line?: number; endLine?: number };
+export type Scoper = (pos: number, kind: "next" | "enclosing" | "case") => { line?: number; endLine?: number };
 
 export function blockScoper(code: string, firstLine: number): Scoper {
   if (code.length > 200_000) return () => ({});
@@ -62,8 +64,31 @@ export function blockScoper(code: string, firstLine: number): Scoper {
     }
     return firstLine + lo;
   };
+  /** The last line of the case body whose label holds `pos`; none when the label's colon is not found. */
+  const caseBodyEnd = (pos: number): { endLine?: number } => {
+    let depth = 0;
+    let i = pos;
+    for (; i < clean.length; i++) {
+      const c = clean[i];
+      if (c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") depth--;
+      else if (c === ":" && depth <= 0) break;
+      else if (c === "{" || c === "}") return {};
+    }
+    depth = 0;
+    for (i++; i < clean.length; i++) {
+      const c = clean[i];
+      if (c === "{") depth++;
+      else if (c === "}") {
+        if (depth === 0) return { endLine: lineAt(i) };
+        depth--;
+      } else if (depth === 0 && (c === "c" || c === "d") && !/[\w$.]/.test(clean[i - 1] ?? " ") && /^(?:case|default)\b/.test(clean.slice(i, i + 8))) return { endLine: Math.max(lineAt(pos), lineAt(i) - 1) };
+    }
+    return {};
+  };
   return (pos, kind) => {
     let open = -1;
+    if (kind === "case") return { line: lineAt(pos), ...caseBodyEnd(pos) };
     if (kind === "next") {
       let depth = 0;
       for (let i = pos; i < clean.length; i++) {
@@ -219,7 +244,7 @@ interface Known {
 export function swiftFlowLocals(code: string, known: Known): Local[] {
   const out: Local[] = [];
   const scoper = known.firstLine === undefined ? null : blockScoper(code, known.firstLine);
-  const scope = (pos: number | undefined, kind: "next" | "enclosing"): Partial<Local> => (scoper && pos !== undefined ? scoper(pos, kind) : {});
+  const scope = (pos: number | undefined, kind: "next" | "enclosing" | "case"): Partial<Local> => (scoper && pos !== undefined ? scoper(pos, kind) : {});
   const typeOfExpr = (expr: string): string | null => {
     const e = expr.trim();
     const cast = /\bas[?!]\s*([A-Z][\w.]*)\s*$/.exec(e);
@@ -242,7 +267,12 @@ export function swiftFlowLocals(code: string, known: Known): Local[] {
     }
   }
   // `case let c as Club:`, `case .a(let c as Club)`: the pattern states the type.
-  for (const m of code.matchAll(/\b(?:let|var)\s+([a-z_]\w*)\s+as\s+([A-Z][\w.]*)/g)) out.push({ name: m[1]!, type: m[2]! });
+  // A binding in a `switch` label is visible in its case body only.
+  for (const m of code.matchAll(/\b(?:let|var)\s+([a-z_]\w*)\s+as\s+([A-Z][\w.]*)/g)) {
+    const before = code.slice(code.lastIndexOf("\n", m.index) + 1, m.index);
+    const label = /^\s*(?:@unknown\s+)?case\b[^:]*$/.exec(before);
+    out.push({ name: m[1]!, type: m[2]!, ...(label ? scope(m.index - before.length + before.indexOf("case"), "case") : {}) });
+  }
   // `for p in squad.list()`, `for p in self.repo.players()`: the element of the collection the call is declared to return.
   for (const f of code.matchAll(/\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+([^{\n]+?)\s*(?:\{|$|\bwhere\b)/gm)) {
     const call = callFrom(f[2]!, true);

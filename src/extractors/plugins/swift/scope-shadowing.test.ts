@@ -82,6 +82,24 @@ extension Dugout {
   }
 }
 `,
+    "lib/Referee.swift": `class Match {
+  func isLive() -> Bool { true }
+}
+class Fixture {
+  func rested() {}
+}
+struct Whistle {
+  init(from match: Match) {
+    switch match {
+    case let match as Fixture:
+      match.rested()
+    default:
+      break
+    }
+    let again = match.isLive()
+  }
+}
+`,
     "lib/Renderer.swift": `protocol Renderer {
   func draw(text: String)
 }
@@ -134,7 +152,7 @@ extension Stadium {
     }
     const summary = await loadReportSummary(out);
     const links = summary.symbolLinks
-      .filter((l) => l.sourceFile.startsWith("lib/Stadium+Events") || l.sourceFile === "lib/Squad.swift" || l.sourceFile === "lib/Renderer.swift")
+      .filter((l) => l.sourceFile.startsWith("lib/Stadium+Events") || l.sourceFile === "lib/Squad.swift" || l.sourceFile === "lib/Referee.swift" || l.sourceFile === "lib/Renderer.swift")
       .map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`)
       .sort();
     expect(links).toEqual(expect.arrayContaining([
@@ -146,6 +164,8 @@ extension Stadium {
       "Dugout.report player.isSuspended -> Squad.isSuspended",
       "Dugout.report player.celebrate -> Starter.celebrate",
     ]));
+    expect(links).toContain("Whistle.init match.isLive -> Match.isLive");
+    expect(links).toContain("Whistle.init match.rested -> Fixture.rested");
     expect(links.filter((l) => l.startsWith("Stadium.configure renderer.draw"))).toEqual(["Stadium.configure renderer.draw -> Renderer.draw"]);
   });
 });
@@ -175,6 +195,34 @@ describe("Swift locals state the block they are visible in", () => {
     expect(by.player).toEqual([3, 5]);
     expect(by.inner).toEqual([7, 9]);
     expect(by.kept).toEqual([10, undefined]);
+  });
+
+  it("ends a case binding with its case body: the next case, default or the switch's closing brace", () => {
+    const f = read(
+      [
+        "func f(post: Item) {", // 1
+        "    switch post {", // 2
+        "    case let post as Post:", // 3
+        "        post.tag()", // 4
+        "        switch post.kind {", // 5
+        "        case let draft as Draft:", // 6
+        "            draft.save()", // 7
+        "        default: break", // 8
+        "        }", // 9
+        "    case .page(let page as Page), .leaf(let page as Page):", // 10
+        "        page.render()", // 11
+        "    case let note as Note:", // 12
+        "        note.read()", // 13
+        "    }", // 14
+        "    post.done()", // 15
+        "}", // 16
+        "",
+      ].join("\n"),
+    ).functions[0]!;
+    const by = (f.localTypes ?? []).map((l) => `${l.name}:${l.type}:${l.line}-${l.endLine}`).sort();
+    expect(by).toContain("post:Post:3-9");
+    expect(by).toContain("draft:Draft:6-7");
+    expect(by).toContain("note:Note:12-14");
   });
 
   it("types a construction whose argument holds a URL, an unwrapped one, and a binding on a wrapped condition list", () => {
