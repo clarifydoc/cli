@@ -4640,6 +4640,8 @@ interface NestedScopes {
   nodes: ScopeNode[];
   byFunction: Map<FunctionInfo, ScopeNode>;
   functionsByName: Map<string, ScopeNode[]>;
+  /** The callables by the leaf of their name (`Club.play` under `play`); built on the first `handsDown` reach. */
+  byLeaf?: Map<string, ScopeNode[]>;
   /** Built on the first `spanningNodes` query. */
   index?: { order: Map<ScopeNode, number>; levels: Map<ScopeNode | null, { sorted: ScopeNode[]; maxEnd: number[] }> };
 }
@@ -4758,6 +4760,13 @@ function spanHolds(span: NonNullable<FunctionInfo["localTo"]>, call: CallInfo): 
 }
 
 /**
+ * How many calls from a function declaring an inner helper may lead to the function whose parameter holds it
+ * (`nestedDefinition`): two, or three when a declarer hands the helper's name on as an argument or attribute.
+ */
+const HANDS_DOWN_HOPS = 2;
+const HANDS_DOWN_HOPS_NAMED = 3;
+
+/**
  * The function a bare call names where functions nest in its file: one
  * declared inside the caller (the shallowest), else the one in the innermost
  * scope enclosing the caller — its own siblings, then its parents', then the
@@ -4831,11 +4840,47 @@ function nestedDefinition(
     const scopes = [caller, ...ancestors];
     const handed = (n: ScopeNode): boolean =>
       n.fn.params.some((p) => p.name === call.name || (p.name.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(call.name));
-    // A parameter hands the helper down only through a call of the function holding it from a function declaring the helper
-    // (`parse` calls `validate(report)`); a parameter nothing of the declaring chain calls is its own value.
-    const declarers: ScopeNode[] = [];
-    for (let d = candidates[0]!.parent; d; d = d.parent) declarers.push(d);
-    const handsDown = (n: ScopeNode): boolean => handed(n) && declarers.some((d) => d.fn.calls.some((c) => c.name === n.name));
+    // A parameter hands the helper down only when a function declaring the helper reaches the holder within two calls, through
+    // the file's own functions, by the holder's leaf name (`Browser.show` is called `self:show(…)`; `<Keybind handler={handler} />`
+    // reaches the `useKeybind` that `Keybind` calls); three when a declarer writes the helper's name as an argument or attribute
+    // (`addListener(obj, type, handler)` reaches `startPointer`, which calls `handlePointer`). A parameter the declaring chain
+    // never reaches is its own value (`_build` calls its callback but never hands it on), and a holder further away is no
+    // evidence (`menu` reaches `toggle` reaches `note(index)`, which hands the helper nothing).
+    const leafOf = (s: string): string => s.slice(Math.max(s.lastIndexOf("."), s.lastIndexOf(":"), s.lastIndexOf("#")) + 1);
+    let reached: Set<string> | undefined;
+    const reachedFromDeclarers = (): Set<string> => {
+      if (reached) return reached;
+      reached = new Set();
+      const fileScopes = nestedScopesOf(ctx, analysis)!;
+      const byLeaf = (fileScopes.byLeaf ??= new Map());
+      if (byLeaf.size === 0) {
+        for (const s of fileScopes.nodes) {
+          const list = byLeaf.get(leafOf(s.name));
+          if (list) list.push(s);
+          else byLeaf.set(leafOf(s.name), [s]);
+        }
+      }
+      let level: FunctionInfo[] = [];
+      let handedOn = false;
+      for (let d = candidates[0]!.parent; d; d = d.parent) {
+        level.push(d.fn);
+        handedOn ||= d.fn.calls.some((c) => c.name === call.name && (c.passed === "argument" || c.passed === "attribute"));
+      }
+      for (let hop = 0; hop < (handedOn ? HANDS_DOWN_HOPS_NAMED : HANDS_DOWN_HOPS) && level.length > 0; hop++) {
+        const next: FunctionInfo[] = [];
+        for (const fn of level) {
+          for (const c of fn.calls) {
+            const leaf = leafOf(c.name);
+            if (reached.has(leaf)) continue;
+            reached.add(leaf);
+            for (const s of byLeaf.get(leaf) ?? []) next.push(s.fn);
+          }
+        }
+        level = next;
+      }
+      return reached;
+    };
+    const handsDown = (n: ScopeNode): boolean => handed(n) && reachedFromDeclarers().has(leafOf(n.name));
     if (scopes.some((n) => handsDown(n) || n.fn.calls.some((c) => c.name === factory.name))) return { node: candidates[0]!, confidence: "INFERRED" };
   }
   // A call in a template handler's pseudo-function (`<CollapsedBar@open@660>`, or a `<setup>` call the template wrote) reaching the ONE inner function of that name: a template using what its component's `setup()` returns

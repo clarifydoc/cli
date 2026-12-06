@@ -296,6 +296,75 @@ describe("symbol-linker — nested functions of one name resolve to the nearest 
     expect(links.find((l) => l.sourceSymbol === "deliver" && l.callName === "position")).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
   });
 
+  it("a declarer that hands the helper on as an argument reaches the holder through two calls (real-repo)", () => {
+    // `addKickoff(obj, fn)` declares `handler`, calls `register(…, handler)`; `register` calls `startMatch`, which calls
+    // `playMatch(obj, handler)`, the function that calls its parameter.
+    const script = file("src/kickoff.js", "javascript", {
+      functions: [
+        fn("addKickoff", 1, 5, [call("register", 4), call("handler", 4, { passed: "argument" })]),
+        fn("handler", 2, 2),
+        fn("register", 6, 6, [call("startMatch", 6)], { params: [{ name: "handler", type: null } as never] }),
+        fn("startMatch", 7, 7, [call("playMatch", 7)], { params: [{ name: "handler", type: null } as never] }),
+        fn("playMatch", 8, 8, [call("handler", 8)], { params: [{ name: "handler", type: null } as never] }),
+      ],
+    });
+    expect(from(buildSymbolLinks([script]), "playMatch", "handler")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+
+  it("three calls away without the name handed on is no evidence (real-repo FP)", () => {
+    // `openMenu` reaches `toggle`, which reaches `addNote(index)`: nothing hands `addNote` the `callback` `openMenu` declares.
+    const script = file("src/menu.js", "javascript", {
+      functions: [
+        fn("openMenu", 1, 4, [call("toggle", 3), call("choose", 4)]),
+        fn("callback", 2, 2),
+        fn("toggle", 5, 5, [call("mark", 5)]),
+        fn("mark", 6, 6, [call("addNote", 6)]),
+        fn("addNote", 7, 7, [call("callback", 7)], { params: [{ name: "callback", type: null } as never] }),
+      ],
+    });
+    expect(from(buildSymbolLinks([script]), "addNote", "callback")).toHaveLength(0);
+  });
+
+  it("a JSX component the declarer renders hands the helper to the hook it calls", () => {
+    // `<Scoreboard onKickoff={onKickoff} />` declares `onKickoff` in `FixtureCard`; `Scoreboard` calls `useWhistle({ onKickoff })`.
+    const tsx = file("src/FixtureCard.tsx", "typescript", {
+      functions: [
+        fn("FixtureCard", 1, 6, [call("Scoreboard", 5)]),
+        fn("onKickoff", 2, 2),
+        fn("Scoreboard", 7, 9, [call("useWhistle", 8)], { params: [{ name: "opts", type: null } as never] }),
+        fn("useWhistle", 10, 12, [call("onKickoff", 11)], { params: [{ name: "{ onKickoff }", type: null } as never] }),
+      ],
+    });
+    expect(from(buildSymbolLinks([tsx]), "useWhistle", "onKickoff")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+
+  it("a method call names the holder by its leaf (`self:showSquad(…)`)", () => {
+    // `Club:showMatches` declares `close_dialog` and calls `self:showSquad(item, close_dialog)`; the holder is `Club.showSquad`.
+    const lua = file("club.lua", "lua", {
+      classes: [
+        cls("Club", 1, 20, [
+          fn("showMatches", 2, 6, [call("self.showSquad", 5)]),
+          fn("showSquad", 8, 12, [call("close_dialog", 10)], { params: [{ name: "close_dialog", type: null } as never] }),
+        ]),
+      ],
+      functions: [fn("close_dialog", 3, 3)],
+    });
+    expect(from(buildSymbolLinks([lua]), "Club.showSquad", "close_dialog")[0]).toMatchObject({ targetLine: 3, confidence: "INFERRED" });
+  });
+
+  it("a declarer that calls its own callback never hands it to another function's parameter (real-repo FP)", () => {
+    // `buildRequest` declares and calls `callback`; `restoreState(callback)` calls `loaded`, which calls its own `callback`.
+    const script = file("src/table.js", "javascript", {
+      functions: [
+        fn("buildRequest", 1, 4, [call("callback", 3), call("fire", 4)]),
+        fn("callback", 2, 2),
+        fn("restoreState", 5, 9, [call("callback", 8)], { params: [{ name: "callback", type: null } as never] }),
+        fn("loaded", 6, 8, [call("callback", 7)]),
+      ],
+    });
+    expect(from(buildSymbolLinks([script]), "loaded", "callback")).toHaveLength(0);
+  });
+
   it("links the one inner function to a template's pseudo-caller only (real-repo FP)", () => {
     // `function parse(text) { function position() {} … }` beside `position();` at the top of the script.
     const script = file("src/worker.js", "javascript", {
