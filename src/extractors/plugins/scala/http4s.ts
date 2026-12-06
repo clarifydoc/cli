@@ -864,7 +864,7 @@ function readRelays(code: readonly string[], kept: readonly string[], decls: rea
     if (!ownerAt(d.start)) continue;
     // The router the relay's right side builds and takes a member of (`new ClubRoutes(x, path = "q").routes`): the
     // construction it was built from goes with the call, which the plain mount below would drop as the same key.
-    const direct = builtRouter(rhs);
+    const direct = builtRouter(rhs) ?? blockRouter(rhs);
     if (direct) emit(d.start, direct.callee, "", undefined, direct.made);
     for (const callee of mountCallees(rhs)) emit(d.start, callee, "");
     for (const b of boundRouters(rhs)) emit(d.start, b.callee, "", undefined, b.made);
@@ -883,16 +883,41 @@ function builtRouter(rhs: string): BoundRouter | null {
   return member && args ? { callee: `${made[1]}.${member[1]}`, made: { cls: made[1]!, ...args } } : null;
 }
 
-/**
- * The routers a relay builds in a for-comprehension or a block and applies to the request: `part = new ClubRoutes(x)`,
- * `routes = part.routes`, `resp <- routes(req)` hands `ClubRoutes.routes` on; a binding is a type's member or a call's result.
- */
-function boundRouters(rhs: string): BoundRouter[] {
+/** The `name = value` bindings of a block or for-comprehension, one per line, the first of a name. */
+function bindingsOf(rhs: string): Map<string, string> {
   const bound = new Map<string, string>();
   for (const line of rhs.split("\n")) {
     const m = /^\s*(?:val\s+)?([a-z]\w*)\s*=(?![=>])(.+)$/.exec(line);
     if (m && !bound.has(m[1]!)) bound.set(m[1]!, m[2]!.trim());
   }
+  return bound;
+}
+
+/**
+ * A relay written as a block whose last expression takes a member of a router the block built (`{ val part = new
+ * ClubRoutes(x, path = "q"); part.routes }`), or builds and takes it itself: the member with the construction it came
+ * from, as `builtRouter` reads the one-expression form.
+ */
+function blockRouter(rhs: string): BoundRouter | null {
+  const text = rhs.trim();
+  if (!text.startsWith("{") || closeOfText(text, 0) !== text.length - 1) return null;
+  const inner = text.slice(1, -1);
+  const tail = inner.split("\n").map((l) => l.trim()).filter((l) => l !== "").at(-1) ?? "";
+  const member = /^([a-z]\w*)\.(\w+)$/.exec(tail);
+  if (!member) return builtRouter(tail);
+  const value = bindingsOf(inner).get(member[1]!) ?? "";
+  const made = MADE_BOUND_RE.exec(value);
+  if (!made) return null;
+  const args = argumentsOf(value, made[0].length - 1);
+  return { callee: `${made[1]}.${member[2]}`, ...(args ? { made: { cls: made[1]!, ...args } } : {}) };
+}
+
+/**
+ * The routers a relay builds in a for-comprehension or a block and applies to the request: `part = new ClubRoutes(x)`,
+ * `routes = part.routes`, `resp <- routes(req)` hands `ClubRoutes.routes` on; a binding is a type's member or a call's result.
+ */
+function boundRouters(rhs: string): BoundRouter[] {
+  const bound = bindingsOf(rhs);
   if (bound.size === 0) return [];
   const typeOf = (name: string): string | null => {
     const made = MADE_BOUND_RE.exec(bound.get(name) ?? "");

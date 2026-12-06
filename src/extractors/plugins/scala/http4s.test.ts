@@ -670,6 +670,30 @@ describe("http4s: path constants overridden by named constructor arguments (E-63
     expect(got).toEqual(["GET /named/query", "GET /named/stats", "GET /plain/search", "GET /plain/stats", "POST /named/query/saved", "POST /plain/search/saved"]);
   });
 
+  it("serves a relay written as a block: a construction bound to a name, then a member of it (E-660)", async () => {
+    const relay = (name: string, body: string[], mount: string) => ({
+      [`league/${name}.scala`]: [
+        "package league",
+        ...SCALA_HEAD,
+        `final class ${name}[F[_]](ops: Int) {`,
+        "  def routes: HttpRoutes[F] = {",
+        ...body.map((l) => `    ${l}`),
+        "  }",
+        "}",
+        `object ${name}Server { def app = Router("${mount}" -> new ${name}(1).routes) }`,
+      ].join("\n"),
+    });
+    const got = await paths({
+      ...relay("Bound", ['val part = new MatchSearch[F](ops, "x", searchPath = "query")', "part.routes"], "/bound"),
+      ...relay("Built", ['new MatchSearch[F](ops, "z", searchPath = "find").routes'], "/built"),
+      ...relay("Plain", ['val part = new MatchSearch[F](ops, "y")', "part.routes"], "/plain"),
+    });
+    expect(got).toEqual([
+      "GET /bound/query", "GET /bound/stats", "GET /built/find", "GET /built/stats", "GET /plain/search", "GET /plain/stats",
+      "POST /bound/query/saved", "POST /built/find/saved", "POST /plain/search/saved",
+    ]);
+  });
+
   it("takes a value the call names itself over the apply's", async () => {
     const got = await paths(caller("Direct", "ops, 1, searchPath = \"find\"", "/direct"));
     expect(got).toEqual(["GET /direct/find", "GET /direct/stats", "POST /direct/find/saved"]);
