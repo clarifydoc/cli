@@ -9434,7 +9434,7 @@ function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourc
     : []);
   const holding = spelled.length > 1 ? spelled.filter((f) => f.line <= call.line && call.line <= f.endLine) : spelled;
   if (holding.length !== 1) return null;
-  const callable = holding[0]!;
+  const callable = localsVisibleAt(holding[0]!, call.line);
   let raw: string | undefined;
   const local = callable?.localTypes?.find((l) => l.name === head);
   // Only a type the author wrote on the variable vetoes: one read off a call's return, a destructuring, an element or a
@@ -9554,6 +9554,32 @@ function namesakesByPosition(
 
 /** The FunctionInfo for `sourceSymbol` — a top-level function or a `Class.method`; of overloads, the one holding the line of the call being resolved (`ctx.callAt`). */
 function findEnclosingCallable(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceSymbol: string,
+): FileAnalysis["functions"][number] | null {
+  const found = overloadHolding(ctx, analysis, sourceSymbol);
+  const at = ctx.callAt;
+  return found && at?.symbol === sourceSymbol ? localsVisibleAt(found, at.line) : found;
+}
+
+/**
+ * The callable with only the locals visible at `line`: a local that states the block it is declared in
+ * (`localTypes[].line`/`endLine`) types only a call inside it, so a name declared again in a sibling block
+ * is one binding per call. A callable whose locals state no block is returned as it is.
+ */
+function localsVisibleAt(fn: FunctionRow, line: number): FunctionRow {
+  const types = fn.localTypes;
+  if (!types) return fn;
+  let spans = scopedSpans.get(fn);
+  if (spans === undefined) scopedSpans.set(fn, (spans = types.some((l) => l.line !== undefined || l.endLine !== undefined)));
+  if (!spans) return fn;
+  const visible = types.filter((l) => (l.line === undefined || l.line <= line) && (l.endLine === undefined || line <= l.endLine));
+  return visible.length === types.length ? fn : { ...fn, localTypes: visible };
+}
+const scopedSpans = new WeakMap<object, boolean>();
+
+function overloadHolding(
   ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
@@ -13221,7 +13247,7 @@ function scopedName(
   const perLine =
     at !== undefined &&
     ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) ||
-      !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.localTypes?.some((l) => (l.line !== undefined || l.endLine !== undefined) && nameKey(analysis.language, l.name) === nameLower));
+      !!overloadHolding(ctx, analysis, sourceSymbol)?.localTypes?.some((l) => (l.line !== undefined || l.endLine !== undefined) && nameKey(analysis.language, l.name) === nameLower));
   const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}${perLine ? `\0${at.line}` : ""}`;
   let hit = memo.get(key);
   if (!hit) {
@@ -13244,14 +13270,9 @@ function scopedNameUncached(
   /** Receives one point per branch when the local's initializers type it differently, each typed. */
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
-  const found = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  // `findEnclosingCallable` keeps the locals visible at the call (`FunctionInfo.localTypes[].line`).
+  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const key = nameKey(analysis.language, name);
-  // A local that states the block it is declared in types only a call inside it (`FunctionInfo.localTypes[].line`).
-  const callLine = ctx.callAt?.line;
-  const visible = callLine === undefined || !found?.localTypes?.some((l) => l.line !== undefined || l.endLine !== undefined)
-    ? found?.localTypes
-    : found.localTypes.filter((l) => (l.line === undefined || l.line <= callLine) && (l.endLine === undefined || callLine <= l.endLine));
-  const callable = visible === found?.localTypes ? found : found ? { ...found, localTypes: visible } : null;
   // The first name of a tail reading is a member, not a binding of this function.
   const memberOnly = depth === 0 && ctx.tailHead === name;
   let local = memberOnly ? undefined : callable?.localTypes?.find((l) => nameKey(analysis.language, l.name) === key);

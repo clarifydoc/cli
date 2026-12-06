@@ -1119,8 +1119,12 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   };
   const push = (name: string | null | undefined, rawType: string | null | undefined, init?: Node | null) =>
     pushFact(name, rawType, init ? expressionFact(init) : null, init);
+  // Java: a name declared again in a sibling block under another type is one entry per declaration, each stating the
+  // block it is visible in (`line`/`endLine`); `scope` is the block of the declaration being read.
+  let scope: Node | null = null;
+  let declLine = 0;
   const pushFact = (name: string | null | undefined, rawType: string | null | undefined, fact: ExprFact | null, init?: Node | null) => {
-    if (!name || seen.has(name)) return;
+    if (!name || (seen.has(name) && language !== "java")) return;
     let declared = rawType && rawType !== "var" ? rawType : null;
     if (!declared && fact?.type) declared = fact.type;
     if (!declared && !fact?.qualifier) {
@@ -1165,13 +1169,28 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
         if (base.endsWith(`.${simple}`) && /^(?:[a-z_]\w*\.)+$/.test(base.slice(0, base.length - simple.length))) simple = base;
       }
     }
-    seen.add(name);
     const entry: LocalType = { name, type: simple };
     if (fact?.qualifier) entry.qualifier = fact.qualifier;
+    // A name declared again is one entry per declaration; the same type everywhere is read back to one (below).
+    seen.add(name);
+    if (scope) {
+      entry.line = declLine;
+      entry.endLine = scope.endPosition.row + 1;
+      scoped.push(entry);
+    }
     out.push(entry);
   };
+  const scoped: LocalType[] = [];
   const visit = (n: Node): void => {
+    if (language === "java" && n.type === "catch_formal_parameter") {
+      scope = n.parent?.type === "catch_clause" ? n.parent : null;
+      declLine = n.startPosition.row + 1;
+      const types = n.namedChildren.find((c) => c.type === "catch_type")?.namedChildren ?? [];
+      if (types.length === 1) push(n.childForFieldName("name")?.text, types[0]!.text);
+    }
     if (n.type === "local_variable_declaration" || n.type === "enhanced_for_statement") {
+      scope = language === "java" ? (n.type === "enhanced_for_statement" ? n : enclosingScope(n)) : null;
+      declLine = n.startPosition.row + 1;
       const type = n.childForFieldName("type")?.text;
       if (n.type === "enhanced_for_statement") {
         push(n.childForFieldName("name")?.text, type);
@@ -1223,8 +1242,25 @@ function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
     for (const child of n.children) visit(child);
   };
   visit(body);
+  // Entries state their block only where the name is declared under several types; declared under one type
+  // throughout, a name keeps the one method-wide entry it always had.
+  const byName = new Map<string, LocalType[]>();
+  for (const e of scoped) (byName.get(e.name) ?? byName.set(e.name, []).get(e.name)!).push(e);
+  for (const [name, entries] of byName) {
+    if (entries.some((e) => e.type !== entries[0]!.type || e.qualifier !== entries[0]!.qualifier) || out.some((o) => o.name === name && !scoped.includes(o))) continue;
+    for (const e of entries.slice(1)) out.splice(out.indexOf(e), 1);
+    delete entries[0]!.line, delete entries[0]!.endLine;
+  }
   for (const [name, froms] of fromCalls) if (!seen.has(name)) for (const { from, index, choice, member, argTypes } of froms.values()) out.push({ name, type: "", from, ...(index !== undefined ? { fromIndex: index } : {}), ...(choice !== undefined ? { choice } : {}), ...(member ? { member } : {}), ...(argTypes ? { argTypes } : {}) });
   return out;
+}
+
+/** The block a Java local declaration is visible in: its nearest enclosing block, `for` statement or `switch` group; null where none is found. */
+function enclosingScope(n: Node): Node | null {
+  for (let p = n.parent; p; p = p.parent) {
+    if (/^(?:block|constructor_body|for_statement|enhanced_for_statement|switch_block_statement_group|switch_rule|catch_clause|try_with_resources_statement)$/.test(p.type)) return p;
+  }
+  return null;
 }
 
 /**
