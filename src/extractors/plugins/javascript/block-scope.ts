@@ -1,3 +1,4 @@
+import { verbCallee } from "./call-verb.js";
 import type { Node } from "web-tree-sitter";
 
 /**
@@ -199,10 +200,31 @@ export function parameterShadowedAt(site: Node, name: string): boolean {
   return false;
 }
 
-/** The hook: a bare name by the function's own bindings at the site; a dotted one by its head, a parameter shadowed. */
+/**
+ * True where `fn` is a dependency-injected factory: handed to a call beside a list of dependency names
+ * (`define("club", ["base", "kit"], function (Base, Kit) {…})`, `app.run(["Kit", function (Kit) {…}])`). Its parameters
+ * are the modules the list names, which a file of the project declares: no value the call site passes in.
+ */
+function injectedFactory(fn: Node): boolean {
+  const holder = fn.parent;
+  if (holder?.type === "array") return true;
+  return holder?.type === "arguments" && holder.namedChildren.some((a) => a.type === "array");
+}
+
+/** True where a parameter of a function around `site` is `name`: a value handed in, whichever function it is. */
+function parameterAround(site: Node, name: string): boolean {
+  for (let p = site.parent; p; p = p.parent) if (FUNCTION_BOUNDARIES.has(p.type) && parameterNames(p).has(name)) return !injectedFactory(p);
+  return false;
+}
+
+/**
+ * The hook: a bare name by the function's own bindings at the site (and, for a call through `.call` / `.apply`, the
+ * parameters of every enclosing function: `handler.apply(me, arguments)` in a closure runs the value handed in); a
+ * dotted one by its head, a parameter shadowed.
+ */
 export function boundAtSite(site: Node, name: string): boolean {
   const dot = name.indexOf(".");
-  if (dot < 0) return boundInFunctionAt(site, name);
+  if (dot < 0) return boundInFunctionAt(site, name) || (verbCallee(site) !== null && parameterAround(site, name));
   const head = name.slice(0, dot).replace(/[?!]$/, "");
   return /^[A-Za-z_$][\w$]*$/.test(head) && parameterShadowedAt(site, head);
 }

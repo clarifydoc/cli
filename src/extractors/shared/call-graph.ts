@@ -307,6 +307,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     block?: string;
     /** The plugin's answer to `CallExtractionHooks.receiverReboundAt`. */
     rebound?: boolean;
+    /** The plugin's answer to `CallExtractionHooks.throughVerbAt`. */
+    verb?: boolean;
   }> = [];
   const boundHere = new Set<string>();
   const localHere = new Set<string>();
@@ -332,6 +334,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       if (block) candidates[candidates.length - 1]!.block = block;
     }
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
+    if (!isReference && hooks.throughVerbAt && name.includes(".") && hooks.throughVerbAt(node)) candidates[candidates.length - 1]!.verb = true;
   };
   const addResult = (name: string, node: Node, passed?: "attribute" | "return" | "property", returnedAs?: string, extra?: { libraryOption?: string }) => {
     if (!name) return;
@@ -471,7 +474,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       : c.argCount != null && !hooks.noOverloads ? `${c.name}\0#${c.argCount}${c.argKinds ? `(${c.argKinds.join(",")})` : ""}${typed}` : c.name + typed;
     // A site its own block binds the name of is another claim than one the module's name reaches.
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
-    const seenKey = (c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "");
+    const seenKey = (c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.verb ? "\0verb" : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
@@ -484,6 +487,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.libraryOption) call.libraryOption = c.libraryOption;
     if (c.mapMember) call.mapMember = true;
     if (c.rebound) call.receiverRebound = true;
+    if (c.verb) call.throughVerb = true;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || (ancestorLocals.size > 0 && ancestorLocals.has(c.name)))) call.boundLocally = true;
     if (c.args) call.args = c.args;
     if (c.argCount != null) call.argCount = c.argCount;

@@ -1246,6 +1246,12 @@ export interface CallExtractionHooks {
    */
   receiverReboundAt?(node: Node, name: string): boolean;
   /**
+   * Whether a call is spelled through a function verb (`parent.refresh.apply(this, args)`): the row names the function
+   * value the call runs, held by a member whose owner the site does not state. Sets `CallInfo.throughVerb`, which keeps
+   * the linker from matching a dotted name by its leaf alone.
+   */
+  throughVerbAt?(node: Node): boolean;
+  /**
    * The local names a declaration binds from what a call returns (`const { save } = useClubActions()`,
    * `const [rows, refresh] = useMatches()`): a function the factory hands back, so a name handed on
    * from there (`onClick={save}`) is kept for the factory's module to answer.

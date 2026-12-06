@@ -287,6 +287,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
   // `(this.gadget as GadgetService).buffGadget()`) names its receiver's type.
   receiverTypeOf: (node) => receiverTypeOfCall(node) ?? signalReceiverTypeOfCall(node),
   boundAt: boundAtSite,
+  throughVerbAt: (node) => verbCallee(node) !== null,
   blockFunctionAt,
   argsOf: handedArgs,
   indexOriginOf: (node, name) => (name.includes("[]") ? recordIndexOrigin(node.childForFieldName("function") ?? node) : null),

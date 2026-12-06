@@ -25,6 +25,27 @@ const LIBRARY_HEADS: ReadonlySet<string> = new Set([
   "console", "window", "document", "globalThis", "process", "Buffer", "navigator", "location",
 ]);
 
+/** Node types that end a search for the function a call sits in. */
+const FUNCTION_LIKE: ReadonlySet<string> = new Set(["method_definition", "function_expression", "arrow_function", "function_declaration", "generator_function", "generator_function_declaration"]);
+
+/** What an `apply` list is never: data a method named `apply` is handed, or a function. */
+const NOT_A_LIST: ReadonlySet<string> = new Set([...DATA_ARGUMENT, "object", "arrow_function", "function_expression", "null"]);
+
+/**
+ * True where the call sits in an object literal's method or property function named `name`
+ * (`T() { return T.apply(this, arguments); }`): the plugin lists it as a function of that bare name, and a call row of
+ * the name would reach it, though the bare `T` is what the module imports or declares. A class method is listed by its
+ * qualified name and leaves the bare name to the module.
+ */
+function insideMemberNamed(call: Node, name: string): boolean {
+  for (let p = call.parent; p; p = p.parent) {
+    if (!FUNCTION_LIKE.has(p.type)) continue;
+    if (p.type === "method_definition") return p.parent?.type === "object" && p.childForFieldName("name")?.text === name;
+    return p.parent?.type === "pair" && p.parent.childForFieldName("key")?.text === name;
+  }
+  return false;
+}
+
 /** The function a `.call` / `.apply` call runs, and which verb spells it; null for any other call. */
 export function verbCallee(call: Node): { target: Node; verb: "call" | "apply" } | null {
   if (call.type !== "call_expression") return null;
@@ -44,9 +65,13 @@ export function verbCallee(call: Node): { target: Node; verb: "call" | "apply" }
   if (verb === "apply") {
     const anonymous = first.type === "this" || first.type === "null" || first.text === "undefined" || /^void\s+0$/.test(first.text);
     if (args.length > 2 || (args.length === 1 && !anonymous)) return null;
+    // `store.apply([messageA, messageB], "club")`, `rules.apply({ club }, "kickoff")`: a receiver is no array or object
+    // literal, and an argument list is no string.
+    if (first.type === "array" || first.type === "object" || (args[1] && NOT_A_LIST.has(args[1].type))) return null;
   }
   const head = target.text.split(/\??\./, 1)[0]!;
   if (LIBRARY_HEADS.has(head)) return null;
+  if (target.type === "identifier" && insideMemberNamed(call, target.text)) return null;
   return { target, verb };
 }
 

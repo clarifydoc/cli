@@ -7417,6 +7417,10 @@ function resolveCallUnscoped(
   // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
   if (link && call.globalScope && !declaredGlobally(ctx, link)) link = null;
   if (link && call.jump) link = { ...link, jump: true };
+  // A member chain run through `.call` / `.apply` (`CallInfo.throughVerb`) names a value whose owner the site does not
+  // state: no namesake by leaf alone, and, below the factory's own member (`result.value`), no factory that merely built
+  // its head.
+  if (link && call.throughVerb && call.name.includes(".") && (link.strategy === "unique-global" || link.strategy === "unique-global-blind" || (link.strategy === "factory-via" && call.name.split(".").length > 2))) link = null;
   if (link) {
     const line = accessorTwinLine(ctx, link.targetFile, link.targetSymbol, link.targetLine, call);
     if (line !== link.targetLine) link = { ...link, targetLine: line };

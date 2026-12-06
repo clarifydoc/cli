@@ -78,4 +78,70 @@ export class Club {
       await scan.done();
     }
   });
+
+  /** The shapes a name-only match, a parameter or a same-named method turned into a false link (real-repo FP). */
+  const guarded = {
+    "club.ts": `export class Pitch { refresh() { return 1; } check(x: number) { return x; } }
+export function handler(e: number) { return e; }
+export function whistle(a: number) { return a; }
+export function kit(s: string) { return s; }
+export function createClub() { return { squad: {} }; }
+`,
+    "wrap.js": `import { kit } from "./club";
+export function wrapPitch(parent) {
+  parent.refresh.apply(this, arguments);
+  parent.check.call(this, 1);
+}
+export function onKickoff(handler) {
+  var go = function () { handler.apply(me, arguments); };
+  return go;
+}
+(function (name, whistle) {
+  var run = function () { return whistle.apply(this, arguments); };
+})(1, 2);
+export const league = {
+  kit() { return kit.apply(this, arguments); },
+  other() { return kit.call(this, "x"); },
+};
+function Bench(kind) { return kind; }
+define("squad", ["base", "bench"], function (Base, Bench) {
+  function Reserve() { Bench.call(this, "reserve"); }
+  return Reserve;
+});
+export class Coach {
+  kit(x) { return kit.call(this, x); }
+}
+export function squadTest(club) {
+  club.squad.apply([1, 2], "foo");
+  club.squad.apply({ a: 1 });
+  club.squad.apply(this, "foo");
+}
+`,
+  };
+
+  it("keeps a member chain from linking by its leaf alone, a parameter and a same-named method from linking at all", async () => {
+    const scan = await scanFiles(guarded);
+    try {
+      const reached = scan.summary.symbolLinks.filter((l) => l.sourceFile === "wrap.js").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`);
+      expect(reached.filter((r) => /refresh|check/.test(r))).toEqual([]);
+      expect(reached.filter((r) => /handler|whistle/.test(r))).toEqual([]);
+      expect(reached.filter((r) => /^league\.kit /.test(r) && /club\.ts:kit/.test(r))).toEqual([]);
+      expect(reached).toContain("league.other kit -> club.ts:kit");
+      // A class method is no binding of its name: the import is what its body calls.
+      expect(reached).toContain("Coach.kit kit -> club.ts:kit");
+      // A parameter the dependency list of a factory names is the module, which the project declares.
+      expect(reached).toContain("Reserve Bench -> wrap.js:Bench");
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("reads apply as a method when it is handed a literal receiver or a string", async () => {
+    const [, wrap] = await analyzeEach(guarded);
+    const rows = wrap!.functions.find((f) => f.name === "squadTest")!.calls;
+    expect(rows.some((c) => c.name === "club.squad.apply")).toBe(true);
+    expect(rows.some((c) => c.name === "club.squad")).toBe(false);
+    const through = wrap!.functions.find((f) => f.name === "wrapPitch")!.calls;
+    expect(through.find((c) => c.name === "parent.refresh")?.throughVerb).toBe(true);
+  });
 });

@@ -1541,6 +1541,12 @@ export interface CallInfo {
    */
   receiverRebound?: true;
   /**
+   * The row is spelled through a function verb (`parent.refresh.apply(this, args)`) and names the member chain the call
+   * runs. The chain's owner is not stated, so a dotted name is never linked by its leaf alone (`unique-global`,
+   * `unique-global-blind`) nor to the factory that built its head (`factory-via`).
+   */
+  throughVerb?: true;
+  /**
    * The name is a struct built by a literal, not called (Go `Club{…}`, Rust `Club { … }`): it constructs the
    * struct itself and runs no function of the name — never a `new`/`New` associated function.
    */
