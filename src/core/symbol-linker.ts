@@ -3074,8 +3074,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
-  /** `importedLibraryClassIn`: per file, the type names a single-type library import binds. */
-  importedLibrary?: Map<string, Map<string, boolean>>;
+  /** `importedLibraryClassIn`: the memoized `libraryImportLookup` of this run. */
+  importedLibrary?: (source: FileAnalysis, typeName: string) => boolean;
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
   functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
   /** Per file, the names its classes' methods carry (`directCallMisfit`). */
@@ -5514,16 +5514,10 @@ function buildMemberTypes(
     declOf: (f, n) => declAt.get(memberKey(f, n)),
   });
   // A single-type import of a library class means that class, never a project namesake.
-  const libraryImports = new Map<string, boolean>();
+  const libraryImport = libraryImportLookup((f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f));
   const importedLibraryAt = (typeName: string, consumerFile: string): boolean => {
-    const key = `${consumerFile}\0${typeName}`;
-    let hit = libraryImports.get(key);
-    if (hit === undefined) {
-      const consumer = analysisOf.get(consumerFile);
-      hit = !!consumer && importedLibraryClass(consumer, typeName, (f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f));
-      libraryImports.set(key, hit);
-    }
-    return hit;
+    const consumer = analysisOf.get(consumerFile);
+    return !!consumer && libraryImport(consumer, typeName);
   };
   // A class inside an anonymous namespace (`fileLocal`) is its own file's: the consumer's own one stands, another file's never.
   const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false): string | null =>
@@ -13423,18 +13417,37 @@ function importedLibraryClass(
   });
 }
 
-/** `importedLibraryClass` over the link context, answered once per file and type name. */
+/**
+ * `importedLibraryClass`, answered once per file and type name: the one "a library import binds this name" test every
+ * type-name entry point asks (the injection-point builder, `typeFileForInner`, the constructor tier, Strategy 8's type
+ * argument and the call-site type reads), over whichever class index the caller holds.
+ */
+function libraryImportLookup(
+  declares: (file: string, name: string) => boolean,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+): (source: FileAnalysis, typeName: string) => boolean {
+  const memo = new Map<string, Map<string, boolean>>();
+  return (source, typeName) => {
+    let perFile = memo.get(source.filePath);
+    if (!perFile) memo.set(source.filePath, (perFile = new Map()));
+    let hit = perFile.get(typeName);
+    if (hit === undefined) {
+      hit = importedLibraryClass(source, typeName, declares, filesOf, analysisOf);
+      perFile.set(typeName, hit);
+    }
+    return hit;
+  };
+}
+
+/** `importedLibraryClass` over the link context. */
 function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName: string): boolean {
-  const memo = (ctx.memos.importedLibrary ??= new Map());
-  let perFile = memo.get(source.filePath);
-  if (!perFile) memo.set(source.filePath, (perFile = new Map()));
-  let hit = perFile.get(typeName);
-  if (hit === undefined) {
-    const byFile = analysisByFileOf(ctx);
-    hit = importedLibraryClass(source, typeName, (f, n) => ctx.classAt.has(memberKey(f, n)), (n) => ctx.classFiles.get(n) ?? [], (f) => byFile.get(f));
-    perFile.set(typeName, hit);
-  }
-  return hit;
+  ctx.memos.importedLibrary ??= libraryImportLookup(
+    (f, n) => ctx.classAt.has(memberKey(f, n)),
+    (n) => ctx.classFiles.get(n) ?? [],
+    (f) => analysisByFileOf(ctx).get(f),
+  );
+  return ctx.memos.importedLibrary(source, typeName);
 }
 
 function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
