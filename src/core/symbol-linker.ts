@@ -9398,6 +9398,11 @@ function receiverDeclaredType(
 /** Declared types that stand for any value (a dynamic or inferred receiver): never a library's type. */
 const DYNAMIC_TYPES: ReadonlySet<string> = new Set(["any", "Any", "unknown", "object", "Object", "this", "Self", "self", "var", "auto", "dynamic", "id", "nullptr", "null", "undefined", "void", "Void", "None", "nil"]);
 
+/** The simple names of the type aliases the project declares, built once per run. */
+function aliasNameSet(ctx: LinkContext): Set<string> {
+  return (ctx.aliasNames ??= new Set(ctx.analyses.flatMap((a) => (a.typeAliases ?? []).map((t) => t.name.split(/::|\./).pop()!))));
+}
+
 /**
  * The leaf of the type `head` is DECLARED with where that type is a library's or the language's own: a builtin
  * the plugin lists (`String`, `string_view`) that no project class, alias or typedef spells. Such a receiver
@@ -9428,7 +9433,7 @@ function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourc
   const leaf = raw.replace(/<.*$/s, "").replace(/\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b/g, "").replace(/[&*?!\s]+/g, "").split(/::|\./).pop() ?? "";
   if (!/^[A-Za-z_$][\w$]*$/.test(leaf) || DYNAMIC_TYPES.has(leaf) || !isBuiltinType(leaf, analysis.language as Language)) return null;
   if (ctx.classCatalog.has(leaf)) return null;
-  const aliases = (ctx.aliasNames ??= new Set(ctx.analyses.flatMap((a) => (a.typeAliases ?? []).map((t) => t.name.split(/::|\./).pop()!))));
+  const aliases = aliasNameSet(ctx);
   return aliases.has(leaf) ? null : leaf;
 }
 
@@ -11924,7 +11929,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (!callable) return false;
   const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
-  const aliases = (ctx.aliasNames ??= new Set(ctx.analyses.flatMap((a) => (a.typeAliases ?? []).map((t) => t.name.split(/::|\./).pop()!))));
+  const aliases = aliasNameSet(ctx);
   const renaming = (ctx.renamingMacroNames ??= new Set(ctx.analyses.flatMap((a) => a.renamingMacros ?? [])));
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
   return call.argKinds.some((arg, i) => {

@@ -69,4 +69,20 @@ describe("unique-name guess on a receiver declared with a library type", () => {
     }, "csharp", "src/Desk.cs");
     expect(links).toEqual(["name.ToSlug -> src/Ext.cs::StringExt.ToSlug"]);
   });
+
+  it("C++: a project typedef spelling a builtin leaf keeps the unique-name guess", async () => {
+    const links = await linksOf({
+      "lib/bench.h": "#pragma once\nclass Bench { public: void trim_tail(int n) { len_ -= n; } private: int len_; };\n",
+      "app/desk.cc": [
+        '#include "lib/bench.h"',
+        "typedef Bench string_view;",
+        "bool Strip(Bench& bench, string_view tail) {",
+        "  bench.trim_tail(1);",
+        "  tail.trim_tail(2);",
+        "  return true;",
+        "}",
+      ].join("\n"),
+    }, "cpp", "app/desk.cc");
+    expect(links.filter((l) => l.startsWith("tail."))).toEqual(["tail.trim_tail -> lib/bench.h::Bench.trim_tail"]);
+  });
 });
