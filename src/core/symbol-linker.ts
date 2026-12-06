@@ -10218,7 +10218,11 @@ function chainPoint(
       } finally {
         resolvingPackageCalls.delete(guard);
       }
-      if (link && link.relation === "calls") {
+      // `league.Status(x)` where `Status` is a defined type (`ClassInfo.kind: "type"`): a conversion, its result a `Status`.
+      if (link && (link.relation === "calls" || link.relation === "instantiates") && ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol))?.kind === "type") {
+        point = { typeName: link.targetSymbol, typeFile: link.targetFile, member: "", consumer, container: false };
+        rest = rest.slice(1);
+      } else if (link && link.relation === "calls") {
         point = returnedPoint(ctx, instanceReturn(linkedDef(ctx, link)), link.targetFile, { typeName: "", typeFile: null, consumer });
         rest = rest.slice(1);
       }

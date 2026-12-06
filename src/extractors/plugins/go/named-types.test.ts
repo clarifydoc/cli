@@ -137,6 +137,39 @@ func Report(n int) string {
     }
   });
 
+  it("types a local assigned from the conversion, so its methods link", async () => {
+    const scan = await scanFiles({
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "league/status.go": `package league
+
+type Status int
+
+func (s Status) Label() string { return "open" }
+`,
+      "other/status.go": `package other
+
+type Status struct{ ID int }
+
+func (s Status) Label() string { return "other" }
+`,
+      "app/show.go": `package app
+
+import "example.com/league/league"
+
+func Show(code int) string {
+	s := league.Status(code)
+	return s.Label()
+}
+`,
+    });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "app/show.go");
+      expect(links.map((l) => `${l.callName}>${l.targetFile}:${l.targetSymbol}`)).toEqual(["league.Status>league/status.go:Status", "s.Label>league/status.go:Status.Label"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
   it("is no namesake of a method called through a value", async () => {
     const scan = await scanFiles({
       "go.mod": "module example.com/league\n\ngo 1.22\n",
