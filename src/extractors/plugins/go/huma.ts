@@ -68,44 +68,36 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
   // The top-level function declaring the call at `offset`: the last `func` at a line start before it, a method
   // by its receiver's type too (`(*Club).Register` and `(*Car).Register` are two registrars).
   const funcStarts = [...text.matchAll(/^func\s+(?:\(\s*\w*\s*\*?\s*(\w+)[^)]*\)\s*)?([A-Za-z_]\w*)/gm)].map((m) => ({ at: m.index!, name: m[1] ? `${m[1]}.${m[2]}` : m[2]! }));
-  const registrarAt = (offset: number): string | undefined => {
-    let found: string | undefined;
+  const funcAt = (offset: number): { at: number; name: string } | undefined => {
+    let found: { at: number; name: string } | undefined;
     for (const f of funcStarts) {
       if (f.at > offset) break;
-      found = f.name;
+      found = f;
     }
     return found;
   };
-  // The parameter names of the function declared at `name` (its position in `funcStarts`), receiver excluded.
-  const paramsOf = (offset: number): string[] => {
-    let at = -1;
-    for (let i = 0; i < funcStarts.length && funcStarts[i]!.at <= offset; i++) at = i;
-    if (at < 0) return [];
-    const head = /^func\s+(?:\([^)]*\)\s*)?[A-Za-z_]\w*\s*(?:\[[^\]\n]*\]\s*)?\(/.exec(text.slice(funcStarts[at]!.at, funcStarts[at]!.at + 400));
+  // The parameter names of the function declared at `start`, receiver excluded.
+  const paramsOf = (start: number): string[] => {
+    const head = /^func\s+(?:\([^)]*\)\s*)?[A-Za-z_]\w*\s*(?:\[[^\]\n]*\]\s*)?\(/.exec(text.slice(start, start + 400));
     if (!head) return [];
-    const args = callArgs(text, funcStarts[at]!.at + head[0].length - 1);
+    const args = callArgs(text, start + head[0].length - 1);
     return (args ?? []).map((p) => /^[A-Za-z_]\w*/.exec(p)?.[0] ?? "");
   };
-  // Whether the function holding `offset` assigns `name` before it (`name = strings.ToLower(name)`).
-  const reassigned = (name: string, offset: number): boolean => {
-    let start = 0;
-    for (const f of funcStarts) {
-      if (f.at > offset) break;
-      start = f.at;
-    }
-    return new RegExp(`\\b${escapeRegex(name)}\\s*:?=(?!=)`).test(text.slice(start, offset));
-  };
+  // Whether the function starting at `start` assigns `name` before `offset` (`name = strings.ToLower(name)`).
+  const reassigned = (name: string, start: number, offset: number): boolean =>
+    new RegExp(`\\b${escapeRegex(name)}\\s*:?=(?!=)`).test(text.slice(start, offset));
   const push = (method: string, path: string, handlerArg: string, offset: number, end: number, written: readonly string[]): void => {
     const inline = /^func\s*\(/.test(handlerArg.trim());
-    const registrar = registrarAt(offset);
+    const fn = funcAt(offset);
+    const registrar = fn?.name;
     // A hole that is a parameter of the registrar: its call sites' literals fill it (`registrarHoles`).
     const holes: Array<{ hole: string; param: number }> = [];
-    if (registrar && written.length > 0) {
-      const names = paramsOf(offset);
+    if (fn && written.length > 0) {
+      const names = paramsOf(fn.at);
       for (const name of written) {
         const param = names.indexOf(name);
         // A parameter the registrar reassigns before the path is built holds another value than the call hands it.
-        if (param >= 0 && !reassigned(name, offset) && !holes.some((h) => h.hole === `{${name}}`)) holes.push({ hole: `{${name}}`, param });
+        if (param >= 0 && !reassigned(name, fn.at, offset) && !holes.some((h) => h.hole === `{${name}}`)) holes.push({ hole: `{${name}}`, param });
       }
     }
     routes.push({

@@ -493,6 +493,13 @@ function operatorCall(ctx: BinaryExpressionContext, calls: PatternCallName[], sc
 
 // A `_t` name is a C typedef of a number (`uint16_t`, `size_t`, `int64_t`, `time_t`): `n * 10` on one is arithmetic.
 const NOT_A_CLASS = /^(?:void|char|char8_t|char16_t|char32_t|wchar_t|bool|short|int|long|float|double|signed|unsigned|auto|decltype|iterator|const_iterator|reverse_iterator|vector|list|deque|array|map|set|multimap|multiset|unordered_map|unordered_set|string|wstring|string_view|pair|tuple|optional|variant|function|[A-Za-z_]\w*_t)$/;
+/** The overload keys of the arithmetic types, as `cppOverloadTypeKey` spells them. */
+const ARITHMETIC_KEY = String.raw`u?(?:int|long|short|char)|float|double|boolean`;
+const IS_ARITHMETIC_KEY = new RegExp(`^(?:${ARITHMETIC_KEY})$`);
+/** A pointer to an arithmetic type (`int*`), or a C string `string`. */
+const BUILTIN_POINTER_KEY = new RegExp(String.raw`^(?:${ARITHMETIC_KEY})\*+$|^string$`);
+/** An arithmetic key, a pointer to one up to `**`, or a C string `string`. */
+const BUILTIN_KEY = new RegExp(String.raw`^(?:${ARITHMETIC_KEY})\*{0,2}$|^string$`);
 
 /**
  * The names a parameter or local declaration declares, each as a `Declared`: whether it is a class-typed value (a type
@@ -537,7 +544,7 @@ function describe(seq: string, decl: DeclaratorContext | null, init?: string): D
   const cls = !pointer && !array && !fn && words && !NOT_A_CLASS.test(words) ? words : false;
   const base = /\b(?:auto|decltype)\b/.test(seq) || array || fn ? "?" : cppOverloadTypeKey(pointer ? `${seq} *` : seq);
   // A pointer to a built-in type states its key (`int*`, a C string `string`): it is never the value it points to. Any other pointer states nothing here.
-  const key = pointer && !/^(?:u?(?:int|long|short|char)|float|double|boolean)\*+$|^string$/.test(base) ? "?" : base;
+  const key = pointer && !BUILTIN_POINTER_KEY.test(base) ? "?" : base;
   // `auto it = squad.begin();`: an iterator over what `squad` holds.
   const iterOf = /\bauto\b/.test(seq) && init?.startsWith("=") ? ITERATOR_INIT.exec(init.slice(1))?.[1] : undefined;
   return { cls, key, text: seq, pointer, ...(iterOf ? { iterOf } : {}) };
@@ -1234,7 +1241,7 @@ function builtinKind(scope: Scope, name: string): string | null {
   const seen = scope.declared?.get(name);
   const d = scope.locals.get(name);
   if (!seen || seen.count !== 1 || seen.param || !d || d.cls || d.key === "?" || d.key === "basic_string") return null;
-  return /^(?:u?(?:int|long|short|char)|float|double|boolean)\*{0,2}$|^string$/.test(d.key) ? d.key : null;
+  return BUILTIN_KEY.test(d.key) ? d.key : null;
 }
 
 /** `42` is `int`, `42u` `uint`, `42L`/`42ll` `long`, `42UL`/`42ull` `ulong`: the suffix is the trailing `u`/`l` run (no digit of any base spells either). */
@@ -1316,7 +1323,7 @@ function convertedKind(body: readonly Token[]): string {
         // (`static_cast<Buffer&&>(b)`), which stands for anything.
         const key = cppOverloadTypeKey(text.slice(2, i).join(" "));
         if (/^(?:string|basic_string|string_view)$/.test(key)) return key;
-        return text[0] === "static_cast" && /^(?:u?(?:int|long|short|char)|float|double|boolean)$/.test(key) ? `~${key}` : "?";
+        return text[0] === "static_cast" && IS_ARITHMETIC_KEY.test(key) ? `~${key}` : "?";
       }
     }
     return "?";

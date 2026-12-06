@@ -274,7 +274,7 @@ const INJECTING_CALLS: ReadonlySet<string> = new Set([
 ]);
 
 /** The parameter names and the functions declared in the body of `fn`, read once per function (a bundle's wrapper holds thousands of statements, and every call under it asks). */
-function parametersOnce(fn: Node): Set<string> {
+export function parametersOnce(fn: Node): Set<string> {
   const m = memo(fn);
   let out = m.params.get(fn.id);
   if (!out) m.params.set(fn.id, (out = parameterNames(fn)));

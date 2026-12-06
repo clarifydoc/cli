@@ -271,11 +271,16 @@ function scopedTail(type: string): string {
  * `endLine`), and the type parameters it binds. A head closes at the `>` that balances its `<`, never one inside
  * parentheses (`template<int N = (A > B), class Player>`).
  */
-interface TemplateHead { /** Each parameter's declaration as written (`auto Fn`, `class... A`, `int N = 3`). */ parts: string[]; line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean; /** Every parameter is a plain type parameter (no pack, non-type or template template one), so a name's index is its argument's position. */ positional: boolean }
+export interface TemplateHead { /** Each parameter's declaration as written (`auto Fn`, `class... A`, `int N = 3`). */ parts: string[]; line: number; endLine: number; closeColumn: number; rest: string; names: string[]; nested: boolean; /** Every parameter is a plain type parameter (no pack, non-type or template template one), so a name's index is its argument's position. */ positional: boolean }
 
 /** Every type-parameter name a template head of the file declares (`FileAnalysis.templateParameterNames`). */
 export function templateParameterNamesOf(lines: readonly string[]): string[] {
   return [...new Set(templateHeads(lines).flatMap((h) => h.names))];
+}
+
+/** The template heads `markNonDeducibleTemplates` and `markTemplatedFunctions` read: those binding a type parameter or any other. */
+export function valueTemplateHeads(lines: readonly string[]): TemplateHead[] {
+  return templateHeads(lines, true);
 }
 
 function templateHeads(lines: readonly string[], valueOnly = false): TemplateHead[] {
@@ -321,8 +326,7 @@ function templateHeads(lines: readonly string[], valueOnly = false): TemplateHea
  * array bound the parameter's text drops may deduce it. A member, an explicit specialization and a head separated from its
  * function by a `;`, `{` or `}` are left alone. The same head states `FunctionInfo.templateParameterKinds`.
  */
-export function markNonDeducibleTemplates(lines: readonly string[], fns: readonly FunctionInfo[]): void {
-  const heads = templateHeads(lines, true);
+export function markNonDeducibleTemplates(lines: readonly string[], fns: readonly FunctionInfo[], heads: readonly TemplateHead[] = valueTemplateHeads(lines)): void {
   if (heads.length === 0) return;
   for (const fn of fns) {
     if (fn.name.includes(".")) continue;
@@ -370,8 +374,7 @@ function templateParameterKind(part: string): NonNullable<FunctionInfo["template
  * its own: the head closest before it, with no `;`, `{` or `}` between the head and the function's name. A class template's
  * head is closed off by its `{`, so its methods have none unless they write one.
  */
-export function markTemplatedFunctions(lines: readonly string[], fns: readonly FunctionInfo[]): void {
-  const heads = templateHeads(lines, true);
+export function markTemplatedFunctions(lines: readonly string[], fns: readonly FunctionInfo[], heads: readonly TemplateHead[] = valueTemplateHeads(lines)): void {
   if (heads.length === 0) return;
   for (const fn of fns) if (ownTemplateHead(lines, heads, fn)) fn.templated = true;
 }

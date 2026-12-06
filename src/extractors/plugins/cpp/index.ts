@@ -7,7 +7,7 @@ import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpe
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, markNonDeducibleTemplates, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf } from "./classes.js";
+import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, markNonDeducibleTemplates, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -20,7 +20,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
-import { cppOverloadTypeKey, withoutTypeArguments } from "./arg-kinds.js";
+import { cppOverloadTypeKey, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -251,9 +251,6 @@ function isOverloadConstraint(written: string, defaulted: boolean): boolean {
   if (/\b(?:enable_if|disable_if|constraint)\w*\s*</i.test(written)) return true;
   return defaulted && !/\b(?:integral_constant|bool_constant|true_type|false_type)\b/.test(written) && /^[A-Za-z_][\w:]*<.*(?:::value|_v)>$/s.test(written);
 }
-
-/** A word that may follow a pointer's or reference's sign and belongs to the type. */
-const POINTER_QUALIFIER = /^(?:const|volatile|restrict|__restrict|__restrict__)$/;
 
 /**
  * A word after the last `*` or `&` that is no qualifier is a nullability or lifetime annotation (`char* absl_nonnull`,
@@ -554,8 +551,9 @@ export const cppSpec: RegexLangSpec = {
   // Writes through typed parameters and locals, and the types a free function throws.
   postProcessFunctions: (lines, fns, filePath) => {
     for (const fn of fns) applyEffects(fn, cppMemberEffects(lines, fn, false, false));
-    markNonDeducibleTemplates(lines, fns);
-    markTemplatedFunctions(lines, fns);
+    const heads = valueTemplateHeads(lines);
+    markNonDeducibleTemplates(lines, fns, heads);
+    markTemplatedFunctions(lines, fns, heads);
     if (filePath && isTestFile(filePath, "cpp")) markCppTests(fns);
     return fns;
   },

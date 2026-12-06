@@ -70,6 +70,9 @@ export function withoutTypeArguments(type: string): string {
   return lt >= 0 && gt > lt ? type.slice(0, lt) + type.slice(gt + 1) : type;
 }
 
+/** A word that may follow a pointer's or reference's sign and belongs to the type. */
+export const POINTER_QUALIFIER = /^(?:const|volatile|restrict|__restrict|__restrict__)$/;
+
 /**
  * Whether a parameter written `const Car*` / `Car const *` points to const (true) or to a mutable value (`Car*`, `Car* const`:
  * false); null for anything that is no single-level pointer (`Car`, `const Car&`, `Car**`).
@@ -78,7 +81,7 @@ export function cppPointeeConst(written: string): boolean | null {
   const bare = withoutTypeArguments(written);
   const stars = bare.split("*");
   // One star, and only qualifiers (`const`, `volatile`, `__restrict`) after it.
-  if (stars.length !== 2 || /[&\[]/.test(bare) || /[^\s\w]/.test(stars[1]!) || stars[1]!.split(/\s+/).some((w) => w !== "" && !/^(?:const|volatile|restrict|__restrict|__restrict__)$/.test(w))) return null;
+  if (stars.length !== 2 || /[&\[]/.test(bare) || /[^\s\w]/.test(stars[1]!) || stars[1]!.split(/\s+/).some((w) => w !== "" && !POINTER_QUALIFIER.test(w))) return null;
   return /\bconst\b/.test(stars[0]!);
 }
 

@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { FunctionInfo } from "../../../types/analysis.js";
-import { bindingScopeAt, parameterNames } from "./block-scope.js";
+import { bindingScopeAt, parametersOnce } from "./block-scope.js";
 
 /**
  * `FunctionInfo.localTo`: a function declared in the body of an anonymous function (an AMD `define(function () {…})`,
@@ -62,7 +62,7 @@ function headOf(node: Node | null): Node | null {
 /** Whether a name `head` stands for something outside the wrapper: a name it neither declares nor takes as a parameter, `this`. */
 function outsideWrapper(head: Node, wrapper: Node): boolean {
   if (head.type === "this") return true;
-  return bindingScopeAt(head, head.text, wrapper) !== "inner" && !parameterNames(wrapper).has(head.text);
+  return bindingScopeAt(head, head.text, wrapper) !== "inner" && !parametersOnce(wrapper).has(head.text);
 }
 
 /**
@@ -88,7 +88,7 @@ function handsOut(site: Node, wrapper: Node): boolean {
         if (head === null) return false;
         // A store into one of the wrapper's own parameters (`$scope.load = load`) is a name its caller reads, except the
         // bundler's own slots for a module's value (`t.exports = n`, `e.default = n`).
-        if (head.type === "identifier" && parameterNames(wrapper).has(head.text)) return head.text !== "exports" && !/^[\w$]+\??\.(?:exports|default)(?![\w$])/.test(left?.text ?? "");
+        if (head.type === "identifier" && parametersOnce(wrapper).has(head.text)) return head.text !== "exports" && !/^[\w$]+\??\.(?:exports|default)(?![\w$])/.test(left?.text ?? "");
         return outsideWrapper(head, wrapper);
       }
       case "arguments": {
