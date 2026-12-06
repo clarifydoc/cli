@@ -195,7 +195,7 @@ const MAX_LITERAL_LINES = 60;
 
 /**
  * Calls whose receiver no name spells — `clubs[0].Promote()`, `m["a"].Promote()`, `(&Club{}).Promote()`,
- * `Club{}.Promote()` — which neither front end names. When the receiver's type is known from this file they are added
+ * `Club{}.Promote()`, `(*Club)(nil).Promote()` — which neither front end names. When the receiver's type is known from this file they are added
  * as `<head>[].Promote` (`Club.Promote` for a literal) carrying the type as `receiverType`.
  */
 export function addExpressionReceiverCalls(
@@ -246,6 +246,16 @@ export function addExpressionReceiverCalls(
     // `new(Club).Promote(`
     for (const m of code.matchAll(/(?<![\w.])new\s*\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\)\s*\.\s*([A-Za-z_]\w*)\s*\(/g)) {
       if (namesGoType(m[1])) found.push({ name: `${m[1]}.${m[2]}`, type: m[1]!, column: m.index!, line: ln });
+    }
+    // `(*Club)(nil).Promote(` / `(model.Club)(x).Promote(`: a conversion to a named type, which is the receiver's type.
+    for (const m of code.matchAll(/(?<![\w.)\]])\(\s*\*?\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\)\s*\(/g)) {
+      const open = m.index! + m[0].length - 1;
+      const close = matchingClose(code, open);
+      const after = close >= 0 ? /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(code.slice(close + 1)) : null;
+      // A bare name in parentheses is a type only where it is written as one: a pointer, or a capitalized name.
+      if (after && namesGoType(m[1]) && (m[0].includes("*") || /^(?:[a-z_]\w*\.)?[A-Z]/.test(m[1]!))) {
+        found.push({ name: `${m[1]}.${after[1]}`, type: m[1]!, column: m.index!, line: ln });
+      }
     }
     // `head[...].Promote(` / `a.b[0].Promote(`
     for (const m of code.matchAll(/(?<![\w.)\]])([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[/g)) {

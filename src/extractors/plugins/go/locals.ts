@@ -30,8 +30,12 @@ export interface GoBodyReading {
 const SHORT_DECL_RE = /^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=\s*(.*)$/;
 /** `for k, v := range expr {` / `for v := range expr {`. */
 const RANGE_RE = /^\s*for\s+([A-Za-z_]\w*)\s*(?:,\s*([A-Za-z_]\w*)\s*)?:=\s*range\s+(.+?)\s*\{?\s*$/;
-/** The init statement of an `if` (`if c, ok := m[k]` before its `;`). */
-const IF_INIT_RE = /^\s*if\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=\s*(.+)$/;
+/** The init statement of an `if` or `switch` (`if c, ok := m[k]` before its `;`), after an `else` too. */
+const IF_INIT_RE = /^\s*(?:else\s+)?(?:if|switch)\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=\s*(.+)$/;
+/** A call of a (qualified) name written with type arguments: `pkg.Pick[*Club](xs)`. */
+const GENERIC_CALL_RE = /^\s*[A-Za-z_][\w.]*\s*\[/;
+/** A type switch's guard (`switch v := x.(type) {`): the name is one thing per clause, never a stated type. */
+const TYPE_SWITCH_GUARD_RE = /\.\(\s*type\s*\)\s*\{?\s*$/;
 /** `var a, b T`, `var a T = rhs`, `var a = rhs`. */
 const VAR_DECL_RE = /^\s*var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/;
 /** Any other `:=` on the line — `if v, ok := …;`, `for _, u := range …`, `switch x := v.(type)`. */
@@ -85,6 +89,16 @@ export function extractGoLocalTypes(
   // A name this function or file binds as a value: a qualifier that is one is no package.
   const isValueName = (name: string): boolean =>
     unknown.has(name) || seen.has(name) || shapes.has(name) || params.some((p) => p.name === name) || name === receiver?.name || !!env?.packageVars.has(name);
+  // The names the body writes after a dot, read once, on the first initializer that asks.
+  let members: Set<string> | null = null;
+  const memberNames = (): Set<string> => {
+    if (!members) {
+      members = new Set();
+      for (const raw of bodyLines) for (const m of blankStringLiterals(stripGoComment(raw)).matchAll(/\.\s*([A-Za-z_]\w*)/g)) members.add(m[1]!);
+    }
+    return members;
+  };
+  const isBound = (name: string): boolean => isValueName(name) || fromCalls.has(name) || aliasFroms.has(name) || holderTypes.has(name) || elementFroms.has(name);
   const typed = env ?? { fields: new Map(), packageVars: new Map(), results: new Map() };
   const fromCalls = new Map<string, Set<string>>();
   // A `range` over a field, package variable or call result the body does not type (another file of the package
@@ -198,6 +212,15 @@ export function extractGoLocalTypes(
         const elem = goElementInit(init[2]!, typed, typeOfName);
         if (elem) {
           names.forEach((n, i) => record(n, i === 0 ? elem : null));
+          continue;
+        }
+        // `if p := c.Captain; p != nil {`, `switch q := NewPlayer(); {`: typed like a short declaration, unless the name is
+        // bound already (the initializer then shadows it: left untyped) or the header is a type switch's.
+        // Two shapes stay as read: a generic call with written type arguments (`ErrorsAs[Foul](err)`, whose result type
+        // the library's signature gives), and a name that is also written as a member elsewhere in the body (`desc.exp.Ok()`
+        // beside `if exp := …`), which the linker would then read as that local.
+        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && !GENERIC_CALL_RE.test(init[2]!) && names.every((n) => !isBound(n) && !memberNames().has(n))) {
+          names.forEach((n, i) => recordInit(n, init[2]!, i, names.length));
           continue;
         }
       }
