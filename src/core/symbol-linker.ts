@@ -1869,21 +1869,24 @@ function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
   return out;
 }
 
+/** Lines (and, for an anonymous instance's body, the columns on its first and last lines) a bare call must sit in. */
+type EnclosingSpan = [line: number, endLine: number, column?: number, endColumn?: number];
+
 /**
  * For each method of `enclosed` (see `enclosedMethods`), the span inside which alone a bare call reaches it: the body
  * of the anonymous instance it is a member of where the plugin states one (`FunctionInfo.localTo`; the rest of the
- * method building the instance reaches the class's own namesakes), else the innermost other method of the class written
- * around it (a local `def`).
+ * method building the instance reaches the class's own namesakes; its columns keep out what its first line writes before
+ * the `{`, a constructor argument), else the innermost other method of the class written around it (a local `def`).
  */
-function enclosingSpans(cls: ClassInfo, enclosed: ReadonlySet<FunctionInfo>): Map<FunctionInfo, [number, number]> {
-  const out = new Map<FunctionInfo, [number, number]>();
+function enclosingSpans(cls: ClassInfo, enclosed: ReadonlySet<FunctionInfo>): Map<FunctionInfo, EnclosingSpan> {
+  const out = new Map<FunctionInfo, EnclosingSpan>();
   if (enclosed.size === 0) return out;
   const byLine = [...cls.methods].sort((x, y) => x.line - y.line || y.endLine - x.endLine);
   const stack: FunctionInfo[] = [];
   for (const m of byLine) {
     // A method that ended before this one starts holds none of the later ones.
     while (stack.length > 0 && stack.at(-1)!.endLine < m.line) stack.pop();
-    if (enclosed.has(m) && m.localTo) out.set(m, [m.localTo.line, m.localTo.endLine]);
+    if (enclosed.has(m) && m.localTo) out.set(m, [m.localTo.line, m.localTo.endLine, m.localTo.column, m.localTo.endColumn]);
     else if (enclosed.has(m)) {
       for (let k = stack.length - 1; k >= 0; k--) {
         const holder = stack[k]!;
@@ -1945,14 +1948,14 @@ function plainParamType(type: string): string {
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: [number, number] };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
-  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean, outerNames?: readonly string[], within?: [number, number]): void => {
+  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean, outerNames?: readonly string[], within?: EnclosingSpan): void => {
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
@@ -2005,7 +2008,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const generic = a.classes.filter((c) => (c.typeParameters ?? c.typeParameterNames)?.length);
     for (const cls of a.classes) {
       const enclosed = enclosedMethods(cls);
-      const within = calls?.enclosedMethodsAreLocal ? enclosingSpans(cls, enclosed) : new Map<FunctionInfo, [number, number]>();
+      const within = calls?.enclosedMethodsAreLocal ? enclosingSpans(cls, enclosed) : new Map<FunctionInfo, EnclosingSpan>();
       const outerNames = generic.length > 0 && !flags?.ranked
         ? generic.filter((g) => holdsClass(g, cls)).flatMap((g) => g.typeParameters ?? g.typeParameterNames ?? [])
         : undefined;
@@ -2049,6 +2052,25 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       sitesOf.set(file, sites);
     }
     return sites.get(`${line}\u0000${callName}`) ?? [];
+  };
+  const columnsOf = new Map<string, Map<string, number[]>>();
+  /** The columns of the calls of `callName` on `line` that state one (a link built without `sourceColumn` still has its site's). */
+  const columnsAt = (file: string, line: number, callName: string): readonly number[] => {
+    let byKey = columnsOf.get(file);
+    if (!byKey) {
+      byKey = new Map();
+      columnsOf.set(file, byKey);
+      const a = analysisAt.get(file);
+      for (const fn of a ? [...a.functions, ...a.classes.flatMap((c) => c.methods)] : []) {
+        for (const call of fn.calls) {
+          if (call.column === undefined) continue;
+          const key = `${call.line}\u0000${call.name}`;
+          const had = byKey.get(key) ?? byKey.set(key, []).get(key)!;
+          if (!had.includes(call.column)) had.push(call.column);
+        }
+      }
+    }
+    return byKey.get(`${line}\u0000${callName}`) ?? [];
   };
   /**
    * A call of a route's body (`link.sourceSymbol` `route:…`) reads the enclosing callable's calls, and types its variable
@@ -2398,7 +2420,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // implements a type of its own (`new Iterator { def close() … }` in a class that inherits its `close`).
       const local = list.some((o) => o.within) && /^[A-Za-z_$][\w$]*$/.test(link.callName);
       if (local) {
-        const holds = (o: Overload): boolean => o.file === link.sourceFile && o.within![0] <= link.sourceLine && link.sourceLine <= o.within![1];
+        // On the span's first and last lines the columns decide: `new Post(open(k)) {` calls `open` before the body opens.
+        const holds = (o: Overload): boolean => {
+          const [line, endLine, column, endColumn] = o.within!;
+          const at = link.sourceLine;
+          if (o.file !== link.sourceFile || at < line || at > endLine) return false;
+          if (column === undefined || endColumn === undefined || (at !== line && at !== endLine)) return true;
+          const cols = link.sourceColumn !== undefined ? [link.sourceColumn] : columnsAt(link.sourceFile, at, link.callName);
+          return cols.length === 0 || cols.some((c) => !(at === line && c < column) && !(at === endLine && c >= endColumn));
+        };
         const reach = list.filter((o) => !o.within || holds(o));
         const inner = reach.filter((o) => o.within);
         const deepest = Math.max(...inner.map((o) => o.within![0]));

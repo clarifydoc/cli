@@ -25,7 +25,7 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
   for (const { fn } of owned) if (fn.line > 0 && isParameterless(code.lines[fn.line - 1] ?? "", fn.name)) fn.getter = true;
   const starts = lineStarts(code);
   const instances = anonymousInstances(code, starts);
-  if (instances.length > 0) scopeInstanceMembers(analysis, starts, instances);
+  if (instances.length > 0) scopeInstanceMembers(analysis, code, starts, instances);
   const valued = instances.filter((x) => x.values.size > 0);
   for (const { fn, fields: classFields } of owned) {
     const fields = valued.length > 0 ? withInstanceFields(code, starts, valued, fn, classFields) : classFields;
@@ -88,13 +88,13 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
 
 /**
  * An anonymous instance's body (`new Referee[Int] { … }`): offsets of its `{` and past its `}` in the joined code, the
- * values it declares and the 0-based lines whose `def` starts one of its own members (at its top level).
+ * values it declares and the `def`s that start one of its own members (at its top level), by 0-based line and name.
  */
 interface AnonymousInstance {
   open: number;
   close: number;
   values: ReadonlySet<string>;
-  defLines: ReadonlySet<number>;
+  defs: ReadonlyArray<{ line: number; name: string }>;
 }
 
 /** `new Name`, a type path, with type arguments, constructor arguments and `with` mixins to follow before the body's `{`. */
@@ -114,7 +114,7 @@ function anonymousInstances(code: CodeView, starts: readonly number[]): Anonymou
     const close = open < 0 ? -1 : closeOf(text, open);
     if (close < 0) continue;
     const values = new Set<string>();
-    const defLines = new Set<number>();
+    const defs: Array<{ line: number; name: string }> = [];
     let line = lineOf(starts, open);
     let depth = 0;
     let lineStart = true;
@@ -131,11 +131,14 @@ function anonymousInstances(code: CodeView, starts: readonly number[]): Anonymou
           const head = text.slice(k, k + 200);
           const d = MEMBER_VALUE.exec(head);
           if (d) values.add(d[1]!);
-          else if (MEMBER_DEF.test(head)) defLines.add(line);
+          else {
+            const f = MEMBER_DEF.exec(head);
+            if (f) defs.push({ line, name: f[1]! });
+          }
         }
       }
     }
-    if (values.size > 0 || defLines.size > 0) out.push({ open, close, values, defLines });
+    if (values.size > 0 || defs.length > 0) out.push({ open, close, values, defs });
   }
   return out;
 }
@@ -143,23 +146,36 @@ function anonymousInstances(code: CodeView, starts: readonly number[]): Anonymou
 /** A member value at the start of a line: `val deputy = …`, `private lazy val cache: Cache = …`, `object Codec`. */
 const MEMBER_VALUE = /^(?:(?:private|protected)(?:\[[^\]\n]*\])?[ \t]+|(?:override|final|lazy|implicit)[ \t]+)*(?:val|var|object)[ \t]+([A-Za-z_]\w*)/;
 
-/** A member `def` at the start of a line: `def convert(…)`, `override def close(): Unit`. */
-const MEMBER_DEF = /^(?:(?:private|protected)(?:\[[^\]\n]*\])?[ \t]+|(?:override|final|implicit)[ \t]+)*def[ \t]+[A-Za-z_]/;
+/** A member `def` at the start of a line, and its name: `def convert(…)`, `override def close(): Unit`, `@inline def open`. */
+const MEMBER_DEF = /^(?:(?:private|protected)(?:\[[^\]\n]*\])?[ \t]+|(?:override|final|implicit|abstract|inline)[ \t]+|@[A-Za-z_][\w.]*(?:\([^()\n]*\))?[ \t]+)*def[ \t]+([A-Za-z_]\w*)/;
 
 /**
  * States `FunctionInfo.localTo` on each method whose `def` starts a top-level member of an anonymous instance (the
  * innermost holding it): a bare call reaches it only from inside that instance's body, never from the rest of the method
- * building the instance. A `def` nested in a member is that member's local, which its own span places.
+ * building the instance. A `def` nested in a member is that member's local, which its own span places. A method is
+ * matched by line and name, and only where every `def` of that name on its line is such a member: in
+ * `def ticket(): Gate = new Gate { def close() … }` the `ticket` before the `{` is no member of its own instance.
  */
-function scopeInstanceMembers(analysis: FileAnalysis, starts: readonly number[], instances: readonly AnonymousInstance[]): void {
-  const byLine = new Map<number, AnonymousInstance>();
+function scopeInstanceMembers(analysis: FileAnalysis, code: CodeView, starts: readonly number[], instances: readonly AnonymousInstance[]): void {
+  const byDef = new Map<string, { inner: AnonymousInstance; count: number }>();
   for (const x of instances) {
-    for (const at of x.defLines) if ((byLine.get(at)?.open ?? -1) < x.open) byLine.set(at, x);
+    for (const { line, name } of x.defs) {
+      const key = `${line}\u0000${name}`;
+      const seen = byDef.get(key);
+      if (!seen) byDef.set(key, { inner: x, count: 1 });
+      else {
+        seen.count++;
+        if (seen.inner.open < x.open) seen.inner = x;
+      }
+    }
   }
   for (const cls of analysis.classes) {
     for (const fn of cls.methods) {
-      const inner = byLine.get(fn.line - 1);
-      if (!inner) continue;
+      const member = byDef.get(`${fn.line - 1}\u0000${fn.name}`);
+      if (!member) continue;
+      const named = new RegExp(`\\bdef[ \\t]+${escapeRegex(fn.name)}(?![\\w$])`, "g");
+      if ((code.lines[fn.line - 1] ?? "").match(named)?.length !== member.count) continue;
+      const inner = member.inner;
       const line = lineOf(starts, inner.open);
       const endLine = lineOf(starts, inner.close - 1);
       fn.localTo = { line: line + 1, endLine: endLine + 1, column: inner.open - starts[line]!, endColumn: inner.close - starts[endLine]! };

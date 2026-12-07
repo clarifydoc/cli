@@ -227,6 +227,41 @@ case class NightVault(size: Int) extends Vault with Sealed {
     }
 }
 `,
+  "src/main/scala/league/Kiosk.scala": `package league
+
+trait Barrier {
+  def close(): Unit
+  def open(n: Int): Int
+}
+
+abstract class Post(width: Int) extends Barrier
+
+class Kiosk {
+  def open(n: Int): Int = n
+
+  def serve(): Barrier = {
+    def ticket(): Barrier = new Barrier { def close(): Unit = () }
+    ticket()
+  }
+
+  def tiered(k: Int): Barrier = {
+    val b = new Barrier {
+      @inline def open(n: Int): Int = n + 2
+      def close(): Unit = ()
+    }
+    open(k)
+    b
+  }
+
+  def builder(k: Int): Barrier = {
+    val b = new Post(open(k)) {
+      def close(): Unit = ()
+      def open(n: Int): Int = n + 1
+    }
+    b
+  }
+}
+`,
 };
 
 let scan: Scan;
@@ -266,6 +301,19 @@ describe("Scala anonymous instances and member reads", () => {
   it("reaches an instance's member only from inside the instance, not from the rest of the method building it", () => {
     // `convert(name)` after the instance's body is the class's own method, no longer the instance's override.
     expect(linksOf("Manager.scala", "Manager.sprints")).toEqual(["convert -> Manager.convert:4 EXTRACTED"]);
+  });
+
+  it("reaches a one-line local def building an instance from the method around it", () => {
+    // The instance's `{` and its member share the local def's line: the def is the method's local, no member of its own instance.
+    expect(linksOf("Kiosk.scala", "Kiosk.serve")).toEqual(["ticket -> Kiosk.serve.ticket:14 EXTRACTED"]);
+  });
+
+  it("keeps an annotated member and a constructor argument apart from the instance's body", () => {
+    const open = (caller: string) => linksOf("Kiosk.scala", caller).filter((l) => l.startsWith("open ->"));
+    // `@inline def open` is still the instance's member: `open(k)` after the body is the class's own.
+    expect(open("Kiosk.tiered")).toEqual(["open -> Kiosk.open:11 EXTRACTED"]);
+    // `new Post(open(k)) {`: the argument sits before the body's `{`, so the class's own method is the one it calls.
+    expect(open("Kiosk.builder")).toEqual(["open -> Kiosk.open:11 EXTRACTED"]);
   });
 
   it("takes the inherited method for a bare call no local def is in reach of", () => {
