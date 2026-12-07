@@ -39,8 +39,8 @@ describe("calls recovered from a macro's arguments (E-575)", () => {
       // declaration would give a definition the arity it lacks, so the link stays.
       expect(at("tap", "shoot").length).toBe(1);
       // Decoy: template arguments hold a comma, so `count(std::pair<int, int>(1, 2))` states no count (reading two would pick
-      // `count(int a, int b)`); the call keeps the link it had.
-      expect(at("templated", "count")).toEqual(["int count(int a) EXTRACTED"]);
+      // `count(int a, int b)`); the call may mean either overload, a tie resting where the link was.
+      expect(at("templated", "count")).toEqual(["int count(int a) AMBIGUOUS"]);
     } finally {
       await scan.done();
     }

@@ -1433,6 +1433,13 @@ export interface CallExtractionHooks {
    */
   superStartClass?(head: string): string | null;
   /**
+   * The reading states the argument count of every call it can count (`CallInfo.argCount`), so a call it states none for
+   * (a pack expansion, a macro's arguments, a file read by the regex fallback) may mean any overload of the name: the
+   * overload pass rests its link on one as a tie of them all (`SymbolLink.overloadsFit`, AMBIGUOUS). Unset: a call without
+   * a count keeps the link where the linker put it.
+   */
+  uncountedCallsTie?: boolean;
+  /**
    * Name lookup stops at the class that declares the name (C++: a derived class's `handle` hides every `handle` of its
    * bases): a call whose argument count none of that class's overloads accepts reaches no base's overload, so the linker's
    * overload pass drops it instead of climbing into the supertypes. Unset: the supertypes' overloads stay candidates.

@@ -2035,12 +2035,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let sites = sitesOf.get(file);
     if (!sites) {
       sites = new Map();
-      const record = (fn: FunctionInfo, cls: ClassInfo | null): void => {
-        for (const call of fn.calls) {
-          if (call.argCount === undefined) continue;
+      const uncounted = new Set<string>();
+      uncountedOf.set(file, uncounted);
+      const record = (declared: FunctionInfo, cls: ClassInfo | null): void => {
+        let fn: FunctionInfo | undefined;
+        for (const call of declared.calls) {
           const key = `${call.line}\u0000${call.name}`;
+          if (call.argCount === undefined) {
+            uncounted.add(key);
+            continue;
+          }
           const had = sites!.get(key) ?? sites!.set(key, []).get(key)!;
           const same = (h: Site) => h.call.argCount === call.argCount && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join();
+          fn ??= ctx ? calledTemplateView(ctx, declared) : declared;
           if (!had.some(same)) had.push({ call, fn, cls, file });
         }
       };
@@ -2071,6 +2078,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
     }
     return byKey.get(`${line}\u0000${callName}`) ?? [];
+  };
+  /** Per file, `${line}\0${callName}` of the calls stating no argument count (filled with `sitesOf`). */
+  const uncountedOf = new Map<string, Set<string>>();
+  /**
+   * The tie of every overload in `list`, for a call of the link's name on its line whose arguments the reading could not
+   * count (a pack expansion, a macro's arguments) and that no counted call of the name shares, where the caller's language
+   * says such a call may mean any of them (`calls.uncountedCallsTie`). Undefined otherwise.
+   */
+  const uncountedTie = (list: Overload[], link: SymbolLink): Choice => {
+    if (!callsOf(link.sourceFile)?.uncountedCallsTie || sitesAt(link.sourceFile, link.sourceLine, link.callName).length > 0) return undefined;
+    if (!uncountedOf.get(link.sourceFile)?.has(`${link.sourceLine}\u0000${link.callName}`)) return undefined;
+    const lines = [...new Set(list.map((o) => o.line))];
+    return lines.length > 1 ? { tie: lines.length, lines } : undefined;
   };
   /**
    * A call of a route's body (`link.sourceSymbol` `route:…`) reads the enclosing callable's calls, and types its variable
@@ -2468,7 +2488,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         if (list.length < 2) return;
       }
       touched.add(link);
-      const choice = choose(list, link);
+      const choice = choose(list, link) ?? uncountedTie(list, link);
       if (choice && "none" in choice) {
         // The class's own overloads misfit the arguments: a supertype's that fits takes the call, else a library's does.
         const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
@@ -2517,6 +2537,47 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     links.length = kept;
   }
   return touched;
+}
+
+/**
+ * Whether a local typed by `Name<args>(…)` (`localTypes[].calledAs`) is that call, not a construction: `Name` is a
+ * function or method of the project and no class of it.
+ */
+function calledTemplateLocal(ctx: LinkContext, local: { type: string; calledAs?: string }): boolean {
+  if (!local.calledAs || !local.type) return false;
+  const head = typeHeadName(local.type);
+  return !ctx.classFiles.has(head) && projectCallableNames(ctx).has(head);
+}
+
+/**
+ * What a call written through a namespace (`codec::read(buf)`, a `localTypes[].calledAs`) is declared to return: the free
+ * function {@link functionThroughNamespace} finds for the path, looked up from the caller's namespace outwards. Null where
+ * the text is no such call or no function of the project answers it.
+ */
+function namespacedCallResult(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, consumer: string, text: string): InjectionPoint | null {
+  const m = /^((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(/.exec(text);
+  if (!m) return null;
+  const path = m[1]!.replace(/\s+/g, "").slice(0, -2);
+  const leaf = m[2]!;
+  const call: CallInfo = { name: `${path.split("::").at(-1)}.${leaf}`, kind: "internal", target: null, line: ctx.callAt?.line ?? 0, receiverType: path };
+  const fn = functionThroughNamespace(ctx, analysis, sourceSymbol, call, leaf, true);
+  return fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }) : null;
+}
+
+/**
+ * `fn` with each local {@link calledTemplateLocal} reads as a call written untyped, `calledAs` its `from`: an argument
+ * naming it is typed by what the call returns (`initializedKind`), never as a class named like the function.
+ */
+function calledTemplateView(ctx: LinkContext, fn: FunctionInfo): FunctionInfo {
+  if (!fn.localTypes?.some((l) => l.calledAs)) return fn;
+  let changed = false;
+  const localTypes = fn.localTypes.map((l) => {
+    if (!calledTemplateLocal(ctx, l)) return l;
+    changed = true;
+    const { calledAs, ...rest } = l;
+    return { ...rest, type: "", from: calledAs! };
+  });
+  return changed ? { ...fn, localTypes } : fn;
 }
 
 /** `auto c = Club(3);`: the one initializer of a local, a call written as the construction of a class the project declares. */
@@ -13782,6 +13843,13 @@ function scopedNameUncached(
       const p = initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, init, depth);
       if (!p || !own || nameKey(analysis.language, p.typeName) !== nameKey(analysis.language, own)) return null;
     }
+  }
+  // `auto r = read<Opts>(buf)` where `read` is a project function and no class: what the call is declared to return;
+  // where that types nothing, the type as written (a value of no project class).
+  if (local?.calledAs && !local.qualifier && calledTemplateLocal(ctx, local) && callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).length === 1) {
+    const result = initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.calledAs }, depth)
+      ?? namespacedCallResult(ctx, analysis, sourceSymbol, consumer, local.calledAs);
+    if (result) return result;
   }
   if (local?.from && !local.type && !local.qualifier) {
     // Every call the local is initialized from (one per branch) must agree.

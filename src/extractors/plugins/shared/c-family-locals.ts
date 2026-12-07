@@ -41,6 +41,8 @@ const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
  *   auto* c = dynamic_cast<Coach*>(x);                        → Coach
  *   auto r = repo.find(id);  auto s = Store::open(p);          → `from` the call, typed by its declared return
  *   auto c = Crate(3);                                        → `from`: a construction, or a function's result
+ *   auto r = read<Opts>(buf);                                 → read<Opts>, `calledAs` `read(buf)`: a class template's
+ *                                                               construction, or a function template's result
  *   for (Coach* c : coaches)  catch (const Foul& f)           → Coach, Foul
  *
  * Types are written as the parameters' are (namespaces, `const`, `*` and `&` dropped, template arguments kept).
@@ -63,6 +65,9 @@ export function extractCFamilyLocalTypes(
   const pointerSeen = new Map<string, Set<boolean>>();
   const unknown = new Set<string>();
   const fromCalls = new Map<string, Set<string>>();
+  // Per name, the call each `Name<args>(…)` declaration of it may be (`calledAs`), and the names some other declaration types.
+  const calledAs = new Map<string, string>();
+  const typedOtherwise = new Set<string>();
   // `auto& q = p;`: the name another name was assigned from; `code` is the cleaned text, searched for later assignments.
   const aliasFroms = new Map<string, Set<string>>();
   const aliasBinds = new Map<string, number>();
@@ -100,6 +105,8 @@ export function extractCFamilyLocalTypes(
     }
     const types = seen.get(d.name) ?? seen.set(d.name, new Set()).get(d.name)!;
     types.add(d.type!);
+    if (d.calledAs === undefined) typedOtherwise.add(d.name);
+    else if (!calledAs.has(d.name)) calledAs.set(d.name, d.calledAs);
     (pointerSeen.get(d.name) ?? pointerSeen.set(d.name, new Set()).get(d.name)!).add(!!d.pointer);
   };
 
@@ -275,7 +282,8 @@ export function extractCFamilyLocalTypes(
     }
     if (PRIMITIVES.has(type.split(/[ <]/)[0]!)) continue;
     const pointers = pointerSeen.get(name);
-    out.push({ name, type, ...(pointers?.size === 1 && pointers.has(true) ? { pointer: true as const } : {}) });
+    const called = typedOtherwise.has(name) ? undefined : calledAs.get(name);
+    out.push({ name, type, ...(pointers?.size === 1 && pointers.has(true) ? { pointer: true as const } : {}), ...(called ? { calledAs: called } : {}) });
   }
   for (const name of untold) out.push({ name, type: "" });
   return out;
@@ -291,6 +299,8 @@ interface Declared {
   qualified?: true;
   /** The call that initializes it, when that is all that says its type. */
   from?: string;
+  /** With `type` read off `Name<args>(…)`: that initializer as a call of the function `Name` (`LocalTypes[].calledAs`). */
+  calledAs?: string;
   /** The plain name that initializes it (`auto& q = p`, `= *p`, `= &p`). */
   alias?: string;
   /** A structured binding's position among the names bound from that call's result. */
@@ -379,7 +389,10 @@ function declarator(part: string, typeText: string, needsInit: boolean): Declare
     if (!init.startsWith("=")) return [{ name, type: null }];
     const value = init.slice(1).trim();
     const built = constructedType(value);
-    if (built) return [{ name, type: built }];
+    if (built) {
+      const called = calledTemplate(value);
+      return [{ name, type: built, ...(called ? { calledAs: called } : {}) }];
+    }
     const iterOver = ITERATOR_INIT.exec(value.replace(/;\s*$/, ""))?.[1];
     const from = initializerCall(value);
     if (iterOver) return [{ name, type: null, rangeOver: iterOver, iterator: true, ...(from ? { from } : {}) }];
@@ -499,6 +512,20 @@ function constructedType(value: string): string | null {
   if (!ctor || closing(v, ctor[0].length - 1, ctor[3] === "(" ? ")" : "}") !== v.length - 1) return null;
   if (ctor[3] === "{" ? /^[A-Z]/.test(ctor[1]!.split("::").at(-1)!.trim()) || ctor[2] : ctor[2]) return cFamilyTypeName(ctor[1]! + (ctor[2] ?? ""));
   return null;
+}
+
+/**
+ * `read<Opts>(buf)`, `codec::read<Opts>(buf)`: a template-id called with parentheses, which constructs a class template or
+ * calls a function template — only the project knows which `Name` is. Spelled as `from` spells a call, without the
+ * template arguments (`codec::read(buf)`); null for anything else, for a pointer factory or a cast (their type is the
+ * value's), and for a name under `std::`, which is never the project's function.
+ */
+function calledTemplate(value: string): string | null {
+  const v = value.replace(/;?\s*$/, "");
+  if (POINTER_FACTORIES.test(v) || CASTS.test(v)) return null;
+  const call = /^((?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_]\w*)\s*<[^;()]*>\s*\(/.exec(v);
+  if (!call || /^std\s*::/.test(call[1]!)) return null;
+  return initializerCall(call[1]! + v.slice(call[0].length - 1));
 }
 
 /**
