@@ -2502,12 +2502,28 @@ function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo 
   const chain = analysis ? receiverChainOf(`${chainText}.x`, analysis.language) : null;
   if (!analysis || !chain || chain.length > MAX_RECEIVER_CHAIN + 1) return "?";
   const consumer = site.cls?.name ?? "";
-  const declared = chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0);
+  const declared = chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0)
+    ?? classCallDeclaredType(ctx, analysis, link.sourceFile, chain);
   if (declared) return typeKey(declared.type);
   // A type the declared-type walk cannot reach (the hop's class shares its name with a companion) may still be one the
   // chain walk places: a project class.
   const point = chainPoint(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0, false);
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
+}
+
+/**
+ * A call on a project class itself (`Fixtures.find(id)`, a static method or an `object`'s): the result its method
+ * declares, as written, with the file of the declaration — also a library type (`Query[Club]`), which the walk from
+ * a receiver leaves out. Only where the scope names no value so (the chain walk typed none) and the head is a class
+ * name; a member read without parentheses is no call here, and an overloaded name says nothing (`methodDeclaredReturn`).
+ */
+function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, chain: readonly ChainSegment[]): { type: string; file: string } | null {
+  if (chain.length !== 2) return null;
+  const [head, last] = chain as [ChainSegment, ChainSegment];
+  if (head.call || head.ctor || !last.call || !/^[A-Z]/.test(head.name)) return null;
+  const imported = importedTypeRef(ctx, head.name, sourceFile, analysis.projectId);
+  const typeFile = imported ? imported.typeFile : typeFileFor(ctx, head.name, sourceFile, analysis.projectId);
+  return typeFile ? methodDeclaredReturn(ctx, { typeName: imported?.typeName ?? head.name, typeFile }, last.name) : null;
 }
 
 /**
@@ -13262,7 +13278,19 @@ function returnedPoint(
   const typeName = receiverTypeName(written, (ctx.languageOf.get(declFile) ?? "") as Language);
   if (!typeName) return null;
   const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? (writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root"));
+  if (ref && writtenThroughOtherPackage(ctx, written, ref)) return null;
   return ref ? { ...ref, member: "", consumer: receiver.consumer, container: false } : null;
+}
+
+/**
+ * A result written with a package path of two or more lowercase segments (`org.example.doors.Gate`) that is not the
+ * package of the project class its last name found (`qualifierFits`): a library's type of that name.
+ */
+function writtenThroughOtherPackage(ctx: LinkContext, written: string, ref: { typeName: string; typeFile: string }): boolean {
+  const head = written.replace(/[<[].*$/s, "").trim();
+  const path = head.split(".");
+  if (path.length < 3 || path[path.length - 1] !== ref.typeName || !path.slice(0, -1).every((s) => /^[a-z_]\w*$/.test(s))) return false;
+  return !qualifierFits(ctx, head, ref.typeFile);
 }
 
 /** Patterns that depend only on a type's name, compiled once per name (none is global: `exec`/`test` keep no state). */
