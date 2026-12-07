@@ -1793,10 +1793,15 @@ export interface CallInfo {
   argKinds?: string[];
   /**
    * The argument labels the call writes, in order, unlabeled arguments left out (Swift `init(frame: f, style: 1)` →
-   * `["frame", "style"]`): the linker keeps the overloads whose parameters carry them (`ParamInfo.argumentLabel ?? name`).
-   * Absent where the call writes none or the language has no labels.
+   * `["frame", "style"]`): the linker keeps the overloads whose parameters carry them in that order
+   * (`ParamInfo.argumentLabel ?? name`, `core/overload-fit.ts`). Absent where the call writes none or the language has no labels.
    */
   argLabels?: string[];
+  /**
+   * The call ends in a closure written after its parentheses (Swift `load(id: 3) { … }`): a parameter past the last label
+   * may be filled without its label. Stated only where the language's labels bind (`LanguagePluginManifest.bindingLabels`).
+   */
+  trailingClosure?: true;
   /**
    * Which arguments are a variable the function declares once as a pointer to a project class, one character per argument:
    * `c` a pointer to const (`const Car* car`), `m` a pointer to a mutable one, `-` any other. Absent when no argument is

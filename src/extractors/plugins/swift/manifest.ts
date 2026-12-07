@@ -24,6 +24,8 @@ export const swiftManifest: LanguagePluginManifest = {
   blockingCalls: /^(?:Thread\.sleep|u?sleep|FileManager\.default\.\w+)$/,
   language: "swift",
   overloadedMembers: true,
+  // `move(by:)` is no call of `move(to:by:)`: labels choose the overload, in order.
+  bindingLabels: true,
   callPathsFromHead: true,
   family: "swift",
   // One module's files share their top-level scope; a directory is the closest evidence.

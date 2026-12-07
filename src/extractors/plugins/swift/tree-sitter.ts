@@ -251,9 +251,72 @@ function stepsOf(node: TSNode): CalleeStep[] {
 }
 
 function callName(node: TSNode, text: string): PatternCallName | null {
+  const implicit = implicitMemberCall(node);
+  if (implicit !== undefined) return implicit;
   const named = calleeName(node, text);
   const suffix = named ? suffixOf(node) : null;
-  return named && suffix ? { ...named, args: argumentsOf(suffix) } : named;
+  return named && suffix ? { ...named, args: argumentsOf(suffix, node) } : named;
+}
+
+/**
+ * `.init(power: 3)`, `.failure(error)`: a member of the type the context expects, never the enclosing type's namesake.
+ * Named through the type the declaration around it states — `let e: Engine = .init(…)`, `var e: Engine? = .init(…)`, a
+ * parameter's default `cfg: Config = .init()`, the declared result of the function or computed property it is returned
+ * from (`-> Stadium { .init(…) }`) — as `Engine.init`, and `self = .init(…)` as `self.init`; no call where nothing states
+ * it (an argument, a closure's result).
+ * Undefined for any other callee (`.shared.load(` stays the path it reads), and where the grammar reads a local named
+ * `copy` or `consume` as that operator (`copy.update(preset: p)`): the member is the local's.
+ */
+function implicitMemberCall(node: TSNode): PatternCallName | null | undefined {
+  if (node.parent?.type === "consume_expression") return undefined;
+  const callee = node.namedChild(0);
+  const member = callee?.type === "prefix_expression" && callee.namedChildCount === 1 ? callee.namedChild(0) : null;
+  if (member?.type !== "simple_identifier" || !callee!.text.startsWith(".")) return undefined;
+  const suffix = suffixOf(node);
+  if (!suffix || suffix.subscript) return null;
+  // `self = .init(…)`, an initializer handing over to another of its type: `self.init(…)`.
+  const assigned = node.parent?.type === "assignment" && node.parent.namedChild(0)?.text === "self";
+  if (assigned) return member.text === "init" ? { ...call("self.init", "init", callee!), args: argumentsOf(suffix, node) } : null;
+  const type = contextType(node);
+  return type ? { ...call(`${type}.${member.text}`, member.text, callee!), args: argumentsOf(suffix, node) } : null;
+}
+
+/**
+ * The type a value's declaration states: the annotation of the property it initializes, the parameter it defaults, or the
+ * result of the function or computed property that returns it.
+ */
+function contextType(value: TSNode): string | null {
+  const parent = value.parent;
+  let declared: TSNode | null | undefined;
+  if (parent?.type === "property_declaration") declared = annotationOf(parent);
+  else if (value.previousNamedSibling?.type === "parameter") declared = namedChildren(value.previousNamedSibling).at(-1);
+  else declared = returnedType(value);
+  if (declared?.type === "optional_type") declared = declared.namedChild(0);
+  if (declared?.type !== "user_type") return null;
+  const name = declared.text.replace(/<.*$/s, "");
+  return /^[A-Z]\w*(?:\.[A-Z]\w*)*$/.test(name) ? name : null;
+}
+
+const annotationOf = (property: TSNode): TSNode | null | undefined => namedChildren(property).find((c) => c.type === "type_annotation")?.namedChild(0);
+
+/**
+ * The declared result type of the function or computed property `value` is returned from: by `return`, or as the one
+ * statement of the body. Null inside a closure, an initializer, or where no result is written.
+ */
+function returnedType(value: TSNode): TSNode | null | undefined {
+  const parent = value.parent;
+  const returned = parent?.type === "control_transfer_statement" && parent.child(0)?.type === "return";
+  const sole = parent?.type === "statements" && parent.namedChildCount === 1 && (parent.parent?.type === "function_body" || parent.parent?.type === "computed_property");
+  if (!returned && !sole) return null;
+  for (let at = parent!.parent; at; at = at.parent) {
+    if (at.type === "computed_property") return at.parent?.type === "property_declaration" ? annotationOf(at.parent) : null;
+    if (at.type === "function_declaration") {
+      for (let i = 0; i + 1 < at.childCount; i++) if (at.child(i)!.type === "->") return at.child(i + 1);
+      return null;
+    }
+    if (at.type === "lambda_literal" || at.type === "init_declaration" || TYPES.has(at.type)) return null;
+  }
+  return null;
 }
 
 /**
@@ -261,9 +324,10 @@ function callName(node: TSNode, text: string): PatternCallName | null {
  * `init(coder:)`. Approximate: a default value, a variadic or a result-builder closure may make a declaration take more
  * or fewer than the parameters it lists, so the count chooses among overloads and never refuses a call.
  */
-function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }): CallArguments {
+function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }, node: TSNode): CallArguments {
   const labels: string[] = [];
-  let count = suffix.trailing ? 1 : 0;
+  const trailing = suffix.trailing || trailsAfterEffects(node);
+  let count = trailing ? 1 : 0;
   for (let i = 0; i < (suffix.args?.namedChildCount ?? 0); i++) {
     const arg = suffix.args!.namedChild(i)!;
     if (arg.type !== "value_argument") continue;
@@ -271,7 +335,20 @@ function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }): CallAr
     const label = namedChildren(arg).find((c) => c.type === "value_argument_label")?.text;
     if (label) labels.push(label);
   }
-  return { argCount: count, approximate: true, ...(labels.length ? { argLabels: labels } : {}) };
+  return { argCount: count, approximate: true, ...(labels.length ? { argLabels: labels } : {}), ...(trailing ? { trailing: true as const } : {}) };
+}
+
+/**
+ * `try await wait(of: u) { … }`: the grammar hangs the closure on a call of the `try`/`await` expression around the call,
+ * whose own suffix holds no parentheses; the closure is the call's trailing argument.
+ */
+function trailsAfterEffects(node: TSNode): boolean {
+  let at = node;
+  while (at.parent && (at.parent.type === "try_expression" || at.parent.type === "await_expression")) at = at.parent;
+  const outer = at === node ? null : at.parent;
+  if (outer?.type !== "call_expression" || outer.namedChild(0)?.id !== at.id) return false;
+  const suffix = suffixOf(outer);
+  return !!suffix && !suffix.args && suffix.trailing;
 }
 
 function calleeName(node: TSNode, text: string): PatternCallName | null {

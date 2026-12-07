@@ -20,8 +20,11 @@ export interface FitDef {
   requirement?: boolean;
 }
 
-/** What a call states: its argument count where known and the labels it writes. */
-export interface FitCall { count?: number; labels?: readonly string[] }
+/**
+ * What a call states: its argument count where known, the labels it writes in order (`[]` for a call writing none, where
+ * the language's labels bind), and whether a trailing closure is among its arguments (`trailing`, stated with the labels).
+ */
+export interface FitCall { count?: number; labels?: readonly string[]; trailing?: boolean }
 
 /** The fewest and most arguments a definition accepts (any number past a variadic parameter; a `phantom` parameter counts for neither). */
 export function arityOf(params: readonly FitParam[], variadic: boolean | undefined): { min: number; max: number } {
@@ -46,7 +49,35 @@ function typeSignature(def: FitDef): string | null {
 function accepts(def: FitDef, call: FitCall): boolean {
   const own = def.min === undefined || def.max === undefined ? arityOf(def.params, def.variadic) : { min: def.min, max: def.max };
   if (call.count !== undefined && (call.count < own.min || call.count > own.max)) return false;
-  return (call.labels ?? []).every((l) => def.params.some((p) => (p.argumentLabel ?? p.name) === l));
+  return !call.labels || labelsFit(def, call.labels, call);
+}
+
+/**
+ * Whether the labels a call writes are the definition's, in order (`move(by:)` is no call of `move(to:by:)`, nor
+ * `sign(fee:player:)` of `sign(player:fee:)`): each label names a later parameter (`argumentLabel ?? name`) than the one
+ * before. A parameter passed over is one a call may leave out or fill without a label: `_`, a default, an optional, a
+ * variadic or a phantom one; past the last label also any one a trailing argument fills — with `trailing` stated, only
+ * where the call ends in a trailing closure, else wherever it passes more arguments than labels.
+ */
+function labelsFit(def: FitDef, labels: readonly string[], call: FitCall): boolean {
+  const trailing = call.trailing ?? (call.count === undefined || call.count > labels.length);
+  let next = 0;
+  for (const p of def.params) {
+    if (p.phantom || p.isReceiver) continue;
+    const label = p.argumentLabel ?? p.name;
+    if (next < labels.length && label === labels[next]) {
+      next++;
+      continue;
+    }
+    if (label === "_" || p.variadic || p.optional || p.defaultValue != null) continue;
+    if (next < labels.length || !trailing) return false;
+  }
+  return next === labels.length;
+}
+
+/** The definitions of `group` the call's labels fit in order (`labelsFit`), whatever its argument count. */
+export function overloadsLabelsFit<D extends FitDef>(group: readonly D[], call: FitCall): D[] {
+  return call.labels ? group.filter((d) => labelsFit(d, call.labels!, call)) : [...group];
 }
 
 /**

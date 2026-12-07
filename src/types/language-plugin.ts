@@ -1877,6 +1877,13 @@ export interface LanguagePluginManifest {
    */
   overloadedMembers?: boolean;
   /**
+   * A call's argument labels are part of the name it calls (Swift: `move(by:)` is no call of `move(to:by:)`). The linker
+   * matches a call's labels (`CallInfo.argLabels`, none written being `[]`) to a definition's parameters in order, a
+   * trailing closure (`CallInfo.trailingClosure`) filling one past the last label; it checks a lone definition too, and a
+   * call whose labels fit no definition the plugin states parameters for links to none of them. Leaf data.
+   */
+  bindingLabels?: boolean;
+  /**
    * An extension method (`ParamInfo.isReceiver`) links only from a file that has its declaring file in
    * scope by this language's import rules: the same file, a `using` of its namespace (or `using static`
    * of its class), its own or an enclosing namespace, a project-wide import, an imported project. Needs

@@ -94,20 +94,23 @@ function memberOf(m: RegExpMatchArray): PropertyInfo {
 const PROTOCOL_ONLY_RE = /\b(?:struct|enum|protocol|extension)\b/;
 
 /**
- * `req: Request`, `_ id: UUID`, `for name: String = "x"`, `inout buf: [UInt8]`
+ * `req: Request`, `_ id: UUID`, `for name: String = "x"`, `inout buf: [UInt8]`, `_ scores: Int...` (variadic), `` `for` p: P ``
  * — the parameter's internal name and its type. Without this the default
  * parser drops the type, and a handler's `Request` cannot be told from a
  * value the route binds.
  */
 function parseSwiftParam(paramText: string): ParamInfo | null {
-  const text = paramText.trim();
+  // A keyword written as a name or label (`` `for` plugin: Plugin ``) is that name: the backticks are no part of it.
+  const text = paramText.trim().replace(/`(\w+)`/g, "$1");
   if (!text) return null;
   const m = text.match(/^(?:([a-zA-Z_]\w*)\s+)?([a-zA-Z_]\w*)\s*:\s*(?:(?:inout|borrowing|consuming)\s+)?([^=]+?)\s*(?:=\s*(.+))?$/);
   if (!m) return /^[a-zA-Z_]\w*$/.test(text) ? { name: text, type: null, defaultValue: null } : null;
   // `callback handler: …` is called as `callback:` and read as `handler`; `_ id` takes no label at all.
   // A modifier written before the name (`inout buf: T`, `isolated actor: A`) is no label: the parameter is called by its name.
   const label = m[1] && !/^(?:inout|borrowing|consuming|isolated|sending|__owned|__shared)$/.test(m[1]) ? m[1] : undefined;
-  return { name: m[2]!, type: m[3]!.trim(), defaultValue: m[4]?.trim() ?? null, ...(label && label !== m[2] ? { argumentLabel: label } : {}) };
+  const type = m[3]!.trim();
+  // `_ scores: Int...` takes any number of arguments, none included.
+  return { name: m[2]!, type, defaultValue: m[4]?.trim() ?? null, ...(label && label !== m[2] ? { argumentLabel: label } : {}), ...(type.endsWith("...") ? { variadic: true } : {}) };
 }
 
 /**

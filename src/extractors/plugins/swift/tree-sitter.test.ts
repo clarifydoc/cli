@@ -247,3 +247,41 @@ describe("regex call scan — an own head before a path (real-repo FP)", () => {
     expect(cut("league.relegate")).toBe(true);
   });
 });
+
+describe("Swift reader — an implicit member call (real-repo FP)", () => {
+  const SOURCE = `final class Stadium {
+    init(kit: Kit = .init(color: 1), size: Int) {
+        let away: Kit? = .init(color: 2)
+        squad.enroll(.init(name: "a"))
+        load(.failure(error))
+    }
+    static func make() -> Stadium { .init(size: 3) }
+    init(size: Int) { self = .init(kit: .init(color: 0), size: size) }
+    var kit: Kit { return .init(color: 4) }
+    func list() -> [Kit] { pick(1) { _ in .init(color: 5) } }
+}
+`;
+  const callsOf = (name: string) => readSwift(SOURCE).functions.find((f) => f.name === name)!.calls;
+
+  it("names `.init(…)` through the type the declaration, parameter or result states, never the enclosing type", () => {
+    expect(callsOf("init").map((c) => c.name)).toEqual(["Kit.init", "squad.enroll", "load"]);
+    expect(callsOf("make").map((c) => [c.name, c.argLabels])).toEqual([["Stadium.init", ["size"]]]);
+    expect(callsOf("kit").map((c) => c.name)).toEqual(["Kit.init"]);
+    // an initializer assigning `self` hands over to another initializer of its type
+    expect(readSwift(SOURCE).functions.filter((f) => f.name === "init")[1]!.calls.map((c) => c.name)).toEqual(["self.init"]);
+  });
+
+  it("states no call where nothing names the expected type: an argument, a closure's result", () => {
+    expect(callsOf("list").map((c) => c.name)).toEqual(["pick"]);
+  });
+
+  it("keeps a member called on a local named `copy`, which the grammar reads as the operator", () => {
+    const fns = readSwift("struct Table {\n    func moved(by n: Int) -> Table {\n        var copy = self\n        copy.shift(by: n)\n        return copy\n    }\n}\n").functions;
+    expect(fns[0]!.calls.map((c) => c.name)).toEqual(["shift"]);
+  });
+
+  it("states a trailing closure, one the grammar hangs past a `try await` too", () => {
+    const fns = readSwift("final class Board {\n    func go() async throws {\n        load(id: 1) { }\n        save(id: 2)\n        let s = try await settle(of: 3) { $0 }\n    }\n}\n").functions;
+    expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.trailingClosure ?? false])).toEqual([["load", 2, true], ["save", 1, false], ["settle", 2, true]]);
+  });
+});

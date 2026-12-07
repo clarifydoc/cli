@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { overloadsFitting, type FitDef } from "./overload-fit.js";
+import { overloadsFitting, overloadsLabelsFit, type FitDef } from "./overload-fit.js";
 
 const def = (line: number, params: Array<[string, string | null]>, extra: Partial<FitDef> = {}): FitDef => ({ line, params: params.map(([name, type]) => ({ name, type })), ...extra });
 
@@ -20,7 +20,8 @@ describe("overloadsFitting", () => {
   });
 
   it("drops a pick the call's labels do not fit", () => {
-    expect(overloadsFitting(group, { labels: ["n"] }, third).map((d) => d.line)).toEqual([1, 5]);
+    // `cb` before `n` is required and unnamed: only the definition naming `n` first fits, its `cb` left to a trailing argument
+    expect(overloadsFitting(group, { labels: ["n"] }, third).map((d) => d.line)).toEqual([5]);
   });
 
   it("adds the twins of the pick with the same parameter types, and every fitting one for a requirement", () => {
@@ -29,5 +30,37 @@ describe("overloadsFitting", () => {
     const requirement = def(30, [["cb", "(Car) -> Void"]], { requirement: true });
     const body = def(40, [["cb", "(Car) throws -> T"]]);
     expect(overloadsFitting([requirement, body], {}, requirement).map((d) => d.line)).toEqual([30, 40]);
+  });
+});
+
+describe("labels in order", () => {
+  const labelled = (line: number, params: Array<[string, string?, string?]>): FitDef =>
+    ({ line, params: params.map(([name, label, dflt]) => ({ name, type: "Int", ...(label ? { argumentLabel: label } : {}), defaultValue: dflt ?? null })) });
+  // move(to stadium:, by days: = 0) / move(by days:)
+  const moveTo = labelled(1, [["stadium", "to"], ["days", "by", "0"]]);
+  const moveBy = labelled(2, [["days", "by"]]);
+  // sign(player:fee:) / sign(fee:player:)
+  const signPlayer = labelled(3, [["player"], ["fee"]]);
+  const signFee = labelled(4, [["fee"], ["player"]]);
+
+  it("a label names a later parameter than the one before, never one a required parameter stands ahead of", () => {
+    expect(overloadsFitting([moveTo, moveBy], { count: 1, labels: ["by"], trailing: false }).map((d) => d.line)).toEqual([2]);
+    expect(overloadsFitting([moveTo, moveBy], { count: 1, labels: ["to"], trailing: false }).map((d) => d.line)).toEqual([1]);
+    expect(overloadsFitting([signPlayer, signFee], { count: 2, labels: ["fee", "player"], trailing: false }).map((d) => d.line)).toEqual([4]);
+  });
+
+  it("a call writing no label fits only unlabelled or defaulted parameters, or one its trailing closure fills", () => {
+    const row = labelled(5, [["row"]]);
+    const plain = labelled(6, [["x", "_"]]);
+    expect(overloadsFitting([row, plain], { count: 1, labels: [], trailing: false }).map((d) => d.line)).toEqual([6]);
+    expect(overloadsFitting([row], { count: 1, labels: [], trailing: true }).map((d) => d.line)).toEqual([5]);
+    // labels not stated as binding (no `trailing`): a parameter past the last label may take a surplus argument
+    expect(overloadsFitting([row], { count: 1, labels: [] }).map((d) => d.line)).toEqual([5]);
+    expect(overloadsFitting([row], { count: 0, labels: [] })).toEqual([]);
+  });
+
+  it("no definition the labels fit is no fit, whatever the count", () => {
+    expect(overloadsLabelsFit([signPlayer, signFee], { labels: ["club"] })).toEqual([]);
+    expect(overloadsLabelsFit([signPlayer, signFee], { labels: ["player", "fee"] }).map((d) => d.line)).toEqual([3]);
   });
 });
