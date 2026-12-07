@@ -1870,8 +1870,10 @@ function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
 }
 
 /**
- * For each method of `enclosed` (see `enclosedMethods`), the span of the innermost other method of the class written
- * around it: the method that builds the anonymous instance it belongs to, inside which alone a bare call reaches it.
+ * For each method of `enclosed` (see `enclosedMethods`), the span inside which alone a bare call reaches it: the body
+ * of the anonymous instance it is a member of where the plugin states one (`FunctionInfo.localTo`; the rest of the
+ * method building the instance reaches the class's own namesakes), else the innermost other method of the class written
+ * around it (a local `def`).
  */
 function enclosingSpans(cls: ClassInfo, enclosed: ReadonlySet<FunctionInfo>): Map<FunctionInfo, [number, number]> {
   const out = new Map<FunctionInfo, [number, number]>();
@@ -1881,7 +1883,8 @@ function enclosingSpans(cls: ClassInfo, enclosed: ReadonlySet<FunctionInfo>): Ma
   for (const m of byLine) {
     // A method that ended before this one starts holds none of the later ones.
     while (stack.length > 0 && stack.at(-1)!.endLine < m.line) stack.pop();
-    if (enclosed.has(m)) {
+    if (enclosed.has(m) && m.localTo) out.set(m, [m.localTo.line, m.localTo.endLine]);
+    else if (enclosed.has(m)) {
       for (let k = stack.length - 1; k >= 0; k--) {
         const holder = stack[k]!;
         if (holder.line < m.line && m.endLine <= holder.endLine) {
@@ -2326,7 +2329,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * that accepts every count. The link moves onto it (`inheritance`) and the supertype's overloads choose the body. A language
    * whose name lookup stops at the class that declares the name (`calls.hidesInheritedOverloads`) never climbs.
    */
-  const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean): boolean => {
+  const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, pastOwn?: boolean): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
     if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
     if (link.strategy === "direct" && link.callName.includes(".") && !link.callName.startsWith("this.")) return false;
@@ -2345,7 +2348,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return counts.every((n) => n >= min && n <= max) && (!overload || fitsKinds!(overload));
       });
     };
-    const hit = methodAlongAncestors(ctx, owner, link.targetFile, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => !takes(f, sym));
+    // `pastOwn`: no method of the class's own group is in the call's reach (`within`), so the walk starts at its supertypes.
+    const ownGroup = (f: string, sym: string): boolean => !!pastOwn && f === link.targetFile && sym === link.targetSymbol;
+    const hit = methodAlongAncestors(ctx, owner, link.targetFile, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => ownGroup(f, sym) || !takes(f, sym));
     if (!hit || (hit.file === link.targetFile && hit.symbol === link.targetSymbol) || !takes(hit.file, hit.symbol)) return false;
     climbed.add(link);
     link.targetFile = hit.file;
@@ -2388,7 +2393,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // Where the language says so (`calls.enclosedMethodsAreLocal`), a bare call reaches a method written inside
       // another method of the class (an anonymous instance's member) only from inside that method, and there the
       // innermost one comes first: `convert(x)` in one instance's `validate` is that instance's `convert`, never
-      // another instance's nor the class's own. None in reach: the call is no member's.
+      // another instance's nor the class's own. None in reach: the call is a supertype's method of the name, else no member's.
       // An implementation fanned out from an interface onto such a method is no member of the class either: the instance
       // implements a type of its own (`new Iterator { def close() … }` in a class that inherits its `close`).
       const local = list.some((o) => o.within) && /^[A-Za-z_$][\w$]*$/.test(link.callName);
@@ -2399,7 +2404,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const deepest = Math.max(...inner.map((o) => o.within![0]));
         const narrowed = inner.length > 0 ? inner.filter((o) => o.within![0] === deepest) : reach;
         if (narrowed.length === 0) {
-          unfit.add(link);
+          // The class inherits the name (`blow(4)` beside a local `def blow` of another method): the supertype's method is the call's.
+          const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).flatMap((x) => (x.call.argCountApproximate || x.call.argCount === undefined ? [] : [x.call.argCount]));
+          if (climbToSupertype(link, counts, undefined, true)) visit(link);
+          else unfit.add(link);
           return;
         }
         // One left: the link names that line, and keeps it apart from a call of the caller onto another namesake.

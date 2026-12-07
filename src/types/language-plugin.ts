@@ -1362,8 +1362,8 @@ export interface CallExtractionHooks {
   generatorBindsElement?: boolean;
   /**
    * A method written inside another method of its class is that method's own (an anonymous instance's member, a local
-   * `def`): a bare call reaches it only from inside the method written around it, and there before the class's
-   * namesakes (Scala). Unset where such a span is a clause of one function or a method another class is given.
+   * `def`): a bare call reaches it only from inside the instance's body where `FunctionInfo.localTo` states it, else
+   * the method written around it, and there before the class's namesakes (Scala). Unset where such a span is a clause of one function or a method another class is given.
    */
   enclosedMethodsAreLocal?: boolean;
   /**

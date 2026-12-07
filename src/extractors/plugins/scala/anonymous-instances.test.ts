@@ -105,6 +105,33 @@ class Coach {
   def convert(name: String): Int = 0
 }
 `,
+  "src/main/scala/league/Manager.scala": `package league
+
+class Manager {
+  def convert(name: String): Int = name.length
+
+  def sprints(name: String): Drill[Int] = {
+    val drill = new Drill[Int] {
+      def convert(name: String): Int = 2
+      def validate(name: String): Boolean = name.nonEmpty
+    }
+    val n = convert(name)
+    drill
+  }
+}
+
+class Whistle {
+  def blow(n: Int): Int = n
+}
+
+class Linesman extends Whistle {
+  def start(): Int = {
+    def blow(n: Int): Int = n + 1
+    blow(3)
+  }
+  def finish(): Int = blow(4)
+}
+`,
   "src/main/scala/league/Steward.scala": `package league
 
 trait Gate {
@@ -234,6 +261,16 @@ describe("Scala anonymous instances and member reads", () => {
     expect(linksOf("Coach.scala", "Coach.warmup")).toEqual(["convert -> Coach.convert:24 EXTRACTED"]);
     expect(linksOf("Steward.scala", "Steward.north.open")).toEqual(["ticket -> Steward.north.ticket:12 EXTRACTED"]);
     expect(linksOf("Steward.scala", "Steward.south.open")).toEqual(["ticket -> Steward.south.ticket:18 EXTRACTED"]);
+  });
+
+  it("reaches an instance's member only from inside the instance, not from the rest of the method building it", () => {
+    // `convert(name)` after the instance's body is the class's own method, no longer the instance's override.
+    expect(linksOf("Manager.scala", "Manager.sprints")).toEqual(["convert -> Manager.convert:4 EXTRACTED"]);
+  });
+
+  it("takes the inherited method for a bare call no local def is in reach of", () => {
+    expect(linksOf("Manager.scala", "Linesman.start")).toEqual(["blow -> Linesman.start.blow:22 EXTRACTED"]);
+    expect(linksOf("Manager.scala", "Linesman.finish")).toEqual(["blow -> Whistle.blow:17 INFERRED"]);
   });
 
   it("never reaches another instance's member for a value the instance declares itself", () => {

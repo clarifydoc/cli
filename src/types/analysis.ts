@@ -2192,6 +2192,9 @@ export interface FunctionInfo {
    * IIFE): the span of that function, 1-based lines and 0-based columns (the end exclusive). A bare call reaches the
    * function only from inside the span; no function of the file holds it by its own span. JavaScript/TypeScript;
    * absent where the body reads the function's name as a value (stores, returns or hands it on).
+   * On a method: a member of an anonymous instance written inside another method (`new Drill[Int] { def run() … }`),
+   * the span of the instance's body, which the linker reads where the language states `calls.enclosedMethodsAreLocal`
+   * (Scala).
    */
   localTo?: { line: number; endLine: number; column: number; endColumn: number };
   /** The first sentence of its doc comment or docstring, capped (core/doc-comments.ts). Absent when it has none. */
