@@ -2037,6 +2037,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       sites = new Map();
       const uncounted = new Set<string>();
       uncountedOf.set(file, uncounted);
+      const a = analysisAt.get(file);
       const record = (declared: FunctionInfo, cls: ClassInfo | null): void => {
         let fn: FunctionInfo | undefined;
         for (const call of declared.calls) {
@@ -2047,11 +2048,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           }
           const had = sites!.get(key) ?? sites!.set(key, []).get(key)!;
           const same = (h: Site) => h.call.argCount === call.argCount && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join();
-          fn ??= ctx ? calledTemplateView(ctx, declared) : declared;
+          fn ??= ctx && a ? calledTemplateView(ctx, a, cls ? `${cls.name}.${declared.name}` : declared.name, declared) : declared;
           if (!had.some(same)) had.push({ call, fn, cls, file });
         }
       };
-      const a = analysisAt.get(file);
       if (a) {
         for (const fn of a.functions) record(fn, null);
         for (const cls of a.classes) for (const m of cls.methods) record(m, cls);
@@ -2540,39 +2540,77 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
 }
 
 /**
- * Whether a local typed by `Name<args>(…)` (`localTypes[].calledAs`) is that call, not a construction: `Name` is a
- * function or method of the project and no class of it.
+ * Whether a local typed by `Name<args>(…)` (`localTypes[].calledAs`) is that call, not a construction: `Name` is no class
+ * of the project, and the call reaches a free function of the caller's language from the caller ({@link calledTemplateFunction},
+ * else one of no namespace). A namesake method, or a function of a namespace the caller does not reach, leaves the type as written.
  */
-function calledTemplateLocal(ctx: LinkContext, local: { type: string; calledAs?: string }): boolean {
-  if (!local.calledAs || !local.type) return false;
-  const head = typeHeadName(local.type);
-  return !ctx.classFiles.has(head) && projectCallableNames(ctx).has(head);
+function calledTemplateLocal(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, local: { type: string; calledAs?: string }): boolean {
+  if (!local.calledAs || !local.type || ctx.classFiles.has(typeHeadName(local.type))) return false;
+  const m = TEMPLATE_CALL_HEAD.exec(local.calledAs);
+  if (!m) return false;
+  if (calledTemplateFunction(ctx, analysis, sourceSymbol, local.calledAs)) return true;
+  const path = m[1]!.replace(/\s+/g, "").slice(0, -2).replace(/^::/, "");
+  const leaf = m[2]!;
+  const callerNs = callerNamespace(ctx, analysis, sourceSymbol);
+  if (path) return !inLibraryNamespace(analysis.language, path) && namespacedFunctionNamed(ctx, analysis, outwardNames(callerNs, `${path}::${leaf}`));
+  // A bare name a using-declaration claims means what it introduces (resolved above); else the caller's namespaces out to
+  // the global one, its using-directives, and a function of no namespace (a language whose files declare none).
+  const { directives, declared } = namespaceImports(ctx, analysis);
+  if (declared.has(leaf)) return false;
+  return namespacedFunctionNamed(ctx, analysis, [...outwardNames(callerNs, leaf), ...directives.map((d) => `${d.source}::${leaf}`)])
+    || globalFunctionNames(ctx, analysis.language).has(leaf);
 }
 
+/** Whether some free function of the caller's language bears one of the namespace-qualified `candidates` ({@link namespacedFunction}'s index, however many files define it). */
+function namespacedFunctionNamed(ctx: LinkContext, analysis: FileAnalysis, candidates: readonly string[]): boolean {
+  if (!ctx.namespacedFunctions) namespacedFunction(ctx, analysis, []);
+  return candidates.some((c) => !!ctx.namespacedFunctions!.get(`${analysis.language}\0${namespaceKey(c, analysis.language)}`)?.length);
+}
+
+/** `codec::read(buf)`, `read(buf)`: a `localTypes[].calledAs`'s namespace path (with its last `::`) and the function's name. */
+const TEMPLATE_CALL_HEAD = /^((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*\(/;
+
 /**
- * What a call written through a namespace (`codec::read(buf)`, a `localTypes[].calledAs`) is declared to return: the free
- * function {@link functionThroughNamespace} finds for the path, looked up from the caller's namespace outwards. Null where
- * the text is no such call or no function of the project answers it.
+ * The project free function a call `Name<args>(…)` (a `localTypes[].calledAs`) names, looked up as the compiler does from
+ * the caller ({@link functionThroughNamespace}): a qualified name from the caller's namespace outwards, a bare one in the
+ * caller's namespaces, its using-directives or the one using-declaration of the name. Null where no function of the
+ * caller's language answers it.
  */
-function namespacedCallResult(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, consumer: string, text: string): InjectionPoint | null {
-  const m = /^((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(/.exec(text);
+function calledTemplateFunction(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, text: string): { file: string; def: SymbolDef } | null {
+  const m = TEMPLATE_CALL_HEAD.exec(text);
   if (!m) return null;
   const path = m[1]!.replace(/\s+/g, "").slice(0, -2);
   const leaf = m[2]!;
-  const call: CallInfo = { name: `${path.split("::").at(-1)}.${leaf}`, kind: "internal", target: null, line: ctx.callAt?.line ?? 0, receiverType: path };
-  const fn = functionThroughNamespace(ctx, analysis, sourceSymbol, call, leaf, true);
-  return fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }) : null;
+  const call: CallInfo = path
+    ? { name: `${path.split("::").at(-1)}.${leaf}`, kind: "internal", target: null, line: ctx.callAt?.line ?? 0, receiverType: path }
+    : { name: leaf, kind: "internal", target: null, line: ctx.callAt?.line ?? 0 };
+  return functionThroughNamespace(ctx, analysis, sourceSymbol, call, leaf, !!path);
+}
+
+/** Names the free functions of `language` bear that declare no namespace (`LinkMemos.globalFunctionNames`). */
+function globalFunctionNames(ctx: LinkContext, language: string): Set<string> {
+  const memo = (ctx.memos.globalFunctionNames ??= new Map<string, Set<string>>());
+  let names = memo.get(language);
+  if (!names) {
+    names = new Set();
+    for (const a of ctx.analyses) {
+      if (a.language !== language || a.declaredNamespace) continue;
+      for (const f of a.functions) if (!f.namespace && !f.name.includes(".")) names.add(f.name);
+    }
+    memo.set(language, names);
+  }
+  return names;
 }
 
 /**
  * `fn` with each local {@link calledTemplateLocal} reads as a call written untyped, `calledAs` its `from`: an argument
  * naming it is typed by what the call returns (`initializedKind`), never as a class named like the function.
  */
-function calledTemplateView(ctx: LinkContext, fn: FunctionInfo): FunctionInfo {
+function calledTemplateView(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, fn: FunctionInfo): FunctionInfo {
   if (!fn.localTypes?.some((l) => l.calledAs)) return fn;
   let changed = false;
   const localTypes = fn.localTypes.map((l) => {
-    if (!calledTemplateLocal(ctx, l)) return l;
+    if (!calledTemplateLocal(ctx, analysis, sourceSymbol, l)) return l;
     changed = true;
     const { calledAs, ...rest } = l;
     return { ...rest, type: "", from: calledAs! };
@@ -3758,6 +3796,8 @@ interface LinkMemos {
   bareNameVisible?: Map<string, boolean>;
   /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
   linkedHeads?: Map<string, SymbolDef | null>;
+  /** `globalFunctionNames` per language. */
+  globalFunctionNames?: Map<string, Set<string>>;
   /** `usingTarget` per using-declaration (null: it names nothing). */
   usingTargets?: Map<ImportInfo, { file: string; def: SymbolDef } | null>;
   /** `qualifiedTypeRef`: per declaring file and package, each directory's matching depth with the file's imports of that package. */
@@ -13846,9 +13886,10 @@ function scopedNameUncached(
   }
   // `auto r = read<Opts>(buf)` where `read` is a project function and no class: what the call is declared to return;
   // where that types nothing, the type as written (a value of no project class).
-  if (local?.calledAs && !local.qualifier && calledTemplateLocal(ctx, local) && callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).length === 1) {
-    const result = initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.calledAs }, depth)
-      ?? namespacedCallResult(ctx, analysis, sourceSymbol, consumer, local.calledAs);
+  if (local?.calledAs && !local.qualifier && calledTemplateLocal(ctx, analysis, sourceSymbol, local) && callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).length === 1) {
+    const fn = calledTemplateFunction(ctx, analysis, sourceSymbol, local.calledAs);
+    const result = (fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }) : null)
+      ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.calledAs }, depth);
     if (result) return result;
   }
   if (local?.from && !local.type && !local.qualifier) {

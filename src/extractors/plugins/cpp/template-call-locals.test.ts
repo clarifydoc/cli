@@ -145,3 +145,67 @@ describe("C++ uncounted calls on an overloaded name", () => {
     expect(from("recap").targetLine).toBe(7);
   });
 });
+
+// A free function and a method named like a library's class template, in namespaces the callers below never reach.
+const NAMESAKES = `#pragma once
+namespace league {
+struct Club {
+  int value() const { return 1; }
+};
+inline Club optional(int n) { return Club{}; }
+}
+namespace pitch {
+class Form {
+ public:
+  Form& optional(int field) { return *this; }
+};
+}
+`;
+
+const GARAGE = `#include "namesakes.h"
+using vendor::optional;
+namespace garage {
+void take(const vendor::optional<int>& o) {}
+void take(const league::Club& c) {}
+void fill_using() {
+  auto o = optional<int>(3);
+  take(o);
+  o.value();
+}
+void fill_qualified() {
+  auto q = vendor::optional<int>(4);
+  take(q);
+}
+}
+`;
+
+describe("C++ template-call locals of a library class template", () => {
+  it("keeps the written type where the call reaches no project function from the caller", () => {
+    const links = buildSymbolLinks([read("namesakes.h", NAMESAKES), read("garage.cpp", GARAGE)]);
+    const taken = (caller: string) => links.find((l) => l.sourceSymbol === caller && l.callName === "take")!;
+    for (const caller of ["fill_using", "fill_qualified"]) {
+      expect(GARAGE.split(/\r?\n/)[taken(caller).targetLine - 1], caller).toContain("vendor::optional<int>& o");
+      expect(taken(caller).overloadsFit, caller).toBeUndefined();
+    }
+    // The namesake function's result is not what the local holds.
+    expect(links.filter((l) => l.callName === "o.value")).toEqual([]);
+  });
+});
+
+// A second overload of the function template in another header: the name is still a function the caller reaches.
+const RESULT_TEXT = `#pragma once
+#include "result.h"
+namespace league {
+template <class O>
+Outcome read_match(const char* text) { return Outcome{}; }
+}
+`;
+
+describe("C++ template-call locals of a function defined in several files", () => {
+  it("still reads the local as the call", () => {
+    const links = buildSymbolLinks([read("result.h", RESULT), read("result_text.h", RESULT_TEXT), read("load.cpp", LOAD)])
+      .filter((l) => l.callName === "ec.failed")
+      .map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`);
+    expect(links).toContain("load_fixture -> Outcome.failed");
+  });
+});
