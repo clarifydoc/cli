@@ -47,7 +47,7 @@ const LINE_TOKEN_RE = /"((?:[^"\\]|\\.)*)"|\b([A-Z][A-Z0-9_]{2,})\b/g;
  * modifiers (`INSERT IGNORE INTO`, `UPDATE IGNORE t`, `DELETE LOW_PRIORITY FROM`): never a table.
  */
 const SQL_START_RE =
-  /\b(SELECT|INSERT\s+(?:OR\s+\w+\s+)?(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*INTO|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE)\b)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM|DELETE\s+(?:TOP\s*\([^)]*\)\s*(?:PERCENT\s+)?)?\w+\s+FROM|REPLACE\s+(?:(?:LOW_PRIORITY|DELAYED)\s+)?INTO|MERGE\s+INTO|TRUNCATE\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|ALTER\s+TABLE)\b/i;
+  /\b(SELECT|INSERT\s+OVERWRITE(?:\s+(?:TABLE|INTO)\b)?(?!\s+(?:LOCAL\s+)?DIRECTORY\b)|INSERT\s+(?:OR\s+\w+\s+)?(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*INTO|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE)\b)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM|DELETE\s+(?:TOP\s*\([^)]*\)\s*(?:PERCENT\s+)?)?\w+\s+FROM|REPLACE\s+(?:(?:LOW_PRIORITY|DELAYED)\s+)?INTO|MERGE\s+INTO|TRUNCATE\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|ALTER\s+TABLE)\b/i;
 /** {@link SQL_START_RE} where the text starts. */
 const SQL_START_AT_RE = new RegExp(`^${SQL_START_RE.source}`, "i");
 /** MySQL's statement modifiers, dropped from the verb. */
@@ -87,7 +87,7 @@ const COMMA_SOURCE_RE = new RegExp(
   "iu",
 );
 const WRITE_RE = new RegExp(
-  String.raw`^(INSERT\s+(?:OR\s+\w+\s+)?(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*INTO|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE)\b)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM|REPLACE\s+(?:(?:LOW_PRIORITY|DELAYED)\s+)?INTO|MERGE\s+INTO|TRUNCATE\s+TABLE|ALTER\s+TABLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?${TABLE}`,
+  String.raw`^(INSERT\s+OVERWRITE(?:\s+(?:TABLE|INTO)\b)?(?!\s+(?:LOCAL\s+)?DIRECTORY\b)|INSERT\s+(?:OR\s+\w+\s+)?(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*INTO|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE)\b)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM|REPLACE\s+(?:(?:LOW_PRIORITY|DELAYED)\s+)?INTO|MERGE\s+INTO|TRUNCATE\s+TABLE|ALTER\s+TABLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?${TABLE}`,
   "iu",
 );
 const CREATE_DROP_RE = new RegExp(
@@ -142,6 +142,8 @@ const BOOKKEEPING_TABLE_RE = /^(?:[\w"`[\]]+\.)?["`[]?(?:alembic_version|flyway_
 const NOT_A_TABLE = new Set([
   "WHERE", "SET", "VALUES", "SELECT", "ORDER", "GROUP", "ON", "AS", "AND", "OR",
   "IF", "NOT", "EXISTS", "INTO", "TABLE",
+  // `ALTER TABLE ${t} ADD COLUMN …; ALTER TABLE ${t} DROP …`: a clause word after a hole.
+  "ADD", "ALTER", "DROP", "COLUMN", "MODIFY", "RENAME",
   // `CROSS JOIN LATERAL …`, `ALTER TABLE ${t} AUTO_INCREMENT = 1`: clause words after a hole.
   "LATERAL", "AUTO_INCREMENT",
   // Oracle's one-row dummy relation (`SELECT SYSDATE FROM dual`).
@@ -220,7 +222,8 @@ export interface SqlStatementAccess {
    * A further source the statement reads beside its main one — a JOINed table,
    * a subquery's table, the source of an `INSERT … SELECT`. The first access is
    * the statement's own; consumers asking "which table is this query about"
-   * read that one and skip these.
+   * read that one and skip these. The access is the statement's own verb: a write for an
+   * `INSERT … SELECT`'s source row of a later statement, a read otherwise.
    */
   joined?: true;
 }
@@ -409,13 +412,88 @@ function commaAfterOn(rest: string): number | null {
 }
 
 /**
- * Every table and routine a statement touches, the statement's own target
+ * The text as separate statements with every comment removed: a `-- ?` to the line's end and a
+ * block comment each become a space, and a `;` outside a quoted literal ends a statement. A quote
+ * opens a literal only when its closing quote is there (`'it''s'`, `"Club"`, a backtick name, a
+ * `[bracket]` name), so prose with a lone apostrophe is left as it was.
+ */
+function splitStatements(text: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  const unclosed = new Set<string>();
+  const n = text.length;
+  for (let i = 0; i < n; ) {
+    const ch = text[i]!;
+    // `a--1` is arithmetic, a dash pair after anything else a comment.
+    if (ch === "-" && text[i + 1] === "-" && !(i > 0 && /[\w)]/.test(text[i - 1]!) && /\d/.test(text[i + 2] ?? ""))) {
+      // The comment ends at a line break, written or escaped (`\n` inside a literal is two characters).
+      let end = i + 2;
+      while (end < n && text[end] !== "\n" && text[end] !== "\r" && !(text[end] === "\\" && (text[end + 1] === "n" || text[end + 1] === "r"))) end++;
+      i = end;
+      cur += " ";
+    } else if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? n : end + 2;
+      cur += " ";
+    } else if (ch === ";") {
+      out.push(cur);
+      cur = "";
+      i++;
+    } else if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      const close = ch === "[" ? "]" : ch;
+      let j = i + 1;
+      // Once a scan found no closing character, no later opener of that kind has one either.
+      if (unclosed.has(ch)) j = n;
+      else for (;;) {
+        while (j < n && text[j] !== close) j += ch === "'" && text[j] === "\\" ? 2 : 1;
+        // A doubled quote inside a single-quoted literal continues it.
+        if (ch === "'" && j < n && text[j + 1] === "'") j += 2;
+        else break;
+      }
+      if (j >= n) {
+        unclosed.add(ch);
+        cur += ch;
+        i++;
+      } else {
+        cur += text.slice(i, j + 1);
+        i = j + 1;
+      }
+    } else {
+      cur += ch;
+      i++;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * Every table and routine the text touches. A comment names no table, and each `;`-separated
+ * statement is read on its own ({@link statementAccessesOne}); the same access twice is one.
+ */
+export function statementAccesses(raw: string): SqlStatementAccess[] {
+  if (!/;|--|\/\*/.test(raw)) return statementAccessesOne(raw);
+  const out: SqlStatementAccess[] = [];
+  const seen = new Set<string>();
+  for (const stmt of splitStatements(raw)) {
+    for (const hit of statementAccessesOne(stmt)) {
+      const key = `${hit.verb}|${hit.routine ? "r" : "t"}|${hit.table.toUpperCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(hit);
+    }
+  }
+  return out;
+}
+
+/**
+ * Every table and routine one statement touches, the statement's own target
  * first: the written table of a write, the top-level FROM source of a SELECT.
  * Then each further source it reads (JOINs, comma joins, subqueries) as a
  * `joined` SELECT. A `FROM name(` source is a routine call (`EXEC`, `routine`).
  * Empty when the text is not SQL with a target.
  */
-export function statementAccesses(raw: string): SqlStatementAccess[] {
+function statementAccessesOne(raw: string): SqlStatementAccess[] {
   const stmt = raw.replace(SYSTEM_QUALIFIED_RE, (_, schema: string, a?: string, b?: string, c?: string) => `${schema}.${a ?? b ?? c}`);
   const proc = procedureCall(stmt);
   if (proc) return [{ verb: "EXEC", table: proc, routine: true }];
@@ -457,7 +535,11 @@ export function statementAccesses(raw: string): SqlStatementAccess[] {
     // `UPDATE c SET … FROM clubs c` (T-SQL, also through a JOIN): the alias names the table its source gives it.
     if (written && verb.startsWith("UPDATE") && /^\w+$/.test(written)) written = aliases().get(written.toLowerCase()) ?? written;
     const table = tableName(written, ctes);
-    if (!table) return [];
+    if (!table) {
+      // `INSERT OVERWRITE TABLE ${t} SELECT … FROM s`: the target is a hole, the source is still read.
+      const select = verb.startsWith("INSERT OVERWRITE") ? sql.search(/\bSELECT\b/i) : -1;
+      return select > 0 ? statementAccessesOne(sql.slice(select)) : [];
+    }
     add({ verb: verb.startsWith("INSERT") ? "INSERT INTO" : verb, table });
   }
 
@@ -563,7 +645,8 @@ export function sqlAccessRow(hit: SqlStatementAccess, name: string, line: number
  * The tables a statement reads beside the one its caller already recorded as
  * the statement's own (`own`, compared by last part): JOINed and comma-joined
  * sources, subqueries and CTE bodies, the source of an `INSERT … SELECT`, an
- * `UPDATE … FROM` or a `DELETE … USING` — each a `joined` read named `name`,
+ * `UPDATE … FROM` or a `DELETE … USING`, and the tables of a later `;` statement — each a `joined`
+ * row named `name` (a read, or the write its own statement makes),
  * one per table. For a plugin whose own row for the call carries more than the
  * table (the call's name, its filter fields, a table held in a constant); a
  * routine the statement also runs is left to that row. `lastPart` drops a
@@ -585,7 +668,7 @@ export function joinedTableRows(
     const table = opts.lastPart ? leaf(hit.table) : hit.table;
     if (seen.has(leaf(table).toLowerCase())) continue;
     seen.add(leaf(table).toLowerCase());
-    out.push(sqlAccessRow({ verb: "SELECT", table, joined: true }, name, line));
+    out.push(sqlAccessRow({ verb: hit.verb, table, joined: true }, name, line));
   }
   return out;
 }
@@ -620,7 +703,7 @@ export function extractSqlStringDataSources(lines: string[]): DataSourceInfo[] {
       if (!hasString) {
         finalize();
       } else {
-        pending.text += " " + text;
+        pending.text += "\n" + text;
         if (endsStatement(line)) finalize();
         continue;
       }

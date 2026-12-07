@@ -349,3 +349,68 @@ describe("tables named with letters outside ASCII", () => {
     expect(one("Sélectionnez une équipe from the list")).toEqual([]);
   });
 });
+
+describe("statementAccesses — comments, several statements, INSERT OVERWRITE", () => {
+  const acc = (sql: string) => statementAccesses(sql).map((a) => `${a.verb} ${a.table}${a.joined ? " +" : ""}`);
+
+  it("reads no table out of a block or a line comment, and keeps the literal decoy ignored", () => {
+    expect(acc("SELECT 'FROM decoy' , /* FROM block_t */ id FROM referees -- FROM line_t")).toEqual(["SELECT referees"]);
+    expect(acc("SELECT id FROM clubs\n-- FROM old_clubs\nWHERE id = 1")).toEqual(["SELECT clubs"]);
+  });
+
+  it("keeps a dash pair or a comment opener inside a quoted literal as text", () => {
+    expect(acc("SELECT '-- FROM keepme' AS c FROM garages")).toEqual(["SELECT garages"]);
+    expect(acc("SELECT '/* x */ FROM keepme' AS c FROM garages WHERE note = 'a;b'")).toEqual(["SELECT garages"]);
+    expect(acc("SELECT 'it''s -- not a comment' AS c FROM garages")).toEqual(["SELECT garages"]);
+  });
+
+  it("reads every statement of a string", () => {
+    expect(acc("TRUNCATE TABLE audit_log; ALTER TABLE coaches ADD COLUMN age int")).toEqual(["TRUNCATE TABLE audit_log", "ALTER TABLE coaches"]);
+    expect(acc("DELETE FROM cars WHERE id = 1; DELETE FROM cars WHERE id = 2;")).toEqual(["DELETE FROM cars"]);
+  });
+
+  it("reads INSERT OVERWRITE as a write of its table", () => {
+    expect(acc("INSERT OVERWRITE players SELECT * FROM clubs")).toEqual(["INSERT INTO players", "SELECT clubs +"]);
+    expect(acc("INSERT OVERWRITE TABLE matches PARTITION (day = 1) SELECT * FROM fixtures")).toEqual(["INSERT INTO matches", "SELECT fixtures +"]);
+    expect(acc("INSERT OVERWRITE DIRECTORY '/out' SELECT * FROM fixtures")).toEqual(["SELECT fixtures"]);
+  });
+});
+
+describe("joinedTableRows — a later statement keeps its own access", () => {
+  it("records the write of a second statement as a write", () => {
+    const rows = joinedTableRows("SELECT id FROM clubs; DELETE FROM players WHERE id = 1", "clubs", "q", 2);
+    expect(rows.map((r) => `${r.target} ${r.access}`)).toEqual(["players write"]);
+  });
+});
+
+describe("statementAccesses — review fixes", () => {
+  const acc = (sql: string) => statementAccesses(sql).map((a) => `${a.verb} ${a.table}${a.joined ? " +" : ""}`);
+
+  it("ends a line comment at an escaped line break and at the next source line", () => {
+    expect(acc("SELECT c.id FROM clubs c -- active only\\n JOIN players p ON p.club_id = c.id")).toEqual(["SELECT clubs", "SELECT players +"]);
+    const rows = extractSqlStringDataSources(['db.Query("SELECT c.id FROM clubs c -- active only"', '  "JOIN players p ON p.club_id = c.id")']);
+    expect(rows.map((r) => r.target)).toEqual(["clubs", "players"]);
+  });
+
+  it("reads INSERT OVERWRITE INTO, a LOCAL DIRECTORY target and a hole after TABLE", () => {
+    expect(acc("INSERT OVERWRITE INTO players SELECT * FROM clubs")).toEqual(["INSERT INTO players", "SELECT clubs +"]);
+    expect(acc("INSERT OVERWRITE LOCAL DIRECTORY '/out' SELECT * FROM fixtures")).toEqual(["SELECT fixtures"]);
+    expect(acc("INSERT OVERWRITE TABLE ${t} SELECT * FROM fixtures")).toEqual(["SELECT fixtures"]);
+  });
+
+  it("reads many unclosed openers in linear time", () => {
+    const t0 = Date.now();
+    expect(acc("SELECT * FROM cars WHERE " + "[".repeat(60000) + ";")).toEqual(["SELECT cars"]);
+    expect(acc("SELECT * FROM cars WHERE " + "x [".repeat(30000) + ";")).toEqual(["SELECT cars"]);
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  it("names no table after a hole: ADD, ALTER, DROP", () => {
+    expect(acc("ALTER TABLE ADD COLUMN age int; ALTER TABLE ALTER COLUMN age TYPE bigint; ALTER TABLE DROP COLUMN age")).toEqual([]);
+  });
+
+  it("lists a table once per verb across statements, and reads a dash pair after a digit as arithmetic", () => {
+    expect(acc("SELECT x FROM clubs; SELECT y FROM players JOIN clubs ON 1=1")).toEqual(["SELECT clubs", "SELECT players"]);
+    expect(acc("SELECT a--1 AS x FROM clubs")).toEqual(["SELECT clubs"]);
+  });
+});
