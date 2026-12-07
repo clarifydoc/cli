@@ -3,7 +3,7 @@ import { extractClassesWithSpec, findEndLine, splitBracketedArgs, type CallPatte
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
 import { markSpockTests } from "./spock.js";
-import { GROOVY_CONSTRUCTION, constructedChain, constructedClass } from "./construction-args.js";
+import { GROOVY_CONSTRUCTION, GROOVY_PACKAGE_PATH_CALL, constructedChain, constructedClass } from "./construction-args.js";
 
 /**
  * Groovy regex spec (Grails, Spock, Gradle-free Groovy, Jenkins pipelines).
@@ -285,6 +285,7 @@ export const groovySpec: RegexLangSpec = {
   attributeLine: { pattern: /^\s*@([\w.]+(?:\([^)]*\))?)\s*$/ },
   callPatterns: [
     GROOVY_COMMAND_CALL,
+    GROOVY_PACKAGE_PATH_CALL,
     { ...GROOVY_CONSTRUCTION, claimsLeafAt: (line, at) => GROOVY_CONSTRUCTION.claimsLeafAt!(line, at) || declaresNameAt(line, at) },
   ],
   extractLocalTypes: (bodyLines) => extractGroovyLocalTypes(bodyLines),

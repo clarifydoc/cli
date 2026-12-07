@@ -42,10 +42,11 @@ interface Walk {
  * (`case Goal(minute) =>`) calls its extractor, and is named by its type. A call is named by the
  * Scala spec's call patterns where one reads its callee's text (`injector.instanceOf[Repo].save(`), else by every
  * name back to its head (`this.repo.cache.size()`, `PlayerService.instance.add(`), so the linker types the receiver
- * from the head where the patterns name the last two; a package before a type is left off (`java.util.UUID.x(` is
- * `UUID.x`). Where the patterns name nothing the parser still can: a method on a call's result is the chain from its
- * first call (`repo.find(id).map`), one on a construction the type's (`Club(1).save()` is `Club.save` on `Club`),
- * and calls written over several lines are read whole.
+ * from the head where the patterns name the last two; a package before a type is kept when it is two or more
+ * lowercase names (`com.example.league.Fixtures.open(`), else left off (`ui.Color.x(` is `Color.x`). Where the
+ * patterns name nothing the parser still can: a method on a call's result is the chain from its first call
+ * (`repo.find(id).map`), one on a construction the type's (`Club(1).save()` is `Club.save` on `Club`), and calls
+ * written over several lines are read whole.
  */
 export function readScalaTree(root: TSNode, text: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
@@ -171,12 +172,16 @@ function callName(node: TSNode, text: string): PatternCallName | null {
   const at = fn.startPosition;
   const byPattern = patternNamedCall(`${text.slice(fn.startIndex, args.startIndex)}(`, scalaDiCallPatterns, at.row + 1, at.column);
   if (byPattern !== undefined) return byPattern;
-  const named = nameCall(stepsOf(fn), CHAIN_DEPTH, { paths: true });
+  const named = nameCall(stepsOf(fn), CHAIN_DEPTH, { paths: true, packagePaths: true });
   const passed = named ? scalaCallArguments(node) : undefined;
   return named && passed ? { ...named, args: passed } : named;
 }
 
-/** `new PgRepo(db)`: the type built, by its last two names, as the patterns read `PgRepo(`. */
+/**
+ * `new PgRepo(db)`: the type built, by its last two names, as the patterns read `PgRepo(`; a type written through a
+ * package of two or more lowercase names keeps the whole path (`new com.example.league.Kickoff(1)`), so the linker
+ * binds the written package's class.
+ */
 function constructionName(node: TSNode): PatternCallName | null {
   let type: TSNode | null = null;
   for (let i = 0; i < node.namedChildCount && !type; i++) {
@@ -189,7 +194,8 @@ function constructionName(node: TSNode): PatternCallName | null {
   if (!type || !hasArgs) return null;
   const names = type.text.split(".");
   const leaf = names.at(-1)!;
-  const name = names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf;
+  const packagePath = names.length >= 3 && names.slice(0, -1).every((n) => /^[a-z][a-z0-9_]*$/.test(n));
+  const name = packagePath ? names.join(".") : names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf;
   return { name, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column };
 }
 

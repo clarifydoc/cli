@@ -53,7 +53,7 @@ describe("a call through a full package path (E-666)", () => {
       const f = "cars/Referee.java";
       expect(at(links, f, 10, "com.example.league.Fixtures.open")).toMatchObject({ targetFile: "src/main/java/com/example/league/Fixtures.java", confidence: "EXTRACTED", strategy: "deep-qualified" });
       expect(at(links, f, 11, "new com.example.league.Fixtures")).toMatchObject({ targetFile: "src/main/java/com/example/league/Fixtures.java", confidence: "EXTRACTED", strategy: "constructor" });
-      // Kotlin writes the same path (Scala and Groovy name a call by its last names: the path is not kept).
+      // Kotlin writes the same path (Scala and Groovy keep it too: their plugins' package-path-calls tests).
       expect(at(links, "kt/Scout.kt", 4, "com.example.league.Fixtures.open")).toMatchObject({ targetFile: "src/main/java/com/example/league/Fixtures.java", confidence: "EXTRACTED" });
       expect(at(links, "kt/Scout.kt", 5, "com.example.league.Fixtures")).toMatchObject({ targetFile: "src/main/java/com/example/league/Fixtures.java", confidence: "EXTRACTED" });
     } finally {

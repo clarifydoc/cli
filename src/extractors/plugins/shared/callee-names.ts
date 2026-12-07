@@ -68,11 +68,17 @@ export interface NameCallOptions {
    * as `league.relegate`, the call is typed by whatever `league` is in the caller (its own field of another type).
    */
   paths?: boolean;
+  /**
+   * With `paths`: keep a package path of two or more lowercase names before a capitalized name
+   * (`com.example.league.Fixtures.open`), where the language writes a package from its root, so the linker binds the
+   * written package's class; a single lowercase name before it (`league.Fixtures.open`) is still left off.
+   */
+  packagePaths?: boolean;
 }
 
 /** The name of a call whose callee is `steps`, or null when it names none. */
 export function nameCall(steps: readonly CalleeStep[], chainDepth: number, options?: NameCallOptions): PatternCallName | null {
-  if (options?.paths) return namePathCall(steps, chainDepth);
+  if (options?.paths) return namePathCall(steps, chainDepth, !!options.packagePaths);
   const leaf = steps.at(-1);
   if (leaf?.kind !== "id") return null;
   const prev = steps.at(-2);
@@ -94,7 +100,7 @@ const OWN_HEADS: ReadonlySet<string> = new Set(["self", "this", "super", "Self"]
  * (`items[0].league.relegate(`, a construction's field) keeps the name before the method alone, as before, and
  * says so (`receiverCut`): `league` there is no name the caller binds.
  */
-function namePathCall(steps: readonly CalleeStep[], depth: number): PatternCallName | null {
+function namePathCall(steps: readonly CalleeStep[], depth: number, packagePaths: boolean): PatternCallName | null {
   const leaf = steps.at(-1);
   if (leaf?.kind !== "id") return null;
   const prev = steps.at(-2);
@@ -104,17 +110,32 @@ function namePathCall(steps: readonly CalleeStep[], depth: number): PatternCallN
   if (prev.kind === "call" && prev.constructs && receiver.length === 2) {
     return named(`${prev.constructs}.${leaf.name}`, leaf.name, receiver[0] as IdStep, prev.constructs);
   }
-  const spelled = receiverPath(receiver, depth, 0);
-  if (spelled) return named(`${spelled.text}.${leaf.name}`, leaf.name, spelled.head);
+  const spelled = receiverPath(receiver, depth, 0, packagePaths);
+  if (spelled) {
+    const call = named(`${spelled.text}.${leaf.name}`, leaf.name, spelled.head);
+    // A member of a class written through its package (`com.example.league.Fixtures.open`) is that class's: no stdlib noise.
+    return spelled.packaged ? { ...call, keepNoise: true } : call;
+  }
   return prev.kind === "id" ? named(`${prev.name}.${leaf.name}`, leaf.name, prev, undefined, steps.length > 2) : null;
+}
+
+/** Names that read as a package written from its root: lowercase identifiers, none the caller's own instance. */
+function isPackageRun(ids: readonly IdStep[]): boolean {
+  return ids.every((s) => /^[a-z][a-z0-9_]*$/.test(s.name) && !OWN_HEADS.has(s.name));
 }
 
 /**
  * Receiver steps as text, or null when a step names nothing (or the chain is deeper than `depth` calls). A
  * qualifier before a capitalized name — a package or an import prefix (`java.util.UUID`, `ui.Color`) — is left
- * off, as the scans leave it, and so is `self.`/`this.` before a single name.
+ * off, as the scans leave it, unless `packagePaths` keeps a run of two or more lowercase names from the head
+ * (`com.example.league.Fixtures`); `self.`/`this.` before a single name is left off too.
  */
-function receiverPath(steps: readonly CalleeStep[], depth: number, calls: number): { text: string; head: IdStep; calls: number } | null {
+function receiverPath(
+  steps: readonly CalleeStep[],
+  depth: number,
+  calls: number,
+  packagePaths = false,
+): { text: string; head: IdStep; calls: number; /** The text is a package run and the class it holds, no call between. */ packaged?: true } | null {
   const last = steps.at(-1);
   if (!last || last.kind === "other") return null;
   if (last.kind === "call") {
@@ -122,27 +143,29 @@ function receiverPath(steps: readonly CalleeStep[], depth: number, calls: number
     if (last.constructs || calls + 1 > depth) return null;
     const callee = steps.slice(0, -1);
     if (callee.at(-1)?.kind !== "id") return null;
-    const inner = receiverPath(callee, depth, calls + 1);
+    const inner = receiverPath(callee, depth, calls + 1, packagePaths);
     return inner ? { text: `${inner.text}()`, head: inner.head, calls: inner.calls } : null;
   }
   let k = steps.length - 1;
   while (k > 0 && steps[k - 1]!.kind === "id") k--;
   let ids = steps.slice(k) as IdStep[];
   if (k === 0) {
+    let packaged = false;
     for (let j = ids.length - 1; j > 0; j--) {
       if (/^[A-Z]/.test(ids[j]!.name) && /^[a-z_]/.test(ids[j - 1]!.name) && !OWN_HEADS.has(ids[j - 1]!.name)) {
-        ids = ids.slice(j);
+        packaged = packagePaths && j >= 2 && isPackageRun(ids.slice(0, j));
+        if (!packaged) ids = ids.slice(j);
         break;
       }
     }
     if (ids.length === 2 && OWN_HEADS.has(ids[0]!.name)) ids = ids.slice(1);
-    return { text: ids.map((s) => s.name).join("."), head: ids[0]!, calls };
+    return { text: ids.map((s) => s.name).join("."), head: ids[0]!, calls, ...(packaged && calls === 0 ? { packaged: true as const } : {}) };
   }
   const before = steps[k - 1]!;
   if (before.kind !== "call") return null;
   // A member of a construction is the type's (`Club(1).players()` is `Club.players`).
   if (before.constructs) return k === 2 ? { text: `${before.constructs}.${ids.map((s) => s.name).join(".")}`, head: steps[0] as IdStep, calls } : null;
-  const inner = receiverPath(steps.slice(0, k), depth, calls);
+  const inner = receiverPath(steps.slice(0, k), depth, calls, packagePaths);
   return inner ? { text: `${inner.text}.${ids.map((s) => s.name).join(".")}`, head: inner.head, calls: inner.calls } : null;
 }
 

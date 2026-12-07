@@ -106,7 +106,7 @@ describe("Groovy construction arguments (E-637)", () => {
   it("keeps one call row per distinct shape, never a second unstated row for the same construction", async () => {
     const [a] = await analyzeEach({ "Spec.groovy": "class Spec {\n  def run(whistle) {\n    new ClubClient(whistle)\n    new a.b.ClubClient()\n  }\n}\n" }, { language: "groovy" });
     const calls = a!.classes[0]!.methods[0]!.calls.map((c) => `${c.name}/${c.argCount}`);
-    expect(calls).toEqual(["ClubClient/1", "b.ClubClient/0"]);
+    expect(calls).toEqual(["ClubClient/1", "a.b.ClubClient/0"]);
   });
 
   it("reads a line of long whitespace and a long unclosed argument list in linear time", async () => {

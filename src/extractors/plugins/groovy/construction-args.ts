@@ -156,12 +156,20 @@ export function methodArguments(line: string, from: number): CallArguments | nul
   return callArguments(line, from, closeOf(line, from, METHOD_ARGS_SPAN), true);
 }
 
-/** `new Club(…)` / `new league.Club(…)` (the call's column is the name's, where the baseline puts it): the call named as the baseline names it (the last two segments), with its arguments where stated. */
+/** A package written from its root: two or more lowercase names (`com.example.league`), never a value and its member. */
+const PACKAGE_RUN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+
+/**
+ * `new Club(…)` / `new league.Club(…)` (the call's column is the name's, where the baseline puts it): the call named as the
+ * baseline names it (the last two segments), or by its whole path when a package of two or more lowercase names qualifies
+ * the class (`new com.example.league.Kickoff(1)`, as Java names it: the linker binds the written package's class), with its
+ * arguments where stated.
+ */
 export const GROOVY_CONSTRUCTION: CallPattern = {
   pattern: /\bnew(\s+)((?:[A-Za-z_]\w*\.)*[A-Z]\w*)\s*\(/,
   buildName: (m, rawLine) => {
     const path = m[2]!.split(".");
-    const name = path.slice(-2).join(".");
+    const name = PACKAGE_RUN.test(path.slice(0, -1).join(".")) ? m[2]! : path.slice(-2).join(".");
     const args = rawLine ? constructionArguments(rawLine, m.index + m[0].length) : null;
     return { name, leafName: path[path.length - 1]!, nameAt: 3 + m[1]!.length, ...(args ? { args } : {}) };
   },
@@ -170,5 +178,21 @@ export const GROOVY_CONSTRUCTION: CallPattern = {
   claimsLeafAt: (line, at) => {
     const behind = BEHIND_NEW.exec(line.slice(Math.max(0, at - 160), at));
     return !!behind && CONSTRUCTED.test(line.slice(at - behind[1]!.length, at + 160));
+  },
+};
+
+/**
+ * A static call written through a package of two or more lowercase names to a class (`com.example.league.Fixtures.open(`,
+ * `com.example.league.Fixtures.Kickoff.open(`): named by the whole path, as Java names it, so the linker binds the written
+ * package's class, never a namesake of the caller's own package (the baseline keeps the last two names); a noise-named member
+ * (`open`, `close`) is kept, as the class's. A class name holds a lowercase letter (a constant, `a.b.MAX.c(`, is no class),
+ * and the path starts no member access (`x.com.example.A.b(`).
+ */
+export const GROOVY_PACKAGE_PATH_CALL: CallPattern = {
+  pattern: /(?<![\w$.])((?:[a-z][a-z0-9_]*\.){2,}(?:[A-Z][A-Z0-9_]*[a-z]\w*\.)+([a-z_]\w*))\s*\(/,
+  buildName: (m, rawLine) => {
+    const args = rawLine ? methodArguments(rawLine, m.index + m[0].length) : null;
+    // The leaf is that class's member, never stdlib noise (`com.example.league.Fixtures.open(`).
+    return { name: m[1]!, leafName: m[2]!, keepNoise: true, ...(args ? { args } : {}) };
   },
 };
