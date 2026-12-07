@@ -3387,9 +3387,15 @@ function ownTypeParameters(prev: SymbolDef | undefined, fn: FunctionInfo): { typ
   return names && names.length > 0 ? { typeParameterNames: names } : {};
 }
 
+/**
+ * The return type overloads share, kept for a call on their result: one type, or one type written once with a trailing
+ * optional or unwrap mark and once without (`Club?` beside `Club`), which a receiver reads the same; undefined otherwise.
+ */
 function overloadReturn(prev: SymbolDef | undefined, returnType: string | null): string | null | undefined {
   if (!prev) return returnType;
-  return prev.returnType === returnType ? returnType : undefined;
+  if (prev.returnType === returnType) return returnType;
+  const bare = (t: string | null | undefined): string | undefined => t?.trim().replace(/[?!]$/, "");
+  return prev.returnType && returnType && bare(prev.returnType) === bare(returnType) ? bare(returnType) : undefined;
 }
 
 interface ClassCatalogEntry {

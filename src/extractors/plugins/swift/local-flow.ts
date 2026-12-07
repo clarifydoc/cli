@@ -180,12 +180,16 @@ export function parseSwiftReturnType(line: string, nameColumn?: number): string 
 /**
  * A local's initializer that is one call chain — `car.engine()`, `try await self.repo.find(id)`, `League.load()`
  * — as the `from` the linker types it by (`car.engine()`; `self.` and optional chaining dropped); null for
- * anything else (a literal, an operator, a closure, a construction, a bare function).
+ * anything else (a literal, an operator, a closure, a construction, a bare function). With `bare`, one call is read
+ * too (`makeBoard()`; `self.board(for: c)` kept as `self.board()`: a member, never a local of the name), never a
+ * capitalized one (`XCTUnwrap(x)`, a construction).
  */
 export function callFrom(rhs: string, bare = false): { from: string; awaited?: boolean } | null {
   let text = codeOf(rhs).trim();
   const awaited = /\bawait\s/.test(text.match(/^(?:try[?!]?\s+)?(?:await\s+)?/)![0]);
-  text = text.replace(/^(?:try[?!]?\s+)?(?:await\s+)?(?:try[?!]?\s+)?/, "").replace(/^self\s*\./, "");
+  text = text.replace(/^(?:try[?!]?\s+)?(?:await\s+)?(?:try[?!]?\s+)?/, "");
+  const onSelf = /^self\s*\./.exec(text);
+  if (onSelf) text = text.slice(onSelf[0].length);
   // A path of hops, each `name` or `name(…)`, joined by `.` (optional chaining dropped): `car.engine().cylinders()`.
   const head = /^[A-Za-z_]\w*/.exec(text);
   if (!head) return null;
@@ -217,7 +221,8 @@ export function callFrom(rhs: string, bare = false): { from: string; awaited?: b
   // A capitalized hop is a construction or a nested type, never a method; `init` is a construction.
   if (names.slice(1).some((n) => /^[A-Z]/.test(n) || n === "init")) return null;
   if (calls === 0) return null;
-  return { from: chain, ...(awaited ? { awaited: true } : {}) };
+  if (names.length === 1 && /^[A-Z]/.test(names[0]!)) return null;
+  return { from: names.length === 1 && onSelf ? `self.${chain}` : chain, ...(awaited ? { awaited: true } : {}) };
 }
 
 export { elementType } from "./collection-types.js";

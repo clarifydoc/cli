@@ -148,6 +148,23 @@ class Scoreboard {
     func paint() {}
 }
 
+class Stand {
+    private(set) weak var scoreboard: Scoreboard? {
+        didSet {
+            scoreboard?.paint()
+        }
+    }
+
+    func show(for club: String) {
+        let scoreboard = self.scoreboard(for: club)
+        scoreboard.paint()
+    }
+
+    private func scoreboard(for club: String) -> Scoreboard {
+        return Scoreboard()
+    }
+}
+
 struct Scorer {
     let name: String
 
@@ -217,6 +234,10 @@ describe("Swift members from extensions", () => {
 
   it("types a local bound to a bare call of the caller's own method", () => {
     expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:41 Scoreboard.paint INFERRED injection"]);
+  });
+
+  it("types a local bound to the caller's own method that shares its name with a property", () => {
+    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:41 Scoreboard.paint INFERRED injection"]);
   });
 
   it("states the library superclasses of Foundation and UIKit classes nearest first", () => {

@@ -111,6 +111,8 @@ describe("swift locals", () => {
         "let f = Container.shared.playerRepo()",
         "let c = ball as! Cache",
         "let x = makeRepo()",
+        "let s = self.squad(for: club)",
+        "let u = try XCTUnwrap(store)",
         "let y = PgRepo().configured()",
       ),
     ).toEqual([
@@ -126,6 +128,7 @@ describe("swift locals", () => {
       { name: "f", type: "", qualifier: "playerRepo" },
       { name: "c", type: "Cache" },
       { name: "x", type: "", from: "makeRepo()" },
+      { name: "s", type: "", from: "self.squad()" },
       { name: "y", type: "", from: "PgRepo().configured()" },
     ]);
   });
