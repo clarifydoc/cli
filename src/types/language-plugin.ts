@@ -2419,6 +2419,12 @@ export interface LanguagePluginManifest {
    */
   untypedReceiverMembers?: readonly string[];
   /**
+   * Methods through which a class hands member access on to another type (C++ `operator->`): a receiver declared with a
+   * class that declares one may reach members its own class does not have, so its declared type contradicts no unique
+   * project member of the called name.
+   */
+  memberForwarders?: readonly string[];
+  /**
    * A lowercase receiver the linker cannot type (`whistle.blow(…)`) links by the one project definition of the member's
    * name only when the file shows the definition's class: declares it, imports it, or names it as a type. Without that
    * the call is as likely the library's as the project's.

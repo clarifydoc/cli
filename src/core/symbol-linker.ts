@@ -3586,6 +3586,8 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
+  /** `declaredMayHold`, per caller file, declared type and member's class. */
+  declaredMayHold?: Map<string, boolean>;
   /** `importedLibraryClassIn`: the memoized `libraryImportLookup` of this run. */
   importedLibrary?: (source: FileAnalysis, typeName: string) => boolean;
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
@@ -3699,7 +3701,7 @@ interface LinkContext {
   /** While a call's tail reading (`CallInfo.fallbackName`) resolves: the tail's first name, a member the written head states and no local or parameter. */
   tailHead?: string;
   /** The call being resolved: `findEnclosingCallable` of its caller's symbol picks the overload holding this line, and a local that states its block (`localTypes[].line`/`endLine`) types only the calls inside it. */
-  callAt?: { symbol: string; line: number };
+  callAt?: { symbol: string; line: number; column?: number };
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
   aliasNames?: Set<string>;
   /** Names of the object-like macros whose body is one bare name, over the project (`FileAnalysis.renamingMacros`). */
@@ -7867,7 +7869,7 @@ function resolveCallToDefinition(
   // locals; a name written after `self.` is a member of the caller's type, never a parameter or local.
   const outer = ctx.callAt;
   const outerTail = ctx.tailHead;
-  ctx.callAt = { symbol: sourceSymbol, line: call.line };
+  ctx.callAt = { symbol: sourceSymbol, line: call.line, column: call.column };
   if (call.selfMember) ctx.tailHead = call.name.split(".")[0];
   try {
     return resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
@@ -9303,9 +9305,11 @@ function resolveCallToDefinitionBody(
         // where no field of that name holds the target's class: the head is then a field of some value, not the caller's.
         const cutHeadHoldsTarget = libraryDeclared && !!call.receiverCut && !!tgtClass && fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass);
         const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
-          declared !== null && declared !== tgtClass &&
+          declared !== null && declared !== tgtClass && !declaredNamesOwner(ctx, declared, entry.file, entry.def.name) &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
-          !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`);
+          !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`) &&
+          // Only where the declared value is the receiver: on a chain (`post.label.equals`) the head's type says nothing of what the member is called on.
+          !(parts.length === 2 && declaredMayHold(ctx, declared, entry.def.name, sourceFile, analysis.language));
 
         // Evidence gate: uniqueness alone still magnets every stdlib-shaped
         // leaf in the repo onto the one app definition (`x.stream().toList()`
@@ -9575,6 +9579,81 @@ function receiverDeclaredType(
   return null;
 }
 
+/**
+ * Whether a receiver's declared type, written bare or through its namespace or package (`Car`, `garage::Car`, `a.b.Car`),
+ * names the class of `file` that declares the member `defName` (`Car.park`, `garage.Car.park`).
+ */
+function declaredNamesOwner(ctx: LinkContext, declared: string, file: string, defName: string): boolean {
+  const path = defName.replace(/[(#].*$/s, "").split(".").slice(0, -1);
+  return path.length > 0 && writtenPathNames(ctx, declared, file, path);
+}
+
+/**
+ * Whether the type written `declared` names the class of `file` whose path in the file is `path` (`["Car"]`,
+ * `["Outer", "Inner"]`), placed in the namespace the class states (`ClassInfo.namespace`) or else the file's package: the
+ * written names agree with that path from the leaf up, and every written name is one the path confirms, so `rival::Car`,
+ * `net.Conn` and a library's `System.Net.Http.HttpClient` name no project class of that leaf, while a bare `Car` names any.
+ */
+function writtenPathNames(ctx: LinkContext, declared: string, file: string, path: readonly string[]): boolean {
+  const written = declared.replace(/<.*$/s, "").split(/::|\./).map((p) => p.trim()).filter((p) => p.length > 0);
+  if (written.length === 0 || path.length === 0) return false;
+  const scope = ctx.classAt.get(memberKey(file, path[0]!))?.namespace ?? analysisByFileOf(ctx).get(file)?.packageName;
+  const owner = [...(written.length > path.length && scope ? scope.split(/::|\./) : []), ...path];
+  if (written.length > owner.length) return false;
+  for (let i = 1; i <= written.length; i++) {
+    if (owner[owner.length - i] !== written[written.length - i]) return false;
+  }
+  return true;
+}
+
+/** The simple name of a written type: no type arguments, no namespace or package (`league::Table<Club>` → `Table`). */
+function typeLeaf(type: string): string {
+  return type.replace(/<.*$/s, "").trim().split(/::|\./).pop()?.trim() ?? "";
+}
+
+/**
+ * Whether a receiver declared with `declared` may still hold the member `defName` of another class: the declared name is
+ * the project's alias for that class, a class whose bases, read by name, reach it, or a class that hands member access on
+ * (`memberForwarders`: `holder->park()` through `operator->`). The unique-name veto then has nothing to contradict.
+ */
+function declaredMayHold(ctx: LinkContext, declared: string, defName: string, sourceFile: string, language: string): boolean {
+  const owner = typeLeaf(defName.replace(/[(#].*$/s, "").split(".").slice(0, -1).join("."));
+  if (!owner) return false;
+  const memo = (ctx.memos.declaredMayHold ??= new Map<string, boolean>());
+  const key = `${sourceFile}\0${declared}\0${owner}`;
+  const known = memo.get(key);
+  if (known !== undefined) return known;
+  const written = typeLeaf(declared);
+  const named = typeLeaf(dealias(ctx, written, sourceFile));
+  // The declared class itself is judged by its written path (`declaredNamesOwner`); an alias, by what it stands for.
+  let holds = named !== written && named === owner;
+  const seen = new Set<string>();
+  const queue = [named];
+  for (let i = 0; i < queue.length && i < MAX_BASE_DEPTH * 4 && !holds; i++) {
+    const name = queue[i]!;
+    if (i > 0 && name === owner) holds = true;
+    if (holds || !name || seen.has(name)) continue;
+    seen.add(name);
+    for (const file of ctx.classFiles.get(name) ?? []) {
+      const cls = ctx.classAt.get(memberKey(file, name));
+      // The declared class is the project's only where its written path names it (`System.Net.Http.HttpClient` is a library's).
+      if (!cls || (i === 0 && named === written && !writtenPathNames(ctx, declared, file, [name]))) continue;
+      if (forwardsMembers(ctx, language, file, name)) holds = true;
+      for (const base of [cls.extends, ...(cls.implements ?? [])]) {
+        if (base) queue.push(typeLeaf(dealias(ctx, typeLeaf(base), file)));
+      }
+    }
+  }
+  memo.set(key, holds);
+  return holds;
+}
+
+/** Whether `file`'s class `name` declares a method that hands member access on to another type (`memberForwarders`). */
+function forwardsMembers(ctx: LinkContext, language: string, file: string, name: string): boolean {
+  const forwarders = manifestFor(language as Language)?.memberForwarders;
+  return !!forwarders && !!ctx.classAt.get(memberKey(file, name))?.methods.some((m) => forwarders.includes(m.name));
+}
+
 /** Declared types that stand for any value (a dynamic or inferred receiver): never a library's type. */
 const DYNAMIC_TYPES: ReadonlySet<string> = new Set(["any", "Any", "unknown", "object", "Object", "this", "Self", "self", "var", "auto", "dynamic", "id", "nullptr", "null", "undefined", "void", "Void", "None", "nil"]);
 
@@ -9669,25 +9748,31 @@ function functionsNamed(ctx: LinkContext, analysis: FileAnalysis): Map<string, F
 function callableHolding(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): FunctionRow | null {
   const named = functionsNamed(ctx, analysis).get(sourceSymbol);
   if (named && named.length > 1) {
-    const { sorted, maxEnd } = namesakesByPosition(ctx, analysis, sourceSymbol, named);
-    const col = call.column;
-    // The last namesake starting at or before the call, then back until one holds it; no earlier one can once
-    // the furthest end so far lies before the call (a flat run of minified namesakes stops at once).
-    let lo = 0;
-    let hi = sorted.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (sorted[mid]!.line <= call.line) lo = mid + 1;
-      else hi = mid;
-    }
-    for (let i = lo - 1; i >= 0 && maxEnd[i]! >= call.line; i--) {
-      const f = sorted[i]!;
-      const holds = (f.line < call.line || col === undefined || f.column === undefined || f.column <= col)
-        && (call.line < f.endLine || col === undefined || f.endColumn === undefined || col < f.endColumn) && call.line <= f.endLine;
-      if (holds) return f;
-    }
+    const own = namesakeHolding(ctx, analysis, sourceSymbol, named, call.line, call.column);
+    if (own) return own;
   }
   return findEnclosingCallable(ctx, analysis, sourceSymbol);
+}
+
+/** Of several functions spelling `name`, the innermost whose span holds `line` (and `col`, on a shared line); null when none does. */
+function namesakeHolding(ctx: LinkContext, analysis: FileAnalysis, name: string, named: FunctionRow[], line: number, col: number | undefined): FunctionRow | null {
+  const { sorted, maxEnd } = namesakesByPosition(ctx, analysis, name, named);
+  // The last namesake starting at or before the call, then back until one holds it; no earlier one can once
+  // the furthest end so far lies before the call (a flat run of minified namesakes stops at once).
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]!.line <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo - 1; i >= 0 && maxEnd[i]! >= line; i--) {
+    const f = sorted[i]!;
+    const holds = (f.line < line || col === undefined || f.column === undefined || f.column <= col)
+      && (line < f.endLine || col === undefined || f.endColumn === undefined || col < f.endColumn) && line <= f.endLine;
+    if (holds) return f;
+  }
+  return null;
 }
 
 /** The namesakes of one function name ordered by start (line, column; list order on a tie), with the furthest end line up to each. */
@@ -9746,9 +9831,14 @@ function overloadHolding(
   analysis: FileAnalysis,
   sourceSymbol: string,
 ): FileAnalysis["functions"][number] | null {
-  const fn = functionsNamed(ctx, analysis).get(sourceSymbol)?.[0];
-  if (fn) return fn;
   const line = ctx.callAt?.symbol === sourceSymbol ? ctx.callAt.line : undefined;
+  const named = functionsNamed(ctx, analysis).get(sourceSymbol);
+  if (named) {
+    // Of several free functions spelling one name (C++ overloads, a test macro's cases `TEST(Suite, Case)`), the one whose
+    // span holds the call: another one's locals and parameters never type it.
+    const own = named.length > 1 && line !== undefined ? namesakeHolding(ctx, analysis, sourceSymbol, named, line, ctx.callAt?.column) : null;
+    return own ?? named[0]!;
+  }
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
     const method = classMethodsNamed(ctx, analysis).get(sourceSymbol.slice(0, dot))?.get(sourceSymbol.slice(dot + 1));
@@ -11568,6 +11658,8 @@ function receiverTypeRefuses(
   if (!point?.typeFile || !point.typeName || point.qualifier) return false;
   const typeName = declaredTypeName(ctx, point.typeFile, point.typeName);
   if (!ctx.classAt.has(memberKey(point.typeFile, typeName))) return false;
+  // A class that hands member access on (`holder->park()` through `operator->`) reaches members it does not declare.
+  if (forwardsMembers(ctx, analysis.language, point.typeFile, typeName)) return false;
   // A namesake in another namespace (`Overlay::Concerns::Club` beside `Club`) may be a part of the type
   // mixed in by a means the analysis does not read (a namespace list applied at load time): never refused.
   const leafOf = (name: string) => name.split(/::|\./).pop();

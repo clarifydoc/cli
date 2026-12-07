@@ -102,6 +102,8 @@ export const cppManifest: LanguagePluginManifest = {
   typesBeyondDirectory: true,
   // `class Sedan : public Chassis, public Engine`: bases are classes, searched in order.
   multipleInheritance: true,
+  // `holder->park()` on a class that declares `operator->` calls a member of what the operator returns.
+  memberForwarders: ["operator->"],
   // A body that reads as a free function may be a member: `TEST_F(GarageTest, Parks) { OpenBay(3); }` is a
   // method of a fixture subclass the macro declares, and `(*it)->kick()` still loses its receiver. So a bare
   // call may be another class's member. Inside a method a bare call is otherwise the caller's own class's member, then
