@@ -53,6 +53,47 @@ describe("scala declarations without a body", () => {
     expect(findById.calls).toEqual([]);
     expect(findById.returnType).toBe("Future[Option[Car]]");
   });
+
+  it("reads the result of a def whose parameter lists wrap over lines", () => {
+    const src = [
+      "object RGarage {",
+      "  def updateBay(",
+      "      id: Long,",
+      "      label: String = \"a: b\"",
+      "  )(implicit log: Log): ConnectionIO[Int] = {",
+      "    run(id)",
+      "  }",
+      "  def park[A](",
+      "      car: Car,",
+      "      bay: (Int, Int)",
+      "  ): Stream[ConnectionIO, A] =",
+      "    stream(car)",
+      "  def wash(",
+      "      car: Car",
+      "  ) = clean(car)",
+      "  def tune(",
+      "      car: Car",
+      "  ): F[Car => F[Int]] = {",
+      "    ???",
+      "  }",
+      "  def garage(",
+      "      cfg: Config",
+      "  ): Resource[",
+      "    F,",
+      "    (Garage, Car)",
+      "  ] =",
+      "    ???",
+      "}",
+    ].join("\n");
+    const [cls] = scalaSpec.postProcessClasses!(src.split("\n"), classes(src));
+    expect(cls!.methods.map((m) => [m.name, m.returnType])).toEqual([
+      ["updateBay", "ConnectionIO[Int]"],
+      ["park", "Stream[ConnectionIO, A]"],
+      ["wash", null],
+      ["tune", "F[Car => F[Int]]"],
+      ["garage", "Resource[F, (Garage, Car)]"],
+    ]);
+  });
 });
 
 describe("scala members", () => {

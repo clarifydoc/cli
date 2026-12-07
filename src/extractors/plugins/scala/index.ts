@@ -239,6 +239,66 @@ function parseScalaReturnType(line: string): string | null {
   return type && type !== "" ? type : null;
 }
 
+/** How many lines a `def`'s wrapped parameter lists are read over. */
+const WRAPPED_SIGNATURE_LINES = 30;
+
+/**
+ * The declared result of a `def` whose parameter lists wrap over lines (`def update(⏎  id: Ident⏎): ConnectionIO[Int] =`):
+ * read past the last list's `)`, which the declaration line alone does not reach. Only where that line opens a list it
+ * does not close; null where no result is written.
+ */
+function wrappedScalaReturnType(lines: string[], fn: FunctionInfo): string | null {
+  const first = codeOf(lines[fn.line - 1] ?? "");
+  if ((first.match(/\(/g)?.length ?? 0) <= (first.match(/\)/g)?.length ?? 0)) return null;
+  const { code } = window(lines, fn.line - 1, WRAPPED_SIGNATURE_LINES);
+  const head = new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\b`).exec(code);
+  if (!head) return null;
+  let at = head.index + head[0].length;
+  for (;;) {
+    const open = at + (/^\s*/.exec(code.slice(at, at + 200))?.[0].length ?? 0);
+    if (code[open] !== "(" && code[open] !== "[") break;
+    const end = closeOf(code, open);
+    if (end < 0) return null;
+    at = end;
+  }
+  const colon = /^[ \t]*:/.exec(code.slice(at, at + 200));
+  return colon ? resultTypeFrom(code, at + colon[0].length) : null;
+}
+
+/** The longest result type read (characters). */
+const MAX_RESULT_TYPE = 400;
+
+/**
+ * The type written from `start` to the `=` or `{` that opens the body, or the line's end, outside brackets: a function
+ * type's `=>` and a type wrapped inside its brackets (`Resource[⏎  F,⏎  Club⏎]`) are part of it. Whitespace runs read
+ * as one space.
+ */
+function resultTypeFrom(code: string, start: number): string | null {
+  let depth = 0;
+  let i = start;
+  const end = Math.min(code.length, start + MAX_RESULT_TYPE);
+  for (; i < end; i++) {
+    const ch = code[i];
+    if (ch === "[" || ch === "(") depth++;
+    else if (ch === "]" || ch === ")") {
+      if (depth === 0) return null;
+      depth--;
+    } else if (depth === 0 && (ch === "{" || ch === "\n" || (ch === "=" && code[i + 1] !== ">"))) break;
+  }
+  if (depth > 0 || (i === end && end < code.length)) return null;
+  const type = code.slice(start, i).replace(/\s+/g, " ").replace(/([[(]) /g, "$1").replace(/ ([\])])/g, "$1").trim();
+  return type || null;
+}
+
+/** `wrappedScalaReturnType` onto each function the declaration line left without a result. */
+function readWrappedReturnTypes(lines: string[], fns: readonly FunctionInfo[]): void {
+  for (const fn of fns) {
+    if (fn.returnType) continue;
+    const type = wrappedScalaReturnType(lines, fn);
+    if (type) fn.returnType = type;
+  }
+}
+
 /**
  * The primary constructor's parameter lists (every one but an `implicit` /
  * `using` list, which carries context). For a `case class` the parameters
@@ -578,6 +638,7 @@ export const scalaSpec: RegexLangSpec = {
   postProcessClasses: (lines, classes) => {
     dropLibraryLocals(lines, classes.flatMap((c) => c.methods));
     for (const cls of classes) {
+      readWrappedReturnTypes(lines, cls.methods);
       markScalaClassTypeParameters(lines, cls);
       const members = scalaDeclaredMembers(lines, cls, classes);
       for (const m of cls.methods) {
@@ -589,6 +650,7 @@ export const scalaSpec: RegexLangSpec = {
   },
   postProcessFunctions: (lines, fns) => {
     dropLibraryLocals(lines, fns);
+    readWrappedReturnTypes(lines, fns);
     for (const fn of fns) {
       applyEffects(fn, scalaMemberEffects(lines, fn, null, null));
       markScalaTypeParameters(lines, fn);
