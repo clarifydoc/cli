@@ -326,9 +326,17 @@ function parseCppParam(paramText: string): ParamInfo | null {
 function parseCppReturnType(line: string): string | null {
   // Skip constructors/destructors (`MyClass::MyClass(...)`, `~MyClass()`).
   if (/^\s*~/.test(line)) return null;
-  const m = line.match(/^\s*((?:[\w:<>,*&\s]+?))\s+([a-zA-Z_]\w*(?:::~?[a-zA-Z_]\w*)?)\s*\(/);
-  if (!m) return null;
-  const raw = m[1]!.trim()
+  // `Car* operator->()` (or `Car* CarHolder::operator->()`): the type the member-access operator hands a holder's members on to.
+  const arrow = /\boperator\s*->\s*\(/.exec(line);
+  let head: string | undefined;
+  if (arrow) {
+    let end = arrow.index;
+    if (line.slice(0, end).endsWith("::")) while (end > 0 && /[\w:<>,]/.test(line[end - 1]!)) end--;
+    head = line.slice(0, end);
+    if (/[^\w:<>,*&\s]/.test(head)) return null;
+  } else head = line.match(/^\s*((?:[\w:<>,*&\s]+?))\s+([a-zA-Z_]\w*(?:::~?[a-zA-Z_]\w*)?)\s*\(/)?.[1];
+  if (head === undefined) return null;
+  const raw = head.trim()
     .replace(/^(static|inline|extern|virtual|constexpr|explicit|friend|const|volatile)\b\s*/g, "")
     .trim();
   if (!raw || raw === "void") return null;

@@ -171,6 +171,23 @@ struct CLUB_API CLUB_PACKED Bay {
     expect(read(src, "garage.h").classes.map((c) => `${c.name}(${c.properties.map((p) => `${p.name}:${p.type}`).join(",")})`)).toEqual(["Garage(lift_:Lift)", "Bay(ramp_:Ramp)"]);
   });
 
+  it("reads the type a member-access operator returns", () => {
+    const src = `#pragma once
+namespace garage {
+class CarHolder {
+ public:
+  Car* operator->() { return car_; }
+};
+class PumpHolder {
+ public:
+  const pump::Pump* operator->() const { return pump_; }
+};
+}
+`;
+    const ops = read(src, "holder.h").classes.map((c) => `${c.name}:${c.methods.find((m) => m.name === "operator->")?.returnType}`);
+    expect(ops).toEqual(["CarHolder:Car", "PumpHolder:pump::Pump"]);
+  });
+
   it("reads a field before a trailing comment and a constant pointer, and no class from a forward declaration", () => {
     const src = `#pragma once
 class Slice;

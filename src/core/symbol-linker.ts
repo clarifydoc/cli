@@ -3685,6 +3685,8 @@ interface LinkMemos {
   functionsByName?: Map<string, Map<string, FunctionRow[]>>;
   /** `namesakesByPosition` per (file, name). */
   namesakesByPosition?: Map<string, { sorted: FunctionRow[]; maxEnd: number[] }>;
+  /** `overloadHolding`'s answer for the call being resolved (`callAt`, one object per call) among a caller's namesakes. */
+  holdingAt?: { at: object; file: string; symbol: string; fn: FunctionRow };
   /** `includedDefinition` per (file, name). */
   includedDefinition?: Map<string, { file: string; def: SymbolDef } | null>;
   /** The files that include a file and define a name (`includedByLinks`), per (file, name). */
@@ -9613,8 +9615,8 @@ function typeLeaf(type: string): string {
 
 /**
  * Whether a receiver declared with `declared` may still hold the member `defName` of another class: the declared name is
- * the project's alias for that class, a class whose bases, read by name, reach it, or a class that hands member access on
- * (`memberForwarders`: `holder->park()` through `operator->`). The unique-name veto then has nothing to contradict.
+ * the project's alias for that class, or a class whose bases, read by name, or the project classes it hands member access
+ * on to (`memberForwarders`: `holder->park()` through `operator->`), reach it. The unique-name veto then has nothing to contradict.
  */
 function declaredMayHold(ctx: LinkContext, declared: string, defName: string, sourceFile: string, language: string): boolean {
   const owner = typeLeaf(defName.replace(/[(#].*$/s, "").split(".").slice(0, -1).join("."));
@@ -9638,7 +9640,8 @@ function declaredMayHold(ctx: LinkContext, declared: string, defName: string, so
       const cls = ctx.classAt.get(memberKey(file, name));
       // The declared class is the project's only where its written path names it (`System.Net.Http.HttpClient` is a library's).
       if (!cls || (i === 0 && named === written && !writtenPathNames(ctx, declared, file, [name]))) continue;
-      if (forwardsMembers(ctx, language, file, name)) holds = true;
+      // A class that hands member access on (`operator->`) reaches the members of the project class it returns, as a base.
+      for (const fwd of forwardedClasses(ctx, language, file, name)) queue.push(fwd.name);
       for (const base of [cls.extends, ...(cls.implements ?? [])]) {
         if (base) queue.push(typeLeaf(dealias(ctx, typeLeaf(base), file)));
       }
@@ -9648,10 +9651,28 @@ function declaredMayHold(ctx: LinkContext, declared: string, defName: string, so
   return holds;
 }
 
-/** Whether `file`'s class `name` declares a method that hands member access on to another type (`memberForwarders`). */
-function forwardsMembers(ctx: LinkContext, language: string, file: string, name: string): boolean {
+/**
+ * The project classes `file`'s class `name` hands member access on to (`memberForwarders`): each class the forwarding
+ * method's return type names as written (`Car* operator->()`). A library's type or the class's own type parameter
+ * (`T* operator->()`) names none, so a holder of it reaches no project member through the forwarder.
+ */
+function forwardedClasses(ctx: LinkContext, language: string, file: string, name: string): Array<{ name: string; file: string }> {
   const forwarders = manifestFor(language as Language)?.memberForwarders;
-  return !!forwarders && !!ctx.classAt.get(memberKey(file, name))?.methods.some((m) => forwarders.includes(m.name));
+  if (!forwarders) return [];
+  const cls = ctx.classAt.get(memberKey(file, name));
+  const out: Array<{ name: string; file: string }> = [];
+  for (const m of cls?.methods ?? []) {
+    if (!forwarders.includes(m.name)) continue;
+    const written = m.declaredReturnType ?? m.returnType;
+    const bare = written ? receiverTypeName(written, language as Language) : null;
+    if (!bare || cls!.typeParameters?.includes(bare)) continue;
+    const spelled = writtenTypePath(written, bare, language) ?? bare;
+    const leaf = typeLeaf(spelled);
+    for (const at of ctx.classFiles.get(leaf) ?? []) {
+      if (writtenPathNames(ctx, spelled, at, [leaf]) && !out.some((o) => o.name === leaf && o.file === at)) out.push({ name: leaf, file: at });
+    }
+  }
+  return out;
 }
 
 /** Declared types that stand for any value (a dynamic or inferred receiver): never a library's type. */
@@ -9835,9 +9856,14 @@ function overloadHolding(
   const named = functionsNamed(ctx, analysis).get(sourceSymbol);
   if (named) {
     // Of several free functions spelling one name (C++ overloads, a test macro's cases `TEST(Suite, Case)`), the one whose
-    // span holds the call: another one's locals and parameters never type it.
-    const own = named.length > 1 && line !== undefined ? namesakeHolding(ctx, analysis, sourceSymbol, named, line, ctx.callAt?.column) : null;
-    return own ?? named[0]!;
+    // span holds the call: another one's locals and parameters never type it. Asked several times per call, found once.
+    if (named.length === 1 || line === undefined) return named[0]!;
+    const at = ctx.callAt!;
+    const last = ctx.memos.holdingAt;
+    if (last?.at === at && last.file === analysis.filePath && last.symbol === sourceSymbol) return last.fn;
+    const fn = namesakeHolding(ctx, analysis, sourceSymbol, named, line, at.column) ?? named[0]!;
+    ctx.memos.holdingAt = { at, file: analysis.filePath, symbol: sourceSymbol, fn };
+    return fn;
   }
   const dot = sourceSymbol.indexOf(".");
   if (dot > 0) {
@@ -11658,14 +11684,17 @@ function receiverTypeRefuses(
   if (!point?.typeFile || !point.typeName || point.qualifier) return false;
   const typeName = declaredTypeName(ctx, point.typeFile, point.typeName);
   if (!ctx.classAt.has(memberKey(point.typeFile, typeName))) return false;
-  // A class that hands member access on (`holder->park()` through `operator->`) reaches members it does not declare.
-  if (forwardsMembers(ctx, analysis.language, point.typeFile, typeName)) return false;
+  const member = manifestFor(analysis.language as Language)?.marksEndNames ? leafName.replace(/\s+/g, "") : receiverSegment(leafName);
+  // A class that hands member access on (`holder->park()` through `operator->`) reaches the members of the project class it returns.
+  for (const fwd of forwardedClasses(ctx, analysis.language, point.typeFile, typeName)) {
+    const held = findMethodInClass(ctx, fwd.name, fwd.file, member, sourceFile);
+    if (held && held.file === target.file && held.symbol === target.symbol) return false;
+  }
   // A namesake in another namespace (`Overlay::Concerns::Club` beside `Club`) may be a part of the type
   // mixed in by a means the analysis does not read (a namespace list applied at load time): never refused.
   const leafOf = (name: string) => name.split(/::|\./).pop();
   const owner = target.symbol.slice(0, target.symbol.lastIndexOf("."));
   if (owner && leafOf(owner) === leafOf(typeName)) return false;
-  const member = manifestFor(analysis.language as Language)?.marksEndNames ? leafName.replace(/\s+/g, "") : receiverSegment(leafName);
   const own = findMethodInClass(ctx, typeName, point.typeFile, member, sourceFile);
   return !own || own.file !== target.file || own.symbol !== target.symbol;
 }
@@ -13596,10 +13625,12 @@ function scopedName(
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
   const memo = (ctx.memos.scopedName ??= new Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>());
-  // The caller's overloads and a local that states its block make a name resolve per call line.
+  // The caller's overloads and a local that states its block make a name resolve per call line; of several free
+  // functions spelling the caller's name (C++ overloads, a test macro's cases), the one holding the call types it.
   const at = ctx.callAt;
   const perLine = at !== undefined && ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) || blockScopedLocals(ctx, analysis, sourceSymbol).has(nameKey(analysis.language, name)));
-  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}${perLine ? `\0${at.line}` : ""}`;
+  const holder = at?.symbol === sourceSymbol && (functionsNamed(ctx, analysis).get(sourceSymbol)?.length ?? 0) > 1 ? overloadHolding(ctx, analysis, sourceSymbol) : null;
+  const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}${perLine ? `\0${at.line}` : ""}${holder ? `\0@${holder.line}:${holder.column ?? ""}` : ""}`;
   let hit = memo.get(key);
   if (!hit) {
     const pushed: InjectionPoint[] | undefined = branches ? [] : undefined;

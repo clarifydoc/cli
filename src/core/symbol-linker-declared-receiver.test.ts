@@ -121,6 +121,85 @@ describe("receiver declared in the function holding the call", () => {
     expect(links).toContain("holder.Refuel -> garage/car.cc::Car.Refuel");
   }, 30_000);
 
+  it("C++: a local of one name types each test case's calls by that case's declaration", async () => {
+    const scan = await scanFiles({
+      ...GARAGE,
+      "tests/fleet_test.cc": [
+        '#include "garage/car.h"',
+        '#include "depot/van.h"',
+        "",
+        "TEST(FleetTest, Unloads) {",
+        "  depot::Van car;",
+        "  car.Unload();",
+        "}",
+        "",
+        "TEST(FleetTest, Parks) {",
+        "  garage::Car car;",
+        "  car.Park();",
+        "  car.Unload();",
+        "}",
+      ].join("\n"),
+    });
+    try {
+      const links = (scan.summary.symbolLinks ?? [])
+        .filter((l) => l.sourceFile === "tests/fleet_test.cc")
+        .map((l) => `${l.sourceLine} ${l.callName} -> ${l.targetSymbol} ${l.confidence}`)
+        .sort();
+      expect(links).toEqual(["11 car.Park -> Car.Park INFERRED", "6 car.Unload -> Van.Unload INFERRED"]);
+    } finally {
+      await scan.done();
+    }
+  }, 30_000);
+
+  it("C++: free overloads of one name type their parameters each in its own body", async () => {
+    const links = await linksOf({
+      ...GARAGE,
+      "garage/service.cc": [
+        '#include "garage/car.h"',
+        '#include "depot/van.h"',
+        "",
+        "void Service(depot::Van& vehicle) {",
+        "  vehicle.Unload();",
+        "}",
+        "",
+        "void Service(garage::Car& vehicle) {",
+        "  vehicle.Park();",
+        "  vehicle.Unload();",
+        "}",
+      ].join("\n"),
+    }, "garage/service.cc");
+    expect(links).toEqual(["vehicle.Park -> garage/car.cc::Car.Park", "vehicle.Unload -> depot/van.cc::Van.Unload"]);
+  }, 30_000);
+
+  it("C++: a holder whose operator-> returns a library type reaches no project member", async () => {
+    const links = await linksOf({
+      ...GARAGE,
+      "garage/pump_holder.h": [
+        "#pragma once",
+        "#include <pump/pump.h>",
+        "namespace garage {",
+        "class PumpHolder {",
+        " public:",
+        "  pump::Pump* operator->() { return pump_; }",
+        "  void Reset();",
+        " private:",
+        "  pump::Pump* pump_;",
+        "};",
+        "}  // namespace garage",
+      ].join("\n"),
+      "tests/pump_test.cc": [
+        '#include "garage/pump_holder.h"',
+        '#include "depot/van.h"',
+        "",
+        "void Drain() {",
+        "  garage::PumpHolder holder;",
+        "  holder->Unload();",
+        "}",
+      ].join("\n"),
+    }, "tests/pump_test.cc");
+    expect(links).toEqual([]);
+  }, 30_000);
+
   it("C++: a class whose base declares the member keeps the guess", async () => {
     const links = await linksOf({
       "league/table.h": [
