@@ -2,7 +2,7 @@ import { inStandardNamespace } from "../shared/path-utils.js";
 import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cppMemberEffects } from "./member-effects.js";
-import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
+import type { CallInfo, ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
@@ -126,14 +126,16 @@ export function tagQmlElementClasses(lines: string[], classes: ClassInfo[]): Cla
  * function as much as a bare `rank(` is: it goes back to the bare name the linker finds in the file or its includes. Not
  * where the file declares a function of that name only outside the namespace (`detail::print(f, …)` in a file whose
  * `print` sits in the enclosing namespace): the bare name would find that namesake, so the call keeps its qualifier and the
- * linker looks the namespace up. `std` stays: a file opening it (`namespace std { template <> struct hash<Club> … }`)
- * only specializes the library's templates.
+ * linker looks the namespace up. Nor from code nested deeper than the namespace written (`league::FlushSinks()` inside
+ * `league::log_internal`): the bare name would be looked up from the inner namespace first and find its namesake there,
+ * which may sit in another file. Nor inside a member where a class of the file declares a member of the name
+ * (`league::Kick(x)` in `Club::Play` beside `Coach::Kick`): the bare name would be that member. `std` stays: a
+ * file opening it (`namespace std { template <> struct hash<Club> … }`) only specializes the library's templates.
  */
 export function unqualifyOwnNamespaces(lines: readonly string[], fns: readonly FunctionInfo[], classes: readonly ClassInfo[] = []): void {
   const own = declaredNamespaces(lines as string[]);
   own.delete("std");
   if (own.size === 0) return;
-  const members = classes.flatMap((c) => c.methods);
   // The lines inside a class: a function declared there is a member, no `ns::name`'s target (counted once per line, linear).
   const covered = new Int32Array(lines.length + 2);
   for (const c of classes) { covered[Math.min(c.line, lines.length + 1)]!++; covered[Math.min(c.endLine + 1, lines.length + 1)]!--; }
@@ -143,22 +145,78 @@ export function unqualifyOwnNamespaces(lines: readonly string[], fns: readonly F
   const declaredIn = new Map<string, Set<string>>();
   for (const fn of fns) {
     if (fn.name.includes(".") || inClass(fn.line)) continue;
-    (declaredIn.get(fn.name) ?? declaredIn.set(fn.name, new Set()).get(fn.name)!).add(fn.namespace ?? "");
+    (declaredIn.get(fn.name) ?? declaredIn.set(fn.name, new Set()).get(fn.name)!).add(fn.namespace ?? fn.scopeNamespace ?? "");
   }
-  for (const fn of [...fns, ...members]) {
+  // The names the file's classes declare members of: inside a member, a bare name of one is the member, never `ns::name`.
+  const memberNames = new Set(classes.flatMap((c) => c.methods.map((m) => m.name)));
+  // An out-of-line definition is one object in `fns` and in its class's methods: read once, as a member.
+  const owners = new Map(classes.flatMap((c) => c.methods.map((m) => [m, c] as const)));
+  const listed = new Set(fns);
+  const callers = [
+    ...fns.map((fn) => {
+      const owner = owners.get(fn);
+      return { fn, ns: fn.namespace ?? fn.scopeNamespace ?? owner?.namespace ?? owner?.scopeNamespace, member: !!owner || /[.:]/.test(fn.name) || inClass(fn.line) };
+    }),
+    ...classes.flatMap((c) => c.methods.filter((fn) => !listed.has(fn)).map((fn) => ({ fn, ns: fn.namespace ?? c.namespace ?? c.scopeNamespace, member: true }))),
+  ];
+  for (const { fn, ns: callerNs, member } of callers) {
     for (let i = fn.calls.length - 1; i >= 0; i--) {
       const call = fn.calls[i]!;
       const ns = call.receiverType;
       if (!ns || !/^[a-z_]/.test(ns) || !own.has(ns.split("::").at(-1)!) || call.name !== `${ns.split("::").at(-1)}.${call.name.slice(call.name.indexOf(".") + 1)}`) continue;
       const bare = call.name.slice(call.name.indexOf(".") + 1);
       const path = ns.replace(/^::/, "");
+      if (callerNs && namesEnclosingNamespace(callerNs, path)) continue;
+      if (member && memberNames.has(bare)) continue;
       const where = [...(declaredIn.get(bare) ?? [])];
       if (where.length > 0 && !where.some((d) => d === path || d.endsWith(`::${path}`))) continue;
-      if (fn.calls.some((c) => c.name === bare)) { fn.calls.splice(i, 1); continue; }
+      if (fn.calls.some((c) => c.name === bare && sameArguments(c, call))) { fn.calls.splice(i, 1); continue; }
       call.name = bare;
       delete call.receiverType;
     }
   }
+}
+
+/** Two rows of one name the call recorder would have kept as one: the same argument count, kinds and template arguments. */
+function sameArguments(a: CallInfo, b: CallInfo): boolean {
+  return a.argCount === b.argCount && (a.argKinds ?? []).join() === (b.argKinds ?? []).join() && (a.templateArgs ?? []).join() === (b.templateArgs ?? []).join();
+}
+
+/**
+ * A capitalized name behind a qualifier the file declares as a type (`using squad_type = roster_node<P>;` or a template
+ * parameter, then `squad_type::SlotSize(3)`) is a static member of that type, no namespace's function: it goes back to the
+ * bare name, which the linker reads as before (the call patterns name every `lower::Upper(` on the namespace path).
+ */
+export function unqualifyTypeQualifiers(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  const candidate = (c: CallInfo): boolean => !!c.receiverType && /^[a-z_]\w*$/.test(c.receiverType) && /^[A-Z]/.test(c.name.slice(c.receiverType.length + 1));
+  if (!fns.some((fn) => fn.calls.some(candidate))) return;
+  const types = new Set([...extractCFamilyTypeAliases(lines).map((a) => a.name.split("::").at(-1)!), ...templateParameterNamesOf(lines)]);
+  for (const fn of fns) {
+    for (let i = fn.calls.length - 1; i >= 0; i--) {
+      const call = fn.calls[i]!;
+      const q = call.receiverType;
+      if (!q || !/^[a-z_]\w*$/.test(q) || !call.name.startsWith(`${q}.`)) continue;
+      const bare = call.name.slice(q.length + 1);
+      if (!/^[A-Z]\w*$/.test(bare) || !(types.has(q) || fn.localAliases?.some((a) => a.name === q))) continue;
+      if (fn.calls.some((c) => c.name === bare && !c.receiverType && sameArguments(c, call))) { fn.calls.splice(i, 1); continue; }
+      call.name = bare;
+      delete call.receiverType;
+    }
+  }
+}
+
+/**
+ * Does qualifier `path`, looked up from namespace `callerNs` outwards, name a namespace that strictly encloses the
+ * caller (`league` from `league::log_internal`)? Then a bare call would be looked up from the inner namespace first.
+ */
+function namesEnclosingNamespace(callerNs: string, path: string): boolean {
+  const segs = callerNs.split("::");
+  for (let k = segs.length; k >= 0; k--) {
+    const full = [...segs.slice(0, k), path].join("::");
+    if (callerNs === full) return false;
+    if (callerNs.startsWith(`${full}::`)) return true;
+  }
+  return false;
 }
 
 /**
@@ -405,11 +463,14 @@ export const cppSpec: RegexLangSpec = {
     ...callChainPatterns(CPP_CHAIN_HEAD, cppChainHead, 3, String.raw`(?:\??\.|->)`),
     // A free function called through its namespace, `std::find(` or `league::detail::rank<T>(`: named on the namespace,
     // whose path is the receiver type, so no project member of the same name takes the call (`std::find` is never
-    // `Table::find`). A capitalized name after a namespace is a class constructed (`league::Club(`), read as before.
-    // `unqualifyOwnNamespaces` gives a namespace the file itself opens back its bare names.
+    // `Table::find`). A capitalized name (`league::FlushSinks(`, `league::Club(`) is named the same way: a function or a
+    // class constructed, which only the linker tells apart (its namespaced-function step falls back to the class of that
+    // path), so a namesake in a nearer namespace (`league::log_internal::FlushSinks`) is not taken for it. `new league::Club(`
+    // is the `new` pattern's. `unqualifyOwnNamespaces` gives a namespace the file itself opens back its bare names.
     {
-      pattern: /(?<![\w:.>$])((?:[a-z_]\w*\s*::\s*)+)([a-z_]\w*)\s*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?\s*\(/g,
-      buildName: (m) => {
+      pattern: /(?<![\w:.>$])((?:[a-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?\s*\(/g,
+      buildName: (m, line) => {
+        if (/^[A-Z]/.test(m[2]!) && /\bnew\s+(?:::\s*)?$/.test((line ?? "").slice(0, m.index))) return { name: "", leafName: "" };
         const path = m[1]!.split("::").map((s) => s.trim()).filter(Boolean);
         return { name: `${path.at(-1)}.${m[2]}`, leafName: m[2]!, receiverType: path.join("::") };
       },
@@ -544,10 +605,12 @@ export const cppSpec: RegexLangSpec = {
   extractClasses: (lines, fns) => {
     const classes = extractCppClasses(lines, fns, cppSpec);
     unqualifyOwnNamespaces(lines, fns, classes);
+    unqualifyTypeQualifiers(lines, fns);
     return classes;
   },
   postProcessClasses: (lines, classes) => {
     tagQmlElementClasses(lines, classes);
+    unqualifyTypeQualifiers(lines, classes.flatMap((c) => c.methods));
     followClassAliasCalls(lines, classes);
     // Writes and throws of a method, inline or out of line (a bare name core keeps where the class declares it).
     for (const cls of classes) {

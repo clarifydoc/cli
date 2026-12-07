@@ -4313,6 +4313,8 @@ interface LinkContext {
   projectOf: Map<string, string>;
   /** Lazy: languages some file of which declares a function in a namespace (`FunctionInfo.namespace`). */
   functionNamespaceLanguages?: Set<string>;
+  /** Lazy: languages some file of which declares a class in a namespace (`ClassInfo.namespace`). */
+  classNamespaceLanguages?: Set<string>;
   /** Lazy: sub-projects whose exports are global without an import (`importsBindNames.autoImport`). */
   autoImportProjects?: Set<string>;
   /** filePath → language, for type-space checks on formats without an extension family. */
@@ -8385,6 +8387,51 @@ function resolveCallAt(
   return method ? { ...link, targetLine: method.line } : null;
 }
 
+/**
+ * A call written through a namespace (`league::FlushSinks()`, `league::detail::rank(x)`: named `${last}.${leaf}`, the path
+ * its receiver type) that the namespace-keyed lookups left unanswered — overloads in two files, a definition the index
+ * keys only by its bare name — is looked up by its bare name, and the answer is kept only where it fits the path
+ * written: a free function or a constructed class of the very namespace the path names from the caller's namespaces
+ * outwards (a namesake in a nearer or another namespace is not it). A path that names no namespace of the project (a
+ * foreign one, `testing::Pair(…)`) and a library namespace (`std::`) reach no project name.
+ */
+function throughNamespaceByBareName(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): SymbolLink | null {
+  const path = call.receiverType?.trim().replace(/^::/, "");
+  if (!path || call.kind !== "internal" || !NAMESPACE_PATH.test(path)) return null;
+  const dot = call.name.indexOf(".");
+  const leaf = call.name.slice(dot + 1);
+  if (dot <= 0 || call.name !== `${path.split("::").at(-1)}.${leaf}` || !/^[A-Za-z_]\w*$/.test(leaf)) return null;
+  if (!hasFunctionNamespaces(ctx, analysis.language) && !hasClassNamespaces(ctx, analysis.language)) return null;
+  // A member's namespace is its class's.
+  const callerNs = namespaceScope(ctx, analysis, sourceSymbol).chain[0] ?? callerNamespace(ctx, analysis, sourceSymbol);
+  const aliased = aliasedQualifier(ctx, analysis, call, path, callerNs);
+  if (aliased === null) return null;
+  const known = knownNamespaces(ctx, analysis.language);
+  const named = aliased?.path ?? outwardNames(callerNs, path).find((n) => known.has(n));
+  if (named === undefined || inLibraryNamespace(analysis.language, named)) return null;
+  const { receiverType: _receiverType, ...bare } = call;
+  const link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...bare, name: leaf }, analysis, ctx);
+  const target = link ? linkTargetScope(ctx, link) : null;
+  if (!link || !target) return null;
+  return (!target.member || target.constructs) && target.namespace === named ? { ...link, callName: call.name } : null;
+}
+
+/** The namespace a link's target is declared in, and whether it is a member of a class (a constructor, or the class itself, `constructs`). */
+function linkTargetScope(ctx: LinkContext, link: SymbolLink): { namespace: string; member: boolean; constructs: boolean } | null {
+  const target = analysisByFileOf(ctx).get(link.targetFile);
+  if (!target) return null;
+  const fn = target.functions.find((f) => f.line === link.targetLine && !f.name.includes("."));
+  if (fn) return { namespace: fn.namespace ?? fn.scopeNamespace ?? target.declaredNamespace ?? "", member: false, constructs: false };
+  for (const c of target.classes) {
+    const leaf = c.name.split(/::|\./).at(-1)!;
+    const ns = c.namespace ?? c.scopeNamespace ?? "";
+    if (c.line === link.targetLine && link.targetSymbol.replace(/\(.*$/, "") === c.name) return { namespace: ns, member: true, constructs: true };
+    const m = c.methods.find((x) => x.line === link.targetLine);
+    if (m) return { namespace: ns, member: true, constructs: m.name === leaf };
+  }
+  return null;
+}
+
 /** Whether a link's target is a function declared at global scope: in no class and in no namespace. */
 function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
   if (link.targetSymbol.includes(".") || link.targetSymbol.includes("::")) return false;
@@ -8427,6 +8474,7 @@ function resolveCallUnscoped(
   reference = false,
 ): SymbolLink | null {
   let link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+  if (!link && !reference) link = throughNamespaceByBareName(sourceFile, sourceSymbol, call, analysis, ctx);
   // A struct literal (`User{...}`) only ever builds a type: a function or method of that name (the enclosing
   // `Client.User()` itself) is no target. The class lookup a `new` takes is asked instead, or nothing links.
   if (link && call.construction === "literal" && link.strategy !== "constructor") {
@@ -9522,6 +9570,9 @@ function resolveCallToDefinitionBody(
         const d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
           ?? (syms && severalDeclared(symbolIndex, impFile, leafName) ? declarerUnderWrittenPath(ctx, impFile, syms, parts, leafName) : undefined);
         if (d) {
+          // `league::Club(3)` through `league.h`: the class the header declares is constructed, its constructor the target.
+          const built = ctx.classAt.has(memberKey(impFile, d.name)) && hasClassNamespaces(ctx, analysis.language) ? constructionThroughNamespace(ctx, analysis, sourceSymbol, call, leafName) : null;
+          if (built) return mkLink(built.file, built.symbol, built.line, "INFERRED", "constructor");
           return mkLink(impFile, d.name, d.line, "INFERRED", "import-file");
         }
         // The module lacks the member, but one it `use`s defines it for its users (Elixir `__using__`).
@@ -9573,7 +9624,10 @@ function resolveCallToDefinitionBody(
     if (fn && !(fn.file === sourceFile && fn.def.name === sourceSymbol)) {
       return mkLink(fn.file, fn.def.name, fn.def.line, fn.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
     }
-    const built = isQualified ? constructionThroughAlias(ctx, analysis, sourceSymbol, call, leafName) : null;
+  }
+  // …else a class of that namespace constructed (`league::Club(3)`), also where no function of the language has a namespace.
+  if (!def && call.kind === "internal" && isQualified && hasClassNamespaces(ctx, analysis.language)) {
+    const built = constructionThroughNamespace(ctx, analysis, sourceSymbol, call, leafName);
     if (built) return mkLink(built.file, built.symbol, built.line, "INFERRED", "constructor");
   }
 
@@ -10781,7 +10835,8 @@ function knownNamespaces(ctx: LinkContext, language: string): Set<string> {
   for (const a of ctx.analyses) {
     if (a.language !== language) continue;
     for (const f of a.functions) add(f.namespace ?? f.scopeNamespace);
-    for (const c of a.classes) add(c.namespace);
+    // A stub that only extends a class declared elsewhere (`ClassInfo.extension`) declares no namespace of its own.
+    for (const c of a.classes) if (!c.extension) add(c.namespace);
   }
   memo.set(language, out);
   return out;
@@ -10836,6 +10891,12 @@ function inLibraryNamespace(language: string | undefined, path: string): boolean
   return !!owned && owned.some((ns) => path === ns || path.startsWith(`${ns}::`));
 }
 
+/** Is `call` the function `leaf` written through a namespace path (`league::util::to_hex(…)`, named `util.to_hex`)? */
+function writtenThroughNamespace(call: CallInfo, leaf: string): boolean {
+  const path = call.receiverType?.replace(/^::/, "");
+  return !!path && NAMESPACE_PATH.test(path) && call.name === `${path.split("::").at(-1)}.${leaf}`;
+}
+
 /** `league`, `league::util`: a namespace path as a C++ qualifier or `using namespace` directive writes it. */
 const NAMESPACE_PATH = /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/;
 
@@ -10843,6 +10904,12 @@ const NAMESPACE_PATH = /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/;
 function hasFunctionNamespaces(ctx: LinkContext, language: string): boolean {
   ctx.functionNamespaceLanguages ??= new Set(ctx.analyses.filter((a) => a.functions.some((f) => f.namespace)).map((a) => a.language));
   return ctx.functionNamespaceLanguages.has(language);
+}
+
+/** Does any `language` file declare a class in a namespace (`ClassInfo.namespace`)? */
+function hasClassNamespaces(ctx: LinkContext, language: string): boolean {
+  ctx.classNamespaceLanguages ??= new Set(ctx.analyses.filter((a) => a.classes.some((c) => c.namespace)).map((a) => a.language));
+  return ctx.classNamespaceLanguages.has(language);
 }
 
 /** A namespace-qualified name as the index keys it: `\` and `::` alike, case folded only where the language's names ignore case (PHP). */
@@ -10908,12 +10975,13 @@ function callerNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
 }
 
 /**
- * `fixtures::card(c)` after `namespace fixtures = club::league_internal::fixtures;`: a qualified call whose qualifier is a
- * namespace alias and whose last name is a class of the namespace the alias names constructs that class — its
- * constructor's definition, else the class's own constructor, else the class (one declaring none, as a bare
- * construction links it). Null when the alias names no such class.
+ * `league::Club(3)`, or `fixtures::card(c)` after `namespace fixtures = club::league_internal::fixtures;`: a call through a
+ * namespace (an alias rewritten to the namespace it names) whose last name is a class of that namespace, looked up from
+ * the caller's namespaces outwards, constructs that class — its constructor's definition, else the class's own
+ * constructor, else the class (one declaring none, as a bare construction links it). Null when the namespace has no such
+ * class, or is a library's.
  */
-function constructionThroughAlias(
+function constructionThroughNamespace(
   ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
@@ -10923,8 +10991,10 @@ function constructionThroughAlias(
   const path = call.receiverType?.trim().replace(/^::/, "");
   if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
   const aliased = aliasedQualifier(ctx, analysis, call, path, callerNamespace(ctx, analysis, sourceSymbol));
-  if (!aliased || inLibraryNamespace(analysis.language, aliased.path)) return null;
-  const ref = namespacedTypeRef(ctx, `${aliased.path}::${leafName}`, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol));
+  if (aliased === null) return null;
+  const written = aliased?.path ?? path;
+  if (inLibraryNamespace(analysis.language, written)) return null;
+  const ref = namespacedTypeRef(ctx, `${written}::${leafName}`, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol));
   const cls = ref ? ctx.classAt.get(memberKey(ref.typeFile, ref.typeName)) : undefined;
   if (!ref || !cls) return null;
   const defined = findMethodInClass(ctx, ref.typeName, ref.typeFile, leafName, analysis.filePath);
@@ -13014,8 +13084,11 @@ function importedFunctionLink(
   const dotAt = sourceSymbol.indexOf(".");
   const ownMember = dotAt > 0 && !sourceSymbol.startsWith("route:") && !!symbolIn(ctx, sourceFile, `${sourceSymbol.slice(0, dotAt)}.${name}`);
   const scoped = !shared && !ownMember && !analysis.functions.some((f) => f.name === name) && !symbolIn(ctx, sourceFile, name) && !!inScopeMember(ctx, analysis, name);
+  const reaches = (c: CallInfo): boolean => c.kind === "cross-file" || ((shared || scoped) && c.kind === "internal");
+  // A chain's head names the function bare (`InfoStreamer().stream`) where the row keeps the namespace it is written
+  // through (`league::InfoStreamer(…)`, named `league.InfoStreamer`): that row, when no bare one is written.
   const writes = (fn: FunctionInfo | null | undefined): CallInfo | undefined =>
-    fn?.calls.find((c) => c.name === name && (c.kind === "cross-file" || ((shared || scoped) && c.kind === "internal")));
+    fn?.calls.find((c) => c.name === name && reaches(c)) ?? fn?.calls.find((c) => reaches(c) && writtenThroughNamespace(c, name));
   const own = findEnclosingCallable(ctx, analysis, sourceSymbol);
   let written = writes(own);
   // A function written in place (a held callback, `<watch@12>`) types a local it closes over by an initializer the
