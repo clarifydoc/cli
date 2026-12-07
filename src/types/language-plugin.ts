@@ -1361,6 +1361,12 @@ export interface CallExtractionHooks {
    */
   generatorBindsElement?: boolean;
   /**
+   * A method written inside another method of its class is that method's own (an anonymous instance's member, a local
+   * `def`): a bare call reaches it only from inside the method written around it, and there before the class's
+   * namesakes (Scala). Unset where such a span is a clause of one function or a method another class is given.
+   */
+  enclosedMethodsAreLocal?: boolean;
+  /**
    * The language ranks the conversions an argument may take to a parameter (C++): an exact match beats a promotion
    * (`char` → `int`, `int` → `long`, `float` → `double`), which beats a conversion (`int` → `double`). Without it
    * every widening is as good as another and a call two overloads accept stays a tie.

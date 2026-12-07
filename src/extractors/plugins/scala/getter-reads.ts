@@ -1,4 +1,5 @@
 import type { CallInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
+import { closeOf } from "../shared/code-lines.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
 /**
@@ -22,7 +23,10 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
     for (const m of cls.methods) owned.push({ fn: m, fields });
   }
   for (const { fn } of owned) if (fn.line > 0 && isParameterless(code.lines[fn.line - 1] ?? "", fn.name)) fn.getter = true;
-  for (const { fn, fields } of owned) {
+  const instances = anonymousInstances(code);
+  const starts = instances.length > 0 ? lineStarts(code) : [];
+  for (const { fn, fields: classFields } of owned) {
+    const fields = instances.length > 0 ? withInstanceFields(code, starts, instances, fn, classFields) : classFields;
     if (fn.name === "<setup>" || fn.line < 1 || fn.synthetic) continue;
     const slice = code.lines.slice(fn.line - 1, fn.endLine).join("\n");
     const start = bodyStart(slice, fn.name);
@@ -78,6 +82,98 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
       fn.calls.push(call);
     }
   }
+}
+
+/** An anonymous instance's body (`new Referee[Int] { … }`): offsets of its `{` and past its `}` in the joined code, and the values it declares. */
+interface AnonymousInstance {
+  open: number;
+  close: number;
+  values: ReadonlySet<string>;
+}
+
+/** `new Name`, a type path, with type arguments, constructor arguments and `with` mixins to follow before the body's `{`. */
+const NEW_TYPE = /(?<![\w$.])new\s+[A-Z][\w.]*/g;
+
+/**
+ * The anonymous instances of the file and the `val`/`var`/`object` members each declares in its own body (at its top
+ * level, not inside a member): inside the instance a bare name it declares is that member, so a value of it is no getter
+ * of the class around it.
+ */
+function anonymousInstances(code: CodeView): AnonymousInstance[] {
+  const text = code.lines.join("\n");
+  if (!text.includes("new ")) return [];
+  const out: AnonymousInstance[] = [];
+  for (const m of text.matchAll(NEW_TYPE)) {
+    const open = bodyOpen(text, m.index! + m[0].length);
+    const close = open < 0 ? -1 : closeOf(text, open);
+    if (close < 0) continue;
+    const values = new Set<string>();
+    let depth = 0;
+    let lineStart = true;
+    for (let k = open + 1; k < close - 1; k++) {
+      const c = text[k]!;
+      if (c === "{" || c === "(" || c === "[") depth++;
+      else if (c === "}" || c === ")" || c === "]") depth--;
+      if (c === "\n") lineStart = true;
+      else if (lineStart && c !== " " && c !== "\t") {
+        lineStart = false;
+        if (depth === 0) {
+          const d = MEMBER_VALUE.exec(text.slice(k, k + 200));
+          if (d) values.add(d[1]!);
+        }
+      }
+    }
+    if (values.size > 0) out.push({ open, close, values });
+  }
+  return out;
+}
+
+/** A member value at the start of a line: `val deputy = …`, `private lazy val cache: Cache = …`, `object Codec`. */
+const MEMBER_VALUE = /^(?:(?:private|protected)(?:\[[^\]\n]*\])?[ \t]+|(?:override|final|lazy|implicit)[ \t]+)*(?:val|var|object)[ \t]+([A-Za-z_]\w*)/;
+
+/**
+ * Where the body of the instance whose type name ends at `from` opens: past type arguments, constructor arguments and
+ * `with` mixins, the `{` that follows on the same statement; -1 when none does (`new Club(1)` builds no anonymous class).
+ */
+function bodyOpen(text: string, from: number): number {
+  let k = from;
+  for (;;) {
+    while (text[k] === " " || text[k] === "\t") k++;
+    const c = text[k];
+    if (c === "[" || c === "(") {
+      const end = closeOf(text, k);
+      if (end < 0) return -1;
+      k = end;
+      continue;
+    }
+    if (c === "{") return k;
+    const mixin = /^with\s+[A-Z][\w.]*/.exec(text.slice(k, k + 200));
+    if (!mixin) return -1;
+    k += mixin[0].length;
+  }
+}
+
+/** `fields` and the values of every anonymous instance whose body holds the `def` of `fn`. */
+function withInstanceFields(code: CodeView, starts: readonly number[], instances: readonly AnonymousInstance[], fn: FunctionInfo, fields: ReadonlySet<string>): ReadonlySet<string> {
+  const line = code.lines[fn.line - 1];
+  if (fn.line < 1 || line === undefined) return fields;
+  const col = line.search(new RegExp(String.raw`(?<![\w$])def\s+${escapeRegex(fn.name)}(?![\w$])`));
+  if (col < 0) return fields;
+  const at = starts[fn.line - 1]! + col;
+  const holding = instances.filter((x) => x.open < at && at < x.close);
+  if (holding.length === 0) return fields;
+  return new Set([...fields, ...holding.flatMap((x) => [...x.values])]);
+}
+
+/** The offset each line starts at in the joined code. */
+function lineStarts(code: CodeView): number[] {
+  const out: number[] = [];
+  let at = 0;
+  for (const line of code.lines) {
+    out.push(at);
+    at += line.length + 1;
+  }
+  return out;
 }
 
 /** A `def` of this name on the line with no parameter list: `def total: Int`, `def name = …`, `def all[T]: Seq[T]`. */

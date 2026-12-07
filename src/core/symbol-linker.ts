@@ -1870,6 +1870,32 @@ function enclosedMethods(cls: ClassInfo): ReadonlySet<FunctionInfo> {
 }
 
 /**
+ * For each method of `enclosed` (see `enclosedMethods`), the span of the innermost other method of the class written
+ * around it: the method that builds the anonymous instance it belongs to, inside which alone a bare call reaches it.
+ */
+function enclosingSpans(cls: ClassInfo, enclosed: ReadonlySet<FunctionInfo>): Map<FunctionInfo, [number, number]> {
+  const out = new Map<FunctionInfo, [number, number]>();
+  if (enclosed.size === 0) return out;
+  const byLine = [...cls.methods].sort((x, y) => x.line - y.line || y.endLine - x.endLine);
+  const stack: FunctionInfo[] = [];
+  for (const m of byLine) {
+    // A method that ended before this one starts holds none of the later ones.
+    while (stack.length > 0 && stack.at(-1)!.endLine < m.line) stack.pop();
+    if (enclosed.has(m)) {
+      for (let k = stack.length - 1; k >= 0; k--) {
+        const holder = stack[k]!;
+        if (holder.line < m.line && m.endLine <= holder.endLine) {
+          out.set(m, [holder.line, holder.endLine]);
+          break;
+        }
+      }
+    }
+    stack.push(m);
+  }
+  return out;
+}
+
+/**
  * The type parameters whose placeholders an overload's parameters may write: its class's (`typeParameters`, or the names a
  * plugin without generic substitution states, but not where a ranked language binds them by position) and its own.
  */
@@ -1916,14 +1942,14 @@ function plainParamType(type: string): string {
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: [number, number] };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
-  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean, outerNames?: readonly string[]): void => {
+  const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean, outerNames?: readonly string[], within?: [number, number]): void => {
     const params = fn.params.filter((p) => !p.isReceiver);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
@@ -1935,6 +1961,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(enclosed ? { enclosed: true as const } : {}),
+      ...(within ? { within } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
       ...(fn.templateParameterKinds ? { templateKinds: fn.templateParameterKinds } : {}),
@@ -1975,16 +2002,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const generic = a.classes.filter((c) => (c.typeParameters ?? c.typeParameterNames)?.length);
     for (const cls of a.classes) {
       const enclosed = enclosedMethods(cls);
+      const within = calls?.enclosedMethodsAreLocal ? enclosingSpans(cls, enclosed) : new Map<FunctionInfo, [number, number]>();
       const outerNames = generic.length > 0 && !flags?.ranked
         ? generic.filter((g) => holdsClass(g, cls)).flatMap((g) => g.typeParameters ?? g.typeParameterNames ?? [])
         : undefined;
-      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames);
+      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames, within.get(m));
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
     }
   }
   // A lone definition is kept only where its arity is checked (`strictArity`): a call it cannot accept reaches nothing.
-  for (const [key, list] of overloads) if (list.length < 2 && !list[0]!.strict) overloads.delete(key);
+  // …or where it is written inside another method its language keeps local: a bare call outside that method does not reach it.
+  for (const [key, list] of overloads) if (list.length < 2 && !list[0]!.strict && !list[0]!.within) overloads.delete(key);
   if (overloads.size === 0) return touched;
   const unfit = new Set<SymbolLink>();
 
@@ -2356,6 +2385,33 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const ctorOfCalled = dot > 0 && ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol
         && leafOf(link.targetSymbol.slice(0, dot)) === callLeaf;
       if (callLeaf !== leafOf(link.targetSymbol) && !ctorOfCalled) return;
+      // Where the language says so (`calls.enclosedMethodsAreLocal`), a bare call reaches a method written inside
+      // another method of the class (an anonymous instance's member) only from inside that method, and there the
+      // innermost one comes first: `convert(x)` in one instance's `validate` is that instance's `convert`, never
+      // another instance's nor the class's own. None in reach: the call is no member's.
+      // An implementation fanned out from an interface onto such a method is no member of the class either: the instance
+      // implements a type of its own (`new Iterator { def close() … }` in a class that inherits its `close`).
+      const local = list.some((o) => o.within) && /^[A-Za-z_$][\w$]*$/.test(link.callName);
+      if (local) {
+        const holds = (o: Overload): boolean => o.file === link.sourceFile && o.within![0] <= link.sourceLine && link.sourceLine <= o.within![1];
+        const reach = list.filter((o) => !o.within || holds(o));
+        const inner = reach.filter((o) => o.within);
+        const deepest = Math.max(...inner.map((o) => o.within![0]));
+        const narrowed = inner.length > 0 ? inner.filter((o) => o.within![0] === deepest) : reach;
+        if (narrowed.length === 0) {
+          unfit.add(link);
+          return;
+        }
+        // One left: the link names that line, and keeps it apart from a call of the caller onto another namesake.
+        if (narrowed.length === 1) {
+          if (!scoped) link.targetLine = narrowed[0]!.line;
+          touched.add(link);
+        }
+        if (list.length < 2) return;
+        list = narrowed;
+      }
+      // A lone definition kept only for its span (`within`) groups nothing for a call through a path (`gate.close`).
+      if (!local && list.length < 2 && !list[0]!.strict && list[0]!.within) return;
       // A call no definition's arity accepts: the name is another's (a library's). Where arity is checked
       // (`strictArity`) a lone definition counts too; elsewhere a group whose plugin states parameters does.
       if (list[0]!.strict || list.some((o) => o.stated)) {
@@ -2364,7 +2420,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const accepts = (o: { min: number; max: number; receiver: boolean }, n: number): boolean => (n >= o.min && n <= o.max) || (o.receiver && n - 1 >= o.min && n - 1 <= o.max);
         // The link names a line, not a column: a nested namesake that starts on it is a candidate too.
         const near = sameLineNested.get(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
-        if (counts.length > 0 && counts.every((n) => n !== undefined && !list.some((o) => accepts(o, n)) && !near?.some((o) => accepts(o, n)))) {
+        const group = list;
+        if (counts.length > 0 && counts.every((n) => n !== undefined && !group.some((o) => accepts(o, n)) && !near?.some((o) => accepts(o, n)))) {
           // The arity is no overload of the receiver's own class: a supertype's overload of that arity is the call's.
           if (climbToSupertype(link, counts as number[])) visit(link);
           else unfit.add(link);
@@ -12678,6 +12735,12 @@ function initializerPoint(
     const hop = chain[chain.length - 1]!;
     if (!hop.call && valueOutOf(analysis.language)?.takes(hop)?.wrapper) return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, false);
     const declared = chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth);
+    // `val c = RClub.T`: a member read off a class of the project by its name, which the declared-type walk does not place
+    // on its own (a class alone heads no chain there); the chain walk does, as it does for `RClub.T.all`.
+    const head = chain[0]!;
+    if (!declared && chain.length === 2 && !head.call && !head.ctor && ctx.classFiles.has(head.name)) {
+      return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, false);
+    }
     if (!declared) return null;
     return returnedPoint(ctx, declared.type, declared.file, { typeName: "", typeFile: null, consumer }, local.awaited === true);
   }

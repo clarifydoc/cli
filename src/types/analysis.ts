@@ -2235,7 +2235,8 @@ export interface FunctionInfo {
    * with `type: ""` and no `from`: the linker types it as that name, sharing the initializer depth cap. A name bound
    * twice, or from two different names, stays untyped.
    * `member`: the name is a member a destructuring pattern reads off a value or a call's result that is not a bare
-   * factory (`const { coach } = club`, `from` = `club.coach`; `const { coach } = club.staff()`, `from` = `club.staff().coach`):
+   * factory (`const { coach } = club`, `from` = `club.coach`; `const { coach } = club.staff()`, `from` = `club.staff().coach`),
+   * or a local initialized by a member read alone (`val c = RClub.T`, `from` = `RClub.T`):
    * the linker types it by the declared type of that field or method return.
    * `field`: the name is the instance's own field written without `self.` (a Ruby `@club`, whose calls are named
    * `club.x`), typed for this function by what assigns it before the body reads it: the function's own assignment,

@@ -456,16 +456,70 @@ const WRAPPED_INITIALIZER = new RegExp(MEMBER_PREFIX + String.raw`(val|var)\s+([
  * a head on the line itself): typed as `scalaFactoryType` reads the joined lines, when the call closes and nothing
  * follows it. `wrapped` holds the file's `WRAPPED_INITIALIZER` matches by line, in line order.
  */
-function wrappedFactoryProperties(lines: readonly string[], cls: ClassInfo, wrapped: ReadonlyArray<readonly [number, RegExpExecArray]>): void {
+function wrappedFactoryProperties(lines: readonly string[], cls: ClassInfo, wrapped: ReadonlyArray<readonly [number, RegExpExecArray]>, nested: readonly ClassInfo[]): void {
   const stop = Math.min(cls.endLine, lines.length);
   for (const [i, m] of wrapped) {
     if (i < cls.line || i >= stop || cls.properties.some((p) => p.name === m[4])) continue;
+    // A field of a class nested in this one (`object Club { case class Sheet(…) { val all = NonEmptyList⏎ .of(…) } }`) is that class's.
+    if (nested.some((c) => c.line <= i && i < c.endLine)) continue;
     const { raw, code } = window(lines as string[], i + 1, 40);
     const type = scalaFactoryType(`${m[5] ?? ""} ${raw}`.replace(/\s+/g, " ").trim());
     const open = type ? code.indexOf("(", code.search(/\bof\b/)) : -1;
     const end = open < 0 ? -1 : closeOf(code, open);
     if (!type || end < 0 || continuesPastClose(lines, i + 1, code, end)) continue;
     cls.properties.push(factoryMemberOf(m, type));
+  }
+}
+
+/** The 0-based index of a declaration header's last line: past its parameter lists to the line that opens the body (`{`) or nothing continues. */
+function headerLastLine(lines: readonly string[], startIdx: number): number {
+  const code = SCALA_CODE.codeLines(lines as string[]);
+  let depth = 0;
+  const last = Math.min(startIdx + HEADER_LINES, lines.length) - 1;
+  for (let i = startIdx; i <= last; i++) {
+    for (const ch of code[i] ?? "") {
+      if (ch === "(" || ch === "[") depth++;
+      else if (ch === ")" || ch === "]") depth--;
+      else if (ch === "{" && depth <= 0) return i;
+    }
+    if (depth > 0) continue;
+    if (!/^(?:extends|with|derives|\(|\{)/.test((lines[i + 1] ?? "").trim())) return i;
+  }
+  return last;
+}
+
+/**
+ * Drops from `outer` the members the generic reading took off the header of a class nested in it: the lines of
+ * `class Bay(⏎ val engine: Engine,⏎ val slot: Int⏎ ) {` sit at the outer body's top level, so `engine` and `slot`
+ * were read as fields of the outer class (typed `Engine,`), which declares neither. One member is dropped per member
+ * such a line reads, by name and type, so a namesake the outer class declares itself stays.
+ */
+function dropNestedHeaderMembers(lines: string[], outer: ClassInfo, nested: readonly ClassInfo[]): void {
+  if (nested.length === 0 || outer.properties.length === 0) return;
+  const header = new Set<number>();
+  for (const c of nested) for (let i = c.line - 1, end = headerLastLine(lines, c.line - 1); i <= end; i++) header.add(i);
+  // The outer body as the generic reading walks it: from the line opening its `{`, members read at brace depth 0
+  // (braces counted on the code, a `"{"` in a string or comment opens nothing).
+  const code = SCALA_CODE.codeLines(lines);
+  let open = outer.line - 1;
+  while (open < outer.endLine - 1 && !(code[open] ?? "").includes("{")) open++;
+  if (!(code[open] ?? "").includes("{")) open = outer.line - 1;
+  let depth = 0;
+  for (let i = open + 1; i < Math.min(outer.endLine, lines.length); i++) {
+    const line = lines[i]!;
+    if (depth === 0 && header.has(i)) {
+      for (const pp of scalaSpec.propertyPatterns ?? []) {
+        const m = line.match(pp.pattern);
+        const read = m ? pp.build(m, line) : null;
+        if (!read) continue;
+        const at = outer.properties.findIndex((p) => p.name === read.name && p.type === read.type);
+        if (at >= 0) outer.properties.splice(at, 1);
+      }
+    }
+    for (const ch of code[i] ?? "") {
+      if (ch === "{") depth++;
+      else if (ch === "}") depth = Math.max(0, depth - 1);
+    }
   }
 }
 
@@ -605,6 +659,8 @@ export const scalaSpec: RegexLangSpec = {
     });
     for (const cls of classes) {
       const header = lines[cls.line - 1] ?? "";
+      const nested = classes.filter((c) => c !== cls && c.line > cls.line && c.endLine <= cls.endLine);
+      dropNestedHeaderMembers(lines, cls, nested);
       const { base, mixins } = parseHeritage(declarationHeader(lines, cls.line - 1));
       if (base) cls.extends = base;
       for (const mixin of mixins) {
@@ -623,7 +679,7 @@ export const scalaSpec: RegexLangSpec = {
         }
         return true;
       });
-      wrappedFactoryProperties(lines, cls, wrapped);
+      wrappedFactoryProperties(lines, cls, wrapped, nested);
       for (const p of cls.properties) {
         const q = p.qualifier ?? namedQualifier(p.decorators);
         if (q) p.qualifier = q;

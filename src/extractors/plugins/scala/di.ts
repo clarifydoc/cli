@@ -179,6 +179,10 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
       // A name the body also calls bare (`pick(x)` beside `val pick = …` in another branch) is not one local: the
       // function's locals are flat, so the value would hide the function the other call reaches.
       if (from && !(called ??= bareCalled(bodyLines)).has(m[1]!)) out.push({ name: m[1]!, type: "", from });
+      else if (!from) {
+        const read = initializerRead(m[3]);
+        if (read && !(called ??= bareCalled(bodyLines)).has(m[1]!)) out.push({ name: m[1]!, type: "", from: read, member: true });
+      }
     }
   }
   for (let i = 0; i < bodyLines.length; i++) {
@@ -230,6 +234,21 @@ function initializerCall(rhs: string): string | null {
   const m = wholeCall(rhs, /^((?:[A-Za-z_]\w*\s*\.\s*)*[a-z_]\w*)\s*\(/);
   return m ? `${m[1]!.replace(/\s+/g, "")}()` : null;
 }
+
+/**
+ * A local initialized by a member read and nothing else (`val c = RClub.T`, `val l = club.league`): the path as written,
+ * for the linker to type the local by the declared type of the member it ends on (`localTypes[].member`). A name alone
+ * is no read; a path the project does not declare (`scala.math.Pi`) types nothing.
+ */
+function initializerRead(rhs: string): string | null {
+  const text = rhs.replace(/\/\/.*$/, "").trim();
+  if (!/^[A-Za-z_]\w*(?:[^\S\r\n]*\.[^\S\r\n]*[A-Za-z_]\w*)+$/.test(text)) return null;
+  const path = text.replace(/\s+/g, "");
+  return LITERAL_HEADS.has(path.slice(0, path.indexOf("."))) ? null : path;
+}
+
+/** Heads a member-read initializer never starts with: `super` and the literals are no value the project declares. */
+const LITERAL_HEADS: ReadonlySet<string> = new Set(["super", "null", "true", "false"]);
 
 const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\n]*([A-Za-z_][\w.]*)\(/;
 
