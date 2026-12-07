@@ -245,7 +245,8 @@ const WRAPPED_SIGNATURE_LINES = 30;
 /**
  * The declared result of a `def` whose parameter lists wrap over lines (`def update(⏎  id: Ident⏎): ConnectionIO[Int] =`):
  * read past the last list's `)`, which the declaration line alone does not reach. Only where that line opens a list it
- * does not close; null where no result is written.
+ * does not close; null where no result is written, or where a block comment sits in the lists or the result (its
+ * brackets and words are no code, and the window blanks only strings and line comments).
  */
 function wrappedScalaReturnType(lines: string[], fn: FunctionInfo): string | null {
   const first = codeOf(lines[fn.line - 1] ?? "");
@@ -261,8 +262,10 @@ function wrappedScalaReturnType(lines: string[], fn: FunctionInfo): string | nul
     if (end < 0) return null;
     at = end;
   }
+  if (code.slice(head.index, at).includes("/*")) return null;
   const colon = /^[ \t]*:/.exec(code.slice(at, at + 200));
-  return colon ? resultTypeFrom(code, at + colon[0].length) : null;
+  const type = colon ? resultTypeFrom(code, at + colon[0].length) : null;
+  return type && !type.includes("/*") && !type.includes("*/") ? type : null;
 }
 
 /** The longest result type read (characters). */

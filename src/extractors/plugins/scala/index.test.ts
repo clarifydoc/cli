@@ -94,6 +94,24 @@ describe("scala declarations without a body", () => {
       ["garage", "Resource[F, (Garage, Car)]"],
     ]);
   });
+
+  it("reads no result from a wrapped def whose signature holds a block comment", () => {
+    const src = [
+      "object Pits {",
+      "  def lap(",
+      "      car: String /* ) : Wrong */",
+      "  ): Int = 1",
+      "  def stint(",
+      "      car: String",
+      "  ): /* the lap */ Int = 1",
+      "}",
+    ].join("\n");
+    const [cls] = scalaSpec.postProcessClasses!(src.split("\n"), classes(src));
+    expect(cls!.methods.map((m) => [m.name, m.returnType])).toEqual([
+      ["lap", null],
+      ["stint", null],
+    ]);
+  });
 });
 
 describe("scala members", () => {
