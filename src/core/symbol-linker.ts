@@ -4461,6 +4461,8 @@ interface LinkContext {
   typePaths?: Map<string, Array<{ file: string; name: string; line?: number }>>;
   /** Every name a segment of a `typePaths` path spells (`League`, `Club`), built on first use. */
   constantNames?: Set<string>;
+  /** Every run of consecutive names of a package some file declares (`a.b.c` gives `a`, `b`, `a.b`, `b.c`, …), built on first use. */
+  packageRuns?: Set<string>;
   /** Analyses by path, built on first use (re-export following). */
   analysisByFile?: Map<string, FileAnalysis>;
   /** Lazy: each file's classes that `use` a module handing over only flagged members (`mixins[].injectedOnly`); most files have none. */
@@ -10098,6 +10100,10 @@ function resolveCallToDefinitionBody(
         const qualifiedAway = !!tgtClass && parts.length >= 3 && parts[parts.length - 2] === tgtClass && !parts.some((p) => p.includes("(")) &&
           declared === null && !shadowedLocally(ctx, analysis, sourceSymbol, head) &&
           qualifiedElsewhere(ctx, entry.file, parts.slice(0, -1).join("."), tgtClass, sourceFile, analysis);
+        // A class written through a whole package path that no project package spells (`java.nio.file.Files.copy`) is that
+        // library's: another class's unique method of the leaf is coincidence (the written class itself is `qualifiedAway`'s).
+        const libraryPackageClass = !!tgtClass && parts.length >= 4 && parts[parts.length - 2] !== tgtClass && !parts.some((p) => p.includes("(")) &&
+          declared === null && writtenLibraryPackage(ctx, analysis, sourceSymbol, parts);
         // A cut name (`state.group.board.sign_all` named `board.sign_all`) keeps the head's library type as the veto only
         // where no field of that name holds the target's class: the head is then a field of some value, not the caller's.
         const cutHeadHoldsTarget = libraryDeclared && !!call.receiverCut && !!tgtClass && fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass);
@@ -10105,7 +10111,7 @@ function resolveCallToDefinitionBody(
         // library type: the head's type says nothing against a member a project extension of a library type declares.
         const libraryHeadChain = parts.length > 2 && !call.receiverType && !chainType && declared !== null && !declEntry &&
           !!tgtClass && libraryTypePart(ctx, entry.file, tgtClass);
-        const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || libraryPackageClass || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           !libraryHeadChain && declared !== null && declared !== tgtClass && !declaredNamesOwner(ctx, declared, entry.file, entry.def.name) &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`) &&
@@ -15169,6 +15175,31 @@ function qualifiedElsewhere(ctx: LinkContext, file: string, written: string, typ
   const target = byFile.get(file);
   if (!target || !(target.packageName ?? target.declaredNamespace)) return false;
   return packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => byFile.get(f), from) === null;
+}
+
+/**
+ * Whether `parts` (a call name, `java.nio.file.Files.copy`) writes its class through a package path from the root that no
+ * project package spells: two or more lowercase names, then a type-shaped class, then the member, in a language whose files
+ * declare their package (`importsDeclaredPackages` / `importsNamePackages`). A head a local, parameter or field of the caller's
+ * class holds is a value, never a package; a path any declared package holds as a run of its names (`league.models` of
+ * `com.example.league.models`) may be the project's, written relative to an enclosing package.
+ */
+function writtenLibraryPackage(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, parts: readonly string[]): boolean {
+  const manifest = manifestFor(analysis.language as Language);
+  if (!manifest?.importsDeclaredPackages && !manifest?.importsNamePackages) return false;
+  const qualifier = parts.slice(0, -2);
+  if (qualifier.length < 2 || !qualifier.every((p) => /^[a-z][a-z0-9_]*$/.test(p)) || !/^[A-Z][A-Z0-9_]*[a-z]\w*$/.test(parts[parts.length - 2]!)) return false;
+  if (shadowedByScope(ctx, analysis, sourceSymbol, qualifier[0]!)) return false;
+  if (!ctx.packageRuns) {
+    const runs = new Set<string>();
+    for (const a of ctx.analyses) {
+      const names = (a.packageName ?? a.declaredNamespace)?.split(".");
+      if (!names) continue;
+      for (let i = 0; i < names.length; i++) for (let j = i + 1; j <= names.length; j++) runs.add(names.slice(i, j).join("."));
+    }
+    ctx.packageRuns = runs;
+  }
+  return !ctx.packageRuns.has(qualifier.join("."));
 }
 
 /** True when `qualifier.Type` may still be a nested class or a using/import alias, so the bare name's rules stand. */
