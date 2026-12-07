@@ -4,6 +4,7 @@ import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 import { readCpp } from "./antlr.js";
+import { declaredNamespaces, namespacesByLine } from "./classes.js";
 
 beforeAll(async () => {
   await ensureLanguagesLoaded(["cpp"]);
@@ -257,6 +258,20 @@ void CheckPairs() { auto m = testing::Pair(1, 2); }
 /** The links made from one file, by target: `line callName -> file:line symbol` without the source file. */
 const fromFile = (links: string[], file: string): string[] => links.filter((l) => l.startsWith(`${file}:`)).map((l) => l.slice(file.length + 1));
 
+/**
+ * The ways a file writes `namespace league { inline namespace v2 { … } }`, each turning the two heads below into its
+ * own spelling: on two lines, the inline one's brace on the next line, both heads on one line, and C++20's nested form.
+ */
+const INLINE_SPELLINGS: Record<string, (src: string) => string> = {
+  "two lines": (src) => src,
+  "brace on the next line": (src) => src.replace("inline namespace v2 {\n", "inline namespace v2\n{\n"),
+  "one line": (src) => src.replace("namespace league {\ninline namespace v2 {\n", "namespace league { inline namespace v2 {\n"),
+  "nested (C++20)": (src) => src.replace("namespace league {\ninline namespace v2 {\n", "namespace league::inline v2 {\n").replace(/}\n}\n$/, "}\n"),
+};
+
+/** The 1-based line of `text` in `src`. */
+const lineOf = (src: string, text: string): number => src.split("\n").findIndex((l) => l.includes(text)) + 1;
+
 describe.each(Object.entries(readers))("C++ capitalized names behind a namespace, what the namespace holds (%s)", (_reader, read) => {
   const INLINE_H = `#pragma once
 namespace league {
@@ -276,8 +291,13 @@ void FlushScores() {}
 }
 `;
 
-  it("reaches a class and a function of an inline namespace through the namespace around it", () => {
-    const referee = `#include "club.h"
+  describe.each(Object.entries(INLINE_SPELLINGS))("an inline namespace written %s", (_spelling, spell) => {
+    const clubH = spell(INLINE_H);
+    const clubCc = spell(INLINE_CC);
+    const expected = [`-> src/club.cc:${lineOf(clubCc, "Club::Club(")} Club.Club`, `-> src/club.cc:${lineOf(clubCc, "void FlushScores")} FlushScores`];
+
+    it("reaches a class and a function of an inline namespace through the namespace around it", () => {
+      const referee = `#include "club.h"
 namespace referee {
 void Whistle() {
   league::Club c = league::Club(3);
@@ -285,15 +305,12 @@ void Whistle() {
 }
 }
 `;
-    const links = linksOf(read, { "src/club.h": INLINE_H, "src/club.cc": INLINE_CC, "src/referee.cc": referee });
-    expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual([
-      "-> src/club.cc:4 Club.Club",
-      "-> src/club.cc:6 FlushScores",
-    ]);
-  });
+      const links = linksOf(read, { "src/club.h": clubH, "src/club.cc": clubCc, "src/referee.cc": referee });
+      expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual(expected);
+    });
 
-  it("reaches the inline namespace's class, not a namesake of the caller's namespace", () => {
-    const referee = `#include "club.h"
+    it("reaches the inline namespace's class, not a namesake of the caller's namespace", () => {
+      const referee = `#include "club.h"
 namespace referee {
 class Club { public: Club(int n) {} };
 void FlushScores() {}
@@ -303,11 +320,39 @@ void Whistle() {
 }
 }
 `;
-    const links = linksOf(read, { "src/club.h": INLINE_H, "src/club.cc": INLINE_CC, "src/referee.cc": referee });
-    expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual([
-      "-> src/club.cc:4 Club.Club",
-      "-> src/club.cc:6 FlushScores",
-    ]);
+      const links = linksOf(read, { "src/club.h": clubH, "src/club.cc": clubCc, "src/referee.cc": referee });
+      expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual(expected);
+    });
+
+    it("states the inline namespace by its full path", () => {
+      expect(read(clubH, "src/club.h").inlineNamespaces).toEqual(["league::v2"]);
+    });
+  });
+
+  it("files what an inline namespace holds under its full path, in every spelling", () => {
+    for (const spell of Object.values(INLINE_SPELLINGS)) {
+      const src = spell(INLINE_H);
+      expect(namespacesByLine(src.split("\n"))[lineOf(src, "void FlushScores") - 1]).toBe("league::v2");
+    }
+    expect([...declaredNamespaces(["namespace league::inline v2 {"])]).toEqual(["league", "v2"]);
+    // An attribute after the path keeps it whole; an alias opens nothing.
+    expect(namespacesByLine(['namespace league __attribute__((visibility("default"))) {', "void FlushScores();", "}"])[1]).toBe("league");
+    expect(namespacesByLine(["namespace league {", "namespace fixtures = pitch;", "void FlushScores();", "}"])[2]).toBe("league");
+  });
+
+  it("states no inline namespace for a plain one, an alias or a macro body", () => {
+    const src = `#pragma once
+namespace league {
+namespace v2 {
+void FlushScores();
+}
+namespace fixtures = league::v2;
+}
+#define LEAGUE_VERSION_BEGIN \\
+  inline namespace LEAGUE_VERSION {
+#define LEAGUE_VERSION_END }
+`;
+    expect(read(src, "src/plain.h").inlineNamespaces).toBeUndefined();
   });
 
   it("constructs a class a using-declaration brings into the namespace written", () => {

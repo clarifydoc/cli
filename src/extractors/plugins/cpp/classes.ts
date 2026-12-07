@@ -555,9 +555,10 @@ function unwrapOneLineNamespaces(source: readonly string[]): { lines: string[]; 
     let line = source[i]!;
     if (!line.includes("namespace")) continue;
     const names: string[] = [];
-    for (let m: RegExpExecArray | null; (m = /^\s*(?:inline\s+)?namespace\s*([A-Za-z_][\w:]*)?\s*\{(?=\s*[^\s}])/.exec(line)); ) {
-      names.push(m[1] ?? "");
-      line = " ".repeat(m[0].length) + line.slice(m[0].length);
+    // Each head with its brace and something after it (`namespace league::inline v2 { struct Club {…}; }` too).
+    for (let m = namespaceHeadAt(line, 0); m?.[4] && /^\s*[^\s}]/.test(line.slice(m.index + m[0].length)); m = namespaceHeadAt(line, m.index + m[0].length)) {
+      names.push(namespaceHeadPath(m).path);
+      line = " ".repeat(m.index + m[0].length) + line.slice(m.index + m[0].length);
     }
     if (names.length === 0) continue;
     // Each opener's `}` is the one the rest of the line leaves unmatched.
@@ -653,7 +654,7 @@ function newStub(name: string, namespace: string | undefined, first: FunctionInf
  */
 function definitionHead(line: string): string {
   let from = 0;
-  for (let m: RegExpExecArray | null; (m = /^\s*(?:(?:inline\s+)?namespace(?:\s+[\w:]+)?|extern\s*"[^"]*")\s*\{/.exec(line.slice(from))); ) from += m[0].length;
+  for (let m: RegExpExecArray | null; (m = /^\s*(?:(?:inline\s+)?namespace(?:\s+(?:\w+\s*::\s*(?:inline\s+)?)*\w+)?|extern\s*"[^"]*")\s*\{/.exec(line.slice(from))); ) from += m[0].length;
   let round = 0;
   let angle = 0;
   for (let c = from; c < line.length; c++) {
@@ -809,24 +810,58 @@ const USES_A_TYPE = /^\s*(?:class|struct)\s+[A-Za-z_]\w*\s*(?:[*&]|\s[A-Za-z_]\w
 const FORWARD_DECLARATION = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+(?:[A-Za-z_][\w()"\s]*\s)?[A-Za-z_]\w*\s*;\s*(?:\/\/.*)?$/;
 
 /**
+ * A namespace head from where it may start (a line's start, or just after a `{`, `}` or `;`): `namespace league {`,
+ * `inline namespace v2` (its brace on a later line), `namespace league::inline v2 {` (C++20), `namespace {`. Group 1 is
+ * the `inline` in front, 3 the path as written, 4 the brace; 2 is the run after `namespace`, taken whole
+ * (`(?=(\s*))\2`) so a long one is read once. Never a namespace alias (`namespace fixtures = …;`) or a `using namespace`;
+ * an attribute after the path (`namespace league __attribute__((visibility("default"))) {`) leaves the path whole.
+ */
+const NAMESPACE_HEAD = /\s*(inline\s+)?namespace\b(?=(\s*))\2([A-Za-z_]\w*(?:\s*::\s*(?:inline\s+)?[A-Za-z_]\w*)*)?(?!\w|\s*(?:=|::))\s*(\{)?/y;
+
+/** A head's path read (`league::inline v2` is `league::v2`), with the indexes of the segments it declares inline. */
+function namespaceHeadPath(head: RegExpExecArray): { path: string; inline: number[] } {
+  const segs = (head[3] ?? "").split("::").map((s) => s.trim());
+  const inline: number[] = [];
+  segs.forEach((s, k) => {
+    if (/^inline\s/.test(s)) { segs[k] = s.replace(/^inline\s+/, ""); inline.push(k); }
+  });
+  if (head[1] && head[3]) inline.push(segs.length - 1);
+  return { path: head[3] ? segs.join("::") : "", inline };
+}
+
+/** The namespace head starting at `from` in `line`, else null. */
+function namespaceHeadAt(line: string, from: number): RegExpExecArray | null {
+  NAMESPACE_HEAD.lastIndex = from;
+  return NAMESPACE_HEAD.exec(line);
+}
+
+/**
  * The named namespace each line sits in, `league::util` for a line inside `namespace league { namespace util {`
- * (or `namespace league::util {`), `undefined` outside any. An anonymous namespace's functions are the file's own:
+ * (or `namespace league::util {`), `undefined` outside any. A head is read at a line's start and after a `{`, `}` or `;`
+ * (`namespace league { inline namespace v2 {` opens both), its brace on the same line or a later one; an inline
+ * namespace is a step of the path like any other (`league::v2`). An anonymous namespace's functions are the file's own:
  * their lines name none, so no other file reaches them by a namespace; `anonymous`, when given, is filled with the
  * lines inside one. `std` is no project namespace. `scope`, when given, is filled for those same lines with the
  * named namespaces around the anonymous one (`league` for `namespace league { namespace { … } }`): where the code
  * looks names up, never what it is declared in. `direct`, when given, is filled for the lines whose innermost open
  * brace is a namespace's (a class or function body in between makes it false: a block-scope `using` binds there only).
+ * `inline`, when given, receives the full path of each named inline namespace opened outside a macro body
+ * (`inline namespace v2` or C++20's `league::inline v2`).
  */
-export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>, direct?: boolean[]): Array<string | undefined> {
+export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>, direct?: boolean[], inline?: Set<string>): Array<string | undefined> {
   const out: Array<string | undefined> = new Array(lines.length);
   if (!lines.some((l) => /\bnamespace\b|_BEGIN_NAMESPACE\b/.test(l))) return out;
   const stack: Array<string | null> = [];
   // The stack depths a macro opened (`LEAGUE_BEGIN_NAMESPACE`): the lowercase prefix names the namespace, `…_END_NAMESPACE` closes it.
   const macroDepths: number[] = [];
-  let pending: string | null | undefined;
+  let pending: { path: string; inline: number[]; inMacro: boolean } | undefined;
   let comment = false;
+  let continued = false;
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i]!;
+    // A line of a `#define` body (the one before ends in `\`): a namespace opened there is the macro's, not the file's.
+    const inMacro = continued || /^\s*#/.test(line);
+    continued = line.trimEnd().endsWith("\\");
     if (comment) {
       const end = line.indexOf("*/");
       if (end < 0) continue;
@@ -848,19 +883,30 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
       if (macroDepths.at(-1) === stack.length) { stack.pop(); macroDepths.pop(); }
       continue;
     }
-    const head = /^\s*(?:inline\s+)?namespace\s*([A-Za-z_][\w:]*)?\s*(\{)?/.exec(line);
-    let at = 0;
-    if (head && !/=/.test(line)) {
-      pending = head[1] ?? "";
-      at = head.index + head[0].length - (head[2] ? 1 : 0);
-    }
-    for (let k = at; k < line.length; k++) {
+    // Reads the head starting at `from`, if any, and returns where the scan goes on: at its brace, else after it.
+    const readHead = (from: number): number => {
+      const head = namespaceHeadAt(line, from);
+      if (!head) return from;
+      pending = { ...namespaceHeadPath(head), inMacro };
+      return head.index + head[0].length - (head[4] ? 1 : 0);
+    };
+    for (let k = readHead(0); k < line.length; k++) {
       const ch = line[k];
       if (ch === "{") {
-        stack.push(pending === undefined ? null : pending);
+        if (pending && inline && pending.inline.length > 0 && !pending.inMacro && !stack.includes("")) {
+          const around = stack.filter((n): n is string => n !== null && n !== "");
+          const segs = pending.path.split("::");
+          for (const at of pending.inline) {
+            const path = [...around, ...segs.slice(0, at + 1)];
+            if (path[0] !== "std") inline.add(path.join("::"));
+          }
+        }
+        stack.push(pending === undefined ? null : pending.path);
         pending = undefined;
       } else if (ch === "}") stack.pop();
       else if (ch === ";" && pending !== undefined) pending = undefined;
+      else continue;
+      k = readHead(k + 1) - 1;
     }
   }
   return out;
@@ -874,30 +920,28 @@ const MACRO_NAMESPACE = /^\s*(?!STD_|QT_)([A-Z][A-Z0-9]*)_BEGIN_NAMESPACE\s*(?:\
 const MACRO_NAMESPACE_END = /^\s*[A-Z][A-Z0-9]*_END_NAMESPACE\s*(?:\/\/.*)?$/;
 
 /**
- * The full path of each inline namespace the file opens (`league::v2` for `namespace league { inline namespace v2 {`,
- * on one line or two): the path the lines inside it carry (`namespacesByLine`), kept where it ends with the name the
- * head writes. One whose body never starts on a later line (`inline namespace v2 {}`) holds nothing and is not listed.
+ * The full path of each named inline namespace the file opens (`league::v2` for `namespace league { inline namespace
+ * v2 {`, its brace on that line or the next, or C++20's `namespace league::inline v2 {`), as `namespacesByLine` reads
+ * the heads. One a macro body opens (`#define LEAGUE_BEGIN \` / `inline namespace LEAGUE_V {`) is not the file's.
  */
 export function inlineNamespacesOf(lines: string[]): string[] {
-  if (!lines.some((l) => /\binline\s+namespace\b/.test(l))) return [];
-  const byLine = namespacesByLine(lines);
+  if (!lines.some((l) => /\binline\b/.test(l))) return [];
   const out = new Set<string>();
-  for (let i = 0; i < lines.length - 1; i++) {
-    const m = /(?:^|[{;])\s*inline\s+namespace\s+([A-Za-z_]\w*)\s*\{/.exec(lines[i]!);
-    const inside = m ? byLine[i + 1] : undefined;
-    if (inside && (inside === m![1] || inside.endsWith(`::${m![1]}`))) out.add(inside);
-  }
+  namespacesByLine(lines, undefined, undefined, undefined, out);
   return [...out];
 }
 
-/** `namespace app {` / `namespace app::detail {` — names that qualify free functions (an alias, `namespace lib = app;`, names none here). */
+/**
+ * `namespace app {` / `namespace app::detail {` — names that qualify free functions (an alias, `namespace lib = app;`, names none
+ * here). Only the head a line starts with: C++20's `namespace app::inline v2 {` names `app` and `v2`.
+ */
 export function declaredNamespaces(lines: string[]): Set<string> {
   const out = new Set<string>();
   for (const line of lines) {
     const macro = MACRO_NAMESPACE.exec(line);
     if (macro) out.add(macro[1]!.toLowerCase());
-    const m = /^\s*(?:inline\s+)?namespace\s+([\w:]+)(?![\w:]|\s*=)/.exec(line);
-    if (m) for (const seg of m[1]!.split("::")) if (seg) out.add(seg);
+    const head = namespaceHeadAt(line, 0);
+    if (head) for (const seg of namespaceHeadPath(head).path.split("::")) if (seg) out.add(seg);
   }
   return out;
 }
