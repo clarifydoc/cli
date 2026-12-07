@@ -361,6 +361,50 @@ clubsRouter.get('/clubs', listClubs);`);
     expect(r["/clubs"]!.middlewareCalls).toBeUndefined();
   });
 
+  it("keeps a guard on the mount row of a router whose routes sit under the guarded path", async () => {
+    const r = await byPath(`app.use('/api/admin', requireAuth);
+app.use('/api', leagueRouter);`);
+    expect(r["/api"]!.middleware).toEqual(["requireAuth"]);
+    expect(r["/api"]!.auth?.policies).toEqual(["requireAuth"]);
+  });
+
+  it("keeps a guard whose name ends in Routes, which is no router", async () => {
+    const r = await byPath(`app.use('/garage', protectRoutes);
+app.use('/pit', secureRoutes);
+app.get('/garage/cars', listCars);
+app.get('/pit/tyres', listTyres);`);
+    expect(r["/garage/cars"]!.middleware).toEqual(["protectRoutes"]);
+    expect(r["/garage/cars"]!.auth?.policies).toEqual(["protectRoutes"]);
+    expect(r["/pit/tyres"]!.middlewareCalls).toEqual(["secureRoutes"]);
+  });
+
+  it("reads an imported router named for auth as a mount, never as a guard", async () => {
+    const r = await byPath(`import clubAuthRouter from './routes/club-auth';
+app.use('/auth', clubAuthRouter);
+app.get('/cars', listCars);`);
+    expect(r["/cars"]!.middleware).toEqual([]);
+    expect(r["/cars"]!.auth).toBeUndefined();
+  });
+
+  it("does not hand a scoped guard to a root route or to a router mounted at the root", async () => {
+    const r = await byPath(`app.use('/admin', requireAuth);
+app.get('/', home);
+app.use('/', publicRouter);
+app.get('/admin/players', listPlayers);`);
+    expect(r["/"]!.middleware).toEqual([]);
+    expect(r["/"]!.auth).toBeUndefined();
+    expect(r["/admin/players"]!.middleware).toEqual(["requireAuth"]);
+  });
+
+  it("scopes a guard against a route mounted under a path-less root mount", async () => {
+    const r = await byPath(`app.use('/admin', requireAuth);
+app.use('/', ownerRouter);
+ownerRouter.get('/cars', listCars);
+ownerRouter.get('/admin/players', listPlayers);`);
+    expect(r["/cars"]!.middleware).toEqual([]);
+    expect(r["/admin/players"]!.middleware).toEqual(["requireAuth"]);
+  });
+
   it("covers a route written under a parameter segment", async () => {
     const r = await byPath(`app.use('/clubs/:clubId', loadClub);
 app.get('/clubs/:clubId/players', listPlayers);

@@ -256,7 +256,7 @@ interface ExpressRouteMeta {
    */
   clientShaped?: true;
   /** The path as written on the registration, before any mount or base path was composed onto it. */
-  localPath?: string;
+  writtenPath?: string;
   /** The path is a parameter of the function registering it (`mountProgress(app, routePath)`): its calls bind it. */
   pathParam?: { fn: string; index: number; routerIsParam: boolean };
   /** The registration call this route stands on, and the per-tree counts it is part of (`registrationsOf`). */
@@ -550,7 +550,7 @@ export function visitExpressRoute(node: Node, routes: RouteInfo[]): void {
               routeMeta.set(route, {
                 registration: { calls: registered, id: node.id },
                 receiver,
-                localPath: path,
+                writtenPath: path,
                 guards,
                 params,
                 ...(needsRouter ? { needsRouter: true as const } : {}),
@@ -612,6 +612,8 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
     routerParent.set(child, parentRecv);
     if (mountPath !== undefined) routerMountPath.set(child, mountPath);
   };
+  /** The names this file binds from a project module: a router written elsewhere is one of them. */
+  const importedNames = relativeBindings(root).names;
   const visitRouterUse = (call: Node): void => {
     const fn = call.childForFieldName("function");
     if (fn?.type !== "member_expression" || fn.childForFieldName("property")?.text !== "use") return;
@@ -623,10 +625,10 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
     const pathFirst = args[0]!.type === "string" || args[0]!.type === "template_string";
     // `use("/admin", mw)` covers only the routes under `/admin`; a path that is no plain literal (a hole, a pattern) covers all.
     const use = pathFirst ? scopeSegments(args[0]!) : undefined;
-    const literalPath = !pathFirst ? "" : use ? "/" + use.join("/") : undefined;
+    const literalPath = !pathFirst ? "" : use ? "/" + use.join("/") : rootPath(args[0]!) ? "/" : undefined;
     const middleware = (pathFirst ? args.slice(1) : args)
       .flatMap(composedMiddleware)
-      .filter((n) => !mountArg(n) && !(pathFirst && n.type === "identifier" && ROUTER_NAME.test(n.text)));
+      .filter((n) => !mountArg(n) && !(pathFirst && n.type === "identifier" && isRouterName(n.text, importedNames)));
     for (const arg of pathFirst ? args.slice(1) : args) recordMountParent(receiver, arg, literalPath);
     const used = middlewareCalleeNames(middleware);
     if (used.length > 0) routerCalls.push({ receiver, line, names: used, ...(use ? { use } : {}) });
@@ -656,19 +658,19 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
       for (let r: string | undefined = meta.receiver; r; r = routerParent.get(r)) recvChain.add(r);
     }
     // The route's path as each receiver up the mount chain sees it (the written one, then under each literal mount path), and the composed one.
-    const seen = (receiver: string): string[] => {
+    const seen = (receiver: string): string[] | null => {
       const out = [route.path];
-      let rel = meta.localPath ?? route.path;
+      let rel = meta.writtenPath ?? route.path;
       out.push(rel);
       for (let r: string | undefined = meta.receiver ?? undefined; r && r !== receiver; r = routerParent.get(r)) {
         const at = routerMountPath.get(r);
-        if (at === undefined) return [""];
+        if (at === undefined) return null;
         rel = joinPrefix(at, rel);
         out.push(rel);
       }
       return out;
     };
-    const covered = (g: { receiver: string; use?: string[] }): boolean => !g.use || coversPath(g.use, seen(g.receiver));
+    const covered = (g: { receiver: string; use?: string[] }): boolean => !g.use || coversPath(g.use, seen(g.receiver), !!route.mount);
     const inherited = routerGuards
       .filter((g) => recvChain.has(g.receiver) && covered(g) && g.line < route.line && (!g.scope || (route.line >= g.scope.from && route.line <= g.scope.to)))
       .map((g) => g.guard);
@@ -704,8 +706,20 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
   }
 }
 
-/** A name that reads as a router (`playersRouter`, `clubRoutes`): handed to `use(path, …)` it is mounted, not middleware. */
-const ROUTER_NAME = /(?:router|routes)$/i;
+/**
+ * A name imported from a project module that reads as a router (`playersRouter`, `clubRoutes`): handed to `use(path, …)` it is
+ * mounted, not middleware. `*Routes` is also how guards are named (`protectRoutes`), so it counts only when it reads as no guard or filter.
+ */
+function isRouterName(name: string, imported: ReadonlySet<string>): boolean {
+  if (!imported.has(name)) return false;
+  if (/router$/i.test(name)) return true;
+  return /routes$/i.test(name) && !AUTH_IDIOM.test(name) && !filterKind(name);
+}
+
+/** A mount path that is the root alone (`"/"`, `"*"`, `"/*"`): it limits nothing, and a router mounted there adds no prefix. */
+function rootPath(arg: Node): boolean {
+  return arg.type === "string" && /^\/?\*?$/.test(stripQuotes(arg.text));
+}
 
 /**
  * The segments a `use("/admin", …)` / `use("/admin/*", …)` path covers (`["admin"]`), or undefined when the path is not a
@@ -722,15 +736,21 @@ function scopeSegments(arg: Node): string[] | undefined {
   return segs.length > 0 ? segs : undefined;
 }
 
-/** Whether a path falls under a mount scope: Express prefix match on whole segments, a `:name` or `*` segment matches any, an unreadable path counts as covered. */
-function coversPath(scope: readonly string[], paths: readonly string[]): boolean {
+/**
+ * Whether a path falls under a mount scope: Express prefix match on whole segments, a `:name` or `*` segment matches any.
+ * `null` is a path no mount chain could read: it counts as covered. A mount row (`partial`) also counts when it stops short of
+ * the scope but agrees with it so far (`use("/api", router)` under a guard on `/api/admin`): the routes it brings in may sit below.
+ */
+function coversPath(scope: readonly string[], paths: readonly string[] | null, partial = false): boolean {
+  if (!paths) return true;
+  const same = (s: string, p: string): boolean =>
+    s.startsWith(":") || s.includes("*") || p.startsWith(":") || p.includes("*") || p.includes("${") || s.toLowerCase() === p.toLowerCase();
   return paths.some((path) => {
     const segs = path.split("/").filter(Boolean);
-    if (segs.length === 0) return true;
+    if (partial && segs.length > 0 && segs.length < scope.length) return segs.every((p, i) => same(scope[i]!, p));
     return scope.every((s, i) => {
       const p = segs[i];
-      if (p === undefined) return false;
-      return s.startsWith(":") || s.includes("*") || p.startsWith(":") || p.includes("*") || p.includes("${") || s.toLowerCase() === p.toLowerCase();
+      return p !== undefined && same(s, p);
     });
   });
 }
