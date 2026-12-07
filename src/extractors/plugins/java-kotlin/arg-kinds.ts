@@ -128,8 +128,9 @@ function javaChainKind(node: Node): string | null {
   }
   if (!at || (at.type !== "identifier" && at.type !== "this" && at.type !== "method_invocation")) return null;
   // A string or a character literal keeps its quotes and loses its text: what it says types nothing, never reaches the
-  // output, and a `.` or a `(` inside it is no part of the chain.
-  const text = node.text.replace(/"(?:[^"\\\n]|\\.)*"/g, '""').replace(/'(?:[^'\\\n]|\\.)*'/g, "''");
+  // output, and a `.` or a `(` inside it is no part of the chain. One pass reads both from the left, so a `"` inside a
+  // character literal (`'"'`) opens no string.
+  const text = node.text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => m[0] + m[0]);
   if (/->|[{}]/.test(text)) return null;
   // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
   return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;

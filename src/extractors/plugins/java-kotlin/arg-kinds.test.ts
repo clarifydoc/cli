@@ -92,6 +92,7 @@ describe("Kotlin argument kinds", () => {
         .speed(), new Car().speed(), super.laps(), Box.<Car>empty(), car.find(c -> c.fast()));
     note(car.speed() * 2, -car.speed(), 2L * 3, 'a' + 1, car.speed() + 1, 1 << 2L, 2.0 / 4);
     note(g.bay("North.(stand) \\"A\\"").car(), g.lane('(').car(), g.bay("{left}").car());
+    note(g.bay('"').lane("x").car(), g.bay('\\'').car());
   }
 }`, "java", "go");
     expect(kinds(calls, "note")).toEqual([
@@ -102,6 +103,8 @@ describe("Kotlin argument kinds", () => {
       ["0", "0", "long", "int", "?", "int", "double"],
       // A literal's text never reaches the kind, and a dot, a bracket or a brace inside it is none of the chain's.
       ['.g.bay("").car()', ".g.lane('').car()", '.g.bay("").car()'],
+      // A quote inside a character literal opens no string.
+      [`.g.bay('').lane("").car()`, ".g.bay('').car()"],
     ]);
   });
   it("folds function types and Kotlin's own names", () => {
