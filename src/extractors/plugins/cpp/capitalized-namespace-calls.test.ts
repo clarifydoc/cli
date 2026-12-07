@@ -120,21 +120,21 @@ int Kickoff(const char* p) { return home_order::Load(p) + league::away_order::Lo
     const flags = `#pragma once
 namespace league {
 template <typename T>
-inline bool ParseKit(const char* text, T* dst) { return text != nullptr; }
+inline bool ParseLineup(const char* text, T* dst) { return text != nullptr; }
 }  // namespace league
 `;
     const clock = `namespace league {
 struct Minutes { int n; };
-bool ParseKit(const char* text, Minutes* dst) { return text != nullptr; }
+bool ParseLineup(const char* text, Minutes* dst) { return text != nullptr; }
 }  // namespace league
 `;
     const user = `#include "flags.h"
 namespace referee {
-bool Read(const char* text, int* goals) { return league::ParseKit(text, goals); }
+bool Read(const char* text, int* goals) { return league::ParseLineup(text, goals); }
 }  // namespace referee
 `;
     expect(linksOf(read, { "src/flags.h": flags, "src/clock.cc": clock, "src/user.cc": user })).toEqual([
-      "src/user.cc:3 league.ParseKit -> src/flags.h:4 ParseKit",
+      "src/user.cc:3 league.ParseLineup -> src/flags.h:4 ParseLineup",
     ]);
   });
 
@@ -180,68 +180,141 @@ int Check() { return league::Fault() + league::Fault("offside"); }
     expect(rows).toEqual(reader === "antlr" ? ["Fault/0", "Fault/1"] : ["Fault/undefined"]);
   });
 
-  it("links `league::SectionName(x)` inside a member to the namespace's function, not a namesake member (real-repo FP)", () => {
+  it("links `league::PositionName(x)` inside a member to the namespace's function, not a namesake member (real-repo FP)", () => {
     const header = `#pragma once
 namespace league {
-const char* SectionName(int code);
+const char* PositionName(int code);
 }  // namespace league
 `;
-    const body = `#include "section.h"
+    const body = `#include "position.h"
 namespace league {
-const char* SectionName(int code) { return code ? "custom" : "type"; }
+const char* PositionName(int code) { return code ? "custom" : "type"; }
 }  // namespace league
 `;
-    const dump = `#include "section.h"
+    const sheet = `#include "position.h"
 namespace league {
-class DumpBase {
+class SheetBase {
  public:
-  const char* SectionName(int index) const;
+  const char* PositionName(int index) const;
 };
-const char* DumpBase::SectionName(int index) const { return "named"; }
-class Dump : public DumpBase {
+const char* SheetBase::PositionName(int index) const { return "named"; }
+class Sheet : public SheetBase {
  public:
-  void Begin(int index, int code);
+  void Fill(int index, int code);
 };
-void Dump::Begin(int index, int code) {
-  const char* name = league::SectionName(code);
-  const char* match = SectionName(index);
+void Sheet::Fill(int index, int code) {
+  const char* name = league::PositionName(code);
+  const char* match = PositionName(index);
 }
 }  // namespace league
 `;
-    const links = linksOf(read, { "src/section.h": header, "src/section.cc": body, "src/dump.cc": dump });
-    expect(links.filter((l) => l.startsWith("src/dump.cc:13"))).toEqual(["src/dump.cc:13 league.SectionName -> src/section.cc:3 SectionName"]);
+    const links = linksOf(read, { "src/position.h": header, "src/position.cc": body, "src/sheet.cc": sheet });
+    expect(links.filter((l) => l.startsWith("src/sheet.cc:13"))).toEqual(["src/sheet.cc:13 league.PositionName -> src/position.cc:3 PositionName"]);
+  });
+
+  it.each(["Check", "check"])("links `league::%s(…)` through `league.h` to the namespace's function, never a namesake member of a class there", (name) => {
+    const header = `#pragma once
+namespace club {
+namespace league {
+struct Squad { int size; };
+bool ${name}(const Squad& home, const Squad& away);
+class Fixture {
+ public:
+  virtual bool ${name}(int round, int* out) = 0;
+  bool CheckBoth(const Squad& home, const Squad& away);
+};
+class Derby : public Fixture {
+ public:
+  bool ${name}(int round, int* out) override;
+};
+}  // namespace league
+}  // namespace club
+`;
+    const body = `#include "league.h"
+namespace club {
+namespace league {
+bool ${name}(const Squad& home, const Squad& away) { return home.size == away.size; }
+bool Fixture::CheckBoth(const Squad& home, const Squad& away) {
+  return league::${name}(home, away);
+}
+bool Derby::${name}(int round, int* out) { return round > 0; }
+}  // namespace league
+}  // namespace club
+`;
+    const referee = `#include "league.h"
+namespace club {
+namespace referee {
+bool Judge(const league::Squad& home, const league::Squad& away) {
+  return league::${name}(home, away);
+}
+}  // namespace referee
+}  // namespace club
+`;
+    const links = linksOf(read, { "src/league.h": header, "src/league.cc": body, "src/referee.cc": referee });
+    expect(links.filter((l) => /^src\/(?:referee\.cc:5|league\.cc:6) /.test(l))).toEqual([
+      `src/league.cc:6 league.${name} -> src/league.cc:4 ${name}`,
+      `src/referee.cc:5 league.${name} -> src/league.cc:4 ${name}`,
+    ]);
+  });
+
+  it("keeps a member call on a local named like an included header (`table.Rank()` through `table.h`)", () => {
+    const header = `#pragma once
+namespace league {
+template <class... Ts>
+class TableImpl {
+ public:
+  int Rank() const { return 1; }
+};
+template <class... Ts>
+class Table : public TableImpl<Ts...> {};
+}  // namespace league
+`;
+    const match = `#include "table.h"
+class Sheet {
+ public:
+  Sheet(int round) {
+    const L table(round);
+    rank_ = table.Rank();
+  }
+ private:
+  using L = league::Table<int, char>;
+  int rank_;
+};
+`;
+    const links = linksOf(read, { "src/table.h": header, "src/match.cc": match });
+    expect(links.filter((l) => l.startsWith("src/match.cc:6 "))).toEqual(["src/match.cc:6 table.Rank -> src/table.h:6 TableImpl.Rank"]);
   });
 
   it("types a chain on the result of a capitalized call through a namespace", () => {
     const header = `#pragma once
 namespace league {
-class Streamer {
+class Commentary {
  public:
-  explicit Streamer(int line);
+  explicit Commentary(int line);
   int& stream() { return line_; }
  private:
   int line_;
 };
-Streamer InfoStreamer(int line);
+Commentary LiveCommentary(int line);
 }  // namespace league
 `;
-    const body = `#include "streamer.h"
+    const body = `#include "commentary.h"
 namespace league {
-Streamer::Streamer(int line) : line_(line) {}
-Streamer InfoStreamer(int line) { return Streamer(line); }
+Commentary::Commentary(int line) : line_(line) {}
+Commentary LiveCommentary(int line) { return Commentary(line); }
 }  // namespace league
 `;
-    const test = `#include "streamer.h"
+    const test = `#include "commentary.h"
 void Write(int* out) {}
 void Check() {
-  Write(&league::InfoStreamer(1234).stream());
+  Write(&league::LiveCommentary(1234).stream());
 }
 `;
-    const links = linksOf(read, { "src/streamer.h": header, "src/streamer.cc": body, "src/streamer_test.cc": test });
-    expect(links.filter((l) => l.startsWith("src/streamer_test.cc:4"))).toEqual([
-      "src/streamer_test.cc:4 InfoStreamer().stream -> src/streamer.h:6 Streamer.stream",
-      "src/streamer_test.cc:4 Write -> src/streamer_test.cc:2 Write",
-      "src/streamer_test.cc:4 league.InfoStreamer -> src/streamer.cc:4 InfoStreamer",
+    const links = linksOf(read, { "src/commentary.h": header, "src/commentary.cc": body, "src/commentary_test.cc": test });
+    expect(links.filter((l) => l.startsWith("src/commentary_test.cc:4"))).toEqual([
+      "src/commentary_test.cc:4 LiveCommentary().stream -> src/commentary.h:6 Commentary.stream",
+      "src/commentary_test.cc:4 Write -> src/commentary_test.cc:2 Write",
+      "src/commentary_test.cc:4 league.LiveCommentary -> src/commentary.cc:4 LiveCommentary",
     ]);
   });
 
@@ -359,31 +432,31 @@ namespace fixtures = league::v2;
     const pitchH = `#pragma once
 namespace pitch {
 class Ground { public: Ground(int n); };
-void Mow();
+void MarkLines();
 }
 namespace league {
 using pitch::Ground;
-using pitch::Mow;
+using pitch::MarkLines;
 }
 `;
     const pitchCc = `#include "pitch.h"
 namespace pitch {
 Ground::Ground(int n) {}
-void Mow() {}
+void MarkLines() {}
 }
 `;
     const referee = `#include "pitch.h"
 namespace referee {
 void Whistle() {
   league::Ground g = league::Ground(3);
-  league::Mow();
+  league::MarkLines();
 }
 }
 `;
     const links = linksOf(read, { "src/pitch.h": pitchH, "src/pitch.cc": pitchCc, "src/referee.cc": referee });
     expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual([
       "-> src/pitch.cc:3 Ground.Ground",
-      "-> src/pitch.cc:4 Mow",
+      "-> src/pitch.cc:4 MarkLines",
     ]);
   });
 

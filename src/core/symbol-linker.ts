@@ -9571,8 +9571,17 @@ function resolveCallToDefinitionBody(
       if (impFile && impFile !== sourceFile) {
         // Import maps to a single file (TS namespace import, Python module)
         const syms = symbolIndex.get(impFile);
-        const d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
+        let d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
           ?? (syms && severalDeclared(symbolIndex, impFile, leafName) ? declarerUnderWrittenPath(ctx, impFile, syms, parts, leafName) : undefined);
+        // A qualifier the include's stem names and the row states as its namespace receiver (`league::Check` through
+        // `league.h`): a member of a class the header declares is no `ns::name`'s target unless the path writes its class
+        // (`Club::create` through `Club.h`) or the member is the class's constructor (`league::Club(3)`). A local of the
+        // stem's name (`table.Rank()` through `table.h`) states no such receiver and keeps the member.
+        if (d && imp.includeStem === head && !imp.specifiers.includes(head) && d.name.includes(".")
+          && call.receiverType?.replace(/^::/, "").split("::")[0] === head) {
+          const owner = memberClassOf(ctx, impFile, d)?.split(".").at(-1);
+          if (owner !== undefined && owner !== parts.at(-2) && owner !== leafName) d = undefined;
+        }
         if (d) {
           // `league::Club(3)` through `league.h`: the class the header declares is constructed, its constructor the target.
           const built = ctx.classAt.has(memberKey(impFile, d.name)) && hasClassNamespaces(ctx, analysis.language) ? constructionThroughNamespace(ctx, analysis, sourceSymbol, call, leafName) : null;
@@ -13197,8 +13206,8 @@ function importedFunctionLink(
   const ownMember = dotAt > 0 && !sourceSymbol.startsWith("route:") && !!symbolIn(ctx, sourceFile, `${sourceSymbol.slice(0, dotAt)}.${name}`);
   const scoped = !shared && !ownMember && !analysis.functions.some((f) => f.name === name) && !symbolIn(ctx, sourceFile, name) && !!inScopeMember(ctx, analysis, name);
   const reaches = (c: CallInfo): boolean => c.kind === "cross-file" || ((shared || scoped) && c.kind === "internal");
-  // A chain's head names the function bare (`InfoStreamer().stream`) where the row keeps the namespace it is written
-  // through (`league::InfoStreamer(…)`, named `league.InfoStreamer`): that row, when no bare one is written.
+  // A chain's head names the function bare (`LiveCommentary().stream`) where the row keeps the namespace it is written
+  // through (`league::LiveCommentary(…)`, named `league.LiveCommentary`): that row, when no bare one is written.
   const writes = (fn: FunctionInfo | null | undefined): CallInfo | undefined =>
     fn?.calls.find((c) => c.name === name && reaches(c)) ?? fn?.calls.find((c) => reaches(c) && writtenThroughNamespace(c, name));
   const own = findEnclosingCallable(ctx, analysis, sourceSymbol);
