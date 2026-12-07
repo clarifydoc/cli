@@ -76,10 +76,10 @@ describe("Java typed local argument (E-365)", () => {
     ].sort());
   });
 
-  it("states no kind for a local typed by a call's result", async () => {
+  it("states a local typed by a call's result as that call, for the linker to type", async () => {
     const a = await analyze("Squad.java", `class Coach { Object load() { return null; } void run(Squad squad) { var x = load(); squad.pick(x); } }`);
     const call = a.classes[0]!.methods.find((m) => m.name === "run")!.calls.find((c) => c.name === "squad.pick")!;
-    expect(call.argKinds ?? ["?"]).toEqual(["?"]);
+    expect(call.argKinds).toEqual([".load()"]);
   });
 });
 

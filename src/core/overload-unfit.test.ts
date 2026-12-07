@@ -30,7 +30,7 @@ describe("overload choice never keeps an unfit link", () => {
         "class Node {}",
         "class Car {}",
         "public class Garage {",
-        "    Garage(Mapper m) { this(m, m.createNode()); }",
+        "    Garage(Mapper m) { this(m, null); }",
         "    Garage(Mapper m, Node n) {}",
         "    Garage(Mapper m, Car c) {}",
         "    static void open(Mapper m) {",
@@ -40,6 +40,7 @@ describe("overload choice never keeps an unfit link", () => {
       ].join("\n"),
     }, "java");
     const calls = callsFrom(a, "garage/Garage.java");
+    // `null` fits both reference parameters: nothing tells them apart.
     const tie = calls.find((c) => c.startsWith("6 new Garage"));
     expect(tie).toMatch(/@7 \[constructor fit=2 ambiguous\]/);
     // The decoy: the arguments tell (`new Car()`), so the exact overload stays, unmarked.

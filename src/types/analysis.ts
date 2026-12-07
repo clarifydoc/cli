@@ -1782,7 +1782,10 @@ export interface CallInfo {
    * a type name — canonical for a literal (`string`, `int`, `long`, `double`,
    * `boolean`, `char`, `null`), as written for `new Club(…)` / `Club.class`
    * (`Class`) / a cast; `@name` for a variable, typed by the calling function's
-   * parameters, locals and fields; `->N` for a lambda of N parameters (`->`
+   * parameters, locals and fields; `.chain` for a member access or call chain
+   * (`.club.count()`), typed by the linker from its last hop's declared type;
+   * `0` for a number whose width the expression does not state (`a * 2`);
+   * `->N` for a lambda of N parameters (`->`
    * when the count is open), `:void` when its body returns no value, `:value`
    * when it must; `?` when nothing is known. Present only when some argument
    * is known.

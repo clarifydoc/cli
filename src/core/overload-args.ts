@@ -57,6 +57,16 @@ export const CONSTANT_KIND = "#";
 /** A constant kind is `#Owner`: where the project declares `Owner`, the field's type is the project's to say (it may be an array), so it stays unknown. */
 const isLibraryConstant = (arg: string, types: TypeHierarchy): boolean => arg.startsWith(CONSTANT_KIND) && !(arg.length > 1 && types.ancestors(arg.slice(1)));
 
+/**
+ * A number of a width the expression does not state (`a * 2`, `-n`: a plugin's `argKindsOf`), at least an `int`: it fits
+ * `int`, `long`, `float` and `double` as unknown, an `Object` parameter as any argument does, and never a reference type, a
+ * `boolean`, a string or a narrower number.
+ */
+export const NUMERIC_KIND = "0";
+
+/** The keys a number of an unstated width may be passed as. */
+const NUMERIC_TARGETS: ReadonlySet<string> = new Set(["int", "long", "float", "double"]);
+
 /** A parameter key no braced list reaches (a template parameter's own type: nothing deduces from the list): the overload pass refuses it. */
 export const NOT_FROM_BRACED_LIST = "!{}";
 
@@ -71,6 +81,11 @@ export function isDeferredKind(kind: string): boolean {
 /** A key no class can stand for: a primitive or the string type. */
 export function isValueKey(key: string, extra?: readonly string[]): boolean {
   return key in WIDENS_TO || key === "string" || !!extra?.includes(key);
+}
+
+/** An argument kind that is a value (`isValueKey`, or a number of an unstated width): never an array, never a class of the project. */
+export function isValueKind(kind: string, extra?: readonly string[]): boolean {
+  return kind === NUMERIC_KIND || isValueKey(kind, extra);
 }
 
 /** `->N:void` / `->N:value` / `->N` / `->` as arity (null = open) and result (null = either). */
@@ -131,6 +146,7 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (arg.startsWith(CONSTANT_KIND)) return param.endsWith("[]") && isLibraryConstant(arg, types) ? 0 : 1;
   // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
+  if (arg === NUMERIC_KIND) return numericFit(param, types, extra);
   const pLambda = lambdaShape(param);
   const aLambda = lambdaShape(arg);
   if (param === NOT_A_LAMBDA_TARGET) return aLambda ? 0 : 1;
@@ -162,6 +178,14 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (up) return up.names.has(param) || up.names.has(param.replace(/<.*$/s, "")) ? 2 : up.closed ? 0 : 1;
   // A type the project does not declare cannot extend one it does.
   return types.ancestors(param) ? 0 : 1;
+}
+
+/** How a number of an unstated width (`NUMERIC_KIND`) fits a parameter: 1 for a numeric key at least `int` wide or the top type, else as a value does. */
+function numericFit(param: string, types: TypeHierarchy, extra?: readonly string[]): number {
+  if (NUMERIC_TARGETS.has(param) || param === "object") return 1;
+  if (isValueKey(param, extra) || lambdaShape(param) || pointerParts(param) || types.ancestors(param)) return 0;
+  const takes = types.valueSupertypes?.("int");
+  return takes && !takes.includes(param) ? 0 : 1;
 }
 
 /** `int*` → `{ element: "int", stars: 1 }`: a key a plugin gives a pointer to a type that is no class of the project (`calls.overloadTypeKey`); null for any other key. */
@@ -232,7 +256,7 @@ function tailFit(arg: string, o: OverloadParams, argCount: number, types: TypeHi
   if (!o.tail) return 1;
   const own = argFit(arg, o.tail, types, ranked);
   const alone = argCount === (o.restFrom ?? o.types.length - 1) + 1;
-  return isValueKey(arg) || !alone ? own : Math.max(own, argFit(arg, o.tailArray ?? `${o.tail}[]`, types, ranked));
+  return isValueKind(arg) || !alone ? own : Math.max(own, argFit(arg, o.tailArray ?? `${o.tail}[]`, types, ranked));
 }
 
 function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking): { best: number; possible: number[] } {

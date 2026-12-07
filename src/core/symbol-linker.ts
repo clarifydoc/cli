@@ -52,7 +52,7 @@ import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameT
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -2026,8 +2026,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // The argument count and kinds of the call behind a link, with the function and class it is made from (whose
   // parameters, locals and fields type a variable argument). Read from the link's own file, one file's calls at a
   // time and only for the files a link into an overloaded symbol comes from.
-  /** What the arguments chose: a body, a tie among several, or `none` (every overload the class holds misfits a value argument and a library's may be the one called). */
-  type Choice = { line: number } | { tie: number; lines: number[] } | { none: true } | undefined;
+  /**
+   * What the arguments chose: a body, a tie among several, or `none` (every overload the class holds misfits a value argument
+   * and a library's may be the one called). `unconfirmed`: the class reaches a library supertype and no argument's kind
+   * confirms the chosen overloads (`unconfirmedBy`), so a library overload of the name may be the one called.
+   */
+  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | undefined;
   type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
@@ -2218,11 +2222,50 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const types = typesWithValueSupertypes(o.file);
     return kinds.some((k, i) => {
       const p = o.params[i];
-      if (!p?.type || p.variadic || !isValueKey(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
+      if (!p?.type || p.variadic || !isValueKind(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
       return argFit(k, keyIn(o.typeKey!, o.file, p.type, o.ranked), types, o.ranked) === 0;
     });
   };
-  const chooseIn = (list: Overload[], site: Site, link: SymbolLink): Choice => {
+  /**
+   * Whether nothing the arguments are confirms an overload as the one called: it has a parameter typed as a class (no value,
+   * no top type, no type parameter, no function type), and every such parameter meets an argument whose kind fits it only as
+   * unknown (`argFit` 1: a library call's result, a library constant). Its value parameters say nothing, since a library
+   * overload of the name may take the same values (`assertEquals(String, Time, Time)` beside the library's
+   * `assertEquals(String, Object, Object)`).
+   */
+  const unconfirmedBy = (o: Overload, kinds: readonly string[]): boolean => {
+    if (!o.typeKey) return false;
+    const types = typesWithValueSupertypes(o.file);
+    let classTyped = false;
+    for (let i = 0; i < kinds.length; i++) {
+      const p = o.params[i];
+      if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) continue;
+      const key = keyIn(o.typeKey, o.file, p.type, o.ranked);
+      if (key === "object" || key.startsWith("->") || isValueKey(key)) continue;
+      if (argFit(kinds[i]!, key, types, o.ranked) !== 1) return false;
+      classTyped = true;
+    }
+    return classTyped;
+  };
+  /**
+   * Whether the arguments confirm an overload: none misfits its parameter (variadic tails left out), and one fits a parameter
+   * typed as a class exactly or as a subtype.
+   */
+  const confirmedBy = (o: Overload, kinds: readonly string[]): boolean => {
+    if (!o.typeKey) return false;
+    const types = typesWithValueSupertypes(o.file);
+    let confirming = false;
+    for (let i = 0; i < kinds.length; i++) {
+      const p = o.params[i];
+      if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) continue;
+      const key = keyIn(o.typeKey, o.file, p.type, o.ranked);
+      const fit = argFit(kinds[i]!, key, types, o.ranked);
+      if (fit === 0) return false;
+      if (fit >= 2 && key !== "object" && !key.startsWith("->") && !isValueKey(key)) confirming = true;
+    }
+    return confirming;
+  };
+  const chooseIn =(list: Overload[], site: Site, link: SymbolLink): Choice => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
     let fits = overloadsFitting(list, { count: n, ...(site.call.argLabels ? { labels: site.call.argLabels } : {}) });
@@ -2271,7 +2314,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (fits.length === 1) {
       // The one overload of the arity, whose parameters a value argument cannot fill: a library supertype's overload is the call's.
       const only = fits[0]!;
-      return only.typeKey && site.call.argKinds && reachesLibrary(link) && valueMisfit(only, kindsOf(site, link, only.typeKey, only.ranked)) ? { none: true } : { line: only.line };
+      if (!only.typeKey || !site.call.argKinds || !reachesLibrary(link)) return { line: only.line };
+      const kinds = kindsOf(site, link, only.typeKey, only.ranked);
+      if (valueMisfit(only, kinds)) return { none: true };
+      return unconfirmedBy(only, kinds) ? { line: only.line, unconfirmed: true } : { line: only.line };
     }
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
@@ -2322,13 +2368,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         ...(o.params.some((p) => p.variadic && p.type) && !o.ranked ? variadicTail(o, typeKey) : {}),
       }));
       const types = typesWithValueSupertypes(fits[0]!.file);
+      const library = reachesLibrary(link);
       const best = bestOverload(kinds, candidates, types, fits[0]!.ranked);
-      if (best >= 0) return { line: fits[best]!.line };
+      if (best >= 0) return library && unconfirmedBy(fits[best]!, kinds) ? { line: fits[best]!.line, unconfirmed: true } : { line: fits[best]!.line };
       // A tie: the family is the overloads no argument's kind misfits.
       const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
       // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
-      if (possible.length === 0 && reachesLibrary(link) && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
-      return tied(possible.length > 0 ? possible : fits, fits[0]!.ranked);
+      if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
+      const family = possible.length > 0 ? possible : fits;
+      const choice = tied(family, fits[0]!.ranked);
+      return choice && library && family.every((o) => unconfirmedBy(o, kinds)) ? { ...choice, unconfirmed: true } : choice;
     }
     return tied(fits, fits[0]?.ranked);
   };
@@ -2365,6 +2414,53 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** The links `climbToSupertype` moved: a link climbs once, then the supertype's own overloads choose. */
   const climbed = new Set<SymbolLink>();
+  /**
+   * A method name and argument count a library supertype is shown to declare (`libraryKeys`): a call of them no overload of the
+   * project's classes fits (`none`, no project supertype taking it) is a library overload's.
+   */
+  const libraryDeclares = new Set<string>();
+  /** The redirects onto an implementation (`interface-redirect`) left on a tie, with the lines of the tied overloads. */
+  const tiedRedirects = new Map<SymbolLink, number[]>();
+  /** An overload's parameters as the overload pass keys them (`Club, int`): what an implementation's overload shares with the interface's. */
+  const signatureOf = (o: Overload): string => o.params.map((p) => (p.type ? (o.typeKey ? keyIn(o.typeKey, o.file, p.type, o.ranked) : p.type) : "?")).join(",");
+  /**
+   * A redirect onto an implementation left on a tie rests on the overload the call's link to the interface rests on, where
+   * the implementation's tied overloads hold one of the same parameters: one call, one overload, on both sides of the redirect.
+   * The link to the interface is the one other link of the call (same caller, line and call) to a method of the name.
+   */
+  const restRedirectsWithTheirCall = (): void => {
+    const callKey = (l: SymbolLink): string => `${l.sourceFile}\u0000${l.sourceSymbol}\u0000${l.sourceLine}\u0000${l.callName}`;
+    const byCall = new Map<string, SymbolLink[]>();
+    for (const l of touched) if (l.strategy !== "interface-redirect" && !unfit.has(l)) (byCall.get(callKey(l)) ?? byCall.set(callKey(l), []).get(callKey(l))!).push(l);
+    for (const [redirect, lines] of tiedRedirects) {
+      if (unfit.has(redirect)) continue;
+      const leaf = leafOf(redirect.targetSymbol);
+      const declared = (byCall.get(callKey(redirect)) ?? []).filter((l) => leafOf(l.targetSymbol) === leaf);
+      if (declared.length !== 1) continue;
+      const chosen = overloads.get(`${declared[0]!.targetFile}\u0000${declared[0]!.targetSymbol}`)?.find((o) => o.line === declared[0]!.targetLine);
+      const own = overloads.get(`${redirect.targetFile}\u0000${redirect.targetSymbol}`);
+      if (!chosen || !own) continue;
+      const signature = signatureOf(chosen);
+      const same = own.filter((o) => lines.includes(o.line) && signatureOf(o) === signature);
+      if (same.length === 1) redirect.targetLine = same[0]!.line;
+    }
+  };
+  /** The links whose choice no argument confirms (`Choice.unconfirmed`), by `libraryKeys`: dropped where `libraryDeclares` holds one. */
+  const unconfirmedLinks: Array<{ link: SymbolLink; keys: string[] }> = [];
+  /**
+   * `name, count, supertypes`: the method a link reached, one argument count of its call, and the supertypes its class reaches
+   * that the project does not declare. Two classes over the same library supertypes share their keys. Null for a link that
+   * reached no project class or whose calls' counts are not all known.
+   */
+  const libraryKeys = (link: SymbolLink): string[] | null => {
+    const dot = link.targetSymbol.lastIndexOf(".");
+    const up = dot > 0 ? typesOf().ancestors(link.targetSymbol.slice(0, dot)) : null;
+    if (!up) return null;
+    const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
+    if (counts.length === 0 || counts.some((n) => n === undefined)) return null;
+    const foreign = [...up.names].filter((n) => typesOf().ancestors(n) === null).sort().join(",");
+    return [...new Set(counts)].map((n) => `${link.targetSymbol.slice(dot + 1)}\u0000${n}\u0000${foreign}`);
+  };
   /**
    * A call on a receiver of a known type (`TYPED_RECEIVER_STRATEGIES`, `this`, the class itself) whose argument count no overload
    * of the receiver's class accepts: the nearest supertype (superclass chain, then interfaces) declaring a method of the name
@@ -2495,8 +2591,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
         const fitsKinds = (o: Overload): boolean => !o.typeKey || sites.every((x) => !valueMisfit(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
         if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], fitsKinds)) visit(link);
-        else unfit.add(link);
+        else {
+          unfit.add(link);
+          for (const key of libraryKeys(link) ?? []) libraryDeclares.add(key);
+        }
         return;
+      }
+      if (choice && "unconfirmed" in choice) {
+        const keys = libraryKeys(link);
+        if (keys) unconfirmedLinks.push({ link, keys });
       }
       if (settle(link, choice)) {
         if (!scoped) link.targetLine = choice.line;
@@ -2514,6 +2617,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         else {
           link.overloadsFit = lines.length;
           link.confidence = "AMBIGUOUS";
+          if (!scoped && link.strategy === "interface-redirect") tiedRedirects.set(link, lines);
         }
       }
       return;
@@ -2530,6 +2634,25 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     touched.add(link);
   };
   for (const link of links) visit(link);
+  // A call no argument confirms on a class whose library supertype is shown to declare the name for its count: the library's
+  // overload may be the one called, so the project's is no link, unless a project supertype holds an overload the arguments
+  // confirm (`assertEquals(stream, other)` beside a base's `assertEquals(InputStream, InputStream)`): the link climbs there.
+  // Read once every call is visited, so the order of the links decides nothing; a link that climbed and is still unconfirmed
+  // is queued again and dropped.
+  for (let i = 0; i < unconfirmedLinks.length; i++) {
+    const { link, keys } = unconfirmedLinks[i]!;
+    if (!keys.some((k) => libraryDeclares.has(k))) continue;
+    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
+    const confirmed = (o: Overload): boolean => !!o.typeKey && sites.every((x) => confirmedBy(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
+    if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], confirmed)) {
+      // The tie it rested on was the subclass's: the supertype's overloads choose afresh.
+      delete link.overloadsFit;
+      link.confidence = "INFERRED";
+      visit(link);
+    } else unfit.add(link);
+  }
+  if (tiedRedirects.size > 0) restRedirectsWithTheirCall();
   if (unfit.size > 0) {
     // In place, one pass: a spread of a six-figure link list into splice overflows the call stack.
     let kept = 0;
@@ -2705,8 +2828,10 @@ function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo 
   const consumer = site.cls?.name ?? "";
   const declared = chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0)
     ?? classCallDeclaredType(ctx, analysis, link.sourceFile, chain);
-  // A result written as the method's own type parameter (`def fetch[A](id: String): A`) is bound at the call: no kind.
-  if (declared) return declared.typeParameters?.includes(typeHeadName(declared.type)) ? "?" : typeKey(declared.type);
+  // A result written as the method's own type parameter (`def fetch[A](id: String): A`) is bound at the call, and one
+  // written as a type parameter of its class or file (`T get()` of `Box<T>`) is what the receiver's type argument binds:
+  // no kind either way.
+  if (declared) return declared.typeParameters?.includes(typeHeadName(declared.type)) || declaredTypeParameter(ctx, declared.file, declared.type) ? "?" : typeKey(declared.type);
   // A type the declared-type walk cannot reach (the hop's class shares its name with a companion) may still be one the
   // chain walk places: a project class.
   const point = chainPoint(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0, false);
@@ -2726,6 +2851,28 @@ function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceF
   const imported = importedTypeRef(ctx, head.name, sourceFile, analysis.projectId);
   const typeFile = imported ? imported.typeFile : typeFileFor(ctx, head.name, sourceFile, analysis.projectId);
   return typeFile ? methodDeclaredReturn(ctx, { typeName: imported?.typeName ?? head.name, typeFile }, last.name) : null;
+}
+
+/**
+ * Whether a declared type (`T`, `T[]`, `T...`) is a type parameter a class or a function of `file` declares and no class of
+ * the project is named: its key says nothing of the value.
+ */
+function declaredTypeParameter(ctx: LinkContext, file: string, written: string): boolean {
+  const head = written.trim().replace(/\?$/, "").replace(/(?:\[\]|\.\.\.)+$/, "");
+  if (!/^[A-Za-z_$][\w$]*$/.test(head) || ctx.classFiles.has(head)) return false;
+  const memo = (ctx.memos.typeParameterNames ??= new Map());
+  let names = memo.get(file);
+  if (!names) {
+    const a = ctx.analysisAt.get(file);
+    const found = new Set<string>(a?.templateParameterNames ?? []);
+    for (const fn of a?.functions ?? []) for (const n of fn.typeParameterNames ?? []) found.add(n);
+    for (const cls of a?.classes ?? []) {
+      for (const n of [...(cls.typeParameters ?? []), ...(cls.typeParameterNames ?? [])]) found.add(n);
+      for (const m of cls.methods) for (const n of m.typeParameterNames ?? []) found.add(n);
+    }
+    memo.set(file, (names = found));
+  }
+  return names.has(head);
 }
 
 /**
@@ -3810,6 +3957,8 @@ interface LinkMemos {
   writtenPathDeclarer?: Map<string, SymbolDef | null>;
   /** `inheritedFieldType` results per class, by file and field name (null: none). */
   inheritedField?: Map<ClassInfo, Map<string, string | null>>;
+  /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
+  typeParameterNames?: Map<string, ReadonlySet<string>>;
   /** `companionClasses` results by file and name. */
   companionClasses?: Map<string, ClassInfo[]>;
   /** Per class (`memberKey`), its properties marked `embedded` (a Go struct's promoted members): built on first ask. */

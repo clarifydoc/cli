@@ -73,13 +73,33 @@ describe("Kotlin argument kinds", () => {
     expect(kinds(calls, "b.named")).toEqual([null]);
   });
 
-  it("reads an UPPER_CASE field of a named type as a constant, any other field access as unknown", async () => {
+  it("reads an UPPER_CASE field of a named type as a constant, any other field access as a chain the linker types", async () => {
     const calls = await callsOf(`class Pit {
   void go(Car car) {
     note("x", Gear.TOP_SPEED, java.util.Gear.LOW, car.GEAR, Gear.top, gear.TOP);
   }
 }`, "java", "go");
-    expect(kinds(calls, "note")).toEqual([["string", "#Gear", "#Gear", "?", "?", "?"]]);
+    expect(kinds(calls, "note")).toEqual([["string", "#Gear", "#Gear", ".car.GEAR", ".Gear.top", ".gear.TOP"]]);
+  });
+
+  it("states a call or member chain as its text, and arithmetic as a number", async () => {
+    const calls = await callsOf(`class Pit {
+  long laps() { return 3L; }
+  void go(Car car, Garage g) {
+    var fresh = Car.of("Mini");
+    note(car.speed(), g.bay(2).car(), laps(), this.car.plate, fresh);
+    note(car
+        .speed(), new Car().speed(), super.laps(), Box.<Car>empty(), car.find(c -> c.fast()));
+    note(car.speed() * 2, -car.speed(), 2L * 3, 'a' + 1, car.speed() + 1, 1 << 2L, 2.0 / 4);
+  }
+}`, "java", "go");
+    expect(kinds(calls, "note")).toEqual([
+      [".car.speed()", ".g.bay(2).car()", ".laps()", ".this.car.plate", '.Car.of("Mini")'],
+      // A chain from no name, through `super`, with type arguments or a lambda is unknown; line breaks go.
+      [".car.speed()", "?", "?", "?", "?"],
+      // A number of an unstated width (`0`) where an operand is unknown; `+` may be a string's.
+      ["0", "0", "long", "int", "?", "int", "double"],
+    ]);
   });
   it("folds function types and Kotlin's own names", () => {
     expect(["() -> Unit", "(Car) -> Int", "suspend () -> Unit", "Int", "Any?", "String?", "Long"].map(kotlinOverloadTypeKey))

@@ -107,6 +107,48 @@ function blockReturnsValue(block: Node, lambdaType: string, classBody: string): 
   return false;
 }
 
+/** The longest chain argument stated as text: longer is no plain chain, and its text is never read. */
+const MAX_CHAIN_TEXT = 160;
+
+/**
+ * An argument written as a member access or a call chain (`club.name`, `club.count()`, `q.build().goals()`, a bare
+ * `minutes()`, `Player.of("Kane")`), as `.` and its text: the linker types it by the field's or the method's declared
+ * result. Null where the chain starts from no name (`new Club().name()`, a literal, `super`), holds a lambda, a block
+ * or written type arguments, or is too long to be one.
+ */
+function javaChainKind(node: Node): string | null {
+  if (node.endIndex - node.startIndex > MAX_CHAIN_TEXT) return null;
+  let at: Node | null = node;
+  while (at && (at.type === "field_access" || at.type === "method_invocation")) {
+    if (at.type === "method_invocation" && at.childForFieldName("type_arguments")) return null;
+    const object: Node | null = at.childForFieldName("object");
+    // A bare call (`minutes()`) heads the chain itself.
+    if (!object && at.type === "method_invocation") break;
+    at = object;
+  }
+  if (!at || (at.type !== "identifier" && at.type !== "this" && at.type !== "method_invocation")) return null;
+  const text = node.text;
+  if (/->|[{}]/.test(text)) return null;
+  // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
+  return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;
+}
+
+/** Java's numeric keys, narrowest first: binary numeric promotion takes the wider of two, `int` at least. */
+const PROMOTION_ORDER: readonly string[] = ["int", "long", "float", "double"];
+
+/**
+ * What a Java arithmetic expression is (`a * 2`, `n - 1`, `count << 2`): the promoted type of its operands where both are
+ * known numbers (`int` at least, JLS 5.6.2), else `0` (`NUMERIC_KIND` in core: a number of a width the expression does not
+ * state, never a reference or a `boolean`).
+ */
+function javaArithmeticKind(left: string, right: string, shift: boolean): string {
+  const rank = (k: string): number => (k === "byte" || k === "short" || k === "char" ? 0 : PROMOTION_ORDER.indexOf(k));
+  // A shift is its left operand's promoted type.
+  const l = rank(left);
+  const r = shift ? 0 : rank(right);
+  return l >= 0 && r >= 0 ? PROMOTION_ORDER[Math.max(l, r)]! : "0";
+}
+
 /** One Java argument's kind (see `CallInfo.argKinds`). */
 export function javaArgKind(node: Node): string {
   switch (node.type) {
@@ -149,8 +191,11 @@ export function javaArgKind(node: Node): string {
       const field = node.childForFieldName("field")?.text ?? "";
       if (object?.type === "this") return `@${field}`;
       // `Statement.RETURN_GENERATED_KEYS`: a constant (UPPER_CASE) of a type written by name; its own type is unknown, but it is no array (kind `#Owner`, `CONSTANT_KIND` in core; the owner lets core keep a project-declared one unknown).
-      return (object?.type === "identifier" || object?.type === "field_access") && /^[A-Z][A-Z0-9_]*$/.test(field) && /^[A-Z]/.test(object.text.split(".").pop()!) ? `#${object.text.split(".").pop()}` : "?";
+      if ((object?.type === "identifier" || object?.type === "field_access") && /^[A-Z][A-Z0-9_]*$/.test(field) && /^[A-Z]/.test(object.text.split(".").pop()!)) return `#${object.text.split(".").pop()}`;
+      return javaChainKind(node) ?? "?";
     }
+    case "method_invocation":
+      return javaChainKind(node) ?? "?";
     case "parenthesized_expression": {
       const inner = node.namedChildren[0];
       return inner ? javaArgKind(inner) : "?";
@@ -159,18 +204,25 @@ export function javaArgKind(node: Node): string {
       const operand = node.childForFieldName("operand");
       const op = node.childForFieldName("operator")?.text ?? node.child(0)?.text;
       if (op === "!") return "boolean";
-      const k = operand ? javaArgKind(operand) : "?";
-      return k === "int" || k === "long" || k === "float" || k === "double" ? k : "?";
+      // `-x`, `+x`, `~x`: a number, its operand's promoted type where that is known.
+      return javaArithmeticKind(operand ? javaArgKind(operand) : "?", "int", true);
     }
     case "binary_expression": {
       // `"a" + 1` is a string; a comparison or a logical operator a boolean.
       const op = node.childForFieldName("operator")?.text;
       if (op && /^(?:==|!=|<|>|<=|>=|&&|\|\|)$/.test(op)) return "boolean";
+      const l = node.childForFieldName("left");
+      const r = node.childForFieldName("right");
+      const lk = l ? javaArgKind(l) : "?";
+      const rk = r ? javaArgKind(r) : "?";
       if (op === "+") {
-        const l = node.childForFieldName("left");
-        const r = node.childForFieldName("right");
-        if ((l && javaArgKind(l) === "string") || (r && javaArgKind(r) === "string")) return "string";
+        if (lk === "string" || rk === "string") return "string";
+        // Either side may be a string the expression does not show: a number only where both are known ones.
+        const sum = javaArithmeticKind(lk, rk, false);
+        return sum === "0" ? "?" : sum;
       }
+      // `-`, `*`, `/`, `%` and the shifts only ever give a number.
+      if (op && /^(?:[-*/%]|<<|>>>?)$/.test(op)) return javaArithmeticKind(lk, rk, op.length > 1);
       return "?";
     }
     case "instanceof_expression":
