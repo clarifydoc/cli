@@ -331,3 +331,18 @@ class GarageSpec extends BaseLeagueSpec {
     expect(a.classes.flatMap((c) => c.methods).some((m) => m.testCase)).toBe(false);
   });
 });
+
+describe("Groovy method type parameters", () => {
+  it("records the names a method's own type-parameter list binds", () => {
+    const a = analyze([
+      "class Registry {",
+      "  static <T> T fetch(Class<T> type) { null }",
+      "  public static <K, V extends Club> V pick(K key) { null }",
+      "  Club club() { new Club() }",
+      "}",
+    ].join("\n"));
+    expect(method(a, "fetch")?.typeParameterNames).toEqual(["T"]);
+    expect(method(a, "pick")?.typeParameterNames).toEqual(["K", "V"]);
+    expect(method(a, "club")?.typeParameterNames).toBeUndefined();
+  });
+});

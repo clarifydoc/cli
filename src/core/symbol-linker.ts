@@ -91,6 +91,11 @@ interface SymbolDef {
   first?: OverloadEntry;
   /** `FunctionInfo.generic`: the type parameters a call's type arguments, or its arguments' types, bind into the declared result. */
   generic?: { typeParams: string[]; params: Array<string | null> };
+  /**
+   * The function's own type parameters (`FunctionInfo.typeParameterNames`, else `generic.typeParams`), those of every
+   * overload of the name together: a declared result written as one is a placeholder the call binds.
+   */
+  typeParameterNames?: readonly string[];
   /** `FunctionInfo.returnsModule`: the module (as its import states it) every return of the function hands back. */
   returnsModule?: string;
   /** Only a re-export names it here (`from .impl import Service` in `__init__`): the definition is elsewhere. */
@@ -1467,6 +1472,7 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
     ...(method.generic && !prev ? { generic: method.generic } : {}),
+    ...ownTypeParameters(prev, method),
     ...(!prev ? { first: overloadEntry(method) } : {}),
     ...(prev ? { overloads: addOverload(prev, method) } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
@@ -1689,6 +1695,7 @@ function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef)
     ...(fn.declaredReturnType && !prev ? { declaredReturn: fn.declaredReturnType } : {}),
     ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
     ...(fn.generic && !prev ? { generic: fn.generic } : {}),
+    ...ownTypeParameters(prev, fn),
     ...(through >= 0 ? { passesThrough: through } : {}),
     ...(element >= 0 ? { passesElement: element } : {}),
   };
@@ -2504,7 +2511,8 @@ function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo 
   const consumer = site.cls?.name ?? "";
   const declared = chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0)
     ?? classCallDeclaredType(ctx, analysis, link.sourceFile, chain);
-  if (declared) return typeKey(declared.type);
+  // A result written as the method's own type parameter (`def fetch[A](id: String): A`) is bound at the call: no kind.
+  if (declared) return declared.typeParameters?.includes(typeHeadName(declared.type)) ? "?" : typeKey(declared.type);
   // A type the declared-type walk cannot reach (the hop's class shares its name with a companion) may still be one the
   // chain walk places: a project class.
   const point = chainPoint(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0, false);
@@ -2517,7 +2525,7 @@ function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo 
  * a receiver leaves out. Only where the scope names no value so (the chain walk typed none) and the head is a class
  * name; a member read without parentheses is no call here, and an overloaded name says nothing (`methodDeclaredReturn`).
  */
-function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, chain: readonly ChainSegment[]): { type: string; file: string } | null {
+function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, chain: readonly ChainSegment[]): DeclaredType | null {
   if (chain.length !== 2) return null;
   const [head, last] = chain as [ChainSegment, ChainSegment];
   if (head.call || head.ctor || !last.call || !/^[A-Z]/.test(head.name)) return null;
@@ -2666,6 +2674,13 @@ function passElementIndex(fn: { returnType: string | null; params: Array<{ type:
 function passThroughIndex(fn: { returnType: string | null; params: Array<{ type: string | null }> }): number {
   const ret = fn.returnType?.trim();
   return ret && /^[A-Za-z_$][\w$]*$/.test(ret) ? fn.params.findIndex((p) => p.type?.trim() === ret) : -1;
+}
+
+/** `SymbolDef.typeParameterNames`: the function's own type parameters, joined to those an earlier overload left. */
+function ownTypeParameters(prev: SymbolDef | undefined, fn: FunctionInfo): { typeParameterNames?: readonly string[] } {
+  const own = fn.typeParameterNames ?? fn.generic?.typeParams;
+  const names = prev?.typeParameterNames ? [...new Set([...prev.typeParameterNames, ...(own ?? [])])] : own;
+  return names && names.length > 0 ? { typeParameterNames: names } : {};
 }
 
 function overloadReturn(prev: SymbolDef | undefined, returnType: string | null): string | null | undefined {
@@ -12847,7 +12862,7 @@ function chainDeclaredType(
   consumer: string,
   chain: ChainSegment[],
   depth: number,
-): { type: string; file: string } | null {
+): DeclaredType | null {
   const last = chain[chain.length - 1]!;
   const prefix = chain.slice(0, -1);
   const ownClass = consumer && ctx.classAt.has(memberKey(sourceFile, consumer))
@@ -12859,11 +12874,11 @@ function chainDeclaredType(
       const own = ownClass ? methodDeclaredReturn(ctx, ownClass, last.name) : null;
       if (own) return own;
       const def = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, last.name) ?? symbolIn(ctx, sourceFile, last.name);
-      if (def && def.name === last.name && (def.declaredReturn ?? def.returnType)) return { type: (def.declaredReturn ?? def.returnType)!, file: sourceFile };
+      if (def && def.name === last.name && (def.declaredReturn ?? def.returnType)) return declaredResult(def, (def.declaredReturn ?? def.returnType)!, sourceFile);
       const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, last.name) ?? packageFunctionLink(ctx, analysis, sourceFile, sourceSymbol, last.name);
       const imported = link ? linkedDef(ctx, link) : undefined;
       const written = imported?.declaredReturn ?? imported?.returnType;
-      return link && written ? { type: written, file: link.targetFile } : null;
+      return link && written ? declaredResult(imported!, written, link.targetFile) : null;
     }
     // A bare name read as a field (a language where `clubs` means the class's own): never where fields need `this.`.
     if (pluginFor(analysis.language)?.explicitSelfMembers) return null;
@@ -12883,7 +12898,7 @@ function chainDeclaredType(
       const link = qualifiedFunctionLink(ctx, analysis, sourceSymbol, `${prefix[0]!.name}.${last.name}`);
       const def = link ? linkedDef(ctx, link) : undefined;
       const written = def?.name === last.name ? def.declaredReturn ?? def.returnType : undefined;
-      return link && written ? { type: written, file: link.targetFile } : null;
+      return link && written ? declaredResult(def!, written, link.targetFile) : null;
     }
   }
   if (!owner?.typeFile) return null;
@@ -12999,12 +13014,25 @@ function bindingFilesIn(ctx: LinkContext, language: string, dir: string): readon
 }
 
 /** The return type a method of the point's class (own or inherited) declares, with the file of its declaration. */
-function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): { type: string; file: string } | null {
+function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): DeclaredType | null {
   if (!point.typeFile) return null;
   const hit = findMethodInClass(ctx, point.typeName, point.typeFile, method);
   const def = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
   const written = def?.declaredReturn ?? def?.returnType;
-  return hit && written ? { type: written, file: hit.file } : null;
+  return hit && written ? declaredResult(def!, written, hit.file) : null;
+}
+
+/** A type as a declaration writes it, with the file of the declaration. */
+interface DeclaredType {
+  type: string;
+  file: string;
+  /** The declaring function's own type parameters, when its result is one: placeholders the call binds. */
+  typeParameters?: readonly string[];
+}
+
+/** A function's declared result as a `DeclaredType`, with the function's own type parameters (one shape either way). */
+function declaredResult(def: Pick<SymbolDef, "typeParameterNames">, type: string, file: string): DeclaredType {
+  return { type, file, typeParameters: def.typeParameterNames };
 }
 
 /**

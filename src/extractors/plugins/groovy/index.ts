@@ -37,6 +37,37 @@ function parseGroovyReturnType(line: string): string | null {
   return m ? m[1]!.replace(/\s+/g, "") : null;
 }
 
+/** Where a method's own type-parameter list opens: `static <T> T fetch(…)`, after its annotations and modifiers. */
+const TYPE_PARAMETERS_AT = new RegExp(String.raw`^\s*${ANNOTATIONS}(?:${MODIFIER}\s+)*<`);
+
+/**
+ * The names a method's own type-parameter list binds (`static <K, V extends Club> V pick(K key)` → `["K", "V"]`):
+ * placeholders the call binds, no class of that name. Undefined for a method without one.
+ */
+function groovyTypeParameterNames(line: string): string[] | undefined {
+  const open = TYPE_PARAMETERS_AT.exec(line);
+  if (!open) return undefined;
+  let depth = 1;
+  let i = open[0].length;
+  for (; i < line.length && depth > 0; i++) {
+    if (line[i] === "<") depth++;
+    else if (line[i] === ">") depth--;
+  }
+  if (depth > 0) return undefined;
+  const names = splitBracketedArgs(line.slice(open[0].length, i - 1))
+    .map((part) => /^\s*([A-Za-z_]\w*)/.exec(part)?.[1])
+    .filter((name): name is string => !!name);
+  return names.length > 0 ? names : undefined;
+}
+
+/** Records each function's own type parameters (`FunctionInfo.typeParameterNames`) from its declaration line. */
+function markTypeParameters(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  for (const fn of fns) {
+    const names = groovyTypeParameterNames(lines[fn.line - 1] ?? "");
+    if (names) fn.typeParameterNames = names;
+  }
+}
+
 /** `@PathVariable Long id`, `String name = "x"`, `def x`, `final Map params`, `String... args`, `x`. */
 function parseGroovyParam(raw: string): ParamInfo | null {
   let text = raw.trim().replace(/^(?:@[\w.]+(?:\([^)]*\))?\s+)*/, "");
@@ -291,10 +322,15 @@ export const groovySpec: RegexLangSpec = {
       cls.extends = base;
       cls.implements = interfaces;
       cls.methods = dropNestedClosures(lines, cls.methods);
+      markTypeParameters(lines, cls.methods);
     }
     return classes;
   },
-  postProcessFunctions: (lines, fns) => dropNestedClosures(lines, fns),
+  postProcessFunctions: (lines, fns) => {
+    const kept = dropNestedClosures(lines, fns);
+    markTypeParameters(lines, kept);
+    return kept;
+  },
   postProcessClasses: (lines, classes, filePath) => {
     markSpockTests(lines, classes, filePath ?? "");
     return classes;
