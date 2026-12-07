@@ -158,6 +158,19 @@ void Kit::wash() { coach_.drill(); }
     expect(linksOf(read, { "kit.h": kitH, "kit.cc": kitCc })).toEqual(["Kit.wash@3 coach_.drill -> Coach.drill"]);
   });
 
+  it("reads the class after two attribute macros", () => {
+    const src = `#pragma once
+class CLUB_LOCKABLE CLUB_WARN_UNUSED Garage {
+ private:
+  Lift lift_;
+};
+struct CLUB_API CLUB_PACKED Bay {
+  Ramp ramp_;
+};
+`;
+    expect(read(src, "garage.h").classes.map((c) => `${c.name}(${c.properties.map((p) => `${p.name}:${p.type}`).join(",")})`)).toEqual(["Garage(lift_:Lift)", "Bay(ramp_:Ramp)"]);
+  });
+
   it("reads a field before a trailing comment and a constant pointer, and no class from a forward declaration", () => {
     const src = `#pragma once
 class Slice;
