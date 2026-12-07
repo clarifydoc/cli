@@ -280,8 +280,8 @@ describe("Swift reader — an implicit member call (real-repo FP)", () => {
     expect(fns[0]!.calls.map((c) => c.name)).toEqual(["shift"]);
   });
 
-  it("states a trailing closure, one the grammar hangs past a `try await` too", () => {
-    const fns = readSwift("final class Board {\n    func go() async throws {\n        load(id: 1) { }\n        save(id: 2)\n        let s = try await settle(of: 3) { $0 }\n    }\n}\n").functions;
-    expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.trailingClosure ?? false])).toEqual([["load", 2, true], ["save", 1, false], ["settle", 2, true]]);
+  it("states a trailing closure, one the grammar hangs past the call or a `try await` too", () => {
+    const fns = readSwift("final class Board {\n    func go() async throws {\n        load(id: 1) { }\n        save(id: 2)\n        let s = try await settle(of: 3) { $0 }\n        let m = Monitor(center: 4) { 5 }\n    }\n}\n").functions;
+    expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.trailingClosure ?? false])).toEqual([["load", 2, true], ["save", 1, false], ["settle", 2, true], ["Monitor", 2, true]]);
   });
 });

@@ -339,13 +339,14 @@ function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }, node: T
 }
 
 /**
- * `try await wait(of: u) { … }`: the grammar hangs the closure on a call of the `try`/`await` expression around the call,
- * whose own suffix holds no parentheses; the closure is the call's trailing argument.
+ * `let m = Monitor(center: c) { … }`, `try await wait(of: u) { … }`: the grammar may hang the closure on a call of the
+ * call (or of the `try`/`await` expression around it) whose own suffix holds no parentheses; the closure is the call's
+ * trailing argument.
  */
 function trailsAfterEffects(node: TSNode): boolean {
   let at = node;
   while (at.parent && (at.parent.type === "try_expression" || at.parent.type === "await_expression")) at = at.parent;
-  const outer = at === node ? null : at.parent;
+  const outer = at.parent;
   if (outer?.type !== "call_expression" || outer.namedChild(0)?.id !== at.id) return false;
   const suffix = suffixOf(outer);
   return !!suffix && !suffix.args && suffix.trailing;
