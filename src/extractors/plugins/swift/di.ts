@@ -486,8 +486,9 @@ export function extractSwiftLocalTypes(
     const inferred = m[3] ? initializerType(m[3]) : null;
     if (inferred) push({ name, ...inferred });
     else if (m[3]) {
-      // `let e = car.engine()`: typed through the method's declared return type.
-      const call = callFrom(m[3]);
+      // `let e = car.engine()`, `let b = makeBoard()`: typed through the method's declared return type (a bare call is
+      // the caller's own method, a function of its file or one an import reaches, as the linker scopes it).
+      const call = callFrom(m[3], true);
       if (call) push({ name, type: "", ...call });
       else if (!/^\s*(?:if|guard|while)\b/.test(statement)) {
         // `let c = club`, `var c = self.club!`: the name is another name (a pattern binding is typed by its narrowing).

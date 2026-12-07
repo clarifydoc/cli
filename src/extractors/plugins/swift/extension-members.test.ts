@@ -1,0 +1,227 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { analyze } from "../../../core/analyzer.js";
+import { loadReportSummary } from "../../../core/report-payload.js";
+import type { ProjectAnalysis } from "../../../types/analysis.js";
+import { swiftLibrarySupertypes } from "./library-types.js";
+
+/**
+ * Members a typed receiver reaches through extensions: a protocol extension's default reached through a protocol
+ * refining it, and a project extension of a library type (`String`, `NSAttributedString`, `UIView`) reached from a
+ * value of that type or of a library subclass. `Referee` and `Garage` declare namesakes that must never be reached;
+ * `LeagueStats` extends `String` too, but the caller does not import it.
+ */
+const FILES: Record<string, string> = {
+  "Package.swift": `// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "League",
+    targets: [
+        .target(name: "LeagueShared"),
+        .target(name: "LeagueStats"),
+        .target(name: "LeagueKit", dependencies: ["LeagueShared"]),
+        .target(name: "LeagueApp", dependencies: ["LeagueKit", "LeagueShared", "LeagueStats"]),
+    ]
+)
+`,
+  "Sources/LeagueKit/Fixture.swift": `import Foundation
+
+public protocol Fixture {
+    var actions: [String]? { get }
+
+    func isLive(id: String) -> Bool
+}
+
+extension Fixture {
+    public func isLive(id: String) -> Bool {
+        return actions?.contains(id) ?? false
+    }
+}
+
+public protocol TextFixture: Fixture {
+    var text: String? { get }
+}
+
+public protocol MediaFixture: Fixture {
+    var media: [String] { get }
+}
+`,
+  "Sources/LeagueKit/CupFixture.swift": `import Foundation
+
+public class LeagueFixture: TextFixture, MediaFixture {
+    public var actions: [String]?
+    public var text: String?
+    public var media: [String] = []
+}
+
+public class CupFixture: LeagueFixture {
+}
+`,
+  "Sources/LeagueShared/String+Club.swift": `import Foundation
+
+extension String {
+    public func nonEmptyClubName() -> String? {
+        return isEmpty ? nil : self
+    }
+}
+`,
+  "Sources/LeagueShared/NSAttributedString+Trophy.swift": `import Foundation
+
+extension NSAttributedString {
+    @objc public func trimTrophyLines() -> NSAttributedString {
+        return self
+    }
+}
+`,
+  "Sources/LeagueShared/UIView+Pitch.swift": `import UIKit
+
+extension UIView {
+    public func pinToPitch() {
+    }
+}
+`,
+  "Sources/LeagueStats/String+Stats.swift": `import Foundation
+
+extension String {
+    func statLine() -> String {
+        return self
+    }
+}
+`,
+  "Sources/LeagueApp/Decoy.swift": `import Foundation
+
+class Referee {
+    func isLive(id: String) -> Bool { return false }
+    func trimTrophyLines() -> String { return "" }
+    func paint() {}
+}
+
+class Garage {
+    func isLive(id: String) -> Bool { return true }
+    func trimTrophyLines() -> String { return "x" }
+    func paint() {}
+}
+`,
+  "Sources/LeagueApp/Board.swift": `import UIKit
+import LeagueKit
+import LeagueShared
+
+class Board {
+    var nickname: String?
+
+    func show(fixture: CupFixture, items: [Any]) -> Bool {
+        guard let cup = items.first as? CupFixture else {
+            return false
+        }
+        return cup.isLive(id: "replay") && fixture.isLive(id: "final")
+    }
+
+    func caption(text: String) -> NSAttributedString {
+        let banner = NSMutableAttributedString(string: text)
+        return banner.trimTrophyLines()
+    }
+
+    func label(text: String) -> String {
+        let button = UIButton()
+        button.pinToPitch()
+        return (nickname?.nonEmptyClubName() ?? "") + text.statLine()
+    }
+
+    func referee(ref: Referee) -> Bool {
+        return ref.isLive(id: "kickoff")
+    }
+
+    func repaint() {
+        let scoreboard = makeScoreboard()
+        scoreboard.paint()
+    }
+
+    func makeScoreboard() -> Scoreboard {
+        return Scoreboard()
+    }
+}
+
+class Scoreboard {
+    func paint() {}
+}
+
+struct Scorer {
+    let name: String
+
+    init(name: String) {
+        self.name = name.nonEmptyClubName() ?? "anon"
+    }
+
+    init(player: PlayerRecord) {
+        self.name = player.fullName.nonEmptyClubName() ?? "anon"
+    }
+}
+`,
+};
+
+describe("Swift members from extensions", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-swift-extension-members-"));
+    for (const [rel, text] of Object.entries(FILES)) {
+      await mkdir(dirname(join(dir, "repo", rel)), { recursive: true });
+      await writeFile(join(dir, "repo", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "repo"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 180_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const linksOf = (symbol: string, callName: string) =>
+    summary.symbolLinks
+      .filter((l) => l.sourceSymbol === symbol && l.callName === callName)
+      .map((l) => `${l.targetFile}:${l.targetLine} ${l.targetSymbol} ${l.confidence} ${l.strategy}`);
+
+  it("reaches a protocol extension's member through a protocol the class's protocols refine", () => {
+    expect(linksOf("Board.show", "cup.isLive")).toEqual(["Sources/LeagueKit/Fixture.swift:10 Fixture.isLive INFERRED injection"]);
+    expect(linksOf("Board.show", "fixture.isLive")).toEqual(["Sources/LeagueKit/Fixture.swift:10 Fixture.isLive INFERRED injection"]);
+    expect(linksOf("Board.referee", "ref.isLive")).toEqual(["Sources/LeagueApp/Decoy.swift:4 Referee.isLive INFERRED injection"]);
+  });
+
+  it("reaches an extension of a library superclass from a library subclass", () => {
+    expect(linksOf("Board.caption", "banner.trimTrophyLines")).toEqual([
+      "Sources/LeagueShared/NSAttributedString+Trophy.swift:4 NSAttributedString.trimTrophyLines INFERRED injection",
+    ]);
+    expect(linksOf("Board.label", "button.pinToPitch")).toEqual(["Sources/LeagueShared/UIView+Pitch.swift:4 UIView.pinToPitch INFERRED injection"]);
+  });
+
+  it("types a String parameter and field by the project's extension of String", () => {
+    expect(linksOf("Board.label", "nickname.nonEmptyClubName")).toEqual([
+      "Sources/LeagueShared/String+Club.swift:4 String.nonEmptyClubName INFERRED injection",
+    ]);
+    expect(linksOf("Scorer.init(String)", "name.nonEmptyClubName")).toEqual([
+      "Sources/LeagueShared/String+Club.swift:4 String.nonEmptyClubName INFERRED injection",
+    ]);
+  });
+
+  it("never reaches an extension of a module the caller does not import", () => {
+    expect(linksOf("Board.label", "text.statLine")).toEqual([]);
+  });
+
+  it("lets a member read off a library-typed head take an extension of a library type by its unique name", () => {
+    expect(linksOf("Scorer.init(PlayerRecord)", "player.fullName.nonEmptyClubName")).toEqual([
+      "Sources/LeagueShared/String+Club.swift:4 String.nonEmptyClubName AMBIGUOUS unique-global",
+    ]);
+  });
+
+  it("types a local bound to a bare call of the caller's own method", () => {
+    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:41 Scoreboard.paint INFERRED injection"]);
+  });
+
+  it("states the library superclasses of Foundation and UIKit classes nearest first", () => {
+    expect(swiftLibrarySupertypes("NSMutableAttributedString")).toEqual(["NSAttributedString"]);
+    expect(swiftLibrarySupertypes("UIButton")).toEqual(["UIControl", "UIView", "UIResponder"]);
+    expect(swiftLibrarySupertypes("Club")).toBeUndefined();
+  });
+});

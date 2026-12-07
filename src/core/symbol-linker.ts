@@ -1971,6 +1971,18 @@ function plainParamType(type: string): string {
   return type.trim().replace(/\?$/, "");
 }
 
+/** A member's name with the labels its parameters are called by (`isLive(id)`): what tells a requirement's body from an overload. */
+function memberSignature(fn: FunctionInfo): string {
+  return `${fn.name}(${fn.params.filter((p) => !p.isReceiver).map((p) => p.argumentLabel ?? p.name).join(",")})`;
+}
+
+/** The signatures of the members an `extension` part of interface `iface` in the same file declares: the bodies of its requirements. */
+function defaultBodies(classes: readonly ClassInfo[], iface: ClassInfo): Set<string> | null {
+  let out: Set<string> | null = null;
+  for (const part of classes) if (part !== iface && part.extension && part.name === iface.name) for (const m of part.methods) (out ??= new Set()).add(memberSignature(m));
+  return out;
+}
+
 /**
  * A call a function makes of its own name with an argument count its own parameters cannot take (`decode(node, type,
  * context)` inside a two-parameter `decode`, an extension whose bare call runs on its receiver's member) is no recursion:
@@ -2130,7 +2142,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A function-typed property read as a member (`var pick: (Step) -> Void = { … }`) is called with no labels: its
       // parameters, written as types, bind none.
       const callable = labelled ? new Set(cls.properties.filter((p) => p.callable).map((p) => p.name)) : undefined;
-      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames, within.get(m), labelled && !callable?.has(m.name));
+      // An interface's requirement and the body an `extension` of it in the file gives it are one member, not two overloads.
+      const defaults = cls.kind === "interface" ? defaultBodies(a.classes, cls) : null;
+      for (const m of cls.methods) {
+        if (defaults?.has(memberSignature(m))) continue;
+        add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames, within.get(m), labelled && !callable?.has(m.name));
+      }
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
     }
@@ -4305,6 +4322,8 @@ interface LinkMemos {
   inheritedField?: Map<ClassInfo, Map<string, string | null>>;
   /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
   typeParameterNames?: Map<string, ReadonlySet<string>>;
+  /** `libraryTypeParts`: the `extension` parts of each type no file of its family declares outright, by family and name. */
+  libraryTypeParts?: Map<string, Array<{ file: string; cls: ClassInfo }>>;
   /** `companionClasses` results by file and name. */
   companionClasses?: Map<string, ClassInfo[]>;
   /** Per class (`memberKey`), its properties marked `embedded` (a Go struct's promoted members): built on first ask. */
@@ -10079,8 +10098,12 @@ function resolveCallToDefinitionBody(
         // A cut name (`state.group.board.sign_all` named `board.sign_all`) keeps the head's library type as the veto only
         // where no field of that name holds the target's class: the head is then a field of some value, not the caller's.
         const cutHeadHoldsTarget = libraryDeclared && !!call.receiverCut && !!tgtClass && fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass);
+        // A member read off a library-typed head (`record.name.trimmed()` on a library's `record`) is a value of some
+        // library type: the head's type says nothing against a member a project extension of a library type declares.
+        const libraryHeadChain = parts.length > 2 && !call.receiverType && !chainType && declared !== null && !declEntry &&
+          !!tgtClass && libraryTypePart(ctx, entry.file, tgtClass);
         const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
-          declared !== null && declared !== tgtClass && !declaredNamesOwner(ctx, declared, entry.file, entry.def.name) &&
+          !libraryHeadChain && declared !== null && declared !== tgtClass && !declaredNamesOwner(ctx, declared, entry.file, entry.def.name) &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`) &&
           // Only where the declared value is the receiver: on a chain (`post.label.equals`) the head's type says nothing of what the member is called on.
@@ -12380,7 +12403,15 @@ function resolveThroughDeclaredType(
     ctx.chainSite = undefined;
   }
   if (point) return linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink);
-  if (branches.length === 0) return collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, leafName, mkLink);
+  if (branches.length === 0) {
+    const collection = collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, leafName, mkLink);
+    if (collection) return collection;
+    // A receiver declared with a library type (`text: String`, a `title: String` field): the member a project
+    // extension of that type, or of a library supertype of it, declares.
+    const library = libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver);
+    const member = library ? libraryTypeMember(ctx, analysis, sourceFile, library, leafName) : null;
+    return member ? mkLink(member.file, member.symbol, member.line, "INFERRED", "injection") : null;
+  }
   if (branches.length < 2) return null;
   // A local typed differently per branch (`const api = slug ? guestApi(slug).clubs : playerApi().clubs`, one conditional initializer), or a
   // parameter declared `Club | Player` / `Club & Named`: each candidate class that declares the member is linked.
@@ -16855,7 +16886,8 @@ function linkThroughPoint(
     if (target) return throughDeclared(mkLink(target.file, target.symbol, target.line, "INFERRED", "di-binding"));
   }
   if (!point.typeFile) {
-    const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, null, method);
+    const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, null, method)
+      ?? libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method);
     return ext ? mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection") : null;
   }
 
@@ -16905,11 +16937,15 @@ function linkThroughPoint(
   if (over) return mkLink(over.file, over.symbol, over.line, "INFERRED", "injection");
   const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, point.typeFile, method);
   if (ext) return mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection");
-  const viaInterface = point.typeFile ? implementedMethod(ctx, baseChain(ctx, point.typeName, point.typeFile), method) : null;
+  const viaInterface = point.typeFile ? implementedMethod(ctx, baseChain(ctx, point.typeName, point.typeFile), method, analysis) : null;
   if (viaInterface) {
     return Object.assign(mkLink(viaInterface.file, viaInterface.symbol, viaInterface.line, "INFERRED", "injection"), { viaType: point.typeName, viaTypeFile: point.typeFile });
   }
-  return null;
+  // A library type the project only extends (the point is one of its `extension` parts): every part the caller sees,
+  // then the parts of its library supertypes.
+  const library = point.typeFile && ctx.classAt.get(memberKey(point.typeFile, point.typeName))?.extension
+    ? libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method) : null;
+  return library ? mkLink(library.file, library.symbol, library.line, "INFERRED", "injection") : null;
 }
 
 /**
@@ -16989,6 +17025,116 @@ function extensionMethodFor(
   if (hits.length !== 1) return null;
   const hit = hits[0]!;
   return { file: hit.file, symbol: hit.symbol, line: hit.line };
+}
+
+/** The `extension` parts of each type no file of its language family declares outright (a library's type), by family and name. */
+function libraryTypeParts(ctx: LinkContext): Map<string, Array<{ file: string; cls: ClassInfo }>> {
+  let index = ctx.memos.libraryTypeParts;
+  if (!index) {
+    index = new Map();
+    const declared = new Set<string>();
+    for (const a of ctx.analyses) {
+      const family = extensionFamily(a.filePath);
+      for (const cls of a.classes) {
+        const key = `${family}/${cls.name}`;
+        if (!cls.extension) declared.add(key);
+        else if (cls.methods.length > 0) (index.get(key) ?? index.set(key, []).get(key)!).push({ file: a.filePath, cls });
+      }
+    }
+    for (const key of declared) index.delete(key);
+    ctx.memos.libraryTypeParts = index;
+  }
+  return index;
+}
+
+/** Whether `file` declares an `extension` part of `typeName` that is a library's type (`libraryTypeParts`). */
+function libraryTypePart(ctx: LinkContext, file: string, typeName: string): boolean {
+  return libraryTypeParts(ctx).get(`${extensionFamily(file)}/${typeName}`)?.some((p) => p.file === file) ?? false;
+}
+
+/**
+ * Whether the caller sees a type's part `file` declares: where imports name modules (`importsNamePackages`), a part of
+ * another module counts only where the caller's module is it or the caller imports it; a part outside any module, or in
+ * a language whose imports name files, always counts.
+ */
+function partVisible(ctx: LinkContext, analysis: FileAnalysis, file: string): boolean {
+  if (file === analysis.filePath || !manifestFor(analysis.language as Language)?.importsNamePackages) return true;
+  const holder = ctx.analysisAt.get(file);
+  if (!holder?.packageName || holder.packageName === analysis.packageName) return true;
+  return packageScopeOf(analysis, ctx).has(file);
+}
+
+/**
+ * A member of a library's type that a project `extension` part declares (`extension String { func trimmed() }`): the
+ * parts of `typeName` the caller sees, then those of each library supertype its plugin states (`librarySupertypes`:
+ * `NSMutableAttributedString` → `NSAttributedString`), nearest first. One declaration at the nearest level declaring
+ * the member is the answer (the first of its overloads); two parts declaring it decide nothing. Null where the project
+ * declares the type itself, whose own lookup answers, or where no part the caller sees declares the member.
+ */
+function libraryTypeMember(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  typeName: string,
+  method: string,
+): { file: string; symbol: string; line: number } | null {
+  if (!typeName || !method) return null;
+  const parts = libraryTypeParts(ctx);
+  const family = extensionFamily(sourceFile);
+  const supertypes = pluginFor(analysis.language as Language)?.librarySupertypes?.(typeName) ?? [];
+  for (const level of [typeName, ...supertypes]) {
+    const hits: Array<{ file: string; symbol: string; line: number }> = [];
+    for (const { file, cls } of parts.get(`${family}/${level}`) ?? []) {
+      const m = cls.methods.find((x) => x.name === method);
+      if (!m || !sameTypeSpace(sourceFile, analysis.language, file, ctx.languageOf.get(file) ?? "") || !partVisible(ctx, analysis, file)) continue;
+      if (!hits.some((h) => h.file === file)) hits.push({ file, symbol: `${level}.${method}`, line: m.line });
+    }
+    if (hits.length === 1) return hits[0]!;
+    if (hits.length > 1) return null;
+  }
+  return null;
+}
+
+/**
+ * The library type the receiver of a call is declared with where the typed walk found no project class (`text: String`,
+ * `post.title` over a `title: String` field, `self.caption: NSMutableAttributedString?`): the type the author wrote on the
+ * head (a local, a parameter, a field of the caller's class) or on the last hop of a chain the linker types up to it
+ * (`chainDeclaredType`), peeled of its optional and transparent wrappers. Null for a collection, a type the project
+ * declares, or a receiver nothing types.
+ */
+function libraryReceiverTypeOf(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  consumer: string,
+  receiver: ChainSegment[],
+): string | null {
+  const last = receiver[receiver.length - 1]!;
+  if (last.ctor) return null;
+  let written: string | null | undefined;
+  if (receiver.length === 1 && !last.call) {
+    const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+    const key = nameKey(analysis.language, last.name);
+    const locals = callable?.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [];
+    if (locals.length > 0) {
+      // Every binding of the name states one written type.
+      const types = new Set(locals.map((l) => (l.type && !l.soft && !l.element && !l.destructured && l.fromIndex === undefined ? l.type : "")));
+      written = types.size === 1 ? [...types][0] : null;
+    } else {
+      const param = callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
+      written = param ? param.typeAsWritten ?? param.type : chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0)?.type;
+    }
+  } else {
+    written = chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0)?.type;
+  }
+  if (!written) return null;
+  const peeled = libraryReceiverType(written, analysis.language as Language);
+  const leaf = peeled && !/[<[\]]/.test(peeled) ? peeled.replace(/[?!\s]+/g, "") : null;
+  if (!leaf || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(leaf)) return null;
+  // A type written through its module (`Foundation.NSAttributedString`) is extended under its own name.
+  const name = leaf.slice(leaf.lastIndexOf(".") + 1);
+  return DYNAMIC_TYPES.has(name) ? null : name;
 }
 
 /**
@@ -17763,30 +17909,75 @@ function baseChain(ctx: LinkContext, className: string, classFile: string): Arra
  * A method none of the classes define but an interface they implement declares — a Rust trait's default
  * method (`impl TypedPath for UsersShow {}`, `#[derive(TypedPath)]`), a Java default method, or the contract a
  * class meets through a base outside the project. Every part of each class counts (its declaration and the
- * `extension` parts that implement interfaces for it). One such method, or none. The last resort of a typed
- * receiver: an abstract base that only declares the member dispatches to the subclass below it first.
+ * `extension` parts that implement interfaces for it, every declaration of the name in each part's file). Where
+ * no interface the classes implement declares it, the interfaces those extend, level by level (a Swift protocol
+ * extension's member reached through a protocol refining it: `class Cup: TextFixture` with `protocol TextFixture:
+ * Fixture` and `extension Fixture { func isLive() }`). One such method at the nearest level declaring any, or none.
+ * The last resort of a typed receiver: an abstract base that only declares the member dispatches to the subclass
+ * below it first.
  */
 function implementedMethod(
   ctx: LinkContext,
   classes: ReadonlyArray<{ name: string; file: string }>,
   method: string,
+  /** The caller: an interface's part in another module counts only where it sees it (`partVisible`). */
+  analysis?: FileAnalysis,
 ): { file: string; symbol: string; line: number } | null {
-  const hits = new Map<string, { file: string; symbol: string; line: number }>();
-  for (const { name, file } of classes) {
+  const seen = new Set<string>();
+  // The interfaces a type's parts state (an interface's `extends` too: what it refines), each once across the walk.
+  const interfacesOf = (name: string, file: string, refines: boolean): Array<{ name: string; file: string }> => {
     const lang = ctx.languageOf.get(file) ?? "";
-    const parts = (ctx.classFiles.get(name) ?? []).filter((f) =>
-      f === file || (ctx.classAt.get(memberKey(f, name))?.extension === true && sameTypeSpace(file, lang, f, ctx.languageOf.get(f) ?? "")));
+    const parts = [file, ...(ctx.classFiles.get(name) ?? []).filter((f) =>
+      f !== file && ctx.classAt.get(memberKey(f, name))?.extension === true && sameTypeSpace(file, lang, f, ctx.languageOf.get(f) ?? ""))];
+    const out: Array<{ name: string; file: string }> = [];
     for (const part of parts) {
-      for (const written of ctx.classAt.get(memberKey(part, name))?.implements ?? []) {
-        const iface = bareClassName(written);
-        const ifaceFile = iface ? locateClass(ctx, iface, part, ctx.projectOf.get(part) ?? "root") : null;
-        if (!iface || !ifaceFile || ctx.classAt.get(memberKey(ifaceFile, iface))?.kind !== "interface") continue;
-        const def = symbolIn(ctx, ifaceFile, `${iface}.${method}`);
-        if (def) hits.set(`${ifaceFile}\0${def.name}`, { file: ifaceFile, symbol: def.name, line: def.line });
+      for (const cls of ctx.analysisAt.get(part)?.classes ?? []) {
+        if (cls.name !== name) continue;
+        for (const written of refines && cls.extends ? [cls.extends, ...cls.implements] : cls.implements) {
+          const iface = bareClassName(written);
+          const ifaceFile = iface ? locateClass(ctx, iface, part, ctx.projectOf.get(part) ?? "root") : null;
+          if (!iface || !ifaceFile || seen.has(memberKey(ifaceFile, iface))) continue;
+          // A protocol and its extension in one file: any declaration of the name there says it is an interface.
+          if (!(ctx.analysisAt.get(ifaceFile)?.classes ?? []).some((c) => c.name === iface && c.kind === "interface")) continue;
+          seen.add(memberKey(ifaceFile, iface));
+          out.push({ name: iface, file: ifaceFile });
+        }
       }
     }
+    return out;
+  };
+  let level = classes.flatMap((c) => interfacesOf(c.name, c.file, false));
+  for (let depth = 0; depth < MAX_BASE_DEPTH && level.length > 0; depth++) {
+    const hits = new Map<string, { file: string; symbol: string; line: number }>();
+    for (const iface of level) {
+      const hit = interfaceMember(ctx, iface, method, analysis);
+      if (hit) hits.set(`${hit.file}\0${hit.symbol}`, hit);
+    }
+    if (hits.size > 0) return hits.size === 1 ? [...hits.values()][0]! : null;
+    level = level.flatMap((i) => interfacesOf(i.name, i.file, true));
   }
-  return hits.size === 1 ? [...hits.values()][0]! : null;
+  return null;
+}
+
+/**
+ * `method` as an interface declares it: in its declaring file, else in the one `extension` part of it another file of its
+ * type space declares (a default body written apart from the protocol) that the caller sees.
+ */
+function interfaceMember(
+  ctx: LinkContext,
+  iface: { name: string; file: string },
+  method: string,
+  analysis?: FileAnalysis,
+): { file: string; symbol: string; line: number } | null {
+  const qualified = `${iface.name}.${method}`;
+  const def = symbolIn(ctx, iface.file, qualified);
+  if (def) return { file: iface.file, symbol: def.name, line: def.line };
+  const lang = ctx.languageOf.get(iface.file) ?? "";
+  const parts = (ctx.qualifiedDefs.get(nameKey(lang, qualified)) ?? []).filter((f) =>
+    f !== iface.file && ctx.classAt.get(memberKey(f, iface.name))?.extension === true &&
+    sameTypeSpace(iface.file, lang, f, ctx.languageOf.get(f) ?? "") && (!analysis || partVisible(ctx, analysis, f)));
+  const other = parts.length === 1 ? symbolIn(ctx, parts[0]!, qualified) : undefined;
+  return other ? { file: parts[0]!, symbol: other.name, line: other.line } : null;
 }
 
 /**

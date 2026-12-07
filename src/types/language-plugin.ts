@@ -2889,6 +2889,12 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
    */
   peeledTypeWrappers?: readonly string[];
   /**
+   * The library supertypes of a library type, nearest first (Swift `NSMutableAttributedString` → `NSAttributedString`,
+   * `UIButton` → `UIControl`, `UIView`, `UIResponder`): a member a project `extension` part of one of them declares is a
+   * member of the type. Undefined for a type the language does not state. Unset: no library type has known supertypes.
+   */
+  librarySupertypes?(typeName: string): readonly string[] | undefined;
+  /**
    * Type names that compute a type from others (TypeScript `ReturnType`, `Awaited`, `Pick`, `Omit`, `Partial`):
    * a value declared with one is the computed type's, which names no library type.
    */

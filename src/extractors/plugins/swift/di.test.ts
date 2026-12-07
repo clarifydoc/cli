@@ -125,6 +125,7 @@ describe("swift locals", () => {
       { name: "r5", type: "Mailer" },
       { name: "f", type: "", qualifier: "playerRepo" },
       { name: "c", type: "Cache" },
+      { name: "x", type: "", from: "makeRepo()" },
       { name: "y", type: "", from: "PgRepo().configured()" },
     ]);
   });
