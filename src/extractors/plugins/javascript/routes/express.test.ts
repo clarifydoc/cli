@@ -328,3 +328,44 @@ router.route('/clubs', clubs)
 app.get('/x', (req, res) => res.send(''))`)).toEqual(["GET /x"]);
   });
 });
+
+describe("Middleware mounted at a path covers only that path", () => {
+  const byPath = async (src: string) => Object.fromEntries((await fullRoutesOf(src)).map((r) => [r.path, r]));
+
+  it("applies use('/admin', mw) to routes under /admin, never to /administrator or /open", async () => {
+    const r = await byPath(`app.use('/admin', requireAuth);
+app.get('/admin/players', listPlayers);
+app.get('/administrator/x', listPlayers);
+app.get('/open/cars', listCars);`);
+    expect(r["/admin/players"]!.middleware).toEqual(["requireAuth"]);
+    expect(r["/admin/players"]!.auth?.policies).toEqual(["requireAuth"]);
+    expect(r["/administrator/x"]!.middleware).toEqual([]);
+    expect(r["/open/cars"]!.middleware).toEqual([]);
+    expect(r["/open/cars"]!.auth).toBeUndefined();
+    expect(r["/open/cars"]!.middlewareCalls).toBeUndefined();
+  });
+
+  it("reads a Hono glob path and keeps a path-less use for every later route", async () => {
+    const r = await byPath(`app.use('/admin/*', basicAuth({ username: 'a' }));
+app.use(logger);
+app.get('/admin/players', (c) => c.json([]));
+app.get('/open/cars', (c) => c.json([]));`);
+    expect(r["/admin/players"]!.auth?.policies).toEqual(["basicAuth"]);
+    expect(r["/open/cars"]!.auth).toBeUndefined();
+    expect(r["/open/cars"]!.middlewareCalls).toEqual(["logger"]);
+  });
+
+  it("does not hand a router mounted at a path to a route outside it", async () => {
+    const r = await byPath(`clubsRouter.use('/v2/clubs/:clubId', playersRouter);
+clubsRouter.get('/clubs', listClubs);`);
+    expect(r["/clubs"]!.middlewareCalls).toBeUndefined();
+  });
+
+  it("covers a route written under a parameter segment", async () => {
+    const r = await byPath(`app.use('/clubs/:clubId', loadClub);
+app.get('/clubs/:clubId/players', listPlayers);
+app.get('/cars', listCars);`);
+    expect(r["/clubs/:clubId/players"]!.middlewareCalls).toEqual(["loadClub"]);
+    expect(r["/cars"]!.middlewareCalls).toBeUndefined();
+  });
+});
