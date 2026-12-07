@@ -112,8 +112,8 @@ const MAX_CHAIN_TEXT = 160;
 
 /**
  * An argument written as a member access or a call chain (`club.name`, `club.count()`, `q.build().goals()`, a bare
- * `minutes()`, `Player.of("Kane")`), as `.` and its text: the linker types it by the field's or the method's declared
- * result. Null where the chain starts from no name (`new Club().name()`, a literal, `super`), holds a lambda, a block
+ * `minutes()`, `Player.of("Rovers")`), as `.` and its text, literals emptied (`.Player.of("")`): the linker types it by
+ * the field's or the method's declared result. Null where the chain starts from no name (`new Club().name()`, a literal, `super`), holds a lambda, a block
  * or written type arguments, or is too long to be one.
  */
 function javaChainKind(node: Node): string | null {
@@ -127,7 +127,9 @@ function javaChainKind(node: Node): string | null {
     at = object;
   }
   if (!at || (at.type !== "identifier" && at.type !== "this" && at.type !== "method_invocation")) return null;
-  const text = node.text;
+  // A string or a character literal keeps its quotes and loses its text: what it says types nothing, never reaches the
+  // output, and a `.` or a `(` inside it is no part of the chain.
+  const text = node.text.replace(/"(?:[^"\\\n]|\\.)*"/g, '""').replace(/'(?:[^'\\\n]|\\.)*'/g, "''");
   if (/->|[{}]/.test(text)) return null;
   // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
   return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;

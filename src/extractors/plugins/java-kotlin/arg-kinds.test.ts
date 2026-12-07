@@ -91,14 +91,17 @@ describe("Kotlin argument kinds", () => {
     note(car
         .speed(), new Car().speed(), super.laps(), Box.<Car>empty(), car.find(c -> c.fast()));
     note(car.speed() * 2, -car.speed(), 2L * 3, 'a' + 1, car.speed() + 1, 1 << 2L, 2.0 / 4);
+    note(g.bay("North.(stand) \\"A\\"").car(), g.lane('(').car(), g.bay("{left}").car());
   }
 }`, "java", "go");
     expect(kinds(calls, "note")).toEqual([
-      [".car.speed()", ".g.bay(2).car()", ".laps()", ".this.car.plate", '.Car.of("Mini")'],
+      [".car.speed()", ".g.bay(2).car()", ".laps()", ".this.car.plate", '.Car.of("")'],
       // A chain from no name, through `super`, with type arguments or a lambda is unknown; line breaks go.
       [".car.speed()", "?", "?", "?", "?"],
       // A number of an unstated width (`0`) where an operand is unknown; `+` may be a string's.
       ["0", "0", "long", "int", "?", "int", "double"],
+      // A literal's text never reaches the kind, and a dot, a bracket or a brace inside it is none of the chain's.
+      ['.g.bay("").car()', ".g.lane('').car()", '.g.bay("").car()'],
     ]);
   });
   it("folds function types and Kotlin's own names", () => {

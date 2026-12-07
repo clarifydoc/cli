@@ -57,10 +57,10 @@ class Stand {
 }
 class Match {
   long minutes() { return 90L; }
-  void byLocal(Scorer s) { var p = Player.of("Kane"); s.tally(p); }
+  void byLocal(Scorer s) { var p = Player.of("Rovers"); s.tally(p); }
   void byBuilder(Scorer s, PlayerBuilder q) { s.tally(q.build()); }
   void byOwnMethod(Scorer s) { s.tally(minutes()); }
-  void byFactory(Scorer s) { s.tally(Player.of("Son")); }
+  void byFactory(Scorer s) { s.tally(Player.of("Keeper")); }
   void byArithmetic(Scorer s, PlayerBuilder q) { s.tally(q.build().goals() * 2); }
   void byTypeParameter(Stand st, Box<Player> box) { st.cheer(box.get()); }
 }
@@ -152,6 +152,30 @@ class MatchTest extends ClubCase {
 }
 `, /assertEquals$/);
     expect(links).toEqual(["MatchTest.testChant -> 6", "MatchTest.testStreams -> 6"]);
+  });
+
+  it("keeps the overload the calls on one line agree on when only one of them is unconfirmed", async () => {
+    const links = await chosen(`package league;
+class Player { }
+class MatchWriter extends java.io.Writer {
+  void write(Player p) { }
+  public void write(char[] b, int o, int l) { }
+  public void flush() { }
+  public void close() { }
+}
+class Desk {
+  com.example.Feed feed;
+  void together(MatchWriter w, Player p) { w.write(p); w.write(feed.next()); }
+  void apart(MatchWriter w, Player p) {
+    w.write(p);
+    w.write(feed.next());
+  }
+  void misfit(MatchWriter w) { w.write(42); }
+}
+`, /write$/);
+    // `write(42)` shows the library declaring a one-argument `write`: the call alone on its line that no argument confirms
+    // is no link, the one beside a call that confirms the overload is.
+    expect([...new Set(links)]).toEqual(["Desk.apart -> 4", "Desk.together -> 4"]);
   });
 });
 

@@ -2173,11 +2173,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * `process(long)` with `42`).
    */
   const choose = (list: Overload[], link: SymbolLink): Choice => {
-    // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's.
+    // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's. Whether
+    // an argument confirms it is no part of the choice: one call that confirms it confirms the link, which stands for them all.
     const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, routeSite(site, link), link));
     if (results.length === 0) return undefined;
-    const first = JSON.stringify(results[0]);
-    return results.every((r) => JSON.stringify(r) === first) ? results[0] : undefined;
+    const bare = (r: Choice): string => JSON.stringify(r && "unconfirmed" in r ? { ...r, unconfirmed: undefined } : r);
+    const first = bare(results[0]);
+    if (!results.every((r) => bare(r) === first)) return undefined;
+    return results.find((r) => !(r && "unconfirmed" in r)) ?? results[0];
   };
   /** A field the caller's class inherits, typed from the ancestor that declares it (no context, no inherited field). */
   const inheritedOf = (file: string): ((cls: ClassInfo, name: string) => string | undefined) | undefined => (ctx ? inheritedFieldOf(ctx, file) : undefined);
