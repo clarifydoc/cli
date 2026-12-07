@@ -323,11 +323,20 @@ function returnedType(value: TSNode): TSNode | null | undefined {
  * What the call passes: the count (a trailing closure counts) and the labels written, which tell `init(frame:)` from
  * `init(coder:)`. Approximate: a default value, a variadic or a result-builder closure may make a declaration take more
  * or fewer than the parameters it lists, so the count chooses among overloads and never refuses a call.
+ *
+ * A function named by its labels (`Referee.award(for:minute:)`, `g(_:)`: one argument of labels and no value) is a
+ * reference to it: every parameter's label, `_` included, and as many arguments.
  */
 function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }, node: TSNode): CallArguments {
   const labels: string[] = [];
   const trailing = suffix.trailing || trailsAfterEffects(node);
   let count = trailing ? 1 : 0;
+  const only = suffix.args?.namedChildCount === 1 ? suffix.args.namedChild(0) : null;
+  const named = only?.type === "value_argument" && !trailing ? namedChildren(only) : [];
+  if (named.length > 0 && named.every((c) => c.type === "value_argument_label")) {
+    for (const c of named) labels.push(c.text);
+    return { argCount: labels.length, approximate: true, argLabels: labels };
+  }
   for (let i = 0; i < (suffix.args?.namedChildCount ?? 0); i++) {
     const arg = suffix.args!.namedChild(i)!;
     if (arg.type !== "value_argument") continue;

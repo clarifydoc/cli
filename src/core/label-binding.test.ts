@@ -89,7 +89,7 @@ final class Coach {
     expect(links([a], "setActive")).toEqual(["Squad.setActive@2 EXTRACTED"]);
   });
 
-  it("a variadic parameter fills without a default, so it ties with the array overload", async () => {
+  it("a variadic parameter fills without a default; the argument's type is not read, so it ties with the array overload", async () => {
     const a = await analyze("Log.swift", `final class Log {
     func note(_ text: String, ids: [Int]) {}
     func note(_ text: String, ids: Int...) {}
@@ -98,6 +98,7 @@ final class Coach {
     }
 }
 `);
+    // only `ids: Int...` takes the literal `1`, but no argument type is stated: the tie is said, not settled
     expect(buildSymbolLinks([a]).filter((l) => l.callName === "note").map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
   });
 
@@ -136,5 +137,135 @@ final class Referee {
 }
 `);
     expect(buildSymbolLinks([a]).filter((l) => l.callName === "board.load").map((l) => l.sourceSymbol)).toEqual(["Referee.check"]);
+  });
+});
+
+describe("Swift labels: what the label test leaves alone", () => {
+  it("a parameter written after an attribute keeps its label (`@ViewBuilder content:`)", async () => {
+    const a = await analyze("Board.swift", `import SwiftUI
+
+final class Board {
+    func section<V: View>(title: String, @ViewBuilder content: () -> V) {}
+    func panel<H: View>(@ViewBuilder header: () -> H, footer: String) {}
+    func score(goals: Int, @Sendable callback: @escaping () -> Void) {}
+}
+
+final class Referee {
+    func whistle(_ board: Board) {
+        board.section(title: "a", content: { Text("x") })
+        board.panel(header: { Text("h") }, footer: "f")
+        board.score(goals: 2, callback: {})
+    }
+}
+`);
+    expect(a.classes[0]!.methods.map((m) => m.params.map((p) => p.name).join())).toEqual(["title,content", "header,footer", "goals,callback"]);
+    expect(links([a], "board.section")).toEqual(["Board.section@4 INFERRED"]);
+    expect(links([a], "board.panel")).toEqual(["Board.panel@5 INFERRED"]);
+    expect(links([a], "board.score")).toEqual(["Board.score@6 INFERRED"]);
+  });
+
+  it("the overload filled without defaults passes over one differing by defaulted parameters alone, not one of other types", async () => {
+    const a = await analyze("Office.swift", `import Foundation
+
+final class BoxOffice {
+    func book(with request: URLRequest, handler: () -> Void) {}
+    func book(with request: URLRequest, done: @escaping () -> Void) {}
+    func book(with url: URL?, seats: Int = 1, done: @escaping () -> Void) {}
+}
+
+final class Fan {
+    func again(_ office: BoxOffice, _ url: URL) {
+        office.book(with: url) { print("in") }
+    }
+}
+`);
+    // `URLRequest` or `URL?`: the argument's type is not read, so the three stay tied where the call was linked
+    expect(buildSymbolLinks([a]).filter((l) => l.callName === "office.book").map((l) => [l.targetLine, l.confidence, l.overloadsFit])).toEqual([[6, "AMBIGUOUS", 3]]);
+  });
+
+  it("a function named with its labels is a reference to it, and a closure property called under a function's name writes none", async () => {
+    const a = await analyze("Match.swift", `import Foundation
+
+final class Referee {
+    static func award(for team: String, minute: Int) -> Int { 0 }
+}
+
+final class Match {
+    func play(scorer: (String, Int) -> Int) {}
+    func run() {
+        play(scorer: Referee.award(for:minute:))
+    }
+}
+
+final class Fixture {
+    let kickoff: (Date, Int) -> Date?
+    init(kickoff: @escaping (Date, Int) -> Date?) { self.kickoff = kickoff }
+    func next(_ date: Date, _ round: Int) {
+        guard let when = kickoff(date, round) else { return }
+        print(when)
+    }
+}
+
+final class Calendar2 {
+    func make() -> Fixture {
+        Fixture(
+            kickoff: { now, round in
+                Self.kickoff(for: now, round: round)
+            }
+        )
+    }
+    static func kickoff(for date: Date, round: Int) -> Date? { nil }
+}
+`);
+    expect(links([a], "Referee.award")).toEqual(["Referee.award@4 EXTRACTED"]);
+    expect(links([a], "kickoff", "Fixture")).toEqual(["Calendar2.kickoff@31 INFERRED"]);
+  });
+
+  it("a call its class's overloads misfit climbs to the supertype's through \`self.\`, and to one taking no arguments", async () => {
+    const a = await analyze("League.swift", `class Player {
+    func shoot(power: Int) {}
+    func shoot(angle: Int) {}
+}
+
+final class Striker: Player {
+    override func shoot(power: Int) {}
+    func play() {
+        self.shoot(angle: 4)
+    }
+}
+
+class Season {
+    func reset() {}
+}
+
+final class Cup: Season {
+    func reset(hard: Bool) {}
+    func run(_ c: Cup) {
+        c.reset()
+        self.reset()
+    }
+}
+`);
+    expect(links([a], "self.shoot")).toEqual(["Player.shoot@3 INFERRED"]);
+    expect(links([a], "c.reset")).toEqual(["Season.reset@14 INFERRED"]);
+    expect(links([a], "self.reset")).toEqual(["Season.reset@14 INFERRED"]);
+  });
+
+  it("a call its class's own definitions misfit moves to the type's extension in another file that its labels fit", async () => {
+    const finder = await analyze("Finder.swift", `final class Finder {
+    func fetch(term: String) {}
+}
+`);
+    const loader = await analyze("Loader.swift", `extension Finder {
+    func fetch(term: String, limit: Int = 10, site: String) {}
+}
+`);
+    const coach = await analyze("Coach.swift", `final class Coach {
+    func run(_ finder: Finder) {
+        finder.fetch(term: "a", site: "b")
+    }
+}
+`);
+    expect(buildSymbolLinks([finder, loader, coach]).filter((l) => l.callName === "finder.fetch").map((l) => `${l.targetFile}:${l.targetLine} ${l.confidence}`)).toEqual(["Loader.swift:2 INFERRED"]);
   });
 });

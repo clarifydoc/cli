@@ -93,15 +93,20 @@ function memberOf(m: RegExpMatchArray): PropertyInfo {
 /** Declarations whose conformance list can only be protocols, never a base class. */
 const PROTOCOL_ONLY_RE = /\b(?:struct|enum|protocol|extension)\b/;
 
+/** One attribute written before a parameter (`@ViewBuilder `, `@Wrapped(3) `). */
+const PARAM_ATTRIBUTE_RE = /^@[A-Za-z_][\w.]*(?:\([^()]*\))?\s*/;
+
 /**
- * `req: Request`, `_ id: UUID`, `for name: String = "x"`, `inout buf: [UInt8]`, `_ scores: Int...` (variadic), `` `for` p: P ``
- * — the parameter's internal name and its type. Without this the default
+ * `req: Request`, `_ id: UUID`, `for name: String = "x"`, `inout buf: [UInt8]`, `_ scores: Int...` (variadic), `` `for` p: P ``,
+ * `@ViewBuilder content: () -> V` — the parameter's internal name and its type. Without this the default
  * parser drops the type, and a handler's `Request` cannot be told from a
  * value the route binds.
  */
 function parseSwiftParam(paramText: string): ParamInfo | null {
   // A keyword written as a name or label (`` `for` plugin: Plugin ``) is that name: the backticks are no part of it.
-  const text = paramText.trim().replace(/`(\w+)`/g, "$1");
+  let text = paramText.trim().replace(/`(\w+)`/g, "$1");
+  // An attribute before the label (`@ViewBuilder content:`, `@Sendable callback:`) is no part of it.
+  for (let attr = PARAM_ATTRIBUTE_RE.exec(text); attr; attr = PARAM_ATTRIBUTE_RE.exec(text)) text = text.slice(attr[0].length);
   if (!text) return null;
   const m = text.match(/^(?:([a-zA-Z_]\w*)\s+)?([a-zA-Z_]\w*)\s*:\s*(?:(?:inout|borrowing|consuming)\s+)?([^=]+?)\s*(?:=\s*(.+))?$/);
   if (!m) return /^[a-zA-Z_]\w*$/.test(text) ? { name: text, type: null, defaultValue: null } : null;

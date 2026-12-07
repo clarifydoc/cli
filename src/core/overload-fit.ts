@@ -21,10 +21,11 @@ export interface FitDef {
 }
 
 /**
- * What a call states: its argument count where known, the labels it writes in order (`[]` for a call writing none, where
- * the language's labels bind), and whether a trailing closure is among its arguments (`trailing`, stated with the labels).
+ * What a call states: its argument count where known and the labels it writes. Where the language's labels bind
+ * (`bound`), the labels are in order (`[]` for a call writing none) and `trailing` says whether a trailing closure is among
+ * its arguments; elsewhere they are keyword arguments, which name parameters in any order after positional ones.
  */
-export interface FitCall { count?: number; labels?: readonly string[]; trailing?: boolean }
+export interface FitCall { count?: number; labels?: readonly string[]; trailing?: boolean; bound?: boolean }
 
 /** The fewest and most arguments a definition accepts (any number past a variadic parameter; a `phantom` parameter counts for neither). */
 export function arityOf(params: readonly FitParam[], variadic: boolean | undefined): { min: number; max: number } {
@@ -52,6 +53,11 @@ function accepts(def: FitDef, call: FitCall): boolean {
   return !call.labels || labelsFit(def, call.labels, call);
 }
 
+/** Whether the call's labels name the definition's parameters: in order where they bind (`labelsInOrder`), else each one anywhere. */
+function labelsFit(def: FitDef, labels: readonly string[], call: FitCall): boolean {
+  return call.bound ? labelsInOrder(def, labels, call) : labels.every((l) => def.params.some((p) => (p.argumentLabel ?? p.name) === l));
+}
+
 /**
  * Whether the labels a call writes are the definition's, in order (`move(by:)` is no call of `move(to:by:)`, nor
  * `sign(fee:player:)` of `sign(player:fee:)`): each label names a later parameter (`argumentLabel ?? name`) than the one
@@ -59,7 +65,7 @@ function accepts(def: FitDef, call: FitCall): boolean {
  * variadic or a phantom one; past the last label also any one a trailing argument fills — with `trailing` stated, only
  * where the call ends in a trailing closure, else wherever it passes more arguments than labels.
  */
-function labelsFit(def: FitDef, labels: readonly string[], call: FitCall): boolean {
+function labelsInOrder(def: FitDef, labels: readonly string[], call: FitCall): boolean {
   const trailing = call.trailing ?? (call.count === undefined || call.count > labels.length);
   let next = 0;
   for (const p of def.params) {
@@ -75,7 +81,7 @@ function labelsFit(def: FitDef, labels: readonly string[], call: FitCall): boole
   return next === labels.length;
 }
 
-/** The definitions of `group` the call's labels fit in order (`labelsFit`), whatever its argument count. */
+/** The definitions of `group` the call's labels fit (`labelsFit`), whatever its argument count. */
 export function overloadsLabelsFit<D extends FitDef>(group: readonly D[], call: FitCall): D[] {
   return call.labels ? group.filter((d) => labelsFit(d, call.labels!, call)) : [...group];
 }

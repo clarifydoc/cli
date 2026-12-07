@@ -284,4 +284,9 @@ describe("Swift reader — an implicit member call (real-repo FP)", () => {
     const fns = readSwift("final class Board {\n    func go() async throws {\n        load(id: 1) { }\n        save(id: 2)\n        let s = try await settle(of: 3) { $0 }\n        let m = Monitor(center: 4) { 5 }\n    }\n}\n").functions;
     expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.trailingClosure ?? false])).toEqual([["load", 2, true], ["save", 1, false], ["settle", 2, true], ["Monitor", 2, true]]);
   });
+
+  it("reads a function named by its labels as a reference taking every one of them, `_` included", () => {
+    const fns = readSwift("final class Match {\n    func run() {\n        play(scorer: Referee.award(for:minute:))\n        pick(Squad.add(_:at:))\n    }\n}\n").functions;
+    expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.argLabels])).toEqual([["play", 1, ["scorer"]], ["Referee.award", 2, ["for", "minute"]], ["pick", 1, undefined], ["Squad.add", 2, ["_", "at"]]]);
+  });
 });

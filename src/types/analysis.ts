@@ -1794,7 +1794,8 @@ export interface CallInfo {
   /**
    * The argument labels the call writes, in order, unlabeled arguments left out (Swift `init(frame: f, style: 1)` →
    * `["frame", "style"]`): the linker keeps the overloads whose parameters carry them in that order
-   * (`ParamInfo.argumentLabel ?? name`, `core/overload-fit.ts`). Absent where the call writes none or the language has no labels.
+   * (`ParamInfo.argumentLabel ?? name`, `core/overload-fit.ts`). A function named by its labels (`award(for:minute:)`, a
+   * reference) writes every one, `_` included. Absent where the call writes none or the language has no labels.
    */
   argLabels?: string[];
   /**
