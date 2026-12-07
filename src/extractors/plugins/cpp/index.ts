@@ -7,7 +7,7 @@ import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpe
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, markNonDeducibleTemplates, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
+import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, inlineNamespacesOf, markNonDeducibleTemplates, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -126,8 +126,8 @@ export function tagQmlElementClasses(lines: string[], classes: ClassInfo[]): Cla
  * function as much as a bare `rank(` is: it goes back to the bare name the linker finds in the file or its includes. Not
  * where the file declares a function of that name only outside the namespace (`detail::print(f, …)` in a file whose
  * `print` sits in the enclosing namespace): the bare name would find that namesake, so the call keeps its qualifier and the
- * linker looks the namespace up. Nor from code nested deeper than the namespace written (`league::FlushSinks()` inside
- * `league::log_internal`): the bare name would be looked up from the inner namespace first and find its namesake there,
+ * linker looks the namespace up. Nor from code nested deeper than the namespace written (`league::FlushScores()` inside
+ * `league::match_internal`): the bare name would be looked up from the inner namespace first and find its namesake there,
  * which may sit in another file. Nor inside a member where a class of the file declares a member of the name
  * (`league::Kick(x)` in `Club::Play` beside `Coach::Kick`): the bare name would be that member. `std` stays: a
  * file opening it (`namespace std { template <> struct hash<Club> … }`) only specializes the library's templates.
@@ -207,7 +207,7 @@ export function unqualifyTypeQualifiers(lines: readonly string[], fns: readonly 
 
 /**
  * Does qualifier `path`, looked up from namespace `callerNs` outwards, name a namespace that strictly encloses the
- * caller (`league` from `league::log_internal`)? Then a bare call would be looked up from the inner namespace first.
+ * caller (`league` from `league::match_internal`)? Then a bare call would be looked up from the inner namespace first.
  */
 function namesEnclosingNamespace(callerNs: string, path: string): boolean {
   const segs = callerNs.split("::");
@@ -463,9 +463,9 @@ export const cppSpec: RegexLangSpec = {
     ...callChainPatterns(CPP_CHAIN_HEAD, cppChainHead, 3, String.raw`(?:\??\.|->)`),
     // A free function called through its namespace, `std::find(` or `league::detail::rank<T>(`: named on the namespace,
     // whose path is the receiver type, so no project member of the same name takes the call (`std::find` is never
-    // `Table::find`). A capitalized name (`league::FlushSinks(`, `league::Club(`) is named the same way: a function or a
+    // `Table::find`). A capitalized name (`league::FlushScores(`, `league::Club(`) is named the same way: a function or a
     // class constructed, which only the linker tells apart (its namespaced-function step falls back to the class of that
-    // path), so a namesake in a nearer namespace (`league::log_internal::FlushSinks`) is not taken for it. `new league::Club(`
+    // path), so a namesake in a nearer namespace (`league::match_internal::FlushScores`) is not taken for it. `new league::Club(`
     // is the `new` pattern's. `unqualifyOwnNamespaces` gives a namespace the file itself opens back its bare names.
     {
       pattern: /(?<![\w:.>$])((?:[a-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?\s*\(/g,
@@ -639,6 +639,8 @@ export const cppSpec: RegexLangSpec = {
   extractLocalAliases: extractCFamilyLocalAliases,
   // `namespace fixtures = club::league_internal::fixtures;`: core reads a call qualified by the alias in the namespace it names.
   extractNamespaceAliases: extractCppNamespaceAliases,
+  // `inline namespace v2 {`: its members are the enclosing namespace's too, as core reads a path written through it.
+  extractInlineNamespaces: inlineNamespacesOf,
   extractTemplateParameterNames: templateParameterNamesOf,
   extractRenamingMacros: extractCFamilyRenamingMacros,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition (and, through

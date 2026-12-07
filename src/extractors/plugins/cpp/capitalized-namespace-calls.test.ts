@@ -22,40 +22,40 @@ const linksOf = (read: (src: string, rel: string) => FileAnalysis, files: Record
     .sort();
 
 /**
- * A capitalized name written through a lowercase namespace (`league::FlushSinks()`) keeps its qualifier: a namesake
- * in a namespace nearer the caller (`league::log_internal::FlushSinks`) is not taken for it, and a class of that
+ * A capitalized name written through a lowercase namespace (`league::FlushScores()`) keeps its qualifier: a namesake
+ * in a namespace nearer the caller (`league::match_internal::FlushScores`) is not taken for it, and a class of that
  * namespace (`league::Club(3)`) is still its construction (real-repo FP shape: a public wrapper calling the internal
  * function of its name, and the internal code calling the public one back).
  */
-const SINKS_H = `#pragma once
+const SCORES_H = `#pragma once
 namespace league {
-namespace log_internal {
-void FlushSinks();
-void AddSink(int sink);
-}  // namespace log_internal
+namespace match_internal {
+void FlushScores();
+void AddScore(int score);
+}  // namespace match_internal
 }  // namespace league
 `;
-const SINKS_CC = `#include "sinks.h"
+const SCORES_CC = `#include "scores.h"
 namespace league {
-namespace log_internal {
-void FlushSinks() {}
-void AddSink(int sink) {}
+namespace match_internal {
+void FlushScores() {}
+void AddScore(int score) {}
 void Report(int level) {
-  league::FlushSinks();
+  league::FlushScores();
   league::Club club = league::Club(level);
 }
-}  // namespace log_internal
+}  // namespace match_internal
 }  // namespace league
 `;
 const REGISTRY_H = `#pragma once
-#include "sinks.h"
+#include "scores.h"
 namespace league {
 class Club {
  public:
   explicit Club(int id);
 };
-inline void FlushSinks() { log_internal::FlushSinks(); }
-inline void AddSink(int sink) { log_internal::AddSink(sink); }
+inline void FlushScores() { match_internal::FlushScores(); }
+inline void AddScore(int score) { match_internal::AddScore(score); }
 }  // namespace league
 `;
 const CLUB_CC = `#include "registry.h"
@@ -66,8 +66,8 @@ Club::Club(int id) {}
 const REFEREE_CC = `#include "registry.h"
 namespace referee {
 void Whistle() {
-  league::FlushSinks();
-  league::log_internal::FlushSinks();
+  league::FlushScores();
+  league::match_internal::FlushScores();
   auto club = league::Club(7);
   auto other = new league::Club(8);
 }
@@ -76,15 +76,15 @@ void Whistle() {
 
 describe.each(Object.entries(readers))("C++ capitalized names behind a namespace (%s)", (reader, read) => {
   it("keeps the namespace of a capitalized call, so the nearer namesake is not its target", () => {
-    expect(linksOf(read, { "src/sinks.h": SINKS_H, "src/sinks.cc": SINKS_CC, "src/registry.h": REGISTRY_H, "src/club.cc": CLUB_CC, "src/referee.cc": REFEREE_CC })).toEqual([
-      "src/referee.cc:4 league.FlushSinks -> src/registry.h:8 FlushSinks",
-      "src/referee.cc:5 log_internal.FlushSinks -> src/sinks.cc:4 FlushSinks",
+    expect(linksOf(read, { "src/scores.h": SCORES_H, "src/scores.cc": SCORES_CC, "src/registry.h": REGISTRY_H, "src/club.cc": CLUB_CC, "src/referee.cc": REFEREE_CC })).toEqual([
+      "src/referee.cc:4 league.FlushScores -> src/registry.h:8 FlushScores",
+      "src/referee.cc:5 match_internal.FlushScores -> src/scores.cc:4 FlushScores",
       "src/referee.cc:6 league.Club -> src/club.cc:3 Club.Club",
       "src/referee.cc:7 Club -> src/club.cc:3 Club.Club",
-      "src/registry.h:8 log_internal.FlushSinks -> src/sinks.cc:4 FlushSinks",
-      "src/registry.h:9 log_internal.AddSink -> src/sinks.cc:5 AddSink",
-      "src/sinks.cc:7 league.FlushSinks -> src/registry.h:8 FlushSinks",
-      "src/sinks.cc:8 league.Club -> src/club.cc:3 Club.Club",
+      "src/registry.h:8 match_internal.FlushScores -> src/scores.cc:4 FlushScores",
+      "src/registry.h:9 match_internal.AddScore -> src/scores.cc:5 AddScore",
+      "src/scores.cc:7 league.FlushScores -> src/registry.h:8 FlushScores",
+      "src/scores.cc:8 league.Club -> src/club.cc:3 Club.Club",
     ]);
   });
 
@@ -119,21 +119,21 @@ int Kickoff(const char* p) { return home_order::Load(p) + league::away_order::Lo
     const flags = `#pragma once
 namespace league {
 template <typename T>
-inline bool ParseFlag(const char* text, T* dst) { return text != nullptr; }
+inline bool ParseKit(const char* text, T* dst) { return text != nullptr; }
 }  // namespace league
 `;
     const clock = `namespace league {
 struct Minutes { int n; };
-bool ParseFlag(const char* text, Minutes* dst) { return text != nullptr; }
+bool ParseKit(const char* text, Minutes* dst) { return text != nullptr; }
 }  // namespace league
 `;
     const user = `#include "flags.h"
 namespace referee {
-bool Read(const char* text, int* goals) { return league::ParseFlag(text, goals); }
+bool Read(const char* text, int* goals) { return league::ParseKit(text, goals); }
 }  // namespace referee
 `;
     expect(linksOf(read, { "src/flags.h": flags, "src/clock.cc": clock, "src/user.cc": user })).toEqual([
-      "src/user.cc:3 league.ParseFlag -> src/flags.h:4 ParseFlag",
+      "src/user.cc:3 league.ParseKit -> src/flags.h:4 ParseKit",
     ]);
   });
 
@@ -251,5 +251,175 @@ void CheckPairs() { auto m = testing::Pair(1, 2); }
 }  // namespace league
 `;
     expect(linksOf(read, { "src/pairs_test.cc": test })).toEqual([]);
+  });
+});
+
+/** The links made from one file, by target: `line callName -> file:line symbol` without the source file. */
+const fromFile = (links: string[], file: string): string[] => links.filter((l) => l.startsWith(`${file}:`)).map((l) => l.slice(file.length + 1));
+
+describe.each(Object.entries(readers))("C++ capitalized names behind a namespace, what the namespace holds (%s)", (_reader, read) => {
+  const INLINE_H = `#pragma once
+namespace league {
+inline namespace v2 {
+class Club { public: Club(int n); int size() const; };
+void FlushScores();
+}
+}
+`;
+  const INLINE_CC = `#include "club.h"
+namespace league {
+inline namespace v2 {
+Club::Club(int n) {}
+int Club::size() const { return 1; }
+void FlushScores() {}
+}
+}
+`;
+
+  it("reaches a class and a function of an inline namespace through the namespace around it", () => {
+    const referee = `#include "club.h"
+namespace referee {
+void Whistle() {
+  league::Club c = league::Club(3);
+  league::FlushScores();
+}
+}
+`;
+    const links = linksOf(read, { "src/club.h": INLINE_H, "src/club.cc": INLINE_CC, "src/referee.cc": referee });
+    expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual([
+      "-> src/club.cc:4 Club.Club",
+      "-> src/club.cc:6 FlushScores",
+    ]);
+  });
+
+  it("reaches the inline namespace's class, not a namesake of the caller's namespace", () => {
+    const referee = `#include "club.h"
+namespace referee {
+class Club { public: Club(int n) {} };
+void FlushScores() {}
+void Whistle() {
+  league::Club c = league::Club(3);
+  league::FlushScores();
+}
+}
+`;
+    const links = linksOf(read, { "src/club.h": INLINE_H, "src/club.cc": INLINE_CC, "src/referee.cc": referee });
+    expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual([
+      "-> src/club.cc:4 Club.Club",
+      "-> src/club.cc:6 FlushScores",
+    ]);
+  });
+
+  it("constructs a class a using-declaration brings into the namespace written", () => {
+    const pitchH = `#pragma once
+namespace pitch {
+class Ground { public: Ground(int n); };
+void Mow();
+}
+namespace league {
+using pitch::Ground;
+using pitch::Mow;
+}
+`;
+    const pitchCc = `#include "pitch.h"
+namespace pitch {
+Ground::Ground(int n) {}
+void Mow() {}
+}
+`;
+    const referee = `#include "pitch.h"
+namespace referee {
+void Whistle() {
+  league::Ground g = league::Ground(3);
+  league::Mow();
+}
+}
+`;
+    const links = linksOf(read, { "src/pitch.h": pitchH, "src/pitch.cc": pitchCc, "src/referee.cc": referee });
+    expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^\d+ \S+ /, ""))).toEqual([
+      "-> src/pitch.cc:3 Ground.Ground",
+      "-> src/pitch.cc:4 Mow",
+    ]);
+  });
+
+  it("constructs a class nested in a lowercase class at its constructor's out-of-line definition", () => {
+    const garageH = `#pragma once
+namespace league {
+class match_engine {
+ public:
+  class Whistle {
+   public:
+    Whistle(int n);
+  };
+};
+}
+`;
+    const garageCc = `#include "garage.h"
+namespace league {
+match_engine::Whistle::Whistle(int n) {}
+}
+`;
+    const referee = `#include "garage.h"
+namespace referee {
+void Blow() {
+  auto w = league::match_engine::Whistle(3);
+}
+}
+namespace league {
+void Toot() {
+  auto w = match_engine::Whistle(4);
+}
+}
+`;
+    const links = linksOf(read, { "src/garage.h": garageH, "src/garage.cc": garageCc, "src/referee.cc": referee });
+    expect(fromFile(links, "src/referee.cc").map((l) => l.replace(/^(\d+) \S+ /, "$1 "))).toEqual([
+      "4 -> src/garage.cc:3 Whistle.Whistle",
+      "9 -> src/garage.cc:3 Whistle.Whistle",
+    ]);
+  });
+});
+
+describe("C++ construction through a namespace, by argument count", () => {
+  it("constructs through a constructor whose parameters take the argument count", () => {
+    const clubH = `#pragma once
+namespace league {
+struct Minutes { int n; };
+struct Moment { int t; };
+class Club {
+ public:
+  explicit Club(Moment t);
+  explicit Club(Minutes d);
+  constexpr Club() : rep_(0) {}
+ private:
+  int rep_;
+};
+}
+`;
+    const clubCc = `#include "club.h"
+namespace league {
+Club::Club(Moment t) : rep_(t.t) {}
+Club::Club(Minutes d) : rep_(d.n) {}
+}
+`;
+    const test = `#include "club.h"
+namespace referee {
+void Use(const league::Club& c);
+TEST(ClubTest, Builds) {
+  Use(league::Club(league::Minutes{90}));
+}
+void Kick(league::Minutes m) {
+  Use(league::Club(m));
+  Use(league::Club(m, 2));
+}
+}
+`;
+    // Never `Club()` (club.h:9), which takes no argument, though a member lookup meets it first: a one-argument
+    // constructor of the part that defines them (the two tie for an argument of unknown type), and for the two-argument
+    // call, which no constructor takes, none.
+    const links = linksOf(readers.antlr, { "src/club.h": clubH, "src/club.cc": clubCc, "src/referee_test.cc": test });
+    expect(fromFile(links, "src/referee_test.cc").filter((l) => l.includes("Club.Club"))).toEqual([
+      "5 league.Club -> src/club.cc:3 Club.Club",
+      "8 league.Club -> src/club.cc:4 Club.Club",
+    ]);
   });
 });

@@ -783,6 +783,12 @@ export interface FileAnalysis {
    */
   namespaceAliases?: NamespaceAliasInfo[];
   /**
+   * The inline namespaces the file opens, each as its full path (C++ `namespace league { inline namespace v2 {` is
+   * `league::v2`). What one declares is also a member of the namespace around it, so the linker reads `league::Club` as
+   * the `Club` of `league::v2` too. Omitted when the file opens none.
+   */
+  inlineNamespaces?: string[];
+  /**
    * Every name a template head of the file declares as a type parameter (C++ `template <class Source>`), wherever the head
    * sits: a class nested in another may be spelled the same, so the overload pass leaves such a name to the template.
    * Omitted when the file declares none.

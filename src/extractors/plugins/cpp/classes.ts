@@ -873,6 +873,23 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
 const MACRO_NAMESPACE = /^\s*(?!STD_|QT_)([A-Z][A-Z0-9]*)_BEGIN_NAMESPACE\s*(?:\/\/.*)?$/;
 const MACRO_NAMESPACE_END = /^\s*[A-Z][A-Z0-9]*_END_NAMESPACE\s*(?:\/\/.*)?$/;
 
+/**
+ * The full path of each inline namespace the file opens (`league::v2` for `namespace league { inline namespace v2 {`,
+ * on one line or two): the path the lines inside it carry (`namespacesByLine`), kept where it ends with the name the
+ * head writes. One whose body never starts on a later line (`inline namespace v2 {}`) holds nothing and is not listed.
+ */
+export function inlineNamespacesOf(lines: string[]): string[] {
+  if (!lines.some((l) => /\binline\s+namespace\b/.test(l))) return [];
+  const byLine = namespacesByLine(lines);
+  const out = new Set<string>();
+  for (let i = 0; i < lines.length - 1; i++) {
+    const m = /(?:^|[{;])\s*inline\s+namespace\s+([A-Za-z_]\w*)\s*\{/.exec(lines[i]!);
+    const inside = m ? byLine[i + 1] : undefined;
+    if (inside && (inside === m![1] || inside.endsWith(`::${m![1]}`))) out.add(inside);
+  }
+  return [...out];
+}
+
 /** `namespace app {` / `namespace app::detail {` — names that qualify free functions (an alias, `namespace lib = app;`, names none here). */
 export function declaredNamespaces(lines: string[]): Set<string> {
   const out = new Set<string>();

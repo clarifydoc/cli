@@ -4091,6 +4091,8 @@ interface LinkMemos {
   knownNamespaces?: Map<string, Set<string>>;
   /** Whether any file of the run declares a namespace alias (`FileAnalysis.namespaceAliases`). */
   namespaceAliasesSeen?: boolean;
+  /** Per language, the inline namespaces some file opens (`FileAnalysis.inlineNamespaces`), by full path. */
+  inlineNamespaces?: Map<string, Set<string>>;
   /** `aliasTarget` per namespace alias. */
   aliasTargets?: Map<NamespaceAliasInfo, string>;
   /** Per file, the namespace-scope aliases of the other files its includes reach, by name (`aliasedQualifier`). */
@@ -8388,11 +8390,12 @@ function resolveCallAt(
 }
 
 /**
- * A call written through a namespace (`league::FlushSinks()`, `league::detail::rank(x)`: named `${last}.${leaf}`, the path
+ * A call written through a namespace (`league::FlushScores()`, `league::detail::rank(x)`: named `${last}.${leaf}`, the path
  * its receiver type) that the namespace-keyed lookups left unanswered — overloads in two files, a definition the index
  * keys only by its bare name — is looked up by its bare name, and the answer is kept only where it fits the path
  * written: a free function or a constructed class of the very namespace the path names from the caller's namespaces
- * outwards (a namesake in a nearer or another namespace is not it). A path that names no namespace of the project (a
+ * outwards (a namesake in a nearer or another namespace is not it; one of an inline namespace inside it is), whose
+ * definitions in that file take the call's exact argument count. A path that names no namespace of the project (a
  * foreign one, `testing::Pair(…)`) and a library namespace (`std::`) reach no project name.
  */
 function throughNamespaceByBareName(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): SymbolLink | null {
@@ -8413,7 +8416,8 @@ function throughNamespaceByBareName(sourceFile: string, sourceSymbol: string, ca
   const link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...bare, name: leaf }, analysis, ctx);
   const target = link ? linkTargetScope(ctx, link) : null;
   if (!link || !target) return null;
-  return (!target.member || target.constructs) && target.namespace === named ? { ...link, callName: call.name } : null;
+  const fits = target.namespace === named || withoutInlineNamespaces(ctx, analysis.language, target.namespace) === withoutInlineNamespaces(ctx, analysis.language, named);
+  return (!target.member || target.constructs) && fits && takesArgumentCount(ctx, { file: link.targetFile, symbol: link.targetSymbol }, call) ? { ...link, callName: call.name } : null;
 }
 
 /** The namespace a link's target is declared in, and whether it is a member of a class (a constructor, or the class itself, `constructs`). */
@@ -10657,9 +10661,14 @@ function namespacedFunction(
         const key = `${a.language}\0${namespaceKey(ns ? `${ns}\\${fn.name}` : fn.name, a.language)}`;
         // The symbol index holds one definition per name: a namesake in another namespace of the same file is this one's own lines.
         const own = fn.namespace && def.line !== fn.line ? { ...def, line: fn.line, endLine: fn.endLine } : def;
-        const list = index.get(key);
-        if (list) list.push({ file: a.filePath, def: own });
-        else index.set(key, [{ file: a.filePath, def: own }]);
+        // A function of an inline namespace (`league::v2::flush`) is the enclosing namespace's too (`league::flush`).
+        const outer = fn.namespace ? withoutInlineNamespaces(ctx, a.language, fn.namespace) : undefined;
+        const keys = outer !== undefined && outer !== fn.namespace ? [key, `${a.language}\0${namespaceKey(outer ? `${outer}\\${fn.name}` : fn.name, a.language)}`] : [key];
+        for (const k of keys) {
+          const list = index.get(k);
+          if (list) list.push({ file: a.filePath, def: own });
+          else index.set(k, [{ file: a.filePath, def: own }]);
+        }
       }
     }
     ctx.namespacedFunctions = index;
@@ -10702,6 +10711,18 @@ function reexportedFunction(
   /** The candidate's `${language}\0${namespaceKey}` key, as `namespacedFunction` spelled it. */
   candidateKey: string,
 ): { file: string; def: SymbolDef } | null | undefined {
+  const declarations = reexportIndex(ctx).get(candidateKey);
+  if (!declarations) return undefined;
+  const found = new Map<string, { file: string; def: SymbolDef }>();
+  for (const d of declarations) {
+    const hit = usingTarget(ctx, analysis, d);
+    if (hit) found.set(`${hit.file}\0${hit.def.line}`, hit);
+  }
+  return found.size === 1 ? [...found.values()][0]! : null;
+}
+
+/** The using-declarations that re-export one name under a namespace (`ImportInfo.declaredIn`), keyed as `namespacedFunction` keys a candidate. */
+function reexportIndex(ctx: LinkContext): Map<string, ImportInfo[]> {
   if (!ctx.reexportedNames) {
     const index = new Map<string, ImportInfo[]>();
     for (const a of ctx.analyses) {
@@ -10716,14 +10737,31 @@ function reexportedFunction(
     }
     ctx.reexportedNames = index;
   }
-  const declarations = ctx.reexportedNames.get(candidateKey);
-  if (!declarations) return undefined;
-  const found = new Map<string, { file: string; def: SymbolDef }>();
-  for (const d of declarations) {
-    const hit = usingTarget(ctx, analysis, d);
-    if (hit) found.set(`${hit.file}\0${hit.def.line}`, hit);
+  return ctx.reexportedNames;
+}
+
+/**
+ * The class a using-declaration re-exports under a namespace (`using pitch::Ground;` in `namespace league` makes
+ * `league::Ground` the class `pitch::Ground`): the first of `candidates` (qualified names, nearest first) some declaration
+ * introduces, its target read from the declaration's namespace outwards (a rooted one as written). Null when none
+ * introduces one, or the declarations of that name reach different classes.
+ */
+function reexportedClass(ctx: LinkContext, analysis: FileAnalysis, candidates: readonly string[]): { typeName: string; typeFile: string } | null {
+  const index = reexportIndex(ctx);
+  for (const c of candidates) {
+    const declarations = index.get(`${analysis.language}\0${namespaceKey(c, analysis.language)}`);
+    if (!declarations) continue;
+    const found = new Map<string, { typeName: string; typeFile: string }>();
+    for (const d of declarations) {
+      const rooted = d.source.startsWith("::");
+      const segs = rooted ? [] : d.declaredIn!.split("::");
+      const chain = segs.map((_, k) => segs.slice(0, segs.length - k).join("::"));
+      const ref = namespacedTypeRef(ctx, d.source.replace(/^::/, ""), analysis.filePath, () => ({ chain, usings: [] }));
+      if (ref) found.set(`${ref.typeFile}\0${ref.typeName}`, ref);
+    }
+    return found.size === 1 ? [...found.values()][0]! : null;
   }
-  return found.size === 1 ? [...found.values()][0]! : null;
+  return null;
 }
 
 /** The function a using-declaration with a `declaredIn` names: its path read from that namespace outwards (a rooted one as written), once. */
@@ -10891,6 +10929,20 @@ function inLibraryNamespace(language: string | undefined, path: string): boolean
   return !!owned && owned.some((ns) => path === ns || path.startsWith(`${ns}::`));
 }
 
+/**
+ * Namespace path `ns` as code outside its inline namespaces names it (`FileAnalysis.inlineNamespaces`): `league::v2::detail`
+ * is `league::detail` where some file of `language` opens `league::v2` inline, since what an inline namespace declares is
+ * also a member of the namespace around it. Unchanged where none is inline.
+ */
+function withoutInlineNamespaces(ctx: LinkContext, language: string, ns: string): string {
+  const memo = (ctx.memos.inlineNamespaces ??= new Map<string, Set<string>>());
+  let inline = memo.get(language);
+  if (!inline) memo.set(language, (inline = new Set(ctx.analyses.flatMap((a) => (a.language === language ? a.inlineNamespaces ?? [] : [])))));
+  if (inline.size === 0 || !ns) return ns;
+  const segs = ns.split("::");
+  return segs.filter((_, k) => !inline.has(segs.slice(0, k + 1).join("::"))).join("::");
+}
+
 /** Is `call` the function `leaf` written through a namespace path (`league::util::to_hex(…)`, named `util.to_hex`)? */
 function writtenThroughNamespace(call: CallInfo, leaf: string): boolean {
   const path = call.receiverType?.replace(/^::/, "");
@@ -10978,8 +11030,10 @@ function callerNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
  * `league::Club(3)`, or `fixtures::card(c)` after `namespace fixtures = club::league_internal::fixtures;`: a call through a
  * namespace (an alias rewritten to the namespace it names) whose last name is a class of that namespace, looked up from
  * the caller's namespaces outwards, constructs that class — its constructor's definition, else the class's own
- * constructor, else the class (one declaring none, as a bare construction links it). Null when the namespace has no such
- * class, or is a library's.
+ * constructor, else the class (one declaring none, as a bare construction links it). A class a using-declaration brings
+ * into the namespace (`using pitch::Ground;` in `namespace league`, then `league::Ground(3)`) is the one it names. Null
+ * when the namespace has no such class, or is a library's, or when the constructor found cannot take the call's argument
+ * count (another overload may: the bare name's reading decides then).
  */
 function constructionThroughNamespace(
   ctx: LinkContext,
@@ -10990,17 +11044,75 @@ function constructionThroughNamespace(
 ): { file: string; symbol: string; line: number } | null {
   const path = call.receiverType?.trim().replace(/^::/, "");
   if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
-  const aliased = aliasedQualifier(ctx, analysis, call, path, callerNamespace(ctx, analysis, sourceSymbol));
+  const callerNs = callerNamespace(ctx, analysis, sourceSymbol);
+  const aliased = aliasedQualifier(ctx, analysis, call, path, callerNs);
   if (aliased === null) return null;
   const written = aliased?.path ?? path;
   if (inLibraryNamespace(analysis.language, written)) return null;
-  const ref = namespacedTypeRef(ctx, `${written}::${leafName}`, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol));
+  const ref = namespacedTypeRef(ctx, `${written}::${leafName}`, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol))
+    ?? reexportedClass(ctx, analysis, aliased ? [`${written}::${leafName}`] : outwardNames(callerNs, `${written}::${leafName}`));
   const cls = ref ? ctx.classAt.get(memberKey(ref.typeFile, ref.typeName)) : undefined;
   if (!ref || !cls) return null;
   const defined = findMethodInClass(ctx, ref.typeName, ref.typeFile, leafName, analysis.filePath);
-  if (defined) return defined;
+  if (defined) return fittingConstructor(ctx, ref, leafName, defined, call);
   const ctor = ownConstructor(cls, ctx.languageOf.get(ref.typeFile), true);
-  return ctor ? { file: ref.typeFile, symbol: `${ref.typeName}.${ctor.name}`, line: ctor.line } : { file: ref.typeFile, symbol: ref.typeName, line: cls.line };
+  return ctor ? fittingConstructor(ctx, ref, leafName, { file: ref.typeFile, symbol: `${ref.typeName}.${ctor.name}`, line: ctor.line }, call) : { file: ref.typeFile, symbol: ref.typeName, line: cls.line };
+}
+
+/**
+ * The constructor a call through a namespace reaches, by its argument count: `found` (the first a member lookup met)
+ * where it accepts the count, else the first constructor of the class — in the declaring file or a part that defines
+ * members out of line (`ClassInfo.extension`, same namespace, its includes reaching the declaration) — that does (the
+ * overload pass tells the ones of one file apart). None accepting it: no link for an exact count, `found` for an
+ * approximate one (a macro's tokens never say that no definition accepts the call). `found` where the count is unknown.
+ */
+function fittingConstructor(
+  ctx: LinkContext,
+  ref: { typeName: string; typeFile: string },
+  leafName: string,
+  found: { file: string; symbol: string; line: number },
+  call: CallInfo,
+): { file: string; symbol: string; line: number } | null {
+  if (call.argCount === undefined) return found;
+  const ns = ctx.classAt.get(memberKey(ref.typeFile, ref.typeName))?.namespace;
+  const overloads: Array<{ file: string; symbol: string; line: number; fn: FunctionInfo }> = [];
+  for (const f of ctx.classFiles.get(ref.typeName) ?? []) {
+    if (f !== ref.typeFile && f !== found.file && !includeClosure(ctx, f).has(ref.typeFile)) continue;
+    const symbol = symbolIn(ctx, f, `${ref.typeName}.${leafName}`)?.name ?? `${ref.typeName}.${leafName}`;
+    for (const c of analysisByFileOf(ctx).get(f)?.classes ?? []) {
+      if (c.name !== ref.typeName || (f !== ref.typeFile && (!c.extension || c.namespace !== ns))) continue;
+      for (const m of c.methods) if (m.name === leafName) overloads.push({ file: f, symbol, line: m.line, fn: m });
+    }
+  }
+  if (!overloads.some((o) => o.file === found.file && o.line === found.line)) return found;
+  const fits = overloads.filter((o) => acceptsCount(o.fn, call.argCount));
+  if (fits.some((o) => o.file === found.file && o.line === found.line)) return found;
+  if (fits.length > 0) return { file: fits[0]!.file, symbol: fits[0]!.symbol, line: fits[0]!.line };
+  return call.argCountApproximate ? found : null;
+}
+
+/**
+ * Whether the definition a lookup found, or an overload of it in the same file (which the overload pass then picks), can
+ * take the call's exact argument count: `league::Club(m)` never reaches `Club()` alone. True where the count is unknown,
+ * or the file states no definition of the name.
+ */
+function takesArgumentCount(ctx: LinkContext, target: { file: string; symbol: string }, call: CallInfo): boolean {
+  if (call.argCount === undefined || call.argCountApproximate) return true;
+  const a = analysisByFileOf(ctx).get(target.file);
+  const name = target.symbol.replace(/\(.*$/s, "");
+  const dot = name.lastIndexOf(".");
+  const leaf = name.slice(dot + 1);
+  const group = dot > 0
+    ? (a?.classes ?? []).filter((c) => c.name === name.slice(0, dot)).flatMap((c) => c.methods.filter((m) => m.name === leaf))
+    : (a?.functions ?? []).filter((f) => f.name === name);
+  return group.length === 0 || group.some((fn) => acceptsCount(fn, call.argCount));
+}
+
+/** Whether `fn`'s parameters accept `count` arguments (true where the count is unknown). */
+function acceptsCount(fn: FunctionInfo, count: number | undefined): boolean {
+  if (count === undefined) return true;
+  const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver), fn.variadic);
+  return count >= min && count <= max;
 }
 
 /** `from m import *` — every exported name, none spelled out. */
@@ -16326,7 +16438,8 @@ function namespacedTypeRef(
         ...(aliased !== qualifier ? [aliased] : []),
       ])];
       for (const ns of qualifiers) {
-        const hit = decls.filter((d) => d.cls.namespace === ns);
+        // A class of an inline namespace (`league::v2::Club`) is the enclosing namespace's too (`league::Club`).
+        const hit = decls.filter((d) => d.cls.namespace === ns || (!!d.cls.namespace && withoutInlineNamespaces(ctx, lang, d.cls.namespace) === withoutInlineNamespaces(ctx, lang, ns)));
         if (hit.length > 0) { pool = hit; break search; }
       }
     }
@@ -17244,7 +17357,7 @@ function methodAlongAncestors(
     }
     const elsewhere = classLevelOnly && side === "class" ? null : methodBesideClass(ctx, name, file, method, nearFile);
     if (elsewhere) return elsewhere;
-    const outOfLine = classLevelOnly && side === "class" ? null : outOfLineNamespaceMember(ctx, name, file, method);
+    const outOfLine = classLevelOnly && side === "class" ? null : outOfLineNamespaceMember(ctx, name, file, method) ?? nestedOutOfLineMember(ctx, name, file, method);
     if (outOfLine) return outOfLine;
     const promoted = promotedMethod(ctx, name, file, method, seen);
     if (promoted !== undefined) return promoted;
@@ -17788,6 +17901,31 @@ function outOfLineNamespaceMember(ctx: LinkContext, className: string, classFile
   namespacedFunction(ctx, caller, [qualified]); // builds the index
   const hits = (ctx.namespacedFunctions?.get(`${caller.language}\0${namespaceKey(qualified, caller.language)}`) ?? []).filter((h) => h.file !== classFile && includeClosure(ctx, h.file).has(classFile));
   return hits.length === 1 ? { file: hits[0]!.file, symbol: hits[0]!.def.name, line: hits[0]!.def.line } : null;
+}
+
+/**
+ * A member of a class nested in another (`match_engine::Whistle`) defined outside both bodies
+ * (`match_engine::Whistle::Whistle(int n) {…}`): the extractor reads the outer class in the qualifier as a namespace, so
+ * the definition sits on a part (`ClassInfo.extension`) of class `Whistle` in namespace `league::match_engine`. It is
+ * this class's member when exactly one such part, in a file whose includes reach the declaring file, defines it.
+ */
+function nestedOutOfLineMember(ctx: LinkContext, className: string, classFile: string, method: string): { file: string; symbol: string; line: number } | null {
+  const at = className.lastIndexOf("::");
+  if (at <= 0) return null;
+  const language = ctx.languageOf.get(classFile);
+  if (!language || !typesSpanFiles(language) || !importsShareScope(language)) return null;
+  const cls = ctx.classAt.get(memberKey(classFile, className));
+  if (!cls || cls.extension) return null;
+  const leaf = className.slice(at + 2);
+  const outer = className.slice(0, at);
+  const ns = cls.namespace ? `${cls.namespace}::${outer}` : outer;
+  const parts = (ctx.classFiles.get(leaf) ?? []).filter((f) => {
+    const part = f === classFile ? undefined : ctx.classAt.get(memberKey(f, leaf));
+    return !!part?.extension && part.namespace === ns && includeClosure(ctx, f).has(classFile);
+  });
+  if (parts.length !== 1) return null;
+  const def = symbolIn(ctx, parts[0]!, `${leaf}.${method}`);
+  return def ? { file: parts[0]!, symbol: def.name, line: def.line } : null;
 }
 
 /** The one non-interface declaration of `name` in `nearFile`'s type space (an interface's base may be an interface). */

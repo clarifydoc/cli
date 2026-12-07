@@ -374,6 +374,8 @@ export interface RegexLangSpec {
   extractCollectionTypes?: (lines: string[]) => TypeAliasInfo[];
   /** Namespace aliases the file declares (C++ `namespace lib = club::lib;`) → `FileAnalysis.namespaceAliases`. */
   extractNamespaceAliases?: (lines: string[]) => NamespaceAliasInfo[];
+  /** The full paths of the inline namespaces the file opens (C++ `inline namespace v2 {`) → `FileAnalysis.inlineNamespaces`. */
+  extractInlineNamespaces?: (lines: string[]) => string[];
   /** Every type-parameter name a template head of the file declares (C++) → `FileAnalysis.templateParameterNames`. */
   extractTemplateParameterNames?: (lines: string[]) => string[];
   /** Names of the object-like macros whose body is one bare name (C++ `#define TRUNK Boot`) → `FileAnalysis.renamingMacros`. */
