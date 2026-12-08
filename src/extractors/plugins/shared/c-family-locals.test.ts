@@ -56,6 +56,30 @@ describe("C and C++ locals", () => {
     ]);
   });
 
+  it("types a declaration whose template arguments run over several lines, per block (real-repo FP)", () => {
+    const body = `
+  {
+    league::Table<Club, int,
+                  ClubOrder,
+                  Steward<>>
+        table;
+    table.insert(1);
+  }
+  {
+    league::MultiTable<Club, int,
+                       ClubOrder>
+        table;
+    table.insert(2);
+  }
+  bool early = rank <
+      limit;
+`;
+    expect(extractCFamilyLocalTypes(body.split("\n"), [], undefined, undefined, 10).map((l) => `${l.name}: ${l.type} ${l.line}-${l.endLine}`)).toEqual([
+      "table: league::Table<Club,int,ClubOrder,Steward<>> 12-17",
+      "table: league::MultiTable<Club,int,ClubOrder> 19-23",
+    ]);
+  });
+
   it("types a declaration whose last template argument ends in parentheses (real-repo FP)", () => {
     expect(locals(`
   league::Table<int, decltype(Rank)*> table(&Rank);

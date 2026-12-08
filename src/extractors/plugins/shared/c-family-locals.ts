@@ -28,9 +28,9 @@ const CASTS = /^(?:std\s*::\s*)?(?:static_cast|dynamic_cast|reinterpret_cast|con
 const LOCAL_ALIAS = /^(\s*(?:[{}]\s*)*)(?:using\s+([A-Za-z_]\w*)\s*=\s*(?:typename\s+)?([^;{}]+);|typedef\s+((?:(?:const|struct|class)\s+)*[A-Za-z_][\w:]*(?:<[^;{}]*>)?(?:::\w+)*)\s*(?:[*&]\s*)?([A-Za-z_]\w*)\s*;)/;
 /**
  * A line that may declare: a type's last word or template argument (`Squad<Coach, 2>`, a number closing it too) before a
- * declarator's name; or template arguments whose last one ends in parentheses (`Bay<int, decltype(cmp)*> bay`).
+ * declarator's name; or template arguments whose last one ends in parentheses (`Bay<int, decltype(cmp)*> bay`), or none at all (`Table<Club, Steward<>> table`).
  */
-const DECLARATION_HINT = /\w[\s*&>]+[A-Za-z_[]|\)[\s*&]*>[\s*&>]*[A-Za-z_[]/;
+const DECLARATION_HINT = /\w[\s*&>]+[A-Za-z_[]|[)<][\s*&]*>[\s*&>]*[A-Za-z_[]/;
 /** Statements a body opens that hold a declaration in their parentheses: `for (Club* c : clubs)`, `catch (const Foul& f)`. */
 const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
 
@@ -67,7 +67,7 @@ export function extractCFamilyLocalTypes(
   /** The 1-based line of the body's first line: a block's bindings then state the lines they are visible on. */
   firstLine?: number,
 ): LocalTypes {
-  const bodyLines = joinSplitTypedefs(rawBodyLines);
+  const bodyLines = joinSplitDeclarations(joinSplitTypedefs(rawBodyLines));
   // The block each typed declaration stands in (null: the body itself), by name, and the innermost block open.
   type Block = { parent: Block | null; end?: number };
   let block: Block | null = null;
@@ -465,6 +465,58 @@ function scopedWithin(typeText: string): boolean {
     else if (angle === 0 && c === ":" && typeText[i + 1] === ":") return true;
   }
   return false;
+}
+
+/** A statement opening with a type whose template argument list the line leaves open: `league::Table<Club, int,`. */
+const OPEN_TEMPLATE_HEAD = /^\s*(?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_]\w*\s*</;
+
+/** How many lines below its head a split declaration is read (a longer one stays unread). */
+const SPLIT_DECLARATION_LINES = 6;
+
+/**
+ * The lines of a body with each declaration whose template arguments run over several lines
+ * (`league::Table<Club, int,` / `    ClubOrder>` / `    table;`) joined on its first line, the lines it took left blank so
+ * every index stays the line it was. Joined only where the head leaves its `<` open, no line it takes opens or closes a
+ * block, and the `<`s close before the `;` that ends it; each line is read by at most one head, and the span is bounded.
+ */
+export function joinSplitDeclarations(lines: readonly string[]): readonly string[] {
+  let out: string[] | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const head = blankCFamilyLine(lines[i]!);
+    if (!head.includes("<") || /[;{}]/.test(head) || !OPEN_TEMPLATE_HEAD.test(head)) continue;
+    let depth = angleDepth(head);
+    if (depth <= 0) continue;
+    let joined = lines[i]!.trimEnd();
+    for (let j = i + 1; j < lines.length && j <= i + SPLIT_DECLARATION_LINES; j++) {
+      const next = blankCFamilyLine(lines[j]!);
+      if (/[{}]/.test(next)) break;
+      const semi = next.indexOf(";");
+      depth += angleDepth(semi >= 0 ? next.slice(0, semi) : next);
+      joined += ` ${lines[j]!.trim()}`;
+      if (semi < 0) continue;
+      if (depth === 0) {
+        out ??= [...lines];
+        out[i] = joined;
+        for (let k = i + 1; k <= j; k++) out[k] = "";
+        i = j;
+      }
+      break;
+    }
+  }
+  return out ?? lines;
+}
+
+/** `<` minus `>` in a blanked line, a `->` and a `>>=`/`<<` operator left out. */
+function angleDepth(line: string): number {
+  let depth = 0;
+  for (let k = 0; k < line.length; k++) {
+    const c = line[k];
+    if (c === "<") {
+      if (line[k + 1] === "<") { k++; continue; }
+      depth++;
+    } else if (c === ">" && line[k - 1] !== "-") depth--;
+  }
+  return depth;
 }
 
 /**
