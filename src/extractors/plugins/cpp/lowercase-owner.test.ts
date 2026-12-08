@@ -60,4 +60,14 @@ describe("C++ out-of-line members of a lowercase class", () => {
     expect(tools!.functions.map((f) => [f.name, f.namespace])).toEqual([["pump", "garage"], ["inflate", "garage::tyre"]]);
     expect(tools!.classes).toEqual([]);
   });
+
+  it("keeps a namespace whose function bears its name a namespace: that definition has a return type", async () => {
+    const parse = `#include "tally.h"
+int tally::tally(const char* s) { return 0; }
+void tally::reset() {}
+`;
+    const [body] = await analyzeEach({ "tally.cpp": parse }, { language: "cpp" });
+    expect(body!.functions.map((f) => [f.name, f.namespace])).toEqual([["reset", "tally"]]);
+    expect(body!.classes.map((c) => [c.name, c.methods.map((m) => m.name)])).toEqual([["tally", ["tally"]]]);
+  });
 });

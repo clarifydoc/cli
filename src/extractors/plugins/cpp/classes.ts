@@ -40,7 +40,8 @@ export const CLASS_PATTERN = new RegExp(String.raw`^\s*(?:template\s*<[^>]*>\s*)
  * from a namespace (`void app::helper() {` defines a FREE function): a class
  * declared in the file, a constructor/destructor (`X::X`, `X::~X`), or a
  * capitalized name the file does not open as a namespace, or a lowercase one the file defines a constructor or
- * destructor of (`garage::garage() {…}` makes `garage garage::park() {…}` a member). A member defined outside a
+ * destructor of, written with no return type (`garage::garage() {…}` makes `garage garage::park() {…}` a member;
+ * `int tally::tally(…)` is a namespace's own function and makes nothing a member). A member defined outside a
  * lowercase class with no such sign in its file (`void garage::park() {…}`) therefore reads as a free function of
  * namespace `garage`; the linker
  * (`outOfLineNamespaceMember`) takes it as the member of the project class of that name when the one file defining it
@@ -120,11 +121,11 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   }
   // A lowercase owner the file defines a constructor or destructor of (`garage::garage() {`) is a class: its other
   // out-of-line definitions (`garage garage::park(int) {`) are members too, never free functions of a namespace `garage`.
+  // A definition with a return type in front (`int tally::tally(const char*)`) is a namespace's function, no constructor.
   const constructed = new Set<string>();
   for (const fn of fns) {
-    const path = outOfLineOwner(lines[fn.line - 1] ?? "", fn.name);
-    const last = path?.split("::").at(-1);
-    if (path && (fn.name === last || fn.name === `~${last}`)) constructed.add(`${nsAt[fn.line - 1] ?? ""}\0${path}`);
+    const path = constructorOwner(lines[fn.line - 1] ?? "", fn);
+    if (path) constructed.add(`${nsAt[fn.line - 1] ?? ""}\0${path}`);
   }
   for (const fn of fns) {
     const path = outOfLineOwner(lines[fn.line - 1] ?? "", fn.name);
@@ -692,12 +693,35 @@ function definitionHead(line: string): string {
  * one-line body's `Base::clear(…)` (after the first `{`) is a call, not the definition of a `Base` method.
  */
 export function outOfLineOwner(line: string, name: string): string | null {
+  return outOfLineDefinition(line, name)?.path ?? null;
+}
+
+/** `outOfLineOwner`'s path, with the head text in front of it (`int ` in `int tally::tally(`: return type, specifiers). */
+function outOfLineDefinition(line: string, name: string): { path: string; before: string } | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\~]/g, "\\$&");
   const head = definitionHead(line);
   const m = new RegExp(`(?:^|[^\\w:])((?:[A-Za-z_]\\w*(?:<[^<>;()]*>)?\\s*::\\s*)+)${escaped}\\s*\\(`).exec(head);
   if (!m) return null;
   const segments = m[1]!.split("::").map((s) => s.replace(/<.*$/s, "").trim()).filter(Boolean);
-  return segments.length > 0 ? segments.join("::") : null;
+  // Group 1 starts after the one character `(?:^|[^\w:])` may take.
+  const start = m.index + m[0].indexOf(m[1]!);
+  return segments.length > 0 ? { path: segments.join("::"), before: head.slice(0, start) } : null;
+}
+
+/** Words that may stand before a constructor's or destructor's out-of-line name: no return type among them. */
+const CONSTRUCTOR_SPECIFIERS = new Set(["inline", "constexpr", "consteval", "explicit"]);
+
+/**
+ * The owner path of `garage::garage() {` or `inline garage::~garage() {`: an out-of-line definition named like its owner
+ * with no return type in front, as only a constructor or destructor is written (a template head in front is none).
+ * `int tally::tally(const char*)` is a namespace's function of the namespace's name: null.
+ */
+function constructorOwner(line: string, fn: FunctionInfo): string | null {
+  const found = outOfLineDefinition(line, fn.name);
+  const last = found?.path.split("::").at(-1);
+  if (!found || (fn.name !== last && fn.name !== `~${last}`)) return null;
+  const words = found.before.replace(/template\s*<[^<>]*>/g, " ").trim();
+  return words === "" || words.split(/\s+/).every((w) => CONSTRUCTOR_SPECIFIERS.has(w)) ? found.path : null;
 }
 
 

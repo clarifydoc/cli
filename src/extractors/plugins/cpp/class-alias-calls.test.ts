@@ -132,3 +132,76 @@ describe("C++ member calls through a class-scope alias", () => {
     }
   });
 });
+
+const BENCH = `#pragma once
+namespace league {
+template <class T>
+class Bench {
+ public:
+  void swap(Bench& o) {}
+  void rotate() {}
+};
+}  // namespace league
+`;
+const RESERVES = `#pragma once
+#include "bench.h"
+#include "kit_bench.h"
+namespace club {
+template <class T>
+class Reserves : public kit::Bench<T> {
+  using Base = kit::Bench<T>;
+ public:
+  void swap(Reserves& o) { Base::swap(o); }
+  void spin() { Base::rotate(); }
+  void tidy() { kit::Bench<T>::rotate(); }
+};
+}  // namespace club
+`;
+
+describe("C++ member calls through a path to a namespace the project does not declare", () => {
+  it("links no namesake class of another namespace, through an alias or written out", async () => {
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "bench.h": BENCH, "reserves.h": RESERVES });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "reserves.h");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("still links the class when the path names its namespace", async () => {
+    const own = RESERVES.replace(/kit::Bench/g, "league::Bench");
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "bench.h": BENCH, "reserves.h": own });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "reserves.h");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`).sort()).toEqual([
+        "Reserves.spin Bench.rotate -> bench.h:Bench.rotate",
+        "Reserves.swap Bench.swap -> bench.h:Bench.swap",
+        "Reserves.tidy Bench.rotate -> bench.h:Bench.rotate",
+      ]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("reads a namespace alias in front of the path as the namespace it names (real-repo FP)", async () => {
+    // The class is split over a header and its body file, both in `league::squad_internal`.
+    const header = "#pragma once\nnamespace league {\nnamespace squad_internal {\nclass Coach {\n public:\n  static int rotate(int n);\n};\n}  // namespace squad_internal\n}  // namespace league\n";
+    const body = "#include \"coach.h\"\nnamespace league {\nnamespace squad_internal {\nint Coach::rotate(int n) { return n; }\n}  // namespace squad_internal\n}  // namespace league\n";
+    const drill = `#include "coach.h"
+namespace {
+namespace squad = league::squad_internal;
+int drill() {
+  return squad::Coach::rotate(2);
+}
+}  // namespace
+`;
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "coach.h": header, "coach.cpp": body, "drill.cpp": drill });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "drill.cpp");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual(["drill Coach.rotate -> coach.cpp:Coach.rotate"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
