@@ -168,3 +168,68 @@ export default app;
     expect((summary.routeMap ?? []).map((r) => r.path).sort()).toEqual(["/clubs", "/clubs/:id/sign"]);
   });
 });
+
+/** Two classes of one name, each declared in its own function: each function constructs and calls its own. */
+describe("classes of one name declared in two functions", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "squad.js": `function kickoff() { return 1; }
+function home() {
+  class Club { run() { kickoff(); this.train(); } train() { return 1; } }
+  const c = new Club();
+  c.run();
+}
+function away() {
+  class Club { run() { kickoff(); this.train(); } train() { return 2; } }
+  const c = new Club();
+  c.train();
+}
+`,
+      "coach.js": `export function coach(x) { x.train(); }
+`,
+      "bundle.js": `function kickoff() { return 1; }
+function home() { class Club { run() { kickoff(); } } return new Club(); } function away() { class Club { run() { kickoff(); } } return new Club(); }
+`,
+    }));
+  });
+  afterAll(async () => done());
+
+  it("links each method's calls and each construction to its own class", () => {
+    const rows = summary.symbolLinks.filter((l) => l.sourceFile === "squad.js").map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}:${l.targetLine} ${l.confidence}`).sort();
+    expect(rows).toEqual([
+      "away Club -> away.Club:8 EXTRACTED",
+      "away c.train -> away.Club.train:8 INFERRED",
+      "away.Club.run kickoff -> kickoff:1 EXTRACTED",
+      "away.Club.run this.train -> away.Club.train:8 EXTRACTED",
+      "home Club -> home.Club:3 EXTRACTED",
+      "home c.run -> home.Club.run:3 INFERRED",
+      "home.Club.run kickoff -> kickoff:1 EXTRACTED",
+      "home.Club.run this.train -> home.Club.train:3 EXTRACTED",
+    ]);
+  });
+  it("leaves a member two classes declare to no name-only guess", () => {
+    expect(targets(summary, "coach", "x.train")).toEqual([]);
+  });
+  it("reports neither of two that start on one line, which would share their members' symbols", () => {
+    expect(summary.symbolLinks.filter((l) => l.sourceFile === "bundle.js" && l.sourceSymbol.includes("Club"))).toEqual([]);
+  });
+});
+
+/** `super.x()` in a class expression over a parameter names a base the site does not state. (real-repo FP) */
+describe("a super call where no class of the file holds the call", () => {
+  it("links no class of the file", async () => {
+    const { summary: s, done: end } = await scan({
+      "mixin.js": `class League { run() { return 1; } }
+class Cup extends League {}
+export function withReplay(Base) { return class extends Base { run() { return super.run() + 1; } }; }
+`,
+    });
+    try {
+      expect(s.symbolLinks.filter((l) => l.callName === "super.run")).toEqual([]);
+    } finally {
+      await end();
+    }
+  });
+});

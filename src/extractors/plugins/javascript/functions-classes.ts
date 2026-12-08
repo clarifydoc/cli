@@ -83,19 +83,22 @@ interface ScanContext {
   moduleCollections?: ReadonlyMap<string, { element: string; map: boolean }>;
   /** Names the file declares at top level with a type of their own (see `moduleTypedNames`): a function rebinding one reads its own. */
   moduleTyped?: ReadonlySet<string>;
-  /** Classes function bodies declare, by name: whether the class is reported (its name is the file's only one). */
+  /** Classes function bodies declare, by name: whether the class is reported (see `localClassesOf`). */
   localClasses: ReadonlyMap<string, boolean>;
   /** Members of the file's own object types, for a destructured parameter annotated with one (see `destructuredParamTypes`). */
   objectTypes?: ObjectTypes;
 }
 
 /**
- * The classes function bodies declare, by name, each with whether it is reported as a class of its own: only where
- * its name is the file's one class of it (two classes of a name share their members' symbol names).
+ * The classes function bodies declare, by name, each with whether it is reported as a class of its own. Two of a name
+ * in separate functions are two classes, which core tells apart by the line span each holds (`first.Club.run`,
+ * `second.Club.run`); a class states no column, so where two of a name start on one line, or one starts on the line
+ * its function starts on (a minified bundle), their members would share symbols, and none of the name is reported.
  */
 function localClassesOf(root: Node): Map<string, boolean> {
   const count = new Map<string, number>();
-  const local = new Set<string>();
+  const rows = new Map<string, Set<number>>();
+  const crowded = new Set<string>();
   for (const n of root.descendantsOfType(["class_declaration", "abstract_class_declaration"])) {
     const name = n?.childForFieldName("name")?.text;
     if (!n || !name) continue;
@@ -103,10 +106,17 @@ function localClassesOf(root: Node): Map<string, boolean> {
     // linker keeps apart by the line span each one holds.
     if (n.parent?.type !== "statement_block") continue;
     count.set(name, (count.get(name) ?? 0) + 1);
-    local.add(name);
+    const at = rows.get(name) ?? rows.set(name, new Set()).get(name)!;
+    if (at.size === at.add(n.startPosition.row).size) crowded.add(name);
+    let holder = n.parent.parent;
+    while (holder && !LOCAL_CLASS_HOLDERS.has(holder.type)) holder = holder.parent;
+    if (holder?.startPosition.row === n.startPosition.row) crowded.add(name);
   }
-  return new Map([...local].map((name) => [name, count.get(name) === 1]));
+  return new Map([...count].map(([name, n]) => [name, n === 1 || !crowded.has(name)]));
 }
+
+/** The callables a function-local class is held by. */
+const LOCAL_CLASS_HOLDERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"]);
 
 /**
  * The file's top-level string constants (`const endpoint = 'users'`), which a
@@ -2456,8 +2466,8 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     this.beginFile(tree, sourceText);
     const classes = super.extractClasses(tree, sourceText);
     // A class a function body declares (`function a() { class Club {} … new Club() }`) is its own class, found by
-    // line span, so a construction there never reaches a top-level namesake. Only where its name is the file's one
-    // (two classes of a name share their members' symbol names): the construction is then bound locally and links nowhere.
+    // line span, so a construction there never reaches a top-level namesake. Not where its name's twins cannot be told
+    // apart by line (`localClassesOf`): the construction is then bound locally and links nowhere.
     if (this.ctx.localClasses.size > 0) {
       for (const node of tree.rootNode.descendantsOfType(["class_declaration", "abstract_class_declaration"])) {
         const name = node?.childForFieldName("name")?.text;

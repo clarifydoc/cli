@@ -193,3 +193,39 @@ describe("a local variable named like an unimported object", () => {
     }
   });
 });
+
+/** A receiver the caller binds as a typed local: `r.call(x, y)` is the method its type declares. */
+describe("a method named call on a typed local", () => {
+  it("links the method of the local's class, never a namesake class's", async () => {
+    const scan = await scanFiles({
+      "referee.ts": `export class Referee { call(a: string, b: string) { return a + b; } }
+export class Linesman { call(a: string, b: string) { return b + a; } }
+`,
+      "match.ts": `import { Referee } from "./referee";
+export function startMatch(x: string, y: string) { const r = new Referee(); return r.call(x, y); }
+export function guess(x: string) { const r = pick(); return r.call(x, x); }
+`,
+    });
+    try {
+      const reached = (from: string) => scan.summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === "r").map((l) => `${l.targetFile}:${l.targetSymbol}`);
+      expect(reached("startMatch")).toEqual(["referee.ts:Referee.call"]);
+      expect(reached("guess")).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+describe("a bare call through call beside a plain call of the name", () => {
+  it("is one row of the callee", async () => {
+    const [file] = await analyzeEach({
+      "half.js": `function substitute() { return 1; }
+export function halfTime() { substitute(); substitute.call(this); }
+export function kit(club) { club.kick(); club.kick.call(this); }
+`,
+    });
+    const rows = (name: string) => file!.functions.find((f) => f.name === name)!.calls.map((c) => `${c.name}${c.throughVerb ? " verb" : ""}`);
+    expect(rows("halfTime")).toEqual(["substitute"]);
+    expect(rows("kit")).toEqual(["club.kick", "club.kick verb"]);
+  });
+});

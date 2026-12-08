@@ -489,7 +489,9 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       : c.argCount != null && !hooks.noOverloads ? `${c.name}\0#${c.argCount}${c.argKinds ? `(${c.argKinds.join(",")})` : ""}${typed}` : c.name + typed;
     // A site its own block binds the name of is another claim than one the module's name reaches.
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
-    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.verb ? "\0verb" : "");
+    // So is a member chain run through a verb (`club.kick.call(x)`, whose owner the site does not state) beside a plain
+    // call of the chain; a bare one (`kick.call(null, x)`) is a call of `kick` like `kick(x)`.
+    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.verb && c.name.includes(".") ? "\0verb" : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
