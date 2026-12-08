@@ -79,6 +79,36 @@ function blockReturnsValue(block: Node): boolean {
   return false;
 }
 
+/** The longest chain argument stated as text: longer is no plain chain, and its text is never read. */
+const MAX_CHAIN_TEXT = 160;
+
+/**
+ * An argument written as a member access or a call chain (`left.Grade`, `club.Count()`, `q.Build().Goals`, a bare
+ * `Minutes()`), as `.` and its text: the linker types it by the property's, field's or method's declared result. Null where
+ * the chain starts from no name (`new Club().Name`, a literal, `base`), holds a lambda, a block, a null-conditional hop or
+ * written type arguments, or is too long to be one.
+ */
+function csharpChainKind(node: Node): string | null {
+  if (node.endIndex - node.startIndex > MAX_CHAIN_TEXT) return null;
+  let at: Node | null = node;
+  while (at && (at.type === "member_access_expression" || at.type === "invocation_expression")) {
+    if (at.type === "invocation_expression") {
+      const fn: Node | null = at.childForFieldName("function");
+      // A bare call (`Minutes()`) heads the chain itself.
+      if (fn?.type === "identifier") break;
+      at = fn;
+      continue;
+    }
+    if (at.childForFieldName("name")?.type !== "identifier") return null;
+    at = at.childForFieldName("expression");
+  }
+  if (!at || (at.type !== "identifier" && at.type !== "this_expression" && at.type !== "this" && at.type !== "invocation_expression")) return null;
+  const text = node.text;
+  if (/=>|[{}?]/.test(text)) return null;
+  // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
+  return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;
+}
+
 /** One C# argument expression's kind (see `CallInfo.argKinds`). */
 export function csharpArgKind(node: Node): string {
   switch (node.type) {
@@ -108,13 +138,13 @@ export function csharpArgKind(node: Node): string {
       return `@${node.text.replace(/^@/, "")}`;
     case "member_access_expression":
       return node.childForFieldName("expression")?.type === "this_expression" || node.childForFieldName("expression")?.type === "this"
-        ? `@${node.childForFieldName("name")?.text ?? ""}` : "?";
+        ? `@${node.childForFieldName("name")?.text ?? ""}` : csharpChainKind(node) ?? "?";
     case "parenthesized_expression": {
       const inner = node.namedChildren[0];
       return inner ? csharpArgKind(inner) : "?";
     }
     case "invocation_expression":
-      return node.childForFieldName("function")?.text === "nameof" ? "string" : "?";
+      return node.childForFieldName("function")?.text === "nameof" ? "string" : csharpChainKind(node) ?? "?";
     case "lambda_expression": {
       const params = node.childForFieldName("parameters");
       const arity = !params ? 0 : params.type === "identifier" || params.type === "implicit_parameter" ? 1 : params.namedChildren.filter((c) => c.type === "parameter").length;
@@ -178,7 +208,8 @@ export function typeCsharpVariableArgs(calls: readonly CallInfo[], params: reado
     if (type && type !== "var") known.set(name, csharpOverloadTypeKey(type));
     else {
       const k = init ? csharpArgKind(init) : "?";
-      known.set(name, k.startsWith("@") ? "?" : k);
+      // A variable initialized from a name or a chain (`var r = Load()`) is typed by neither here.
+      known.set(name, k.startsWith("@") || k.startsWith(".") ? "?" : k);
     }
   };
   const visit = (n: Node): void => {
