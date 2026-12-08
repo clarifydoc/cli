@@ -805,7 +805,7 @@ export function buildSymbolLinks(
   // method reach two bodies, and stay two links.
   const overloaded = pickOverloads(links, analyses, ctx.analysisAt, ctx);
   for (const l of overloaded) markOverloadLink(l);
-  dropUnfitSelfCalls(links, ctx.analysisAt);
+  dropUnfitSelfCalls(links, ctx.analysisAt, ctx);
 
   // Deduplicate links (same source→target with same call can appear from handler + calls).
   // Keep the highest-confidence entry per key — a directly-extracted match should win
@@ -1976,9 +1976,12 @@ function plainParamType(type: string): string {
  * context)` inside a two-parameter `decode`, an extension whose bare call runs on its receiver's member) is no recursion:
  * its link is dropped. Read where the language overloads by declared parameter types (`calls.overloadTypeKey`), for a link
  * onto the very function holding the call, when every call of the name on the line states an exact count; an extension's
- * receiver counts as a first argument unless the language says it is never passed (`calls.receiverNeverPassed`).
+ * receiver counts as a first argument unless the language says it is never passed (`calls.receiverNeverPassed`). Where the
+ * class has exactly one definition of the name in another file of its language, project and namespace that takes the
+ * count (`Club::IsHome(Kind, const Var&)` defined out of line, beside the inline `IsHome(const Transfer&)` calling it),
+ * the link moves there instead.
  */
-function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string, FileAnalysis>): void {
+function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): void {
   const unfit = new Set<SymbolLink>();
   for (const l of links) {
     if (l.sourceFile !== l.targetFile || l.sourceSymbol !== l.targetSymbol || l.navigational || (l.relation && l.relation !== "calls")) continue;
@@ -1997,12 +2000,41 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
     const { min, max } = arityOf(params, fn.variadic);
     const receiver = !calls.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
     const takes = (n: number): boolean => (n >= min && n <= max) || (receiver && n - 1 >= min && n - 1 <= max);
-    if (sites.every((c) => !takes(c.argCount!))) unfit.add(l);
+    if (!sites.every((c) => !takes(c.argCount!))) continue;
+    const elsewhere = ctx && owner ? memberElsewhere(ctx, a, owner, name, sites.map((c) => c.argCount!)) : null;
+    if (elsewhere) {
+      l.targetFile = elsewhere.file;
+      l.targetSymbol = elsewhere.symbol;
+      l.targetLine = elsewhere.line;
+      if (l.confidence === "EXTRACTED") l.confidence = "INFERRED";
+    } else unfit.add(l);
   }
   if (unfit.size === 0) return;
   let kept = 0;
   for (const l of links) if (!unfit.has(l)) links[kept++] = l;
   links.length = kept;
+}
+
+/**
+ * The one definition of `owner.name` in another file of `a`'s language, project and namespace whose parameters take
+ * every count in `counts` (a member defined out of line, a part of a partial class); null when none or several do.
+ */
+function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, name: string, counts: readonly number[]): { file: string; symbol: string; line: number } | null {
+  const hits: Array<{ file: string; symbol: string; line: number }> = [];
+  for (const f of ctx.classFiles.get(owner.name) ?? []) {
+    if (f === a.filePath) continue;
+    const other = ctx.analysisAt.get(f);
+    if (!other || other.language !== a.language || other.projectId !== a.projectId) continue;
+    for (const c of other.classes) {
+      if (c.name !== owner.name || (c.namespace ?? "") !== (owner.namespace ?? "")) continue;
+      for (const m of c.methods) {
+        if (m.name !== name) continue;
+        const { min, max } = arityOf(m.params.filter((p) => !p.isReceiver), m.variadic);
+        if (counts.every((n) => n >= min && n <= max)) hits.push({ file: f, symbol: symbolIn(ctx, f, `${owner.name}.${name}`)?.name ?? `${owner.name}.${name}`, line: m.line });
+      }
+    }
+  }
+  return hits.length === 1 ? hits[0]! : null;
 }
 
 /**
