@@ -30,6 +30,36 @@ export function codeOfLine(lines: readonly string[], ln: number): string {
   return stripGoComment(lines[ln - 1] ?? "").replace(GO_LITERAL, '""');
 }
 
+const isWordChar = (c: string | undefined): boolean => c !== undefined && /\w/.test(c);
+const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
+
+/**
+ * The names each short declaration on `code` binds (`a, b :=` → a, b), in order: for every `:=`, the run of
+ * comma-separated identifiers written just before it, less any head that is a selector's member (`x.a, b :=` → b).
+ * Read back from each `:=` and stopped at the first character outside the list, so a line is read in linear time.
+ */
+export function shortDeclNames(code: string): string[] {
+  const out: string[] = [];
+  for (let at = code.indexOf(":="); at >= 0; at = code.indexOf(":=", at + 2)) {
+    const names: string[] = [];
+    let i = at - 1;
+    while (isSpace(code[i])) i--;
+    for (;;) {
+      const end = i + 1;
+      while (isWordChar(code[i])) i--;
+      const name = code.slice(i + 1, end);
+      if (name === "" || /^\d/.test(name) || code[i] === ".") break;
+      names.push(name);
+      while (isSpace(code[i])) i--;
+      if (code[i] !== ",") break;
+      i--;
+      while (isSpace(code[i])) i--;
+    }
+    for (let k = names.length - 1; k >= 0; k--) out.push(names[k]!);
+  }
+  return out;
+}
+
 /** A selector call written out (`r.GET(`): code, never a value a literal holds. */
 const SELECTOR_CALL = /[A-Za-z_]\w*\s*\.\s*[A-Za-z_]\w*\s*\(/;
 

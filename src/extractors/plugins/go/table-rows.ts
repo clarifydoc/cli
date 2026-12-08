@@ -1,7 +1,7 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { heldCallsOf, restoreHeldCall } from "../../shared/call-graph.js";
 import { namesGoType } from "./element-types.js";
-import { codeOfLine, splitGoStatements } from "./syntax.js";
+import { codeOfLine, shortDeclNames, splitGoStatements } from "./syntax.js";
 
 /** A table of an anonymous struct type (`tests := []struct{ opt Formation }{…}`): where it is declared and each field's type as written. */
 export interface GoTable {
@@ -19,8 +19,6 @@ const TABLE_RE = /^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=\s*(?:\[\s*\]|map\s*\[[^\]]
 const RANGE_RE = /^\s*for\s+[A-Za-z_]\w*\s*,\s*([A-Za-z_]\w*)\s*:=\s*range\s+([A-Za-z_]\w*)\s*\{/;
 /** `for _, tt := range []struct {`: a loop over a table written in place; from the `{`, the struct's fields. */
 const RANGE_LITERAL_RE = /^\s*for\s+[A-Za-z_]\w*\s*,\s*([A-Za-z_]\w*)\s*:=\s*range\s+(?:\[\s*\]|map\s*\[[^\]]*\])\s*\*?\s*struct\s*\{/;
-/** The names a short declaration binds (`a, b :=`), anywhere on a line. */
-const SHORT_DECL_RE = /(?<![\w.])([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=/g;
 /** `var a, b T`. */
 const VAR_RE = /^\s*var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)/;
 /** A function literal's parameter list. */
@@ -152,10 +150,7 @@ export function typeTableRowCalls(lines: readonly string[], fn: FunctionInfo, pa
     }
     const self = SELF_COPY_RE.exec(code);
     if (self && self[1] === self[2]) copies.set(self[1]!, (copies.get(self[1]!) ?? 0) + 1);
-    if (code.includes(":=")) {
-      SHORT_DECL_RE.lastIndex = 0;
-      for (let m = SHORT_DECL_RE.exec(code); m; m = SHORT_DECL_RE.exec(code)) for (const n of m[1]!.split(",")) bind(n.trim(), ln);
-    }
+    for (const n of shortDeclNames(code)) bind(n, ln);
     const v = VAR_RE.exec(code);
     if (v) for (const n of v[1]!.split(",")) bind(n.trim(), ln);
     if (code.includes("func")) {
