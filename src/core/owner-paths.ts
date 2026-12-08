@@ -705,14 +705,34 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
   }
 
   // routeMap handlers: only a same-file function/method the route can place — leave Controller#action and ViewSet.action.
+  // Where two declarations of the file answer to the name (an inner `show` in each of two functions), the one the
+  // route's own EXTRACTED handler link lands on (same file, the route's line, its handler as the call) names it; a
+  // guess among namesakes (AMBIGUOUS) names nothing.
+  let routeTargets: Map<string, Set<string>> | null = null;
+  const linkedHandler = (file: string, line: number, handler: string): string | undefined => {
+    if (!routeTargets) {
+      routeTargets = new Map();
+      for (const l of project.symbolLinks ?? []) {
+        if (l.sourceFile !== l.targetFile || l.confidence !== "EXTRACTED" || !l.sourceSymbol.startsWith("route:")) continue;
+        const key = `${l.sourceFile}\0${l.sourceLine}\0${l.callName}`;
+        const set = routeTargets.get(key);
+        if (set) set.add(l.targetSymbol);
+        else routeTargets.set(key, new Set([l.targetSymbol]));
+      }
+    }
+    const hits = routeTargets.get(`${file}\0${line}\0${handler}`);
+    return hits?.size === 1 ? [...hits][0] : undefined;
+  };
   for (const r of project.routeMap ?? []) {
     if (!r.handler || /[#:]/.test(r.handler) || !r.filePath) continue;
     const ix = indexes.get(r.filePath);
     if (!ix) continue;
     const a = analysisAt.get(r.filePath);
     if (!a) continue;
-    const leaf = r.handler.includes(".") ? r.handler : r.handler;
-    const decl = functionIds(a).find((x) => x.fn.name === leaf || x.symbol === leaf || bareSymbol(x.symbol) === leaf || `${x.owner?.name}.${x.fn.name}` === leaf);
+    const leaf = r.handler;
+    const named = functionIds(a).filter((x) => x.fn.name === leaf || x.symbol === leaf || bareSymbol(x.symbol) === leaf || `${x.owner?.name}.${x.fn.name}` === leaf);
+    const linked = named.length > 1 ? linkedHandler(r.filePath, r.line, r.handler) : undefined;
+    const decl = (linked !== undefined ? named.find((x) => x.symbol === linked) : undefined) ?? named[0];
     if (!decl) continue;
     if (decl.symbol !== r.handler) { r.handler = decl.symbol; counts.routeMap = (counts.routeMap ?? 0) + 1; }
   }

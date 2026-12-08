@@ -460,15 +460,25 @@ export function buildSymbolLinks(
         const declaredIn = (!handlerLink || handlerLink.targetFile === sourceFile) && !/[.#]/.test(route.handler)
           ? enclosingMethod(analysis, route.line, route.handler)
           : null;
-        if (!handlerLink && declaredIn) {
-          // Several classes of the file declare the name, so the file's bare entry is none of them: the class around the route is.
+        // A bare handler named where functions of the file nest (an app factory declaring the route on its own inner
+        // function) is the one the route's line reaches, as a bare call written there would be: a namesake nested in
+        // another function is out of reach, whichever of them the file lists last.
+        const lexical = !declaredIn && (!handlerLink || handlerLink.targetFile === sourceFile) && !/[.#]/.test(route.handler)
+          ? lexicalHandler(ctx, analysis, sourceSymbol, route.handler, route.line)
+          : null;
+        const placed: { symbol: string; line: number; column?: number } | null = declaredIn ?? lexical;
+        if (!handlerLink && placed) {
+          // Several classes or functions of the file declare the name, so the file's bare entry is none of them: the one around the route is.
           handlerLink = {
             sourceFile, sourceSymbol, sourceLine: route.line, callName: route.handler, targetFile: sourceFile,
-            targetSymbol: declaredIn.symbol, targetLine: declaredIn.line, confidence: "EXTRACTED", strategy: "direct", relation: relationForStrategy("direct"),
+            targetSymbol: placed.symbol, targetLine: placed.line, confidence: "EXTRACTED", strategy: "direct", relation: relationForStrategy("direct"),
+            ...(placed.column !== undefined ? { targetColumn: placed.column } : {}),
           };
-        } else if (handlerLink && declaredIn) {
-          handlerLink.targetSymbol = declaredIn.symbol;
-          handlerLink.targetLine = declaredIn.line;
+        } else if (handlerLink && placed) {
+          handlerLink.targetSymbol = placed.symbol;
+          handlerLink.targetLine = placed.line;
+          if (placed.column !== undefined) handlerLink.targetColumn = placed.column;
+          else delete handlerLink.targetColumn;
         }
         if (nameOnlyElsewhere) {
           // No link: the route keeps its handler name, unresolved.
@@ -6571,6 +6581,25 @@ function enclosingMethod(analysis: FileAnalysis, line: number, name: string): { 
     if (method && (!best || span < best.span)) best = { symbol: `${cls.name}.${method.name}`, line: method.line, span };
   }
   return best && { symbol: best.symbol, line: best.line };
+}
+
+/**
+ * The function a route's bare handler name reaches from the route's line, where the file nests a function of that
+ * name: read as a bare call written there (`nestedDefinition`), so `def create_app(): @app.route(…) def show(…)` is
+ * that inner `show` and a route at the top level is the top-level `show`, never a namesake inside another function.
+ * Null where nothing of the name nests, or nesting decides nothing for certain (an INFERRED hand-down is no handler).
+ */
+function lexicalHandler(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceSymbol: string,
+  name: string,
+  line: number,
+): { symbol: string; line: number; column?: number } | null {
+  if (!nestedScopesOf(ctx, analysis)?.functionsByName.get(name)?.some((n) => n.parent)) return null;
+  const hit = nestedDefinition(ctx, analysis, sourceSymbol, { name, kind: "internal", target: null, line });
+  if (!hit || hit.confidence !== "EXTRACTED") return null;
+  return { symbol: hit.node.name, line: hit.node.line, ...(hit.node.fn.column !== undefined ? { column: hit.node.fn.column } : {}) };
 }
 
 /**
