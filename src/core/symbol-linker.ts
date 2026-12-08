@@ -17105,7 +17105,8 @@ function libraryTypeMember(
  * The library type the receiver of a call is declared with where the typed walk found no project class (`text: String`,
  * `post.title` over a `title: String` field, `self.caption: NSMutableAttributedString?`): the type the author wrote on the
  * head (a local, a parameter, a field of the caller's class) or on the last hop of a chain the linker types up to it
- * (`chainDeclaredType`), peeled of its optional and transparent wrappers. Null for a collection, a type the project
+ * (`chainDeclaredType`), peeled of its optional and transparent wrappers; a wrapper with members of its own (Rust
+ * `Option<String>`) states none. Null for a collection, a type the project
  * declares, or a receiver nothing types.
  */
 function libraryReceiverTypeOf(
@@ -17135,7 +17136,7 @@ function libraryReceiverTypeOf(
     written = chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0)?.type;
   }
   if (!written) return null;
-  const peeled = libraryReceiverType(written, analysis.language as Language);
+  const peeled = libraryReceiverType(written, analysis.language as Language, true);
   const leaf = peeled && !/[<[\]]/.test(peeled) ? peeled.replace(/[?!\s]+/g, "") : null;
   if (!leaf || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(leaf)) return null;
   // A type written through its module (`Foundation.NSAttributedString`) is extended under its own name.

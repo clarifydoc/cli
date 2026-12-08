@@ -216,9 +216,11 @@ export function registerLibraryTypeFacts(language: Language, peeled: readonly st
  * The type a value declared as `raw` is, for deciding whether it is a library's: references, `dyn`/`mut` and every
  * wrapper the language states (`transparentTypeWrappers`, `peeledTypeWrappers`) peeled down to the innermost argument
  * (`Option<Arc<AuditLog>>` is `AuditLog`). Null when the text states no type to decide on: a wrapper with no argument
- * (`std::sync::Arc` of `Arc::new(...)`), a type operator, a computed type text.
+ * (`std::sync::Arc` of `Arc::new(...)`), a type operator, a computed type text. With `members`, the type whose
+ * members a call on the value reaches: a `peeledTypeWrappers` wrapper is then the value's type, so null
+ * (`Option<String>`'s `as_ref()` is `Option`'s).
  */
-export function libraryReceiverType(raw: string, language: Language): string | null {
+export function libraryReceiverType(raw: string, language: Language, members = false): string | null {
   if (COMPUTED_TYPE_TEXT.get(language)?.test(raw)) return null;
   const transparent = TRANSPARENT_WRAPPERS.get(language);
   const peeled = PEELED_WRAPPERS.get(language);
@@ -232,6 +234,7 @@ export function libraryReceiverType(raw: string, language: Language): string | n
     const name = last(generic ? generic.name : s);
     if (operators?.has(name)) return null;
     if (!transparent?.has(name) && !peeled?.has(name)) break;
+    if (members && !transparent?.has(name)) return null;
     const args = generic ? splitTopLevel(generic.body, [","]) : [];
     if (args.length === 0) return null;
     s = args[0]!.trim();
