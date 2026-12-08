@@ -2293,6 +2293,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const parsed = declared ? parseGenericType(declared) : null;
     return parsed && parsed.args.length > 0 ? parsed : null;
   };
+  /** Whether `file` states `name` as one of its string constants (`FileAnalysis.stringConstants`). */
+  const fileStringConstant = (file: string, name: string): boolean => {
+    const constants = analysisAt.get(file)?.stringConstants;
+    return !!constants && Object.prototype.hasOwnProperty.call(constants, name) && typeof constants[name] === "string";
+  };
   /** What a call's arguments are, a variable, chain or construction typed as the overload pass types them (`keyOf` folds a declared type to the plugin's key). */
   const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): string[] => {
     const keyOf = (t: string): string => keyIn(typeKey, site.file, t, ranked, site.fn);
@@ -2304,7 +2309,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
       if (!k.startsWith("@")) return k;
       const declared = variableKind(k.slice(1), site, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file), true);
-      return declared === "?" && ctx ? initializedKind(k.slice(1), site, typed, ctx, keyOf, !!site.typing) : declared;
+      const initialized = declared === "?" && ctx ? initializedKind(k.slice(1), site, typed, ctx, keyOf, !!site.typing) : declared;
+      // A name nothing in the function declares that the file states as a string constant (`constexpr char kAnthem[] = "…"`,
+      // `#define ANTHEM "…"`): a string, as its literal would be.
+      return initialized === "?" && fileStringConstant(site.file, k.slice(1)) ? "string" : initialized;
     });
   };
   /**
