@@ -246,3 +246,30 @@ TEST(Squad, Sized) {
     expect(links).toEqual(["4 -> Squad.add", "8 -> Squad.size"]);
   });
 });
+
+describe("C++ direct initialization", () => {
+  it("passes its declarator's arguments, so the constructor taking them is chosen (real-repo FP)", () => {
+    const lock = `#pragma once
+namespace league {
+enum Mode { HOME, AWAY };
+class Turnstile {
+ public:
+  constexpr Turnstile() {}
+  constexpr explicit Turnstile(Mode mode) {}
+  Turnstile(Mode mode, int gates) {}
+};
+}
+`;
+    const gate = `#include "turnstile.h"
+void open_gates() {
+  league::Turnstile home(league::HOME);
+  league::Turnstile away(league::AWAY, 4);
+}
+`;
+    const links = buildSymbolLinks([read("turnstile.h", lock), read("gate.cc", gate)])
+      .filter((l) => l.callName.endsWith("Turnstile"))
+      .map((l) => `${l.sourceLine} -> ${l.targetLine}${l.confidence === "AMBIGUOUS" ? " ambiguous" : ""}`)
+      .sort();
+    expect(links).toEqual(["3 -> 7", "4 -> 8"]);
+  });
+});

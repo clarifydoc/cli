@@ -5,6 +5,7 @@ import { cppMemberEffects } from "./member-effects.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
 import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, inlineNamespacesOf, markNonDeducibleTemplates, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
@@ -29,7 +30,8 @@ import { cppOverloadTypeKey, POINTER_QUALIFIER, withoutTypeArguments } from "./a
  * A statement ending in `;` only, so a method definition's `Club::Player pick(int id) {` is none. Refused after
  * `->` (a trailing return type: `auto stop() -> Gear override {`) or `class`/`struct` (a class-head's `final`:
  * `class Garage final {`), and a brace body that holds a statement (not an aggregate initializer). The grammar reads
- * the statement as a declaration, so the spec also lists it as a `declarationCallPatterns` entry.
+ * the statement as a declaration, so the spec also lists it as a `declarationCallPatterns` entry. The call passes what
+ * the declarator's parentheses or braces hold (`Club c(3, 4);` two arguments), so the constructor that takes them is chosen.
  */
 const DIRECT_INIT_CALL: CallPattern = {
   pattern: /(?<![\w:])((?:[a-z_]\w*\s*::\s*)*)((?:[A-Z]\w*\s*::\s*)*[A-Z]\w*)(?:<[^<>;()]*>)?\s+[A-Za-z_]\w*\s*[({][^;]*[)}]\s*;/g,
@@ -43,12 +45,25 @@ const DIRECT_INIT_CALL: CallPattern = {
     const segments = m[2]!.replace(/\s+/g, "").split("::");
     const leaf = segments.pop()!;
     const owner = segments.join("::");
-    if (segments.length === 0) return { name: leaf, leafName: leaf };
+    const passed = declaredArguments(m[0]!);
+    const args = passed ? { args: passed } : {};
+    if (segments.length === 0) return { name: leaf, leafName: leaf, ...args };
     return segments.length > 1
-      ? { name: `${owner}::${leaf}`, leafName: leaf }
-      : { name: `${owner}.${leaf}`, leafName: leaf, receiverType: m[1]!.replace(/\s+/g, "") + owner };
+      ? { name: `${owner}::${leaf}`, leafName: leaf, ...args }
+      : { name: `${owner}.${leaf}`, leafName: leaf, receiverType: m[1]!.replace(/\s+/g, "") + owner, ...args };
   },
 };
+
+/** How many arguments a direct initialization passes: the top-level pieces between its declarator's brackets. */
+function declaredArguments(statement: string): { argCount: number } | undefined {
+  const open = /\s[A-Za-z_]\w*\s*([({])/.exec(statement);
+  if (!open) return undefined;
+  const from = open.index + open[0].length;
+  const to = statement.lastIndexOf(open[1] === "(" ? ")" : "}");
+  if (to < from) return undefined;
+  const inner = statement.slice(from, to);
+  return { argCount: inner.trim() === "" ? 0 : splitTopLevel(inner, { tail: "keep" }).length };
+}
 
 /**
  * A call through a field path of three or more names — `kit.actions.Go(`, `g->doors.lock(` (spelled `g?.doors.lock`
