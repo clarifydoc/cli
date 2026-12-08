@@ -541,3 +541,32 @@ void Kick(league::Minutes m) {
     ]);
   });
 });
+
+describe("a namespace-relative call from a method", () => {
+  it.each(Object.entries(readers))("is looked up from the namespace of the method's class outwards (%s, real-repo FP)", (_, read) => {
+    const links = linksOf(read, {
+      "league/order.h": `#pragma once
+namespace league {
+namespace home_order {
+inline int Flip(int x) { return x; }
+}  // namespace home_order
+namespace away_order {
+inline int Flip(int x) { return -x; }
+}  // namespace away_order
+}  // namespace league
+`,
+      "league/cup/draw.h": `#pragma once
+#include "league/order.h"
+namespace league {
+namespace cup_internal {
+class Draw {
+ public:
+  int seed(int v) { return home_order::Flip(v); }
+};
+}  // namespace cup_internal
+}  // namespace league
+`,
+    }).filter((l) => l.includes("Flip"));
+    expect(links).toEqual(["league/cup/draw.h:7 home_order.Flip -> league/order.h:4 Flip"]);
+  });
+});

@@ -11092,7 +11092,10 @@ function functionThroughNamespace(
 /** The named namespace a caller's code sits in (an anonymous namespace's enclosing one), else the file's first. */
 function callerNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string): string | undefined {
   const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
-  return callerFn?.namespace ?? callerFn?.scopeNamespace ?? analysis.functions.find((f) => f.namespace)?.namespace;
+  // A method sits in the namespace its class is declared in (`league::cup::Draw.seed`).
+  const dot = sourceSymbol.lastIndexOf(".");
+  const owner = !callerFn?.namespace && !callerFn?.scopeNamespace && dot > 0 ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot)))?.namespace : undefined;
+  return callerFn?.namespace ?? callerFn?.scopeNamespace ?? owner ?? analysis.functions.find((f) => f.namespace)?.namespace;
 }
 
 /**
