@@ -2656,6 +2656,12 @@ export interface ClassInfo {
   extends: string | null;
   implements: string[];
   /**
+   * A base is written as a type the plugin cannot name a class by: a template alias the file declares (C++ `template <…>
+   * using Base = Impl<…>` beside `class Club : public Base<T>`) or a member type of a template instantiation
+   * (`Instantiate<T>::type`). The class may hold members no base the linker reads declares. Omitted otherwise.
+   */
+  opaqueBase?: true;
+  /**
    * Static calls on this class run on an instance the container yields (a Laravel facade): for the
    * `token` a registration binds (`bind('ledger', …)`), or the `type` it names — which the container
    * builds, or a binding of that type says otherwise. Core resolves it through the registrations.

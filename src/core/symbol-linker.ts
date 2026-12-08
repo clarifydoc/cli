@@ -10286,7 +10286,8 @@ function typeLeaf(type: string): string {
 /**
  * Whether a receiver declared with `declared` may still hold the member `defName` of another class: the declared name is
  * the project's alias for that class, or a class whose bases, read by name, or the project classes it hands member access
- * on to (`memberForwarders`: `holder->park()` through `operator->`), reach it. The unique-name veto then has nothing to contradict.
+ * on to (`memberForwarders`: `holder->park()` through `operator->`), reach it, or one of them has a base no class stands for
+ * (`ClassInfo.opaqueBase`). The unique-name veto then has nothing to contradict.
  */
 function declaredMayHold(ctx: LinkContext, declared: string, defName: string, sourceFile: string, language: string): boolean {
   const owner = typeLeaf(defName.replace(/[(#].*$/s, "").split(".").slice(0, -1).join("."));
@@ -10310,6 +10311,8 @@ function declaredMayHold(ctx: LinkContext, declared: string, defName: string, so
       const cls = ctx.classAt.get(memberKey(file, name));
       // The declared class is the project's only where its written path names it (`System.Net.Http.HttpClient` is a library's).
       if (!cls || (i === 0 && named === written && !writtenPathNames(ctx, declared, file, [name]))) continue;
+      // A base written as a type no class stands for (a template alias, `Instantiate<T>::type`) may hold any member.
+      if (cls.opaqueBase) holds = true;
       // A class that hands member access on (`operator->`) reaches the members of the project class it returns, as a base.
       for (const fwd of forwardedClasses(ctx, language, file, name)) queue.push(fwd.name);
       for (const base of [cls.extends, ...(cls.implements ?? [])]) {
@@ -12493,7 +12496,9 @@ function receiverTypeRefuses(
   const owner = target.symbol.slice(0, target.symbol.lastIndexOf("."));
   if (owner && leafOf(owner) === leafOf(typeName)) return false;
   const own = findMethodInClass(ctx, typeName, point.typeFile, member, sourceFile);
-  return !own || own.file !== target.file || own.symbol !== target.symbol;
+  if (own && own.file === target.file && own.symbol === target.symbol) return false;
+  // A class over a base no class stands for (`ClassInfo.opaqueBase`: a template alias, `Instantiate<T>::type`) may hold it.
+  return own !== null || !baseChain(ctx, typeName, point.typeFile).some((c) => ctx.classAt.get(memberKey(c.file, c.name))?.opaqueBase);
 }
 
 /**

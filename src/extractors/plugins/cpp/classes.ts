@@ -86,6 +86,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     scopeAt[row] = joinNamespaces(outer, names.filter((n) => n !== ""));
   }
   qualifyNestedClasses(lines, classes, namespaces, nsAt);
+  const templateAliases = classes.length > 0 ? templateAliasNames(lines) : new Set<string>();
   for (const cls of classes) {
     const head = lines[cls.line - 1] ?? "";
     if (cls.kind === "enum" || /\b(?:enum|typedef)\b/.test(head)) {
@@ -100,6 +101,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     const bases = cppBases(lines, cls.line - 1);
     cls.extends = bases.extends;
     cls.implements = bases.implements;
+    if (bases.memberType || [bases.extends, ...bases.implements].some((b) => !!b && templateAliases.has(b))) cls.opaqueBase = true;
   }
   const declared = new Map<string, ClassInfo>();
   for (const cls of classes) if (!declared.has(cls.name)) declared.set(cls.name, cls);
@@ -692,7 +694,7 @@ export function outOfLineOwner(line: string, name: string): string | null {
  * class Crtp : public T`) names no class. The first is `extends`; the others are `implements`, as a Python class's
  * bases are. A protoc server base keeps its qualifier in `implements` — it names the service.
  */
-export function cppBases(lines: readonly string[], index: number): { extends: string | null; implements: string[] } {
+export function cppBases(lines: readonly string[], index: number): { extends: string | null; implements: string[]; memberType?: true } {
   let text = (lines[index] ?? "").replace(/\/\/.*$/, "");
   for (let k = 1; k < 8 && !/[{;]/.test(text) && index + k < lines.length; k++) text += " " + lines[index + k]!.replace(/\/\/.*$/, "");
   const end = text.search(/[{;]/);
@@ -730,8 +732,11 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
   parts.push(current);
   const bases: string[] = [];
   const services: string[] = [];
+  let memberType = false;
   for (const part of parts) {
     let p = part.replace(/\b(?:public|private|protected|virtual)\b/g, " ").replace(/\.\.\./g, " ").trim();
+    // `Instantiate<T>::type`: a member type of a template instantiation, which no class of the name stands for.
+    if (/>\s*::\s*(?:template\s+)?\w+$/.test(p)) memberType = true;
     p = stripAngleGroups(p);
     const name = /^(?:::)?((?:\w+\s*::\s*)*\w+)\s*$/.exec(p)?.[1]?.replace(/\s+/g, "");
     if (!name || templateParams.has(name)) continue;
@@ -740,7 +745,25 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
     if (name.endsWith("::Service")) services.push(name);
   }
   const rest = bases.slice(1).filter((b) => b !== bases[0]);
-  return { extends: bases[0] ?? null, implements: [...new Set([...services, ...rest])] };
+  return { extends: bases[0] ?? null, implements: [...new Set([...services, ...rest])], ...(memberType ? { memberType: true as const } : {}) };
+}
+
+/** A `using Name =` statement, the name captured. */
+const USING_NAME = /^\s*(?:template\s*<.*>\s*)?using\s+(\w+)\s*=/;
+
+/**
+ * The names the file declares as template aliases (`template <class T> using Base = Impl<T>;`, the head on the line
+ * itself or the line above): a class over one of them has a base no class of the name stands for.
+ */
+function templateAliasNames(lines: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  let templateAbove = false;
+  for (const line of lines) {
+    const m = line.includes("using") ? USING_NAME.exec(line) : null;
+    if (m && (templateAbove || /^\s*template\b/.test(line))) out.add(m[1]!);
+    if (line.trim()) templateAbove = /^\s*template\s*<[^;{}]*>\s*$/.test(line);
+  }
+  return out;
 }
 
 /** `class Season::FixtureIterator : public Iterator {`, `struct Paddock<K, C>::Node {`: a nested class defined outside its owner. */
