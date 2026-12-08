@@ -107,6 +107,19 @@ function blockReturnsValue(block: Node, lambdaType: string, classBody: string): 
   return false;
 }
 
+/** `.cs.getTime(12)`: a chain ending in a getter called with plain arguments, the type its name ends with captured. */
+const GETTER_RESULT = /^\.(?:[\w$]+\.)+get([A-Z]\w*)\([^()]*\)$/;
+/** `.Time.valueOf("")`, `.Club.of(1)`: a static factory of a capitalized class, the class captured. */
+const FACTORY_RESULT = /^\.([A-Z]\w*)\.(?:valueOf|of|from|parse[A-Z]?\w*)\([^()]*\)$/;
+
+/**
+ * The type a chain argument names by the JavaBeans and factory conventions (`calls.resultTypeHint`): a getter named for
+ * its type (`cs.getTime(12)` → `Time`, `rs.getBlob(1)` → `Blob`) or a class's static factory (`Time.valueOf("…")`).
+ */
+export function javaResultTypeHint(kind: string): string | null {
+  return GETTER_RESULT.exec(kind)?.[1] ?? FACTORY_RESULT.exec(kind)?.[1] ?? null;
+}
+
 /** The longest chain argument stated as text: longer is no plain chain, and its text is never read. */
 const MAX_CHAIN_TEXT = 160;
 

@@ -2362,9 +2362,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * overload of the name may take the same values (`assertEquals(String, Time, Time)` beside the library's
    * `assertEquals(String, Object, Object)`).
    */
-  const unconfirmedBy = (o: Overload, kinds: readonly string[]): boolean => {
+  const unconfirmedBy = (o: Overload, kinds: readonly string[], raw?: readonly string[]): boolean => {
     if (!o.typeKey) return false;
     const types = typesWithValueSupertypes(o.file);
+    const hint = callsOf(o.file)?.resultTypeHint;
     let classTyped = false;
     for (let i = 0; i < kinds.length; i++) {
       const p = o.params[i];
@@ -2372,6 +2373,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const key = keyIn(o.typeKey, o.file, p.type, o.ranked);
       if (key === "object" || key.startsWith("->") || isValueKey(key)) continue;
       if (argFit(kinds[i]!, key, types, o.ranked) !== 1) return false;
+      // A chain the language's conventions say yields the parameter's type (`cs.getTime(12)` for a `Time`) confirms it.
+      const written = raw?.[i];
+      const named = hint && written?.startsWith(".") ? hint.call(callsOf(o.file), written) : null;
+      if (named && o.typeKey(named) === key) return false;
       classTyped = true;
     }
     return classTyped;
@@ -2487,7 +2492,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (!only.typeKey || !site.call.argKinds || !reachesLibrary(link)) return { line: only.line };
       const kinds = kindsOf(site, link, only.typeKey, only.ranked);
       if (valueMisfit(only, kinds)) return { none: true };
-      return unconfirmedBy(only, kinds) ? { line: only.line, unconfirmed: true } : { line: only.line };
+      return unconfirmedBy(only, kinds, site.call.argKinds) ? { line: only.line, unconfirmed: true } : { line: only.line };
     }
     if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
@@ -2540,14 +2545,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const types = typesWithValueSupertypes(fits[0]!.file);
       const library = reachesLibrary(link);
       const best = bestOverload(kinds, candidates, types, fits[0]!.ranked);
-      if (best >= 0) return library && unconfirmedBy(fits[best]!, kinds) ? { line: fits[best]!.line, unconfirmed: true } : { line: fits[best]!.line };
+      if (best >= 0) return library && unconfirmedBy(fits[best]!, kinds, site.call.argKinds) ? { line: fits[best]!.line, unconfirmed: true } : { line: fits[best]!.line };
       // A tie: the family is the overloads no argument's kind misfits.
       const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
       // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
       if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
       const family = possible.length > 0 ? possible : fits;
       const choice = tiedExactly(family, fits[0]!.ranked);
-      return choice && library && family.every((o) => unconfirmedBy(o, kinds)) ? { ...choice, unconfirmed: true } : choice;
+      return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
     }
     return tiedExactly(fits, fits[0]?.ranked);
   };

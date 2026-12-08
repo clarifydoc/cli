@@ -1453,6 +1453,13 @@ export interface CallExtractionHooks {
    */
   valueSupertypes?(valueKey: string): readonly string[] | undefined;
   /**
+   * The type a call-chain argument (`CallInfo.argKinds` `.…`) names by the language's naming conventions where the linker
+   * cannot type it (a library call's result): a getter named for its type (`.cs.getTime(12)` → `Time`), a static factory
+   * of a class (`.Time.valueOf("")` → `Time`). Only confirms an overload whose parameter has that type, against a library
+   * overload of the name (`unconfirmedBy`); it never chooses one. Null where the text names none.
+   */
+  resultTypeHint?(kind: string): string | null;
+  /**
    * Whether an `overloadTypeKey` result that is no project class still names a known type (C++: every name, the
    * project's type macros, function-local aliases and template parameters being facts the check skips), not a name that
    * may stand for anything. Unset: such a name is unknown.
