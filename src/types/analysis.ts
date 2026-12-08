@@ -1771,8 +1771,9 @@ export interface CallInfo {
    * string the method `method` returns on what calling that parameter (a function) hands back (`name :=
    * factory().Name()`, then `name`), or a function literal every return of which builds the type `builds` names as
    * written (`func() Source { return &derby.Source{} }`). A syntax call is one row per name, so a later site of the
-   * same call in the function states its arguments here too, at its `line` (a literal as `literal`); the row's own
-   * site states no line. Read by `registrarValues`.
+   * same call in the function states its arguments here too, at its `line` (a literal as `literal`, one not read with
+   * no value, so a site handing anything unknown is still seen); the row's own site states no line. Read by
+   * `registrarValues`.
    */
   argSources?: Array<{ index: number; line?: number; literal?: string; param?: number; method?: string; builds?: string }>;
   /**

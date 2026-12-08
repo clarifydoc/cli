@@ -46,7 +46,9 @@ const OPERATION_RE = /&?huma\.Operation\s*\{/g;
 // optionally through one helper that adjusts the operation (`Register(api, withUploadLimits(`).
 const CALL_HEAD_RE = /([\w.]+)\s*(?:\[[^\]\n]*\]\s*)?\(\s*[\w.]+\s*,\s*(?:[\w.]+\s*\(\s*)?$/;
 const VERB_RE = /\bhuma\.(Get|Post|Put|Patch|Delete|Head|Options)\s*(?:\[[^\]\n]*\]\s*)?\(/g;
-const SERVER_RE = /huma\.Server\s*\{[^}]*?\bURL\s*:\s*([^,}\n]+)/g;
+/** An assignment's operator after the name it writes, plain or compound (`=`, `:=`, `+=`, `<<=`), never `==`. */
+const ASSIGN_OP = String.raw`(?:<<|>>|&\^|[-+*/%&|^])?:?=(?!=)`;
+const SERVER_RE =/huma\.Server\s*\{[^}]*?\bURL\s*:\s*([^,}\n]+)/g;
 
 export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureCalls?: ClosureCalls): RouteInfo[] {
   const text = lines.join("\n");
@@ -85,12 +87,12 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
   };
   // Whether the function starting at `start` assigns `name` before `offset` (`name = strings.ToLower(name)`).
   const reassigned = (name: string, start: number, offset: number): boolean =>
-    new RegExp(`\\b${escapeRegex(name)}\\s*:?=(?!=)`).test(text.slice(start, offset));
+    new RegExp(`\\b${escapeRegex(name)}\\s*${ASSIGN_OP}`).test(text.slice(start, offset));
   // The function `name` is read off when the function starting at `start` assigns it once before `offset`, as
   // `name := factory().Name()`: the parameter called and the method called on its result.
   const readOffParam = (name: string, start: number, offset: number): { param: string; method: string } | undefined => {
     const body = text.slice(start, offset);
-    const writes = [...body.matchAll(new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*:?=(?!=)`, "g"))];
+    const writes = [...body.matchAll(new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*${ASSIGN_OP}`, "g"))];
     if (writes.length !== 1) return undefined;
     const m = /^:=\s*([A-Za-z_]\w*)\(\s*\)\.([A-Za-z_]\w*)\(\s*\)[^\S\n]*(?:\n|$)/.exec(body.slice(writes[0]!.index! + name.length).trimStart());
     return m ? { param: m[1]!, method: m[2]! } : undefined;

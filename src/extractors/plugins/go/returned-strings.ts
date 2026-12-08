@@ -13,7 +13,19 @@ export function withReturnedStrings(lines: readonly string[], classes: ClassInfo
     for (const m of cls.methods) {
       if (m.params.length > 0 || !m.endLine || m.endLine - m.line > 4) continue;
       const hit = RETURNS_STRING.exec(lines.slice(m.line - 1, m.endLine).join("\n"));
-      if (hit) m.returnsString = hit[1] ?? hit[2]!;
+      const value = hit ? (hit[2] ?? unescaped(hit[1]!)) : undefined;
+      if (value !== undefined) m.returnsString = value;
     }
   }
+}
+
+/** The escapes of a double-quoted Go literal read as the character they write; any other (`\x41`, `é`, octal) is not. */
+const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\" };
+
+/** A double-quoted literal's text as the string it writes, undefined when it holds an escape `ESCAPES` does not read. */
+function unescaped(text: string): string | undefined {
+  if (!text.includes("\\")) return text;
+  let ok = true;
+  const out = text.replace(/\\(.)/g, (_, c: string) => ESCAPES[c] ?? ((ok = false), ""));
+  return ok ? out : undefined;
 }

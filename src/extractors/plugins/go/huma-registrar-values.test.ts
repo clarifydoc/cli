@@ -236,3 +236,99 @@ ${assign}	huma.Register(api, huma.Operation{Method: http.MethodGet, Path: "/club
     expect(holes(body("\tname := lookup(factory)\n"))).toEqual([[]]);
   });
 });
+
+describe("a Huma registrar whose later call in one function hands a value the scan cannot read", () => {
+  it("states no hole for a field read, and reads a literal handed beside another API value", async () => {
+    const homeLine = files("")["api/reg.go"]!.split("\n").findIndex((l) => l.includes("func registerHomeClub")) + 2;
+    const chelseaOf = async (second: string) => (await linksOf(`
+func RegisterHome(api huma.API, cfg Config) {
+	registerHomeClub(api, "arsenal")
+${second}
+}
+
+type Config struct{ Club string }
+
+func RegisterAway(api huma.API) {
+	registerAwayClub(api, "chelsea")
+}
+`)).filter((l) => l.startsWith("/club/chelsea/join"));
+    // The home registrar may serve any name: `chelsea` reaches it too.
+    expect((await chelseaOf("\tregisterHomeClub(api, cfg.Club)")).some((l) => l.includes(`@${homeLine} `))).toBe(true);
+    expect((await chelseaOf("\tother := api\n\tregisterHomeClub(other, \"chelsea\")")).some((l) => l.includes(`@${homeLine} `))).toBe(true);
+  });
+
+  it("states no hole for a factory handed by name", async () => {
+    const files = {
+      "go.mod": "module example.com/league\n\ngo 1.22\n\nrequire github.com/danielgtaylor/huma/v2 v2.20.0\n",
+      "source/source.go": "package source\n\ntype Source interface {\n\tName() string\n}\n",
+      "sources/derby/derby.go": "package derby\n\ntype Source struct{}\n\nfunc (s *Source) Name() string {\n\treturn \"derby\"\n}\n",
+      "sources/cup/cup.go": "package cup\n\ntype Source struct{}\n\nfunc (s *Source) Name() string {\n\treturn \"cup\"\n}\n",
+      "api/reg.go": `package api
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"example.com/league/source"
+	"example.com/league/sources/cup"
+	"example.com/league/sources/derby"
+)
+
+type Out struct{ Body string }
+
+func newCup() source.Source { return &cup.Source{} }
+
+func RegisterFileRoutes(api huma.API) {
+	registerFileSource(api, func() source.Source { return &derby.Source{} })
+	registerFileSource(api, newCup)
+}
+
+func registerFileSource(api huma.API, factory func() source.Source) {
+	name := factory().Name()
+	huma.Register(api, huma.Operation{
+		Method: http.MethodGet,
+		Path:   "/import/" + name + "/status",
+	}, func(ctx context.Context, _ *struct{}) (*Out, error) { return &Out{}, nil })
+}
+
+func RegisterLiveRoutes(api huma.API) {
+	registerLiveSource(api, func() source.Source { return &cup.Source{} })
+}
+
+func registerLiveSource(api huma.API, factory func() source.Source) {
+	name := factory().Name()
+	huma.Register(api, huma.Operation{
+		Method: http.MethodGet,
+		Path:   "/import/" + name + "/status",
+	}, func(ctx context.Context, _ *struct{}) (*Out, error) { return &Out{}, nil })
+}
+`,
+      "web/call.ts": "export const cup = () => fetch('/import/cup/status');\n",
+    };
+    const scan = await scanFiles(files);
+    try {
+      const file = files["api/reg.go"].split("\n").findIndex((l) => l.includes("huma.Register(api")) + 1;
+      const links = (scan.summary.apiRouteLinks ?? []).filter((l) => l.url === "/import/cup/status");
+      // The file registrar is handed a factory read nowhere: it may serve `cup` too.
+      expect(links.some((l) => l.targetLine === file)).toBe(true);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+describe("a Huma registrar that changes its hole by a compound assignment", () => {
+  it("states no hole for it", () => {
+    const body = (params: string, assign: string, hole: string) => `package api
+
+func registerClub(api huma.API, ${params}) {
+${assign}	huma.Register(api, huma.Operation{Method: http.MethodGet, Path: "/club/" + ${hole} + "/join"}, func(ctx context.Context, in *struct{}) (*Out, error) { return &Out{}, nil })
+}
+`;
+    const holes = (src: string) => extractHumaRoutes(src.split("\n")).map((r) => r.registrarHoles ?? []);
+    expect(holes(body("factory func() Source", "\tname := factory().Name()\n\tname += \"-v2\"\n", "name"))).toEqual([[]]);
+    expect(holes(body("club string", "\tclub += \"-v2\"\n", "club"))).toEqual([[]]);
+    expect(holes(body("club string", "\tif club <= \"m\" {\n\t}\n", "club"))).toEqual([[{ hole: "{club}", param: 1 }]]);
+  });
+});

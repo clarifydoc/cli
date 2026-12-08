@@ -380,15 +380,19 @@ function addArgOrigins(lines: readonly string[], fn: FunctionInfo, scopes: reado
           if (source) sources.push({ index, ...source });
         }
       });
-      // The later sites of the same call (one row per name): each one's arguments at its line.
+      // The later sites of the same call (one row per name): each one's arguments at its line, one not read (another
+      // API value, a field, a named function) or a site whose arguments are not read stating no value, so the reader
+      // knows the site hands something it cannot follow.
       for (const line0 of laterSites(lines, call, scope)) {
         const more = callArgsAt(lines, line0, call.name, scope.end);
-        if (!more || !more.some((a) => apiParams.includes(a.trim()))) continue;
+        if (!more || more.length === 0) {
+          args.forEach((_, index) => sources.push({ index, line: line0 + 1 }));
+          continue;
+        }
         more.forEach((a, index) => {
-          if (apiParams.includes(a.trim())) return;
           const lit = STRING_LIT.exec(a.trim());
-          const source = lit ? { literal: lit[1] ?? lit[2]! } : registrarArgSource(a.trim(), fn, scope, line0);
-          if (source) sources.push({ index, line: line0 + 1, ...source });
+          const source = lit ? { literal: lit[1] ?? lit[2]! } : apiParams.includes(a.trim()) ? undefined : registrarArgSource(a.trim(), fn, scope, line0);
+          sources.push({ index, line: line0 + 1, ...source });
         });
       }
       if (sources.length > 0) call.argSources = sources;
@@ -415,6 +419,7 @@ function registrarArgSource(
   line0: number,
 ): { param?: number; method?: string; builds?: string } | undefined {
   if (IDENT.test(arg)) {
+    if (compoundWrite(scope, arg)) return undefined;
     const param = fn.params.findIndex((p) => p.name === arg);
     if (param >= 0) return writes(scope, arg, undefined, line0) ? undefined : { param };
     const values = valuesBefore(scope, arg, line0);
@@ -424,6 +429,11 @@ function registrarArgSource(
   }
   const built = FUNC_BUILDS.exec(arg);
   return built ? { builds: built[1]! } : undefined;
+}
+
+/** Whether the body changes `name` by a compound assignment anywhere (`name += "-v2"`), which `writes` does not count. */
+function compoundWrite(scope: Scope, name: string): boolean {
+  return new RegExp(String.raw`(?:^|[^\w.])${escapeRegex(name)}\s*(?:<<|>>|&\^|[-+*/%&|^])=`).test(scope.code);
 }
 
 /** The 0-based lines after the call's own where the function calls the same name again, for a call of one name per line. */

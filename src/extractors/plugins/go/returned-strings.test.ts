@@ -29,4 +29,11 @@ describe("withReturnedStrings", () => {
     withReturnedStrings(lines, [cls]);
     expect(cls.methods.map((m) => m.returnsString)).toEqual(["derby", "der", undefined, undefined, undefined]);
   });
+
+  it("reads a literal's escapes as the string they write, and states nothing for one it cannot read", () => {
+    const lines = ["func (c *Club) Name() string { return \"der\\\"by\" }", "func (c *Club) Tag() string { return \"\\x41b\" }"];
+    const cls = { name: "Club", methods: [method("Name", 1, 1), method("Tag", 2, 2)] } as unknown as ClassInfo;
+    withReturnedStrings(lines, [cls]);
+    expect(cls.methods.map((m) => m.returnsString)).toEqual(['der"by', undefined]);
+  });
 });

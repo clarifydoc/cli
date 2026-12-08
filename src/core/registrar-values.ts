@@ -56,29 +56,52 @@ export function registrarValues(
     }
   }
 
+  /** The files directly in each directory, built on the first type whose method sits in another file of its own. */
+  let byDir: Map<string, FileAnalysis[]> | undefined;
+  const dirOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
+  const returnedMemo = new Map<string, string | undefined>();
+
   /** The string `method` returns on the class a construction link reaches, read in its declaring file or a part beside it. */
   const returned = (target: SymbolLink, method: string): string | undefined => {
+    const key = `${target.targetFile}\0${target.targetSymbol}\0${method}`;
+    if (returnedMemo.has(key)) return returnedMemo.get(key);
     const file = analyses.get(target.targetFile);
-    if (!file) return undefined;
-    const own = (f: FileAnalysis): ClassInfo[] => f.classes.filter((c) => c.name === target.targetSymbol);
-    const found = own(file).flatMap((c) => c.methods).filter((m) => m.name === method);
-    if (found.length === 0 && pluginFor(file.language)?.typesSpanFiles) {
-      // A type whose methods sit in other files of its directory: the method is in whichever states it.
-      const dir = file.filePath.slice(0, file.filePath.lastIndexOf("/") + 1);
-      for (const f of analyses.values()) {
-        const rest = f.filePath.slice(dir.length);
-        if (f === file || !f.filePath.startsWith(dir) || rest.includes("/") || f.language !== file.language) continue;
-        found.push(...own(f).flatMap((c) => c.methods).filter((m) => m.name === method));
+    let value: string | undefined;
+    if (file) {
+      const own = (f: FileAnalysis): ClassInfo[] => f.classes.filter((c) => c.name === target.targetSymbol);
+      const found = own(file).flatMap((c) => c.methods).filter((m) => m.name === method);
+      if (found.length === 0 && pluginFor(file.language)?.typesSpanFiles) {
+        // A type whose methods sit in other files of its directory: the method is in whichever states it.
+        if (!byDir) {
+          byDir = new Map();
+          for (const f of analyses.values()) {
+            const dir = dirOf(f.filePath);
+            (byDir.get(dir) ?? byDir.set(dir, []).get(dir)!).push(f);
+          }
+        }
+        for (const f of byDir.get(dirOf(file.filePath)) ?? []) {
+          if (f !== file && f.language === file.language) found.push(...own(f).flatMap((c) => c.methods).filter((m) => m.name === method));
+        }
       }
+      value = found.length === 1 ? found[0]!.returnsString : undefined;
     }
-    return found.length === 1 ? found[0]!.returnsString : undefined;
+    returnedMemo.set(key, value);
+    return value;
   };
 
   /**
    * The values the function `file`/`symbol` is handed at parameter `param` by every call of it (`method` set: the
    * string that method returns on what calling the handed function returns), or undefined when one is not known.
    */
+  const handedMemo = new Map<string, Set<string> | undefined>();
   const handed = (file: string, symbol: string, param: number, method: string | undefined, depth: number): Set<string> | undefined => {
+    const key = `${file}\0${symbol}\0${param}\0${method ?? ""}\0${depth}`;
+    if (handedMemo.has(key)) return handedMemo.get(key);
+    const values = handedOnce(file, symbol, param, method, depth);
+    handedMemo.set(key, values);
+    return values;
+  };
+  const handedOnce = (file: string, symbol: string, param: number, method: string | undefined, depth: number): Set<string> | undefined => {
     if (depth > MAX_DEPTH) return undefined;
     const linked = sites.get(`${file}\0${symbol}`) ?? [];
     const distinct = new Map<string, SymbolLink>();
@@ -131,7 +154,7 @@ export function registrarValues(
     const holes = new Map<string, Set<string>>();
     for (const { hole, param, method } of route.registrarHoles!) {
       const values = handed(route.filePath, route.registrar!, param, method, 0);
-      if (values) holes.set(hole, values);
+      if (values) holes.set(hole, new Set(values));
     }
     if (holes.size > 0) out.set(route, holes);
   }
