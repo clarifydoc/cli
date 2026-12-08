@@ -2693,8 +2693,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       // A lone definition whose labels bind: the call's labels decide only whether it is the call's.
       if (list.length < 2) {
+        const lone = list;
         const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
-        if (sites.length > 0 && sites.every((x) => overloadsLabelsFit(list, labelsOf(x, list, link)).length === 0)) refuse(link, sites);
+        if (sites.length > 0 && sites.every((x) => overloadsLabelsFit(lone, labelsOf(x, lone, link)).length === 0)) refuse(link, sites);
         return;
       }
       touched.add(link);
