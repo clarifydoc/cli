@@ -2151,7 +2151,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * confirms the chosen overloads (`unconfirmedBy`), so a library overload of the name may be the one called.
    */
   /** `classOnly`: a construction whose one constructor of the count an argument misfits reaches the class, no constructor read here. */
-  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | { classOnly: true } | undefined;
+  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | { classOnly: true; ctorLine: number } | undefined;
   type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
@@ -2397,6 +2397,25 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     });
   };
   /**
+   * Whether an argument of a project class meets a value parameter it cannot fill: `RgbKit(colour)` whose one constructor
+   * of the count takes a byte. A `null` or a value never says so here, since a language's boxed types read as values, nor
+   * a class parameter, which a hierarchy the project only partly declares may still take, nor a library class (a name a
+   * function binds twice, `for (Map s : rows)` before `for (String s : keys)`, is typed by its first binding).
+   */
+  const classArgumentMisfit = (o: Overload, kinds: readonly string[]): boolean => {
+    if (!o.typeKey) return false;
+    const types = typesWithValueSupertypes(o.file);
+    return kinds.some((k, i) => {
+      const p = o.params[i];
+      if (!p?.type || p.variadic || k === "null" || !/^[A-Za-z_][\w.:]*$/.test(k) || isValueKind(k) || !types.ancestors(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
+      const key = keyIn(o.typeKey!, o.file, p.type, o.ranked);
+      // A value key, the language's own (`convertsAmong`) and an unsigned one by its signed twin (C++ `uchar`) too.
+      const ranking = typeof o.ranked === "object" ? o.ranked : undefined;
+      const value = isValueKey(key, ranking?.convertsAmong) || isValueKey(ranking?.signedTwin?.[key] ?? "", ranking?.convertsAmong);
+      return value && argFit(k, key, types, o.ranked) === 0;
+    });
+  };
+  /**
    * Whether nothing the arguments are confirms an overload as the one called: it has a parameter typed as a class (no value,
    * no top type, no type parameter, no function type), and every such parameter meets an argument whose kind fits it only as
    * unknown (`argFit` 1: a library call's result, a library constant). Its value parameters say nothing, since a library
@@ -2598,8 +2617,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
       // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
       if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
-      // The class's one constructor of the count, which an argument misfits: the link stays on the class.
-      if (ranksLone) return possible.length > 0 ? { line: fits[0]!.line } : { classOnly: true };
+      // The class's one constructor of the count, which an argument of a class kind misfits: the link stays on the class.
+      if (ranksLone) return possible.length > 0 || !classArgumentMisfit(fits[0]!, kinds) ? { line: fits[0]!.line } : { classOnly: true, ctorLine: fits[0]!.line };
       const family = possible.length > 0 ? possible : fits;
       const choice = tiedExactly(family, fits[0]!.ranked);
       return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
@@ -2893,7 +2912,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // colour constructor is defined in another file).
       if (choice && "classOnly" in choice) {
         const owner = link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
-        const cls = analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension);
+        // The class declaring the constructors: namesakes nested in other classes share the simple name.
+        const named = analysisAt.get(link.targetFile)?.classes.filter((c) => c.name === owner && !c.extension) ?? [];
+        const declaring = named.filter((c) => c.methods.some((m) => m.line === choice.ctorLine));
+        const cls = declaring.length === 1 ? declaring[0] : declaring.length === 0 && named.length === 1 ? named[0] : undefined;
         if (cls && !scoped) {
           link.targetSymbol = owner;
           link.targetLine = cls.line;
