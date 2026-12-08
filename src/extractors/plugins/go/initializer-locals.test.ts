@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { scanFiles } from "../../../core/scan-testkit.js";
 import { extractGoLocalTypes } from "./locals.js";
+import { libraryGenericResults } from "./library-generics.js";
 
 /** (real-repo FP) an if/switch initializer's short declaration types its name; a conversion receiver is a call of its type. */
 const files: Record<string, string> = {
@@ -216,8 +217,9 @@ func Local(n *tree.Node[*Referee]) string {
   });
 });
 
-describe("a Go chain whose head types nothing, beside a local named like its member (the stated limit)", () => {
-  it("keeps the binding reading as the guess; without the local no link is made", async () => {
+/** The tail of a chain whose head types nothing is a member of that head: a local named like it is no guess for it. */
+describe("a Go chain whose head types nothing, beside a local named like its member", () => {
+  it("makes no link, with the local or without it", async () => {
     const files = (local: string) => ({
       "go.mod": "module example.com/league\n\ngo 1.22\n",
       "pitch/path.go": `package pitch
@@ -243,7 +245,7 @@ ${local}	desc := build()
       }
     };
     expect(await linksOf("")).toEqual([]);
-    expect(await linksOf("\tmatch := &Match{}\n\t_ = match\n")).toEqual(["Match.Kickoff:INFERRED"]);
+    expect(await linksOf("\tmatch := &Match{}\n\t_ = match\n")).toEqual([]);
   });
 });
 
@@ -316,6 +318,30 @@ type Foul struct{}
     } finally {
       await scan.done();
     }
+  });
+});
+
+/** A name an `if` initializer binds again: a second `ok`, or the one type every binding states, does not shadow it. */
+describe("a Go if initializer that binds a name again", () => {
+  const rows = (body: string) =>
+    extractGoLocalTypes(body.split("\n"), [], undefined, undefined, {
+      env: { fields: new Map(), packageVars: new Map(), results: new Map() },
+      libraryGenerics: new Map([["lo.ErrorsAs", 0], ["lo.Must", 0]]),
+    }).map((l) => `${l.name}<-${l.from ?? l.type}`);
+
+  it("types it where the repeated names get no type or the same one", () => {
+    expect(rows("if foul, ok := lo.ErrorsAs[*Foul](err); ok {\n\treturn foul.Message()\n}\nif foul, ok := lo.ErrorsAs[*Foul](other); ok {\n\treturn foul.Message()\n}")).toEqual(["foul<-*Foul"]);
+    expect(rows("if _, ok := seen[k]; ok {\n\treturn\n}\nif foul, ok := lo.ErrorsAs[*Foul](err); ok {\n\treturn foul.Message()\n}")).toEqual(["foul<-*Foul"]);
+    expect(rows("if card := lo.Must[*Card](draw()); card != nil {\n\tcard.Show()\n}")).toEqual(["card<-*Card"]);
+  });
+
+  it("knows the library generics that return a written type argument", () => {
+    const known = libraryGenericResults(["package ref", "", "import \"github.com/samber/lo\""]);
+    expect(["lo.ErrorsAs", "lo.Empty", "lo.Must", "lo.ToPtr", "lo.FromPtr"].map((n) => known.get(n))).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("leaves it untyped where the bindings state two types", () => {
+    expect(rows("foul := &Card{}\nfoul.Show()\nif foul, ok := lo.ErrorsAs[*Foul](err); ok {\n\treturn foul.Message()\n}")).toEqual([]);
   });
 });
 

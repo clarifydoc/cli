@@ -225,8 +225,17 @@ export function extractGoLocalTypes(
         // A generic call with written type arguments stays as read unless the library's signature gives the result
         // (`lo.ErrorsAs[Foul](err)`, `libraryGenericResults`). The tail of a chain through a member named like the
         // initializer (`desc.exp.Ok()` beside `if exp := …`) is a member, never this local (`ctx.tailHead` in core).
+        // A name bound already does not stop it where this binding gives it no declared type (a second `ok` or `err`), or
+        // the one type every binding of it states (`if foul, ok := lo.ErrorsAs[Foul](err)` twice).
         const known = libraryGenericType(init[2]!);
-        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && (!GENERIC_CALL_RE.test(init[2]!) || known) && names.slice(0, known ? 1 : names.length).every((n) => !isBound(n))) {
+        const free = (n: string, i: number): boolean => {
+          if (!isBound(n)) return true;
+          const type = initializerType(init[2]!, i, names.length, constructors) ?? (i === 0 ? known : null);
+          if (i > 0 && !namesGoType(type)) return true;
+          const stated = seen.get(n);
+          return !!type && !unknown.has(n) && stated?.size === 1 && stated.has(type.replace(/\s+/g, ""));
+        };
+        if (!TYPE_SWITCH_GUARD_RE.test(init[2]!) && (!GENERIC_CALL_RE.test(init[2]!) || known) && names.every(free)) {
           names.forEach((n, i) => recordInit(n, init[2]!, i, names.length));
           continue;
         }

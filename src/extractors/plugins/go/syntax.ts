@@ -22,6 +22,14 @@ export function stripGoComment(line: string): string {
   return line;
 }
 
+/** Go string and rune literals, blanked so a call written inside one is not read. */
+const GO_LITERAL = /"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g;
+
+/** Line `ln` (1-based) as code: its comment cut and its literals blanked. */
+export function codeOfLine(lines: readonly string[], ln: number): string {
+  return stripGoComment(lines[ln - 1] ?? "").replace(GO_LITERAL, '""');
+}
+
 /** A selector call written out (`r.GET(`): code, never a value a literal holds. */
 const SELECTOR_CALL = /[A-Za-z_]\w*\s*\.\s*[A-Za-z_]\w*\s*\(/;
 

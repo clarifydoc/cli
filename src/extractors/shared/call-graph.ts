@@ -598,6 +598,22 @@ export function heldCallsOf(calls: CallInfo[]): readonly CallInfo[] {
 }
 
 /**
+ * Put back one held call of `calls` (a reader that stated its receiver's type) at the position the walk found it; the
+ * others stay held, each at its own position. False when `call` is not held from `calls`.
+ */
+export function restoreHeldCall(calls: CallInfo[], call: CallInfo): boolean {
+  const held = HELD_NOISE_CALLS.get(calls);
+  const at = held ? held.findIndex((h) => h.call === call) : -1;
+  if (!held || at < 0) return false;
+  const [h] = held.splice(at, 1);
+  calls.splice(h!.index, 0, call);
+  // The calls held after it were found after it: one more call now stands before each.
+  for (let i = at; i < held.length; i++) held[i]!.index++;
+  if (held.length === 0) HELD_NOISE_CALLS.delete(calls);
+  return true;
+}
+
+/**
  * Put back the held calls of `calls` that `keep` accepts, at the position the
  * walk found them. Returns how many were restored. Consumes the held set.
  */

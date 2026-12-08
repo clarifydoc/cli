@@ -12,16 +12,9 @@ import { boundFromTags } from "./bound-tags.js";
 import { goGenericSignature, goTypeParameterNames } from "./generic-signature.js";
 import { libraryGenericResults } from "./library-generics.js";
 import { withHeadPathNames } from "./head-paths.js";
-import { bracketDelta, goContainerResult, goResultTextAt, goResultTypes, splitGoStatements, splitGoTopLevel, stripGoComment } from "./syntax.js";
+import { bracketDelta, codeOfLine, goContainerResult, goResultTextAt, goResultTypes, splitGoStatements, splitGoTopLevel, stripGoComment } from "./syntax.js";
 import { matchingParen } from "../shared/text-scan.js";
-
-/** Go string and rune literals, blanked so a call written inside one is not read. */
-const GO_LITERAL = /"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g;
-
-/** Line `ln` (1-based) as code: its comment cut and its literals blanked. */
-function codeOfLine(lines: readonly string[], ln: number): string {
-  return stripGoComment(lines[ln - 1] ?? "").replace(GO_LITERAL, '""');
-}
+import { goPackageTables, typeTableRowCalls } from "./table-rows.js";
 
 /** A call of `member` on the bare name `name` (`name.member(`, `name . member (`), never on a longer chain. */
 function callSiteRegex(name: string, member: string): RegExp {
@@ -69,6 +62,8 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
   };
   /** The file's typed package variables, read once (`env.packageVars`), for `pkg.Name = …` writes and reads. */
   const packageTyped: ReadonlySet<string> = new Set(env.packageVars.keys());
+  /** The file's package-level tables of an anonymous struct (`var tests = []struct{…}{…}`), for the table-test loops over them. */
+  const packageTables = goPackageTables(lines);
 
   for (const fn of fns) {
     const decl = lines[fn.line - 1] ?? "";
@@ -139,6 +134,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     typeSwitchCalls(lines, fn);
     if (reading.typeOfName) addExpressionReceiverCalls(fn, lines, env, reading.typeOfName);
     withHeadPathNames(lines, fn, receiver?.name, declared);
+    typeTableRowCalls(lines, fn, packageTables, receiver?.name);
 
     if (!receiver) continue;
     const owner = structs.get(receiver.type) ?? stubs.get(receiver.type) ?? newStub(receiver.type, fn, stubs);

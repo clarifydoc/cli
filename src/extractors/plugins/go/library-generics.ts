@@ -2,11 +2,12 @@ import { extractGoImports } from "./imports.js";
 
 /**
  * The first result of a library's generic functions that is one of their written type arguments, by import path:
- * `lo.ErrorsAs[*Foul](err)` returns `(*Foul, bool)` and `lo.Empty[*Foul]()` a `*Foul`. The value is the index of the type
+ * `lo.ErrorsAs[*Foul](err)` returns `(*Foul, bool)`, `lo.Empty[*Foul]()` and `lo.Must[*Foul](v, err)` a `*Foul`, and
+ * `lo.ToPtr[Foul](v)` / `lo.FromPtr[Foul](p)` a pointer to it / the value (one type to a link). The value is the index of the type
  * argument. A call whose type arguments are inferred states no such type.
  */
 const LIBRARY_GENERIC_RESULTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  "github.com/samber/lo": { ErrorsAs: 0, Empty: 0 },
+  "github.com/samber/lo": { ErrorsAs: 0, Empty: 0, Must: 0, Must1: 0, ToPtr: 0, FromPtr: 0, FromPtrOr: 0 },
 };
 
 /**

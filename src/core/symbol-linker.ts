@@ -8621,19 +8621,13 @@ function resolveCallAt(
   if (!link && call.fallbackName) {
     const { fallbackName, fallbackReceiverType, ...rest } = call;
     // The tail of a longer written path (`exp.IsCondition` of `desc.exp.IsCondition`): its first name is a member of what the
-    // head names, so a local or parameter of that name, bound elsewhere in the function, is not what it reads. Where that
-    // reading finds nothing sure, the one through the binding stays the guess it was.
+    // head names, so a local or parameter of that name, bound elsewhere in the function, is never what it reads.
     const tailed = { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) };
     const tail = fallbackName.includes(".") && call.name.endsWith(`.${fallbackName}`) ? fallbackName.slice(0, fallbackName.indexOf(".")) : undefined;
     const outer = ctx.tailHead;
     ctx.tailHead = tail;
     try {
       link = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
-      if (tail && (!link || link.confidence === "AMBIGUOUS")) {
-        ctx.tailHead = undefined;
-        const bound = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
-        if (bound && (!link || bound.confidence !== "AMBIGUOUS")) link = bound;
-      }
     } finally {
       ctx.tailHead = outer;
     }
