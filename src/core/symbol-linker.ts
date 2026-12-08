@@ -11271,7 +11271,8 @@ function constructionThroughNamespace(
  * where it accepts the count, else the first constructor of the class — in the declaring file or a part that defines
  * members out of line (`ClassInfo.extension`, same namespace, its includes reaching the declaration) — that does (the
  * overload pass tells the ones of one file apart). None accepting it: no link for an exact count, `found` for an
- * approximate one (a macro's tokens never say that no definition accepts the call). `found` where the count is unknown.
+ * approximate one (a macro's tokens never say that no definition accepts the call). Where the count is unknown, the class
+ * when it has several constructors, else `found`.
  */
 function fittingConstructor(
   ctx: LinkContext,
@@ -11280,8 +11281,8 @@ function fittingConstructor(
   found: { file: string; symbol: string; line: number },
   call: CallInfo,
 ): { file: string; symbol: string; line: number } | null {
-  if (call.argCount === undefined) return found;
-  const ns = ctx.classAt.get(memberKey(ref.typeFile, ref.typeName))?.namespace;
+  const cls = ctx.classAt.get(memberKey(ref.typeFile, ref.typeName));
+  const ns = cls?.namespace;
   const overloads: Array<{ file: string; symbol: string; line: number; fn: FunctionInfo }> = [];
   for (const f of ctx.classFiles.get(ref.typeName) ?? []) {
     if (f !== ref.typeFile && f !== found.file && !includeClosure(ctx, f).has(ref.typeFile)) continue;
@@ -11291,6 +11292,9 @@ function fittingConstructor(
       for (const m of c.methods) if (m.name === leafName) overloads.push({ file: f, symbol, line: m.line, fn: m });
     }
   }
+  // A call the reading could not count (a macro's arguments, the regex fallback) of a class with several constructors:
+  // nothing tells which one, so the construction reaches the class rather than whichever constructor the lookup met.
+  if (call.argCount === undefined) return overloads.length > 1 && cls ? { file: ref.typeFile, symbol: ref.typeName, line: cls.line } : found;
   if (!overloads.some((o) => o.file === found.file && o.line === found.line)) return found;
   const fits = overloads.filter((o) => acceptsCount(o.fn, call.argCount));
   if (fits.some((o) => o.file === found.file && o.line === found.line)) return found;

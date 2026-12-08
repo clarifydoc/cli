@@ -4,7 +4,8 @@
  * namespace that passes nothing (`league::Clock()`) of a class whose read constructors all take arguments reaches the
  * class: its default constructor is `= default`, which the reading states no body for. A construction whose one
  * constructor of the count read beside the class cannot take its argument (`RgbKit(uint8_t)` for an `HslKit`) reaches the
- * class: the constructor it means is declared there and defined in another file.
+ * class: the constructor it means is declared there and defined in another file. So does one through a namespace whose
+ * arguments the reading could not count, of a class with several constructors.
  */
 import { beforeAll, describe, it, expect } from "vitest";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
@@ -127,6 +128,48 @@ ShirtKit::ShirtKit(const HslKit& colour) {
       .filter((l) => l.sourceFile === "neo/shirt.cc" && l.callName === "RgbKit")
       .map((l) => `${l.sourceLine} -> ${l.targetFile}:${l.targetLine} ${l.targetSymbol}`);
     expect(links).toEqual(["6 -> neo/kit.h:2 RgbKit"]);
+  });
+
+  it("a construction through a namespace the reading could not count reaches the class of several constructors", () => {
+    // Read by the regex fallback alone (a file the grammar cannot parse): no call states its argument count.
+    const whistle = `namespace league {
+namespace detail {
+
+class whistle_base
+{
+public:
+  whistle_base() noexcept
+    : blown_(0)
+  {
+  }
+
+  whistle_base(whistle_base&& other) noexcept
+    : blown_(other.blown_)
+  {
+  }
+
+private:
+  int blown_;
+};
+
+} // namespace detail
+
+class whistle : public detail::whistle_base
+{
+public:
+  whistle() noexcept
+    : detail::whistle_base()
+  {
+  }
+};
+
+} // namespace league
+`;
+    const regexOnly: FileAnalysis = { ...extractWithRegex(whistle, "whistle.hpp", "cpp"), projectId: "root" };
+    const links = buildSymbolLinks([regexOnly])
+      .filter((l) => l.callName.endsWith("whistle_base") && l.sourceLine === 27)
+      .map((l) => `${l.targetSymbol}:${l.targetLine}`);
+    expect(links).toEqual(["whistle_base:4"]);
   });
 
   it("a construction through a namespace passing nothing reaches the class", () => {
