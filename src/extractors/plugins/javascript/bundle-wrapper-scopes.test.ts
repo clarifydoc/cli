@@ -76,3 +76,30 @@ t.exports = lap;
     }
   });
 });
+
+/** A function a test suite's callback declares and only hands to a call (`register(warmUp)`) stays the callback's own. */
+describe("a function a suite callback declares and hands to a call", () => {
+  it("is reached inside the callback, never by its name from outside it", async () => {
+    const scan = await scanFiles({
+      "league.test.js": `function substitute() { return 0; }
+describe("league", () => {
+  function substitute() { return 1; }
+  function warmUp() { return 2; }
+  register(substitute);
+  register(warmUp);
+  it("plays", () => { substitute(); });
+});
+function kickoff() { return substitute(); }
+function stretch() { return warmUp(); }
+`,
+    });
+    try {
+      const reached = (from: string) => scan.summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.relation === "calls").map((l) => `${l.targetSymbol}:${l.targetLine}`);
+      expect(reached("league › plays")).toEqual(["league.substitute:3"]);
+      expect(reached("kickoff")).toEqual(["substitute:1"]);
+      expect(reached("stretch")).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+});
