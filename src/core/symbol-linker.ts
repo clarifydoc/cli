@@ -1,4 +1,5 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
+import { implementingOverloads } from "./fanout-overloads.js";
 import { arityOf, overloadsFitting, overloadsLabelsFit, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
@@ -734,21 +735,31 @@ export function buildSymbolLinks(
     const family = interfaceFamily(info);
     const impls = family.length === 1 ? info.impls : uniqueImpls(family.flatMap((f) => f.impls));
     if (impls.length < 1) continue;
+    const ifaceCls = ctx.classAt.get(memberKey(info.interfaceFile, info.interfaceName));
     for (const ifaceMethod of info.methods) {
       if (ifaceMethod.inherited) continue; // its own interface's fan-out links it
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
+      const ifaceFn = ifaceCls?.methods.find((m) => m.name === ifaceMethod.name && m.line === ifaceMethod.line);
+      // Each overload of the interface reaches the implementation's overload of its parameters, never the last one declared.
+      const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls);
       for (const impl of impls) {
         // Where the method actually is: the class body, a sibling file of its
         // package (Go), or a base class it inherits from.
         // A class that implements one generic interface for several arguments (`impl Scout<Pitch> for Club` and
         // `impl Scout<Ball> for Club`) declares the member once for each: the interface's method reaches every one.
         const explicit = explicitImplementations(ctx, impl.className, impl.classFile, info.interfaceName, ifaceMethod.name);
-        const declared = explicit.length > 0 ? explicit : [findMethodInClass(ctx, impl.className, impl.classFile, ifaceMethod.name)];
+        let found = explicit.length > 0 ? null : findMethodInClass(ctx, impl.className, impl.classFile, ifaceMethod.name);
+        // The class's own overloads implement none of this one's parameters: a base class's may.
+        if (found && implementing(found).length === 0) {
+          found = methodAlongAncestors(ctx, impl.className, impl.classFile, ifaceMethod.name, undefined, new Set(), "instance", false, false,
+            (file, symbol) => implementing({ file, symbol, line: 0 }).length === 0);
+        }
+        const declared = explicit.length > 0 ? explicit : found ? implementing(found) : [null];
         // An abstract base that names the interface and declares none: what runs is the override of each
         // class below it that inherits the interface through it (`ClubRepo extends BaseRepo implements Repo`).
         if (!declared[0]) {
           const implIsTest = isTestSupport(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
-          for (const target of overridesBelow(ctx, impl.className, impl.classFile, ifaceMethod.name, implIsTest)) {
+          for (const target of overridesBelow(ctx, impl.className, impl.classFile, ifaceMethod.name, implIsTest).flatMap(implementing)) {
             links.push({
               sourceFile: info.interfaceFile, sourceSymbol: ifaceSymbol, sourceLine: ifaceMethod.line, callName: ifaceMethod.name,
               targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
@@ -17119,11 +17130,10 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     if (cls.kind === "interface" || !cls.methods.some((m) => m.abstract)) continue;
     const file = key.slice(0, key.indexOf("\0"));
     const baseIsTest = isTestSupport(file, (ctx.languageOf.get(file) ?? "") as Language);
-    const done = new Set<string>();
     for (const m of cls.methods) {
-      if (!m.abstract || done.has(m.name)) continue;
-      done.add(m.name);
-      for (const target of overridesBelow(ctx, cls.name, file, m.name, baseIsTest)) {
+      if (!m.abstract) continue;
+      // Each abstract overload reaches the override of its own parameters.
+      for (const target of overridesBelow(ctx, cls.name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls))) {
         links.push({
           sourceFile: file,
           sourceSymbol: `${cls.name}.${m.name}`,
@@ -17140,6 +17150,29 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
       }
     }
   }
+}
+
+/**
+ * The overloads of `target`'s class an interface method fans out to (`implementingOverloads`): each with its own line, the
+ * target alone where nothing tells them apart, none where no overload of the class takes the method's parameters.
+ */
+function fanoutOverloads(
+  ctx: LinkContext,
+  target: { file: string; symbol: string; line: number },
+  ifaceFn: FunctionInfo | undefined,
+  ifaceCls: ClassInfo | undefined,
+): Array<{ file: string; symbol: string; line: number }> {
+  const dot = target.symbol.lastIndexOf(".");
+  if (!ifaceFn || dot <= 0) return [target];
+  const owner = target.symbol.slice(0, dot);
+  const name = target.symbol.slice(dot + 1);
+  const cls = ctx.classAt.get(memberKey(target.file, owner)) ?? ctx.classAt.get(memberKey(target.file, owner.slice(owner.lastIndexOf(".") + 1)));
+  if (!cls) return [target];
+  const calls = pluginFor(ctx.languageOf.get(target.file) as Language)?.calls;
+  const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
+  const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, cls.methods.filter((m) => m.name === name),
+    cls.typeParameterNames ?? cls.typeParameters, typeKey);
+  return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
 }
 
 /** `${file}\0${class}` → the classes that extend it, each base located as `findMethodInClass` locates it. */
