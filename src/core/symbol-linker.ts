@@ -805,6 +805,7 @@ export function buildSymbolLinks(
   // method reach two bodies, and stay two links.
   const overloaded = pickOverloads(links, analyses, ctx.analysisAt, ctx);
   for (const l of overloaded) markOverloadLink(l);
+  dropUnfitSelfCalls(links, ctx.analysisAt);
 
   // Deduplicate links (same source→target with same call can appear from handler + calls).
   // Keep the highest-confidence entry per key — a directly-extracted match should win
@@ -1971,6 +1972,40 @@ function plainParamType(type: string): string {
 }
 
 /**
+ * A call a function makes of its own name with an argument count its own parameters cannot take (`decode(node, type,
+ * context)` inside a two-parameter `decode`, an extension whose bare call runs on its receiver's member) is no recursion:
+ * its link is dropped. Read where the language overloads by declared parameter types (`calls.overloadTypeKey`), for a link
+ * onto the very function holding the call, when every call of the name on the line states an exact count; an extension's
+ * receiver counts as a first argument unless the language says it is never passed (`calls.receiverNeverPassed`).
+ */
+function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string, FileAnalysis>): void {
+  const unfit = new Set<SymbolLink>();
+  for (const l of links) {
+    if (l.sourceFile !== l.targetFile || l.sourceSymbol !== l.targetSymbol || l.navigational || (l.relation && l.relation !== "calls")) continue;
+    const a = analysisAt.get(l.sourceFile);
+    const calls = a ? pluginFor(a.language as Language)?.calls : undefined;
+    if (!a || !calls?.overloadTypeKey || calls.noOverloads) continue;
+    const dot = l.targetSymbol.lastIndexOf(".");
+    const owner = dot > 0 ? a.classes.find((c) => c.name === l.targetSymbol.slice(0, dot)) : undefined;
+    const fns = owner ? owner.methods : dot > 0 ? [] : a.functions;
+    const name = dot > 0 ? l.targetSymbol.slice(dot + 1) : l.targetSymbol;
+    const fn = fns.find((f) => f.name === name && f.line === l.targetLine);
+    if (!fn || l.sourceLine < fn.line || l.sourceLine > (fn.endLine ?? fn.line)) continue;
+    const sites = fn.calls.filter((c) => c.line === l.sourceLine && c.name === l.callName);
+    if (sites.length === 0 || sites.some((c) => c.argCount === undefined || c.argCountApproximate)) continue;
+    const params = fn.params.filter((p) => !p.isReceiver);
+    const { min, max } = arityOf(params, fn.variadic);
+    const receiver = !calls.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
+    const takes = (n: number): boolean => (n >= min && n <= max) || (receiver && n - 1 >= min && n - 1 <= max);
+    if (sites.every((c) => !takes(c.argCount!))) unfit.add(l);
+  }
+  if (unfit.size === 0) return;
+  let kept = 0;
+  for (const l of links) if (!unfit.has(l)) links[kept++] = l;
+  links.length = kept;
+}
+
+/**
  * Point each link to an overloaded method at the overload the call can mean.
  * The symbol index keys `Class.method` once, so every overload's call landed
  * on the last one declared: with `save(Order)` and `save(Order, boolean)`,
@@ -2006,7 +2041,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const key = `${file}\u0000${name}`;
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
-    list.push({ file, line: fn.line, stated: params.length > 0, receiver: fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
+    list.push({ file, line: fn.line, stated: params.length > 0, receiver: receiverPassed && fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(enclosed ? { enclosed: true as const } : {}),
@@ -2022,12 +2057,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number] } : {}) });
   };
   let twinClasses: Set<string> | undefined;
+  /** The file's language may pass an extension's receiver as a call's first argument (`calls.receiverNeverPassed` unset). */
+  let receiverPassed = true;
   /** The functions an anonymous function's body holds (`FunctionInfo.localTo`), by file, name and line: a link onto one is that scope's, no overload's pick. */
   const scopeBound = new Set<string>();
   for (const a of analyses) {
     const calls = pluginFor(a.language)?.calls;
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
     if (calls?.noOverloads) continue;
+    receiverPassed = !calls?.receiverNeverPassed;
     const typeKey = calls?.overloadTypeKey;
     const strict = calls?.strictArity;
     const flags = calls?.conversionRanks || calls?.explicitSpecializations ? { ranked: rankingOf(calls), explicit: calls.explicitSpecializations } : undefined;
@@ -2046,7 +2084,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       else {
         const key = `${a.filePath}\u0000${fn.name}\u0000${fn.line}`;
         const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver), fn.variadic);
-        (sameLineNested.get(key) ?? sameLineNested.set(key, []).get(key)!).push({ min, max, receiver: fn.params.some((p) => p.isReceiver) });
+        (sameLineNested.get(key) ?? sameLineNested.set(key, []).get(key)!).push({ min, max, receiver: receiverPassed && fn.params.some((p) => p.isReceiver) });
       }
     }
     // A class nested in a generic one (a Java inner class over the outer `T`) writes the outer parameters as placeholders too.

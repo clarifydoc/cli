@@ -1476,6 +1476,12 @@ export interface CallExtractionHooks {
    * no definition of the name (`format()` beside `format(int level, String... args)`) is linked to none.
    */
   strictArity?: boolean;
+  /**
+   * An extension's receiver is never passed as a call's first argument (Kotlin: a bare `decode(node, type, context)`
+   * inside `fun Decoder.decode(node, type)` runs on the implicit receiver): the arguments fill the parameters after the
+   * receiver alone. Unset, a plain call may pass it first (C# `Total(club, 3)` of `Total(this Club c, int n)`).
+   */
+  receiverNeverPassed?: boolean;
 }
 
 /**

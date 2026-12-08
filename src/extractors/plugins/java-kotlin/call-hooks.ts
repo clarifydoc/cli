@@ -337,6 +337,8 @@ function kotlinStoredReference(node: Node, addResult: (name: string, node: Node,
 
 export const kotlinCallHooks: CallExtractionHooks = {
   callNodeTypes: new Set(["call_expression"]),
+  // A bare call inside an extension runs on its implicit receiver: the receiver is never one of the arguments.
+  receiverNeverPassed: true,
   // No nested scopes: Kotlin lambdas and anonymous functions have no symbol
   // of their own (`list.forEach { repo.save(it) }` is the enclosing
   // function's call), and the plugin extracts no local `fun`s or
