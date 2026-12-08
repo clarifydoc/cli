@@ -183,6 +183,17 @@ class Referee {
     expect(lines).toEqual(["7 -> 6"]);
   });
 
+  it("keeps the holder in the tie where the sibling takes any object: a converted parameter may be its own type (real-repo FP)", async () => {
+    const a = await analyze("Match.java", `package league;
+class Referee {
+  boolean booked(Object player) { return booked(player.getClass()); }
+  boolean booked(Class<?> kind) { return booked(kind.getSuperclass()); }
+}
+`);
+    const lines = buildSymbolLinks([a]).filter((l) => /^booked$/.test(l.callName)).map((l) => `${l.sourceLine} -> ${l.confidence === "AMBIGUOUS" ? "tie" : l.targetLine}`).sort();
+    expect(lines).toEqual(["3 -> 4", "4 -> tie"]);
+  });
+
   it("keeps the overload the calls on one line agree on when only one of them is unconfirmed", async () => {
     const links = await chosen(`package league;
 class Player { }

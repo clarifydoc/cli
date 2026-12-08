@@ -2258,17 +2258,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * The line of the tied overload that holds the call, where the call is its one call of the name on the line and passes, at
    * some position, a call or chain (an untyped `.text` kind) naming the holder's own parameter of that position
    * (`all(registry.get(type))` in `all(Class<H> type)`): that argument is the parameter converted, so the holder is not the
-   * call's. `undefined` otherwise.
+   * call's. Where every tied sibling takes any object at that position (`booked(Object)` beside `booked(Class<?> kind)`
+   * calling `booked(kind.getSuperclass())`) nothing says so: the converted value may be the holder's own type, the tie stands.
+   * `undefined` otherwise.
    */
-  const convertingHolder = (link: SymbolLink, lines: readonly number[]): number | undefined => {
+  const convertingHolder = (link: SymbolLink, lines: readonly number[], list: readonly Overload[]): number | undefined => {
     if (link.sourceFile !== link.targetFile || link.sourceSymbol !== link.targetSymbol || lines.length < 2) return undefined;
     const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
     const site = sites.length === 1 ? sites[0]! : undefined;
     if (!site || !lines.includes(site.fn.line)) return undefined;
     const params = site.fn.params.filter((p) => !p.isReceiver);
+    const siblings = list.filter((o) => o.line !== site.fn.line && lines.includes(o.line));
+    const specific = (i: number): boolean => siblings.some((o) => {
+      const t = o.params[i]?.type;
+      return !t || !o.typeKey || keyIn(o.typeKey, o.file, t, o.ranked) !== "object";
+    });
     const converts = (site.call.argKinds ?? []).some((k, i) => {
       const name = params[i]?.name;
-      return !!name && k.startsWith(".") && (k.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(name);
+      return !!name && k.startsWith(".") && (k.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(name) && specific(i);
     });
     return converts ? site.fn.line : undefined;
   };
@@ -2797,7 +2804,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         let lines = members.length > 0 ? members : choice.lines;
         // An overload handing a parameter, converted, on to a namesake (`all(Class<H> type) { all(registry.get(type)); }`):
         // the tie is among its siblings, never the overload holding the call.
-        const holder = convertingHolder(link, lines);
+        const holder = convertingHolder(link, lines, list);
         if (holder !== undefined) lines = lines.filter((l) => l !== holder);
         if (!scoped && !lines.includes(link.targetLine)) link.targetLine = Math.min(...lines);
         if (lines.length === 1) delete link.overloadsFit;
