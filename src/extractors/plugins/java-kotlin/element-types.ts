@@ -643,7 +643,11 @@ export function jvmElementFacts(
     const wrapped = wrappedSourceOf(n, depth);
     if (wrapped !== undefined) return wrapped;
     // A collection the method declares (`clubs.stream()`, peeled to `clubs`): its elements.
-    if (isName(n)) return table.get(n.text)?.kind === "coll" && !lambdaBound().has(n.text) ? { from: n.text, element: true } : null;
+    if (isName(n)) {
+      if (table.get(n.text)?.kind === "coll" && !lambdaBound().has(n.text)) return { from: n.text, element: true };
+      // A Kotlin extension's bare name the body binds nowhere is a member of its receiver (`fun Tab.model() = items.map { … }`).
+      return extensionReceiver && !table.has(n.text) && !lambdaBound().has(n.text) && !bodyDeclared().has(n.text) ? { from: `this.${n.text}`, element: true } : null;
+    }
     const from = elementSource(n);
     return from ? { from, element: true, ...headArgTypes(n) } : null;
   };
@@ -698,6 +702,22 @@ export function jvmElementFacts(
     }
     const argTypes = classLiteralArgTypes(cur);
     return argTypes ? { argTypes } : {};
+  };
+  /** A Kotlin extension function: its receiver is the implicit `this` of its body. */
+  const extensionReceiver = language === "kotlin" && params.some((p) => p.isReceiver);
+  /** The names the body declares (`val`/`var`, a `for` variable, a destructuring), read once. */
+  let declaredInBody: Set<string> | null = null;
+  const bodyDeclared = (): Set<string> => {
+    if (declaredInBody) return declaredInBody;
+    const out = new Set<string>(params.map((p) => p.name));
+    const walk = (n: Node): void => {
+      if (n.type === "variable_declaration" || n.type === "multi_variable_declaration") {
+        for (const c of n.namedChildren) if (c.type === "simple_identifier") out.add(c.text);
+      }
+      for (const c of n.namedChildren) walk(c);
+    };
+    walk(body);
+    return (declaredInBody = out);
   };
   /** Every name a lambda of the method binds (`it` included), read once. */
   let boundByLambdas: Set<string> | null = null;

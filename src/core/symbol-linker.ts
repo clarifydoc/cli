@@ -13837,7 +13837,8 @@ function chainDeclaredType(
     const field = ownClass ? fieldDeclaredType(ctx, ownClass, last.name) : null;
     return field ?? moduleVariableType(ctx, analysis, last.name);
   } else if (prefix.length === 1 && !prefix[0]!.call && SELF_HEADS.has(prefix[0]!.name)) {
-    owner = ownClass;
+    // Inside an extension function, `this` is its receiver (`this.items` in `fun Tab.model()`).
+    owner = ownClass ?? (consumer ? null : receiverPoint(ctx, analysis, sourceFile, findEnclosingCallable(ctx, analysis, sourceSymbol)));
   } else if (prefix.length <= MAX_STATED_PATH && !last.call && !prefix.some((r) => r.call) && statedMemberLocal(ctx, analysis, sourceSymbol, dottedPath([...prefix, last]))) {
     // `const r = ports.repo`, `ports.repo.inner`: the member the parameter's inline object type states.
     const path = dottedPath([...prefix, last]);
