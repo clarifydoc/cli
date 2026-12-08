@@ -21,7 +21,7 @@ import { javalinSparkAccess } from "./routes/javalin-spark.js";
 import { callArguments, classLiteralArgTypes, expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
 import { withCallNarrowing } from "./call-hooks.js";
 import { typeVariableArgs } from "./arg-kinds.js";
-import { boundedType, isStaticJavaMember, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
+import { boundParameters, boundedType, isStaticJavaMember, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { anonymousBaseOf, anonymousClassName, anonymousRefinesDeclared, isAnonymousClassCreation, mayHoldAnonymousClass } from "./java-anonymous.js";
 import { kotlinDelegationCall, kotlinSuperConstruction } from "./kotlin-delegation.js";
@@ -693,7 +693,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
 
     // A parameter written as a bounded type parameter (`<U extends Boat>`, `class G<T : Car>`) is its bound.
     const typeBounds = typeParameterBounds(node);
-    if (typeBounds.size > 0) for (const p of params) if (p.type) p.type = boundedType(p.type, typeBounds) ?? p.type;
+    boundParameters(params, typeBounds);
 
     // Kotlin extension function (`fun Band.addRow()`): the receiver is the
     // method's implicit first parameter — it is called as `band.addRow()` on

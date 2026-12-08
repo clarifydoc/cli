@@ -1326,6 +1326,12 @@ export interface ParamInfo {
    * `type` is the stripped form the linker types receivers by). Overload ids prefer this spelling.
    */
   typeAsWritten?: string;
+  /**
+   * The type-parameter letter the source writes where `type` is that letter's bound (C# `Handle(TEvent e)` under
+   * `where TEvent : Event`, Java `<T extends Car> park(T car)`): the parameter takes any type the bound admits, so an
+   * implementation's `Handle(GoalEvent e)` may be its override. Omitted for a parameter written as a type.
+   */
+  typeParameter?: string;
   defaultValue: string | null;
   /**
    * A default that is a callback calling one function (`fetcher = (p) => ClubsApi.list(p)`), spelled as a call's

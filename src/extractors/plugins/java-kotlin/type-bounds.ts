@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { dropLetterBounds } from "../shared/type-parameter-bounds.js";
 
-export { boundedType } from "../shared/type-parameter-bounds.js";
+export { boundParameters, boundedType } from "../shared/type-parameter-bounds.js";
 
 /**
  * The bound of each type parameter in scope of a Java/Kotlin member: `<U extends Boat>` /

@@ -10,7 +10,8 @@ import { arityOf } from "./overload-fit.js";
  * The overloads taking as many arguments as the interface method are compared
  * parameter by parameter: a pair whose types the plugin keys apart
  * (`overloadTypeKey`) rules the overload out, unless either side is a type
- * parameter (`Repo<T>.save(T)` is implemented by `save(Club)`); the same key
+ * parameter (`Repo<T>.save(T)` is implemented by `save(Club)`, also where the reading typed the letter as its bound,
+ * `ParamInfo.typeParameter`); the same key
  * scores 1, the same spelling with its type arguments (`List<Goal>` against
  * `List<Card>`) scores 2. The best scored are returned. With no overload of the
  * count, the ones whose arity accepts it (defaults) are compared alike.
@@ -52,7 +53,8 @@ export function implementingOverloads(
     for (let i = 0; i < want.length && fits; i++) {
       const a = want[i]!.type, b = have[i]?.type;
       if (!a || !b) continue;
-      if (ifaceGenerics.has(bareType(a)) || implGenerics.has(bareType(b))) continue;
+      // A type parameter on either side, bare or read as its bound (`Handle(TEvent e)` under `where TEvent : Event`), takes any.
+      if (ifaceGenerics.has(bareType(a)) || implGenerics.has(bareType(b)) || want[i]!.typeParameter || have[i]!.typeParameter) continue;
       if (spelled(a) === spelled(b)) score += 2;
       else if (keyOf(a) === keyOf(b)) score += 1;
       else fits = false;

@@ -1,5 +1,5 @@
 import { markMarkedTests } from "../shared/test-attributes.js";
-import { boundedType, typeParameterBounds } from "./type-bounds.js";
+import { boundParameters, boundedType, typeParameterBounds } from "./type-bounds.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { constantString } from "./constant-expr.js";
 import { attachCommandHandlers } from "./command-handlers.js";
@@ -363,7 +363,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
     const params = paramsNode ? this.parseCsharpParams(paramsNode) : [];
     // A parameter written as a constrained type parameter (`M<U>(U u) where U : Boat`, class-level `where T : Car`) is its bound.
     const typeBounds = typeParameterBounds(node);
-    if (typeBounds.size > 0) for (const p of params) if (p.type) p.type = boundedType(p.type, typeBounds) ?? p.type;
+    boundParameters(params, typeBounds);
 
     // `returns` in the current grammar (`type` in older ones); a constructor has neither.
     const returnType = (node.childForFieldName("returns") ?? node.childForFieldName("type"))?.text ?? null;

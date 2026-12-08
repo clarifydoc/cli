@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import type { ParamInfo } from "../../../types/analysis.js";
 
 /**
  * The bound a type written as a bare type-parameter letter stands for, else the type unchanged.
@@ -8,6 +9,21 @@ export function boundedType(type: string | null | undefined, bounds: ReadonlyMap
   if (!type || bounds.size === 0) return type;
   const key = type.trim().replace(/\?$/, "");
   return bounds.has(key) ? (bounds.get(key) ?? type) : type;
+}
+
+/**
+ * `boundedType` over a member's parameters, in place: one written as a bounded letter takes the bound as its `type` and
+ * keeps the letter in `typeParameter`, so an override taking a subtype of the bound is still read as its implementation.
+ */
+export function boundParameters(params: readonly ParamInfo[], bounds: ReadonlyMap<string, string | null>): void {
+  if (bounds.size === 0) return;
+  for (const p of params) {
+    if (!p.type) continue;
+    const bound = boundedType(p.type, bounds);
+    if (!bound || bound === p.type) continue;
+    p.typeParameter = p.type.trim().replace(/\?$/, "");
+    p.type = bound;
+  }
 }
 
 /** A bound that is itself another type parameter of the member names no class: the letter stays untyped. */
