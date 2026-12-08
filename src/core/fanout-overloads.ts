@@ -15,8 +15,9 @@ import { arityOf } from "./overload-fit.js";
  * `List<Card>`) scores 2. The best scored are returned. With no overload of the
  * count, the ones whose arity accepts it (defaults) are compared alike.
  *
- * Null where nothing can tell: the class declares one overload of the name, or
- * no side states parameters. An empty list: no overload of the class implements
+ * Null where nothing can tell: the class declares one overload of the name, no
+ * side states parameters, or the interface method states none and every
+ * overload takes some. An empty list: no overload of the class implements
  * the method (its implementation is elsewhere, or the reading missed it).
  */
 export function implementingOverloads(
@@ -35,6 +36,9 @@ export function implementingOverloads(
       const { min, max } = arityOf(ownParams(c.params), c.variadic);
       return want.length >= min && want.length <= max;
     });
+    // An interface method read with no parameters where every overload takes some: a signature-only member the reading
+    // states none of (`abstract member Find: int -> Car option`), so its count tells nothing.
+    if (pool.length === 0 && want.length === 0) return null;
   }
   const ifaceGenerics = new Set([...(ifaceTypeParams ?? []), ...(iface.typeParameterNames ?? [])]);
   const keyOf = (t: string): string => (typeKey ? typeKey(t) : bareType(t));

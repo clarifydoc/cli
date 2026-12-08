@@ -67,6 +67,13 @@ describe("interface fan-out onto overloads", () => {
     const impl = file("league/ClubRepo.java", [cls("ClubRepo", { implements: ["Repo<Club>"], methods: [method("save", 10, ["Club"])] })]);
     expect(fanout([iface, impl])).toEqual(["Repo.save:3 -> ClubRepo.save:10"]);
   });
+
+  it("an interface method whose parameters the reading states none of keeps its link to an overload taking some", () => {
+    // A signature-only member (`abstract member Find: int -> Car option`) reads with no parameters.
+    const iface = file("league/Domain.fs", [cls("ICarRepo", { kind: "interface", methods: [method("Find", 7)] })], "fsharp");
+    const impl = file("league/Data.fs", [cls("SqlCarRepo", { implements: ["ICarRepo"], methods: [method("Find", 8, ["int"]), { ...method("Find", 20), params: [param("", "id")] }] })], "fsharp");
+    expect(fanout([iface, impl])).toHaveLength(1);
+  });
 });
 
 describe("implementingOverloads", () => {
@@ -78,5 +85,9 @@ describe("implementingOverloads", () => {
   it("nothing tells with one overload; none fits when every overload misfits", () => {
     expect(implementingOverloads(method("save", 1, ["Club"]), undefined, [method("save", 5, ["Car"])], undefined, undefined)).toBeNull();
     expect(implementingOverloads(method("save", 1, ["Club"]), undefined, [method("save", 5, ["Car"]), method("save", 6, ["Garage"])], undefined, undefined)).toEqual([]);
+  });
+
+  it("nothing tells when the interface method states no parameters and every overload takes some", () => {
+    expect(implementingOverloads(method("save", 1), undefined, [method("save", 5, ["Car"]), method("save", 6, ["Garage"])], undefined, undefined)).toBeNull();
   });
 });
