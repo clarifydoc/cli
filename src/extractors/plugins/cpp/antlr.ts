@@ -369,7 +369,8 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const source = `${text.slice(id.start.start, name.stop + 1)}(`;
         const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], id.start.line, id.start.column);
         const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
-        if (named) calls.push(named);
+        // Its arguments are a call's (`: Base()` passes none), so the constructor they fit is chosen like any call's.
+        if (named) calls.push(withArguments(named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scopeOf(calls)))));
       }
     } else if (calls && ctx instanceof SelectionStatementContext && ctx.If() && ctx.If()!.symbol.text !== "if") {
       // `IF_CONSTEXPR(c) { … } else { … }`: a macro standing for `if`, called by its name, its arguments an `if`'s.

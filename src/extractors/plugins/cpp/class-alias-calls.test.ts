@@ -36,7 +36,7 @@ describe("C++ class-scope alias construction (E-651)", () => {
     const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "garage.h": GARAGE, "node.h": NODE });
     try {
       const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "garage.h" && /Engine|Base/.test(l.callName));
-      expect(links.map((l) => `${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual(["Engine -> garage.h:Engine"]);
+      expect(links.map((l) => `${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual(["Engine -> garage.h:Engine.Engine"]);
     } finally {
       await scan.done();
     }
@@ -58,7 +58,7 @@ describe("C++ class-scope alias construction (E-651)", () => {
     const library = await scanFiles({ "CMakeLists.txt": "project(league)\n", "garage.h": GARAGE.replace("using Base = Engine<T>;", "using Base = std::vector<T>;"), "node.h": NODE });
     try {
       const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "garage.h" && /Engine|Base/.test(l.callName));
-      expect(links.map((l) => `${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual(["Engine -> garage.h:Engine"]);
+      expect(links.map((l) => `${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual(["Engine -> garage.h:Engine.Engine"]);
       const std = (library.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "garage.h" && /Engine|Base|vector/.test(l.callName));
       expect(std.map((l) => l.callName)).not.toContain("vector");
     } finally {
