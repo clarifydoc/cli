@@ -648,7 +648,7 @@ export const cppSpec: RegexLangSpec = {
     markQtSlotPasses(code, fns);
   },
   extractValueFlow: (lines, analysis) => extractCFamilyValueFlow(lines, analysis, true),
-  extractLocalTypes: (body, fn) => extractCFamilyLocalTypes(body, fn.params, cppCollectionElement, cppRangeBindings),
+  extractLocalTypes: (body, fn, first) => extractCFamilyLocalTypes(body, fn.params, cppCollectionElement, cppRangeBindings, first),
   // `using Ride = Car;`, `typedef struct car car_t;`: core types a receiver declared with the alias by what it names.
   extractTypeAliases: extractCFamilyTypeAliases,
   extractLocalAliases: extractCFamilyLocalAliases,

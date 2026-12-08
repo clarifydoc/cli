@@ -126,7 +126,7 @@ export const cSpec: RegexLangSpec = {
   // `struct club *c = club_new();`: the locals a body declares, read as C++'s are.
   markLocalCalls: markLocalCallables,
   extractValueFlow: (lines, analysis) => extractCFamilyValueFlow(lines, analysis, false),
-  extractLocalTypes: (body, fn) => extractCFamilyLocalTypes(body, fn.params),
+  extractLocalTypes: (body, fn, first) => extractCFamilyLocalTypes(body, fn.params, undefined, undefined, first),
   // `using Ride = Car;`, `typedef struct car car_t;`: core types a receiver declared with the alias by what it names.
   extractTypeAliases: extractCFamilyTypeAliases,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition.

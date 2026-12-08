@@ -305,3 +305,53 @@ class Store {
     expect(links).toEqual(["17 -> 5 AMBIGUOUS"]);
   });
 });
+
+describe("C++ locals of one name in blocks apart", () => {
+  const lines = [
+    "  {",
+    "    league::Roster<int> squad;",
+    "    squad.rows();",
+    "  }",
+    "  {",
+    "    league::Table<int, int> squad;",
+    "    squad.size();",
+    "  }",
+  ];
+  it("binds each block's declaration on the lines of its block", () => {
+    expect(extractCFamilyLocalTypes(lines, [], undefined, undefined, 10)).toEqual([
+      { name: "squad", type: "league::Roster<int>", line: 11, endLine: 13 },
+      { name: "squad", type: "league::Table<int,int>", line: 15, endLine: 17 },
+    ]);
+  });
+
+  it("stays untyped where one declaration stands in the body itself", () => {
+    expect(extractCFamilyLocalTypes(["  league::Roster<int> squad;", ...lines.slice(4)], [], undefined, undefined, 10)).toEqual([{ name: "squad", type: "" }]);
+  });
+
+  it("links each block's calls through its own declaration (real-repo FP)", () => {
+    const squad = `#pragma once
+namespace league {
+template <typename K, typename V> class Table {
+ public:
+  int rows() const { return 0; }
+  int size() const { return 0; }
+};
+template <typename K> class Roster {
+ public:
+  int rows() const { return 0; }
+  int size() const { return 0; }
+};
+}
+`;
+    const test = `#include "squad.h"
+TEST(Squad, Blocks) {
+${lines.join("\n")}
+}
+`;
+    const links = buildSymbolLinks([read("squad.h", squad), read("squad_test.cc", test)])
+      .filter((l) => l.callName.startsWith("squad."))
+      .map((l) => `${l.sourceLine} -> ${l.targetSymbol}`)
+      .sort();
+    expect(links).toEqual(["5 -> Roster.rows", "9 -> Table.size"]);
+  });
+});

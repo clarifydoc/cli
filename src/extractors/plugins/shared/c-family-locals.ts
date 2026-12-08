@@ -54,7 +54,8 @@ const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
  * Primitives are left out. A name declared again with another or an unknown type (`auto x = …` the reading cannot
  * type, a structured binding, a range-for over `auto`), or shadowing a parameter of another type (`{ Brake T; … }`
  * in `Shadow(Engine T)`), is written untyped (`type: ""`): which binding a call sees cannot be told, and neither the
- * parameter nor a field of that name may answer it.
+ * parameter nor a field of that name may answer it. Where `firstLine` is given, a name declared with different types in
+ * blocks apart (`{ Squad<A> v; … } { Squad<B> v; … }`) is written once per block, with the lines it is visible on.
  */
 export function extractCFamilyLocalTypes(
   rawBodyLines: readonly string[],
@@ -63,8 +64,15 @@ export function extractCFamilyLocalTypes(
   elementOf?: (type: string, as?: "iterated" | "dereferenced") => string | null,
   /** C++: the key and value classes a declared map type states, each null when it is no class; null for a type that is no map. */
   pairOf?: (type: string) => readonly (string | null)[] | null,
+  /** The 1-based line of the body's first line: a block's bindings then state the lines they are visible on. */
+  firstLine?: number,
 ): LocalTypes {
   const bodyLines = joinSplitTypedefs(rawBodyLines);
+  // The block each typed declaration stands in (null: the body itself), by name, and the innermost block open.
+  type Block = { parent: Block | null; end?: number };
+  let block: Block | null = null;
+  let lineAt = 0;
+  const placed = new Map<string, Array<{ type: string; index: number; block: Block | null }>>();
   const seen = new Map<string, Set<string>>();
   // Per name, whether each declaration of it is a pointer (`Word* w`): the flag is written only where every one is.
   const pointerSeen = new Map<string, Set<boolean>>();
@@ -110,12 +118,15 @@ export function extractCFamilyLocalTypes(
     }
     const types = seen.get(d.name) ?? seen.set(d.name, new Set()).get(d.name)!;
     types.add(d.type!);
+    if (!outside) (placed.get(d.name) ?? placed.set(d.name, []).get(d.name)!).push({ type: d.type!, index: lineAt, block });
     if (d.calledAs === undefined) typedOtherwise.add(d.name);
     else if (!calledAs.has(d.name)) calledAs.set(d.name, d.calledAs);
     (pointerSeen.get(d.name) ?? pointerSeen.set(d.name, new Set()).get(d.name)!).add(!!d.pointer);
   };
 
-  for (const raw of bodyLines) {
+  for (const [index, raw] of bodyLines.entries()) {
+    lineAt = index;
+    if (firstLine !== undefined && index > 0) block = closeBlocks(blankCFamilyLine(bodyLines[index - 1]!), block, index - 1);
     if (!DECLARATION_HINT.test(raw) && !(mayAlias && /[{}]/.test(raw))) continue;
     const line = blankCFamilyLine(raw);
     // Block depth, and the aliases this line declares at it; those of a block this line closes end with it.
@@ -167,6 +178,7 @@ export function extractCFamilyLocalTypes(
   }
 
   const out: LocalTypes = [];
+  if (firstLine !== undefined && bodyLines.length > 0) closeBlocks(blankCFamilyLine(bodyLines[bodyLines.length - 1]!), block, bodyLines.length - 1);
   // A range-for over a name typed as a container takes its element; over a call or a field it is the linker's to read.
   const elementFroms = new Map<string, Set<string>>();
   const rangeUnknown = new Set<string>();
@@ -275,6 +287,13 @@ export function extractCFamilyLocalTypes(
     out.push({ name, type: "", aliasOf: [...heads][0]! });
   }
   for (const [name, types] of seen) {
+    if (types.size > 1 && !unknown.has(name) && !fromCalls.has(name) && !params.some((p) => p.name === name) && firstLine !== undefined) {
+      const apart = blockBindings(placed.get(name) ?? []);
+      if (apart) {
+        for (const b of apart) if (!PRIMITIVES.has(b.type.split(/[ <]/)[0]!)) out.push({ name, type: b.type, line: firstLine + b.index, endLine: firstLine + b.end });
+        continue;
+      }
+    }
     if (unknown.has(name) || types.size !== 1 || fromCalls.has(name)) {
       untold.add(name);
       continue;
@@ -292,6 +311,33 @@ export function extractCFamilyLocalTypes(
   }
   for (const name of untold) out.push({ name, type: "" });
   return out;
+}
+
+/** The innermost block open after `line` (index `index`), its braces read in order: a block it closes gets that line as its end. */
+function closeBlocks<B extends { parent: B | null; end?: number }>(line: string, block: B | null, index: number): B | null {
+  for (const c of line) {
+    if (c === "{") block = { parent: block } as B;
+    else if (c === "}" && block) {
+      block.end = index;
+      block = block.parent;
+    }
+  }
+  return block;
+}
+
+/**
+ * The bindings of one name declared in blocks apart, each with the last line of its block: every declaration stands in a
+ * closed block of its own, none inside another's. Null otherwise (a declaration in the body itself, two in one block).
+ */
+function blockBindings<B extends { parent: B | null; end?: number }>(decls: ReadonlyArray<{ type: string; index: number; block: B | null }>): Array<{ type: string; index: number; end: number }> | null {
+  if (decls.length < 2) return null;
+  const blocks = new Set<B>();
+  for (const d of decls) {
+    if (!d.block || d.block.end === undefined || blocks.has(d.block)) return null;
+    blocks.add(d.block);
+  }
+  for (const d of decls) for (let up = d.block!.parent; up; up = up.parent) if (blocks.has(up)) return null;
+  return decls.map((d) => ({ type: d.type, index: d.index, end: d.block!.end! }));
 }
 
 interface Declared {
