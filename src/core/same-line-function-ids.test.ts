@@ -42,3 +42,21 @@ describe("same-named functions on one line", () => {
     }
   });
 });
+
+describe("a nested function called on a line other functions call a namesake on", () => {
+  it("keeps the link on the caller's own nested function (real-repo FP)", async () => {
+    const scan = await scanFiles({
+      "bundle.js": [
+        "function c(a,b,d,f){return a}",
+        "function c(a,b){return b}",
+        "function league(e){function c(a,b,d,f){return a}function pick(){return c(1,2,3,4)}return pick}function cup(){return c(1,2)}",
+      ].join("\n") + "\n",
+    });
+    try {
+      const links = scan.summary.symbolLinks.filter((l) => l.callName === "c").map((l) => `${l.sourceSymbol}>${l.targetSymbol}@${l.targetLine} ${l.confidence}`).sort();
+      expect(links).toEqual(["cup>c@2 EXTRACTED", "league.pick>league.c@3 EXTRACTED"]);
+    } finally {
+      await scan.done();
+    }
+  });
+});

@@ -2214,7 +2214,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const choose = (list: Overload[], link: SymbolLink): Choice => {
     // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's. Whether
     // an argument confirms it is no part of the choice: one call that confirms it confirms the link, which stands for them all.
-    const results = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((site) => chooseAt(list, routeSite(site, link), link));
+    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const results = sites.map((site) => chooseAt(list, routeSite(site, link), link));
     if (results.length === 0) return undefined;
     const bare = (r: Choice): string => JSON.stringify(r && "unconfirmed" in r ? { ...r, unconfirmed: undefined } : r);
     const first = bare(results[0]);
@@ -2223,7 +2224,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // link, one per name and line, rests on the first call's.
     if (list[0]?.labelled && results.every((r) => r && "line" in r)) return results[0];
     // Calls that choose apart (`pack(pack(kit) + n, m)`) where the link rests on a body none of them fits: it is a tie among
-    // what they chose, never the body they all refuse.
+    // what they chose, never the body they all refuse. Only calls of one caller, and a body of the group: on a minified line
+    // other functions' calls of the name choose for themselves, and a link a scope placed on a local namesake stays there.
+    if (!list.some((o) => o.line === link.targetLine) || new Set(sites.map((s) => s.fn)).size > 1) return undefined;
     const lines = new Set<number>();
     for (const r of results) {
       if (!r || "none" in r) return undefined;
