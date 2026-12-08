@@ -37,6 +37,10 @@ export function extractCFamilyRenamingMacros(lines: readonly string[]): string[]
   }
   return [...names];
 }
+/** `using Roster =` ending its line: the aliased type is written on the lines below. */
+const MULTI_LINE_USING = /^\s*using\s+[A-Za-z_]\w*\s*(?:\[\[[^\]]*\]\]\s*)?=[^;{}]*$/;
+/** How many lines below a `MULTI_LINE_USING` head its type may take. */
+const MULTI_LINE_USING_SPAN = 4;
 /** `namespace lib = home;`, `namespace util = league::util;` — a namespace alias, not a type. */
 const NAMESPACE_ALIAS = /^\s*namespace\s+([A-Za-z_]\w*)\s*=\s*((?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)\s*;/;
 /** A class head: `class Car {`, `struct CLUB_API Car : public Base`, `typedef struct car {` — its name, if any. */
@@ -130,6 +134,13 @@ export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasIn
     if (outsideBodies && !/^\s*template\b[^;{}]*$/.test(previous)) {
       const classPath = stack.filter((s) => s.kind === "class").map((s) => s.name);
       readAliasStatement(line, classPath, i + 1, out);
+      // `using Roster =` with its type on the lines below (a few at most), read as one statement.
+      if (MULTI_LINE_USING.test(line)) {
+        let joined = line;
+        for (let k = i + 1; k < lines.length && k <= i + MULTI_LINE_USING_SPAN && !joined.includes(";"); k++) joined += ` ${blankCFamilyLine(lines[k]!).replace(/\/\/.*$/, "")}`;
+        if (/[{}]/.test(joined.slice(0, joined.indexOf(";") + 1))) joined = "";
+        if (joined.includes(";")) readAliasStatement(joined.slice(0, joined.indexOf(";") + 1), classPath, i + 1, out);
+      }
       // `typedef struct car { int speed; } car_t;` on one line.
       const whole = /^\s*typedef\s+(?:struct|union)\s+([A-Za-z_]\w*)\s*\{[^{}]*\}\s*([A-Za-z_]\w*)\s*;/.exec(line);
       const wholeName = whole && whole[1] !== whole[2] ? scoped(classPath, whole[2]!) : null;

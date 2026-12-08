@@ -25,6 +25,20 @@ using league::Car;
     ]);
   });
 
+  it("reads a using alias whose type is written on the lines below (real-repo FP)", () => {
+    expect(aliases(`namespace league {
+using FixtureList =
+    ::league::internal::Recorder<Fixture>;
+using Roster =
+    Squad<
+        Player>;
+template <class T>
+using Bench =
+    Squad<T>;
+}
+`)).toEqual(["FixtureList = ::league::internal::Recorder<Fixture>", "Roster = Squad< Player>"]);
+  });
+
   it("reads a namespace alias as a type-alias entry the linker can rewrite", () => {
     expect(aliases("namespace lib = home;\nnamespace util = league::util;\n")).toEqual([
       "lib = home",
