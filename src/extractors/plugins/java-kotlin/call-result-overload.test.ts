@@ -168,6 +168,35 @@ class Ticket {
     expect(lines).toEqual(["6 -> 5", "7 -> 5"]);
   });
 
+  it("types a chain argument by the parameters of the overload holding the call (real-repo FP)", async () => {
+    const a = await analyze("Match.java", `package league;
+interface Lineup<P> { }
+interface LineupBuilder<P> { Lineup<P> build(); }
+class Coach<P> {
+  public Coach<P> pick(Lineup<P> lineup) { return this; }
+  public Coach<P> pick(LineupBuilder<P> builder) {
+    return pick(builder.build());
+  }
+}
+`);
+    const lines = buildSymbolLinks([a]).filter((l) => /^pick$/.test(l.callName)).map((l) => `${l.sourceLine} -> ${l.targetLine} ${l.confidence}`);
+    expect(lines).toEqual(["7 -> 5 EXTRACTED"]);
+  });
+
+  it("rests a tie on a sibling, not on the overload that hands it its own parameter converted (real-repo FP)", async () => {
+    const a = await analyze("Match.java", `package league;
+interface Whistle { }
+interface Registry { <O> O get(Class<O> type); }
+class Referee {
+  Registry registry() { return null; }
+  Referee blow(Whistle whistle) { return this; }
+  Referee blow(Class<? extends Whistle> whistle) { return blow(registry().get(whistle)); }
+}
+`);
+    const lines = buildSymbolLinks([a]).filter((l) => /^blow$/.test(l.callName)).map((l) => `${l.sourceLine} -> ${l.targetLine}`);
+    expect(lines).toEqual(["7 -> 6"]);
+  });
+
   it("keeps the overload the calls on one line agree on when only one of them is unconfirmed", async () => {
     const links = await chosen(`package league;
 class Player { }

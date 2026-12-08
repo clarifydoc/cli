@@ -2220,6 +2220,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     });
   };
   /**
+   * The line of the tied overload that holds the call, where the call is its one call of the name on the line and passes, at
+   * some position, a call or chain (an untyped `.text` kind) naming the holder's own parameter of that position
+   * (`all(registry.get(type))` in `all(Class<H> type)`): that argument is the parameter converted, so the holder is not the
+   * call's. `undefined` otherwise.
+   */
+  const convertingHolder = (link: SymbolLink, lines: readonly number[]): number | undefined => {
+    if (link.sourceFile !== link.targetFile || link.sourceSymbol !== link.targetSymbol || lines.length < 2) return undefined;
+    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const site = sites.length === 1 ? sites[0]! : undefined;
+    if (!site || !lines.includes(site.fn.line)) return undefined;
+    const params = site.fn.params.filter((p) => !p.isReceiver);
+    const converts = (site.call.argKinds ?? []).some((k, i) => {
+      const name = params[i]?.name;
+      return !!name && k.startsWith(".") && (k.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(name);
+    });
+    return converts ? site.fn.line : undefined;
+  };
+  /**
    * Whether a call may reach a library's overload the project's class does not declare: the call's language says what a value
    * may be passed as (`calls.valueSupertypes`: a library parameter type is then a fact, not unknown) and the class the link
    * reached has a supertype the project does not declare.
@@ -2726,7 +2744,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const typed = link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy));
         const enclosed = typed ? new Set(list.filter((o) => o.enclosed).map((o) => o.line)) : null;
         const members = enclosed ? choice.lines.filter((l) => !enclosed.has(l)) : [];
-        const lines = members.length > 0 ? members : choice.lines;
+        let lines = members.length > 0 ? members : choice.lines;
+        // An overload handing a parameter, converted, on to a namesake (`all(Class<H> type) { all(registry.get(type)); }`):
+        // the tie is among its siblings, never the overload holding the call.
+        const holder = convertingHolder(link, lines);
+        if (holder !== undefined) lines = lines.filter((l) => l !== holder);
         if (!scoped && !lines.includes(link.targetLine)) link.targetLine = Math.min(...lines);
         if (lines.length === 1) delete link.overloadsFit;
         else {
@@ -2937,11 +2959,22 @@ function inheritedFieldWalk(ctx: LinkContext, cls: ClassInfo, file: string, name
  * receiver chain is: the declared type of the field or the declared result of the method its last hop names, read from
  * the calling function's scope. `?` where nothing declares it.
  */
-function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
   const analysis = ctx.analysisAt.get(link.sourceFile);
   const chain = analysis ? receiverChainOf(`${chainText}.x`, analysis.language) : null;
   if (!analysis || !chain || chain.length > MAX_RECEIVER_CHAIN + 1) return "?";
-  const consumer = site.cls?.name ?? "";
+  // The caller's parameters and locals are those of the overload holding the call (`add(Builder b)` beside `add(Spec s)`).
+  const outer = ctx.callAt;
+  ctx.callAt = { symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
+  try {
+    return memberKindAt(chain, site.cls?.name ?? "", analysis, link, ctx, typeKey);
+  } finally {
+    ctx.callAt = outer;
+  }
+}
+
+/** `memberKind` once the call being typed stands in `ctx.callAt`. */
+function memberKindAt(chain: ChainSegment[], consumer: string, analysis: FileAnalysis, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
   const declared = chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, consumer, chain, 0)
     ?? classCallDeclaredType(ctx, analysis, link.sourceFile, chain);
   // A result written as the method's own type parameter (`def fetch[A](id: String): A`) is bound at the call, and one
