@@ -15351,14 +15351,18 @@ function namespaceHeadMember(ctx: LinkContext, analysis: FileAnalysis, parts: st
 /**
  * The class a full package or namespace path names: the longest leading run of `names` that is the package some file
  * declares (where the language looks namespaces up from the caller's, the caller's own enclosing namespaces and
- * imported ones complete it), then the owner class that package declares at `names[k]`, its own project's first.
- * `names` holds the path's names up to and including its last owner; `k` is the owner's index, at least 1. Null when
- * no declared package bears the path out, or when it names two classes.
+ * imported ones complete it; where its imports spell declared packages relative to the enclosing ones, as Scala's
+ * do, `league.models.Table` under `package com.example` is `com.example.league.models.Table` too), then the owner
+ * class that package declares at `names[k]`, its own project's first. `names` holds the path's names up to and
+ * including its last owner; `k` is the owner's index, at least 1; `relative` says the package was completed from the
+ * caller's. Null when no declared package bears the path out, or when it names two classes.
  */
-function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: readonly string[]): { k: number; file: string } | null {
-  const relative = !!manifestFor(analysis.language as Language)?.nestedPackageLookup;
+function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: readonly string[]): { k: number; file: string; relative: boolean } | null {
+  const manifest = manifestFor(analysis.language as Language);
+  const nested = !!manifest?.nestedPackageLookup;
+  const relative = nested || (!!manifest?.singleTypeImportsShadowPackage && !manifest.importsDeclaredPackages);
   const own = relative ? analysis.packageName?.split(".") ?? [] : [];
-  const roots = relative ? [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...analysis.imports.filter((i) => i.isNamespace).map((i) => i.source)] : [""];
+  const roots = relative ? [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...(nested ? analysis.imports.filter((i) => i.isNamespace).map((i) => i.source) : [])] : [""];
   const byFile = analysisByFileOf(ctx);
   for (let k = names.length - 1; k >= 1; k--) {
     const owner = names[k]!;
@@ -15369,7 +15373,7 @@ function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: reado
     if (declaring.length === 0) continue;
     const near = declaring.filter((f) => ctx.projectOf.get(f) === analysis.projectId);
     const files = near.length > 0 ? near : declaring;
-    return files.length === 1 ? { k, file: files[0]! } : null;
+    return files.length === 1 ? { k, file: files[0]!, relative: byFile.get(files[0]!)?.packageName !== qualifier } : null;
   }
   return null;
 }
@@ -15396,8 +15400,8 @@ function packagePathMember(ctx: LinkContext, analysis: FileAnalysis, parts: stri
   const owner = packagePathOwner(ctx, analysis, parts.slice(0, -1));
   const link = owner ? classNameMember(ctx, analysis, analysis.filePath, parts.slice(owner.k), mkLink, line, undefined, undefined, [owner.file]) : null;
   // A path written from the root (`com.example.league.Fixtures.open`) whose leading run a file declares as its package is as certain
-  // as an import of the class (`writtenFromRoot`).
-  if (link?.confidence !== "INFERRED" || link.strategy !== "class-name" || !writtenFromRoot(ctx, analysis, sourceSymbol, parts[0]!)) return link;
+  // as an import of the class (`writtenFromRoot`); one completed from the caller's package stays a guess.
+  if (link?.confidence !== "INFERRED" || link.strategy !== "class-name" || owner!.relative || !writtenFromRoot(ctx, analysis, sourceSymbol, parts[0]!)) return link;
   return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
 }
 

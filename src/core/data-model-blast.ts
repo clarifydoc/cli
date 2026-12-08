@@ -16,7 +16,7 @@ import { bareSupertypeName, sameTypeSpace } from "./typed-receivers.js";
 import type { ClassIndex } from "../types/project.js";
 import { ormOf } from "./entity-graph.js";
 import { SYNTHETIC_ENTITY } from "../extractors/entities/base.js";
-import { pluginFor } from "../extractors/registry.js";
+import { declaresSchemaTypes, manifestFor, pluginFor } from "../extractors/registry.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { hasMarker, markersOf } from "./markers.js";
 
@@ -72,6 +72,60 @@ export function splitTypeRepresentatives(analyses: FileAnalysis[], bySymbol = fa
  * depends on the component graph, type blast depends on type references.
  */
 
+/**
+ * The package a reference writes its type through (`TypeReference.rawType` `com.example.league.Fixtures` gives
+ * `com.example.league`): its leading run of two or more lowercase names, or undefined when it writes none.
+ */
+function writtenPackage(ref: TypeReference): string | undefined {
+  const raw = ref.rawType;
+  if (!raw || raw === ref.typeName || !raw.includes(".")) return undefined;
+  const names: string[] = [];
+  for (const name of raw.split(".")) {
+    if (!/^[a-z][a-z0-9_]*$/.test(name)) break;
+    names.push(name);
+  }
+  return names.length >= 2 ? names.join(".") : undefined;
+}
+
+/**
+ * The candidates (`fileOf` gives each one's file) a reference written through a package (`writtenPackage`) can mean:
+ * those declared in that package, or in one it ends (a path written relative to an enclosing package); else none of the
+ * source's type space that declares another package (the path names a library's class, or one generated into a package
+ * no file declares, never such a project namesake), and once one is ruled out no other language's namesake either, only
+ * a schema the type may be generated from (`declaresSchemaTypes`). A reference written without a package, or from a
+ * language whose files declare none (`importsDeclaredPackages` / `importsNamePackages`), keeps them all.
+ */
+function inWrittenPackage<T>(
+  ref: TypeReference,
+  source: FileAnalysis,
+  candidates: readonly T[],
+  fileOf: (candidate: T) => string,
+  byFile: ReadonlyMap<string, FileAnalysis>,
+): readonly T[] {
+  const pkg = writtenPackage(ref);
+  if (!pkg || candidates.length === 0) return candidates;
+  const manifest = manifestFor(source.language);
+  if (!manifest?.importsDeclaredPackages && !manifest?.importsNamePackages) return candidates;
+  const declared = (c: T): string | undefined => {
+    const a = byFile.get(fileOf(c));
+    return a ? a.packageName ?? a.declaredNamespace : undefined;
+  };
+  const inPackage = candidates.filter((c) => {
+    const ns = declared(c);
+    return !!ns && (ns === pkg || ns.endsWith(`.${pkg}`));
+  });
+  if (inPackage.length > 0) return inPackage;
+  const inSpace = (c: T): boolean => {
+    const a = byFile.get(fileOf(c));
+    return !!a && sameTypeSpace(source.filePath, source.language, a.filePath, a.language);
+  };
+  const kept = candidates.filter((c) => !inSpace(c) || !declared(c));
+  if (kept.length === candidates.length) return candidates;
+  // A class of the source's own language was ruled out: another language's namesake is no likelier, a schema the type
+  // may be generated from (an OpenAPI or protobuf message) still is.
+  return kept.filter((c) => inSpace(c) || declaresSchemaTypes(byFile.get(fileOf(c))?.language));
+}
+
 export function aggregateTypeBlast(
   analyses: FileAnalysis[],
   importIndex: ImportIndex = buildImportIndex(analyses),
@@ -124,12 +178,14 @@ export function aggregateTypeBlast(
   // caller — see the default param above.)
   type ResolvedRef = TypeReference & { resolvedTargetFile: string };
   const resolved: ResolvedRef[] = [];
+  const byFile = new Map(analyses.map((a) => [a.filePath, a]));
 
   for (const a of analyses) {
     for (const ref of a.typeReferences ?? []) {
-      // A private class is no candidate of another file's reference.
+      // A private class is no candidate of another file's reference; a type written through its package is that package's.
       const named = nameToFiles.get(ref.typeName);
-      const candidates = privateTypes.size === 0 ? named : named?.filter((f) => f === ref.sourceFile || !privateTypes.has(`${f}::${ref.typeName}`));
+      const visible = privateTypes.size === 0 ? named : named?.filter((f) => f === ref.sourceFile || !privateTypes.has(`${f}::${ref.typeName}`));
+      const candidates = visible && inWrittenPackage(ref, a, visible, (f) => f, byFile);
       if (!candidates || candidates.length === 0) continue;
 
       let targetFile: string;
@@ -414,6 +470,7 @@ export function buildClassGraph(
   const edgeMap = new Map<string /* "src→tgt" */, ClassGraphEdge>();
   const files = new Set(analyses.map((a) => a.filePath));
   const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));
+  const analysisOf = new Map(analyses.map((a) => [a.filePath, a]));
   /** The file takes the name from a package or the standard library, by an import that names no project file. */
   const importedExternally = (file: string, name: string): boolean => {
     const source = importIndex.sourceFor(file, name);
@@ -426,8 +483,9 @@ export function buildClassGraph(
       // Those edges would re-add the node pass 1 deliberately skipped, and the
       // SQL type nodes with them, so the reference is dropped whole.
       if (ref.sourceClass && synthetic?.has(ref.sourceClass)) continue;
-      // Resolve the target FIRST so we know whether to draw an edge at all.
-      const candidates = localByName.get(ref.typeName) ?? [];
+      // Resolve the target FIRST so we know whether to draw an edge at all. A type written through its package
+      // (`com.example.league.Fixtures.open()`) is that package's class, or a library's.
+      const candidates = inWrittenPackage(ref, a, localByName.get(ref.typeName) ?? [], (id) => nodeIndex.get(id)?.filePath ?? "", analysisOf);
       let targetId: string;
       // A supertype the class index keys by its simple name (a nested `Outer::Inner` keeps the name match below).
       const inherits = !!ref.sourceClass && (ref.usageKind === "extends" || ref.usageKind === "implements")

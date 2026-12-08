@@ -51,4 +51,32 @@ describe("Scala: a call through a full package path", () => {
       await s.done();
     }
   }, 120_000);
+
+  it("reads a path written from an enclosing package (chained package clauses) as that package's class", async () => {
+    const s = await scanFiles({
+      "build.sbt": 'name := "league"\n',
+      "src/main/scala/com/example/league/models/Table.scala":
+        "package com.example.league.models\n\nobject Table {\n  def rank(n: Int): Int = n\n}\nobject Standings {\n  def top(n: Int): Int = n\n}\n",
+      "src/main/scala/com/example/cars/Table.scala": "package com.example.cars\n\nobject Table {\n  def rank(n: Int): Int = n + 1\n}\n",
+      "src/main/scala/com/example/cars/Referee.scala": [
+        "package com.example",
+        "package cars",
+        "",
+        "class Referee {",
+        "  def relative(): Int = league.models.Table.rank(2)",
+        "  def unique(): Int = league.models.Standings.top(2)",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    try {
+      const links = (s.summary.symbolLinks ?? []) as unknown as L[];
+      const at = (line: number) => links.filter((l) => l.sourceFile.endsWith("cars/Referee.scala") && l.sourceLine === line);
+      const models = "src/main/scala/com/example/league/models/Table.scala";
+      expect(at(5)).toEqual([expect.objectContaining({ targetFile: models })]);
+      expect(at(6)).toEqual([expect.objectContaining({ targetFile: models })]);
+    } finally {
+      await s.done();
+    }
+  }, 120_000);
 });

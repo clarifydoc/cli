@@ -16,6 +16,7 @@ import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { classEncloses } from "./class-nesting.js";
 import { dropShadowed } from "../extractors/shared/type-ref-helpers.js";
 import { declaredSupertypes } from "./typed-receivers.js";
+import { manifestFor } from "../extractors/registry.js";
 
 /**
  * Walk a FileAnalysis and emit TypeReferences for every type-position usage
@@ -176,9 +177,32 @@ export function parseAnnotation(typeStr: string | null | undefined, language: La
 // call in the per-file × per-method hot path.
 //   DOT_CALL    — `Class.method(...)` (JS/Py/Ruby/...)
 //   COLON_CALL  — `Class::method(...)` (Perl/C++/PHP) preserving full namespace
-// One-level chains only — `Foo.Bar.baz` is more often an instance chain.
+// One-level chains only — `Foo.Bar.baz` is more often an instance chain — but a class written through its
+// package (`com.example.league.Fixtures.open`, `packagePathClass`) is read where the language declares packages.
 const DOT_CALL = /^([A-Z][A-Za-z0-9_]*)\.[A-Za-z_]/;
 const COLON_CALL = /^((?:[A-Z][A-Za-z0-9_]*)(?:::[A-Z][A-Za-z0-9_]*)*?)::[A-Za-z_]/;
+const PACKAGE_NAME = /^[a-z][a-z0-9_]*$/;
+const CAPITALIZED = /^[A-Z][A-Za-z0-9_]*$/;
+
+/**
+ * `com.example.league.Fixtures.Kickoff.open` (a call written through a package of two or more lowercase names, where the
+ * language's files declare their package): the class the path names before its member, its last class name
+ * (`Kickoff`), and that path as written (`com.example.league.Fixtures.Kickoff`), which the class graph resolves in the
+ * written package. A capitalized name with no lowercase letter after a class is a constant (`Fixtures.MAX.get`), so
+ * the class is the last one with a lowercase letter, or the first capitalized name when none has one (`UUID`).
+ */
+function packagePathClass(name: string): { typeName: string; rawType: string } | null {
+  const segments = name.split(".");
+  let k = 0;
+  while (k < segments.length && PACKAGE_NAME.test(segments[k]!)) k++;
+  if (k < 2) return null;
+  let end = k;
+  while (end < segments.length - 1 && CAPITALIZED.test(segments[end]!)) end++;
+  if (end === k) return null;
+  let at = end - 1;
+  while (at > k && !/[a-z]/.test(segments[at]!)) at--;
+  return { typeName: segments[at]!, rawType: segments.slice(0, at + 1).join(".") };
+}
 
 /**
  * A `Class.method(…)` or `Class::method(…)` call references `Class`; emitted
@@ -196,11 +220,14 @@ function emitClassMethodCallRefs(
 ): void {
   if (!calls || calls.length === 0) return;
   const seen = new Set<string>();
+  const manifest = manifestFor(language);
+  const packaged = !!(manifest?.importsDeclaredPackages || manifest?.importsNamePackages);
   for (const call of calls) {
     if (!call.name) continue;
     const dotMatch = call.name.match(DOT_CALL);
     const colonMatch = call.name.match(COLON_CALL);
-    const typeName = dotMatch?.[1] ?? colonMatch?.[1];
+    const byPackage = !dotMatch && !colonMatch && packaged ? packagePathClass(call.name) : null;
+    const typeName = dotMatch?.[1] ?? colonMatch?.[1] ?? byPackage?.typeName;
     if (!typeName) continue;
     if (isBuiltinType(typeName, language)) continue;
 
@@ -211,7 +238,7 @@ function emitClassMethodCallRefs(
     seen.add(key);
 
     const ref: TypeReference = {
-      rawType: typeName,
+      rawType: byPackage?.rawType ?? typeName,
       typeName,
       usageKind: "instantiation",
       sourceFile: filePath,
