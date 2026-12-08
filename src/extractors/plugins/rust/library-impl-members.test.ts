@@ -8,7 +8,8 @@ import type { ProjectAnalysis } from "../../../types/analysis.js";
 
 /**
  * A project `impl` of a library type (`impl Badge for String`) adds members to that type's values, never to an
- * `Option` or `Result` wrapping one: `Option<String>`'s `as_ref()` is the wrapper's own method.
+ * `Option` or `Result` wrapping one (`Option<String>`'s `as_ref()` is the wrapper's own method), and never to a path's last
+ * name that only shares a field's name (`garages::owner`).
  */
 const FILES: Record<string, string> = {
   "Cargo.toml": `[package]
@@ -47,6 +48,10 @@ impl Garage {
         let crest = self.owner.crest();
         format!("{:?} {}", nick, crest)
     }
+
+    pub fn column(&self) -> String {
+        garages::owner.crest()
+    }
 }
 `,
 };
@@ -74,6 +79,10 @@ describe("Rust members of a library type's project impl", () => {
 
   it("never reaches the wrapped type's impl through an Option field", () => {
     expect(linksOf("Garage.label", "nickname.as_ref")).toEqual([]);
+  });
+
+  it("never types a path's last name by the caller's field of that name", () => {
+    expect(linksOf("Garage.column", "owner.crest")).toEqual([]);
   });
 
   it("reaches the impl from a field of the type itself", () => {

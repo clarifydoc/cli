@@ -12416,8 +12416,9 @@ function resolveThroughDeclaredType(
     const collection = collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, leafName, mkLink);
     if (collection) return collection;
     // A receiver declared with a library type (`text: String`, a `title: String` field): the member a project
-    // extension of that type, or of a library supertype of it, declares.
-    const library = libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver);
+    // extension of that type, or of a library supertype of it, declares. A name cut from a longer path
+    // (`CallInfo.receiverCut`: `table::status.eq` named `status.eq`) has a head that is no binding of the caller's.
+    const library = call.receiverCut ? null : libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver);
     const member = library ? libraryTypeMember(ctx, analysis, sourceFile, library, leafName) : null;
     return member ? mkLink(member.file, member.symbol, member.line, "INFERRED", "injection") : null;
   }
