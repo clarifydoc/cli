@@ -2197,7 +2197,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (results.every((r) => bare(r) === first)) return results.find((r) => !(r && "unconfirmed" in r)) ?? results[0];
     // Calls whose labels each choose a body (`Part(latitude: a, precision: p)` beside `Part(longitude: b, precision: p)`): the
     // link, one per name and line, rests on the first call's.
-    return list[0]?.labelled && results.every((r) => r && "line" in r) ? results[0] : undefined;
+    if (list[0]?.labelled && results.every((r) => r && "line" in r)) return results[0];
+    // Calls that choose apart (`pack(pack(kit) + n, m)`) where the link rests on a body none of them fits: it is a tie among
+    // what they chose, never the body they all refuse.
+    const lines = new Set<number>();
+    for (const r of results) {
+      if (!r || "none" in r) return undefined;
+      for (const l of "line" in r ? [r.line] : r.lines) lines.add(l);
+    }
+    return lines.has(link.targetLine) ? undefined : { tie: lines.size, lines: [...lines].sort((a, b) => a - b) };
   };
   /** A field the caller's class inherits, typed from the ancestor that declares it (no context, no inherited field). */
   const inheritedOf = (file: string): ((cls: ClassInfo, name: string) => string | undefined) | undefined => (ctx ? inheritedFieldOf(ctx, file) : undefined);

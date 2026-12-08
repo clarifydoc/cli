@@ -273,3 +273,35 @@ void open_gates() {
     expect(links).toEqual(["3 -> 7", "4 -> 8"]);
   });
 });
+
+describe("C++ calls of one name on one line that choose apart", () => {
+  it("rest their link on a tie among their choices, not on a body neither fits (real-repo FP)", () => {
+    const pack = `#pragma once
+namespace league {
+struct Kit {};
+struct Bag {};
+inline Bag pack(const Kit& k) { return Bag(); }
+inline Bag pack(const Bag& b, int n) { return b; }
+template <template <typename, int> class Box, typename T, int N>
+inline Bag pack(
+    const Box<const T, N>& box,
+    int n
+#if defined(LEAGUE_WIDE)
+    , int wide
+#endif
+    ) { return Bag(); }
+class Store {
+ public:
+  Bag prepare(int n) { return pack(pack(kit_) + size_, n); }
+ private:
+  Kit kit_;
+  int size_;
+};
+}  // namespace league
+`;
+    const links = buildSymbolLinks([read("pack.h", pack)])
+      .filter((l) => l.callName === "pack")
+      .map((l) => `${l.sourceLine} -> ${l.targetLine} ${l.confidence}`);
+    expect(links).toEqual(["17 -> 5 AMBIGUOUS"]);
+  });
+});
