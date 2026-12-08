@@ -56,6 +56,13 @@ describe("C and C++ locals", () => {
     ]);
   });
 
+  it("types a declaration whose last template argument ends in parentheses (real-repo FP)", () => {
+    expect(locals(`
+  league::Table<int, decltype(Rank)*> table(&Rank);
+  Garage<Car, decltype(park)&> garage;
+`)).toEqual(["table: league::Table<int,decltype(Rank)*>", "garage: Garage<Car,decltype(park)&>"]);
+  });
+
   it("reads several declarators, range-for, catch and a condition's declaration", () => {
     expect(locals(`
   Car a, *b = make(), c(3);

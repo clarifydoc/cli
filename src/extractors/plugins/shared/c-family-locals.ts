@@ -28,9 +28,9 @@ const CASTS = /^(?:std\s*::\s*)?(?:static_cast|dynamic_cast|reinterpret_cast|con
 const LOCAL_ALIAS = /^(\s*(?:[{}]\s*)*)(?:using\s+([A-Za-z_]\w*)\s*=\s*(?:typename\s+)?([^;{}]+);|typedef\s+((?:(?:const|struct|class)\s+)*[A-Za-z_][\w:]*(?:<[^;{}]*>)?(?:::\w+)*)\s*(?:[*&]\s*)?([A-Za-z_]\w*)\s*;)/;
 /**
  * A line that may declare: a type's last word or template argument (`Squad<Coach, 2>`, a number closing it too) before a
- * declarator's name.
+ * declarator's name; or template arguments whose last one ends in parentheses (`Bay<int, decltype(cmp)*> bay`).
  */
-const DECLARATION_HINT = /\w[\s*&>]+[A-Za-z_[]/;
+const DECLARATION_HINT = /\w[\s*&>]+[A-Za-z_[]|\)[\s*&]*>[\s*&>]*[A-Za-z_[]/;
 /** Statements a body opens that hold a declaration in their parentheses: `for (Club* c : clubs)`, `catch (const Foul& f)`. */
 const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
 
