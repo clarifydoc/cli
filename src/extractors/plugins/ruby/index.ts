@@ -1318,7 +1318,7 @@ const RELATION_ASSIGN_RE = /^\s*@[a-z_]\w*\s*(?:\|\|)?=\s*((?:Current|@?[a-z_]\w
 const ALL_CAPS_CONSTANT_RE = /^[A-Z][A-Z\d_]+$/;
 
 /** What follows `.delete` when it is given a key: `(:fans)`, ` :fans`, ` "fans"`, ` key`. */
-const RUBY_DELETE_ARGUMENT_RE = /^(?:\(\s*[^)\s]|[ \t]+(?!(?:if|unless|and|or|then|do|while|until|rescue)\b)[:"'\w@])/;
+const RUBY_DELETE_ARGUMENT_RE = /^(?:\(\s*[^)\s]|[ \t]+(?!(?:if|unless|while|until|and|or|not|do|then|rescue|ensure|end|in|when|else|elsif)\b)[:"'\w@])/;
 
 function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] = []): DataSourceInfo[] {
   const out: DataSourceInfo[] = [];
@@ -1367,7 +1367,9 @@ function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] =
       if (!isArQueryMethod(method) && !AR_WRITE_METHODS.has(method)) continue;
       const chained = receiver.includes(".");
       // `options.delete(:fans)`: a record's own `delete` takes no argument, a Hash's takes the key.
-      if (!chained && method === "delete" && RUBY_DELETE_ARGUMENT_RE.test(line.slice(m.index! + m[0]!.length))) continue;
+      // A local or ivar assigned an association chain (`players = club.players`) is a
+      // collection proxy, whose `delete(record)` takes an argument and writes.
+      if (!chained && method === "delete" && RUBY_DELETE_ARGUMENT_RE.test(line.slice(m.index! + m[0]!.length)) && !localChainBefore(lines, i, receiver)) continue;
       // A local holding a relation (`scope = Current.account.contacts` … `scope.find(id)`):
       // the row names the chain it was assigned, which the association join resolves.
       if (!chained && !AR_WRITE_METHODS.has(method)) {

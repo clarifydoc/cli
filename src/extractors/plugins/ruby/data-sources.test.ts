@@ -351,4 +351,24 @@ describe("rubySpec.extractDataSources — receivers that only look like models (
       end
     `, ["FAQ"])).toEqual(["club.delete -", "FAQ.where FAQ"]);
   });
+
+  it("keeps a delete on a collection proxy held in a local or ivar", () => {
+    expect(rows(`
+      def drop(club)
+        players = club.players
+        players.delete(Player.find(1))
+        @squad = @club.players
+        @squad.delete(Player.find(2))
+      end
+    `).filter((r) => r.includes(".delete"))).toEqual(["players.delete -", "@squad.delete -"]);
+  });
+
+  it("keeps an argument-less delete followed by a keyword", () => {
+    expect(rows(`
+      def clean(match)
+        if match.stale? then match.delete else match.touch end
+        matches.each do |m| m.delete end
+      end
+    `).filter((r) => r.includes(".delete"))).toEqual(["match.delete -", "m.delete -"]);
+  });
 });
