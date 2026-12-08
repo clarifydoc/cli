@@ -830,14 +830,6 @@ export function buildSymbolLinks(
       const declared = new Set<string>();
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
-      // Overloads of one class (`update(int)` beside `update(String)`) are told apart by their ids too: two of them
-      // reaching one callee are two calls.
-      if (a && !twins && manifestFor(a.language as Language)?.overloadedMembers) {
-        for (const c of a.classes) {
-          const names = new Set<string>();
-          if (c.methods.some((m) => names.size === names.add(m.name).size)) { twins = true; break; }
-        }
-      }
       // Two classes of one name that both declare a member of one name, each nested in a function of another name (a `Fan` in
       // each of two test functions): their methods only, never the callers of a class that holds a local type of the name per overload.
       const names = a && !twins ? twinNestedClasses(a) : new Set<string>();

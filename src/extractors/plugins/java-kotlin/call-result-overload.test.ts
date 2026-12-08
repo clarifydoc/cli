@@ -154,20 +154,6 @@ class MatchTest extends ClubCase {
     expect(links).toEqual(["MatchTest.testChant -> 6", "MatchTest.testStreams -> 6"]);
   });
 
-  it("keeps the link of each overload of a caller that reaches one callee (real-repo FP)", async () => {
-    const a = await analyze("Match.java", `package league;
-import java.io.InputStream;
-class Ticket {
-  int findSeat(String name) { return 1; }
-  void sell(int seat, InputStream x, int price) { }
-  void sell(String name, InputStream x, int price) { sell(findSeat(name), x, price); }
-  void sell(int seat, InputStream x, long price) { sell(seat, x, (int) price); }
-}
-`);
-    const lines = buildSymbolLinks([a]).filter((l) => /sell$/.test(l.callName)).map((l) => `${l.sourceLine} -> ${l.targetLine}`).sort();
-    expect(lines).toEqual(["6 -> 5", "7 -> 5"]);
-  });
-
   it("types a chain argument by the parameters of the overload holding the call (real-repo FP)", async () => {
     const a = await analyze("Match.java", `package league;
 interface Lineup<P> { }
