@@ -1971,9 +1971,12 @@ function plainParamType(type: string): string {
   return type.trim().replace(/\?$/, "");
 }
 
-/** A member's name with the labels its parameters are called by (`isLive(id)`): what tells a requirement's body from an overload. */
+/**
+ * A member's name with the labels and written types of its parameters (`isLive(id:String)`): what tells a requirement's
+ * body from an overload (`save<T>(_: (Ctx) -> T)` beside a requirement `save(_: (Ctx) -> Void)` is another member).
+ */
 function memberSignature(fn: FunctionInfo): string {
-  return `${fn.name}(${fn.params.filter((p) => !p.isReceiver).map((p) => p.argumentLabel ?? p.name).join(",")})`;
+  return `${fn.name}(${fn.params.filter((p) => !p.isReceiver).map((p) => `${p.argumentLabel ?? p.name}:${(p.typeAsWritten ?? p.type ?? "").replace(/\s+/g, "")}`).join(",")})`;
 }
 
 /** The signatures of the members an `extension` part of interface `iface` in the same file declares: the bodies of its requirements. */

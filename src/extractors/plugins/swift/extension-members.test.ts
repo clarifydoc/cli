@@ -60,6 +60,18 @@ public class LeagueFixture: TextFixture, MediaFixture {
 public class CupFixture: LeagueFixture {
 }
 `,
+  "Sources/LeagueKit/Archive.swift": `import Foundation
+
+public protocol Archive {
+    func keep(_ block: @escaping (String) -> Void, completion: (() -> Void)?)
+}
+
+public extension Archive {
+    func keep<T>(_ block: @escaping (String) -> T, completion: ((T) -> Void)?) {
+        keep({ _ in }, completion: nil)
+    }
+}
+`,
   "Sources/LeagueShared/String+Club.swift": `import Foundation
 
 extension String {
@@ -128,6 +140,10 @@ class Board {
         let button = UIButton()
         button.pinToPitch()
         return (nickname?.nonEmptyClubName() ?? "") + text.statLine()
+    }
+
+    func archive(store: Archive) {
+        store.keep({ _ in }, completion: nil)
     }
 
     func referee(ref: Referee) -> Bool {
@@ -206,6 +222,13 @@ describe("Swift members from extensions", () => {
     expect(linksOf("Board.referee", "ref.isLive")).toEqual(["Sources/LeagueApp/Decoy.swift:4 Referee.isLive INFERRED injection"]);
   });
 
+  it("keeps a generic extension overload apart from the requirement it shares labels with", () => {
+    // The requirement takes a `Void` closure, the extension's overload a generic one: two members, so the call is a tie.
+    expect(linksOf("Board.archive", "store.keep")).toEqual([
+      "Sources/LeagueKit/Archive.swift:8 Archive.keep(@escaping(String)->T,((T)->Void)?) AMBIGUOUS injection",
+    ]);
+  });
+
   it("reaches an extension of a library superclass from a library subclass", () => {
     expect(linksOf("Board.caption", "banner.trimTrophyLines")).toEqual([
       "Sources/LeagueShared/NSAttributedString+Trophy.swift:4 NSAttributedString.trimTrophyLines INFERRED injection",
@@ -233,11 +256,11 @@ describe("Swift members from extensions", () => {
   });
 
   it("types a local bound to a bare call of the caller's own method", () => {
-    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:41 Scoreboard.paint INFERRED injection"]);
+    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:45 Scoreboard.paint INFERRED injection"]);
   });
 
   it("types a local bound to the caller's own method that shares its name with a property", () => {
-    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:41 Scoreboard.paint INFERRED injection"]);
+    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:45 Scoreboard.paint INFERRED injection"]);
   });
 
   it("states the library superclasses of Foundation and UIKit classes nearest first", () => {
