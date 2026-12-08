@@ -1,7 +1,7 @@
 /**
  * A route whose handler is a bare name, where the file declares that name inside more than one function: the
  * route's handler link and its `routeMap` row name the function the route's line reaches (an app factory's own
- * inner function, or the top-level one for a route at the top level), never a namesake nested in another function.
+ * inner function, or the top-level one for a route at the top level), not a namesake nested in another function.
  */
 import { describe, it, expect } from "vitest";
 import { mkdtemp, writeFile } from "node:fs/promises";
