@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { rubySpec } from "./index.js";
+import type { ClassInfo } from "../../../types/analysis.js";
 
 /** Run the spec's ActiveRecord data-source extractor over a Ruby snippet. */
 function dbSources(src: string) {
@@ -311,5 +312,43 @@ describe("rubySpec — Net::HTTP URI wrappers and Faraday bases", () => {
       { client: "conn", scope: "file", base: { kind: "env", key: "LEAGUE_URL", fallback: "http://localhost:3000" } },
     ]);
     expect(rubySpec.extractDataSources?.(lines, []).filter((d) => d.kind === "api-call")).toMatchObject([{ name: "get", target: "/clubs", client: "conn" }]);
+  });
+});
+
+describe("rubySpec.extractDataSources — receivers that only look like models (real-repo FP)", () => {
+  const rows = (src: string, classes: string[] = []) =>
+    (rubySpec.extractDataSources?.(src.split("\n"), classes.map((name) => ({ name, line: 1, endLine: 99, extends: null, implements: [], methods: [], properties: [], decorators: [] }) as unknown as ClassInfo)) ?? [])
+      .filter((d) => d.kind === "database").map((d) => `${d.name} ${d.entity ?? "-"}`);
+
+  it("reads no table from a Sorbet `T.` call, an ALL-CAPS constant or a Hash `delete`", () => {
+    expect(rows(`
+      class Club < ApplicationRecord
+        extend T::Sig
+        LIMITS = [1, 2].freeze
+        sig { params(fan: T.all(Player, Referee)).returns(T.any(Player, NilClass)) }
+        def lookup(fan)
+          Player.where(id: fan.id)
+        end
+
+        def tidy(options)
+          LIMITS.any?
+          LIMITS.find { |l| l > 1 }
+          options.delete(:fans)
+          options.delete "fans"
+          Match.find(1)
+        end
+      end
+    `)).toEqual(["Player.where Player", "Match.find Match"]);
+  });
+
+  it("keeps a record's own argument-less delete and a model declared in the file", () => {
+    expect(rows(`
+      class FAQ < ApplicationRecord
+      end
+      def purge(club)
+        club.delete
+        FAQ.where(open: true)
+      end
+    `, ["FAQ"])).toEqual(["club.delete -", "FAQ.where FAQ"]);
   });
 });

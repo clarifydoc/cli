@@ -1005,6 +1005,8 @@ const NON_MODEL_CONSTANTS = new Set([
   "Set", "Logger", "URI", "Base64", "Digest", "OpenStruct", "Thread", "Mutex",
   "Process", "ENV", "GC", "Random", "Marshal", "Regexp", "Range", "Comparable",
   "Enumerable", "Module", "Class", "Proc", "Method", "Symbol", "NilClass",
+  // Sorbet's runtime module: `T.all(Club, Match)` names types, never a table.
+  "T",
 ]);
 
 /**
@@ -1312,6 +1314,12 @@ function localChainBefore(lines: string[], i: number, local: string): string | n
  */
 const RELATION_ASSIGN_RE = /^\s*@[a-z_]\w*\s*(?:\|\|)?=\s*((?:Current|@?[a-z_]\w*|[A-Z]\w*(?:::[A-Z]\w*)*)(?:\.[a-z_]\w*)*\.[a-z_]\w*s)\s*$/;
 
+/** An ALL-CAPS constant name (`LIMITS`, `DEFAULT_TABS`). */
+const ALL_CAPS_CONSTANT_RE = /^[A-Z][A-Z\d_]+$/;
+
+/** What follows `.delete` when it is given a key: `(:fans)`, ` :fans`, ` "fans"`, ` key`. */
+const RUBY_DELETE_ARGUMENT_RE = /^(?:\(\s*[^)\s]|[ \t]+(?!(?:if|unless|and|or|then|do|while|until|rescue)\b)[:"'\w@])/;
+
 function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] = []): DataSourceInfo[] {
   const out: DataSourceInfo[] = [];
   const seen = new Set<string>();
@@ -1330,6 +1338,8 @@ function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] =
       const method = m[2]!;
       const bare = receiver.split("::").pop()!;
       if (NON_MODEL_CONSTANTS.has(bare)) continue;
+      // `LIMITS.any?`: an ALL-CAPS constant holds a value; it is a model only where a class of that name is declared in this file.
+      if (ALL_CAPS_CONSTANT_RE.test(bare) && !classes.some((c) => c.name.split("::").pop() === bare)) continue;
       if (!isArQueryMethod(method)) continue;
       const name = `${receiver}.${method}`;
       const key = `${name}@${i + 1}`;
@@ -1356,6 +1366,8 @@ function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] =
       // `@message.save!` — an instance write is no query method, but persists.
       if (!isArQueryMethod(method) && !AR_WRITE_METHODS.has(method)) continue;
       const chained = receiver.includes(".");
+      // `options.delete(:fans)`: a record's own `delete` takes no argument, a Hash's takes the key.
+      if (!chained && method === "delete" && RUBY_DELETE_ARGUMENT_RE.test(line.slice(m.index! + m[0]!.length))) continue;
       // A local holding a relation (`scope = Current.account.contacts` … `scope.find(id)`):
       // the row names the chain it was assigned, which the association join resolves.
       if (!chained && !AR_WRITE_METHODS.has(method)) {
