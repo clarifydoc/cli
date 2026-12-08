@@ -4332,7 +4332,7 @@ interface LinkMemos {
   /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
   typeParameterNames?: Map<string, ReadonlySet<string>>;
   /** `libraryTypeParts`: the `extension` parts of each type no file of its family declares outright, by family and name. */
-  libraryTypeParts?: Map<string, Array<{ file: string; cls: ClassInfo }>>;
+  libraryTypeParts?: Map<string, Array<{ file: string; cls: ClassInfo; methods: FunctionInfo[] }>>;
   /** `companionClasses` results by file and name. */
   companionClasses?: Map<string, ClassInfo[]>;
   /** Per class (`memberKey`), its properties marked `embedded` (a Go struct's promoted members): built on first ask. */
@@ -9558,7 +9558,7 @@ function resolveCallToDefinitionBody(
       const dot = sourceSymbol.lastIndexOf(".");
       const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
       const point = held ? returnedMemberPoint(ctx, statedFactory.file, statedFactory.def, held, consumer) : null;
-      const link = point ? linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink) : null;
+      const link = point ? linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink, callFit(call)) : null;
       if (link) return link;
     }
   } else if (
@@ -12311,7 +12311,7 @@ function resolveThroughDeclaredType(
         hits.push({ typeName: declaredTypeName(ctx, typeFile, name), typeFile, member: "", consumer });
       }
     }
-    return hits.length === 1 ? linkThroughPoint(ctx, analysis, sourceFile, hits[0]!, leafName, mkLink) : null;
+    return hits.length === 1 ? linkThroughPoint(ctx, analysis, sourceFile, hits[0]!, leafName, mkLink, callFit(call)) : null;
   }
 
   if (call.receiverType || call.receiverQualifier) {
@@ -12374,7 +12374,7 @@ function resolveThroughDeclaredType(
       consumer,
     };
     if (call.receiverQualifier) point.qualifier = call.receiverQualifier;
-    const linked = linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink);
+    const linked = linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink, callFit(call));
     if (linked && (pathCall || (imported && isPathCall(analysis, call))) && linked.strategy === "injection") {
       return { ...linked, strategy: "class-name", relation: relationForStrategy("class-name") };
     }
@@ -12390,7 +12390,7 @@ function resolveThroughDeclaredType(
     const bound = (argTypes ? genericHeadChainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, from, argTypes, element === true) : null)
       ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from, ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) }, 0);
     const p = bound ? walkChain(ctx, bound, receiver.slice(1), false, undefined, analysis.language) : null;
-    const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink) : null;
+    const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink, callFit(call)) : null;
     if (link) return link;
   }
   // A parameter a nested block's own untyped declaration hides at this site (`CallInfo.boundLocally` on a dotted
@@ -12411,7 +12411,7 @@ function resolveThroughDeclaredType(
   } finally {
     ctx.chainSite = undefined;
   }
-  if (point) return linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink);
+  if (point) return linkThroughPoint(ctx, analysis, sourceFile, point, leafName, mkLink, callFit(call));
   if (branches.length === 0) {
     const collection = collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, leafName, mkLink);
     if (collection) return collection;
@@ -12419,7 +12419,7 @@ function resolveThroughDeclaredType(
     // extension of that type, or of a library supertype of it, declares. A name cut from a longer path
     // (`CallInfo.receiverCut`: `table::status.eq` named `status.eq`) has a head that is no binding of the caller's.
     const library = call.receiverCut ? null : libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver);
-    const member = library ? libraryTypeMember(ctx, analysis, sourceFile, library, leafName) : null;
+    const member = library ? libraryTypeMember(ctx, analysis, sourceFile, library, leafName, callFit(call)) : null;
     return member ? mkLink(member.file, member.symbol, member.line, "INFERRED", "injection") : null;
   }
   if (branches.length < 2) return null;
@@ -12433,7 +12433,7 @@ function resolveThroughDeclaredType(
   const out: SymbolLink[] = [];
   for (const b of branches) {
     const p = walkChain(ctx, b, receiver.slice(1), false, undefined, analysis.language);
-    const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink) : null;
+    const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink, callFit(call)) : null;
     if (!link) {
       if (fanOut) continue;
       return null;
@@ -16859,6 +16859,8 @@ function linkThroughPoint(
   point: InjectionPoint,
   method: string,
   mkLink: MkLink,
+  /** What the call states (`callFit`): a library type's extension overload must accept it. */
+  fit?: FitCall,
 ): SymbolLink | null {
   // The caller still depends on the DECLARED type's signature when the call
   // lands on an implementation: record that as a reference edge, so the
@@ -16897,7 +16899,7 @@ function linkThroughPoint(
   }
   if (!point.typeFile) {
     const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, null, method)
-      ?? libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method);
+      ?? libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method, fit);
     return ext ? mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection") : null;
   }
 
@@ -16953,9 +16955,27 @@ function linkThroughPoint(
   }
   // A library type the project only extends (the point is one of its `extension` parts): every part the caller sees,
   // then the parts of its library supertypes.
-  const library = point.typeFile && ctx.classAt.get(memberKey(point.typeFile, point.typeName))?.extension
-    ? libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method) : null;
-  return library ? mkLink(library.file, library.symbol, library.line, "INFERRED", "injection") : null;
+  if (!point.typeFile) return null;
+  if (ctx.classAt.get(memberKey(point.typeFile, point.typeName))?.extension) {
+    const library = libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method, fit);
+    return library ? mkLink(library.file, library.symbol, library.line, "INFERRED", "injection") : null;
+  }
+  // A project class whose base chain ends in a library's class (`ClubCell: UITableViewCell`): the parts of that base.
+  const chain = baseChain(ctx, point.typeName, point.typeFile);
+  const top = chain[chain.length - 1]!;
+  const base = bareClassName(ctx.classAt.get(memberKey(top.file, top.name))?.extends ?? null);
+  const inherited = base && base !== top.name ? libraryTypeMember(ctx, analysis, sourceFile, base, method, fit) : null;
+  return inherited
+    ? Object.assign(mkLink(inherited.file, inherited.symbol, inherited.line, "INFERRED", "injection"), { viaType: point.typeName, viaTypeFile: point.typeFile })
+    : null;
+}
+
+/** What a call states for the overload fit test (`overloadsFitting`): its argument count where exact, the labels it writes. */
+function callFit(call: { argCount?: number; argCountApproximate?: true; argLabels?: string[] }): FitCall {
+  return {
+    ...(call.argCountApproximate || call.argCount === undefined ? {} : { count: call.argCount }),
+    ...(call.argLabels ? { labels: call.argLabels } : {}),
+  };
 }
 
 /**
@@ -17037,21 +17057,35 @@ function extensionMethodFor(
   return { file: hit.file, symbol: hit.symbol, line: hit.line };
 }
 
-/** The `extension` parts of each type no file of its language family declares outright (a library's type), by family and name. */
-function libraryTypeParts(ctx: LinkContext): Map<string, Array<{ file: string; cls: ClassInfo }>> {
+/**
+ * The `extension` parts of each type no file of its language family declares outright (a library's type), by family and
+ * name, with the members each adds. A part implementing a library's supertype written with type arguments (Rust
+ * `impl PartialEq<Car> for i32`) adds that supertype's members beside the library's own impls of it (`PartialEq<i32>`):
+ * the part keeps only the members a project supertype it implements declares.
+ */
+function libraryTypeParts(ctx: LinkContext): Map<string, Array<{ file: string; cls: ClassInfo; methods: FunctionInfo[] }>> {
   let index = ctx.memos.libraryTypeParts;
   if (!index) {
     index = new Map();
-    const declared = new Set<string>();
+    const declared = new Map<string, Set<string>>();
+    const parts: Array<{ key: string; family: string | null; file: string; cls: ClassInfo }> = [];
     for (const a of ctx.analyses) {
       const family = extensionFamily(a.filePath);
       for (const cls of a.classes) {
         const key = `${family}/${cls.name}`;
-        if (!cls.extension) declared.add(key);
-        else if (cls.methods.length > 0) (index.get(key) ?? index.set(key, []).get(key)!).push({ file: a.filePath, cls });
+        if (!cls.extension) {
+          const names = declared.get(key) ?? declared.set(key, new Set()).get(key)!;
+          for (const m of cls.methods) names.add(m.name);
+        } else if (cls.methods.length > 0) parts.push({ key, family, file: a.filePath, cls });
       }
     }
-    for (const key of declared) index.delete(key);
+    for (const { key, family, file, cls } of parts) {
+      if (declared.has(key)) continue;
+      const own = (s: string) => declared.get(`${family}/${bareSupertypeName(s)}`);
+      const generic = cls.implements.some((s) => s.includes("<") && !own(s));
+      const methods = generic ? cls.methods.filter((m) => cls.implements.some((s) => own(s)?.has(m.name))) : cls.methods;
+      if (methods.length > 0) (index.get(key) ?? index.set(key, []).get(key)!).push({ file, cls, methods });
+    }
     ctx.memos.libraryTypeParts = index;
   }
   return index;
@@ -17077,9 +17111,11 @@ function partVisible(ctx: LinkContext, analysis: FileAnalysis, file: string): bo
 /**
  * A member of a library's type that a project `extension` part declares (`extension String { func trimmed() }`): the
  * parts of `typeName` the caller sees, then those of each library supertype its plugin states (`librarySupertypes`:
- * `NSMutableAttributedString` → `NSAttributedString`), nearest first. One declaration at the nearest level declaring
- * the member is the answer (the first of its overloads); two parts declaring it decide nothing. Null where the project
- * declares the type itself, whose own lookup answers, or where no part the caller sees declares the member.
+ * `NSMutableAttributedString` → `NSAttributedString`), nearest first. Where the call states its labels or count (`fit`),
+ * only the overloads accepting it count: a call none accepts is the library type's own method (`replacingOccurrences(of:with:)`
+ * beside a project `replacingOccurrences(of:)`). One declaration at the nearest level declaring the member is the answer
+ * (the first overload that fits); two parts declaring it decide nothing. Null where the project declares the type itself,
+ * whose own lookup answers, or where no part the caller sees declares the member.
  */
 function libraryTypeMember(
   ctx: LinkContext,
@@ -17087,6 +17123,7 @@ function libraryTypeMember(
   sourceFile: string,
   typeName: string,
   method: string,
+  fit?: FitCall,
 ): { file: string; symbol: string; line: number } | null {
   if (!typeName || !method) return null;
   const parts = libraryTypeParts(ctx);
@@ -17094,8 +17131,12 @@ function libraryTypeMember(
   const supertypes = pluginFor(analysis.language as Language)?.librarySupertypes?.(typeName) ?? [];
   for (const level of [typeName, ...supertypes]) {
     const hits: Array<{ file: string; symbol: string; line: number }> = [];
-    for (const { file, cls } of parts.get(`${family}/${level}`) ?? []) {
-      const m = cls.methods.find((x) => x.name === method);
+    for (const { file, methods } of parts.get(`${family}/${level}`) ?? []) {
+      const group = methods.filter((x) => x.name === method);
+      const fits = fit && (fit.count !== undefined || fit.labels) && group.length > 0
+        ? overloadsFitting(group.map((x) => ({ line: x.line, params: x.params.filter((p) => !p.isReceiver), variadic: x.variadic })), fit)
+        : group;
+      const m = group.find((x) => x.line === fits[0]?.line);
       if (!m || (m.visibility === "private" && file !== sourceFile) || !sameTypeSpace(sourceFile, analysis.language, file, ctx.languageOf.get(file) ?? "") || !partVisible(ctx, analysis, file)) continue;
       if (!hits.some((h) => h.file === file)) hits.push({ file, symbol: `${level}.${method}`, line: m.line });
     }

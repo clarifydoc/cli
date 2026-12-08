@@ -9,7 +9,8 @@ import type { ProjectAnalysis } from "../../../types/analysis.js";
 /**
  * A project `impl` of a library type (`impl Badge for String`) adds members to that type's values, never to an
  * `Option` or `Result` wrapping one (`Option<String>`'s `as_ref()` is the wrapper's own method), and never to a path's last
- * name that only shares a field's name (`garages::owner`).
+ * name that only shares a field's name (`garages::owner`). A library trait's impl for a library type
+ * (`impl PartialEq<Car> for i32`) adds nothing either: the type has the trait's own impls beside it.
  */
 const FILES: Record<string, string> = {
   "Cargo.toml": `[package]
@@ -18,7 +19,22 @@ version = "0.1.0"
 edition = "2021"
 `,
   "src/lib.rs": `pub mod badge;
+pub mod car;
 pub mod garage;
+`,
+  "src/car.rs": `pub struct Car {
+    pub id: i32,
+}
+
+impl PartialEq<Car> for i32 {
+    fn eq(&self, other: &Car) -> bool {
+        *self == other.id
+    }
+}
+
+pub fn same(a: i32, b: i32) -> bool {
+    a.eq(&b)
+}
 `,
   "src/badge.rs": `pub trait Badge {
     fn as_ref(&self) -> &str;
@@ -83,6 +99,10 @@ describe("Rust members of a library type's project impl", () => {
 
   it("never types a path's last name by the caller's field of that name", () => {
     expect(linksOf("Garage.column", "owner.crest")).toEqual([]);
+  });
+
+  it("never reaches a library trait's impl from any value of the library type", () => {
+    expect(linksOf("same", "a.eq")).toEqual([]);
   });
 
   it("reaches the impl from a field of the type itself", () => {

@@ -78,6 +78,18 @@ extension String {
     public func nonEmptyClubName() -> String? {
         return isEmpty ? nil : self
     }
+
+    public func replacingOccurrences(of club: Character) -> String {
+        return self
+    }
+
+    public func padded(to width: Int) -> String {
+        return self
+    }
+
+    public func padded(with fill: Character, count: Int) -> String {
+        return self
+    }
 }
 `,
   "Sources/LeagueShared/NSAttributedString+Trophy.swift": `import Foundation
@@ -164,6 +176,22 @@ class Board {
         return title.crestLine()
     }
 
+    func rename(text: String) -> String {
+        return text.replacingOccurrences(of: "a", with: "b")
+    }
+
+    func strip(text: String) -> String {
+        return text.replacingOccurrences(of: "c")
+    }
+
+    func pad(text: String) -> String {
+        return text.padded(with: "-", count: 3)
+    }
+
+    func dress(cell: ClubCell) {
+        cell.pinToPitch()
+    }
+
     func referee(ref: Referee) -> Bool {
         return ref.isLive(id: "kickoff")
     }
@@ -180,6 +208,9 @@ class Board {
 
 class Scoreboard {
     func paint() {}
+}
+
+class ClubCell: UITableViewCell {
 }
 
 class Stand {
@@ -263,6 +294,24 @@ describe("Swift members from extensions", () => {
     ]);
   });
 
+  it("keeps a library type's own method that shares its name with an extension overload the call does not fit", () => {
+    // Foundation's `replacingOccurrences(of:with:)`: no typed link to the project's one-label overload.
+    expect(linksOf("Board.rename", "text.replacingOccurrences").filter((l) => !l.includes(" AMBIGUOUS "))).toEqual([]);
+    expect(linksOf("Board.strip", "text.replacingOccurrences")).toEqual([
+      "Sources/LeagueShared/String+Club.swift:8 String.replacingOccurrences INFERRED injection",
+    ]);
+  });
+
+  it("picks the extension overload the call's labels and count fit", () => {
+    expect(linksOf("Board.pad", "text.padded")).toEqual(["Sources/LeagueShared/String+Club.swift:16 String.padded(Character,Int) INFERRED injection"]);
+  });
+
+  it("reaches an extension of a library base from a project subclass of it", () => {
+    expect(linksOf("Board.dress", "cell.pinToPitch")).toEqual([
+      "Sources/LeagueShared/UIView+Pitch.swift:4 UIView.pinToPitch INFERRED injection",
+    ]);
+  });
+
   it("reaches a private extension's member from its own file only", () => {
     expect(linksOf("Crest.draw", "title.crestLine")).toEqual(["Sources/LeagueApp/Crest.swift:10 String.crestLine INFERRED injection"]);
     expect(linksOf("Board.crest", "title.crestLine")).toEqual([]);
@@ -279,11 +328,11 @@ describe("Swift members from extensions", () => {
   });
 
   it("types a local bound to a bare call of the caller's own method", () => {
-    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:49 Scoreboard.paint INFERRED injection"]);
+    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:65 Scoreboard.paint INFERRED injection"]);
   });
 
   it("types a local bound to the caller's own method that shares its name with a property", () => {
-    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:49 Scoreboard.paint INFERRED injection"]);
+    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:65 Scoreboard.paint INFERRED injection"]);
   });
 
   it("states the library superclasses of Foundation and UIKit classes nearest first", () => {
