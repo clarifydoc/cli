@@ -13,6 +13,7 @@ import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { addRegexMethodValues } from "./method-values-regex.js";
 import { extractGoRoutes, goFunctionValueNames, FUNC_REF, type ClosureCalls } from "./routes.js";
 import { extractHumaRoutes } from "./huma.js";
+import { withReturnedStrings } from "./returned-strings.js";
 import { extractGoDataSources } from "./data-sources.js";
 import { extractGoHttpClientRegistrations } from "./http-clients.js";
 import { extractGoRequestAccess } from "./request-access.js";
@@ -208,6 +209,7 @@ export const goSpec: RegexLangSpec = {
     const out = withGoArgOriginsInClasses(lines, withCompositeArgsInClasses(lines, classes));
     for (const cls of out) for (const fn of cls.methods) hideShadowedTypes(lines, fn);
     markGoSuiteTests(lines, out);
+    withReturnedStrings(lines, out);
     return out;
   },
 

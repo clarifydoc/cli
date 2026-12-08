@@ -371,13 +371,67 @@ function addArgOrigins(lines: readonly string[], fn: FunctionInfo, scopes: reado
     // A call handing on the Huma API the function was given (`registerClub(api, "derby")`): the string literals it passes,
     // which fill the holes of the routes the callee registers (`RouteInfo.registrarHoles`).
     if (apiParams.length > 0 && args.some((a) => apiParams.includes(a.trim()))) {
+      const sources: NonNullable<typeof call.argSources> = [];
       args.forEach((a, index) => {
         const lit = STRING_LIT.exec(a.trim());
         if (lit && !out.some((x) => x.index === index)) out.push({ index, origin: { kind: "literal", value: lit[1] ?? lit[2]! } });
+        else if (!lit && !apiParams.includes(a.trim())) {
+          const source = registrarArgSource(a.trim(), fn, scope, call.line - 1);
+          if (source) sources.push({ index, ...source });
+        }
       });
+      // The later sites of the same call (one row per name): each one's arguments at its line.
+      for (const line0 of laterSites(lines, call, scope)) {
+        const more = callArgsAt(lines, line0, call.name, scope.end);
+        if (!more || !more.some((a) => apiParams.includes(a.trim()))) continue;
+        more.forEach((a, index) => {
+          if (apiParams.includes(a.trim())) return;
+          const lit = STRING_LIT.exec(a.trim());
+          const source = lit ? { literal: lit[1] ?? lit[2]! } : registrarArgSource(a.trim(), fn, scope, line0);
+          if (source) sources.push({ index, line: line0 + 1, ...source });
+        });
+      }
+      if (sources.length > 0) call.argSources = sources;
     }
     if (out.length > 0) call.argOrigins = out;
   }
+}
+
+/** A function literal of no parameter whose body returns one composite literal: `func() Source { return &derby.Source{} }`. */
+const FUNC_BUILDS = /^func\s*\(\s*\)[^{]*\{\s*return\s+&?([A-Za-z_][\w.]*)\s*\{[^{}]*\}\s*\}$/;
+/** `factory().Name()`: a method called on what calling a name returns. */
+const READ_OFF_CALL = /^([A-Za-z_]\w*)\(\s*\)\.([A-Za-z_]\w*)\(\s*\)$/;
+
+/**
+ * What an argument handed on beside a Huma API is when it is no literal (`CallInfo.argSources`): a parameter of the
+ * calling function handed on unchanged (`factory`), a local it assigns once, before the call, as what a method
+ * returns on its function parameter's result (`name := factory().Name()`, handed as `name`), or a function literal
+ * returning one composite literal (`func() Source { return &derby.Source{} }`): the type as written.
+ */
+function registrarArgSource(
+  arg: string,
+  fn: FunctionInfo,
+  scope: Scope,
+  line0: number,
+): { param?: number; method?: string; builds?: string } | undefined {
+  if (IDENT.test(arg)) {
+    const param = fn.params.findIndex((p) => p.name === arg);
+    if (param >= 0) return writes(scope, arg, undefined, line0) ? undefined : { param };
+    const values = valuesBefore(scope, arg, line0);
+    const read = values.length === 1 ? READ_OFF_CALL.exec(values[0]!) : null;
+    const from = read ? fn.params.findIndex((p) => p.name === read[1]) : -1;
+    return read && from >= 0 && !writes(scope, read[1]!, undefined, line0) ? { param: from, method: read[2]! } : undefined;
+  }
+  const built = FUNC_BUILDS.exec(arg);
+  return built ? { builds: built[1]! } : undefined;
+}
+
+/** The 0-based lines after the call's own where the function calls the same name again, for a call of one name per line. */
+function laterSites(lines: readonly string[], call: { name: string; line: number }, scope: Scope): number[] {
+  const at = new RegExp(`(?<![\\w.])${escapeRegex(call.name)}\\s*(?:\\[[^\\]\\n]*\\]\\s*)?\\(`);
+  const out: number[] = [];
+  for (let i = call.line; i <= Math.min(scope.end, lines.length - 1); i++) if (at.test(stripComment(lines[i]!))) out.push(i);
+  return out;
 }
 
 /** Arg origins on the calls of a file's functions. */

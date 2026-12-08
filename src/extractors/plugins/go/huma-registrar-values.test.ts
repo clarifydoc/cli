@@ -102,3 +102,137 @@ ${assign}	huma.Register(api, huma.Operation{Method: http.MethodPost, Path: "/clu
     expect(holes(body("\tclub = strings.ToLower(club)\n"))).toEqual([[]]);
   });
 });
+
+describe("a Huma registrar called twice by one function", () => {
+  it("reads the name each call hands, not only the first call's", async () => {
+    const links = await linksOf(`
+func RegisterHome(api huma.API) {
+	registerHomeClub(api, "arsenal")
+	registerHomeClub(api, "zebra")
+}
+
+func RegisterAway(api huma.API) {
+	registerAwayClub(api, "chelsea")
+}
+`);
+    const at = (name: string) => links.filter((l) => l.startsWith(`/club/${name}/join`));
+    expect(at("zebra")).toEqual([expect.stringMatching(/INFERRED$/)]);
+    expect(at("zebra")[0]!.match(/@(\d+)/)![1]).toEqual(at("arsenal")[0]!.match(/@(\d+)/)![1]);
+    expect(at("chelsea")[0]!.match(/@(\d+)/)![1]).not.toEqual(at("zebra")[0]!.match(/@(\d+)/)![1]);
+  });
+});
+
+/** (real-repo FP) registrars handed a factory read the name off what it builds: `name := factory().Name()`. */
+describe("a Huma registrar whose hole is read off a factory it is handed", () => {
+  const source = (pkg: string, name: string) => `package ${pkg}
+
+type Source struct{}
+
+func (s *Source) Name() string {
+	return "${name}"
+}
+
+// A namesake method on another type of the package: never the source's name.
+type Event struct{}
+
+func (e *Event) Name() string {
+	return "${name}.kickoff"
+}
+`;
+  const project = (): Record<string, string> => ({
+    "go.mod": "module example.com/league\n\ngo 1.22\n\nrequire github.com/danielgtaylor/huma/v2 v2.20.0\n",
+    "source/source.go": "package source\n\ntype Source interface {\n\tName() string\n}\n",
+    "sources/derby/derby.go": source("derby", "derby"),
+    "sources/friendly/friendly.go": source("friendly", "friendly"),
+    "sources/cup/cup.go": source("cup", "cup"),
+    // A namesake type of another package, built by no registrar call: its name serves nothing.
+    "sources/rival/rival.go": source("rival", "friendly"),
+    "api/reg.go": `package api
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"example.com/league/source"
+	"example.com/league/sources/cup"
+	"example.com/league/sources/derby"
+	"example.com/league/sources/friendly"
+)
+
+type Out struct{ Body string }
+
+func RegisterFileRoutes(api huma.API) {
+	registerFileSource(api, func() source.Source { return &derby.Source{} })
+	registerFileSource(api, func() source.Source { return &friendly.Source{} })
+}
+
+func registerFileSource(api huma.API, factory func() source.Source) {
+	name := factory().Name()
+	huma.Register(api, huma.Operation{
+		Method: http.MethodGet,
+		Path:   "/import/" + name + "/status",
+	}, func(ctx context.Context, _ *struct{}) (*Out, error) { return &Out{}, nil })
+}
+
+func RegisterLiveRoutes(api huma.API) {
+	registerLiveSource(api, true, func() source.Source { return &cup.Source{} })
+}
+
+func registerLiveSource(api huma.API, enabled bool, factory func() source.Source) {
+	if !enabled {
+		return
+	}
+	name := factory().Name()
+	registerStatus(api, name, factory)
+}
+
+func registerStatus(api huma.API, name string, factory func() source.Source) {
+	huma.Register(api, huma.Operation{
+		Method: http.MethodGet,
+		Path:   "/import/" + name + "/status",
+	}, func(ctx context.Context, _ *struct{}) (*Out, error) { return &Out{}, nil })
+}
+`,
+    "web/call.ts": [
+      "export const derby = () => fetch('/import/derby/status');",
+      "export const friendly = () => fetch('/import/friendly/status');",
+      "export const cup = () => fetch('/import/cup/status');",
+      "export const any = (name: string) => fetch(`/import/${name}/status`);",
+      "export const zebra = () => fetch('/import/zebra/status');",
+    ].join("\n"),
+  });
+
+  it("links the registrar whose factory builds the named source, and both for a hole", async () => {
+    const files = project();
+    const scan = await scanFiles(files);
+    try {
+      const links = (scan.summary.apiRouteLinks ?? []).map((l) => `${l.url} > @${l.targetLine} ${l.confidence}${l.variant ? " variant" : ""}`).sort();
+      const line = (needle: string) => files["api/reg.go"]!.split("\n").findIndex((l) => l.includes(needle)) + 1;
+      const file = line("huma.Register(api, huma.Operation{");
+      const live = files["api/reg.go"]!.split("\n").findIndex((l, i) => i + 1 > file && l.includes("huma.Register(api, huma.Operation{")) + 1;
+      expect(links.filter((l) => l.startsWith("/import/derby/"))).toEqual([`/import/derby/status > @${file} INFERRED`]);
+      expect(links.filter((l) => l.startsWith("/import/friendly/"))).toEqual([`/import/friendly/status > @${file} INFERRED`]);
+      expect(links.filter((l) => l.startsWith("/import/cup/"))).toEqual([`/import/cup/status > @${live} INFERRED`]);
+      expect(links.filter((l) => l.startsWith("/import/${name}/"))).toEqual([`/import/\${name}/status > @${file} AMBIGUOUS variant`, `/import/\${name}/status > @${live} AMBIGUOUS variant`]);
+      expect(links.filter((l) => l.startsWith("/import/zebra/"))).toHaveLength(1);
+    } finally {
+      await scan.done();
+    }
+  });
+});
+
+describe("the facts a factory registrar states", () => {
+  it("states the hole read off a parameter once, and nothing for a local written twice", () => {
+    const body = (assign: string) => `package api
+
+func registerClub(api huma.API, factory func() Source) {
+${assign}	huma.Register(api, huma.Operation{Method: http.MethodGet, Path: "/club/" + name + "/join"}, func(ctx context.Context, in *struct{}) (*Out, error) { return &Out{}, nil })
+}
+`;
+    const holes = (src: string) => extractHumaRoutes(src.split("\n")).map((r) => r.registrarHoles ?? []);
+    expect(holes(body("\tname := factory().Name()\n"))).toEqual([[{ hole: "{name}", param: 1, method: "Name" }]]);
+    expect(holes(body("\tname := factory().Name()\n\tname = strings.ToLower(name)\n"))).toEqual([[]]);
+    expect(holes(body("\tname := lookup(factory)\n"))).toEqual([[]]);
+  });
+});

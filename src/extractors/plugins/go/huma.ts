@@ -86,18 +86,35 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
   // Whether the function starting at `start` assigns `name` before `offset` (`name = strings.ToLower(name)`).
   const reassigned = (name: string, start: number, offset: number): boolean =>
     new RegExp(`\\b${escapeRegex(name)}\\s*:?=(?!=)`).test(text.slice(start, offset));
+  // The function `name` is read off when the function starting at `start` assigns it once before `offset`, as
+  // `name := factory().Name()`: the parameter called and the method called on its result.
+  const readOffParam = (name: string, start: number, offset: number): { param: string; method: string } | undefined => {
+    const body = text.slice(start, offset);
+    const writes = [...body.matchAll(new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*:?=(?!=)`, "g"))];
+    if (writes.length !== 1) return undefined;
+    const m = /^:=\s*([A-Za-z_]\w*)\(\s*\)\.([A-Za-z_]\w*)\(\s*\)[^\S\n]*(?:\n|$)/.exec(body.slice(writes[0]!.index! + name.length).trimStart());
+    return m ? { param: m[1]!, method: m[2]! } : undefined;
+  };
   const push = (method: string, path: string, handlerArg: string, offset: number, end: number, written: readonly string[]): void => {
     const inline = /^func\s*\(/.test(handlerArg.trim());
     const fn = funcAt(offset);
     const registrar = fn?.name;
     // A hole that is a parameter of the registrar: its call sites' literals fill it (`registrarHoles`).
-    const holes: Array<{ hole: string; param: number }> = [];
+    const holes: Array<{ hole: string; param: number; method?: string }> = [];
     if (fn && written.length > 0) {
       const names = paramsOf(fn.at);
       for (const name of written) {
+        if (holes.some((h) => h.hole === `{${name}}`)) continue;
         const param = names.indexOf(name);
         // A parameter the registrar reassigns before the path is built holds another value than the call hands it.
-        if (param >= 0 && !reassigned(name, fn.at, offset) && !holes.some((h) => h.hole === `{${name}}`)) holes.push({ hole: `{${name}}`, param });
+        if (param >= 0) {
+          if (!reassigned(name, fn.at, offset)) holes.push({ hole: `{${name}}`, param });
+          continue;
+        }
+        // A local read once off what a function parameter returns (`name := factory().Name()`).
+        const read = readOffParam(name, fn.at, offset);
+        const from = read ? names.indexOf(read.param) : -1;
+        if (read && from >= 0) holes.push({ hole: `{${name}}`, param: from, method: read.method });
       }
     }
     routes.push({

@@ -1766,6 +1766,16 @@ export interface CallInfo {
    */
   argOrigins?: CallArgOrigin[];
   /**
+   * Arguments of a call handing on what a registrar function needs whose value is no literal (`argOrigins` states
+   * those) but follows from the calling function or a type: the caller's own parameter `param` handed on as it is, the
+   * string the method `method` returns on what calling that parameter (a function) hands back (`name :=
+   * factory().Name()`, then `name`), or a function literal every return of which builds the type `builds` names as
+   * written (`func() Source { return &derby.Source{} }`). A syntax call is one row per name, so a later site of the
+   * same call in the function states its arguments here too, at its `line` (a literal as `literal`); the row's own
+   * site states no line. Read by `registrarValues`.
+   */
+  argSources?: Array<{ index: number; line?: number; literal?: string; param?: number; method?: string; builds?: string }>;
+  /**
    * On a call on a record of call results read at a key known only at run time (`stores[props.kind].actions.createOne()`):
    * where that key comes from, for a project pass to narrow the entries the call may reach (`LocalType.key`).
    */
@@ -2399,6 +2409,11 @@ export interface FunctionInfo {
    * module's own top-level function. `localTypes[].module` is the same for a local bound to `importlib.import_module("x")`.
    */
   returnsModule?: string;
+  /**
+   * A method taking no parameter whose body is one `return` of a string literal (`func (s *Source) Name() string {
+   * return "derby" }`): that string. Read by `registrarValues`.
+   */
+  returnsString?: string;
   /**
    * The expression `urlTemplate` started with before the extractor dropped it
    * as a runtime base (`this.baseUrl()` in `` `${this.baseUrl()}/${this.resource}` ``).
@@ -3145,9 +3160,18 @@ export interface RouteInfo {
   /**
    * The `{name}` holes of `path` that are parameters of the registrar function (`Path: "/club/" + name + "/migrate"` in
    * `func registerClub(api huma.API, name string)`): the hole as written and the parameter's position, so a project pass
-   * can read the literal each call of the registrar hands there (`registrarValues`). Absent when no hole is a parameter.
+   * can read the literal each call of the registrar hands there (`registrarValues`), or a local read off one (`method`).
+   * Absent when no hole is a parameter.
    */
-  registrarHoles?: Array<{ hole: string; param: number }>;
+  registrarHoles?: Array<{
+    hole: string;
+    param: number;
+    /**
+     * The hole is not the parameter's value but the string this method returns on what calling the parameter (a
+     * function) hands back: a local the registrar assigns once, `name := factory().Name()`.
+     */
+    method?: string;
+  }>;
   /**
    * An outer prefix exists but could not be resolved, and `path` is only the
    * known tail of what a caller requests. The value names why: `base:X` (an
