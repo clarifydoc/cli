@@ -316,4 +316,32 @@ final class Cup: Season {
 `);
     expect(buildSymbolLinks([finder, loader, coach]).filter((l) => l.callName === "finder.fetch").map((l) => `${l.targetFile}:${l.targetLine} ${l.confidence}`)).toEqual(["Loader.swift:2 INFERRED"]);
   });
+
+  it("a parameter written below a comment in the list is still one the call's labels fit (real-repo FP)", async () => {
+    const a = await analyze("Kit.swift", `final class Kit {}
+
+extension Kit {
+    static func fixture(
+        club: String = "home",
+        size: Int = 1,
+        // \`sponsor(name:)\` checks the key, as the shop omits the rest.
+        sponsor: [String: Int] = [:]
+    ) -> Kit {
+        Kit()
+    }
+}
+
+final class Shop {
+    func stock() {
+        let kit = Kit.fixture(
+            club: "away",
+            sponsor: [:]
+        )
+        print(kit)
+    }
+}
+`);
+    expect(a.classes.flatMap((c) => c.methods).find((m) => m.name === "fixture")!.params.map((p) => p.name)).toEqual(["club", "size", "sponsor"]);
+    expect(links([a], "Kit.fixture")).toEqual(["Kit.fixture@4 EXTRACTED"]);
+  });
 });

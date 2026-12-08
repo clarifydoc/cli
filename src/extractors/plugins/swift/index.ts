@@ -186,6 +186,8 @@ export const swiftSpec: RegexLangSpec = {
   indentBased: false,
   lineCommentPrefixes: ["//"],
   parseParam: parseSwiftParam,
+  // A wrapped parameter list may hold a `//` comment line between two parameters.
+  paramComments: true,
   extractTestTargets: swiftTestTargets,
   parseReturnType: parseSwiftReturnType,
   // `main.swift` is the one file whose top-level statements run (the

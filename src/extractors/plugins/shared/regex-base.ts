@@ -183,7 +183,7 @@ export interface RegexLangSpec {
    */
   callSourceLines?: (lines: readonly string[]) => readonly string[];
   lineCommentPrefixes: string[]; // e.g. ["//", "#", "--"]
-  /** A parameter list may hold `//` and block comments (C family): they are not part of a parameter's type or name. */
+  /** A parameter list may hold `//` and block comments (C family, Swift): they are not part of a parameter's type or name. */
   paramComments?: true;
   /**
    * The language writes a member call without a receiver (Swift, Dart, Scala, Ruby): a bare call named like stdlib noise
