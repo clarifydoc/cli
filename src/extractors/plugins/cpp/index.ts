@@ -54,15 +54,33 @@ const DIRECT_INIT_CALL: CallPattern = {
   },
 };
 
-/** How many arguments a direct initialization passes: the top-level pieces between its declarator's brackets. */
-function declaredArguments(statement: string): { argCount: number } | undefined {
+/**
+ * How many arguments a direct initialization passes, the top-level pieces between its declarator's brackets, and what each
+ * is where its text alone says (`CallInfo.argKinds`): a plain name `@name` (typed by the linker from the function's
+ * parameters, locals and fields, as a call's), a decimal integer `int`, a string literal `string`, `true`/`false`
+ * `boolean`, `nullptr` `null`; `?` otherwise.
+ */
+function declaredArguments(statement: string): { argCount: number; argKinds?: string[] } | undefined {
   const open = /\s[A-Za-z_]\w*\s*([({])/.exec(statement);
   if (!open) return undefined;
   const from = open.index + open[0].length;
   const to = statement.lastIndexOf(open[1] === "(" ? ")" : "}");
   if (to < from) return undefined;
   const inner = statement.slice(from, to);
-  return { argCount: inner.trim() === "" ? 0 : splitTopLevel(inner, { tail: "keep" }).length };
+  if (inner.trim() === "") return { argCount: 0 };
+  const pieces = splitTopLevel(inner, { tail: "keep" });
+  const kinds = pieces.map((p) => directArgumentKind(p.trim()));
+  return { argCount: pieces.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}) };
+}
+
+/** One direct-initialization argument's kind, read from its text (see `declaredArguments`). */
+function directArgumentKind(text: string): string {
+  if (text === "true" || text === "false") return "boolean";
+  if (text === "nullptr") return "null";
+  if (/^[A-Za-z_]\w*$/.test(text)) return `@${text}`;
+  if (/^-?(?:0|[1-9]\d*)$/.test(text)) return "int";
+  if (/^"(?:[^"\\]|\\.)*"$/.test(text)) return "string";
+  return "?";
 }
 
 /**

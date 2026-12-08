@@ -8568,7 +8568,22 @@ function throughNamespaceByBareName(sourceFile: string, sourceSymbol: string, ca
   const target = link ? linkTargetScope(ctx, link) : null;
   if (!link || !target) return null;
   const fits = target.namespace === named || withoutInlineNamespaces(ctx, analysis.language, target.namespace) === withoutInlineNamespaces(ctx, analysis.language, named);
-  return (!target.member || target.constructs) && fits && takesArgumentCount(ctx, { file: link.targetFile, symbol: link.targetSymbol }, call) ? { ...link, callName: call.name } : null;
+  if ((target.member && !target.constructs) || !fits) return null;
+  if (takesArgumentCount(ctx, { file: link.targetFile, symbol: link.targetSymbol }, call)) return { ...link, callName: call.name };
+  // A construction passing nothing (`league::Kickoff()`) of a class whose read constructors all take arguments: the
+  // default constructor is one the reading states no body for (`Kickoff() = default;`), so the call reaches the class.
+  const owner = call.argCount === 0 && target.constructs ? constructedClass(ctx, link) : null;
+  return owner ? { ...link, targetSymbol: owner.name, targetLine: owner.line, callName: call.name } : null;
+}
+
+/** The class a constructor link's target constructs (the class itself, or the class of the constructor it names). */
+function constructedClass(ctx: LinkContext, link: SymbolLink): { name: string; line: number } | null {
+  const target = analysisByFileOf(ctx).get(link.targetFile);
+  const symbol = link.targetSymbol.replace(/\(.*$/s, "");
+  for (const c of target?.classes ?? []) {
+    if (c.name === symbol || (symbol.startsWith(`${c.name}.`) && c.methods.some((m) => m.line === link.targetLine))) return { name: c.name, line: c.line };
+  }
+  return null;
 }
 
 /** The namespace a link's target is declared in, and whether it is a member of a class (a constructor, or the class itself, `constructs`). */
