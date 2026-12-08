@@ -2,7 +2,9 @@
  * Constructions the overload pass reads by their arguments: a direct initialization states what its declarator passes
  * (`RgbKit kit(colour);` hands a `const HslKit&`: the constructor of that type, never another one-argument one), and a construction through a
  * namespace that passes nothing (`league::Clock()`) of a class whose read constructors all take arguments reaches the
- * class: its default constructor is `= default`, which the reading states no body for.
+ * class: its default constructor is `= default`, which the reading states no body for. A construction whose one
+ * constructor of the count read beside the class cannot take its argument (`RgbKit(uint8_t)` for an `HslKit`) reaches the
+ * class: the constructor it means is declared there and defined in another file.
  */
 import { beforeAll, describe, it, expect } from "vitest";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
@@ -88,6 +90,43 @@ describe("C++ construction arguments", () => {
       .map((l) => `${l.sourceLine} -> ${l.targetFile}:${l.targetLine}`)
       .sort();
     expect(links).toEqual(["4 -> kit.cc:7", "7 -> kit.cc:3"]);
+  });
+
+  it("a construction whose one constructor of the count misfits its argument stays on the class", () => {
+    // A second `RgbKit` elsewhere in the project: the construction links the class, whose header defines only the
+    // brightness constructor of one argument; the colour ones are declared there and defined in the source file.
+    const header = `struct HslKit { float H; };
+struct RgbKit {
+  RgbKit(uint8_t r, uint8_t g, uint8_t b) : R(r), G(g), B(b) {}
+  RgbKit(uint8_t brightness) : R(brightness), G(brightness), B(brightness) {}
+  RgbKit(const HslKit& colour);
+  RgbKit() : R(0), G(0), B(0) {}
+  uint8_t R, G, B;
+};
+`;
+    const source = `#include "kit.h"
+RgbKit::RgbKit(const HslKit& colour) {
+  R = 1;
+}
+`;
+    const lights = `struct RgbKit {
+  RgbKit(uint8_t r, uint8_t g, uint8_t b) : R(r), G(g), B(b) {}
+  RgbKit(uint8_t brightness) : R(brightness), G(brightness), B(brightness) {}
+  uint8_t R, G, B;
+};
+`;
+    const shirt = `#include "kit.h"
+struct ShirtKit {
+  ShirtKit(const HslKit& colour);
+};
+ShirtKit::ShirtKit(const HslKit& colour) {
+  RgbKit kit(colour);
+}
+`;
+    const links = buildSymbolLinks([read(header, "neo/kit.h"), read(source, "neo/kit.cc"), read(lights, "lights/kit.h"), read(shirt, "neo/shirt.cc")])
+      .filter((l) => l.sourceFile === "neo/shirt.cc" && l.callName === "RgbKit")
+      .map((l) => `${l.sourceLine} -> ${l.targetFile}:${l.targetLine} ${l.targetSymbol}`);
+    expect(links).toEqual(["6 -> neo/kit.h:2 RgbKit"]);
   });
 
   it("a construction through a namespace passing nothing reaches the class", () => {

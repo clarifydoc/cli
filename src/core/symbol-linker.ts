@@ -2118,7 +2118,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * and a library's may be the one called). `unconfirmed`: the class reaches a library supertype and no argument's kind
    * confirms the chosen overloads (`unconfirmedBy`), so a library overload of the name may be the one called.
    */
-  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | undefined;
+  /** `classOnly`: a construction whose one constructor of the count an argument misfits reaches the class, no constructor read here. */
+  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | { classOnly: true } | undefined;
   type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
@@ -2260,11 +2261,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * the number that fit when several do and nothing tells them apart (`process(int)` /
    * `process(long)` with `42`).
    */
-  const choose = (list: Overload[], link: SymbolLink): Choice => {
+  const choose = (list: Overload[], link: SymbolLink, classLink = false): Choice => {
     // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's. Whether
     // an argument confirms it is no part of the choice: one call that confirms it confirms the link, which stands for them all.
     const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
-    const results = sites.map((site) => chooseAt(list, routeSite(site, link), link));
+    const results = sites.map((site) => chooseAt(list, routeSite(site, link), link, classLink));
     if (results.length === 0) return undefined;
     const bare = (r: Choice): string => JSON.stringify(r && "unconfirmed" in r ? { ...r, unconfirmed: undefined } : r);
     const first = bare(results[0]);
@@ -2278,7 +2279,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!list.some((o) => o.line === link.targetLine) || new Set(sites.map((s) => s.fn)).size > 1) return undefined;
     const lines = new Set<number>();
     for (const r of results) {
-      if (!r || "none" in r) return undefined;
+      if (!r || "none" in r || "classOnly" in r) return undefined;
       for (const l of "line" in r ? [r.line] : r.lines) lines.add(l);
     }
     return lines.has(link.targetLine) ? undefined : { tie: lines.size, lines: [...lines].sort((a, b) => a - b) };
@@ -2409,7 +2410,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (list[0]?.labelled) return { labels: site.call.argLabels ?? [], trailing: !!site.call.trailingClosure, bound: true };
     return site.call.argLabels ? { labels: site.call.argLabels } : {};
   };
-  const chooseIn = (list: Overload[], site: Site, link: SymbolLink): Choice => {
+  /**
+   * `classLink`: the link names the class a construction builds (`Club(3)` beside `class Club`), and moves onto a
+   * constructor only where the arguments allow it: the one constructor of the count that an argument cannot fill
+   * (`RgbKit kit(colour)` with an `HslKit` beside `RgbKit(uint8_t)`) is no choice, since the one the call means is a
+   * constructor the reading holds elsewhere (declared here, defined in another file).
+   */
+  const chooseIn = (list: Overload[], site: Site, link: SymbolLink, classLink = false): Choice => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
     const named = labelsOf(site, list, link);
@@ -2486,7 +2493,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }));
       if (same.length > 0 && same.length < fits.length) fits = same;
     }
-    if (fits.length === 1) {
+    const ranksLone = classLink && fits.length === 1 && !!site.call.argKinds && !!fits[0]!.typeKey;
+    if (fits.length === 1 && !ranksLone) {
       // The one overload of the arity, whose parameters a value argument cannot fill: a library supertype's overload is the call's.
       const only = fits[0]!;
       if (!only.typeKey || !site.call.argKinds || !reachesLibrary(link)) return { line: only.line };
@@ -2494,7 +2502,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (valueMisfit(only, kinds)) return { none: true };
       return unconfirmedBy(only, kinds, site.call.argKinds) ? { line: only.line, unconfirmed: true } : { line: only.line };
     }
-    if (fits.length > 1 && site!.call.argKinds && fits[0]!.typeKey) {
+    if ((fits.length > 1 || ranksLone) && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
       const kinds = kindsOf(site!, link, typeKey, fits[0]!.ranked);
       const received = receiverArguments(site);
@@ -2550,6 +2558,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
       // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
       if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
+      // The class's one constructor of the count, which an argument misfits: the link stays on the class.
+      if (ranksLone) return possible.length > 0 ? { line: fits[0]!.line } : { classOnly: true };
       const family = possible.length > 0 ? possible : fits;
       const choice = tiedExactly(family, fits[0]!.ranked);
       return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
@@ -2562,11 +2572,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * call never reaches: an exact override beside the member leaves two exact fits, tying the member with the one whose
    * parameter is a bare type parameter. The second choice counts only where it picks one.
    */
-  const chooseAt = (list: Overload[], site: Site, link: SymbolLink): Choice => {
-    const first = chooseIn(list, site, link);
+  const chooseAt = (list: Overload[], site: Site, link: SymbolLink, classLink = false): Choice => {
+    const first = chooseIn(list, site, link, classLink);
     if (!first || !("tie" in first) || !list.some((o) => o.enclosed) || !list.some((o) => !o.enclosed)) return first;
     if (!(link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy)))) return first;
-    const again = chooseIn(list.filter((o) => !o.enclosed), site, link);
+    const again = chooseIn(list.filter((o) => !o.enclosed), site, link, classLink);
     return again && "line" in again ? again : first;
   };
   /**
@@ -2838,7 +2848,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return;
       }
       touched.add(link);
-      const choice = choose(list, link) ?? uncountedTie(list, link);
+      const choice = choose(list, link, ctorOfCalled) ?? uncountedTie(list, link);
+      // A construction its constructors of the count cannot take here: the class it builds (`RgbKit kit(colour)` whose
+      // colour constructor is defined in another file).
+      if (choice && "classOnly" in choice) {
+        const owner = link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
+        const cls = analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension);
+        if (cls && !scoped) {
+          link.targetSymbol = owner;
+          link.targetLine = cls.line;
+        }
+        return;
+      }
       if (choice && "none" in choice) {
         if (inheritedEmptyInit(link, list)) return;
         refuse(link, sitesAt(link.sourceFile, link.sourceLine, link.callName), true);
@@ -2877,7 +2898,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const ctor = callLeaf === leafOf(link.targetSymbol) ? ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol}`) : undefined;
     // A lone constructor kept for its labels (`labelled`) is no overload to move the link onto.
     const ctors = ctor ? overloads.get(`${link.targetFile}\u0000${ctor}`) : undefined;
-    const choice = ctors && (ctors.length > 1 || ctors[0]!.strict) ? choose(ctors, link) : undefined;
+    const choice = ctors && (ctors.length > 1 || ctors[0]!.strict) ? choose(ctors, link, true) : undefined;
     if (!settle(link, choice)) return;
     link.targetSymbol = ctor!;
     link.targetLine = choice.line;
