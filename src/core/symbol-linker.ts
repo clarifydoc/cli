@@ -2022,7 +2022,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const outerNames = generic.length > 0 && !flags?.ranked
         ? generic.filter((g) => holdsClass(g, cls)).flatMap((g) => g.typeParameters ?? g.typeParameterNames ?? [])
         : undefined;
-      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames, within.get(m), labelled);
+      // A function-typed property read as a member (`var pick: (Step) -> Void = { … }`) is called with no labels: its
+      // parameters, written as types, bind none.
+      const callable = labelled ? new Set(cls.properties.filter((p) => p.callable).map((p) => p.name)) : undefined;
+      for (const m of cls.methods) add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames, within.get(m), labelled && !callable?.has(m.name));
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
     }
@@ -2615,6 +2618,20 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return true;
   };
   /**
+   * A construction passing nothing (`ScoreRow()`) of a class the project declares over a supertype it does not, where the
+   * class's labelled constructors all take arguments: the supertype's argument-free initializer runs, and it hands on to one
+   * of the class's own (`override init(frame:)`). The link stays where it rests.
+   */
+  const inheritedEmptyInit = (link: SymbolLink, list: readonly Overload[]): boolean => {
+    if (!ctx || link.relation !== "instantiates" || !list[0]?.labelled || list.some((o) => o.min === 0)) return false;
+    const dot = link.targetSymbol.lastIndexOf(".");
+    const owner = dot > 0 ? link.targetSymbol.slice(0, dot) : "";
+    const cls = owner ? ctx.classAt.get(memberKey(link.targetFile, owner)) : undefined;
+    if (!cls || cls.extension || !cls.extends || typesOf().ancestors(owner)?.closed !== false) return false;
+    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    return sites.length > 0 && sites.every((x) => x.call.argCount === 0 && !x.call.trailingClosure && !x.call.argLabels?.length);
+  };
+  /**
    * The class's own overloads misfit the arguments: the type's part in another file that fits (`partElsewhere`) or a
    * supertype's takes the call, else a library's does. The supertype's method must take every count, or, where the call's
    * labels bind and its count is approximate, every call's labels.
@@ -2727,6 +2744,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       touched.add(link);
       const choice = choose(list, link) ?? uncountedTie(list, link);
       if (choice && "none" in choice) {
+        if (inheritedEmptyInit(link, list)) return;
         refuse(link, sitesAt(link.sourceFile, link.sourceLine, link.callName), true);
         return;
       }

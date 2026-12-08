@@ -221,6 +221,54 @@ final class Calendar2 {
     expect(links([a], "kickoff", "Fixture")).toEqual(["Calendar2.kickoff@31 INFERRED"]);
   });
 
+  it("a closure property initialized in place is called with no labels (real-repo FP)", async () => {
+    const a = await analyze("Bench.swift", `enum Step { case home, away }
+
+final class BenchModel {
+    var navigate: (Step) -> Void = { _ in }
+}
+
+final class BenchScreen {
+    let model = BenchModel()
+    func tap() {
+        model.navigate(.home)
+    }
+}
+`);
+    expect(links([a], "model.navigate")).toEqual(["BenchModel.navigate@4 INFERRED"]);
+  });
+
+  it("a construction passing nothing of a class over a library supertype reaches the initializer it overrides (real-repo FP)", async () => {
+    const row = await analyze("ScoreRow.swift", `import UIKit
+
+final class ScoreRow: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+}
+
+final class Garage {
+    init(cars: Int) {}
+    init(vans: Int) {}
+}
+`);
+    const board = await analyze("Scoreboard.swift", `final class Scoreboard {
+    func build() {
+        let row = ScoreRow()
+        let garage = Garage()
+        print(row, garage)
+    }
+}
+`);
+    const a = [row, board];
+    expect(links(a, "ScoreRow")).toEqual(["ScoreRow.init@4 INFERRED"]);
+    // A class over no supertype has no argument-free initializer to inherit.
+    expect(links(a, "Garage")).toEqual([]);
+  });
+
   it("a call its class's overloads misfit climbs to the supertype's through \`self.\`, and to one taking no arguments", async () => {
     const a = await analyze("League.swift", `class Player {
     func shoot(power: Int) {}
