@@ -16,7 +16,8 @@ import type { ProjectAnalysis } from "../types/analysis.js";
  * - an argument typed `Club` fits the overload taking the class's type parameter `T`, not the one taking
  *   `IEnumerable<T>`;
  * - an argument whose type is unknown ties the two overloads: the link is AMBIGUOUS, and the type argument still
- *   closes the table, as an AMBIGUOUS path.
+ *   closes the table, as an AMBIGUOUS path;
+ * - an argument an extension method returns (`dto.ToClub()`, a `Club`) is typed by its return type, so it chooses.
  */
 const FILES: Record<string, string> = {
   "League.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`,
@@ -64,7 +65,8 @@ namespace League;
 [Route("clubs")]
 public class ClubController : ControllerBase {
   public IClubService ClubService { get; set; }
-  [HttpPost("save")] public bool Save(ClubDto dto) { return ClubService.AddOrUpdateSaved(c => c.Id, dto.ToClub()) > 0; }
+  [HttpPost("save")] public bool Save(ClubDto dto) { return ClubService.AddOrUpdateSaved(c => c.Id, Mapper.Map(dto)) > 0; }
+  [HttpPost("mapped")] public bool Mapped(ClubDto dto) { return ClubService.AddOrUpdateSaved(c => c.Id, dto.ToClub()) > 0; }
   [HttpPost("saveall")] public bool SaveAll(ClubDto dto) { return ClubService.AddOrUpdateSaved(c => c.Id, dto.ToClubs()) > 0; }
   [HttpPost("saveone")] public bool SaveOne(Club club) { return ClubService.AddOrUpdateSaved(c => c.Id, club) > 0; }
   [HttpDelete("{id}")] public bool Delete(int id) { return ClubService.DeleteEntitySaved(c => c.Id == id) > 0; }
@@ -93,6 +95,7 @@ describe("a generic service's overloaded calls, bound to the table", () => {
   it("reaches the table through a parameter written @where and one typed argument", () => {
     const all = flows();
     expect(all).toContain("DELETE /clubs/{id} db-write Club INFERRED");
+    expect(all).toContain("POST /clubs/mapped db-write Club INFERRED");
     expect(all).toContain("POST /clubs/saveone db-write Club INFERRED");
   });
 
