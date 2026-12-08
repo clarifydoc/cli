@@ -856,11 +856,43 @@ export function buildSymbolLinks(
     const ix = twinCallers.get(link.targetFile);
     return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine, link.targetColumn) !== link.targetSymbol;
   };
+  /**
+   * Per file, the callers (`Class.member`) that name several overloads of one class written inside it (`lexicalClassRanges`
+   * with `overloadedMembers`), with the file's owner index; constructors and members written apart from their class stay
+   * one caller. Null: none.
+   */
+  const overloadCallers = new Map<string, { names: ReadonlySet<string>; ix: OwnerIndex } | null>();
+  /**
+   * The id of the overload of the caller that holds a link the overload pass chose one body for (no tie): two overloads of
+   * one caller reaching one callee overload are two calls, never one folded into the earlier one's row. "" for any other caller.
+   */
+  const overloadCaller = (link: SymbolLink): string => {
+    let entry = overloadCallers.get(link.sourceFile);
+    if (entry === undefined) {
+      const a = ctx.analysisAt.get(link.sourceFile);
+      const manifest = a ? manifestFor(a.language as Language) : undefined;
+      const names = new Set<string>();
+      if (a && manifest?.overloadedMembers && manifest.lexicalClassRanges) {
+        for (const c of a.classes) {
+          const seen = new Set<string>();
+          for (const m of c.methods) {
+            if (m.isConstructor || isConstructor(m, c)) continue;
+            if (seen.size === seen.add(m.name).size) names.add(`${c.name}.${m.name}`);
+          }
+        }
+      }
+      entry = a && names.size > 0 ? { names, ix: ownerIndex(a) } : null;
+      overloadCallers.set(link.sourceFile, entry);
+    }
+    if (!entry?.names.has(link.sourceSymbol)) return "";
+    const q = entry.ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
+    return q === link.sourceSymbol ? "" : q;
+  };
   for (const link of links) {
     // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
-    const twin = callerTwin(link);
     const pinned = overloaded.has(link) || twinTarget(link);
+    const twin = callerTwin(link) || (overloaded.has(link) && !link.overloadsFit ? overloadCaller(link) : "");
     if (pinned && !link.overload) markOverloadLink(link);
     const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${via}${twin && `^${twin}`}`;
     const existingIdx = seen.get(key);
@@ -883,7 +915,7 @@ export function buildSymbolLinks(
       const earliest = sameKind ? Math.min(existing.sourceLine, link.sourceLine) : winner.sourceLine;
       const kept = Number.isFinite(earliest) && winner.sourceLine !== earliest ? { ...winner, sourceLine: earliest } : winner;
       if (kept !== existing) {
-        const keptTwin = kept === link ? twin : callerTwin(kept);
+        const keptTwin = kept === link ? twin : callerTwin(kept) || twin;
         if (keptTwin) markTwinCaller(kept, keptTwin);
       }
       deduped[existingIdx] = kept;
