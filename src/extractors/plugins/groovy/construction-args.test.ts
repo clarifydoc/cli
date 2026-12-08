@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { analyzeEach, scanFiles } from "../../../core/scan-testkit.js";
-import { constructedClass, constructionArguments } from "./construction-args.js";
+import { constructedClass, constructionArguments, methodArguments } from "./construction-args.js";
 
 const FILES = {
   "pom.xml": "<project></project>\n",
@@ -98,6 +98,9 @@ describe("Groovy construction arguments (E-637)", () => {
     expect(read(`new Club("a, b", seats)`)).toEqual({ argCount: 2, argKinds: ["string", "@seats"] });
     expect(read(`new Club(new Player(1), [1, 2], { it })`)).toEqual({ argCount: 3, argKinds: ["Player", "?", "->"] });
     expect(read(`new Club()`)).toEqual({ argCount: 0 });
+    // `toString()` ends a chain in a String whatever the receiver is.
+    expect(methodArguments(`builder.props(path.toString())`, 14)).toEqual({ argCount: 1, argKinds: ["string"] });
+    expect(methodArguments(`builder.props(path.toFile())`, 14)).toEqual({ argCount: 1, argKinds: [".path.toFile()"] });
   });
 
   it("keeps one call row per distinct shape, never a second unstated row for the same construction", async () => {

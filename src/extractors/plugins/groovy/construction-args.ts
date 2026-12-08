@@ -103,7 +103,7 @@ export function constructedChain(init: string): string | null {
   return `${init.slice(0, made[0].length)})${rest}`;
 }
 
-/** One argument's kind: a literal's type, `new Club(…)` its class, a variable `@name`, a closure literal `->N`, a member access or call chain `.chain`; `?` for anything else. */
+/** One argument's kind: a literal's type, `new Club(…)` its class, a variable `@name`, a closure literal `->N`, a member access or call chain `.chain` (one ending in `.toString()` a `string`); `?` for anything else. */
 function argKind(arg: string): string {
   const text = arg.trim();
   if (text.startsWith("{") && text.endsWith("}")) return closureKind(text);
@@ -117,7 +117,10 @@ function argKind(arg: string): string {
   const made = /^new\s+(?:[A-Za-z_]\w*\.)*([A-Z]\w*)\s*\(/.exec(text);
   if (made) return made[1]!;
   if (/^[A-Za-z_]\w*$/.test(text)) return `@${text}`;
-  return chainKind(text) ?? "?";
+  const chain = chainKind(text);
+  // Every object's `toString()` is a String, whatever the receiver: `props(path.toString())` takes the `String` overload.
+  if (chain && /\.toString\(\s*\)$/.test(text)) return "string";
+  return chain ?? "?";
 }
 
 /**
