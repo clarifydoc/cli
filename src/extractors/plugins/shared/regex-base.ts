@@ -407,9 +407,10 @@ export interface RegexLangSpec {
    */
   /**
    * Marks `CallInfo.boundLocally` on the calls of a value the function binds itself, as a parser front end does.
-   * Runs only for the line-scan reading (no parse); `code` is the file's lines with comments and strings blanked.
+   * Runs only for the line-scan reading (no parse); `code` is the file's lines with comments and strings blanked,
+   * `filePath` the file's project-relative path.
    */
-  markLocalCalls?: (code: readonly string[], fns: readonly FunctionInfo[]) => void;
+  markLocalCalls?: (code: readonly string[], fns: readonly FunctionInfo[], filePath: string) => void;
   /**
    * States how function values travel in the file (`FunctionInfo.valueFlow`, `FileAnalysis.moduleValueFlow`) from the
    * finished analysis: its functions, methods, calls, locals and classes are all set when this runs.

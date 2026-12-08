@@ -160,6 +160,130 @@ End Sub
     expect(frm.functions[0]!.calls.find((c) => c.name === "Goals")?.written).toBe(true);
   });
 
+  it("reaches both twins when one With block reads and writes the same member", () => {
+    const cls = read("Squad.cls", `Attribute VB_Name = "Squad"
+Private mSize As Long
+Public Property Get Size() As Long
+  Size = mSize
+End Property
+Public Property Let Size(ByVal v As Long)
+  mSize = v
+End Property
+Public Sub Grow()
+  With Me
+    n = .Size()
+    .Size() = n + 1
+  End With
+End Sub
+Public Sub Shrink()
+  With Me
+    .Size() = 0
+    n = .Size()
+  End With
+End Sub
+Public Sub Lend(ByVal other As Object)
+  n = Size()
+  other.Rename(1).Size() = n
+End Sub
+`);
+    const both = ["Size -> Squad.cls::Size@3", "Size -> Squad.cls::Size@6"];
+    expect(reach([cls], "Grow")).toEqual(both);
+    expect(reach([cls], "Shrink")).toEqual(both);
+    const grow = cls.functions.find((f) => f.name === "Grow")!.calls.filter((c) => c.name === "Size");
+    expect(grow.map((c) => [c.line, c.column, !!c.written, !!c.withMember])).toEqual([[11, 9, false, true], [12, 5, true, true]]);
+    // A member of an expression (`other.Rename(1).Size(`) is no With member: no write of this property.
+    expect(cls.functions.find((f) => f.name === "Lend")!.calls.filter((c) => c.name === "Size")).toHaveLength(1);
+  });
+
+  describe("adds no twin row for a variable", () => {
+    const calls = (a: FileAnalysis, fn: string) => a.functions.find((f) => f.name === fn)!.calls.map((c) => `${c.name}@${c.line}${c.written ? "=" : ""}`);
+    const cls = read("Garage.cls", `Attribute VB_Name = "Garage"
+Private mBays(5) As Long, _
+  mCars() As String
+Public WithEvents Lift As Object
+Public Sub Park()
+  mBays(1) = 3
+  n = mBays(2)
+  mCars(0) = "Coupe"
+  s = mCars(1)
+End Sub
+Public Sub Tow()
+  ReDim spare(3) As Long
+  spare(1) = 2
+  n = spare(1)
+End Sub
+Public Function Fill(ByVal pump As Long, _
+    tanks() As Long) As Long
+  tanks(1) = pump
+  Fill = tanks(2)
+End Function
+`);
+
+    it("declared at module level, on a continued line too", () => {
+      expect(calls(cls, "Park")).toEqual(["mBays@6=", "mCars@8="]);
+    });
+
+    it("that the procedure ReDims", () => {
+      expect(calls(cls, "Tow")).toEqual(["spare@12"]);
+    });
+
+    it("that a continued header line takes as a parameter", () => {
+      expect(cls.functions.find((f) => f.name === "Fill")!.params.map((p) => p.name)).toEqual(["pump", "tanks"]);
+      expect(calls(cls, "Fill")).toEqual(["tanks@17"]);
+    });
+
+    it("that is a field of a type the file declares, or a With member the procedure ReDims", () => {
+      const bas = read("Pitlane.bas", `Attribute VB_Name = "Pitlane"
+Private Type Stint
+  Laps(3) As Long
+End Type
+Private Type Box
+  Tyres() As Long
+End Type
+Public Sub Refuel(car As Stint)
+  With car
+    .Laps(1) = 2
+    n = .Laps(2)
+  End With
+  car.Laps(0) = 1
+  m = car.Laps(3)
+End Sub
+Public Sub Change(b As Box)
+  With b
+    ReDim .Tyres(3)
+    .Tyres(1) = 4
+    n = .Tyres(2)
+  End With
+End Sub
+`);
+      expect(calls(bas, "Refuel")).toEqual(["Laps@10=", "car.Laps@13="]);
+      expect(calls(bas, "Change")).toEqual(["Tyres@18"]);
+    });
+
+    it("on a line that goes on with a statement: its equals sign compares", () => {
+      const frm = read("Match.frm", `VERSION 5.00
+Private Sub cmdCheck_Click()
+  Goals("home") = 1
+  If n = 2 Or _
+     Goals("away") = 3 Then n = 0
+End Sub
+`);
+      expect(calls(frm, "cmdCheck_Click")).toEqual(["Goals@3=", "Goals@5"]);
+      expect(reach([bas, frm], "cmdCheck_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@2", "Goals -> Scoreboard.bas::Goals@5"]);
+    });
+
+    it("of any name in VB.NET, whose property states both accessors in one block", () => {
+      const vb = read("Garage.vb", `Public Class Garage
+  Public Sub Park()
+    Bays(1) = 3
+    n = Bays(2)
+  End Sub
+End Class
+`);
+      expect(vb.classes[0]!.methods.find((m) => m.name === "Park")!.calls.filter((c) => c.name === "Bays")).toHaveLength(1);
+    });
+  });
+
   it("keeps a comparison and an argument list's own equals sign a read", () => {
     const frm = read("Match.frm", `VERSION 5.00
 Private Sub cmdCheck_Click()

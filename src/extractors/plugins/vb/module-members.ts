@@ -137,25 +137,28 @@ const BINDS = /^\s*(?:For\s+(?:Each\s+)?|Using\s+|Catch\s+)([A-Za-z_]\w*)/i;
  * calls nothing): the local shadows a procedure of that name, in this file or another module's. VB names are
  * case-insensitive. `code` is the file's lines with comments and strings blanked.
  */
-export function markVbLocalCalls(code: readonly string[], fns: readonly FunctionInfo[]): void {
+export function markVbLocalCalls(code: readonly string[], fns: readonly FunctionInfo[], filePath = ""): void {
+  // VB.NET states a property's two accessors in one block: a read and a write reach one procedure, so no twin row.
+  const twins = !/\.vb$/i.test(filePath);
+  let declared: ModuleDeclarations | undefined;
   for (const fn of fns) {
     if (fn.calls.length === 0) continue;
-    const declared = new Map<string, number>();
-    for (const p of fn.params) declared.set(p.name.toLowerCase(), fn.line);
+    const locals = new Map<string, number>();
+    for (const p of fn.params) locals.set(p.name.toLowerCase(), fn.line);
     for (let n = fn.line; n <= Math.min(fn.endLine, code.length); n++) {
       for (const part of (code[n - 1] ?? "").split(/:(?!=)/)) {
         const bound = BINDS.exec(part)?.[1];
-        if (bound && !declared.has(bound.toLowerCase())) declared.set(bound.toLowerCase(), n);
+        if (bound && !locals.has(bound.toLowerCase())) locals.set(bound.toLowerCase(), n);
         const list = DECLARES.exec(part)?.[1];
         if (list === undefined) continue;
         for (const declarator of splitDeclarators(list)) {
           const name = /^\s*(?:WithEvents\s+)?([A-Za-z_]\w*)/i.exec(declarator)?.[1];
-          if (name && !declared.has(name.toLowerCase())) declared.set(name.toLowerCase(), n);
+          if (name && !locals.has(name.toLowerCase())) locals.set(name.toLowerCase(), n);
         }
       }
     }
     for (const call of fn.calls) {
-      if (call.column !== undefined) {
+      if (call.column !== undefined && !continuesStatement(code, call.line)) {
         const written = assignsTo(code[call.line - 1] ?? "", call.column, call.name);
         if (written) call.written = written === "object" ? "object" : true;
       }
@@ -165,54 +168,130 @@ export function markVbLocalCalls(code: readonly string[], fns: readonly Function
         call.withMember = true;
         continue;
       }
-      const at = declared.get(call.name.toLowerCase());
+      const at = locals.get(call.name.toLowerCase());
       if (at === undefined || call.line < at) continue;
       // `Dim player As New Player()`: the type after `New` is no call of the local `player` (the names fold together).
       if (call.column !== undefined && /\bNew\s+$/i.test((code[call.line - 1] ?? "").slice(0, call.column))) continue;
       call.boundLocally = true;
     }
-    addWrittenTwinRows(code, fn);
+    if (twins) addWrittenTwinRows(code, fn, (declared ??= moduleDeclarations(code, fns)));
   }
+}
+
+/**
+ * A statement at module level that declares variables (`Private mGoals(10) As Long, mSize As Long`), with the list
+ * after the keywords; a modifier or a keyword after them (`Private Sub`, `Public Default Property`) declares no variable.
+ */
+const MODULE_DECLARES = /^\s*(?:(?:Dim|Private|Public|Global|Friend|Protected|Shared|Static|ReadOnly)\s+(?=\S))+(?!(?:Dim|Private|Public|Global|Friend|Protected|Shared|Static|ReadOnly|Default|Overrides|Overridable|NotOverridable|MustOverride|Overloads|Shadows|Partial|Async|Iterator|WriteOnly|Custom|Sub|Function|Property|Declare|Type|Enum|Event|Const|Class|Module|Structure|Interface|Delegate|Operator|Implements)\b)(.*)$/i;
+/** `ReDim [Preserve] a(n), .b(m)`: arrays, whatever declared them (a `With` member's too). */
+const REDIMS = /^\s*ReDim\s+(?:Preserve\s+)?(.*)$/i;
+/** A user-defined type's block (`Private Type Lineup` … `End Type`), whose lines declare its fields. */
+const TYPE_OPEN = /^\s*(?:(?:Public|Private|Friend)\s+)?Type\s+[A-Za-z_]/i;
+const TYPE_CLOSE = /^\s*End\s+Type\b/i;
+
+/** What a file declares outside its procedures, lower-case: variables (`Private mGoals(10) As Long`) and the fields of its types. */
+interface ModuleDeclarations {
+  variables: Set<string>;
+  fields: Set<string>;
+}
+
+function moduleDeclarations(code: readonly string[], fns: readonly FunctionInfo[]): ModuleDeclarations {
+  const inside = new Uint8Array(code.length + 1);
+  for (const fn of fns) inside.fill(1, fn.line, Math.min(fn.endLine, code.length) + 1);
+  const out: ModuleDeclarations = { variables: new Set(), fields: new Set() };
+  let inType = false;
+  for (let n = 1; n <= code.length; n++) {
+    if (inside[n]) continue;
+    let text = code[n - 1] ?? "";
+    if (inType) {
+      if (TYPE_CLOSE.test(text)) inType = false;
+      else addDeclarator(out.fields, text);
+      continue;
+    }
+    if (TYPE_OPEN.test(text)) {
+      inType = true;
+      continue;
+    }
+    // A declaration continued with ` _` reads on.
+    while (continuesStatement(code, n + 1) && n < code.length && !inside[n + 1]) text = text.replace(/_\s*$/, " ") + (code[n++] ?? "");
+    for (const part of text.split(/:(?!=)/)) {
+      const list = MODULE_DECLARES.exec(part)?.[1];
+      if (list !== undefined) for (const declarator of splitDeclarators(list)) addDeclarator(out.variables, declarator);
+    }
+  }
+  return out;
+}
+
+/** The name a declarator declares (`WithEvents btn As Button`, `mGoals(10) As Long`, `.Bays(3)` after `ReDim`), lower-cased into `out`. */
+function addDeclarator(out: Set<string>, declarator: string): void {
+  const name = /^\s*(?:WithEvents\s+)?\.?([A-Za-z_]\w*)/i.exec(declarator)?.[1];
+  if (name) out.add(name.toLowerCase());
+}
+
+/** Line `line` (1-based) goes on with the statement the line before it ends with ` _`: it starts none. */
+function continuesStatement(code: readonly string[], line: number): boolean {
+  return line > 1 && /\s_\s*$/.test(code[line - 2] ?? "");
 }
 
 /** A procedure's own header line: its name followed by a parameter list is a declaration, no call. */
 const HEADER_LINE = /^\s*(?:(?:Public|Private|Friend|Protected|Static|Shared|Overrides|Overridable|NotOverridable|MustOverride|Overloads|Shadows|Default|Partial|Async|Iterator|ReadOnly|WriteOnly)\s+)*(?:Sub|Function|Property|Event|Declare|Delegate)\b/i;
 
-/** A call site: a name, qualified or not, whose argument list opens after it. */
-const CALL_SITE = /(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?=\s*\()/g;
+/**
+ * A call site: a name, qualified or not, whose argument list opens after it; group 1 holds the dot of a `With`
+ * member (`.Size(`), which no expression stands before (`Squad(1).Size(` is no `With` member).
+ */
+const CALL_SITE = /(?<![\w.)\]"!])(\.?)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?=\s*\()/g;
 
 /**
  * A procedure that reads and writes one property (`n = Size()` then `Size() = n + 1`) holds the two sites under one
  * call row, since the recorder keeps a name once: the row says what its first site does. The other kind gets a row of
- * its own, so each twin of a `Property Get` / `Let` pair is reached. Locals (`Dim Goals(3)`) and names the
- * procedure only reads or only writes keep their one row.
+ * its own, so each twin of a `Property Get` / `Let` pair is reached. A `With` member's site (`.Size() = 2`) counts
+ * as one too. No property stands behind a local (`Dim Goals(3)`), a variable of the file's module level
+ * (`Private mGoals(10) As Long`), a field of a type the file declares (`.Bays(1)`, `garage.Bays(1)`) or a name the
+ * procedure `ReDim`s: those, and names the procedure only reads or only writes, keep their one row. A line that
+ * continues a statement starts no assignment.
  */
-function addWrittenTwinRows(code: readonly string[], fn: FunctionInfo): void {
+function addWrittenTwinRows(code: readonly string[], fn: FunctionInfo, declared: ModuleDeclarations): void {
+  const last = Math.min(fn.endLine, code.length);
+  let body = fn.line;
+  // The header's own lines, ` _`-continued (`aGoals() As Long, _`), declare: none is a call site.
+  while (body < last && continuesStatement(code, body + 1)) body++;
+  const arrays = new Set<string>();
+  for (let n = body + 1; n <= last; n++) {
+    for (const part of (code[n - 1] ?? "").split(/:(?!=)/)) {
+      const list = REDIMS.exec(part)?.[1];
+      if (list !== undefined) for (const declarator of splitDeclarators(list)) addDeclarator(arrays, declarator);
+    }
+  }
   const first = new Map<string, CallInfo>();
   for (const call of fn.calls) {
     if (call.boundLocally || call.column === undefined) continue;
     const key = call.name.toLowerCase();
+    if (declared.variables.has(key) || arrays.has(key) || declared.fields.has(key.slice(key.lastIndexOf(".") + 1))) continue;
     if (!first.has(key)) first.set(key, call);
   }
   if (first.size === 0) return;
   const added = new Set<string>();
   const twins: CallInfo[] = [];
-  for (let n = fn.line; n <= Math.min(fn.endLine, code.length); n++) {
+  for (let n = body + 1; n <= last; n++) {
     const text = code[n - 1] ?? "";
     if (!text.includes("(") || HEADER_LINE.test(text)) continue;
     CALL_SITE.lastIndex = 0;
     for (let m = CALL_SITE.exec(text); m; m = CALL_SITE.exec(text)) {
-      const row = first.get(m[1]!.toLowerCase());
+      const name = m[2]!;
+      const row = first.get(name.toLowerCase());
       if (!row) continue;
-      const written = assignsTo(text, m.index, m[1]!);
+      const column = m.index + m[1]!.length;
+      const written = continuesStatement(code, n) ? false : assignsTo(text, column, name);
       if (!!written === !!row.written) continue;
-      const key = `${m[1]!.toLowerCase()}\0${written ? "w" : "r"}`;
+      const key = `${name.toLowerCase()}\0${written ? "w" : "r"}`;
       if (added.has(key)) continue;
       added.add(key);
-      const twin: CallInfo = { ...row, line: n, column: m.index };
+      const twin: CallInfo = { ...row, line: n, column };
       delete twin.written;
       delete twin.withMember;
       if (written) twin.written = written === "object" ? "object" : true;
+      if (m[1]) twin.withMember = true;
       twins.push(twin);
     }
   }

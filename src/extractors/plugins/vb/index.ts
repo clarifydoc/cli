@@ -134,8 +134,9 @@ const vbBase: RegexLangSpec = {
   // read by the route extractor), and the type keeps its generic arguments.
   // A keyed service parameter (`<FromKeyedServices("sms")> n As INotifier`)
   // carries its key as the parameter's `qualifier`.
+  // A parameter on a line of its own after a ` _` continuation is read past the `_`.
   parseParam: (p) => {
-    const trimmed = p.trim().replace(/^(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)+/, "");
+    const trimmed = p.trim().replace(/^_\s+/, "").replace(/^(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)+/, "").replace(/^_\s+/, "").replace(/\s_$/, "").trimEnd();
     if (!trimmed) return null;
     const m = trimmed.match(/^(?:(?:ByVal|ByRef|Optional|ParamArray)\s+)*(\w+)(\s+As\s+)?/i);
     if (!m) return null;

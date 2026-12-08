@@ -79,7 +79,7 @@ export function extractWithRegex(
     analysis.exports = analysis.exports.filter((e) => (e.kind !== "function" && e.kind !== "class") || defined.has(`${e.name}:${e.line}`));
   }
   if (!parsed && spec.markLocalCalls) {
-    spec.markLocalCalls(spec.callSourceLines?.(lines) ?? lines, [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]);
+    spec.markLocalCalls(spec.callSourceLines?.(lines) ?? lines, [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)], filePath);
   }
   const setup = topLevelSetup(lines, analysis, spec, filePath, parsed);
   if (setup) analysis.functions.unshift(setup);
