@@ -317,7 +317,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
     callback?: boolean;
     /** The plugin's answer to `CallExtractionHooks.throughVerbAt`. */
-    verb?: boolean;
+    verb?: true | "call" | "apply";
   }> = [];
   const boundHere = new Set<string>();
   const localHere = new Set<string>();
@@ -344,7 +344,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       if (block) candidates[candidates.length - 1]!.block = block;
     }
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
-    if (!isReference && hooks.throughVerbAt?.(node)) candidates[candidates.length - 1]!.verb = true;
+    const verb = isReference ? false : hooks.throughVerbAt?.(node);
+    if (verb) candidates[candidates.length - 1]!.verb = verb;
   };
   const addResult = (name: string, node: Node, passed?: "attribute" | "return" | "property", returnedAs?: string, extra?: { libraryOption?: string }) => {
     if (!name) return;
@@ -504,7 +505,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.libraryOption) call.libraryOption = c.libraryOption;
     if (c.mapMember) call.mapMember = true;
     if (c.rebound) call.receiverRebound = true;
-    if (c.verb) call.throughVerb = true;
+    if (c.verb) call.throughVerb = c.verb;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || (ancestorLocals.size > 0 && ancestorLocals.has(c.name)))) call.boundLocally = true;
     if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
     if (c.args) call.args = c.args;

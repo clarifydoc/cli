@@ -1593,9 +1593,10 @@ export interface CallInfo {
    * runs. The chain's owner is not stated, so a dotted name is never linked by its leaf alone (`unique-global`,
    * `unique-global-blind`) nor to the factory that built its head (`factory-via`). A bare name is the receiver itself
    * (`kickoff.call(this, x)`): the function `kickoff`, or an object whose method is named `call` / `apply`
-   * (`rpc.call(kickoff, hit)`), which the linker reads when no function of that name stands.
+   * (`rpc.call(kickoff, hit)`), which the linker reads when no function of that name stands. The verb itself where
+   * the plugin names it (`"call"`, `"apply"`): only the receiver's member of that name is then read.
    */
-  throughVerb?: true;
+  throughVerb?: true | "call" | "apply";
   /**
    * The name is a struct built by a literal, not called (Go `Club{…}`, Rust `Club { … }`): it constructs the
    * struct itself and runs no function of the name — never a `new`/`New` associated function.

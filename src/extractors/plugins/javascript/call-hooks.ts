@@ -288,7 +288,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
   receiverTypeOf: (node) => receiverTypeOfCall(node) ?? signalReceiverTypeOfCall(node),
   boundAt: boundAtSite,
   callbackBoundAt: callbackParameterAt,
-  throughVerbAt: (node) => verbCallee(node) !== null,
+  throughVerbAt: (node) => verbCallee(node)?.verb ?? false,
   blockFunctionAt,
   argsOf: handedArgs,
   indexOriginOf: (node, name) => (name.includes("[]") ? recordIndexOrigin(node.childForFieldName("function") ?? node) : null),

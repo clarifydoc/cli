@@ -150,7 +150,7 @@ export function squadTest(club) {
     expect(rows.some((c) => c.name === "club.squad.apply")).toBe(true);
     expect(rows.some((c) => c.name === "club.squad")).toBe(false);
     const through = wrap!.functions.find((f) => f.name === "wrapPitch")!.calls;
-    expect(through.find((c) => c.name === "parent.refresh")?.throughVerb).toBe(true);
+    expect(through.find((c) => c.name === "parent.refresh")?.throughVerb).toBe("apply");
   });
 });
 
@@ -210,6 +210,25 @@ export function guess(x: string) { const r = pick(); return r.call(x, x); }
       const reached = (from: string) => scan.summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === "r").map((l) => `${l.targetFile}:${l.targetSymbol}`);
       expect(reached("startMatch")).toEqual(["referee.ts:Referee.call"]);
       expect(reached("guess")).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("takes the member of the verb the site wrote, never the other one", async () => {
+    const scan = await scanFiles({
+      "match.js": `export class Referee { apply(rule) { return rule; } }
+export class Whistle { call(a) { return a; } apply(a) { return a; } }
+export function startMatch(x, y) { const r = new Referee(); return r.call(x, y); }
+export function blow(x) { const w = new Whistle(); return w.call(x); }
+export function signal(x) { const w = new Whistle(); return w.apply(x, []); }
+`,
+    });
+    try {
+      const reached = (from: string, name: string) => scan.summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === name).map((l) => l.targetSymbol);
+      expect(reached("startMatch", "r")).toEqual([]);
+      expect(reached("blow", "w")).toEqual(["Whistle.call"]);
+      expect(reached("signal", "w")).toEqual(["Whistle.apply"]);
     } finally {
       await scan.done();
     }

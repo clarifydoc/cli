@@ -1908,16 +1908,64 @@ function buildSymbolIndex(
 
 /**
  * The classes of a name the file declares twice (`twins`) whose lines a function or method of the file holds, strictly
- * (it starts before the class or ends after it): a function-local class, which no namesake elsewhere in the file shares
- * overloads with.
+ * (it starts before the class or ends after it), each with the narrowest such (`classHolder`): a function-local class,
+ * which no namesake elsewhere in the file shares overloads with.
  */
-function heldTwinClasses(analysis: FileAnalysis, twins: ReadonlySet<string>): Set<ClassInfo> | undefined {
-  let out: Set<ClassInfo> | undefined;
-  const callables = [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)];
+function heldTwinClasses(analysis: FileAnalysis, twins: ReadonlySet<string>): Map<ClassInfo, FunctionInfo> | undefined {
+  let out: Map<ClassInfo, FunctionInfo> | undefined;
   for (const cls of analysis.classes) {
     if (!twins.has(cls.name)) continue;
-    const held = callables.some((f) => f.line <= cls.line && f.endLine >= cls.endLine && (f.line < cls.line || f.endLine > cls.endLine));
-    if (held) (out ??= new Set()).add(cls);
+    const holder = classHolder(analysis, cls);
+    if (holder) (out ??= new Map()).set(cls, holder);
+  }
+  return out;
+}
+
+/** The narrowest function or method of the file whose lines strictly hold `cls`'s (it starts before or ends after it). */
+function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | undefined {
+  let out: FunctionInfo | undefined;
+  for (const f of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) {
+    if (f.line <= cls.line && f.endLine >= cls.endLine && (f.line < cls.line || f.endLine > cls.endLine) && (!out || f.endLine - f.line < out.endLine - out.line)) out = f;
+  }
+  return out;
+}
+
+/**
+ * Of the file's classes named `name`, the one a declaration spanning `from` sees: the one the narrowest function holding
+ * `from` declares (each of `home()` and `away()` declares its own `Ground`), else the one no function holds. Undefined
+ * where no class of the name is a function's own (twins under `#if` and `#else`), or where two tie.
+ */
+function lexicalTwin(analysis: FileAnalysis, name: string, from: { line: number; endLine: number }): ClassInfo | undefined {
+  let best: ClassInfo | undefined;
+  let bestSpan = Infinity;
+  let tie = false;
+  let local = false;
+  for (const c of analysis.classes) {
+    if (c.name !== name) continue;
+    const holder = classHolder(analysis, c);
+    if (holder) local = true;
+    if (holder && !(holder.line <= from.line && holder.endLine >= from.endLine)) continue;
+    const span = holder ? holder.endLine - holder.line : Infinity;
+    if (!best || span < bestSpan) {
+      best = c;
+      bestSpan = span;
+      tie = false;
+    } else if (span === bestSpan) tie = true;
+  }
+  return local && !tie ? best : undefined;
+}
+
+/**
+ * The class named `name` holding `line` that a function of the file holds, where the file declares the name twice
+ * (`home() { class Club { run() { this.kick() } } }` beside `away()`'s own `Club`): the call is that class's. The
+ * narrowest such; undefined where the name has no twin a function holds.
+ */
+function heldTwinAt(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
+  if (!twinClassNames(analysis.classes)?.has(name)) return undefined;
+  let out: ClassInfo | undefined;
+  for (const c of analysis.classes) {
+    if (c.name !== name || c.line > line || c.endLine < line || (out && c.endLine - c.line >= out.endLine - out.line)) continue;
+    if (classHolder(analysis, c)) out = c;
   }
   return out;
 }
@@ -2102,7 +2150,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own (a callable of its file holds its lines). */ local?: true; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2131,13 +2179,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
       ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
-      ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number], ...(localClasses?.has(owner) ? { local: true as const } : {}) } : {}) });
+      ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number], ...(localClasses?.has(owner) ? { local: [localClasses.get(owner)!.line, localClasses.get(owner)!.endLine] as [number, number] } : {}) } : {}) });
   };
   let twinClasses: Set<string> | undefined;
   /** The file's language may pass an extension's receiver as a call's first argument (`calls.receiverNeverPassed` unset). */
   let receiverPassed = true;
   /** The twin classes of the file a function or method holds (`function first() { class Club {} }`): each is that scope's own. */
-  let localClasses: Set<ClassInfo> | undefined;
+  let localClasses: Map<ClassInfo, FunctionInfo> | undefined;
   /** The functions an anonymous function's body holds (`FunctionInfo.localTo`), by file, name and line: a link onto one is that scope's, no overload's pick. */
   const scopeBound = new Set<string>();
   for (const a of analyses) {
@@ -2902,9 +2950,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     else if (list?.some((o) => o.span)) {
       const reachedTwin = list.find((o) => o.span && link.targetLine >= o.span[0] && link.targetLine <= o.span[1]);
       const reached = reachedTwin?.span;
-      // A class a function holds is that scope's own: the link that reached it chooses among its overloads alone.
-      if (reachedTwin?.local) list = list.filter((o) => !o.span || (o.span[0] === reached![0] && o.span[1] === reached![1]));
-      const source = reached && !reachedTwin?.local ? analysisAt.get(link.sourceFile) : undefined;
+      // A class a function holds is that scope's own: a link from inside the function that reached it chooses among its
+      // overloads alone. One from elsewhere (an import of the name) is no use of that scope's class: the twins stay.
+      const scope = reachedTwin?.local;
+      const inScope = !!scope && link.sourceFile === link.targetFile && link.sourceLine >= scope[0] && link.sourceLine <= scope[1];
+      if (inScope) list = list.filter((o) => !o.span || (o.span[0] === reached![0] && o.span[1] === reached![1]));
+      const source = reached && !inScope ? analysisAt.get(link.sourceFile) : undefined;
       const target = source && manifestFor(source.language as Language)?.enclosingTypesFirst ? analysisAt.get(link.targetFile) : undefined;
       const dot = link.targetSymbol.lastIndexOf(".");
       const twin = target && dot > 0 ? enclosingTwin(source!, link.sourceLine, link.targetSymbol.slice(0, dot), target, (f) => {
@@ -4034,7 +4085,7 @@ function buildLeafCatalog(
     const names = twinClassNames(a.classes);
     const held = names ? heldTwinClasses(a, names) : undefined;
     if (!held) continue;
-    const local = new Set([...held].map((c) => c.name));
+    const local = new Set([...held.keys()].map((c) => c.name));
     for (const cls of a.classes) if (local.has(cls.name) && !cls.partial) {
       const at = memberKey(a.filePath, cls.name);
       (twins.get(at) ?? twins.set(at, []).get(at)!).push(cls);
@@ -6797,7 +6848,15 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
     ? locateClass(ctx, parent, classFile, ctx.projectOf.get(classFile) ?? "root") ?? onlyConcrete(ctx, parent, cls?.kind === "interface", classFile)
     : null;
   const parentFile = located && cls?.extends && !qualifierFits(ctx, cls.extends, located) ? null : located;
-  const out = parentFile ? { parentClass: parent, parentFile } : null;
+  // A base the file declares in several functions (`home() { class Ground … }`, `away() { class Ground … }`): the one
+  // the class's own scope sees, by its twin key.
+  let parentClass = parent;
+  if (parentFile === classFile && cls) {
+    const analysis = ctx.analysisAt.get(classFile);
+    const twin = analysis && twinClassNames(analysis.classes)?.has(parent) ? lexicalTwin(analysis, parent, cls) : undefined;
+    if (twin) parentClass = classKey(twin);
+  }
+  const out = parentFile ? { parentClass, parentFile } : null;
   cache.set(key, out);
   return out;
 }
@@ -7873,7 +7932,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     },
     parentOf(file, name) {
       const parent = parentClassOf(ctx, name, file);
-      return parent ? { file: parent.parentFile, name: parent.parentClass } : null;
+      return parent ? { file: parent.parentFile, name: plainSymbol(parent.parentClass) } : null;
     },
     classAt: (file, name) => ctx.classAt.get(memberKey(file, name)),
     importedBinding(file, name) {
@@ -8932,9 +8991,10 @@ function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
 /**
  * A bare row spelled through a function verb (`CallInfo.throughVerb`: `rpc.call(kickoff, hit)`) reads as a call of the
  * function `rpc`. Where no function of that name stands (the link is null or names an object that only holds methods),
- * the call is the method of that name: `rpc.call` or `rpc.apply`, taken when exactly one of the two is defined. A
- * receiver the caller binds as a parameter or local (`const r = new Referee(); r.call(x, y)`) is that value: its
- * method is the one its declared type resolves (`Referee.call`), never an object of the name elsewhere.
+ * the call is the method of that name: the verb's own where the row states it (`rpc.call`), else `rpc.call` or
+ * `rpc.apply`, taken when exactly one of the two is defined. A receiver the caller binds as a parameter or local
+ * (`const r = new Referee(); r.call(x, y)`) is that value: its method is the one its declared type resolves
+ * (`Referee.call`), never an object of the name elsewhere.
  */
 function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: CallInfo, link: SymbolLink | null, analysis: FileAnalysis, ctx: LinkContext, reference: boolean): SymbolLink | null {
   if (link) {
@@ -8948,7 +9008,8 @@ function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: Call
   const boundByImport = analysis.imports.some((i) => i.specifiers.some((n) => n === call.name || n.endsWith(` as ${call.name}`)));
   const boundHere = shadowedLocally(ctx, analysis, sourceSymbol, call.name);
   const members: SymbolLink[] = [];
-  for (const verb of ["call", "apply"]) {
+  // The verb the site wrote, where the plugin states it: `r.call(x)` never runs a member named `apply`.
+  for (const verb of typeof throughVerb === "string" ? [throughVerb] : ["call", "apply"]) {
     const found = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${verb}` }, analysis, ctx, reference);
     if (!found) continue;
     if (boundHere ? !!found.strategy && TYPED_RECEIVER_STRATEGIES.has(found.strategy) && found.targetSymbol.endsWith(`.${verb}`)
@@ -9480,7 +9541,10 @@ function resolveCallToDefinitionBody(
       // not whichever class of the file happens to define the name first.
       const dot = sourceSymbol.indexOf(".");
       const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
-      const hit = consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? findMethodInClass(ctx, consumer, sourceFile, leafName, undefined, callerSide()) : null;
+      // A class of a name the file declares twice, held by a function (`home() { class Club extends Ground {} }`): its
+      // own declaration's bases, by its twin key, never a namesake's of another function.
+      const ownTwin = consumer ? heldTwinAt(analysis, consumer, call.line) : undefined;
+      const hit = consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? findMethodInClass(ctx, ownTwin ? classKey(ownTwin) : consumer, sourceFile, leafName, undefined, callerSide()) : null;
       if (hit && (hit.file !== sourceFile || !hit.symbol.startsWith(`${consumer}.`))) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: consumer, viaTypeFile: sourceFile });
       }
@@ -9529,16 +9593,21 @@ function resolveCallToDefinitionBody(
     const walked = ownerClass ?? (isQualified ? callerClass(ctx, analysis, sourceSymbol, call.line) || undefined : undefined);
     const onSuper = parts.length === 2 && SUPER_HEADS.has(parts[0]!.replace(/\(.*\)$/, ""));
     // `super.x()` where no class of the file holds the call (a class expression over a parameter, `(Base) => class
-    // extends Base { … }`) names a base the site does not state: no class of the file is it. Only the keyword `super`:
-    // another head of the set (`base`, `parent`) is a plain variable in some languages.
-    const unheldSuper = walked === undefined && onSuper && parts[0]!.replace(/\(.*\)$/, "") === "super";
-    const currentClasses = walked === undefined ? (unheldSuper ? [] : analysis.classes) : analysis.classes.filter((c) => c.name === walked);
+    // extends Base { … }`) names a base the site does not state: no class of the file is it. Only the bare keyword
+    // `super`: another head of the set (`base`, `parent`) is a plain variable in some languages, and `super(Club, self)`
+    // names its own start class (`superStartClass`), whatever holds the call.
+    const unheldSuper = walked === undefined && onSuper && parts[0] === "super";
+    // A class a function holds, where the file declares its name twice, is the one whose lines hold the call: its own
+    // base is walked, by its twin key, never a namesake's of another function.
+    const ownTwin = walked === undefined ? undefined : heldTwinAt(analysis, walked, call.line);
+    const currentClasses = walked === undefined ? (unheldSuper ? [] : analysis.classes) : ownTwin ? [ownTwin] : analysis.classes.filter((c) => c.name === walked);
     // `super(Club, self).x()` starts the walk at the bases of the class it names, not the caller's (`calls.superStartClass`).
     const superOf = onSuper ? pluginFor(analysis.language as Language)?.calls?.superStartClass?.(parts[0]!) ?? undefined : undefined;
     for (const cls of currentClasses) {
       // `super().x()` runs the method of the base class's chain, never the caller's own class: the first ancestor
       // declaring it (a base that declares none passes the call on to its own base).
-      const from = superOf && superOf !== cls.name ? twoArgSuperStart(ctx, superOf, sourceFile, analysis) : { name: cls.name, file: sourceFile, implemented: !!cls.implements?.length };
+      const clsKey = cls === ownTwin ? classKey(cls) : cls.name;
+      const from = superOf && superOf !== cls.name ? twoArgSuperStart(ctx, superOf, sourceFile, analysis) : { name: clsKey, file: sourceFile, implemented: !!cls.implements?.length };
       // A class the call names and nothing declares or imports starts no walk: the caller's own base is not what it means.
       if (onSuper && !from) return null;
       if (onSuper && from && !from.implemented) {
@@ -9549,12 +9618,12 @@ function resolveCallToDefinitionBody(
       // What the class's own lookup (C3 order where bases are several) finds: a bare match in a base's file stands
       // only when it is that member, or a member of the base itself.
       let resolved: ReturnType<typeof findMethodInClass> | undefined;
-      const resolvedHere = () => (resolved ??= findMethodInClass(ctx, cls.name, sourceFile, leafName));
+      const resolvedHere = () => (resolved ??= findMethodInClass(ctx, clsKey, sourceFile, leafName));
       // The supertypes the chain's classes name as written (`class ModelTestCase(TestCase)`): a bare match in a base's
       // file stands for one of those, even where several classes of the name keep `parentClassOf` from choosing.
       const chain: Array<ClassInfo | undefined> = [cls];
       const named = (owner: string) => chain.some((c) => c && [c.extends, ...(c.implements ?? [])].some((t) => !!t && writtenTypeLeaf(t) === owner));
-      let parentInfo = parentClassOf(ctx, cls.name, sourceFile);
+      let parentInfo = parentClassOf(ctx, clsKey, sourceFile);
       const visited = new Set<string>();
       while (parentInfo && !visited.has(memberKey(parentInfo.parentFile, parentInfo.parentClass))) {
         visited.add(memberKey(parentInfo.parentFile, parentInfo.parentClass));
@@ -9562,7 +9631,8 @@ function resolveCallToDefinitionBody(
         if (parentSymbols) {
           // The base's own member — never another class's of the base's file (`class Coach : Staff` beside
           // `class Scout { void Report() }`: `Report()` in Coach is no inherited call).
-          const bare = memberSymbolIn(ctx, parentInfo.parentFile, leafName);
+          // A base reached by its twin key answers by that key alone: the bare name is another namesake's too.
+          const bare = parentInfo.parentClass.includes("@L") ? undefined : memberSymbolIn(ctx, parentInfo.parentFile, leafName);
           const bareOwner = bare ? memberClassOf(ctx, parentInfo.parentFile, bare) : null;
           chain.push(ctx.classAt.get(memberKey(parentInfo.parentFile, parentInfo.parentClass)));
           const foreign = bare && bareOwner !== null && bareOwner !== parentInfo.parentClass && !named(bareOwner);
@@ -9632,7 +9702,7 @@ function resolveCallToDefinitionBody(
             // class the call's written path ends in is the declarer, as the deep-qualified tier below reads it.
             const declarer = !suffixDef && i === parts.length - 1 && parts.length > 2 && severalDeclared(symbolIndex, confirmFile, leafName) ? declarerUnderWrittenPath(ctx, confirmFile, states, parts, leafName) : undefined;
             const found = suffixDef ?? declarer;
-    if (!found) continue;
+            if (!found) continue;
             if (confirmFile === link.targetFile && found.name === link.targetSymbol
               && !receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: confirmFile, symbol: found.name })) {
               return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };

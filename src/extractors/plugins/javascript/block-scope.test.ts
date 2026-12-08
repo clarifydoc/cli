@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { ProjectAnalysis } from "../../../types/analysis.js";
-import { scanFiles as scan } from "../../../core/scan-testkit.js";
+import { analyzeEach, scanFiles as scan } from "../../../core/scan-testkit.js";
 
 const targets = (summary: ProjectAnalysis, from: string, callName: string): string[] =>
   summary.symbolLinks.filter((l) => (l.sourceSymbol === from || l.sourceSymbol.endsWith(`.${from}`)) && l.callName === callName).map((l) => `${l.targetFile}:${l.targetSymbol}:${l.targetLine}`);
@@ -212,8 +212,125 @@ function home() { class Club { run() { kickoff(); } } return new Club(); } funct
   it("leaves a member two classes declare to no name-only guess", () => {
     expect(targets(summary, "coach", "x.train")).toEqual([]);
   });
-  it("reports neither of two that start on one line, which would share their members' symbols", () => {
+  it("reports neither of two that start on one line, which would share their members' symbols", async () => {
     expect(summary.symbolLinks.filter((l) => l.sourceFile === "bundle.js" && l.sourceSymbol.includes("Club"))).toEqual([]);
+    const [bundle] = await analyzeEach({ "bundle.js": `function home() { class Club { run() { return 1; } } return new Club(); } function away() { class Club { run() { return 2; } } return new Club(); }
+` });
+    expect(bundle!.classes.map((c) => c.name)).toEqual([]);
+  });
+});
+
+/** Two local classes of one name whose bases differ: `this.x()` in each walks its own class's base. */
+describe("classes of one name in two functions, each over its own base", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "cup.js": `export function home() {
+  class Ground { kick() { return 1; } }
+  class Club extends Ground { run() { return this.kick(); } }
+  return new Club().run();
+}
+export function away() {
+  class Stadium { kick() { return 2; } }
+  class Club extends Stadium { run() { return this.kick(); } }
+  return new Club().run();
+}
+`,
+      "derby.js": `export function home() {
+  class Ground { kick() { return 1; } }
+  class Club extends Ground { run() { return this.kick(); } }
+  return new Club().run();
+}
+export function away() {
+  class Ground { kick() { return 2; } }
+  class Club extends Ground { run() { return super.kick(); } }
+  return new Club().run();
+}
+`,
+    }));
+  });
+  afterAll(async () => done());
+
+  it("walks the base of the class that holds the call", () => {
+    const rows = (file: string) => summary.symbolLinks.filter((l) => l.sourceFile === file && /^(this|super)\.kick$/.test(l.callName)).map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}:${l.targetLine}`).sort();
+    expect(rows("cup.js")).toEqual(["away.Club.run -> away.Stadium.kick:7", "home.Club.run -> home.Ground.kick:2"]);
+    expect(rows("derby.js")).toEqual(["away.Club.run -> away.Ground.kick:7", "home.Club.run -> home.Ground.kick:2"]);
+  });
+});
+
+/** A top-level class beside two function-local namesakes: a reference by name alone is the top-level one. */
+describe("a top-level class beside two local classes of its name", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "league.js": `export class Club {
+  run() { return 0; }
+  train() { return 0; }
+}
+export function home() {
+  class Club { run() { return this.train(); } train() { return 1; } }
+  return new Club().run();
+}
+export function away() {
+  class Club { run() { return this.train(); } train() { return 2; } }
+  return new Club().run();
+}
+export function neutral() {
+  const c = new Club();
+  return c.run();
+}
+`,
+      "fan.js": `import { Club } from "./league.js";
+export function fan() {
+  const c = new Club();
+  return c.train();
+}
+`,
+      "derbyday.js": `export class Team { train() { return 0; } }
+export function home() {
+  class Team { train() { return 1; } }
+  return new Team().train();
+}
+`,
+      "supporter.js": `import { Team } from "./derbyday.js";
+export function supporter() {
+  const t = new Team();
+  return t.train();
+}
+`,
+    }));
+  });
+  afterAll(async () => done());
+
+  it("links an import and an in-file construction to the top-level class", () => {
+    expect(targets(summary, "fan", "Club")).toEqual(["league.js:Club:1"]);
+    expect(targets(summary, "fan", "c.train")).toEqual(["league.js:Club.train:3"]);
+    expect(summary.symbolLinks.filter((l) => l.sourceSymbol === "neutral" && l.callName === "c.run").map((l) => `${l.targetSymbol}:${l.targetLine} ${l.confidence}`)).toEqual(["Club.run:2 INFERRED"]);
+  });
+  it("settles no member of a function's own class for a call from outside that function", () => {
+    const rows = summary.symbolLinks.filter((l) => l.sourceSymbol === "supporter" && l.callName === "t.train").map((l) => `${l.targetSymbol}:${l.targetLine} ${l.confidence}`);
+    expect(rows.filter((r) => !r.endsWith("AMBIGUOUS") && !r.startsWith("Team.train:1 "))).toEqual([]);
+  });
+});
+
+/** Two classes of one name in the arms of a module-level `if`: no function tells them apart, so neither is reported. */
+describe("classes of one name in two module-level blocks", () => {
+  it("reports neither", async () => {
+    const [garage] = await analyzeEach({
+      "garage.js": `let Made;
+if (globalThis.fast) {
+  class Car { drive() { return this.honk(); } honk() { return 1; } }
+  Made = Car;
+} else {
+  class Car { drive() { return 2; } }
+  Made = Car;
+}
+export class Truck { drive() { return 3; } }
+`,
+    });
+    expect(garage!.classes.map((c) => c.name)).toEqual(["Truck"]);
   });
 });
 

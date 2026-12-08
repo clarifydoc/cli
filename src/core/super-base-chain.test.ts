@@ -122,6 +122,23 @@ class Cup(Season):
 `);
     expect(show([a], "super(Season, self).rank")).toEqual(["Cup.rank -> league.py:Table.rank@2"]);
   });
+
+  it("super(Named, self) in a module-level function names its own start, with no class holding the call", async () => {
+    const a = await analyze("python", "club.py", `class Base:
+    def save(self):
+        return 1
+
+
+class Club(Base):
+    def save(self):
+        return 2
+
+
+def club_save(self):
+    return super(Club, self).save()
+`);
+    expect(show([a], "super(Club, self).save")).toEqual(["club_save -> club.py:Base.save@2"]);
+  });
 });
 
 describe("Java base written fully qualified", () => {

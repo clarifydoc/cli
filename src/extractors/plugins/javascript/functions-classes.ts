@@ -92,27 +92,32 @@ interface ScanContext {
 /**
  * The classes function bodies declare, by name, each with whether it is reported as a class of its own. Two of a name
  * in separate functions are two classes, which core tells apart by the line span each holds (`first.Club.run`,
- * `second.Club.run`); a class states no column, so where two of a name start on one line, or one starts on the line
- * its function starts on (a minified bundle), their members would share symbols, and none of the name is reported.
+ * `second.Club.run`). None of a name that has several is reported where the spans cannot tell them apart: two start on
+ * one line, or one starts on the line its function starts on (a minified bundle; a class states no column); one sits
+ * in a block no function holds (the arms of a module-level `if`), which names no scope; or the file also declares the
+ * name outside any block, which a reference by name alone means.
  */
 function localClassesOf(root: Node): Map<string, boolean> {
   const count = new Map<string, number>();
   const rows = new Map<string, Set<number>>();
   const crowded = new Set<string>();
+  const outer = new Set<string>();
   for (const n of root.descendantsOfType(["class_declaration", "abstract_class_declaration"])) {
     const name = n?.childForFieldName("name")?.text;
     if (!n || !name) continue;
-    // Only the function-local declarations count: a top-level namesake is another scope's class, which the
-    // linker keeps apart by the line span each one holds.
-    if (n.parent?.type !== "statement_block") continue;
+    // Only the function-local declarations count: a top-level namesake is another scope's class.
+    if (n.parent?.type !== "statement_block") {
+      outer.add(name);
+      continue;
+    }
     count.set(name, (count.get(name) ?? 0) + 1);
     const at = rows.get(name) ?? rows.set(name, new Set()).get(name)!;
     if (at.size === at.add(n.startPosition.row).size) crowded.add(name);
     let holder = n.parent.parent;
     while (holder && !LOCAL_CLASS_HOLDERS.has(holder.type)) holder = holder.parent;
-    if (holder?.startPosition.row === n.startPosition.row) crowded.add(name);
+    if (!holder || holder.startPosition.row === n.startPosition.row) crowded.add(name);
   }
-  return new Map([...count].map(([name, n]) => [name, n === 1 || !crowded.has(name)]));
+  return new Map([...count].map(([name, n]) => [name, n === 1 || (!crowded.has(name) && !outer.has(name))]));
 }
 
 /** The callables a function-local class is held by. */

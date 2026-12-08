@@ -1268,9 +1268,10 @@ export interface CallExtractionHooks {
   /**
    * Whether a call is spelled through a function verb (`parent.refresh.apply(this, args)`): the row names the function
    * value the call runs, held by a member whose owner the site does not state. Sets `CallInfo.throughVerb`, which keeps
-   * the linker from matching a dotted name by its leaf alone.
+   * the linker from matching a dotted name by its leaf alone. The verb itself (`"call"`, `"apply"`) where the plugin
+   * names it: the linker then reads a bare receiver's member of that name only.
    */
-  throughVerbAt?(node: Node): boolean;
+  throughVerbAt?(node: Node): boolean | "call" | "apply";
   /**
    * The local names a declaration binds from what a call returns (`const { save } = useClubActions()`,
    * `const [rows, refresh] = useMatches()`): a function the factory hands back, so a name handed on
