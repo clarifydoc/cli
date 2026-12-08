@@ -39,8 +39,10 @@ export const CLASS_PATTERN = new RegExp(String.raw`^\s*(?:template\s*<[^>]*>\s*)
  * Owners of out-of-line definitions are only trusted when they can be told
  * from a namespace (`void app::helper() {` defines a FREE function): a class
  * declared in the file, a constructor/destructor (`X::X`, `X::~X`), or a
- * capitalized name the file does not open as a namespace. A member defined outside a lowercase class
- * (`void garage::park() {…}`) therefore reads as a free function of namespace `garage`; the linker
+ * capitalized name the file does not open as a namespace, or a lowercase one the file defines a constructor or
+ * destructor of (`garage::garage() {…}` makes `garage garage::park() {…}` a member). A member defined outside a
+ * lowercase class with no such sign in its file (`void garage::park() {…}`) therefore reads as a free function of
+ * namespace `garage`; the linker
  * (`outOfLineNamespaceMember`) takes it as the member of the project class of that name when the one file defining it
  * includes the class's header.
  *
@@ -116,6 +118,14 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     if (ns) fn.namespace = ns;
     else if (scopeAt[fn.line - 1]) fn.scopeNamespace = scopeAt[fn.line - 1];
   }
+  // A lowercase owner the file defines a constructor or destructor of (`garage::garage() {`) is a class: its other
+  // out-of-line definitions (`garage garage::park(int) {`) are members too, never free functions of a namespace `garage`.
+  const constructed = new Set<string>();
+  for (const fn of fns) {
+    const path = outOfLineOwner(lines[fn.line - 1] ?? "", fn.name);
+    const last = path?.split("::").at(-1);
+    if (path && (fn.name === last || fn.name === `~${last}`)) constructed.add(`${nsAt[fn.line - 1] ?? ""}\0${path}`);
+  }
   for (const fn of fns) {
     const path = outOfLineOwner(lines[fn.line - 1] ?? "", fn.name);
     if (!path) continue;
@@ -132,7 +142,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     // namespace has none to compare).
     const own = named && (!named.namespace || !namespace || named.namespace === namespace) ? named : undefined;
     const isClass = own !== undefined || fn.name === last || fn.name === `~${last}` ||
-      (/^[A-Z]/.test(last) && !namespaces.has(last));
+      (/^[A-Z]/.test(last) && !namespaces.has(last)) || (!namespaces.has(last) && constructed.has(`${nsAt[fn.line - 1] ?? ""}\0${path}`));
     if (!isClass) {
       // `std::string league::util::to_hex(int x) {`: a free function of that namespace.
       if (path.split("::").every((seg) => /^[a-z_]/.test(seg) && !declared.has(seg))) fn.namespace = [fn.namespace, path].filter(Boolean).join("::");

@@ -8872,6 +8872,13 @@ function linkTargetScope(ctx: LinkContext, link: SymbolLink): { namespace: strin
   return null;
 }
 
+/** The link ends at a method of a class, never at a constructor (`Player.Player`) or a free function. */
+function namesMethod(link: SymbolLink): boolean {
+  if (link.strategy === "constructor") return false;
+  const path = link.targetSymbol.split("(")[0]!.split(".");
+  return path.length > 1 && path.at(-1) !== path.at(-2);
+}
+
 /** Whether a link's target is a function declared at global scope: in no class and in no namespace. */
 function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
   if (link.targetSymbol.includes(".") || link.targetSymbol.includes("::")) return false;
@@ -8923,6 +8930,8 @@ function resolveCallUnscoped(
   }
   // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
   if (link && call.globalScope && !declaredGlobally(ctx, link)) link = null;
+  // `detail::rank(…)` read back to `rank` (`CallInfo.namespaceQualified`): a namespace lookup finds no class member.
+  if (link && call.namespaceQualified && namesMethod(link)) link = null;
   if (link && call.jump) link = { ...link, jump: true };
   // A member chain run through `.call` / `.apply` (`CallInfo.throughVerb`) names a value whose owner the site does not
   // state: no namesake by leaf alone, and, below the factory's own member (`result.value`), no factory that merely built

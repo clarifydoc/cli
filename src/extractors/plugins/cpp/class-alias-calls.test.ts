@@ -67,3 +67,68 @@ describe("C++ class-scope alias construction (E-651)", () => {
     }
   });
 });
+
+const SQUAD = `#pragma once
+#include "node.h"
+namespace league {
+namespace internal {
+template <class Policy>
+class raw_squad {
+ public:
+  void swap(raw_squad& other) noexcept {}
+  static void clear() {}
+};
+}  // namespace internal
+template <class Key>
+class squad_map : public internal::raw_squad<Key> {
+  using Base = typename squad_map::raw_squad;
+ public:
+  void swap(squad_map& other) noexcept { Base::swap(other); }
+  void reset() { Base::clear(); }
+};
+template <class T>
+class Bench {
+ public:
+  void swap(Bench& other) {}
+};
+template <class T>
+class Reserves : public Bench<T> {
+  using Base = league::Bench<T>;
+ public:
+  void swap(Reserves& other) { Base::swap(other); }
+};
+template <class A, class B>
+class Kit {
+ public:
+  static int fit() { return 1; }
+  template <int N>
+  class Spare {
+   public:
+    static int fit() { return N; }
+  };
+};
+class Locker {
+  using Fitted = Kit<int, char>::Spare<1>;
+ public:
+  int size() const { return Fitted::fit(); }
+};
+}  // namespace league
+`;
+
+describe("C++ member calls through a class-scope alias", () => {
+  it("links the aliased class's member, the injected base name and a nested class of an instantiation included, never a namesake class Base (real-repo FP)", async () => {
+    const node = NODE.replace("static void clear();", "static void clear();\n  static void swap(int other) {}");
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "squad.h": SQUAD, "node.h": node });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "squad.h");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`).sort()).toEqual([
+        "Locker.size Spare.fit -> squad.h:Kit.Spare.fit",
+        "Reserves.swap Bench.swap -> squad.h:Bench.swap",
+        "squad_map.reset raw_squad.clear -> squad.h:raw_squad.clear",
+        "squad_map.swap raw_squad.swap -> squad.h:raw_squad.swap",
+      ]);
+    } finally {
+      await scan.done();
+    }
+  });
+});

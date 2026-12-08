@@ -1,4 +1,4 @@
-import { inStandardNamespace } from "../shared/path-utils.js";
+import { inStandardNamespace, stripAngleGroups } from "../shared/path-utils.js";
 import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cppMemberEffects } from "./member-effects.js";
@@ -21,7 +21,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
-import { cppOverloadTypeKey, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
+import { cppOverloadTypeKey, POINTER_QUALIFIER } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -205,6 +205,7 @@ export function unqualifyOwnNamespaces(lines: readonly string[], fns: readonly F
       if (where.length > 0 && !where.some((d) => d === path || d.endsWith(`::${path}`))) continue;
       if (fn.calls.some((c) => c.name === bare && sameArguments(c, call))) { fn.calls.splice(i, 1); continue; }
       call.name = bare;
+      call.namespaceQualified = true;
       delete call.receiverType;
     }
   }
@@ -255,27 +256,40 @@ function namesEnclosingNamespace(callerNs: string, path: string): boolean {
 /**
  * A bare call named by a type alias its own class declares (`using Base = Engine<T>;` then `: Base(args)` in a constructor's
  * initializer list) is the construction of the type the alias names: the call takes that class's bare name, so a namesake
- * `Base` elsewhere in the project is not taken for it. Only an alias of a plain (project-looking) class path, never a
- * library type, a pointer or a function type.
+ * `Base` elsewhere in the project is not taken for it. A member called through the alias (`Base::swap(other)`) is read
+ * as one called through the aliased path (`Engine.swap`, receiver `league::Engine`), the injected name of a base
+ * (`using Base = typename Map::raw_set;`) included. Only an alias of a plain (project-looking) class path, never a
+ * library type, a template parameter, a pointer or a function type.
  */
 export function followClassAliasCalls(lines: readonly string[], classes: readonly ClassInfo[]): void {
   if (!lines.some((l) => /\busing\b/.test(l))) return;
-  const aliases = new Map<string, string>();
+  // Each alias's target: its bare name and its path as written (`league::Engine`), template arguments dropped.
+  const aliases = new Map<string, { name: string; path: string }>();
   // A template parameter (`using allocator_type = Alloc;`) names whatever the instantiation passes, never a class of the project.
   const parameters = new Set(templateParameterNamesOf(lines));
   for (const a of extractCFamilyTypeAliases(lines)) {
     if (!a.name.includes("::")) continue;
-    const head = withoutTypeArguments(a.type).trim();
+    const head = stripAngleGroups(a.type).trim();
     if (!/^(?:::)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(head) || inStandardNamespace(head.replace(/^::/, "").replace(/\s+/g, ""))) continue;
-    const target = head.replace(/^::/, "").replace(/\s+/g, "").split("::").at(-1)!;
-    if (!parameters.has(head.replace(/^::/, "").split("::")[0]!.trim())) aliases.set(a.name, target);
+    const path = head.replace(/^::/, "").replace(/\s+/g, "");
+    if (!parameters.has(path.split("::")[0]!)) aliases.set(a.name, { name: path.split("::").at(-1)!, path });
   }
   if (aliases.size === 0) return;
   for (const cls of classes) {
     for (const method of cls.methods) {
       for (let i = method.calls.length - 1; i >= 0; i--) {
         const call = method.calls[i]!;
-        const target = call.receiverType || call.name.includes(".") ? undefined : aliases.get(`${cls.name}::${call.name}`);
+        // `Base::swap(other)`: a member called through the alias is the aliased class's (`Engine.swap`, receiver
+        // `league::Engine`), read as if the path were written, so a namesake class `Base` is not its owner.
+        const dot = call.name.indexOf(".");
+        if (dot > 0 && call.receiverType === call.name.slice(0, dot)) {
+          const through = aliases.get(`${cls.name}::${call.receiverType}`);
+          if (!through || through.name === call.receiverType) continue;
+          call.name = `${through.name}${call.name.slice(dot)}`;
+          call.receiverType = through.path;
+          continue;
+        }
+        const target = call.receiverType || dot >= 0 ? undefined : aliases.get(`${cls.name}::${call.name}`)?.name;
         if (!target || target === call.name) continue;
         if (method.calls.some((c) => c.name === target && c.argCount === call.argCount && c.line === call.line)) { method.calls.splice(i, 1); continue; }
         call.name = target;
