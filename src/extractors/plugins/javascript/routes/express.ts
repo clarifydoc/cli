@@ -657,18 +657,16 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
     if (meta.receiver) {
       for (let r: string | undefined = meta.receiver; r; r = routerParent.get(r)) recvChain.add(r);
     }
-    // The route's path as each receiver up the mount chain sees it (the written one, then under each literal mount path), and the composed one.
+    // The route's path as the guard's receiver sees it: the written one under each literal mount path up the chain to that
+    // receiver (an outer router never sees the written one bare), and the composed one.
     const seen = (receiver: string): string[] | null => {
-      const out = [route.path];
       let rel = meta.writtenPath ?? route.path;
-      out.push(rel);
       for (let r: string | undefined = meta.receiver ?? undefined; r && r !== receiver; r = routerParent.get(r)) {
         const at = routerMountPath.get(r);
         if (at === undefined) return null;
         rel = joinPrefix(at, rel);
-        out.push(rel);
       }
-      return out;
+      return [route.path, rel];
     };
     const covered = (g: { receiver: string; use?: string[] }): boolean => !g.use || coversPath(g.use, seen(g.receiver), !!route.mount);
     const inherited = routerGuards
@@ -739,7 +737,9 @@ function scopeSegments(arg: Node): string[] | undefined {
 /**
  * Whether a path falls under a mount scope: Express prefix match on whole segments, a `:name` or `*` segment matches any.
  * `null` is a path no mount chain could read: it counts as covered. A mount row (`partial`) also counts when it stops short of
- * the scope but agrees with it so far (`use("/api", router)` under a guard on `/api/admin`): the routes it brings in may sit below.
+ * the scope but agrees with it so far (`use("/api", router)` under a guard on `/api/admin`, or `use("/", router)` under any
+ * scope): the routes it brings in may sit below. Same-file mounts are composed away before this, so such a row carries a
+ * router from another file, whose paths this file cannot read.
  */
 function coversPath(scope: readonly string[], paths: readonly string[] | null, partial = false): boolean {
   if (!paths) return true;
@@ -747,7 +747,7 @@ function coversPath(scope: readonly string[], paths: readonly string[] | null, p
     s.startsWith(":") || s.includes("*") || p.startsWith(":") || p.includes("*") || p.includes("${") || s.toLowerCase() === p.toLowerCase();
   return paths.some((path) => {
     const segs = path.split("/").filter(Boolean);
-    if (partial && segs.length > 0 && segs.length < scope.length) return segs.every((p, i) => same(scope[i]!, p));
+    if (partial && segs.length < scope.length) return segs.every((p, i) => same(scope[i]!, p));
     return scope.every((s, i) => {
       const p = segs[i];
       return p !== undefined && same(s, p);

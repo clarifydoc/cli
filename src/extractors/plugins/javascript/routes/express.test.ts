@@ -386,14 +386,25 @@ app.get('/cars', listCars);`);
     expect(r["/cars"]!.auth).toBeUndefined();
   });
 
-  it("does not hand a scoped guard to a root route or to a router mounted at the root", async () => {
-    const r = await byPath(`app.use('/admin', requireAuth);
+  it("does not hand a scoped guard to a root route", async () => {
+    const routes = await fullRoutesOf(`app.use('/admin', requireAuth);
 app.get('/', home);
-app.use('/', publicRouter);
 app.get('/admin/players', listPlayers);`);
-    expect(r["/"]!.middleware).toEqual([]);
-    expect(r["/"]!.auth).toBeUndefined();
-    expect(r["/admin/players"]!.middleware).toEqual(["requireAuth"]);
+    const home = routes.find((r) => r.path === "/" && !r.mount)!;
+    expect(home.middleware).toEqual([]);
+    expect(home.auth).toBeUndefined();
+    expect(routes.find((r) => r.path === "/admin/players")!.middleware).toEqual(["requireAuth"]);
+  });
+
+  it("keeps a scoped guard on a router from another file mounted at the root: its routes may sit under the guarded path", async () => {
+    const routes = await fullRoutesOf(`import publicRouter from './routes/public';
+app.use('/admin', requireAuth);
+app.get('/', home);
+app.use('/', publicRouter);`);
+    const mountRow = routes.find((r) => r.mount && r.handler === "publicRouter")!;
+    expect(mountRow.middleware).toEqual(["requireAuth"]);
+    expect(mountRow.auth?.policies).toEqual(["requireAuth"]);
+    expect(routes.find((r) => r.path === "/" && !r.mount)!.auth).toBeUndefined();
   });
 
   it("scopes a guard against a route mounted under a path-less root mount", async () => {
@@ -403,6 +414,19 @@ ownerRouter.get('/cars', listCars);
 ownerRouter.get('/admin/players', listPlayers);`);
     expect(r["/cars"]!.middleware).toEqual([]);
     expect(r["/admin/players"]!.middleware).toEqual(["requireAuth"]);
+  });
+
+  it("reads a route of a mounted router under its mount path, not as written, against a guard on the outer app", async () => {
+    const r = await byPath(`app.use('/admin', requireAuth);
+const api = express.Router();
+api.get('/admin/cars', listCars);
+app.use('/api', api);
+const panel = express.Router();
+panel.get('/cars', listCars);
+app.use('/admin', panel);`);
+    expect(r["/api/admin/cars"]!.middleware).toEqual([]);
+    expect(r["/api/admin/cars"]!.auth).toBeUndefined();
+    expect(r["/admin/cars"]!.middleware).toEqual(["requireAuth"]);
   });
 
   it("covers a route written under a parameter segment", async () => {
