@@ -209,3 +209,40 @@ describe("C++ template-call locals of a function defined in several files", () =
     expect(links).toContain("load_fixture -> Outcome.failed");
   });
 });
+
+describe("C++ locals of a template type with a value argument", () => {
+  it("types a local whose template arguments end in a number (`Squad<Player, 2> v;`)", () => {
+    expect(extractCFamilyLocalTypes(["  league::Squad<std::pair<std::string, int>, 2> v;", "  v.size();"], [])).toEqual([
+      { name: "v", type: "league::Squad<pair<string,int>,2>" },
+    ]);
+    expect(extractCFamilyLocalTypes(["  Squad<1> v;"], [])).toEqual([{ name: "v", type: "Squad<1>" }]);
+  });
+
+  it("links each test body's call through its own local, not another body's of the same macro name (real-repo FP)", () => {
+    const squad = `#pragma once
+namespace league {
+template <typename T, int N> class Squad {
+ public:
+  void add(T t) {}
+  int size() const { return 0; }
+};
+using PlayerSquad = Squad<int, 8>;
+}
+`;
+    const test = `#include "squad.h"
+TEST(Squad, Named) {
+  league::PlayerSquad v;
+  v.add(1);
+}
+TEST(Squad, Sized) {
+  league::Squad<int, 1> v;
+  v.size();
+}
+`;
+    const links = buildSymbolLinks([read("squad.h", squad), read("squad_test.cc", test)])
+      .filter((l) => l.callName.startsWith("v."))
+      .map((l) => `${l.sourceLine} -> ${l.targetSymbol}`)
+      .sort();
+    expect(links).toEqual(["4 -> Squad.add", "8 -> Squad.size"]);
+  });
+});

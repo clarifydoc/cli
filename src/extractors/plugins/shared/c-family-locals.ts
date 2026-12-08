@@ -26,6 +26,11 @@ const POINTER_FACTORIES = /^(?:std\s*::\s*)?(?:make_unique|make_shared|allocate_
 const CASTS = /^(?:std\s*::\s*)?(?:static_cast|dynamic_cast|reinterpret_cast|const_cast|static_pointer_cast|dynamic_pointer_cast|qobject_cast)\s*</;
 /** A declaration of an alias inside a body: `using Al = Second;` (groups 2, 3) or `typedef Second Al;` (groups 4, 5). Reads the aliased type, so only the typedef shapes it can type; `ALIAS_NAME` in c-family-callables.ts reads just the name of the same syntax. */
 const LOCAL_ALIAS = /^(\s*(?:[{}]\s*)*)(?:using\s+([A-Za-z_]\w*)\s*=\s*(?:typename\s+)?([^;{}]+);|typedef\s+((?:(?:const|struct|class)\s+)*[A-Za-z_][\w:]*(?:<[^;{}]*>)?(?:::\w+)*)\s*(?:[*&]\s*)?([A-Za-z_]\w*)\s*;)/;
+/**
+ * A line that may declare: a type's last word or template argument (`Squad<Coach, 2>`, a number closing it too) before a
+ * declarator's name.
+ */
+const DECLARATION_HINT = /\w[\s*&>]+[A-Za-z_[]/;
 /** Statements a body opens that hold a declaration in their parentheses: `for (Club* c : clubs)`, `catch (const Foul& f)`. */
 const HEADS = /\b(for|if|while|switch|catch)\s*\(/g;
 
@@ -111,7 +116,7 @@ export function extractCFamilyLocalTypes(
   };
 
   for (const raw of bodyLines) {
-    if (!/[A-Za-z_]\w*[\s*&>]+[*&\s]*[A-Za-z_[]/.test(raw) && !(mayAlias && /[{}]/.test(raw))) continue;
+    if (!DECLARATION_HINT.test(raw) && !(mayAlias && /[{}]/.test(raw))) continue;
     const line = blankCFamilyLine(raw);
     // Block depth, and the aliases this line declares at it; those of a block this line closes end with it.
     const alias = mayAlias ? LOCAL_ALIAS.exec(line) : null;
@@ -130,7 +135,7 @@ export function extractCFamilyLocalTypes(
         while (localAliases.length > 0 && localAliases[localAliases.length - 1]!.depth > depth) localAliases.pop();
       }
     }
-    if (!/[A-Za-z_]\w*[\s*&>]+[*&\s]*[A-Za-z_[]/.test(raw)) continue;
+    if (!DECLARATION_HINT.test(raw)) continue;
     // A statement's own head: `for (…)`'s declaration is read apart from the statement it controls. In a condition
     // only one with an initializer declares (`if (Club* c = find())`); `if (a < b && c > d)` compares.
     let rest = line;
