@@ -195,6 +195,80 @@ End Sub
     expect(cls.functions.find((f) => f.name === "Lend")!.calls.filter((c) => c.name === "Size")).toHaveLength(1);
   });
 
+  it("reaches both twins of a property named like a field of the type that holds the class's state", () => {
+    const cls = read("Club.cls", `Attribute VB_Name = "Club"
+Private Type TClub
+  Goals(10) As Long
+End Type
+Private This As TClub
+Public Property Get Goals(ByVal i As Long) As Long
+  Goals = This.Goals(i)
+End Property
+Public Property Let Goals(ByVal i As Long, ByVal v As Long)
+  This.Goals(i) = v
+End Property
+Public Sub ScoreBare(ByVal i As Long)
+  Goals(i) = Goals(i) + 1
+End Sub
+Public Sub ScoreWith(ByVal i As Long)
+  With Me
+    .Goals(i) = .Goals(i) + 1
+  End With
+End Sub
+Public Sub Reset(ByVal i As Long)
+  This.Goals(i) = 0
+  n = This.Goals(i)
+End Sub
+`);
+    const both = ["Goals -> Club.cls::Goals@6", "Goals -> Club.cls::Goals@9"];
+    expect(reach([cls], "ScoreBare")).toEqual(both);
+    expect(reach([cls], "ScoreWith")).toEqual(both);
+    // `This.Goals(` is the type's field: one row.
+    expect(cls.functions.find((f) => f.name === "Reset")!.calls.filter((c) => /Goals$/.test(c.name))).toHaveLength(1);
+  });
+
+  it("reads the line after `Then _` or `Else _` as a statement of its own", () => {
+    const frm = read("Match.frm", `VERSION 5.00
+Private Sub cmdScore_Click()
+  n = Goals("home")
+  If n > 2 Then _
+    Goals("home") = n + 1
+End Sub
+Private Sub cmdElse_Click()
+  If n > 2 Then n = 0 Else _
+    Goals("away") = n
+End Sub
+`);
+    expect(reach([bas, frm], "cmdScore_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@2", "Goals -> Scoreboard.bas::Goals@5"]);
+    expect(reach([bas, frm], "cmdElse_Click")).toEqual(["Goals -> Scoreboard.bas::Goals@5"]);
+  });
+
+  it("adds a With member's twin only in a `With Me` block: another object's member is no property of this class", () => {
+    const cls = read("Garage.cls", `Attribute VB_Name = "Garage"
+Public Property Get Bays(ByVal i As Long) As Long
+End Property
+Public Property Let Bays(ByVal i As Long, ByVal v As Long)
+End Property
+Public Sub Fill(ByVal other As Object)
+  With other
+    n = .Bays(1)
+    .Bays(1) = n + 1
+  End With
+End Sub
+Public Sub Swap(ByVal other As Object)
+  With other
+    n = .Bays(1)
+    With Me
+      .Bays(1) = n
+    End With
+  End With
+End Sub
+`);
+    const rows = (fn: string) => cls.functions.find((f) => f.name === fn)!.calls.filter((c) => c.name === "Bays").map((c) => `${c.line}${c.written ? "=" : ""}`);
+    expect(rows("Fill")).toEqual(["8"]);
+    expect(rows("Swap")).toEqual(["14", "16="]);
+  });
+
   describe("adds no twin row for a variable", () => {
     const calls = (a: FileAnalysis, fn: string) => a.functions.find((f) => f.name === fn)!.calls.map((c) => `${c.name}@${c.line}${c.written ? "=" : ""}`);
     const cls = read("Garage.cls", `Attribute VB_Name = "Garage"
