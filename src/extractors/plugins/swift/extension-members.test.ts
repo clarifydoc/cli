@@ -103,6 +103,20 @@ extension String {
     }
 }
 `,
+  "Sources/LeagueApp/Crest.swift": `import Foundation
+
+struct Crest {
+    func draw(title: String) -> String {
+        return title.crestLine()
+    }
+}
+
+private extension String {
+    func crestLine() -> String {
+        return "[" + self + "]"
+    }
+}
+`,
   "Sources/LeagueApp/Decoy.swift": `import Foundation
 
 class Referee {
@@ -144,6 +158,10 @@ class Board {
 
     func archive(store: Archive) {
         store.keep({ _ in }, completion: nil)
+    }
+
+    func crest(title: String) -> String {
+        return title.crestLine()
     }
 
     func referee(ref: Referee) -> Bool {
@@ -245,6 +263,11 @@ describe("Swift members from extensions", () => {
     ]);
   });
 
+  it("reaches a private extension's member from its own file only", () => {
+    expect(linksOf("Crest.draw", "title.crestLine")).toEqual(["Sources/LeagueApp/Crest.swift:10 String.crestLine INFERRED injection"]);
+    expect(linksOf("Board.crest", "title.crestLine")).toEqual([]);
+  });
+
   it("never reaches an extension of a module the caller does not import", () => {
     expect(linksOf("Board.label", "text.statLine")).toEqual([]);
   });
@@ -256,11 +279,11 @@ describe("Swift members from extensions", () => {
   });
 
   it("types a local bound to a bare call of the caller's own method", () => {
-    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:45 Scoreboard.paint INFERRED injection"]);
+    expect(linksOf("Board.repaint", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:49 Scoreboard.paint INFERRED injection"]);
   });
 
   it("types a local bound to the caller's own method that shares its name with a property", () => {
-    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:45 Scoreboard.paint INFERRED injection"]);
+    expect(linksOf("Stand.show", "scoreboard.paint")).toEqual(["Sources/LeagueApp/Board.swift:49 Scoreboard.paint INFERRED injection"]);
   });
 
   it("states the library superclasses of Foundation and UIKit classes nearest first", () => {

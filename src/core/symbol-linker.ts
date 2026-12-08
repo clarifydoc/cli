@@ -17095,7 +17095,7 @@ function libraryTypeMember(
     const hits: Array<{ file: string; symbol: string; line: number }> = [];
     for (const { file, cls } of parts.get(`${family}/${level}`) ?? []) {
       const m = cls.methods.find((x) => x.name === method);
-      if (!m || !sameTypeSpace(sourceFile, analysis.language, file, ctx.languageOf.get(file) ?? "") || !partVisible(ctx, analysis, file)) continue;
+      if (!m || (m.visibility === "private" && file !== sourceFile) || !sameTypeSpace(sourceFile, analysis.language, file, ctx.languageOf.get(file) ?? "") || !partVisible(ctx, analysis, file)) continue;
       if (!hits.some((h) => h.file === file)) hits.push({ file, symbol: `${level}.${method}`, line: m.line });
     }
     if (hits.length === 1) return hits[0]!;

@@ -332,7 +332,17 @@ export const swiftSpec: RegexLangSpec = {
     }
     nestedTypeNames(lines, classes);
     // `extension Club { … }` adds to a type declared elsewhere: a part, not the type's declaration.
-    for (const cls of classes) if (isSwiftExtension(lines, cls)) cls.extension = true;
+    for (const cls of classes) {
+      if (!isSwiftExtension(lines, cls)) continue;
+      cls.extension = true;
+      // The members of a `private extension` are visible in its file only.
+      if (/^\s*(?:private|fileprivate)\s+extension\b/.test(lines[cls.line - 1] ?? "")) {
+        for (const m of cls.methods) {
+          m.isExported = false;
+          m.visibility = "private";
+        }
+      }
+    }
     return classes;
   },
 
