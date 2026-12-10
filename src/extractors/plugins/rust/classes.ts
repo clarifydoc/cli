@@ -112,7 +112,10 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     if (cls.kind !== "interface") continue;
     const head = declarationHead(lines, cls.line - 1);
     const bounds = genericBounds(head);
-    for (const m of cls.methods) resolveGenerics(m, lines, bounds, null, typeEnv, genericNames(head));
+    for (const m of cls.methods) {
+      resolveGenerics(m, lines, bounds, null, typeEnv, genericNames(head));
+      if (declaresBody(lines, m.line - 1)) m.defaultBody = true;
+    }
   }
   for (const cls of [...classes, ...stubs.values()]) cls.methods.sort((a, b) => a.line - b.line);
   return [...classes, ...stubs.values()].sort((a, b) => a.line - b.line);
@@ -205,6 +208,25 @@ function declarationHead(lines: string[], i: number): string {
     text += line + " ";
   }
   return text;
+}
+
+/**
+ * Whether the `fn` declared from line index `i` has a body: its first `{` outside brackets comes before a `;` (a trait's
+ * provided method), against a bodyless signature (`fn label(&self) -> String;`). A `;` inside `[u8; 4]` ends nothing.
+ */
+function declaresBody(lines: string[], i: number): boolean {
+  let depth = 0;
+  for (let j = i; j < Math.min(lines.length, i + 10); j++) {
+    const line = lines[j]!.replace(/\/\/.*$/, "");
+    for (let k = 0; k < line.length; k++) {
+      const c = line[k]!;
+      if (c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+      else if (depth === 0 && c === "{") return true;
+      else if (depth === 0 && c === ";") return false;
+    }
+  }
+  return false;
 }
 
 interface ImplHead { type: string; trait: string | null; bounds: Map<string, string>; names: string[] }

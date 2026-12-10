@@ -18134,9 +18134,13 @@ function implementedMethod(
   return null;
 }
 
-/** Whether the interface's own declaration (not an `extension` part of it) declares `method` as a requirement. */
+/**
+ * Whether the interface's own declaration (not an `extension` part of it) declares `method` as a requirement: a method it
+ * gives a body there (`FunctionInfo.defaultBody`, a Rust trait's provided method) is what a type that leaves it alone runs.
+ */
 function interfaceRequires(ctx: LinkContext, iface: { name: string; file: string }, method: string): boolean {
-  return (ctx.analysisAt.get(iface.file)?.classes ?? []).some((c) => c.name === iface.name && c.kind === "interface" && !c.extension && c.methods.some((m) => m.name === method));
+  return (ctx.analysisAt.get(iface.file)?.classes ?? []).some((c) =>
+    c.name === iface.name && c.kind === "interface" && !c.extension && c.methods.some((m) => m.name === method && !m.defaultBody));
 }
 
 /**

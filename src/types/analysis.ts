@@ -2116,6 +2116,12 @@ export interface FunctionInfo {
    */
   abstract?: true;
   /**
+   * A method an interface's own declaration gives a body (a Rust trait's provided method): a type implementing the
+   * interface without defining the method runs this body, so it is no requirement the type must answer itself.
+   * Stated where the plugin reads it (Rust); absent for a bodyless requirement and elsewhere.
+   */
+  defaultBody?: true;
+  /**
    * The interface an explicit implementation names (C# `void IScout.Report()`, as written with its type arguments
    * dropped): the method belongs to that interface only, so two interfaces' same-named members stay two methods.
    * Absent for any other method.
