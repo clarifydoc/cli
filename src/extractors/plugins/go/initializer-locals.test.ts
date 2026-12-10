@@ -220,7 +220,8 @@ func Local(n *tree.Node[*Referee]) string {
 /**
  * The tail of a chain whose head types nothing is first a member of that head; where that finds nothing, a local or
  * parameter named like it is the guess (a field is often named like the value stored in it), except where that name
- * is the head itself, or the guess is the caller itself (a receiver named like the member). (real-repo FP)
+ * is the head itself, the guess is the caller itself (a receiver named like the member), or the guessed class holds a field
+ * of that name (the path reads that field). (real-repo FP)
  */
 describe("a Go chain whose head types nothing, beside a binding named like its member", () => {
   const linksOf = async (body: string, call: string) => {
@@ -256,6 +257,11 @@ ${body}
 
   it("never reads the head itself as its own member", async () => {
     expect(await linksOf("func Play() bool {\n\tmatch := NewMatch()\n\t_ = match\n\treturn match.match.Kickoff()\n}", "match.match.Kickoff")).toEqual([]);
+  });
+
+  it("never reads it through a binding whose class holds a field of that name", async () => {
+    const body = "type Page struct{ doc *sql.DB }\n\nfunc (p *Page) Ping() error { return nil }\n\nfunc Show() error {\n\tdoc := &Page{}\n\t_ = doc\n\t_, page := build()\n\treturn page.doc.Ping()\n}";
+    expect(await linksOf(body, "page.doc.Ping")).toEqual([]);
   });
 
   it("never links the caller to itself through its receiver", async () => {

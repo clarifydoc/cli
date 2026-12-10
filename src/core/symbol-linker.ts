@@ -8627,6 +8627,17 @@ function resolveCallToDefinition(
   }
 }
 
+/**
+ * Whether the class of a link's target declares a field named `field`: a value of that class holds its own `field`, so a
+ * path reading `.field.m()` calls `m` on what the field holds, never on a binding named `field` of the class itself.
+ */
+function holdsFieldNamed(ctx: LinkContext, link: SymbolLink, field: string): boolean {
+  const symbol = link.targetSymbol.replace(/\(.*$/s, "");
+  const dot = symbol.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return ctx.classAt.get(memberKey(link.targetFile, symbol.slice(0, dot)))?.properties.some((p) => p.name === field) ?? false;
+}
+
 function resolveCallAt(
   sourceFile: string,
   sourceSymbol: string,
@@ -8647,8 +8658,9 @@ function resolveCallAt(
     // head names, so a local or parameter of that name, bound elsewhere in the function, is not what it reads first.
     // Where that reading finds nothing sure, the one through the binding is the guess (a field is often named like the
     // value stored in it: `deps.squad.Line()` beside `squad := NewSquad()`), unless the binding is the written head
-    // itself (`doc.doc.Find` read as `doc.Find` skips a member), the guess is AMBIGUOUS, or it is the caller itself
-    // (`d.tx.Commit()` inside `Commit` through its receiver `tx`).
+    // itself (`doc.doc.Find` read as `doc.Find` skips a member), the guess is AMBIGUOUS, it is the caller itself
+    // (`d.tx.Commit()` inside `Commit` through its receiver `tx`), or its class holds a field of that name (`page.doc.Find`
+    // beside a local `doc` of the class whose field `doc` is what the path reads).
     const tailed = { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) };
     const tail = fallbackName.includes(".") && call.name.endsWith(`.${fallbackName}`) ? fallbackName.slice(0, fallbackName.indexOf(".")) : undefined;
     const outer = ctx.tailHead;
@@ -8658,7 +8670,7 @@ function resolveCallAt(
       if (tail && (!link || link.confidence === "AMBIGUOUS") && call.name.slice(0, call.name.indexOf(".")) !== tail) {
         ctx.tailHead = undefined;
         const bound = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
-        if (bound && bound.confidence !== "AMBIGUOUS" && !(bound.targetFile === sourceFile && bound.targetSymbol === sourceSymbol)) link = bound;
+        if (bound && bound.confidence !== "AMBIGUOUS" && !(bound.targetFile === sourceFile && bound.targetSymbol === sourceSymbol) && !holdsFieldNamed(ctx, bound, tail)) link = bound;
       }
     } finally {
       ctx.tailHead = outer;
