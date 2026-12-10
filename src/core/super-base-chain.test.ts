@@ -226,3 +226,91 @@ void Club::play(const char* a) { tick(); }
     expect(show([a], "tick")).toHaveLength(1);
   });
 });
+
+describe("a function-local class named like its own base", () => {
+  // A class name binds only after its body: `class Club(Club)` extends an earlier `Club`, never itself.
+  it("starts the walk at the top-level namesake, not at itself", async () => {
+    const a = await analyze("python", "club.py", `class Club:
+    def kick(self):
+        return 1
+
+
+def home():
+    class Club(Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+
+
+def away():
+    class Club:
+        def train(self):
+            return 3
+    return Club()
+`);
+    expect(show([a], "super().kick")).toEqual(["Club.kick -> club.py:Club.kick@2"]);
+  });
+
+  it("has no base in the file where no earlier namesake stands", async () => {
+    const a = await analyze("python", "club.py", `def home():
+    class Club(Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+
+
+def away():
+    class Club:
+        def kick(self):
+            return 3
+    return Club()
+`);
+    expect(show([a], "super().kick")).toEqual([]);
+  });
+
+  it("takes the module-level class that rebinds an imported name, not the import", async () => {
+    const league = await analyze("python", "league.py", `class Club:
+    def kick(self):
+        return 0
+`);
+    const test = await analyze("python", "test_club.py", `from league import Club
+
+
+class Club(Club):
+    def kick(self):
+        return 1
+
+
+def test_override():
+    class Club(Club):
+        def kick(self):
+            return super().kick() + 1
+    assert Club().kick() == 2
+`);
+    expect(show([league, test], "super().kick")).toEqual(["Club.kick -> test_club.py:Club.kick@5"]);
+  });
+
+  it("walks into the imported base where the file declares no earlier namesake", async () => {
+    const league = await analyze("python", "league.py", `class Club:
+    def kick(self):
+        return 0
+`);
+    const test = await analyze("python", "test_club.py", `from league import Club
+
+
+def test_extra_goal():
+    class Club(Club):
+        def kick(self):
+            return super().kick() + 1
+    assert Club().kick() == 1
+
+
+def test_own_goal():
+    class Club(Club):
+        def kick(self):
+            return super().kick() - 1
+    assert Club().kick() == -1
+`);
+    expect(show([league, test], "super().kick")).toEqual(["Club.kick -> league.py:Club.kick@2", "Club.kick -> league.py:Club.kick@2"]);
+  });
+});

@@ -1931,19 +1931,23 @@ function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | und
 }
 
 /**
- * Of the file's classes named `name`, the one a declaration spanning `from` sees: the one the narrowest function holding
- * `from` declares (each of `home()` and `away()` declares its own `Ground`), else the one no function holds. Undefined
- * where no class of the name is a function's own (twins under `#if` and `#else`), or where two tie.
+ * Of the file's classes named `name`, the one the class `from` sees: the one the narrowest function holding `from`
+ * declares (each of `home()` and `away()` declares its own `Ground`), else the one no function holds. Never `from`
+ * itself, nor one its own scope declares at or after it (a class name binds only after its body, so `class Club(Club)`
+ * extends an earlier `Club`). Undefined where no class of the name is a function's own (twins under `#if` and
+ * `#else`), where none is seen, or where two tie.
  */
-function lexicalTwin(analysis: FileAnalysis, name: string, from: { line: number; endLine: number }): ClassInfo | undefined {
+function lexicalTwin(analysis: FileAnalysis, name: string, from: ClassInfo): ClassInfo | undefined {
   let best: ClassInfo | undefined;
   let bestSpan = Infinity;
   let tie = false;
   let local = false;
+  const fromHolder = classHolder(analysis, from);
   for (const c of analysis.classes) {
     if (c.name !== name) continue;
     const holder = classHolder(analysis, c);
     if (holder) local = true;
+    if (c === from || (holder === fromHolder && c.line >= from.line)) continue;
     if (holder && !(holder.line <= from.line && holder.endLine >= from.endLine)) continue;
     const span = holder ? holder.endLine - holder.line : Infinity;
     if (!best || span < bestSpan) {
@@ -6849,14 +6853,19 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
     : null;
   const parentFile = located && cls?.extends && !qualifierFits(ctx, cls.extends, located) ? null : located;
   // A base the file declares in several functions (`home() { class Ground … }`, `away() { class Ground … }`): the one
-  // the class's own scope sees, by its twin key.
+  // the class's own scope sees, by its twin key. That declaration rebinds the name over an import of it; a class of the
+  // base's own name that sees no earlier one has no base in the file (never itself).
   let parentClass = parent;
-  if (parentFile === classFile && cls) {
-    const analysis = ctx.analysisAt.get(classFile);
-    const twin = analysis && twinClassNames(analysis.classes)?.has(parent) ? lexicalTwin(analysis, parent, cls) : undefined;
-    if (twin) parentClass = classKey(twin);
+  let baseFile = parentFile;
+  const analysis = cls && parent ? ctx.analysisAt.get(classFile) : undefined;
+  if (analysis && cls && twinClassNames(analysis.classes)?.has(parent)) {
+    const twin = lexicalTwin(analysis, parent, cls);
+    if (twin) {
+      parentClass = classKey(twin);
+      baseFile = classFile;
+    } else if (parentFile === classFile && parent === cls.name) baseFile = null;
   }
-  const out = parentFile ? { parentClass, parentFile } : null;
+  const out = baseFile ? { parentClass, parentFile: baseFile } : null;
   cache.set(key, out);
   return out;
 }
@@ -8905,6 +8914,9 @@ function resolveCallAt(
   if (analysis.classes.filter((c) => c.name === className).length < 2) return link;
   const chosen = localClassDefinition(ctx, analysis, { name: className, kind: "internal", target: null, line: call.line });
   if (!chosen || (link.targetLine >= chosen.line && link.targetLine <= chosen.endLine)) return link;
+  // A base's member reached up the class chain is never the caller's own class: `super().kick()` in `home()`'s
+  // `class Club(Club)` sees that `Club` by name, but runs the base's.
+  if (link.strategy === "inheritance" && call.line >= chosen.line && call.line <= chosen.endLine) return link;
   const member = link.targetSymbol.slice(dot + 1);
   const method = chosen.methods.find((m) => m.name === member);
   return method ? { ...link, targetLine: method.line } : null;
