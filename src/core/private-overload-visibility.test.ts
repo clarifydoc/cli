@@ -68,10 +68,10 @@ describe("a private overload beside the one a caller's overloads reach", () => {
   let scan: Awaited<ReturnType<typeof scanFiles>>;
   beforeAll(async () => {
     scan = await scanFiles({
-      "src/main/java/com/example/league/Latch.java": "package com.example.league;\n\npublic class Latch {\n}\n",
-      "src/main/java/com/example/league/LockTable.java": "package com.example.league;\n\npublic interface LockTable {\n    void unlock(Latch item, int count);\n}\n",
-      "src/main/java/com/example/league/LockSet.java": "package com.example.league;\n\npublic class LockSet implements LockTable {\n    public void unlock(Latch item, int count) {\n        unlock(null, item, count);\n    }\n\n    private void unlock(Object entry, Latch item, int count) {\n    }\n}\n",
-      "src/main/java/com/example/league/Steward.java": "package com.example.league;\n\npublic class Steward {\n    public void release(LockTable lset, Latch lock) {\n        lset.unlock(lock, 0);\n    }\n\n    public void release(LockTable lset, Latch lock, int n) {\n        lset.unlock(lock, n);\n    }\n}\n",
+      "src/main/java/com/example/league/Pass.java": "package com.example.league;\n\npublic class Pass {\n}\n",
+      "src/main/java/com/example/league/Gatekeeper.java": "package com.example.league;\n\npublic interface Gatekeeper {\n    void admit(Pass item, int count);\n}\n",
+      "src/main/java/com/example/league/TurnGate.java": "package com.example.league;\n\npublic class TurnGate implements Gatekeeper {\n    public void admit(Pass item, int count) {\n        admit(null, item, count);\n    }\n\n    private void admit(Object entry, Pass item, int count) {\n    }\n}\n",
+      "src/main/java/com/example/league/Steward.java": "package com.example.league;\n\npublic class Steward {\n    public void release(Gatekeeper gate, Pass pass) {\n        gate.admit(pass, 0);\n    }\n\n    public void release(Gatekeeper gate, Pass pass, int n) {\n        gate.admit(pass, n);\n    }\n}\n",
     });
   }, 180_000);
   afterAll(async () => {
@@ -80,10 +80,10 @@ describe("a private overload beside the one a caller's overloads reach", () => {
 
   it("keeps one link from each overload of the caller", () => {
     const seen = (scan.summary.symbolLinks ?? [])
-      .filter((l) => l.callName === "lset.unlock" && l.strategy === "interface-redirect")
+      .filter((l) => l.callName === "gate.admit" && l.strategy === "interface-redirect")
       .map((l) => `${l.sourceSymbol}>${l.targetSymbol}:${l.targetLine}`)
       .sort();
-    expect(seen).toEqual(["Steward.release(LockTable,Latch)>LockSet.unlock(Latch,int):4", "Steward.release(LockTable,Latch,int)>LockSet.unlock(Latch,int):4"]);
+    expect(seen).toEqual(["Steward.release(Gatekeeper,Pass)>TurnGate.admit(Pass,int):4", "Steward.release(Gatekeeper,Pass,int)>TurnGate.admit(Pass,int):4"]);
   });
 });
 
@@ -100,20 +100,20 @@ describe("a line whose calls the visible overloads do not settle", () => {
     private Club() {
     }
 
-    public static String registry(Integer injector) {
+    public static String enrol(Integer squad) {
       return "";
     }
 
-    public static Function<String, String> registry(Runnable bindings) {
-      return base -> registry(bindings, base, null);
+    public static Function<String, String> enrol(Runnable drill) {
+      return base -> enrol(drill, base, null);
     }
 
-    public static Function<String, String> registry(Integer parent, Runnable bindings) {
-      return base -> registry(bindings, base, null);
+    public static Function<String, String> enrol(Integer parent, Runnable drill) {
+      return base -> enrol(drill, base, null);
     }
 
-    private static String registry(Runnable bindings, String base, Function<String, Integer> factory) {
-      return registry(1);
+    private static String enrol(Runnable drill, String base, Function<String, Integer> factory) {
+      return enrol(1);
     }
   }
   `,
@@ -121,10 +121,10 @@ describe("a line whose calls the visible overloads do not settle", () => {
 
   class MatchSpec {
     def parent
-    Runnable bindingsAction
+    Runnable drillAction
 
     def create() {
-      def x = parent ? Club.registry(parent, bindingsAction) : Club.registry(bindingsAction)
+      def x = parent ? Club.enrol(parent, drillAction) : Club.enrol(drillAction)
       x
     }
   }
@@ -137,6 +137,6 @@ describe("a line whose calls the visible overloads do not settle", () => {
 
   it("rests on a visible overload as a tie", () => {
     const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === "MatchSpec.create").map((l) => `${l.targetSymbol}:${l.targetLine}:${l.confidence}`);
-    expect(seen).toEqual(["Club.registry(Runnable):13:AMBIGUOUS"]);
+    expect(seen).toEqual(["Club.enrol(Runnable):13:AMBIGUOUS"]);
   });
 });
