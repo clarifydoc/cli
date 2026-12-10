@@ -4453,8 +4453,8 @@ interface LinkMemos {
   namespaceImports?: Map<string, { directives: ImportInfo[]; declared: Map<string, ImportInfo> }>;
   /** Per language, every namespace path some file declares a function or class in, with each of its prefixes (`aliasTarget`). */
   knownNamespaces?: Map<string, Set<string>>;
-  /** Per language, the last name of every namespace path in `knownNamespaces` (`writtenThroughForeignNamespace`). */
-  namespaceLastNames?: Map<string, Set<string>>;
+  /** `projectNamespaceNames` per language. */
+  projectNamespaceNames?: Map<string, Set<string>>;
   /** Whether any file of the run declares a namespace alias (`FileAnalysis.namespaceAliases`). */
   namespaceAliasesSeen?: boolean;
   /** Per language, the inline namespaces some file opens (`FileAnalysis.inlineNamespaces`), by full path. */
@@ -16857,10 +16857,30 @@ function namespaceScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: 
 }
 
 /**
+ * Every name of a namespace path some `language` file opens a body of (`FileAnalysis.namespaceBodies`, a body holding
+ * only a using-declaration included) or declares a function or class in (`knownNamespaces`): `league` and `pitch` of
+ * `league::pitch`.
+ */
+function projectNamespaceNames(ctx: LinkContext, language: string): Set<string> {
+  const memo = (ctx.memos.projectNamespaceNames ??= new Map());
+  const known = memo.get(language);
+  if (known) return known;
+  const out = new Set<string>();
+  for (const ns of knownNamespaces(ctx, language)) out.add(ns.slice(ns.lastIndexOf(":") + 1));
+  for (const a of ctx.analyses) {
+    if (a.language !== language) continue;
+    for (const ns of a.namespaceBodies ?? []) for (const seg of ns.split("::")) out.add(seg);
+  }
+  memo.set(language, out);
+  return out;
+}
+
+/**
  * Whether the call's receiver path (`CallInfo.receiverType` `kit::Bench`; a namespace alias in front is read as the
- * namespace it names) reaches class `name` through a namespace the project never declares: the head names no project
- * namespace, no class of the qualifier's name nests one (`Kit::Spare`), some declaration of `name` has a namespace and
- * none is at that path (looked up as `namespacedTypeRef` does), and none sits in a namespace ending in the qualifier.
+ * namespace it names) reaches class `name` through a namespace the project never opens: the head names no namespace a
+ * project file opens (`projectNamespaceNames`), no class of the qualifier's name nests one (`Kit::Spare`), some
+ * declaration of `name` has a namespace and none is at that path (looked up as `namespacedTypeRef` does), and none
+ * sits in a namespace ending in the qualifier.
  */
 function writtenThroughForeignNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, name: string): boolean {
   let path = (call.receiverType ?? "").trim().replace(/^::/, "");
@@ -16871,12 +16891,9 @@ function writtenThroughForeignNamespace(ctx: LinkContext, analysis: FileAnalysis
   if (aliased) path = aliased.path;
   const qualifier = path.slice(0, path.lastIndexOf("::"));
   if (ctx.classFiles.has(qualifier.split("::").pop()!)) return false;
-  // A head some project namespace bears (`pitch` of `league::pitch`) may be read short of a namespace the files open
-  // (`namespace league { namespace pitch {` on one line): only a head no project file declares is foreign.
-  const lastNames = (ctx.memos.namespaceLastNames ??= new Map());
-  let names = lastNames.get(analysis.language);
-  if (!names) lastNames.set(analysis.language, names = new Set([...knownNamespaces(ctx, analysis.language)].map((n) => n.slice(n.lastIndexOf(":") + 1))));
-  if (names.has(qualifier.split("::")[0]!)) return false;
+  // A head some project namespace bears (`pitch` of `league::pitch`, written from inside `league`) is the project's:
+  // only a head no project file opens, nor declares a function or class in, is foreign.
+  if (projectNamespaceNames(ctx, analysis.language).has(qualifier.split("::")[0]!)) return false;
   if (namespacedTypeRef(ctx, path, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol)) !== null) return false;
   return !(ctx.classFiles.get(name) ?? []).some((f) => {
     const ns = ctx.classAt.get(memberKey(f, name))?.namespace;

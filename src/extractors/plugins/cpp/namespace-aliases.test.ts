@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractCppNamespaceAliases } from "./namespace-aliases.js";
+import { extractCppNamespaceAliases, extractCppNamespaceBodies } from "./namespace-aliases.js";
 import { declaredNamespaces } from "./classes.js";
 
 describe("C++ namespace aliases", () => {
@@ -27,5 +27,27 @@ describe("C++ namespace aliases", () => {
 
   it("does not count an alias as a namespace the file declares", () => {
     expect([...declaredNamespaces(lines)]).toEqual(["league"]);
+  });
+});
+
+describe("C++ namespace bodies", () => {
+  it("states every namespace a file opens, one-line nested heads and using-only bodies included", () => {
+    const lines = [
+      `namespace league { namespace pitch {`,
+      `class Bench {};`,
+      `} }`,
+      `namespace kit { using motors::Car; }`,
+      `namespace squad = league::pitch;`,
+      `using namespace league;`,
+      `// namespace ghost {`,
+      `const char* note = "namespace phantom {";`,
+      `namespace {`,
+      `inline namespace v2 { namespace garage`,
+      `{`,
+      `} }`,
+      `}`,
+      `namespace league::inline cup { struct Final {}; }`,
+    ];
+    expect(extractCppNamespaceBodies(lines)).toEqual(["league", "league::pitch", "kit", "v2", "v2::garage", "league::cup"]);
   });
 });

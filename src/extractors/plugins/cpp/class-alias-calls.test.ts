@@ -204,4 +204,33 @@ int drill() {
       await scan.done();
     }
   });
+
+  it("reads a namespace the files open in a one-line nested head as the project's own", async () => {
+    // Every file opens `league::pitch` as `namespace league { namespace pitch {` on one line.
+    const header = "#pragma once\nnamespace league { namespace pitch {\nclass Bench {\n public:\n  static void swap(int n);\n  static void rotate();\n};\n} }\n";
+    const body = "#include \"bench.h\"\nnamespace league { namespace pitch {\nvoid Bench::swap(int n) {}\nvoid Bench::rotate() {}\n} }\n";
+    const coach = "#include \"bench.h\"\nnamespace league {\nvoid plan() { pitch::Bench::swap(1); }\n}\n";
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "bench.h": header, "bench.cpp": body, "coach.cpp": coach });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "coach.cpp");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual(["plan Bench.swap -> bench.cpp:Bench.swap"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("reads a namespace that only re-exports a project class as the project's own", async () => {
+    const garage = "#pragma once\nnamespace motors {\nclass Car {\n public:\n  static Car build(int n);\n  static void park();\n};\n}  // namespace motors\n";
+    const body = "#include \"garage.h\"\nnamespace motors {\nCar Car::build(int n) { return Car(); }\nvoid Car::park() {}\n}  // namespace motors\n";
+    const depot = "#include \"kit.h\"\nvoid depot() { kit::Car::build(2); }\n";
+    for (const kit of ["#pragma once\n#include \"garage.h\"\nnamespace kit { using motors::Car; }\n", "#pragma once\n#include \"garage.h\"\nnamespace kit { using Car = motors::Car; }\n"]) {
+      const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "garage.h": garage, "garage.cpp": body, "kit.h": kit, "depot.cpp": depot });
+      try {
+        const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "depot.cpp");
+        expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`), kit).toEqual(["depot Car.build -> garage.cpp:Car.build"]);
+      } finally {
+        await scan.done();
+      }
+    }
+  });
 });

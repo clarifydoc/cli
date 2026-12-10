@@ -789,6 +789,13 @@ export interface FileAnalysis {
    */
   inlineNamespaces?: string[];
   /**
+   * Every named namespace the file opens a body of, as its full path (C++ `namespace league { namespace pitch {` gives
+   * `league` and `league::pitch`), a body holding only a using-declaration or alias (`namespace kit { using motors::Car; }`)
+   * included. The linker reads a name these paths hold as a namespace of the project even where no function or class
+   * was read in it. Omitted when the file opens none.
+   */
+  namespaceBodies?: string[];
+  /**
    * Every name a template head of the file declares as a type parameter (C++ `template <class Source>`), wherever the head
    * sits: a class nested in another may be spelled the same, so the overload pass leaves such a name to the template.
    * Omitted when the file declares none.

@@ -15,7 +15,7 @@ import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
 import { extractCFamilyLocalAliases, extractCFamilyLocalTypes, keepTypeScopes } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppRangeBindings } from "./collection-element.js";
 import { extractCFamilyRenamingMacros, extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
-import { extractCppNamespaceAliases } from "./namespace-aliases.js";
+import { extractCppNamespaceAliases, extractCppNamespaceBodies } from "./namespace-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-family-code.js";
 import { callChainPatterns } from "../shared/call-chains.js";
@@ -688,6 +688,9 @@ export const cppSpec: RegexLangSpec = {
   extractNamespaceAliases: extractCppNamespaceAliases,
   // `inline namespace v2 {`: its members are the enclosing namespace's too, as core reads a path written through it.
   extractInlineNamespaces: inlineNamespacesOf,
+  // `namespace league { namespace pitch {`, `namespace kit { using motors::Car; }`: core reads `pitch` and `kit` as the
+  // project's namespaces even where no function or class was read in them.
+  extractNamespaceBodies: extractCppNamespaceBodies,
   extractTemplateParameterNames: templateParameterNamesOf,
   extractRenamingMacros: extractCFamilyRenamingMacros,
   // `#define for_each_club(c, l) …` outside a function: a call of it links to the definition (and, through

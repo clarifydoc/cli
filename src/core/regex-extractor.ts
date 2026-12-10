@@ -102,6 +102,8 @@ export function extractWithRegex(
   if (namespaceAliases && namespaceAliases.length > 0) analysis.namespaceAliases = namespaceAliases;
   const inlineNamespaces = spec.extractInlineNamespaces?.(lines);
   if (inlineNamespaces && inlineNamespaces.length > 0) analysis.inlineNamespaces = inlineNamespaces;
+  const namespaceBodies = spec.extractNamespaceBodies?.(lines);
+  if (namespaceBodies && namespaceBodies.length > 0) analysis.namespaceBodies = namespaceBodies;
   const templateParameterNames = spec.extractTemplateParameterNames?.(lines);
   if (templateParameterNames && templateParameterNames.length > 0) analysis.templateParameterNames = templateParameterNames;
   const renamingMacros = spec.extractRenamingMacros?.(lines);

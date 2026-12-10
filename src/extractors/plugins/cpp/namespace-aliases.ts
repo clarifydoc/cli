@@ -64,3 +64,59 @@ export function extractCppNamespaceAliases(lines: readonly string[]): NamespaceA
   }
   return out;
 }
+
+/** The token a namespace body scan stops at: a brace, the end of a head, or the `namespace` keyword. */
+const NAMESPACE_TOKEN = /[{};=]|\bnamespace\b/g;
+/** The name after `namespace` (`league`, C++17 `league::pitch`, C++20 `league::inline pitch`), from where the keyword ends. */
+const NAMESPACE_NAME = /\s*((?:inline\s+)?[A-Za-z_]\w*(?:\s*::\s*(?:inline\s+)?[A-Za-z_]\w*)*)/y;
+
+/**
+ * Every named namespace a C++ file opens a body of, as its full path (`league`, `league::pitch`), each once in the order
+ * first opened: every head of a line counts (`namespace league { namespace pitch {` opens both), and so does a body
+ * holding nothing but a using-declaration or alias (`namespace kit { using motors::Car; }`). A using-directive and a
+ * namespace alias open none; an anonymous namespace adds no name to the paths inside it.
+ */
+export function extractCppNamespaceBodies(lines: readonly string[]): string[] {
+  if (!lines.some((l) => l.includes("namespace"))) return [];
+  const out = new Set<string>();
+  /** Per open brace, the namespace path it opens (`""` for an anonymous one), or null for any other brace. */
+  const stack: Array<string | null> = [];
+  let pending: string | null = null;
+  let comment = false;
+  for (const raw of lines) {
+    let line = raw;
+    if (comment) {
+      const end = line.indexOf("*/");
+      if (end < 0) continue;
+      line = " ".repeat(end + 2) + line.slice(end + 2);
+      comment = false;
+    }
+    line = blankStringLiterals(line.replace(/\/\*.*?\*\//g, (c) => " ".repeat(c.length)), ["//"]);
+    const open = line.indexOf("/*");
+    if (open >= 0) { line = line.slice(0, open); comment = true; }
+    const slash = line.indexOf("//");
+    if (slash >= 0) line = line.slice(0, slash);
+    if (/^\s*#/.test(line)) continue;
+    NAMESPACE_TOKEN.lastIndex = 0;
+    for (let m = NAMESPACE_TOKEN.exec(line); m; m = NAMESPACE_TOKEN.exec(line)) {
+      const token = m[0];
+      if (token === "{") {
+        stack.push(pending);
+        if (pending) out.add(pending);
+        pending = null;
+      } else if (token === "}") {
+        stack.pop();
+      } else if (token === ";" || token === "=") {
+        pending = null;
+      } else if (!/\busing\s*$/.test(line.slice(Math.max(0, m.index - 16), m.index))) {
+        NAMESPACE_NAME.lastIndex = m.index + token.length;
+        const name = NAMESPACE_NAME.exec(line);
+        const written = name ? name[1]!.replace(/\binline\s+/g, "").replace(/\s+/g, "") : "";
+        const around = stack.filter((s): s is string => !!s).at(-1);
+        pending = around && written ? `${around}::${written}` : written || (around ?? "");
+        if (name) NAMESPACE_TOKEN.lastIndex = NAMESPACE_NAME.lastIndex;
+      }
+    }
+  }
+  return [...out];
+}
