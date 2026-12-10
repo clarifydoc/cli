@@ -1378,6 +1378,13 @@ export interface CallExtractionHooks {
    */
   convertsTo?: Readonly<Record<string, readonly string[]>>;
   /**
+   * A class is built implicitly from the one argument of its constructor (C++ converting constructors: `Club(const char*)`
+   * takes `"Rovers"` where a `Club` is declared): an argument of that parameter's key fits a parameter of the class as
+   * unknown, never impossible, so an overload taking the class stays a candidate beside a template parameter the
+   * argument also fits. Unset where only a subtype is passed for a class.
+   */
+  convertingConstructors?: boolean;
+  /**
    * With `conversionRanks`: the primitive keys any of which converts implicitly to any other (C++ arithmetic types:
    * `int` to `char`, `double` to `int`), ranked a conversion, below every widening and promotion core knows, above no
    * other. A key outside the list never converts.

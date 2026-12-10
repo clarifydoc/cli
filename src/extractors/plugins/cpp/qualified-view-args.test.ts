@@ -172,4 +172,95 @@ inline int Sing(const Tally& v, int conv, Sink* sink) {
     const self = buildSymbolLinks([fa]).filter((l) => l.sourceLine === 25 && l.callName === "Sing" && l.targetLine === 24);
     expect(self).toEqual([]);
   });
+
+  it("a view meets a class building itself from it beside a template: a tie, never the template alone (real-repo FP)", () => {
+    const split = `#pragma once
+#include <string>
+#include <type_traits>
+#include "league/view.h"
+
+namespace league {
+namespace detail {
+
+class Tolerant {
+ public:
+  Tolerant(const char* s) : v_(s) {}
+  Tolerant(league::string_view s) : v_(s) {}
+  Tolerant(const std::string& s) : v_(s) {}
+
+ private:
+  league::string_view v_;
+};
+
+template <typename S>
+using EnableIfString = typename std::enable_if<std::is_same<S, std::string>::value, int>::type;
+
+}  // namespace detail
+
+template <typename Delimiter>
+int Split(detail::Tolerant text, Delimiter d) {
+  return 1;
+}
+
+template <typename Delimiter, typename StringType, detail::EnableIfString<StringType> = 0>
+int Split(StringType&& text, Delimiter d) {
+  return 2;
+}
+
+}  // namespace league
+`;
+    const run = `#include "league/split.h"
+
+namespace {
+
+void Run() {
+  league::Split(league::string_view(""), '-');
+}
+
+}  // namespace
+`;
+    const links = buildSymbolLinks([read(view, "league/view.h"), read(split, "league/split.h"), read(run, "league/split_test.cc")])
+      .filter((l) => l.sourceFile === "league/split_test.cc" && l.sourceLine === 6 && l.callName.endsWith("Split"));
+    // The class overload stays in the family: both fit the view as far as the arguments tell.
+    expect(links.map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
+  });
+
+  it("a class's member named string_view states nothing: the qualifier is a type, no namespace", () => {
+    const fa = read(`#include <string_view>
+struct Codec {
+  static int string_view(int n);
+};
+void Tune(int n);
+void Tune(std::string_view s);
+void Play() {
+  Tune(Codec::string_view(3));
+}
+`, "league/codec.h");
+    const kinds = fa.functions.find((f) => f.name === "Play")!.calls.filter((c) => c.name === "Tune").map((c) => c.argKinds ?? ["?"]);
+    expect(kinds).toEqual([["?"]]);
+  });
+
+  it("a std::string_view parameter shadowed in an inner block still marks the function a shim", () => {
+    const fa = read(`#include <string_view>
+namespace league {
+class string_view {
+ public:
+  string_view(const char* p, unsigned long n);
+};
+class Sink {
+ public:
+  void Write(int n);
+};
+inline int Chant(std::string_view v, Sink* sink) {
+  if (sink) {
+    int v = 3;
+    sink->Write(v);
+  }
+  return Chant(league::string_view(v.data(), v.size()), sink);
+}
+}  // namespace league
+`, "league/chant.h");
+    const shim = fa.functions.find((f) => f.name === "Chant")!;
+    expect(shim.calls.find((c) => c.name === "Chant")?.argKinds?.[0] ?? "?").toBe("?");
+  });
 });

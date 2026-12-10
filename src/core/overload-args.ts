@@ -108,6 +108,11 @@ export interface TypeHierarchy {
    * not say, so a value argument beside a library-typed parameter stays unknown.
    */
   valueSupertypes?(valueKey: string): readonly string[] | undefined;
+  /**
+   * Whether the project class `type` has a constructor taking one argument of the key `arg` (the language's
+   * `calls.convertingConstructors`): the argument then builds the class, so it fits the class as unknown, never impossible.
+   */
+  buildsFrom?(type: string, arg: string): boolean;
 }
 
 /**
@@ -170,7 +175,7 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
     if (isValueKey(param, extra) || pLambda) return 0;
     // A value never is a project class; an external type may be one of its supertypes (`CharSequence`, `Number`), unless the
     // language lists the ones it may be (`valueSupertypes`).
-    if (types.ancestors(param)) return 0;
+    if (types.ancestors(param)) return converts(param, arg, types);
     const takes = types.valueSupertypes?.(arg);
     return takes && !takes.includes(param) ? 0 : 1;
   }
@@ -179,10 +184,13 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (pLambda) return 1;
   const up = types.ancestors(arg);
   // A supertype's ancestors are listed by simple name (`buffer`): a parameter that writes its template arguments (`buffer<Char>`) is that supertype.
-  if (up) return up.names.has(param) || up.names.has(param.replace(/<.*$/s, "")) ? 2 : up.closed ? 0 : 1;
-  // A type the project does not declare cannot extend one it does.
-  return types.ancestors(param) ? 0 : 1;
+  if (up) return up.names.has(param) || up.names.has(param.replace(/<.*$/s, "")) ? 2 : up.closed ? converts(param, arg, types) : 1;
+  // A type the project does not declare cannot extend one it does, only build one by its constructor.
+  return types.ancestors(param) ? converts(param, arg, types) : 1;
 }
+
+/** How an argument that is no kind of the project class `param` fits it: unknown where a constructor of the class takes it (`TypeHierarchy.buildsFrom`), else impossible. */
+const converts = (param: string, arg: string, types: TypeHierarchy): number => (types.buildsFrom?.(param, arg) ? 1 : 0);
 
 /** How a number of an unstated width (`NUMERIC_KIND`) fits a parameter: 1 for a numeric key at least `int` wide or the top type, else as a value does. */
 function numericFit(param: string, types: TypeHierarchy, extra?: readonly string[]): number {

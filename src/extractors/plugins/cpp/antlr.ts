@@ -219,6 +219,10 @@ interface Scope {
   templates?: string[];
   /** Per name, how many times the function declares it and whether one is a parameter: only a name declared once, as a local, is typed at its call (`builtinKind`). */
   declared?: Map<string, { count: number; param: boolean }>;
+  /** The function declares a parameter or local of the standard view (`std::string_view v`), in any block (`otherViewIn`). */
+  stdView?: true;
+  /** Whether the parse knows a name as a type (a class, an alias). */
+  isType?: (name: string) => boolean;
 }
 
 /** A free `operator==(const Club&, int)` definition: the class of its first parameter and the overload key of its second. */
@@ -264,7 +268,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
   const scopes = new Map<PatternCallName[], Scope>();
   let fieldMap: Map<string, Map<string, Declared>> | null = null;
   const fields = (): Map<string, Map<string, Declared>> => (fieldMap ??= collectFields(root));
-  const scopeOf = (calls: PatternCallName[]): Scope => scopes.get(calls) ?? scopes.set(calls, { locals: new Map(), owner: null, fields }).get(calls)!;
+  const scopeOf = (calls: PatternCallName[]): Scope => scopes.get(calls) ?? scopes.set(calls, { locals: new Map(), owner: null, fields, isType }).get(calls)!;
   const operatorSites: OperatorSite[] = [];
   const freeOperators = new Map<string, FreeOperator[]>();
   const freeOperatorCount = new Map<string, number>();
@@ -348,6 +352,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const declared = templates ? withoutTemplateTypes(stated, templates) : stated;
         const map = objects.get(calls) ?? objects.set(calls, new Map()).get(calls)!;
         scopeOf(calls).locals.set(name, declared);
+        if (STD_VIEW.test(declared.text)) scopeOf(calls).stdView = true;
         const seen = (scopeOf(calls).declared ??= new Map()).get(name);
         if (seen) seen.count++;
         else scopeOf(calls).declared!.set(name, { count: 1, param: ctx instanceof ParameterDeclarationContext });
@@ -370,7 +375,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], id.start.line, id.start.column);
         const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
         // Its arguments are a call's (`: Base()` passes none), so the constructor they fit is chosen like any call's.
-        if (named) calls.push(withArguments(named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scopeOf(calls)), stdViewIn(scopeOf(calls)))));
+        if (named) calls.push(withArguments(named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scopeOf(calls)), otherViewIn(scopeOf(calls)))));
       }
     } else if (calls && ctx instanceof SelectionStatementContext && ctx.If() && ctx.If()!.symbol.text !== "if") {
       // `IF_CONSTEXPR(c) { … } else { … }`: a macro standing for `if`, called by its name, its arguments an `if`'s.
@@ -555,12 +560,13 @@ function describe(seq: string, decl: DeclaratorContext | null, init?: string): D
 const declaredIn = (scope: Scope | undefined): ((name: string) => boolean) | undefined =>
   scope ? (name) => lookupIn(scope, name) !== undefined : undefined;
 /**
- * Whether the function declares a parameter or local of the standard view (`std::string_view v`), as `argumentsOf` asks
- * lazily: such a function building `league::string_view(v.data(), v.size())` converts between two view classes, so the
- * namespace's view is a class of its own there, never the standard one (no scope, no answer).
+ * Whether `qualifier::string_view(…)` builds something other than the standard view, as `argumentsOf` asks (no scope, no
+ * answer): a member of a class the parse knows (`Codec::string_view(3)`, a static function of the name), or any view built
+ * in a function declaring a `std::string_view` (`Scope.stdView`), which building `league::string_view(v.data(), v.size())`
+ * converts between two view classes: the namespace's view is a class of its own there.
  */
-const stdViewIn = (scope: Scope | undefined): (() => boolean) | undefined =>
-  scope ? () => [...scope.locals.values()].some((d) => STD_VIEW.test(d.text)) : undefined;
+const otherViewIn = (scope: Scope | undefined): ((qualifier: string) => boolean) | undefined =>
+  scope ? (qualifier) => !!scope.stdView || !!scope.isType?.(qualifier) : undefined;
 const STD_VIEW = /\bstd\s*::\s*string_view\b/;
 const lookupIn = (scope: Scope, name: string): Declared | undefined =>
   scope.locals.get(name) ?? (scope.owner ? scope.fields().get(scope.owner)?.get(name) : undefined);
@@ -1038,7 +1044,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (named && scope && !typed) named = pairMemberCall(named, scope) ?? named;
       // `::bind(…)`: the global namespace's function.
       if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
-      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee, declared, stdViewIn(scope))));
+      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee, declared, otherViewIn(scope))));
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {
       if (type === CPP14Lexer.Arrow && scope && !typed) {
@@ -1184,7 +1190,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
   const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
   const qualified = isNamespacePath(written) && !inStandardNamespace(written) && named.name === name.text && named.receiverType === undefined;
-  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), stdViewIn(scope))));
+  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), otherViewIn(scope))));
 }
 
 /** The call with the arguments it passes, when they are all told. */
@@ -1206,10 +1212,10 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
  * type, `@name` for a variable the linker types from the function's parameters and fields, also written `std::move(name)`, `?` otherwise). Undefined
  * where a pack expansion hides the count.
  */
-function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean, stdView?: () => boolean): CallArguments | undefined {
+function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean, otherView?: (qualifier: string) => boolean): CallArguments | undefined {
   const clauses = list?.initializerList().initializerClause() ?? [];
   if (list && list.initializerList().Ellipsis().length > 0) return undefined;
-  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin, declared, stdView));
+  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin, declared, otherView));
   const constness = pointee ? kinds.map((k) => (k.startsWith("@") && !k.startsWith("@*") ? pointee(k.slice(1)) ?? "-" : "-")).join("") : "";
   return {
     argCount: clauses.length,
@@ -1223,12 +1229,16 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
 const LIBC_STREAMS: ReadonlySet<string> = new Set(["stdin", "stdout", "stderr"]);
 
 /** One argument's kind: a literal's canonical type, `@name` for a plain name, `?` for any other expression. */
-function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean, stdView?: () => boolean): string {
+function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean, otherView?: (qualifier: string) => boolean): string {
   if (!clause.start || !clause.stop) return "?";
   const tokens = stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL);
   const kind = tokenKind(tokens, deref);
-  // `league::string_view(v.data(), v.size())` in a function holding a `std::string_view`: the namespace's own view class.
-  if (kind === "string_view" && tokens[0]!.text !== "std" && tokens[1]?.text === "::" && stdView?.()) return "?";
+  // `league::string_view(v.data(), v.size())` in a function holding a `std::string_view` (the namespace's own view class), or
+  // `Codec::string_view(3)` (a class's member of the name): no view the call states.
+  if (kind === "string_view" && tokens[0]!.text !== "std" && tokens[1]?.text === "::") {
+    const at = tokens.findIndex((t) => t.text === "string_view");
+    if (at >= 2 && otherView?.(tokens[at - 2]!.text ?? "")) return "?";
+  }
   // `stdout`, `stderr` and `stdin` are libc's `FILE*` where the function declares no name of the kind (a parameter or local
   // of the name states its own type, which the linker reads).
   if (kind.startsWith("@std") && LIBC_STREAMS.has(kind.slice(1)) && !declared?.(kind.slice(1))) return "FILE*";

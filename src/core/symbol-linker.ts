@@ -2274,7 +2274,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let wrapped = valueTyped.get(calls);
     if (!wrapped) {
       const types = typesOf();
-      valueTyped.set(calls, (wrapped = { ancestors: (t) => types.ancestors(t), valueSupertypes: (k) => hook.call(calls, k) }));
+      valueTyped.set(calls, (wrapped = { ancestors: (t) => types.ancestors(t), valueSupertypes: (k) => hook.call(calls, k), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false }));
     }
     return wrapped;
   };
@@ -3375,9 +3375,14 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   // The names a part other than an extension declares: a type only extended (`extension UIView`, a category's interface or
   // implementation) is a library's.
   const declared = new Set<string>();
+  // Per class simple name, where the language builds a class from its constructor's one argument (`calls.convertingConstructors`): the keys that argument may have.
+  const builds = new Map<string, Set<string>>();
   for (const a of analyses) {
+    const calls = pluginFor(a.language as Language)?.calls;
+    const typeKey = calls?.convertingConstructors ? calls.overloadTypeKey : undefined;
     for (const cls of a.classes) {
       if (!cls.extension && !cls.addsMethods) declared.add(cls.name);
+      if (typeKey) for (const key of convertingKeys(cls, typeKey)) (builds.get(simple(cls.name)) ?? builds.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(key);
       const set = supers.get(cls.name) ?? new Set<string>();
       for (const t of [cls.extends, ...cls.implements]) if (t) set.add(simple(t));
       supers.set(cls.name, set);
@@ -3396,6 +3401,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   }
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
   return {
+    buildsFrom: (type, arg) => builds.get(simple(type))?.has(arg) ?? false,
     ancestors(type) {
       const start = simple(type);
       if (memo.has(start)) return memo.get(start)!;
@@ -3420,6 +3426,22 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
       return result;
     },
   };
+}
+
+/**
+ * The keys of the one argument a class's constructors may be called with (`Club(const char* name, int founded = 1900)`
+ * gives `string`): every other parameter has a default. A parameter of no stated type (a template's `T&&`) gives none.
+ */
+function convertingKeys(cls: ClassInfo, typeKey: (t: string) => string): string[] {
+  const keys: string[] = [];
+  for (const m of cls.methods) {
+    if (!isConstructor(m, cls)) continue;
+    const params = m.params.filter((p) => !p.phantom);
+    const first = params[0];
+    if (!first?.type || first.variadic || params.slice(1).some((p) => !p.variadic && !p.optional && p.defaultValue == null)) continue;
+    keys.push(typeKey(first.typeAsWritten?.includes("*") ? first.typeAsWritten : first.type));
+  }
+  return keys;
 }
 
 /** A name's return type once another definition of it (an overload) is seen: kept only when both agree. */
