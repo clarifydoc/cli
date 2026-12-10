@@ -10140,7 +10140,7 @@ function resolveCallToDefinitionBody(
         // A member read off a library-typed head (`record.name.trimmed()` on a library's `record`) is a value of some
         // library type: the head's type says nothing against a member a project extension of a library type declares.
         const libraryHeadChain = parts.length > 2 && !call.receiverType && !chainType && declared !== null && !declEntry &&
-          !!tgtClass && libraryTypePart(ctx, entry.file, tgtClass);
+          !!tgtClass && libraryTypePart(ctx, entry.file, tgtClass) && libraryPartFits(ctx, entry.file, tgtClass, entry.def.name.slice(entry.def.name.lastIndexOf(".") + 1), callFit(call));
         const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || libraryPackageClass || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           !libraryHeadChain && declared !== null && declared !== tgtClass && !declaredNamesOwner(ctx, declared, entry.file, entry.def.name) &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
@@ -17151,6 +17151,16 @@ function libraryTypeParts(ctx: LinkContext): Map<string, Array<{ file: string; c
     ctx.memos.libraryTypeParts = index;
   }
   return index;
+}
+
+/**
+ * Whether a member `method` the `extension` part of library type `typeName` in `file` declares accepts the call's stated
+ * count and labels (`fit`): a computed property (`var firstIndex: Int`) is no answer to `firstIndex(of: item)`.
+ */
+function libraryPartFits(ctx: LinkContext, file: string, typeName: string, method: string, fit: FitCall): boolean {
+  if (fit.count === undefined && !fit.labels) return true;
+  const group = (libraryTypeParts(ctx).get(`${extensionFamily(file)}/${typeName}`) ?? []).filter((p) => p.file === file).flatMap((p) => p.methods.filter((m) => m.name === method));
+  return group.length === 0 || overloadsFitting(group.map((x) => ({ line: x.line, params: x.params.filter((q) => !q.isReceiver), variadic: x.variadic })), fit).length > 0;
 }
 
 /** Whether `file` declares an `extension` part of `typeName` that is a library's type (`libraryTypeParts`). */

@@ -5,7 +5,8 @@ import { scanFiles } from "../../../core/scan-testkit.js";
  * A library type made to conform to a project protocol by an empty extension (`extension URLSessionDataTask: MatchTask {}`)
  * already has every requirement: a call of one on a value of that type is the library's own method, never the protocol's
  * requirement or its default body. A member only the protocol's extension adds is still the type's. A project class
- * that leaves a requirement to the default reaches the default. (real-repo FP)
+ * that leaves a requirement to the default reaches the default. A computed property an extension of a library type declares
+ * is no answer to a call passing arguments (`items?.firstIndex(of: item)`). (real-repo FP)
  */
 const FILES: Record<string, string> = {
   "Sources/League/MatchTask.swift": `import Foundation
@@ -68,6 +69,26 @@ final class Coach {
     }
 }
 `,
+  "Sources/League/Array+Seat.swift": `import Foundation
+
+public struct Seat {
+    public let row: Int
+}
+
+public extension Array where Element == Seat {
+    var firstIndex: Int {
+        return 0
+    }
+}
+`,
+  "Sources/League/Usher.swift": `import UIKit
+
+final class Usher {
+    func place(bar: UITabBar, item: UITabBarItem) -> Int? {
+        return bar.items?.firstIndex(of: item)
+    }
+}
+`,
 };
 
 describe("Swift calls on a library type conforming to a project protocol", () => {
@@ -97,5 +118,9 @@ describe("Swift calls on a library type conforming to a project protocol", () =>
 
   it("reaches the default body from a project class that leaves the requirement to it", () => {
     expect(linksOf("Coach.run", "task.cancel")).toEqual(["MatchTask.cancel:10"]);
+  });
+
+  it("never takes an extension's computed property for a call passing arguments", () => {
+    expect(linksOf("Usher.place", "bar.items.firstIndex")).toEqual([]);
   });
 });
