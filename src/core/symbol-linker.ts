@@ -18121,10 +18121,15 @@ function implementedMethod(
     return out;
   };
   let level = classes.flatMap((c) => interfacesOf(c.name, c.file, false));
+  // A property the type declares itself (`property Boost: U read FBoost`) is what a read of the name on it gets, never
+  // the property its interface reads through a getter (`property Boost: U read GetBoost`).
+  let ownProperty: boolean | undefined;
+  const declaresProperty = (c: { name: string; file: string }) => (ctx.classAt.get(memberKey(c.file, c.name))?.properties ?? []).some((p) => p.name === method);
   for (let depth = 0; depth < MAX_BASE_DEPTH && level.length > 0; depth++) {
     const hits = new Map<string, { file: string; symbol: string; line: number }>();
     for (const iface of level) {
       if (requirementsOwn && interfaceRequires(ctx, iface, method)) return null;
+      if (declaresProperty(iface) && (ownProperty ??= classes.some(declaresProperty))) return null;
       const hit = interfaceMember(ctx, iface, method, analysis);
       if (hit) hits.set(`${hit.file}\0${hit.symbol}`, hit);
     }
