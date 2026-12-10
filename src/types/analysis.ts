@@ -2674,6 +2674,12 @@ export interface ClassInfo {
    */
   opaqueBase?: true;
   /**
+   * The types a deleted one-argument constructor of the class takes by rvalue reference, as written without the
+   * reference (C++ `Tolerant(std::string&& s) = delete;` → `std::string`): a temporary of such a type does not build the
+   * class, though another constructor builds it from a named value of the type. Omitted otherwise.
+   */
+  refusesTemporaryOf?: string[];
+  /**
    * Static calls on this class run on an instance the container yields (a Laravel facade): for the
    * `token` a registration binds (`bind('ledger', …)`), or the `type` it names — which the container
    * builds, or a binding of that type says otherwise. Core resolves it through the registrations.

@@ -71,7 +71,11 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   // `class Slice;` only says a class exists: its declaration is the header defining it, which a forward declaration
   // in every header that names it must not stand in for.
   const classes = extractClassesWithSpec(withoutSplitTemplateHeads(lines), spec).filter((cls) => !FORWARD_DECLARATION.test(lines[cls.line - 1] ?? "") && !USES_A_TYPE.test(lines[cls.line - 1] ?? ""));
-  for (const cls of classes) addPureVirtualMethods(lines, cls, spec);
+  for (const cls of classes) {
+    addPureVirtualMethods(lines, cls, spec);
+    const refused = deletedTemporaryConstructors(lines, cls);
+    if (refused.length > 0) cls.refusesTemporaryOf = refused;
+  }
 
   const namespaces = declaredNamespaces(sourceLines);
   const anonymousAt: boolean[] = [];
@@ -1014,4 +1018,40 @@ function addPureVirtualMethods(lines: string[], cls: ClassInfo, spec: RegexLangS
     if (opened && depth <= 0) break;
   }
   cls.methods.sort((a, b) => a.line - b.line);
+}
+
+/** What follows a deleted constructor's parameter list: `= delete;`, after a `noexcept` at most. */
+const DELETED_TAIL = /^(?:noexcept\s*)?=\s*delete\s*;$/;
+
+/**
+ * The types the class's deleted one-argument constructors take by rvalue reference, written at the class body's own depth
+ * on one line (`Tolerant(std::string&& s) = delete;` → `std::string`, `ClassInfo.refusesTemporaryOf`). Such a constructor
+ * is no method (it has no body to reach); what it says is that a temporary of the type builds no instance.
+ */
+function deletedTemporaryConstructors(lines: readonly string[], cls: ClassInfo): string[] {
+  const leaf = cls.name.slice(cls.name.lastIndexOf(":") + 1);
+  const types: string[] = [];
+  let depth = 0;
+  let opened = false;
+  for (let i = cls.line - 1; i < Math.min(cls.endLine, lines.length); i++) {
+    const line = lines[i]!;
+    if (opened && depth === 1) {
+      const comment = line.indexOf("//");
+      let text = (comment >= 0 ? line.slice(0, comment) : line).trim();
+      if (text.startsWith("explicit ")) text = text.slice(9).trimStart();
+      const open = text.indexOf("(");
+      const close = text.indexOf(")");
+      if (open > 0 && close > open && text.slice(0, open).trimEnd() === leaf && DELETED_TAIL.test(text.slice(close + 1).trim())) {
+        const param = text.slice(open + 1, close);
+        const ref = param.indexOf("&&");
+        if (ref > 0 && !param.includes(",") && !param.includes("(") && !param.includes("...")) types.push(param.slice(0, ref).trim());
+      }
+    }
+    for (const ch of line) {
+      if (ch === "{") { depth++; opened = true; }
+      else if (ch === "}") depth--;
+    }
+    if (opened && depth <= 0) break;
+  }
+  return types;
 }

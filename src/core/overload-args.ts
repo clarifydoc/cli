@@ -73,6 +73,20 @@ export const NOT_FROM_BRACED_LIST = "!{}";
 /** A parameter key no closure or lambda argument fits (a project class that is no functional type): the overload pass refuses it. */
 export const NOT_A_LAMBDA_TARGET = "!->";
 
+/**
+ * A parameter key the argument at its position cannot reach: a project class whose constructor taking a temporary of the
+ * argument's type is deleted (`TypeHierarchy.refusesTemporary`), passed a temporary of that type. The overload pass refuses it.
+ */
+export const NOT_FROM_TEMPORARY = "!&&";
+
+/**
+ * Whether an argument kind, as the call states it, is a temporary the call makes (a literal, a construction, a cast, an
+ * expression of a stated type): no variable `@name`, member chain `.x`, library constant, braced list or unknown `?`.
+ */
+export function isTemporaryKind(kind: string | undefined): boolean {
+  return !!kind && kind !== "?" && kind !== BRACED_LIST && !kind.startsWith("@") && !kind.startsWith(".") && !kind.startsWith(CONSTANT_KIND);
+}
+
 /** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` a construction): it says nothing about the overload. */
 export function isDeferredKind(kind: string): boolean {
   return kind.startsWith("@") || kind.startsWith(".") || kind.startsWith("+");
@@ -113,6 +127,11 @@ export interface TypeHierarchy {
    * `calls.convertingConstructors`): the argument then builds the class, so it fits the class as unknown, never impossible.
    */
   buildsFrom?(type: string, arg: string): boolean;
+  /**
+   * Whether the project class `type` refuses to be built from a temporary of the key `arg`: a constructor taking it by
+   * rvalue reference is deleted (`ClassInfo.refusesTemporaryOf`), so only a named value of the type builds the class.
+   */
+  refusesTemporary?(type: string, arg: string): boolean;
 }
 
 /**
@@ -149,6 +168,7 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
 const promoteOrConvert = (arg: string, param: string): number => (PROMOTES_TO[arg]?.includes(param) ? 3 : 2);
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
+  if (param === NOT_FROM_TEMPORARY) return 0;
   if (!param || param === "?" || arg === "?" || isDeferredKind(arg)) return 1;
   // A braced list fits no parameter a template parameter types; any other (the list type, a class it may construct) as far as anyone can tell.
   if (arg === BRACED_LIST) return param === NOT_FROM_BRACED_LIST ? 0 : 1;

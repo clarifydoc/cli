@@ -53,7 +53,7 @@ import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameT
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, bestOverload, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -2274,7 +2274,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let wrapped = valueTyped.get(calls);
     if (!wrapped) {
       const types = typesOf();
-      valueTyped.set(calls, (wrapped = { ancestors: (t) => types.ancestors(t), valueSupertypes: (k) => hook.call(calls, k), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false }));
+      valueTyped.set(calls, (wrapped = { ancestors: (t) => types.ancestors(t), valueSupertypes: (k) => hook.call(calls, k), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false, refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false }));
     }
     return wrapped;
   };
@@ -2593,6 +2593,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const target = (lambdaTarget ??= lambdaTargets(analyses))(key);
         return target === true ? "->" : target === false ? NOT_A_LAMBDA_TARGET : key;
       };
+      // A temporary the call makes (`std::string(x)`) builds no class whose constructor taking a temporary of its type is
+      // deleted (`TypeHierarchy.refusesTemporary`): a parameter of that class is out of reach, a named value of the type still builds it.
+      const refusedTemporary = (key: string | null, a: number): string | null =>
+        key && isTemporaryKind(site.call.argKinds?.[a]) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
       const bracedListType = calls?.bracedListType;
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
@@ -2623,7 +2627,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const headOf = (k: string): string => k.replace(/<.*$/s, "");
           if (kinds[a] && kinds[a] !== key && (key.includes("<") || kinds[a]!.includes("<")) && headOf(kinds[a]!) === headOf(key)) return null;
           return o.typeParameters?.has(plainParamType(p.type)) && kinds[a] !== key ? null : key;
-        }).map((key, a) => closureParameter(key, kinds[a])),
+        }).map((key, a) => refusedTemporary(closureParameter(key, kinds[a]), a)),
         variadic: o.variadic,
         // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
         ...(o.variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
@@ -3377,12 +3381,15 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   const declared = new Set<string>();
   // Per class simple name, where the language builds a class from its constructor's one argument (`calls.convertingConstructors`): the keys that argument may have.
   const builds = new Map<string, Set<string>>();
+  // Per class simple name, the keys a temporary of which does not build it (`ClassInfo.refusesTemporaryOf`).
+  const refuses = new Map<string, Set<string>>();
   for (const a of analyses) {
     const calls = pluginFor(a.language as Language)?.calls;
     const typeKey = calls?.convertingConstructors ? calls.overloadTypeKey : undefined;
     for (const cls of a.classes) {
       if (!cls.extension && !cls.addsMethods) declared.add(cls.name);
       if (typeKey) for (const key of convertingKeys(cls, typeKey)) (builds.get(simple(cls.name)) ?? builds.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(key);
+      if (typeKey) for (const t of cls.refusesTemporaryOf ?? []) (refuses.get(simple(cls.name)) ?? refuses.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(typeKey(t));
       const set = supers.get(cls.name) ?? new Set<string>();
       for (const t of [cls.extends, ...cls.implements]) if (t) set.add(simple(t));
       supers.set(cls.name, set);
@@ -3402,6 +3409,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
   return {
     buildsFrom: (type, arg) => builds.get(simple(type))?.has(arg) ?? false,
+    refusesTemporary: (type, arg) => refuses.get(simple(type))?.has(arg) ?? false,
     ancestors(type) {
       const start = simple(type);
       if (memo.has(start)) return memo.get(start)!;
