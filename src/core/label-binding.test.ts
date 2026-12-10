@@ -11,13 +11,13 @@ import { analyzeFile } from "./file-analyzer.js";
 import { buildSymbolLinks } from "./symbol-linker.js";
 import type { FileAnalysis } from "../types/analysis.js";
 
-async function analyze(rel: string, src: string): Promise<FileAnalysis> {
+async function analyze(rel: string, src: string, language = "swift"): Promise<FileAnalysis> {
   const root = await mkdtemp(join(tmpdir(), "label-binding-"));
   const out = await mkdtemp(join(tmpdir(), "label-binding-out-"));
   await mkdir(dirname(join(root, rel)), { recursive: true });
   await writeFile(join(root, rel), src);
   const result = await analyzeFile({
-    file: { absolutePath: join(root, rel), relativePath: rel, language: "swift" as never },
+    file: { absolutePath: join(root, rel), relativePath: rel, language: language as never },
     frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map(),
   } as never);
   return result!.analysis;
@@ -267,6 +267,130 @@ final class Garage {
     expect(links(a, "ScoreRow")).toEqual(["ScoreRow.init@4 INFERRED"]);
     // A class over no supertype has no argument-free initializer to inherit.
     expect(links(a, "Garage")).toEqual([]);
+  });
+
+  it("an extension of the class in its own file leaves the construction passing nothing on its initializer (real-repo FP)", async () => {
+    const row = await analyze("LineupRow.swift", `import UIKit
+
+protocol Themed {
+    func paint()
+}
+
+final class LineupRow: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+}
+
+private extension LineupRow {
+    func reset() {}
+}
+
+final class KitCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+    }
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+}
+
+extension KitCell: Themed {
+    func paint() {}
+}
+
+class Stand {
+    init(seats: Int) {}
+    init(rows: Int) {}
+}
+
+final class Terrace: Stand {
+    init(steps: Int) { super.init(seats: steps) }
+    init(rails: Int) { super.init(rows: rails) }
+}
+
+extension Terrace: Themed {
+    func paint() {}
+}
+`);
+    const board = await analyze("Matchday.swift", `final class Matchday {
+    func build() {
+        let row = LineupRow()
+        let cell = KitCell()
+        let terrace = Terrace()
+        let named = LineupRow(name: "x")
+        print(row, cell, terrace, named)
+    }
+}
+`);
+    const a = [row, board];
+    expect(links(a, "LineupRow", "Matchday")).toEqual(["LineupRow.init@8 INFERRED"]);
+    expect(links(a, "KitCell", "Matchday")).toEqual(["KitCell.init@21 INFERRED"]);
+    // A supertype the project declares, with no argument-free initializer: the extension changes nothing.
+    expect(links(a, "Terrace", "Matchday")).toEqual([]);
+  });
+
+  it("a library supertype the project only extends is still a library's (real-repo FP)", async () => {
+    const row = await analyze("GoalRow.swift", `import UIKit
+
+final class GoalRow: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+}
+`);
+    const helpers = await analyze("UIView+Pitch.swift", `import UIKit
+
+extension UIView {
+    func pin() {}
+}
+`);
+    const board = await analyze("Matchday.swift", `final class Matchday {
+    func build() {
+        let row = GoalRow()
+        print(row)
+    }
+}
+`);
+    expect(links([row, helpers, board], "GoalRow", "Matchday")).toEqual(["GoalRow.init@4 INFERRED"]);
+  });
+
+  it("a library supertype an Objective-C category extends is still a library's (real-repo FP)", async () => {
+    const cell = await analyze("RefereeCell.swift", `import UIKit
+
+final class RefereeCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+    }
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+}
+`);
+    const category = await analyze("UITableViewCell+Sizing.m", `#import <UIKit/UIKit.h>
+
+@interface UITableViewCell (Sizing)
+- (void)fitWidth:(CGFloat)width;
+@end
+
+@implementation UITableViewCell (Sizing)
+- (void)fitWidth:(CGFloat)width {}
+@end
+`, "objc");
+    const board = await analyze("Matchday.swift", `final class Matchday {
+    func build() {
+        let cell = RefereeCell()
+        print(cell)
+    }
+}
+`);
+    expect(links([cell, category, board], "RefereeCell", "Matchday")).toEqual(["RefereeCell.init@4 INFERRED"]);
   });
 
   it("a call its class's overloads misfit climbs to the supertype's through \`self.\`, and to one taking no arguments", async () => {

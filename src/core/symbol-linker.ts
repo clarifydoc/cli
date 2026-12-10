@@ -2812,8 +2812,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!ctx || link.relation !== "instantiates" || !list[0]?.labelled || list.some((o) => o.min === 0)) return false;
     const dot = link.targetSymbol.lastIndexOf(".");
     const owner = dot > 0 ? link.targetSymbol.slice(0, dot) : "";
-    const cls = owner ? ctx.classAt.get(memberKey(link.targetFile, owner)) : undefined;
-    if (!cls || cls.extension || !cls.extends || typesOf().ancestors(owner)?.closed !== false) return false;
+    // The class's own declaration: an extension of it in the same file (`private extension Row { … }`) shares the key.
+    const at = owner ? ctx.classAt.get(memberKey(link.targetFile, owner)) : undefined;
+    const cls = at?.extension ? analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension) : at;
+    if (!cls || cls.extension || !cls.extends || !typesOf().ancestors(owner)?.libraryReached) return false;
     const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
     return sites.length > 0 && sites.every((x) => x.call.argCount === 0 && !x.call.trailingClosure && !x.call.argLabels?.length);
   };
@@ -3369,8 +3371,12 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   // class or function names a template parameter so (`Iterator`); otherwise the name says nothing.
   const nested = new Map<string, Set<string>>();
   const parameterNames = new Set<string>();
+  // The names a part other than an extension declares: a type only extended (`extension UIView`, a category's interface or
+  // implementation) is a library's.
+  const declared = new Set<string>();
   for (const a of analyses) {
     for (const cls of a.classes) {
+      if (!cls.extension && !cls.addsMethods) declared.add(cls.name);
       const set = supers.get(cls.name) ?? new Set<string>();
       for (const t of [cls.extends, ...cls.implements]) if (t) set.add(simple(t));
       supers.set(cls.name, set);
@@ -3381,16 +3387,22 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
     for (const fn of a.functions) for (const n of fn.typeParameterNames ?? []) parameterNames.add(n);
     for (const n of a.templateParameterNames ?? []) parameterNames.add(n);
   }
-  for (const [leaf, names] of nested) if (names.size === 1 && !supers.has(leaf) && !parameterNames.has(leaf)) supers.set(leaf, supers.get([...names][0]!)!);
-  const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean } | null>();
+  for (const [leaf, names] of nested) {
+    if (names.size !== 1 || supers.has(leaf) || parameterNames.has(leaf)) continue;
+    const only = [...names][0]!;
+    supers.set(leaf, supers.get(only)!);
+    if (declared.has(only)) declared.add(leaf);
+  }
+  const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
   return {
     ancestors(type) {
       const start = simple(type);
       if (memo.has(start)) return memo.get(start)!;
-      let result: { names: ReadonlySet<string>; closed: boolean } | null = null;
+      let result: { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null = null;
       if (supers.has(start)) {
         const names = new Set<string>();
         let closed = true;
+        let libraryReached = false;
         const queue = [...supers.get(start)!];
         while (queue.length > 0) {
           const t = queue.shift()!;
@@ -3399,8 +3411,9 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
           const up = supers.get(t);
           if (up) queue.push(...up);
           else closed = false;
+          if (!declared.has(t)) libraryReached = true;
         }
-        result = { names, closed };
+        result = { names, closed, ...(libraryReached ? { libraryReached } : {}) };
       }
       memo.set(start, result);
       return result;

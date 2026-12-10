@@ -97,8 +97,12 @@ function lambdaShape(key: string): { arity: number | null; result: "void" | "val
 
 /** What the scorer knows of the project's classes: the supertypes of a type by simple name. */
 export interface TypeHierarchy {
-  /** The type's supertypes (transitively), and whether every one of them is a project type (`closed`); null for a type the project does not declare. */
-  ancestors(type: string): { names: ReadonlySet<string>; closed: boolean } | null;
+  /**
+   * The type's supertypes (transitively), and whether every one of them is a project type (`closed`); null for a type the project
+   * does not declare. `libraryReached`: one of them the project never declares, or only extends (`ClassInfo.extension`,
+   * `ClassInfo.addsMethods`: a library type given members), so it is a library's, whatever `closed` says.
+   */
+  ancestors(type: string): { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null;
   /**
    * The library types a value key may be passed as (the language's `calls.valueSupertypes`); undefined where the language does
    * not say, so a value argument beside a library-typed parameter stays unknown.
