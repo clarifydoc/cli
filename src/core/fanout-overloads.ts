@@ -20,6 +20,10 @@ import { arityOf } from "./overload-fit.js";
  * side states parameters, or the interface method states none and every
  * overload takes some. An empty list: no overload of the class implements
  * the method (its implementation is elsewhere, or the reading missed it).
+ *
+ * `bindings` are the implementing class's member aliases (`ClassInfo.memberTypeAliases`): a parameter written as an
+ * interface type parameter the class binds by one (`typealias SwiftType = Data`) takes the bound type only. Where no
+ * overload takes it (the alias spells the type otherwise), the placeholder takes any again.
  */
 export function implementingOverloads(
   iface: Pick<FunctionInfo, "params" | "typeParameterNames"> | undefined,
@@ -27,6 +31,7 @@ export function implementingOverloads(
   candidates: readonly FunctionInfo[],
   implTypeParams: readonly string[] | undefined,
   typeKey: ((t: string) => string) | undefined,
+  bindings?: Readonly<Record<string, string>>,
 ): FunctionInfo[] | null {
   if (!iface || candidates.length < 2) return null;
   const want = ownParams(iface.params);
@@ -43,29 +48,41 @@ export function implementingOverloads(
   }
   const ifaceGenerics = new Set([...(ifaceTypeParams ?? []), ...(iface.typeParameterNames ?? [])]);
   const keyOf = (t: string): string => (typeKey ? typeKey(t) : bareType(t));
-  let best = -1;
-  let out: FunctionInfo[] = [];
-  for (const c of pool) {
-    const have = ownParams(c.params);
-    const implGenerics = new Set([...(implTypeParams ?? []), ...(c.typeParameterNames ?? [])]);
-    let score = 0;
-    let fits = true;
-    for (let i = 0; i < want.length && fits; i++) {
-      const a = want[i]!.type, b = have[i]?.type;
-      if (!a || !b) continue;
-      // A type parameter on either side, bare or read as its bound (`Handle(TEvent e)` under `where TEvent : Event`), takes any.
-      if (ifaceGenerics.has(bareType(a)) || implGenerics.has(bareType(b)) || want[i]!.typeParameter || have[i]!.typeParameter) continue;
-      if (spelled(a) === spelled(b)) score += 2;
-      else if (keyOf(a) === keyOf(b)) score += 1;
-      else fits = false;
+  // A parameter written as exactly a placeholder the class binds (never one wrapping it, `[SwiftType]`) reads as the bound type.
+  const bound = (t: string): string | undefined => {
+    const name = spelled(t);
+    return ifaceGenerics.has(name) && bindings && Object.hasOwn(bindings, name) ? bindings[name] : undefined;
+  };
+  const rank = (bind: boolean): FunctionInfo[] => {
+    let best = -1;
+    let out: FunctionInfo[] = [];
+    for (const c of pool) {
+      const have = ownParams(c.params);
+      const implGenerics = new Set([...(implTypeParams ?? []), ...(c.typeParameterNames ?? [])]);
+      let score = 0;
+      let fits = true;
+      for (let i = 0; i < want.length && fits; i++) {
+        const b = have[i]?.type;
+        const a = (bind && want[i]!.type ? bound(want[i]!.type!) : undefined) ?? want[i]!.type;
+        if (!a || !b) continue;
+        const placeholder = a === want[i]!.type && (ifaceGenerics.has(bareType(a)) || want[i]!.typeParameter);
+        // A type parameter on either side, bare or read as its bound (`Handle(TEvent e)` under `where TEvent : Event`), takes any.
+        if (placeholder || implGenerics.has(bareType(b)) || have[i]!.typeParameter) continue;
+        if (spelled(a) === spelled(b)) score += 2;
+        else if (keyOf(a) === keyOf(b)) score += 1;
+        else fits = false;
+      }
+      if (!fits) continue;
+      if (score > best) {
+        best = score;
+        out = [c];
+      } else if (score === best) out.push(c);
     }
-    if (!fits) continue;
-    if (score > best) {
-      best = score;
-      out = [c];
-    } else if (score === best) out.push(c);
-  }
-  return out;
+    return out;
+  };
+  const binds = !!bindings && want.some((p) => p.type && bound(p.type) !== undefined);
+  const fit = rank(binds);
+  return binds && fit.length === 0 ? rank(false) : fit;
 }
 
 /** The parameters a call passes: no receiver, no phantom constraint. */

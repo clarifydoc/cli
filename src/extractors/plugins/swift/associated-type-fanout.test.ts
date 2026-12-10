@@ -79,4 +79,58 @@ describe("Swift associated types", () => {
       .sort();
     expect(links).toEqual(["CarConverter.lift:12 -> EngineConverter.lift:27", "CarConverter.lower:11 -> EngineConverter.lower:23"]);
   });
+
+  it("a conforming type's typealias binds the placeholder: an overload of the same count over another type is no witness", async () => {
+    const src = `import Foundation
+
+struct Wire { var length: Int }
+
+protocol CarConverter {
+    associatedtype SwiftType
+    static func lower(_ value: SwiftType) -> Wire
+}
+
+enum EngineConverter: CarConverter {
+    typealias SwiftType = Data
+    struct Gearbox { typealias SwiftType = String }
+
+    static func lower(_ value: Data) -> Wire { return Wire(length: value.count) }
+    static func lower(_ value: String) -> Wire { return Wire(length: value.count) }
+}
+
+enum TyreConverter: CarConverter {
+    static func lower(_ value: Data) -> Wire { return Wire(length: 0) }
+    static func lower(_ value: String) -> Wire { return Wire(length: 1) }
+}
+`;
+    const [a] = await analyzeAll({ "Converters.swift": src });
+    expect(a!.classes.find((c) => c.name === "EngineConverter")!.memberTypeAliases).toEqual({ SwiftType: "Data" });
+    const links = buildSymbolLinks([a!])
+      .filter((l) => l.strategy === "interface-fanout")
+      .map((l) => `${l.sourceSymbol}:${l.sourceLine} -> ${l.targetSymbol}:${l.targetLine}`)
+      .sort();
+    // No alias on TyreConverter: nothing binds the placeholder, so both overloads of the count stay candidates.
+    expect(links).toEqual([
+      "CarConverter.lower:7 -> EngineConverter.lower:14",
+      "CarConverter.lower:7 -> TyreConverter.lower:19",
+      "CarConverter.lower:7 -> TyreConverter.lower:20",
+    ]);
+  });
+
+  it("a protocol written on one line states its associated types too", async () => {
+    const src = `import Foundation
+
+protocol KitConverter { associatedtype Shirt; associatedtype Boot: Sendable; static func fit(_ value: Shirt) -> Int }
+
+enum HomeKit: KitConverter { typealias Shirt = Data; typealias Boot = Int
+    static func fit(_ value: Data) -> Int { return value.count }
+    static func fit(_ value: Data, _ body: (Int) -> Void) { body(value.count) }
+}
+`;
+    const [a] = await analyzeAll({ "Kit.swift": src });
+    expect(a!.classes.find((c) => c.name === "KitConverter")!.typeParameterNames).toEqual(["Shirt", "Boot"]);
+    expect(a!.classes.find((c) => c.name === "HomeKit")!.memberTypeAliases).toEqual({ Shirt: "Data", Boot: "Int" });
+    const links = buildSymbolLinks([a!]).filter((l) => l.strategy === "interface-fanout").map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}:${l.targetLine}`);
+    expect(links).toEqual(["KitConverter.fit -> HomeKit.fit:6"]);
+  });
 });

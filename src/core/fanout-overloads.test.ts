@@ -87,6 +87,16 @@ describe("implementingOverloads", () => {
     expect(implementingOverloads(method("save", 1, ["Club"]), undefined, [method("save", 5, ["Car"]), method("save", 6, ["Garage"])], undefined, undefined)).toEqual([]);
   });
 
+  it("a placeholder the implementing class binds by a member alias takes only the bound type", () => {
+    const overloads = [method("lower", 5, ["Data"]), method("lower", 6, ["String"])];
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { Kit: "Data" })?.map((m) => m.line)).toEqual([5]);
+    // Unbound, the placeholder takes any; bound to a type no overload writes, it still takes any rather than none.
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined)?.map((m) => m.line)).toEqual([5, 6]);
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { Kit: "Bytes" })?.map((m) => m.line)).toEqual([5, 6]);
+    // An alias of a name that is no placeholder of the interface binds nothing.
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { Boot: "Data" })?.map((m) => m.line)).toEqual([5, 6]);
+  });
+
   it("nothing tells when the interface method states no parameters and every overload takes some", () => {
     expect(implementingOverloads(method("save", 1), undefined, [method("save", 5, ["Car"]), method("save", 6, ["Garage"])], undefined, undefined)).toBeNull();
   });

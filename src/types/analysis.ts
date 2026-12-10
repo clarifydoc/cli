@@ -2713,6 +2713,13 @@ export interface ClassInfo {
    */
   typeParameterNames?: string[];
   /**
+   * The type aliases the class's own body declares (Swift `typealias SwiftType = Data`), name → the aliased type as
+   * written. Where one is named as a placeholder of an interface the class implements (a protocol's `associatedtype`),
+   * it binds that placeholder: the interface's method fans out to the overload over the bound type only. Omitted when
+   * the body declares none.
+   */
+  memberTypeAliases?: Record<string, string>;
+  /**
    * `false` when the class is declared inside another and has no access to the outer class's type parameters (a Java
    * `static` nested class or a nested interface, enum or record; a Kotlin nested class that is not `inner`); the
    * classes inside it see none either. Omitted otherwise.

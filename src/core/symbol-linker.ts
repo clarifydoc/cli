@@ -17713,7 +17713,7 @@ function fanoutOverloads(
   const calls = pluginFor(ctx.languageOf.get(target.file) as Language)?.calls;
   const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
   const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, cls.methods.filter((m) => m.name === name),
-    cls.typeParameterNames ?? cls.typeParameters, typeKey);
+    cls.typeParameterNames ?? cls.typeParameters, typeKey, cls.memberTypeAliases);
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
 }
 

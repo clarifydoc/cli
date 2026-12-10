@@ -43,25 +43,99 @@ export function swiftFunctionTypeParameters(fn: FunctionInfo, lines: readonly st
 }
 
 /**
- * A protocol's associated types (`associatedtype SwiftType`, `associatedtype Wire: Sendable`), read on the lines of its
- * body: the placeholders its requirements write, which each conforming type fills in (`typealias SwiftType = Data`, or
- * by its witnesses' signatures). A protocol body declares no nested type, so every such line is the protocol's own.
+ * The statements a type's body holds at its own level, trimmed, in order: split at line ends, `;` and braces, those
+ * of nested bodies (a nested type's, a member's) left out, comments and string literals skipped. The body opens at the
+ * first `{` from the declaration's line and the walk stops where it closes, a one-line body included.
+ */
+function ownBodyStatements(cls: ClassInfo, lines: readonly string[]): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let text = "";
+  let block = false;
+  const flush = (): void => {
+    const t = text.trim();
+    if (t) out.push(t);
+    text = "";
+  };
+  for (let n = cls.line - 1; n < cls.endLine && n < lines.length; n++) {
+    const line = lines[n]!;
+    for (let k = 0; k < line.length; k++) {
+      const c = line[k]!;
+      if (block) {
+        if (c === "*" && line[k + 1] === "/") {
+          block = false;
+          k++;
+        }
+        continue;
+      }
+      if (c === "/" && line[k + 1] === "/") break;
+      if (c === "/" && line[k + 1] === "*") {
+        block = true;
+        k++;
+        continue;
+      }
+      if (c === '"') {
+        // A string literal on one line: its braces are text, never a body.
+        const close = line.indexOf('"', k + 1);
+        if (close < 0) break;
+        if (depth === 1) text += '""';
+        k = close;
+        continue;
+      }
+      if (c === "{" || c === "}" || c === ";") {
+        if (depth === 1) flush();
+        if (c === "{") depth++;
+        else if (c === "}" && depth > 0 && --depth === 0) return out;
+        continue;
+      }
+      if (depth === 1) text += c;
+    }
+    if (depth === 1) flush();
+  }
+  return out;
+}
+
+/**
+ * A protocol's associated types (`associatedtype SwiftType`, `associatedtype Wire: Sendable`), read in its body: the
+ * placeholders its requirements write, which each conforming type fills in (`typealias SwiftType = Data`, or by its
+ * witnesses' signatures).
  */
 export function swiftAssociatedTypes(cls: ClassInfo, lines: readonly string[]): string[] {
   if (cls.kind !== "interface") return [];
   const names: string[] = [];
-  for (let n = cls.line; n < cls.endLine - 1 && n < lines.length; n++) {
-    const name = /^associatedtype\s+([A-Za-z_]\w*)/.exec(lines[n]!.trimStart())?.[1];
+  for (const statement of ownBodyStatements(cls, lines)) {
+    const name = /^associatedtype\s+([A-Za-z_]\w*)/.exec(statement)?.[1];
     if (name && !names.includes(name)) names.push(name);
   }
   return names;
 }
 
-/** Set `typeParameterNames` on a class (a protocol's associated types included) and on each of its methods and on the free functions. */
+/**
+ * The type aliases a type's own body declares (`typealias SwiftType = Data`), name → the aliased type as written:
+ * how a conforming type binds a protocol's associated type (`ClassInfo.memberTypeAliases`). A generic alias
+ * (`typealias Pair<T> = …`) binds none; a nested type's aliases are its own. Read only on a type that states a base
+ * or a conformance.
+ */
+export function swiftMemberTypeAliases(cls: ClassInfo, lines: readonly string[]): Record<string, string> | undefined {
+  if (cls.kind === "interface" || (cls.implements.length === 0 && !cls.extends)) return undefined;
+  let out: Record<string, string> | undefined;
+  for (const statement of ownBodyStatements(cls, lines)) {
+    const m = /^(?:(?:public|internal|fileprivate|private|open|package)\s+)?typealias\s+([A-Za-z_]\w*)\s*=(.+)$/.exec(statement);
+    if (m) (out ??= {})[m[1]!] = m[2]!.trim();
+  }
+  return out;
+}
+
+/**
+ * Set `typeParameterNames` on a class (a protocol's associated types included) and on each of its methods and on the free
+ * functions, and `memberTypeAliases` on a conforming type.
+ */
 export function applySwiftTypeParameters(lines: readonly string[], classes: readonly ClassInfo[], fns: readonly FunctionInfo[]): void {
   for (const cls of classes) {
     const names = cls.extension ? [] : [...swiftTypeParameters(cls, lines), ...swiftAssociatedTypes(cls, lines)];
     if (names.length > 0) cls.typeParameterNames = names;
+    const aliases = swiftMemberTypeAliases(cls, lines);
+    if (aliases) cls.memberTypeAliases = aliases;
     for (const m of cls.methods) {
       const own = swiftFunctionTypeParameters(m, lines);
       if (own.length > 0) m.typeParameterNames = own;
