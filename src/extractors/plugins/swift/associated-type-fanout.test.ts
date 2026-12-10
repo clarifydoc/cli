@@ -117,6 +117,34 @@ enum TyreConverter: CarConverter {
     ]);
   });
 
+  it("a witness written through the alias name is the witness: no labelled namesake and no other type wins", async () => {
+    const src = `import Foundation
+
+protocol BrakeKit {
+    associatedtype Pad
+    func fit(_ pad: Pad) -> Int
+}
+
+struct DiscBrake: BrakeKit {
+    typealias Pad = Data
+    func fit(_ pad: Pad) -> Int { return pad.count }
+    func fit(_ label: String) -> Int { return label.count }
+}
+
+struct DrumBrake: BrakeKit {
+    typealias Pad = Data
+    func fit(_ pad: Pad) -> Int { return pad.count }
+    func fit(spare: Data) -> Int { return 0 }
+}
+`;
+    const [a] = await analyzeAll({ "Brakes.swift": src });
+    const links = buildSymbolLinks([a!])
+      .filter((l) => l.strategy === "interface-fanout")
+      .map((l) => `${l.sourceSymbol}:${l.sourceLine} -> ${l.targetSymbol}:${l.targetLine}`)
+      .sort();
+    expect(links).toEqual(["BrakeKit.fit:5 -> DiscBrake.fit:10", "BrakeKit.fit:5 -> DrumBrake.fit:16"]);
+  });
+
   it("a protocol written on one line states its associated types too", async () => {
     const src = `import Foundation
 

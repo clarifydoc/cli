@@ -22,8 +22,9 @@ import { arityOf } from "./overload-fit.js";
  * the method (its implementation is elsewhere, or the reading missed it).
  *
  * `bindings` are the implementing class's member aliases (`ClassInfo.memberTypeAliases`): a parameter written as an
- * interface type parameter the class binds by one (`typealias SwiftType = Data`) takes the bound type only. Where no
- * overload takes it (the alias spells the type otherwise), the placeholder takes any again.
+ * interface type parameter the class binds by one (`typealias SwiftType = Data`) takes the bound type only, and an overload
+ * writing the placeholder name itself (the class's alias) takes it closest of all. Where no overload takes it (the alias
+ * spells the type otherwise), the placeholder takes any again.
  */
 export function implementingOverloads(
   iface: Pick<FunctionInfo, "params" | "typeParameterNames"> | undefined,
@@ -63,9 +64,16 @@ export function implementingOverloads(
       let fits = true;
       for (let i = 0; i < want.length && fits; i++) {
         const b = have[i]?.type;
-        const a = (bind && want[i]!.type ? bound(want[i]!.type!) : undefined) ?? want[i]!.type;
+        const w = want[i]!.type;
+        const a = (bind && w ? bound(w) : undefined) ?? w;
         if (!a || !b) continue;
-        const placeholder = a === want[i]!.type && (ifaceGenerics.has(bareType(a)) || want[i]!.typeParameter);
+        // The witness written through the alias name itself (`typealias Pad = Data; fit(_ pad: Pad)`) is the bound type
+        // in its closest spelling: it outranks an overload writing the bound type (`fit(spare: Data)`).
+        if (a !== w && spelled(b) === spelled(w!)) {
+          score += 3;
+          continue;
+        }
+        const placeholder = a === w && (ifaceGenerics.has(bareType(a)) || want[i]!.typeParameter);
         // A type parameter on either side, bare or read as its bound (`Handle(TEvent e)` under `where TEvent : Event`), takes any.
         if (placeholder || implGenerics.has(bareType(b)) || have[i]!.typeParameter) continue;
         if (spelled(a) === spelled(b)) score += 2;
