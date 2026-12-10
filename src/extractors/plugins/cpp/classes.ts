@@ -1023,16 +1023,36 @@ function addPureVirtualMethods(lines: string[], cls: ClassInfo, spec: RegexLangS
 /** What follows a deleted constructor's parameter list: `= delete;`, after a `noexcept` at most. */
 const DELETED_TAIL = /^(?:noexcept\s*)?=\s*delete\s*;$/;
 
+/** The class a type names, its qualifiers, cv words and template arguments left off (`const league::Box<T>` → `Box`). */
+function namedClass(type: string): string {
+  const bare = type.replace(/\b(?:const|volatile)\b/g, " ").replace(/<.*$/s, "").trim();
+  return bare.slice(bare.lastIndexOf(":") + 1).trim();
+}
+
+/**
+ * Whether a template head's words declare the type (`template <typename Ref>` before `Garage(Ref&& r) = delete;`): `Ref&&`
+ * is then a forwarding reference, which binds a named value too, never a refusal of a temporary.
+ */
+function templateParameterIn(head: readonly string[], type: string): boolean {
+  for (let k = 1; k < head.length; k++) if (head[k] === type && (head[k - 1] === "typename" || head[k - 1] === "class")) return true;
+  return false;
+}
+
 /**
  * The types the class's deleted one-argument constructors take by rvalue reference, written at the class body's own depth
  * on one line (`Tolerant(std::string&& s) = delete;` → `std::string`, `ClassInfo.refusesTemporaryOf`). Such a constructor
- * is no method (it has no body to reach); what it says is that a temporary of the type builds no instance.
+ * is no method (it has no body to reach); what it says is that a temporary of the type builds no instance. The class's
+ * own deleted move constructor (`Garage(Garage&&) = delete;`) says nothing of the kind: a temporary of the class still
+ * binds to a `const Garage&` parameter, so it is never recorded; nor is a forwarding reference to the constructor's own
+ * template parameter (`template <typename Ref> Garage(Ref&& r) = delete;`).
  */
 function deletedTemporaryConstructors(lines: readonly string[], cls: ClassInfo): string[] {
   const leaf = cls.name.slice(cls.name.lastIndexOf(":") + 1);
   const types: string[] = [];
   let depth = 0;
   let opened = false;
+  // The words of the declaration so far, on the lines before this one (a template head: `template <typename Ref>`).
+  let head: string[] = [];
   for (let i = cls.line - 1; i < Math.min(cls.endLine, lines.length); i++) {
     const line = lines[i]!;
     if (opened && depth === 1) {
@@ -1044,9 +1064,13 @@ function deletedTemporaryConstructors(lines: readonly string[], cls: ClassInfo):
       if (open > 0 && close > open && text.slice(0, open).trimEnd() === leaf && DELETED_TAIL.test(text.slice(close + 1).trim())) {
         const param = text.slice(open + 1, close);
         const ref = param.indexOf("&&");
-        if (ref > 0 && !param.includes(",") && !param.includes("(") && !param.includes("...")) types.push(param.slice(0, ref).trim());
+        const type = param.slice(0, ref).trim();
+        if (ref > 0 && !param.includes(",") && !param.includes("(") && !param.includes("...") && namedClass(type) !== namedClass(leaf) && !templateParameterIn(head, type)) types.push(type);
       }
-    }
+      const last = text.at(-1);
+      if (last === undefined || last === ";" || last === "{" || last === "}" || last === ":") head = [];
+      else head.push(...text.split(/\W+/));
+    } else head = [];
     for (const ch of line) {
       if (ch === "{") { depth++; opened = true; }
       else if (ch === "}") depth--;

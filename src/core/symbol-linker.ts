@@ -2596,7 +2596,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A temporary the call makes (`std::string(x)`) builds no class whose constructor taking a temporary of its type is
       // deleted (`TypeHierarchy.refusesTemporary`): a parameter of that class is out of reach, a named value of the type still builds it.
       const refusedTemporary = (key: string | null, a: number): string | null =>
-        key && isTemporaryKind(site.call.argKinds?.[a]) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
+        key && isTemporaryKind(site.call.argKinds?.[a], fits[0]!.ranked) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
       const bracedListType = calls?.bracedListType;
       const candidates = fits.map((o) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
@@ -3407,9 +3407,11 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
     if (declared.has(only)) declared.add(leaf);
   }
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
-  return {
+  const hierarchy: TypeHierarchy = {
     buildsFrom: (type, arg) => builds.get(simple(type))?.has(arg) ?? false,
-    refusesTemporary: (type, arg) => refuses.get(simple(type))?.has(arg) ?? false,
+    // The class itself or a subtype of it is never refused: a temporary of the class binds to its `const&` parameter.
+    refusesTemporary: (type, arg) =>
+      !!refuses.get(simple(type))?.has(arg) && simple(arg) !== simple(type) && !hierarchy.ancestors(arg)?.names.has(simple(type)),
     ancestors(type) {
       const start = simple(type);
       if (memo.has(start)) return memo.get(start)!;
@@ -3434,6 +3436,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
       return result;
     },
   };
+  return hierarchy;
 }
 
 /**

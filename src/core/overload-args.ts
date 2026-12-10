@@ -80,11 +80,16 @@ export const NOT_A_LAMBDA_TARGET = "!->";
 export const NOT_FROM_TEMPORARY = "!&&";
 
 /**
- * Whether an argument kind, as the call states it, is a temporary the call makes (a literal, a construction, a cast, an
- * expression of a stated type): no variable `@name`, member chain `.x`, library constant, braced list or unknown `?`.
+ * Whether an argument kind, as the call states it, is a temporary the call makes: a literal (a value key), a cast the
+ * call spells (`~key`), or a construction of a library value type the language converts (`Ranking.convertsTo`, a key or
+ * a target: C++ `std::string(x)`). A class name is none: the plugin states it for a dereference (`*owner`, `*it`), an
+ * lvalue. Neither is a variable `@name`, a member chain `.x`, a library constant, a braced list or an unknown `?`.
  */
-export function isTemporaryKind(kind: string | undefined): boolean {
-  return !!kind && kind !== "?" && kind !== BRACED_LIST && !kind.startsWith("@") && !kind.startsWith(".") && !kind.startsWith(CONSTANT_KIND);
+export function isTemporaryKind(kind: string | undefined, ranked: Ranking | undefined): boolean {
+  if (!kind) return false;
+  if (kind.startsWith("~") || isValueKind(kind, typeof ranked === "object" ? ranked.convertsAmong : undefined)) return true;
+  if (typeof ranked !== "object") return false;
+  return Object.hasOwn(ranked.convertsTo, kind) || Object.values(ranked.convertsTo).some((to) => to.includes(kind));
 }
 
 /** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` a construction): it says nothing about the overload. */

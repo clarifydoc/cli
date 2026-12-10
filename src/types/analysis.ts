@@ -2676,7 +2676,8 @@ export interface ClassInfo {
   /**
    * The types a deleted one-argument constructor of the class takes by rvalue reference, as written without the
    * reference (C++ `Tolerant(std::string&& s) = delete;` → `std::string`): a temporary of such a type does not build the
-   * class, though another constructor builds it from a named value of the type. Omitted otherwise.
+   * class, though another constructor builds it from a named value of the type. Never the class's own type (a deleted
+   * move constructor): a temporary of the class still binds to a `const&` parameter. Omitted otherwise.
    */
   refusesTemporaryOf?: string[];
   /**
