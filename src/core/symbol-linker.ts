@@ -2838,7 +2838,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** The link's caller sees no private member of the target's class: another file holding no part of the class, and no member of it. */
   const invisibleTo = (link: SymbolLink): boolean => {
-    if (link.sourceFile === link.targetFile) return false;
+    // A value-flow link reaches the function through a value handed on from where it was named (`Club::lineup` inside
+    // `Club`): the caller of the value needs no sight of it.
+    if (link.sourceFile === link.targetFile || link.strategy === "value-flow") return false;
     // A member keyed with its signature (`Gate.open(Club.Ticket)`): the owner is before the member's own name.
     const symbol = link.targetSymbol.replace(/\(.*$/s, "");
     const dot = symbol.lastIndexOf(".");
