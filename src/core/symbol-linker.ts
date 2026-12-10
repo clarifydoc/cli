@@ -2872,10 +2872,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     }
     // A private overload is no candidate for a caller outside its class (another file holding no part of it, in no member
     // of it): the overloads the caller sees choose, and one left is the call's.
+    // A link resting on a hidden one moves to the first the caller sees; where the arguments then settle on none, it is
+    // a tie among those (`offHidden`).
+    let offHidden = false;
     if (list && list.length > 1 && list.some((o) => o.private) && invisibleTo(link)) {
       const seen = list.filter((o) => !o.private);
       if (seen.length > 0) {
         list = seen;
+        if (!scoped && !seen.some((o) => o.line === link.targetLine)) {
+          link.targetLine = Math.min(...seen.map((o) => o.line));
+          offHidden = seen.length > 1;
+        }
         // The one the caller sees is the overload this pass chose: the link keeps it, made per overload of its caller.
         if (seen.length === 1) {
           if (!scoped) link.targetLine = seen[0]!.line;
@@ -2998,6 +3005,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           link.confidence = "AMBIGUOUS";
           if (!scoped && link.strategy === "interface-redirect") tiedRedirects.set(link, lines);
         }
+      } else if (offHidden) {
+        link.overloadsFit = list.length;
+        link.confidence = "AMBIGUOUS";
       }
       return;
     }

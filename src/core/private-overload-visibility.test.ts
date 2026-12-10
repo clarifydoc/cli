@@ -86,3 +86,57 @@ describe("a private overload beside the one a caller's overloads reach", () => {
     expect(seen).toEqual(["Steward.release(LockTable,Latch)>LockSet.unlock(Latch,int):4", "Steward.release(LockTable,Latch,int)>LockSet.unlock(Latch,int):4"]);
   });
 });
+
+/** Two calls on one line that the visible overloads do not settle: a tie among those, never the private one it rested on. */
+describe("a line whose calls the visible overloads do not settle", () => {
+  let scan: Awaited<ReturnType<typeof scanFiles>>;
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "lib/src/main/java/com/example/league/Club.java": `package com.example.league;
+
+  import java.util.function.Function;
+
+  public abstract class Club {
+    private Club() {
+    }
+
+    public static String registry(Integer injector) {
+      return "";
+    }
+
+    public static Function<String, String> registry(Runnable bindings) {
+      return base -> registry(bindings, base, null);
+    }
+
+    public static Function<String, String> registry(Integer parent, Runnable bindings) {
+      return base -> registry(bindings, base, null);
+    }
+
+    private static String registry(Runnable bindings, String base, Function<String, Integer> factory) {
+      return registry(1);
+    }
+  }
+  `,
+      "app/src/main/groovy/com/example/league/MatchSpec.groovy": `package com.example.league
+
+  class MatchSpec {
+    def parent
+    Runnable bindingsAction
+
+    def create() {
+      def x = parent ? Club.registry(parent, bindingsAction) : Club.registry(bindingsAction)
+      x
+    }
+  }
+  `,
+    });
+  }, 180_000);
+  afterAll(async () => {
+    await scan.done();
+  });
+
+  it("rests on a visible overload as a tie", () => {
+    const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === "MatchSpec.create").map((l) => `${l.targetSymbol}:${l.targetLine}:${l.confidence}`);
+    expect(seen).toEqual(["Club.registry(Runnable):13:AMBIGUOUS"]);
+  });
+});
