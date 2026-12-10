@@ -867,8 +867,11 @@ function nameTwinsByPath(classes: readonly ClassInfo[]): void {
  */
 const USES_A_TYPE = /^\s*(?:class|struct)\s+[A-Za-z_]\w*\s*(?:[*&]|\s[A-Za-z_]\w*\s*[(;=[,)])/;
 
-/** `class Slice;`, `struct CLUB_API Car;`, `template <typename T> class Box;` — a declaration with no body. */
-const FORWARD_DECLARATION = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+(?:[A-Za-z_][\w()"\s]*\s)?[A-Za-z_]\w*\s*;\s*(?:\/\/.*)?$/;
+/**
+ * `class Slice;`, `struct CLUB_API Car;`, `template <typename T> class Box;` — a declaration with no body, more of them
+ * after it on the line included (`class Bench; struct Locker;`, a one-line namespace's body).
+ */
+const FORWARD_DECLARATION = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+(?:[A-Za-z_][\w()"\s]*\s)?[A-Za-z_]\w*\s*;\s*(?:(?:class|struct)\s+[A-Za-z_]\w*\s*;\s*)*(?:\/\/.*)?$/;
 
 /**
  * A namespace head from where it may start (a line's start, or just after a `{`, `}` or `;`): `namespace league {`,

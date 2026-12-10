@@ -44,10 +44,28 @@ describe("C++ namespace bodies", () => {
       `namespace {`,
       `inline namespace v2 { namespace garage`,
       `{`,
+      `int lap() { return 1; }`,
       `} }`,
       `}`,
       `namespace league::inline cup { struct Final {}; }`,
     ];
     expect(extractCppNamespaceBodies(lines)).toEqual(["league", "league::pitch", "kit", "v2", "v2::garage", "league::cup"]);
+  });
+
+  it("leaves out a body that holds nothing but forward declarations, or nothing at all", () => {
+    const lines = [
+      `namespace motors { namespace parts {`,
+      `class Bench;`,
+      `template <class T, class A = Alloc<T>> class Locker;`,
+      `struct [[deprecated]] Seat; union Bolt;`,
+      `enum class Colour : int;`,
+      `} }`,
+      `namespace kit { class Bench; }`,
+      `namespace empty {}`,
+      `namespace league { class Bench; using BenchRef = Bench&; }`,
+      `namespace club { class Bench; void tune(Bench& b); }`,
+      `namespace cup { namespace final { class Trophy; } struct Draw {}; }`,
+    ];
+    expect(extractCppNamespaceBodies(lines)).toEqual(["league", "club", "cup"]);
   });
 });

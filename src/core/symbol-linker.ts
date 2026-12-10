@@ -16858,7 +16858,7 @@ function namespaceScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: 
 
 /**
  * Every name of a namespace path some `language` file opens a body of (`FileAnalysis.namespaceBodies`, a body holding
- * only a using-declaration included) or declares a function or class in (`knownNamespaces`): `league` and `pitch` of
+ * only a using-declaration included, one holding only forward declarations not) or declares a function or class in (`knownNamespaces`): `league` and `pitch` of
  * `league::pitch`.
  */
 function projectNamespaceNames(ctx: LinkContext, language: string): Set<string> {

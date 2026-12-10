@@ -169,6 +169,50 @@ describe("C++ member calls through a path to a namespace the project does not de
     }
   });
 
+  it("links no namesake through a namespace the project only forward-declares a class in", async () => {
+    // The foreign header is never part of the scan: only a forward declaration of its class is.
+    const fwd = "#pragma once\nnamespace kit {\ntemplate <class T> class Bench;\n}\n";
+    const reserves = RESERVES.replace("kit_bench.h", "kit_fwd.h");
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "bench.h": BENCH, "kit_fwd.h": fwd, "reserves.h": reserves });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "reserves.h");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("links no namesake through nested or one-line namespaces that only forward-declare it", async () => {
+    const header = "#pragma once\nnamespace league {\nclass Bench {\n public:\n  static void swap(int n);\n  static void rotate();\n};\n}  // namespace league\n";
+    const body = "#include \"bench.h\"\nnamespace league {\nvoid Bench::swap(int n) {}\nvoid Bench::rotate() {}\n}  // namespace league\n";
+    const fwd = "#pragma once\nnamespace motors { namespace parts {\nclass Bench;\n} }\nnamespace kit { class Bench; struct Locker; }\n";
+    const spin = "#include \"fwd.h\"\nvoid spin() {\n  kit::Bench::swap(1);\n  motors::parts::Bench::rotate();\n}\n";
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "bench.h": header, "bench.cpp": body, "fwd.h": fwd, "spin.cpp": spin });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "spin.cpp");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`)).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("still links a project class its own namespace forward-declares in one header and defines in another", async () => {
+    const fwd = "#pragma once\nnamespace league { namespace pitch {\nclass Bench;\n} }\n";
+    const header = "#pragma once\n#include \"fwd.h\"\nnamespace league { namespace pitch {\nclass Bench {\n public:\n  static void swap(int n);\n};\n} }\n";
+    const body = "#include \"bench.h\"\nnamespace league { namespace pitch {\nvoid Bench::swap(int n) {}\n} }\n";
+    const coach = "#include \"fwd.h\"\n#include \"bench.h\"\nvoid plan() { league::pitch::Bench::swap(1); }\nnamespace league {\nvoid drill() { pitch::Bench::swap(2); }\n}\n";
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "fwd.h": fwd, "bench.h": header, "bench.cpp": body, "coach.cpp": coach });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "coach.cpp");
+      expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetFile}:${l.targetSymbol}`).sort()).toEqual([
+        "drill Bench.swap -> bench.cpp:Bench.swap",
+        "plan Bench.swap -> bench.cpp:Bench.swap",
+      ]);
+    } finally {
+      await scan.done();
+    }
+  });
+
   it("still links the class when the path names its namespace", async () => {
     const own = RESERVES.replace(/kit::Bench/g, "league::Bench");
     const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "bench.h": BENCH, "reserves.h": own });

@@ -791,8 +791,10 @@ export interface FileAnalysis {
   /**
    * Every named namespace the file opens a body of, as its full path (C++ `namespace league { namespace pitch {` gives
    * `league` and `league::pitch`), a body holding only a using-declaration or alias (`namespace kit { using motors::Car; }`)
-   * included. The linker reads a name these paths hold as a namespace of the project even where no function or class
-   * was read in it. Omitted when the file opens none.
+   * included. A body holding nothing but forward declarations (`namespace kit { class Bench; }`), or nothing, is left
+   * out: it names another library's class without saying the namespace is the project's. The linker reads a name these
+   * paths hold as a namespace of the project even where no function or class was read in it. Omitted when the file
+   * opens none.
    */
   namespaceBodies?: string[];
   /**

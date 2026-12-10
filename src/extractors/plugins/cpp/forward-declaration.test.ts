@@ -32,6 +32,10 @@ describe("a forward declaration beside the class that has a body", () => {
     }, "src/league/use.cpp");
     expect(found).toEqual(["c.kick -> src/league/club.cpp:Club.kick"]);
   });
+  it("declares no class for several forward declarations on one line, a one-line namespace's body included", () => {
+    const fwd = read(`#pragma once\nnamespace kit { class Club; struct Locker; }\nclass Car; struct Garage;\n`, "src/league/fwd.h");
+    expect(fwd.classes.map((c) => c.name)).toEqual([]);
+  });
   it("does not tie with the body when a second header only forward-declares it", () => {
     const found = links({
       ...club,
