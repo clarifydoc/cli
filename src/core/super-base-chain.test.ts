@@ -314,3 +314,148 @@ def test_own_goal():
     expect(show([league, test], "super().kick")).toEqual(["Club.kick -> league.py:Club.kick@2", "Club.kick -> league.py:Club.kick@2"]);
   });
 });
+
+describe("a function-local class whose base is written through a qualifier", () => {
+  // `league.Club` names the module's class: never the file's own namesake, nor one a function of the file declares.
+  const leaguePy = `class Club:
+    def kick(self):
+        return 0
+
+
+class Ground:
+    def kick(self):
+        return 0
+`;
+  const leagueJs = `export class Club {
+  kick() { return 0; }
+}
+
+export class Ground {
+  kick() { return 0; }
+}
+`;
+
+  it("Python: walks into the module's class, not the file's top-level namesake", async () => {
+    const league = await analyze("python", "league.py", leaguePy);
+    const club = await analyze("python", "club.py", `import league
+
+
+class Club:
+    def kick(self):
+        return 1
+
+
+def home():
+    class Club(league.Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+
+
+def away():
+    class Club:
+        def kick(self):
+            return 2
+    return Club()
+`);
+    expect(show([league, club], "super().kick")).toEqual(["Club.kick -> league.py:Club.kick@2"]);
+  });
+
+  it("JavaScript: walks into the namespace import's class, not the file's exported namesake", async () => {
+    const league = await analyze("javascript", "league.js", leagueJs);
+    const club = await analyze("javascript", "club.js", `import * as league from './league';
+
+export class Club {
+  kick() { return 1; }
+}
+
+export function home() {
+  class Club extends league.Club {
+    kick() { return super.kick(); }
+  }
+  return new Club();
+}
+`);
+    expect(show([league, club], "super.kick")).toEqual(["Club.kick -> league.js:Club.kick@2"]);
+  });
+
+  it("TypeScript: a base named like classes other functions declare is still the module's", async () => {
+    const league = await analyze("typescript", "league.ts", leagueJs);
+    const club = await analyze("typescript", "club.ts", `import * as league from './league';
+
+export function home() {
+  class Club extends league.Ground {
+    play() { return super.kick(); }
+  }
+  return new Club();
+}
+
+export function away() {
+  class Ground {
+    kick() { return 2; }
+  }
+  return new Ground();
+}
+
+export function cup() {
+  class Ground {
+    kick() { return 3; }
+  }
+  return new Ground();
+}
+`);
+    expect(show([league, club], "super.kick")).toEqual(["Club.play -> league.ts:Ground.kick@6"]);
+  });
+
+  it("JavaScript: a base written through a module is not the function's own namesake", async () => {
+    const league = await analyze("javascript", "league.js", leagueJs);
+    const club = await analyze("javascript", "club.js", `import * as league from './league';
+
+export function home() {
+  class Ground {
+    kick() { return 4; }
+  }
+  class Club extends league.Ground {
+    play() { return super.kick(); }
+  }
+  return new Club();
+}
+
+export function away() {
+  class Ground {
+    kick() { return 2; }
+  }
+  return new Ground();
+}
+`);
+    expect(show([league, club], "super.kick")).toEqual(["Club.play -> league.js:Ground.kick@6"]);
+  });
+
+  it("Python: a base written through a class of the file is the namesake that class holds", async () => {
+    const club = await analyze("python", "club.py", `class Outer:
+    class Club:
+        def kick(self):
+            return 9
+
+
+class Club:
+    def kick(self):
+        return 1
+
+
+def home():
+    class Club(Outer.Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+
+
+def away():
+    class Club:
+        def kick(self):
+            return 2
+    return Club()
+`);
+    expect(show([club], "super().kick")).toEqual(["Club.kick -> club.py:Club.kick@3"]);
+  });
+});

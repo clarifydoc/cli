@@ -1960,6 +1960,30 @@ function lexicalTwin(analysis: FileAnalysis, name: string, from: ClassInfo): Cla
 }
 
 /**
+ * Where the file binds `binding` to a whole module (`import * as league`, `import league`, `const league = require(…)`):
+ * the project file it loads when that file declares the class `name`; null when the module is no project file (a
+ * package's). Undefined where no such import binds it or the file it loads does not declare the name (a re-export).
+ */
+function moduleDeclaring(ctx: LinkContext, analysis: FileAnalysis, binding: string, name: string): string | null | undefined {
+  const imp = analysis.imports.find((i) => (i.isNamespace || i.isDefault) && !i.scope && i.specifiers.length === 1 && i.specifiers[0] === binding);
+  if (!imp) return undefined;
+  const file = importPath(ctx, imp.source, analysis.filePath);
+  if (!file) return null;
+  return file !== analysis.filePath && ctx.classAt.has(memberKey(file, name)) ? file : undefined;
+}
+
+/** The one class named `name` whose lines a class of the file named `owner` holds (`Outer.Ground`); undefined where none or two. */
+function ownedTwin(analysis: FileAnalysis, name: string, owner: string): ClassInfo | undefined {
+  let out: ClassInfo | undefined;
+  for (const c of analysis.classes) {
+    if (c.name !== name || !analysis.classes.some((o) => o !== c && o.name === owner && o.line <= c.line && o.endLine >= c.endLine)) continue;
+    if (out) return undefined;
+    out = c;
+  }
+  return out;
+}
+
+/**
  * The class named `name` holding `line` that a function of the file holds, where the file declares the name twice
  * (`home() { class Club { run() { this.kick() } } }` beside `away()`'s own `Club`): the call is that class's. The
  * narrowest such; undefined where the name has no twin a function holds.
@@ -6858,12 +6882,25 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
   let parentClass = parent;
   let baseFile = parentFile;
   const analysis = cls && parent ? ctx.analysisAt.get(classFile) : undefined;
-  if (analysis && cls && twinClassNames(analysis.classes)?.has(parent)) {
-    const twin = lexicalTwin(analysis, parent, cls);
+  if (analysis && cls?.extends && twinClassNames(analysis.classes)?.has(parent)) {
+    // Only a base written bare is looked up by scope. One written through a class of the file (`Outer.Ground`) is the
+    // namesake that class's lines hold. One written through anything else (a module: `league.Ground`) is never a class
+    // a function holds: the module a namespace import binds to the qualifier, where that file declares the name; else,
+    // where the file has no other class of the name, the one other file's that declares it.
+    const path = cls.extends.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/);
+    const owner = path.length > 1 ? path[path.length - 2]! : undefined;
+    const throughClass = owner !== undefined && analysis.classes.some((c) => c.name === owner);
+    const twin = owner === undefined ? lexicalTwin(analysis, parent, cls) : throughClass ? ownedTwin(analysis, parent, owner) : undefined;
+    const loaded = owner !== undefined && !throughClass ? moduleDeclaring(ctx, analysis, owner, parent) : undefined;
     if (twin) {
       parentClass = classKey(twin);
       baseFile = classFile;
-    } else if (parentFile === classFile && parent === cls.name) baseFile = null;
+    } else if (loaded !== undefined) baseFile = loaded;
+    else if (parentFile === classFile) {
+      if (owner !== undefined && !throughClass && analysis.classes.every((c) => c.name !== parent || classHolder(analysis, c))) {
+        baseFile = onlyConcrete(ctx, parent, cls.kind === "interface", classFile, true);
+      } else if (parent === cls.name) baseFile = null;
+    }
   }
   const out = baseFile ? { parentClass, parentFile: baseFile } : null;
   cache.set(key, out);
@@ -18911,11 +18948,11 @@ function nestedOutOfLineMember(ctx: LinkContext, className: string, classFile: s
   return def ? { file: parts[0]!, symbol: def.name, line: def.line } : null;
 }
 
-/** The one non-interface declaration of `name` in `nearFile`'s type space (an interface's base may be an interface). */
-function onlyConcrete(ctx: LinkContext, name: string, fromInterface: boolean, nearFile: string): string | null {
+/** The one non-interface declaration of `name` in `nearFile`'s type space (an interface's base may be an interface); `elsewhere`: outside `nearFile`. */
+function onlyConcrete(ctx: LinkContext, name: string, fromInterface: boolean, nearFile: string, elsewhere = false): string | null {
   if (fromInterface || importedExternally(ctx, nearFile, name)) return null;
   const lang = ctx.languageOf.get(nearFile) ?? "";
-  const files = (ctx.classFiles.get(name) ?? []).filter((f) =>
+  const files = (ctx.classFiles.get(name) ?? []).filter((f) => !(elsewhere && f === nearFile) &&
     ctx.classAt.get(memberKey(f, name))?.kind !== "interface" && sameTypeSpace(nearFile, lang, f, ctx.languageOf.get(f) ?? ""));
   return files.length === 1 ? files[0]! : null;
 }
