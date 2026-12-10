@@ -217,35 +217,50 @@ func Local(n *tree.Node[*Referee]) string {
   });
 });
 
-/** The tail of a chain whose head types nothing is a member of that head: a local named like it is no guess for it. */
-describe("a Go chain whose head types nothing, beside a local named like its member", () => {
-  it("makes no link, with the local or without it", async () => {
-    const files = (local: string) => ({
+/**
+ * The tail of a chain whose head types nothing is first a member of that head; where that finds nothing, a local or
+ * parameter named like it is the guess (a field is often named like the value stored in it), except where that name
+ * is the head itself, or the guess is the caller itself (a receiver named like the member). (real-repo FP)
+ */
+describe("a Go chain whose head types nothing, beside a binding named like its member", () => {
+  const linksOf = async (body: string, call: string) => {
+    const scan = await scanFiles({
       "go.mod": "module example.com/league\n\ngo 1.22\n",
       "pitch/path.go": `package pitch
+
+import "database/sql"
 
 type Match struct{}
 
 func (m *Match) Kickoff() bool { return true }
 
-func build() Unknown { return Unknown{} }
+func NewMatch() *Match { return &Match{} }
 
-func Play() bool {
-${local}	desc := build()
-	return desc.match.Kickoff()
-}
+func build() (int, Unknown) { return 0, Unknown{} }
+
+${body}
 `,
     });
-    const linksOf = async (local: string) => {
-      const scan = await scanFiles(files(local));
-      try {
-        return (scan.summary.symbolLinks ?? []).filter((l) => l.callName === "desc.match.Kickoff").map((l) => `${l.targetSymbol}:${l.confidence}`);
-      } finally {
-        await scan.done();
-      }
-    };
-    expect(await linksOf("")).toEqual([]);
-    expect(await linksOf("\tmatch := &Match{}\n\t_ = match\n")).toEqual([]);
+    try {
+      return (scan.summary.symbolLinks ?? []).filter((l) => l.callName === call).map((l) => `${l.targetSymbol}:${l.confidence}`);
+    } finally {
+      await scan.done();
+    }
+  };
+
+  it("links through a local or a parameter of that name, and makes no link without one", async () => {
+    expect(await linksOf("func Play() bool {\n\t_, desc := build()\n\treturn desc.match.Kickoff()\n}", "desc.match.Kickoff")).toEqual([]);
+    expect(await linksOf("func Play() bool {\n\tmatch := NewMatch()\n\t_ = match\n\t_, desc := build()\n\treturn desc.match.Kickoff()\n}", "desc.match.Kickoff")).toEqual(["Match.Kickoff:INFERRED"]);
+    expect(await linksOf("func Play(match *Match) bool {\n\t_, desc := build()\n\treturn desc.match.Kickoff()\n}", "desc.match.Kickoff")).toEqual(["Match.Kickoff:INFERRED"]);
+  });
+
+  it("never reads the head itself as its own member", async () => {
+    expect(await linksOf("func Play() bool {\n\tmatch := NewMatch()\n\t_ = match\n\treturn match.match.Kickoff()\n}", "match.match.Kickoff")).toEqual([]);
+  });
+
+  it("never links the caller to itself through its receiver", async () => {
+    const body = "type clubDriver struct{ tx *sql.Tx }\n\ntype Club struct{ driver any }\n\nfunc (tx *Club) Commit() error {\n\tclubDriver := tx.driver.(*clubDriver)\n\treturn clubDriver.tx.Commit()\n}";
+    expect(await linksOf(body, "clubDriver.tx.Commit")).toEqual([]);
   });
 });
 

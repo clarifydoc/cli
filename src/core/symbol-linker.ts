@@ -8623,13 +8623,22 @@ function resolveCallAt(
   if (!link && call.fallbackName) {
     const { fallbackName, fallbackReceiverType, ...rest } = call;
     // The tail of a longer written path (`exp.IsCondition` of `desc.exp.IsCondition`): its first name is a member of what the
-    // head names, so a local or parameter of that name, bound elsewhere in the function, is never what it reads.
+    // head names, so a local or parameter of that name, bound elsewhere in the function, is not what it reads first.
+    // Where that reading finds nothing sure, the one through the binding is the guess (a field is often named like the
+    // value stored in it: `deps.squad.Line()` beside `squad := NewSquad()`), unless the binding is the written head
+    // itself (`doc.doc.Find` read as `doc.Find` skips a member), the guess is AMBIGUOUS, or it is the caller itself
+    // (`d.tx.Commit()` inside `Commit` through its receiver `tx`).
     const tailed = { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) };
     const tail = fallbackName.includes(".") && call.name.endsWith(`.${fallbackName}`) ? fallbackName.slice(0, fallbackName.indexOf(".")) : undefined;
     const outer = ctx.tailHead;
     ctx.tailHead = tail;
     try {
       link = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
+      if (tail && (!link || link.confidence === "AMBIGUOUS") && call.name.slice(0, call.name.indexOf(".")) !== tail) {
+        ctx.tailHead = undefined;
+        const bound = resolveCallUnscoped(sourceFile, sourceSymbol, tailed, analysis, ctx, reference);
+        if (bound && bound.confidence !== "AMBIGUOUS" && !(bound.targetFile === sourceFile && bound.targetSymbol === sourceSymbol)) link = bound;
+      }
     } finally {
       ctx.tailHead = outer;
     }

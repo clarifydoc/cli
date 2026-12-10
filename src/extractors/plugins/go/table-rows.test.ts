@@ -143,6 +143,8 @@ describe.each([["default", undefined, true], ["no ANTLR", "no-antlr", true], ["n
         ...(paths ? ["TestNamesake:tc.opt.String>Formation.String:INFERRED"] : []),
         "TestPackageTable:tt.opt.String>Formation.String:INFERRED",
         "TestUntyped:opt.String>Whistle.String:INFERRED",
+        // A range the reading cannot type: the namesake local is the guess (core's tail reading, a stated limit).
+        "TestUntyped:tt.opt.String>Whistle.String:INFERRED",
       ]);
     } finally {
       if (saved === undefined) delete process.env.CLARIFYDOC_FEATURES;
