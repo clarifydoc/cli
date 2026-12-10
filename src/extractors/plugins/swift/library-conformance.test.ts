@@ -69,6 +69,34 @@ final class Coach {
     }
 }
 `,
+  "Sources/League/Whistle.h": `#import <Foundation/Foundation.h>
+
+@interface Whistle : NSObject
+- (void)blow;
+@end
+`,
+  "Sources/League/Whistle.m": `#import "Whistle.h"
+
+@implementation Whistle
+- (void)blow {
+}
+@end
+`,
+  "Sources/League/Whistle+Signal.swift": `import Foundation
+
+public protocol Signal {
+    func blow()
+}
+
+extension Whistle: Signal {
+}
+
+final class Linesman {
+    func flag(whistle: Whistle) {
+        whistle.blow()
+    }
+}
+`,
   "Sources/League/Array+Seat.swift": `import Foundation
 
 public struct Seat {
@@ -122,5 +150,9 @@ describe("Swift calls on a library type conforming to a project protocol", () =>
 
   it("never takes an extension's computed property for a call passing arguments", () => {
     expect(linksOf("Usher.place", "bar.items.firstIndex")).toEqual([]);
+  });
+
+  it("keeps a requirement link on a class another language of the project declares", () => {
+    expect(linksOf("Linesman.flag", "whistle.blow")).toEqual(["Signal.blow:4"]);
   });
 });

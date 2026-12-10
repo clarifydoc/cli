@@ -18127,13 +18127,12 @@ function interfaceRequires(ctx: LinkContext, iface: { name: string; file: string
 
 /**
  * Whether `typeName` at `file` is a library's type the project only extends: the class there is an `extension` part and
- * no file of its type space declares the type itself.
+ * no file of the project declares the type itself, in any language (a class an Objective-C header declares is the
+ * project's, which a Swift extension makes conform).
  */
 function libraryTypeOnlyExtended(ctx: LinkContext, typeName: string, file: string): boolean {
   if (!ctx.classAt.get(memberKey(file, typeName))?.extension) return false;
-  const lang = ctx.languageOf.get(file) ?? "";
-  return !(ctx.classFiles.get(typeName) ?? []).some((f) =>
-    (ctx.analysisAt.get(f)?.classes ?? []).some((c) => c.name === typeName && !c.extension) && sameTypeSpace(file, lang, f, ctx.languageOf.get(f) ?? ""));
+  return !(ctx.classFiles.get(typeName) ?? []).some((f) => (ctx.analysisAt.get(f)?.classes ?? []).some((c) => c.name === typeName && !c.extension));
 }
 
 /**
