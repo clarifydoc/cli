@@ -370,7 +370,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], id.start.line, id.start.column);
         const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
         // Its arguments are a call's (`: Base()` passes none), so the constructor they fit is chosen like any call's.
-        if (named) calls.push(withArguments(named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scopeOf(calls)))));
+        if (named) calls.push(withArguments(named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scopeOf(calls)), stdViewIn(scopeOf(calls)))));
       }
     } else if (calls && ctx instanceof SelectionStatementContext && ctx.If() && ctx.If()!.symbol.text !== "if") {
       // `IF_CONSTEXPR(c) { … } else { … }`: a macro standing for `if`, called by its name, its arguments an `if`'s.
@@ -554,6 +554,14 @@ function describe(seq: string, decl: DeclaratorContext | null, init?: string): D
 /** Whether `scope` declares a name, as `argumentsOf` asks (no scope, no answer). */
 const declaredIn = (scope: Scope | undefined): ((name: string) => boolean) | undefined =>
   scope ? (name) => lookupIn(scope, name) !== undefined : undefined;
+/**
+ * Whether the function declares a parameter or local of the standard view (`std::string_view v`), as `argumentsOf` asks
+ * lazily: such a function building `league::string_view(v.data(), v.size())` converts between two view classes, so the
+ * namespace's view is a class of its own there, never the standard one (no scope, no answer).
+ */
+const stdViewIn = (scope: Scope | undefined): (() => boolean) | undefined =>
+  scope ? () => [...scope.locals.values()].some((d) => STD_VIEW.test(d.text)) : undefined;
+const STD_VIEW = /\bstd\s*::\s*string_view\b/;
 const lookupIn = (scope: Scope, name: string): Declared | undefined =>
   scope.locals.get(name) ?? (scope.owner ? scope.fields().get(scope.owner)?.get(name) : undefined);
 
@@ -1030,7 +1038,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (named && scope && !typed) named = pairMemberCall(named, scope) ?? named;
       // `::bind(…)`: the global namespace's function.
       if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
-      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee, declared)));
+      if (named) calls.push(withArguments(named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee, declared, stdViewIn(scope))));
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {
       if (type === CPP14Lexer.Arrow && scope && !typed) {
@@ -1176,7 +1184,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
   const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
   const qualified = isNamespacePath(written) && !inStandardNamespace(written) && named.name === name.text && named.receiverType === undefined;
-  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope))));
+  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), stdViewIn(scope))));
 }
 
 /** The call with the arguments it passes, when they are all told. */
@@ -1198,10 +1206,10 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
  * type, `@name` for a variable the linker types from the function's parameters and fields, also written `std::move(name)`, `?` otherwise). Undefined
  * where a pack expansion hides the count.
  */
-function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean): CallArguments | undefined {
+function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean, stdView?: () => boolean): CallArguments | undefined {
   const clauses = list?.initializerList().initializerClause() ?? [];
   if (list && list.initializerList().Ellipsis().length > 0) return undefined;
-  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin, declared));
+  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin, declared, stdView));
   const constness = pointee ? kinds.map((k) => (k.startsWith("@") && !k.startsWith("@*") ? pointee(k.slice(1)) ?? "-" : "-")).join("") : "";
   return {
     argCount: clauses.length,
@@ -1215,9 +1223,12 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
 const LIBC_STREAMS: ReadonlySet<string> = new Set(["stdin", "stdout", "stderr"]);
 
 /** One argument's kind: a literal's canonical type, `@name` for a plain name, `?` for any other expression. */
-function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean): string {
+function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean, stdView?: () => boolean): string {
   if (!clause.start || !clause.stop) return "?";
-  const kind = tokenKind(stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), deref);
+  const tokens = stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL);
+  const kind = tokenKind(tokens, deref);
+  // `league::string_view(v.data(), v.size())` in a function holding a `std::string_view`: the namespace's own view class.
+  if (kind === "string_view" && tokens[0]!.text !== "std" && tokens[1]?.text === "::" && stdView?.()) return "?";
   // `stdout`, `stderr` and `stdin` are libc's `FILE*` where the function declares no name of the kind (a parameter or local
   // of the name states its own type, which the linker reads).
   if (kind.startsWith("@std") && LIBC_STREAMS.has(kind.slice(1)) && !declared?.(kind.slice(1))) return "FILE*";
@@ -1296,7 +1307,7 @@ function bracedListOrConverted(body: readonly Token[]): string {
 /**
  * What an expression that names its own type states: `static_cast<const char*>(x)` (and the other three casts) is the string
  * type between the angle brackets (an integer cast and a class name state nothing: the name may be a template parameter and the overload it would pick may be only declared), `std::string(x)` / `std::string_view(x)` the string class — a construction of a standard class the call
- * cannot mean a function of the project's, unlike a bare `Club(x)`, which may be one. `?` for anything else.
+ * cannot mean a function of the project's, unlike a bare `Club(x)`, which may be one — and `league::string_view(p, n)` the view. `?` for anything else.
  */
 function convertedKind(body: readonly Token[]): string {
   const last = body[body.length - 1]!;
@@ -1334,5 +1345,10 @@ function convertedKind(body: readonly Token[]): string {
   if (head === "make_tuple" && text[3] === "(" && closes(3)) return "tuple";
   // `std::move(name)` has the type of the variable it moves.
   if (head === "move" && text.length === 6 && text[3] === "(" && text[5] === ")" && /^[A-Za-z_]\w*$/.test(text[4]!)) return `@${text[4]}`;
-  return /^(?:string|string_view|wstring|u8string)$/.test(head) && text[3] === "(" && closes(3) ? cppOverloadTypeKey(head) : "?";
+  if (/^(?:string|string_view|wstring|u8string)$/.test(head) && text[3] === "(" && closes(3)) return cppOverloadTypeKey(head);
+  // A library's own namespace re-exporting the view (`namespace league { using std::string_view; }`): `league::string_view(p, n)`
+  // constructs it too. Only the view: a namespace's `string(x)` may well be a function of the project's.
+  let open = 0;
+  while (open + 2 < text.length && /^[A-Za-z_]\w*$/.test(text[open]!) && text[open + 1] === "::") open += 2;
+  return open > 0 && text[open] === "string_view" && text[open + 1] === "(" && closes(open + 1) ? "string_view" : "?";
 }
