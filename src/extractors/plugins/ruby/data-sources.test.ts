@@ -343,13 +343,13 @@ describe("rubySpec.extractDataSources — receivers that only look like models (
 
   it("keeps a record's own argument-less delete and a model declared in the file", () => {
     expect(rows(`
-      class FAQ < ApplicationRecord
+      class VAR < ApplicationRecord
       end
       def purge(club)
         club.delete
-        FAQ.where(open: true)
+        VAR.where(open: true)
       end
-    `, ["FAQ"])).toEqual(["club.delete -", "FAQ.where FAQ"]);
+    `, ["VAR"])).toEqual(["club.delete -", "VAR.where VAR"]);
   });
 
   it("keeps a delete on a collection proxy held in a local or ivar", () => {
@@ -365,27 +365,27 @@ describe("rubySpec.extractDataSources — receivers that only look like models (
 
   it("drops a delete on a local holding a Hash, Set or request copy, even one assigned a chain", () => {
     expect(rows(`
-      def update(payload, options, fields, post, query_string)
+      def update(fixture, options, kit, squad, table_string)
         player = params.require(:player).permit(:name, :age)
         player.delete(:age)
         club = JSON.parse(request.body.read)
         club.delete("fans")
-        match = payload.dup
-        match.delete("post_url")
-        opts = options.dup
-        opts.delete(key)
+        match = fixture.dup
+        match.delete("crest_url")
+        tactics = options.dup
+        tactics.delete(key)
         seen = Set.new
         seen.delete(club)
-        query = request.query_parameters.slice(:page)
-        query.delete(name)
+        filters = request.query_parameters.slice(:page)
+        filters.delete(name)
         divisions = Club::DIVISIONS.keys
         divisions.delete(name)
-        @fields = fields.with_indifferent_access
-        @fields.delete(name)
-        data = Rack::Utils.parse_nested_query(query_string)
-        data.delete(key)
-        topic = post.except(:id)
-        topic.delete(key)
+        @kit = kit.with_indifferent_access
+        @kit.delete(name)
+        standings = Rack::Utils.parse_nested_query(table_string)
+        standings.delete(key)
+        lineup = squad.except(:id)
+        lineup.delete(key)
         players = club.players
         players.delete(:captain)
         players.delete nil

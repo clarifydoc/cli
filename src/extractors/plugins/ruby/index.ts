@@ -1315,7 +1315,7 @@ function localChainBefore(lines: string[], i: number, local: string): string | n
  */
 const RELATION_ASSIGN_RE = /^\s*@[a-z_]\w*\s*(?:\|\|)?=\s*((?:Current|@?[a-z_]\w*|[A-Z]\w*(?:::[A-Z]\w*)*)(?:\.[a-z_]\w*)*\.[a-z_]\w*s)\s*$/;
 
-/** An ALL-CAPS constant name (`LIMITS`, `DEFAULT_TABS`). */
+/** An ALL-CAPS constant name (`LIMITS`, `MAX_SUBSTITUTES`). */
 const ALL_CAPS_CONSTANT_RE = /^[A-Z][A-Z\d_]+$/;
 
 /** What follows `.delete` when it is given a key: `(:fans)`, ` :fans`, ` "fans"`, ` key`. */
@@ -1335,8 +1335,8 @@ const RUBY_PLURAL_VALUE_METHODS = new Set([
  * a collection proxy, whose `delete(record)` writes. The chain it was last
  * assigned must end in a plural association name and start at a record — not
  * at the request (`params`, `request`, `session`, `cookies`) nor at a constant
- * other than `Current` (`JSON.parse`, `Set.new`, `LIMITS.keys`); `payload.dup`,
- * `post.except` and `fields.with_indifferent_access` end in no plural name.
+ * other than `Current` (`JSON.parse`, `Set.new`, `LIMITS.keys`); `fixture.dup`,
+ * `squad.except` and `kit.with_indifferent_access` end in no plural name.
  */
 function heldCollectionProxy(lines: string[], i: number, local: string): boolean {
   const chain = localChainBefore(lines, i, local);
