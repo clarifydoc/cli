@@ -17167,9 +17167,11 @@ function libraryTypeMember(
   const parts = libraryTypeParts(ctx);
   const family = extensionFamily(sourceFile);
   const supertypes = pluginFor(analysis.language as Language)?.librarySupertypes?.(typeName) ?? [];
+  const needInterface = manifestFor(analysis.language as Language)?.libraryPartsNeedInterfaceInScope === true;
   for (const level of [typeName, ...supertypes]) {
     const hits: Array<{ file: string; symbol: string; line: number }> = [];
-    for (const { file, methods } of parts.get(`${family}/${level}`) ?? []) {
+    for (const { file, cls, methods } of parts.get(`${family}/${level}`) ?? []) {
+      if (needInterface && !partInterfaceInScope(ctx, analysis, cls)) continue;
       const group = methods.filter((x) => x.name === method);
       const fits = fit && (fit.count !== undefined || fit.labels) && group.length > 0
         ? overloadsFitting(group.map((x) => ({ line: x.line, params: x.params.filter((p) => !p.isReceiver), variadic: x.variadic })), fit)
@@ -17182,6 +17184,26 @@ function libraryTypeMember(
     if (hits.length > 1) return null;
   }
   return null;
+}
+
+/**
+ * `libraryPartsNeedInterfaceInScope`: whether the caller has an interface the part implements in scope by name (Rust
+ * `use crate::badge::Badge;` for `impl Badge for String`): the caller's file declares it, an import names it or aliases
+ * it, or a glob import is of the file declaring it. A part implementing nothing is always in scope.
+ */
+function partInterfaceInScope(ctx: LinkContext, analysis: FileAnalysis, cls: ClassInfo): boolean {
+  if (cls.implements.length === 0) return true;
+  return cls.implements.some((written) => {
+    const name = bareSupertypeName(written);
+    if (!name) return false;
+    if (analysis.classes.some((c) => c.name === name && !c.extension)) return true;
+    return analysis.imports.some((i) => {
+      if (i.specifiers.includes(name) || (i.aliases && Object.values(i.aliases).includes(name))) return true;
+      if (!i.glob) return false;
+      const file = importPath(ctx, i.source, analysis.filePath);
+      return !!file && (ctx.analysisAt.get(file)?.classes.some((c) => c.name === name && !c.extension) ?? false);
+    });
+  });
 }
 
 /**

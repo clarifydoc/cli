@@ -1904,6 +1904,13 @@ export interface LanguagePluginManifest {
    */
   extensionsNeedImport?: boolean;
   /**
+   * A member a project part adds to a library's type through an interface it implements (Rust `impl Badge for String`)
+   * is the type's only where the caller has that interface in scope by name: its file declares it, an import names it
+   * (`ImportInfo.specifiers`, or an alias of it), or a glob import (`ImportInfo.glob`) is of the file declaring it.
+   * Elsewhere the call is the library type's own method of the name. Unset: a visible part's members always count.
+   */
+  libraryPartsNeedInterfaceInScope?: boolean;
+  /**
    * The command that runs these tests with the language's usual runner — by
    * test function where the runner can filter by name, else by file. Null
    * when it cannot say. Used by the impact report ("tests to run").

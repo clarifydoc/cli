@@ -10,7 +10,8 @@ import type { ProjectAnalysis } from "../../../types/analysis.js";
  * A project `impl` of a library type (`impl Badge for String`) adds members to that type's values, never to an
  * `Option` or `Result` wrapping one (`Option<String>`'s `as_ref()` is the wrapper's own method), and never to a path's last
  * name that only shares a field's name (`garages::owner`). A library trait's impl for a library type
- * (`impl PartialEq<Car> for i32`) adds nothing either: the type has the trait's own impls beside it.
+ * (`impl PartialEq<Car> for i32`) adds nothing either: the type has the trait's own impls beside it. A trait's methods
+ * need the trait in scope: a file that neither imports it nor globs its module calls the type's own method. (real-repo FP)
  */
 const FILES: Record<string, string> = {
   "Cargo.toml": `[package]
@@ -21,6 +22,8 @@ edition = "2021"
   "src/lib.rs": `pub mod badge;
 pub mod car;
 pub mod garage;
+pub mod pitch;
+pub mod stand;
 `,
   "src/car.rs": `pub struct Car {
     pub id: i32,
@@ -70,6 +73,16 @@ impl Garage {
     }
 }
 `,
+  "src/pitch.rs": `pub fn banner(owner: String) -> String {
+    owner.crest()
+}
+`,
+  "src/stand.rs": `use crate::badge::*;
+
+pub fn banner(owner: String) -> String {
+    owner.crest()
+}
+`,
 };
 
 describe("Rust members of a library type's project impl", () => {
@@ -103,6 +116,14 @@ describe("Rust members of a library type's project impl", () => {
 
   it("never reaches a library trait's impl from any value of the library type", () => {
     expect(linksOf("same", "a.eq")).toEqual([]);
+  });
+
+  it("never reaches the impl where the trait is not in scope", () => {
+    expect(summary.symbolLinks.filter((l) => l.sourceFile === "src/pitch.rs" && l.callName === "owner.crest")).toEqual([]);
+  });
+
+  it("reaches the impl through a glob import of the trait's module", () => {
+    expect(summary.symbolLinks.filter((l) => l.sourceFile === "src/stand.rs" && l.callName === "owner.crest").map((l) => `${l.targetFile}:${l.targetLine} ${l.targetSymbol}`)).toEqual(["src/badge.rs:11 String.crest"]);
   });
 
   it("reaches the impl from a field of the type itself", () => {

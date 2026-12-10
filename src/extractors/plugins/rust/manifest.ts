@@ -54,6 +54,8 @@ export const rustManifest: LanguagePluginManifest = {
   relativeTypeQualifiers: ["crate", "self", "super"],
   // `Garage::park()` binds through a `use`, a written `crate::garage::` path, `Self` or the same file — never a namesake elsewhere.
   pathCallTypesNeedScope: { separator: "::", selfTypes: ["Self"], typeSegment: /^[A-Z]/ },
+  // `impl Badge for String` adds `crest()` to a `String` only where `Badge` is in scope (a trait's methods need it).
+  libraryPartsNeedInterfaceInScope: true,
   // `let m = upgrade_manager(x)?;` holds the `Ok` value: `?`/`.unwrap()` unwrap these
   // as an await unwraps a task (`*Result` = a project alias such as `FlowyResult<T>`).
   asyncResultTypes: ["Result", "Option", "*Result"],
