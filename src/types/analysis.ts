@@ -1429,10 +1429,14 @@ export interface ValueCell {
  * `lambda` (on a seed or copy): the facts one held lambda states share this id, unique within the function (its
  * `line:col`). Core counts the project functions they resolve to plus the copies, and drops the whole group above four,
  * so a plugin states every name the body calls and a library's name, resolving to nothing, never counts.
+ *
+ * `within` (on a lambda's seed): the call is written inside a lambda the body hands to these calls (each named as a seed
+ * would name it, outermost first), not by the body itself. Over four, core leaves such a seed to the call that runs it
+ * when one of them resolves to a project function, and counts the rest again.
  */
 export type ValueFlowFact =
   /** `to` holds the function named `fn` as written (`save`, `this.save`, `Club::save`, a held pseudo-name). */
-  | { kind: "seed"; to: ValueCell; fn: string; line: number; lambda?: string }
+  | { kind: "seed"; to: ValueCell; fn: string; line: number; lambda?: string; within?: string[] }
   /** `to` is assigned what `from` holds. */
   | { kind: "copy"; from: ValueCell; to: ValueCell; line: number; lambda?: string; ifFnType?: string }
   /**

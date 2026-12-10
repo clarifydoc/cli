@@ -22,7 +22,8 @@
  * holder's otherwise. A project class name names its own members; a dotted name walks property types first;
  * sibling scopes of one member declaring one local are two cells (`h@<first line of the scope>`). Seeds resolve
  * through `resolvePassedName` (never a name guess); one held lambda's seeds and copies share a `lambda` id
- * standing for at most four project functions. Arguments bind to formals by written index (a leading
+ * standing for at most four project functions (over four, a seed whose `within` call resolves to a project function is
+ * left to that call and the rest counted again). Arguments bind to formals by written index (a leading
  * `self`/`this`/`cls` skipped) or by `name` against `ParamInfo.argumentLabel ?? name`.
  *
  * Every invoke site links to each function its cell holds: relation `calls`, INFERRED for 1 to 4 targets,
@@ -840,24 +841,42 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   };
   // A held lambda's facts share a `lambda` id: it stands for the project functions its body calls, counted here once
   // resolved (a library's name resolves to nothing and never counts), and for none when they and the held values it
-  // runs are more than LAMBDA_TARGETS.
+  // runs are more than LAMBDA_TARGETS. Over that, a seed written inside a lambda the body hands to a project function
+  // (`within`) is that function's to run: it leaves the group, and the rest are counted again.
   const seedTargets = new Map<ValueFlowFact, Target | null>();
   const droppedLambdas = new Set<string>();
+  const handedOn = new Set<ValueFlowFact>();
   for (const s of scopes) {
-    const groups = new Map<string, { targets: Set<string>; copies: Set<string> }>();
+    type SeedFact = Extract<ValueFlowFact, { kind: "seed" }>;
+    const groups = new Map<string, { targets: Set<string>; own: Set<string>; copies: Set<string>; within: SeedFact[] }>();
     for (const f of s.facts) {
       if ((f.kind !== "seed" && f.kind !== "copy") || f.lambda === undefined) continue;
-      const g = groups.get(f.lambda) ?? groups.set(f.lambda, { targets: new Set(), copies: new Set() }).get(f.lambda)!;
+      const g = groups.get(f.lambda) ?? groups.set(f.lambda, { targets: new Set(), own: new Set(), copies: new Set(), within: [] }).get(f.lambda)!;
       // A held value counts once, however many facts copy it (a cell and its elements, a lambda read twice).
       if (f.kind === "copy") { g.copies.add(JSON.stringify(f.from)); continue; }
       const t = host.resolveSeed(s.file, s.symbol, f.fn, f.line);
       seedTargets.set(f, t);
-      if (t) g.targets.add(`${t.file}\0${t.symbol}\0${t.line}`);
+      if (!t) continue;
+      // A target the body calls itself (`own`) never leaves the group.
+      const key = `${t.file}\0${t.symbol}\0${t.line}`;
+      g.targets.add(key);
+      if (f.within) g.within.push(f);
+      else g.own.add(key);
     }
-    for (const [id, g] of groups) if (g.targets.size + g.copies.size > LAMBDA_TARGETS) droppedLambdas.add(`${s.file}\0${s.symbol}\0${id}`);
+    for (const [id, g] of groups) {
+      if (g.targets.size + g.copies.size <= LAMBDA_TARGETS) continue;
+      const left = new Set(g.own);
+      const leaving: SeedFact[] = [];
+      for (const f of g.within) {
+        if (f.within!.some((name) => host.resolveSeed(s.file, s.symbol, name, f.line) !== null)) leaving.push(f);
+        else { const t = seedTargets.get(f)!; left.add(`${t.file}\0${t.symbol}\0${t.line}`); }
+      }
+      if (leaving.length > 0 && left.size + g.copies.size <= LAMBDA_TARGETS) for (const f of leaving) handedOn.add(f);
+      else droppedLambdas.add(`${s.file}\0${s.symbol}\0${id}`);
+    }
   }
   const dropped = (s: Scope, f: ValueFlowFact): boolean =>
-    (f.kind === "seed" || f.kind === "copy") && f.lambda !== undefined && droppedLambdas.has(`${s.file}\0${s.symbol}\0${f.lambda}`);
+    handedOn.has(f) || ((f.kind === "seed" || f.kind === "copy") && f.lambda !== undefined && droppedLambdas.has(`${s.file}\0${s.symbol}\0${f.lambda}`));
   for (const s of scopes) {
     for (const f of s.facts) {
       if (dropped(s, f)) continue;

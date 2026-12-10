@@ -433,6 +433,20 @@ describe("value-flow: a held lambda stands for at most four project functions, c
     expect(targets([runner, decoy, page(["kickOff", "closeMatch", "saveScore", "notifyFans"], copies)])).toEqual([]);
   });
 
+  it("over four, leaves a call inside a lambda handed to a project function to that function and counts the rest", () => {
+    const within = (n: string, holders: string[]): ValueFlowFact => ({ kind: "seed", to: { name: "<arg@25>" }, fn: n, line: 25, lambda: "25:8", within: holders });
+    // `{ kickOff { closeMatch(); saveScore(); notifyFans() }; refreshTable() }`: kickOff runs its own lambda.
+    expect(targets([runner, decoy, page(["kickOff", "refreshTable"], ["closeMatch", "saveScore", "notifyFans"].map((n) => within(n, ["kickOff"])))]))
+      .toEqual(["src/pages/MatchPage.ts::kickOff", "src/pages/MatchPage.ts::refreshTable"]);
+    // Within the cap every call stays.
+    expect(targets([runner, decoy, page(["kickOff", "refreshTable"], [within("closeMatch", ["kickOff"])])])).toHaveLength(3);
+    // A library holder (`json.dumps`) resolves to nothing: its lambda's calls stay the body's, five in all.
+    expect(targets([runner, decoy, page(["kickOff", "refreshTable"], ["closeMatch", "saveScore", "notifyFans"].map((n) => within(n, ["json.dumps"])))]))
+      .toEqual([]);
+    // What the body calls itself is still more than four.
+    expect(targets([runner, decoy, page(["kickOff", "closeMatch", "saveScore", "notifyFans", "refreshTable"], [within("closeMatch", ["kickOff"])])])).toEqual([]);
+  });
+
   it("leaves facts without a lambda id as they were: five plain seeds still link", () => {
     const plain = page([]);
     const go = plain.functions.find((f) => f.name === "go")!;

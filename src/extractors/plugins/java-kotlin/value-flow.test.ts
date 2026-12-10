@@ -554,6 +554,79 @@ describe("a held lambda's cap counts project functions only (real-repo FP)", () 
   });
 });
 
+describe("a held lambda over the cap leaves the calls of a lambda it hands a project function to that function (real-repo FP)", () => {
+  // `resolveLineup(lookUp = { … })` runs `lookUp()`; the lambda's body hands lambdas to `runSafely`, a project function
+  // that runs its block, and calls `benchIndex` itself. Typed through the gateway's interface, the body names five project
+  // functions in all.
+  const files = (body: string) => ({
+    "league/Gateway.kt": [
+      "package league",
+      "interface LeagueGateway {",
+      "    suspend fun listPlayers(): List<String>",
+      "    suspend fun captainIndex(): Int?",
+      "    suspend fun substitute(player: String): String?",
+      "}",
+      "",
+    ].join("\n"),
+    "league/Safe.kt": ["package league", "inline fun <T> runSafely(block: () -> T): Result<T> = try { Result.success(block()) } catch (e: Exception) { Result.failure(e) }", ""].join("\n"),
+    "league/Lineup.kt": [
+      "package league",
+      "data class Lineup(val players: List<String>, val captain: Int?, val bench: Int?)",
+      "fun benchIndex(players: List<String>, target: String?): Int? = target?.let { players.indexOf(it) }",
+      "fun crowdSize(): Int = 1",
+      "fun pitchLength(): Int = 2",
+      "fun pitchWidth(): Int = 3",
+      "fun kickOffHour(): Int = 4",
+      "suspend fun resolveLineup(lookUp: suspend () -> Lineup) { lookUp() }",
+      "",
+    ].join("\n"),
+    "league/Club.kt": [
+      "package league",
+      "class Club(private val gateway: LeagueGateway) {",
+      "    suspend fun pickLineup(player: String) {",
+      "        resolveLineup(",
+      "            lookUp = {",
+      ...body.split("\n").map((l) => `                ${l}`),
+      "            },",
+      "        )",
+      "    }",
+      "}",
+      "",
+    ].join("\n"),
+    "league/Decoy.kt": ["package league", "class Decoy { fun lookUp() {}; fun runSafely() {}; fun benchIndex() {}; fun listPlayers() {} }", ""].join("\n"),
+  });
+  const lookUps = async (body: string) => links(await analyzeAll(files(body), "kotlin"), "value-flow").filter((l) => l.startsWith("resolveLineup: lookUp"));
+
+  it("links the project functions the body calls itself", async () => {
+    expect(await lookUps([
+      "val players = runSafely { gateway.listPlayers() }.getOrElse { emptyList() }",
+      "val captain = runSafely { gateway.captainIndex() }.getOrNull()",
+      "val target = runSafely { gateway.substitute(player) }.getOrNull()",
+      "Lineup(players, captain, benchIndex(players, target))",
+    ].join("\n"))).toEqual([
+      "resolveLineup: lookUp -> Lineup.kt::benchIndex",
+      "resolveLineup: lookUp -> Safe.kt::runSafely",
+    ]);
+  });
+
+  it("keeps every call of a body within the cap, nested ones too", async () => {
+    expect(await lookUps([
+      "val players = runSafely { gateway.listPlayers() }.getOrElse { emptyList() }",
+      "Lineup(players, null, benchIndex(players, null))",
+    ].join("\n"))).toEqual([
+      "resolveLineup: lookUp -> Gateway.kt::LeagueGateway.listPlayers",
+      "resolveLineup: lookUp -> Lineup.kt::benchIndex",
+      "resolveLineup: lookUp -> Safe.kt::runSafely",
+    ]);
+  });
+
+  it("states nothing for five project functions the body calls itself, or inside a library call's lambda", async () => {
+    expect(await lookUps("val n = crowdSize() + pitchLength() + pitchWidth() + kickOffHour()\nLineup(emptyList(), n, benchIndex(emptyList(), null))")).toEqual([]);
+    expect(await lookUps("val n = listOf(1).map { crowdSize() + pitchLength() + pitchWidth() + kickOffHour() }.size\nLineup(emptyList(), n, benchIndex(emptyList(), null))")).toEqual([]);
+    expect(await lookUps("val n = runSafely { crowdSize() }.getOrNull()\nval m = pitchLength() + pitchWidth() + kickOffHour()\nLineup(emptyList(), n, benchIndex(emptyList(), null))")).toEqual([]);
+  });
+});
+
 describe("Kotlin value flow: named arguments", () => {
   const files = {
     "league/Clock.kt": [

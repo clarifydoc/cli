@@ -14,7 +14,8 @@
  * functions its body calls: it seeds the cell with each (`save`, `this.save`, `club.save`, `Club.save`) and copies
  * a held function its body runs (`() -> onDone.run()`). The facts of one lambda share an id (`lambda`, its line:column) and
  * core drops the group when it resolves to more than four project functions, a library's name counting for none; this
- * plugin only bounds its output (16 names). A call on one of the lambda's own
+ * plugin only bounds its output (16 names). A call inside a lambda the body hands to another call names that call in
+ * `within`, so core can leave it to a project function that runs it. A call on one of the lambda's own
  * parameters (Kotlin's implicit `it` too), a chain or a call no project function could be, it states nothing.
  * The lambda's body is also walked for the facts it states about the enclosing function's names (its parameters
  * shadow them).
@@ -820,6 +821,13 @@ class Flow {
   }
 
   // ── lambdas as values ────────────────────────────────────────────────────
+  /** The call a lambda is an argument of (`wrap { … }`, `wrap(x, { … })`, Java `wrap(() -> …)`), or null. */
+  private static holdingCall(lambda: Node): Node | null {
+    let n = lambda.parent;
+    while (n && (n.type === "annotated_lambda" || n.type === "value_argument" || n.type === "value_arguments" || n.type === "call_suffix" || n.type === "argument_list")) n = n.parent;
+    return n && (n.type === "call_expression" || n.type === "method_invocation") ? n : null;
+  }
+
   private static isLambda(node: Node): boolean {
     return node.type === "lambda_expression" || node.type === "lambda_literal" || node.type === "anonymous_function";
   }
@@ -836,30 +844,51 @@ class Flow {
     return out;
   }
 
-  /** What a lambda stands for: the functions its body calls (at most 16 names; core caps at four project functions) and the held functions it runs. */
-  private lambdaTargets(node: Node): { seeds: string[]; copies: ValueCell[] } | null {
-    const seeds = new Set<string>();
+  /**
+   * What a lambda stands for: the functions its body calls (at most 16 names; core caps at four project functions) and
+   * the held functions it runs. A call written inside a lambda the body hands to a call that states a seed itself
+   * (`runSafely { gateway.listPlayers() }`) carries that call's name in `within`, outermost first, unless the body
+   * also makes it itself.
+   */
+  private lambdaTargets(node: Node): { seeds: { fn: string; within?: string[] }[]; copies: ValueCell[] } | null {
+    const direct = new Set<string>();
+    const nested = new Map<string, { fn: string; within: string[] }>();
+    const names = new Set<string>();
     const copies = new Map<string, ValueCell>();
     let over = false;
-    const walk = (n: Node, hidden: ReadonlySet<string>): void => {
+    const walk = (n: Node, hidden: ReadonlySet<string>, within: readonly string[]): void => {
       if (over) return;
       if (n.type === "class_body" || n.type === "function_declaration" || n.type === "class_declaration" || n.type === "object_literal") return;
       let scope = hidden;
-      if (n.id !== node.id && Flow.isLambda(n)) scope = new Set([...hidden, ...this.lambdaParamNames(n)]);
-      if (n.type === "method_invocation" || n.type === "call_expression") {
-        this.lambdaCall(n, scope, seeds, copies);
-        if (seeds.size + copies.size > LAMBDA_NAMES) over = true;
+      let path = within;
+      if (n.id !== node.id && Flow.isLambda(n)) {
+        const holder = Flow.holdingCall(n);
+        const name = holder ? this.lambdaCall(holder, hidden) : null;
+        if (name?.seed !== undefined) path = [...within, name.seed];
+        scope = new Set([...hidden, ...this.lambdaParamNames(n)]);
       }
-      for (const c of n.children) walk(c, scope);
+      if (n.type === "method_invocation" || n.type === "call_expression") {
+        const found = this.lambdaCall(n, scope);
+        if (found?.copy) copies.set(JSON.stringify(found.copy), found.copy);
+        else if (found?.seed !== undefined) {
+          names.add(found.seed);
+          if (path.length === 0) direct.add(found.seed);
+          else nested.set(`${found.seed}\0${path.join("\0")}`, { fn: found.seed, within: [...path] });
+        }
+        if (names.size + copies.size > LAMBDA_NAMES) over = true;
+      }
+      for (const c of n.children) walk(c, scope, path);
     };
     const params = this.lambdaParamNames(node);
-    for (const c of node.children) walk(c, params);
-    if (over || seeds.size + copies.size === 0) return null;
-    return { seeds: [...seeds], copies: [...copies.values()] };
+    for (const c of node.children) walk(c, params, []);
+    if (over || names.size + copies.size === 0) return null;
+    // In the order the body names them; a name the body also calls itself is stated once, plainly.
+    const seeds = [...names].flatMap((fn) => (direct.has(fn) ? [{ fn }] : [...nested.values()].filter((s) => s.fn === fn)));
+    return { seeds, copies: [...copies.values()] };
   }
 
-  /** One call of a lambda's body: a seed name, or a copy when it runs a held function. */
-  private lambdaCall(n: Node, hidden: ReadonlySet<string>, seeds: Set<string>, copies: Map<string, ValueCell>): void {
+  /** One call of a lambda's body: the seed name it states, or the held function it runs (a copy). */
+  private lambdaCall(n: Node, hidden: ReadonlySet<string>): { seed?: string; copy?: ValueCell } | null {
     let name: string | undefined;
     let head: Node | null | undefined; // the receiver, when written
     let bare = false;
@@ -873,34 +902,36 @@ class Flow {
       else if (callee?.type === "navigation_expression" && callee.namedChildren.length === 2) {
         head = callee.namedChildren[0];
         const suffix = callee.namedChildren[1];
-        if (suffix?.type !== "navigation_suffix" || suffix.text.startsWith("::")) return;
+        if (suffix?.type !== "navigation_suffix" || suffix.text.startsWith("::")) return null;
         name = suffix.namedChildren[0]?.text;
-      } else return;
+      } else return null;
     }
-    if (!name) return;
+    if (!name) return null;
     const simple = (x: Node | null | undefined): string | null => (x?.type === "identifier" || x?.type === "simple_identifier" ? x.text : null);
     const headText = simple(head);
-    if (headText !== null && hidden.has(headText)) return;
+    if (headText !== null && hidden.has(headText)) return null;
     // A call of a held function: `onDone.run()`, Kotlin `onDone()` / `onDone.invoke()`.
     const runs = bare ? (this.lang === "kotlin" ? n.children[0] : null) : head && (INVOKE_METHODS.has(name) || (this.lang === "kotlin" && name === "invoke")) ? head : null;
     if (runs) {
       const written = simple(runs);
       if (written === null || !hidden.has(written)) {
         const ref = this.refOf(runs);
-        if (ref?.fn) { copies.set(JSON.stringify(ref.cell), ref.cell); return; }
+        if (ref?.fn) return { copy: ref.cell };
       }
     }
     // The call must be a row of the call list (a lambda bound to a local is read on its method's behalf); a row cannot
     // tell a library's call from a project's, so the platform's own names and classes are left out by name.
     // (A repeated call of one name in a method is one row, so a second `get(…)` on another line is vouched for by the name.)
-    if (this.calls && !this.matchCall(n) && !this.callNamed(n)) return;
+    if (this.calls && !this.matchCall(n) && !this.callNamed(n)) return null;
     // A bare or `this.` call is the class's own member (Kotlin's standard functions aside); the platform's names are those on a receiver.
     if (bare) {
-      if (hidden.has(name) || (this.lang === "kotlin" && (/^[A-Z]/.test(name) || KOTLIN_STD.has(name)))) return;
-      if (isLibraryCall(this.library, this.lang, name)) return;
-      seeds.add(name);
-    } else if (head?.type === "this" || head?.type === "this_expression") seeds.add(`this.${name}`);
-    else if (headText !== null && !LIBRARY_HEADS.has(headText) && !LIBRARY_CALLS.has(name)) seeds.add(`${headText}.${name}`);
+      if (hidden.has(name) || (this.lang === "kotlin" && (/^[A-Z]/.test(name) || KOTLIN_STD.has(name)))) return null;
+      if (isLibraryCall(this.library, this.lang, name)) return null;
+      return { seed: name };
+    }
+    if (head?.type === "this" || head?.type === "this_expression") return { seed: `this.${name}` };
+    if (headText !== null && !LIBRARY_HEADS.has(headText) && !LIBRARY_CALLS.has(name)) return { seed: `${headText}.${name}` };
+    return null;
   }
 
   /** `dest` holds the lambda: a seed per function its body calls, a copy per held function it runs. */
@@ -909,7 +940,7 @@ class Flow {
     if (!targets) return false;
     const line = node.startPosition.row + 1;
     const lambda = `${line}:${node.startPosition.column + 1}`;
-    for (const fn of targets.seeds) this.push({ kind: "seed", to: dest, fn, line, lambda });
+    for (const { fn, within } of targets.seeds) this.push({ kind: "seed", to: dest, fn, line, lambda, ...(within ? { within } : {}) });
     for (const from of targets.copies) this.push({ kind: "copy", from, to: dest, line, lambda });
     return true;
   }
