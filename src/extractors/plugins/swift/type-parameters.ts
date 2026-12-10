@@ -42,10 +42,25 @@ export function swiftFunctionTypeParameters(fn: FunctionInfo, lines: readonly st
   return listAfter(line, fn.name === "init" ? /\binit\s*[?!]?\s*</ : new RegExp(String.raw`\bfunc\s+${fn.name}\s*<`));
 }
 
-/** Set `typeParameterNames` on a class and on each of its methods and on the free functions. */
+/**
+ * A protocol's associated types (`associatedtype SwiftType`, `associatedtype Wire: Sendable`), read on the lines of its
+ * body: the placeholders its requirements write, which each conforming type fills in (`typealias SwiftType = Data`, or
+ * by its witnesses' signatures). A protocol body declares no nested type, so every such line is the protocol's own.
+ */
+export function swiftAssociatedTypes(cls: ClassInfo, lines: readonly string[]): string[] {
+  if (cls.kind !== "interface") return [];
+  const names: string[] = [];
+  for (let n = cls.line; n < cls.endLine - 1 && n < lines.length; n++) {
+    const name = /^associatedtype\s+([A-Za-z_]\w*)/.exec(lines[n]!.trimStart())?.[1];
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/** Set `typeParameterNames` on a class (a protocol's associated types included) and on each of its methods and on the free functions. */
 export function applySwiftTypeParameters(lines: readonly string[], classes: readonly ClassInfo[], fns: readonly FunctionInfo[]): void {
   for (const cls of classes) {
-    const names = cls.extension ? [] : swiftTypeParameters(cls, lines);
+    const names = cls.extension ? [] : [...swiftTypeParameters(cls, lines), ...swiftAssociatedTypes(cls, lines)];
     if (names.length > 0) cls.typeParameterNames = names;
     for (const m of cls.methods) {
       const own = swiftFunctionTypeParameters(m, lines);
