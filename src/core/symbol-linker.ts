@@ -2876,7 +2876,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const seen = list.filter((o) => !o.private);
       if (seen.length > 0) {
         list = seen;
-        if (seen.length === 1 && !scoped) link.targetLine = seen[0]!.line;
+        // The one the caller sees is the overload this pass chose: the link keeps it, made per overload of its caller.
+        if (seen.length === 1) {
+          if (!scoped) link.targetLine = seen[0]!.line;
+          touched.add(link);
+        }
       }
     }
     if (list?.length) {

@@ -62,3 +62,27 @@ describe("a private overload seen from another file", () => {
     expect((scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol.startsWith("Turnstile.start") && l.callName === "start").map((l) => l.targetLine)).toEqual([17]);
   });
 });
+
+/** The visible overload left is the pass's choice: each overload of a caller keeps its own link to it. */
+describe("a private overload beside the one a caller's overloads reach", () => {
+  let scan: Awaited<ReturnType<typeof scanFiles>>;
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "src/main/java/com/example/league/Latch.java": "package com.example.league;\n\npublic class Latch {\n}\n",
+      "src/main/java/com/example/league/LockTable.java": "package com.example.league;\n\npublic interface LockTable {\n    void unlock(Latch item, int count);\n}\n",
+      "src/main/java/com/example/league/LockSet.java": "package com.example.league;\n\npublic class LockSet implements LockTable {\n    public void unlock(Latch item, int count) {\n        unlock(null, item, count);\n    }\n\n    private void unlock(Object entry, Latch item, int count) {\n    }\n}\n",
+      "src/main/java/com/example/league/Steward.java": "package com.example.league;\n\npublic class Steward {\n    public void release(LockTable lset, Latch lock) {\n        lset.unlock(lock, 0);\n    }\n\n    public void release(LockTable lset, Latch lock, int n) {\n        lset.unlock(lock, n);\n    }\n}\n",
+    });
+  }, 180_000);
+  afterAll(async () => {
+    await scan.done();
+  });
+
+  it("keeps one link from each overload of the caller", () => {
+    const seen = (scan.summary.symbolLinks ?? [])
+      .filter((l) => l.callName === "lset.unlock" && l.strategy === "interface-redirect")
+      .map((l) => `${l.sourceSymbol}>${l.targetSymbol}:${l.targetLine}`)
+      .sort();
+    expect(seen).toEqual(["Steward.release(LockTable,Latch)>LockSet.unlock(Latch,int):4", "Steward.release(LockTable,Latch,int)>LockSet.unlock(Latch,int):4"]);
+  });
+});
