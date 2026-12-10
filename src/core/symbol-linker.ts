@@ -1992,9 +1992,9 @@ function defaultBodies(classes: readonly ClassInfo[], iface: ClassInfo): Set<str
  * its link is dropped. Read where the language overloads by declared parameter types (`calls.overloadTypeKey`), for a link
  * onto the very function holding the call, when every call of the name on the line states an exact count; an extension's
  * receiver counts as a first argument unless the language says it is never passed (`calls.receiverNeverPassed`). Where the
- * class has exactly one definition of the name in another file of its language, project and namespace that takes the
- * count (`Club::IsHome(Kind, const Var&)` defined out of line, beside the inline `IsHome(const Transfer&)` calling it),
- * the link moves there instead.
+ * language splits a type over files (`typesSpanFiles`) and the class has exactly one definition of the name in another
+ * file of its language, project and namespace that takes the count (`Club::IsHome(Kind, const Var&)` defined out of
+ * line, beside the inline `IsHome(const Transfer&)` calling it), the link moves there instead.
  */
 function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): void {
   const unfit = new Set<SymbolLink>();
@@ -2032,9 +2032,12 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
 
 /**
  * The one definition of `owner.name` in another file of `a`'s language, project and namespace whose parameters take
- * every count in `counts` (a member defined out of line, a part of a partial class); null when none or several do.
+ * every count in `counts` (a member defined out of line, a part of a partial class); null when none or several do, and
+ * where the language keeps a type in one file (no `typesSpanFiles`): there a same-named class elsewhere is another type,
+ * such as a namesake nested in another file's object.
  */
 function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, name: string, counts: readonly number[]): { file: string; symbol: string; line: number } | null {
+  if (!typesSpanFiles(a.language)) return null;
   const hits: Array<{ file: string; symbol: string; line: number }> = [];
   for (const f of ctx.classFiles.get(owner.name) ?? []) {
     if (f === a.filePath) continue;

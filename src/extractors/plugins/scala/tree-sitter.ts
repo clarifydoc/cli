@@ -30,6 +30,10 @@ interface Walk {
   skip?: (node: TSNode) => boolean;
   /** Whether the file imports ScalaTest: a class extending a style is a spec only then. */
   scalaTest: boolean;
+  /** The class whose body the walk is in (no object, trait or enum: only a class has constructors). */
+  className?: string | null;
+  /** The class whose secondary constructor (`def this(…)`) the walk is in, outside any nested `def`. */
+  constructorOf?: string | null;
 }
 
 /**
@@ -79,17 +83,24 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, le
       walk.functions.push({ span: { name: name.text, line: name.startPosition.row + 1, endLine: codeEndRow(node) + 1 }, calls });
     }
     const body = node.childForFieldName("body");
+    const enclosing = walk.constructorOf;
+    walk.constructorOf = name?.text === "this" ? walk.className : null;
     if (body) visitNode(body, calls, walk);
+    walk.constructorOf = enclosing;
     if (lend) lend.push(...calls);
     return;
   }
   if (TYPES.has(node.type)) {
     if (walk.scalaTest && node.type === "class_definition" && extendsScalaTestStyle(node)) readSpec(node, walk);
+    const [cls, ctor] = [walk.className, walk.constructorOf];
+    walk.className = node.type === "class_definition" ? node.childForFieldName("name")?.text ?? null : null;
+    walk.constructorOf = null;
     visit(node, owner === walk.topLevel ? null : owner, walk);
+    [walk.className, walk.constructorOf] = [cls, ctor];
     return;
   }
   if (owner && node.type === "call_expression") {
-    const named = callName(node, walk.text);
+    const named = walk.constructorOf ? delegationName(node, walk.constructorOf) ?? callName(node, walk.text) : callName(node, walk.text);
     if (named) owner.push(named);
   } else if (owner && node.type === "case_class_pattern") {
     // `case Goal(minute) =>` calls the extractor `Goal.unapply`: a use of the case class, as the patterns read `Goal(`.
@@ -175,6 +186,17 @@ function callName(node: TSNode, text: string): PatternCallName | null {
   const named = nameCall(stepsOf(fn), CHAIN_DEPTH, { paths: true, packagePaths: true });
   const passed = named ? scalaCallArguments(node) : undefined;
   return named && passed ? { ...named, args: passed } : named;
+}
+
+/**
+ * A secondary constructor's `this(…)` runs a constructor of its own class: named as the construction `Club(…)` is, by
+ * the class (a capitalised callee states no arguments), so it links that class, never the `def this` holding it or a
+ * namesake's constructor.
+ */
+function delegationName(node: TSNode, cls: string): PatternCallName | null {
+  const fn = node.childForFieldName("function");
+  if (!fn || fn.text !== "this" || (fn.type !== "this" && fn.type !== "identifier")) return null;
+  return { name: cls, leafName: cls, line: fn.startPosition.row + 1, column: fn.startPosition.column };
 }
 
 /**
