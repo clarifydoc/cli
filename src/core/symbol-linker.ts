@@ -2806,7 +2806,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /**
    * A construction passing nothing (`ScoreRow()`) of a class the project declares over a supertype it does not, where the
    * class's labelled constructors all take arguments: the supertype's argument-free initializer runs, and it hands on to one
-   * of the class's own (`override init(frame:)`). The link stays where it rests.
+   * of the class's own (`override init(frame:)`). The link stays where it rests, on an initializer in the class's own body:
+   * one an extension declares never takes the hand-on (`extension Row { convenience init(name:) }`).
    */
   const inheritedEmptyInit = (link: SymbolLink, list: readonly Overload[]): boolean => {
     if (!ctx || link.relation !== "instantiates" || !list[0]?.labelled || list.some((o) => o.min === 0)) return false;
@@ -2815,7 +2816,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // The class's own declaration: an extension of it in the same file (`private extension Row { … }`) shares the key.
     const at = owner ? ctx.classAt.get(memberKey(link.targetFile, owner)) : undefined;
     const cls = at?.extension ? analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension) : at;
-    if (!cls || cls.extension || !cls.extends || !typesOf().ancestors(owner)?.libraryReached) return false;
+    if (!cls || cls.extension || !cls.extends || link.targetLine < cls.line || link.targetLine > cls.endLine || !typesOf().ancestors(owner)?.libraryReached) return false;
     const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
     return sites.length > 0 && sites.every((x) => x.call.argCount === 0 && !x.call.trailingClosure && !x.call.argLabels?.length);
   };

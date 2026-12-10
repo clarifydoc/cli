@@ -269,7 +269,7 @@ final class Garage {
     expect(links(a, "Garage")).toEqual([]);
   });
 
-  it("an extension of the class in its own file leaves the construction passing nothing on its initializer (real-repo FP)", async () => {
+  it("an extension of the class in its own file leaves the construction passing nothing on its initializer (real-repo shape)", async () => {
     const row = await analyze("LineupRow.swift", `import UIKit
 
 protocol Themed {
@@ -333,7 +333,7 @@ extension Terrace: Themed {
     expect(links(a, "Terrace", "Matchday")).toEqual([]);
   });
 
-  it("a library supertype the project only extends is still a library's (real-repo FP)", async () => {
+  it("a library supertype the project only extends is still a library's (real-repo shape)", async () => {
     const row = await analyze("GoalRow.swift", `import UIKit
 
 final class GoalRow: UIView {
@@ -361,7 +361,7 @@ extension UIView {
     expect(links([row, helpers, board], "GoalRow", "Matchday")).toEqual(["GoalRow.init@4 INFERRED"]);
   });
 
-  it("a library supertype an Objective-C category extends is still a library's (real-repo FP)", async () => {
+  it("a library supertype an Objective-C category extends is still a library's (real-repo shape)", async () => {
     const cell = await analyze("RefereeCell.swift", `import UIKit
 
 final class RefereeCell: UITableViewCell {
@@ -391,6 +391,55 @@ final class RefereeCell: UITableViewCell {
 }
 `);
     expect(links([cell, category, board], "RefereeCell", "Matchday")).toEqual(["RefereeCell.init@4 INFERRED"]);
+  });
+
+  it("an initializer declared only in an extension of the class is never the one a construction passing nothing runs", async () => {
+    const whistle = await analyze("Whistle.swift", `import Foundation
+
+final class Whistle: NSObject {
+    var pitch = 0
+    var loud = false
+}
+
+extension Whistle {
+    convenience init(pitch: Int) {
+        self.init()
+        self.pitch = pitch
+    }
+    convenience init(pitch: Int, loud: Bool) {
+        self.init()
+        self.loud = loud
+    }
+}
+`);
+    const flag = await analyze("CornerFlag.swift", `import UIKit
+
+final class CornerFlag: UIView {
+    var tint = 0
+}
+
+extension CornerFlag {
+    convenience init(color: Int) {
+        self.init(frame: .zero)
+        tint = color
+    }
+    convenience init(color: Int, size: Int) {
+        self.init(frame: .zero)
+    }
+}
+`);
+    const board = await analyze("Matchday.swift", `final class Matchday {
+    func build() {
+        let w = Whistle()
+        let f = CornerFlag()
+        print(w, f)
+    }
+}
+`);
+    const a = [whistle, flag, board];
+    // The supertype's own argument-free initializer runs: neither extension's initializer is the call's.
+    expect(links(a, "Whistle", "Matchday")).toEqual([]);
+    expect(links(a, "CornerFlag", "Matchday")).toEqual([]);
   });
 
   it("a call its class's overloads misfit climbs to the supertype's through \`self.\`, and to one taking no arguments", async () => {
