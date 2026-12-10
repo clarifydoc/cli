@@ -92,7 +92,7 @@ export function isTemporaryKind(kind: string | undefined, ranked: Ranking | unde
   return Object.hasOwn(ranked.convertsTo, kind) || Object.values(ranked.convertsTo).some((to) => to.includes(kind));
 }
 
-/** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` an instance of a class: a construction, a `this`): it says nothing about the overload. */
+/** A kind the linker has not typed (`@name` a variable, `.chain` a member access, `+Name` an instance of a class: an application `Referee(…)`, a `this`): it says nothing about the overload. */
 export function isDeferredKind(kind: string): boolean {
   return kind.startsWith("@") || kind.startsWith(".") || kind.startsWith("+");
 }

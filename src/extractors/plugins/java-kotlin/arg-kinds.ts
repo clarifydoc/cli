@@ -174,7 +174,7 @@ function instanceKind(name: string | undefined): string {
 }
 
 /**
- * A bare `this` as an argument: an instance of the class written around it, as the construction kind `+Name` (core types it
+ * A bare `this` as an argument: an instance of the class written around it, as the instance kind `+Name` (core types it
  * by the project's hierarchy, so `stop(this)` in a `Signal` takes `stop(Signal)`, never `stop(Flag)`; a class the project
  * does not declare stays unknown). Inside an anonymous class it is that class's base type; an enum constant's body is its enum's.
  */

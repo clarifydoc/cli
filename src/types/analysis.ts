@@ -1796,6 +1796,9 @@ export interface CallInfo {
    * (`Class`) / a cast; `@name` for a variable, typed by the calling function's
    * parameters, locals and fields; `.chain` for a member access or call chain
    * (`.club.count()`), typed by the linker from its last hop's declared type;
+   * `+Name` for an instance of a project class the expression does not spell as
+   * a type (an application `Referee(…)`, a Java `this` / `Outer.this`), typed
+   * through the project's hierarchy;
    * `0` for a number whose width the expression does not state (`a * 2`);
    * `->N` for a lambda of N parameters (`->`
    * when the count is open), `:void` when its body returns no value, `:value`
