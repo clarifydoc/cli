@@ -8672,9 +8672,9 @@ function resolveCallAt(
     // head names, so a local or parameter of that name, bound elsewhere in the function, is not what it reads first.
     // Where that reading finds nothing sure, the one through the binding is the guess (a field is often named like the
     // value stored in it: `deps.squad.Line()` beside `squad := NewSquad()`), unless the binding is the written head
-    // itself (`doc.doc.Find` read as `doc.Find` skips a member), the guess is AMBIGUOUS, it is the caller itself
-    // (`d.tx.Commit()` inside `Commit` through its receiver `tx`), or its class holds a field of that name (`page.doc.Find`
-    // beside a local `doc` of the class whose field `doc` is what the path reads).
+    // itself (`card.card.Show` read as `card.Show` skips a member), the guess is AMBIGUOUS, it is the caller itself
+    // (`d.ref.Blow()` inside `Blow` through its receiver `ref`), or its class holds a field of that name (`kit.card.Show`
+    // beside a local `card` of the class whose field `card` is what the path reads).
     const tailed = { ...rest, name: fallbackName, ...(fallbackReceiverType ? { receiverType: fallbackReceiverType } : {}) };
     const tail = fallbackName.includes(".") && call.name.endsWith(`.${fallbackName}`) ? fallbackName.slice(0, fallbackName.indexOf(".")) : undefined;
     const outer = ctx.tailHead;

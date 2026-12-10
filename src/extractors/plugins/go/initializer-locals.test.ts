@@ -260,13 +260,13 @@ ${body}
   });
 
   it("never reads it through a binding whose class holds a field of that name", async () => {
-    const body = "type Page struct{ doc *sql.DB }\n\nfunc (p *Page) Ping() error { return nil }\n\nfunc Show() error {\n\tdoc := &Page{}\n\t_ = doc\n\t_, page := build()\n\treturn page.doc.Ping()\n}";
-    expect(await linksOf(body, "page.doc.Ping")).toEqual([]);
+    const body = "type Kit struct{ card *sql.DB }\n\nfunc (k *Kit) Ping() error { return nil }\n\nfunc Show() error {\n\tcard := &Kit{}\n\t_ = card\n\t_, kit := build()\n\treturn kit.card.Ping()\n}";
+    expect(await linksOf(body, "kit.card.Ping")).toEqual([]);
   });
 
   it("never links the caller to itself through its receiver", async () => {
-    const body = "type clubDriver struct{ tx *sql.Tx }\n\ntype Club struct{ driver any }\n\nfunc (tx *Club) Commit() error {\n\tclubDriver := tx.driver.(*clubDriver)\n\treturn clubDriver.tx.Commit()\n}";
-    expect(await linksOf(body, "clubDriver.tx.Commit")).toEqual([]);
+    const body = "type kitDriver struct{ squad *sql.DB }\n\ntype Squad struct{ driver any }\n\nfunc (squad *Squad) Ping() error {\n\tkitDriver := squad.driver.(*kitDriver)\n\treturn kitDriver.squad.Ping()\n}";
+    expect(await linksOf(body, "kitDriver.squad.Ping")).toEqual([]);
   });
 });
 
