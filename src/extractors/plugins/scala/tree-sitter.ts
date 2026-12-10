@@ -31,9 +31,22 @@ interface Walk {
   /** Whether the file imports ScalaTest: a class extending a style is a spec only then. */
   scalaTest: boolean;
   /** The class whose body the walk is in (no object, trait or enum: only a class has constructors). */
-  className?: string | null;
-  /** The class whose secondary constructor (`def this(…)`) the walk is in, outside any nested `def`. */
-  constructorOf?: string | null;
+  className?: Constructors | null;
+  /** The class whose secondary constructor (`def this(…)`) the walk is in, outside any nested `def`, with the constructors before it. */
+  constructorOf?: Constructors | null;
+}
+
+/** How many arguments a parameter list takes: `max` is Infinity past a repeated parameter (`tags: String*`). */
+interface Arity {
+  min: number;
+  max: number;
+}
+
+/** A class's name and the arities of the constructors a secondary one may delegate to: its primary one and every `def this` above. */
+interface Constructors {
+  name: string;
+  primary: Arity;
+  secondaries: Arity[];
 }
 
 /**
@@ -84,16 +97,19 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, le
     }
     const body = node.childForFieldName("body");
     const enclosing = walk.constructorOf;
-    walk.constructorOf = name?.text === "this" ? walk.className : null;
+    const cls = name?.text === "this" ? walk.className : null;
+    walk.constructorOf = cls ? { ...cls, secondaries: [...cls.secondaries] } : null;
     if (body) visitNode(body, calls, walk);
     walk.constructorOf = enclosing;
+    if (cls) cls.secondaries.push(arityOf(node.childForFieldName("parameters")));
     if (lend) lend.push(...calls);
     return;
   }
   if (TYPES.has(node.type)) {
     if (walk.scalaTest && node.type === "class_definition" && extendsScalaTestStyle(node)) readSpec(node, walk);
     const [cls, ctor] = [walk.className, walk.constructorOf];
-    walk.className = node.type === "class_definition" ? node.childForFieldName("name")?.text ?? null : null;
+    const named = node.type === "class_definition" ? node.childForFieldName("name")?.text : undefined;
+    walk.className = named ? { name: named, primary: arityOf(node.childForFieldName("class_parameters")), secondaries: [] } : null;
     walk.constructorOf = null;
     visit(node, owner === walk.topLevel ? null : owner, walk);
     [walk.className, walk.constructorOf] = [cls, ctor];
@@ -189,14 +205,31 @@ function callName(node: TSNode, text: string): PatternCallName | null {
 }
 
 /**
- * A secondary constructor's `this(…)` runs a constructor of its own class: named as the construction `Club(…)` is, by
- * the class (a capitalised callee states no arguments), so it links that class, never the `def this` holding it or a
- * namesake's constructor.
+ * A secondary constructor's `this(…)` runs a constructor of its own class: the primary one or a `def this` written
+ * above it. Named as the construction `Club(…)` is, by the class (a capitalised callee states no arguments), so it links
+ * that class, never the `def this` holding it or a namesake's constructor; null where the count fits no primary
+ * constructor but a `def this` above, so the call keeps `this` and its arguments and the overload chooser picks that one.
  */
-function delegationName(node: TSNode, cls: string): PatternCallName | null {
+function delegationName(node: TSNode, ctors: Constructors): PatternCallName | null {
   const fn = node.childForFieldName("function");
   if (!fn || fn.text !== "this" || (fn.type !== "this" && fn.type !== "identifier")) return null;
-  return { name: cls, leafName: cls, line: fn.startPosition.row + 1, column: fn.startPosition.column };
+  const count = scalaCallArguments(node)?.argCount;
+  const fits = (a: Arity): boolean => count !== undefined && a.min <= count && count <= a.max;
+  if (!fits(ctors.primary) && ctors.secondaries.some(fits)) return null;
+  return { name: ctors.name, leafName: ctors.name, line: fn.startPosition.row + 1, column: fn.startPosition.column };
+}
+
+/** The arity of a constructor's first parameter list (`class_parameters` / `parameters`); a class without one takes none. */
+function arityOf(list: TSNode | null): Arity {
+  const arity = { min: 0, max: 0 };
+  for (let i = 0; list && i < list.namedChildCount; i++) {
+    const param = list.namedChild(i)!;
+    if (param.type !== "class_parameter" && param.type !== "parameter") continue;
+    if (param.childForFieldName("type")?.type === "repeated_parameter_type") arity.max = Infinity;
+    else arity.max++;
+    if (!param.childForFieldName("default_value") && param.childForFieldName("type")?.type !== "repeated_parameter_type") arity.min++;
+  }
+  return arity;
 }
 
 /**

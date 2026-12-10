@@ -47,6 +47,17 @@ class Car(val make: String, val seats: Int) {
   }
 }
 `,
+      "src/main/scala/garage/Coach.scala": `package garage
+
+class Coach(val make: String, val doors: Int, val seats: Int = 40) {
+  def this(make: String, doors: Int, seats: Int, deck: Boolean) = this(make, doors)
+  def this(make: String, doors: Int, seats: Int, deck: Boolean, rows: Int) = this(make, doors, seats, deck)
+  def this() = {
+    this("none", 2, 40, true, 12)
+    println("built")
+  }
+}
+`,
     });
   });
   afterAll(() => scan.done());
@@ -68,6 +79,14 @@ class Car(val make: String, val seats: Int) {
   it("moves no unfit self call onto a namesake class's method in another file", () => {
     const rank = scan.summary.symbolLinks.filter((l) => l.sourceFile.endsWith("ClubUtil.scala") && l.callName === "rank");
     expect(rank.map((l) => `${l.targetFile.split("/").pop()}:${l.targetLine}`)).toEqual([]);
+  });
+
+  it("links an earlier secondary constructor that a chain delegates to by its count, the primary constructor otherwise", () => {
+    expect(delegations("Coach.scala").sort()).toEqual([
+      "4 -> Coach.scala:3 Coach",
+      "5 -> Coach.scala:4 Coach.this(String,Int,Int,Boolean)",
+      "7 -> Coach.scala:5 Coach.this(String,Int,Int,Boolean,Int)",
+    ]);
   });
 
   it("never links a secondary constructor to itself, and reads a delegation in a block", () => {
