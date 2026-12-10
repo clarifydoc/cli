@@ -4,7 +4,8 @@ import { scanFiles } from "../../../core/scan-testkit.js";
 /**
  * A class that declares its own property of a name (`property Boost: U read FBoost`, a field read) answers a read of that
  * name on a value of the class: the property its interface reads through a getter (`property Boost: U read GetBoost`)
- * is not what runs, so the read draws no link to the interface's getter. A read through the interface type still
+ * is not what runs, so the read draws no link to the interface's getter, also where a class of another generic arity
+ * shares the name (`TCarHook<T>`). A read through the interface type still
  * reaches it. (real-repo FP)
  */
 const FILES: Record<string, string> = {
@@ -33,7 +34,17 @@ type
     property Engine: T read FEngine;
   end;
 
+  TCarHook<T> = class(TCarHook<T, Pointer>)
+  public
+    constructor Create(const AEngine: T);
+  end;
+
 implementation
+
+constructor TCarHook<T>.Create(const AEngine: T);
+begin
+  inherited Create;
+end;
 
 function TCarHook<T, U>.GetEngine(): T;
 begin
