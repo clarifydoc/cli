@@ -165,9 +165,35 @@ function javaArithmeticKind(left: string, right: string, shift: boolean): string
   return l >= 0 && r >= 0 ? PROMOTION_ORDER[Math.max(l, r)]! : "0";
 }
 
+/** Declarations whose body a bare `this` inside belongs to (a lambda's `this` is its class's, so a lambda is passed through). */
+const THIS_OWNERS: ReadonlySet<string> = new Set(["class_declaration", "enum_declaration", "record_declaration", "interface_declaration"]);
+
+/** `+Name` where `name` keys as itself (a capitalized class name no value or functional key stands for), else unknown. */
+function instanceKind(name: string | undefined): string {
+  return name && /^[A-Za-z_$][\w$]*$/.test(name) && javaOverloadTypeKey(name) === name ? `+${name}` : "?";
+}
+
+/**
+ * A bare `this` as an argument: an instance of the class written around it, as the construction kind `+Name` (core types it
+ * by the project's hierarchy, so `stop(this)` in a `Signal` takes `stop(Signal)`, never `stop(Flag)`; a class the project
+ * does not declare stays unknown). Inside an anonymous class it is that class's base type; an enum constant's body is its enum's.
+ */
+function javaThisKind(node: Node): string {
+  for (let at = node.parent; at; at = at.parent) {
+    if (THIS_OWNERS.has(at.type)) return instanceKind(at.childForFieldName("name")?.text);
+    if (at.type === "class_body" && at.parent?.type === "object_creation_expression") {
+      const type = at.parent.childForFieldName("type")?.text;
+      return type ? instanceKind(simpleType(type)) : "?";
+    }
+  }
+  return "?";
+}
+
 /** One Java argument's kind (see `CallInfo.argKinds`). */
 export function javaArgKind(node: Node): string {
   switch (node.type) {
+    case "this":
+      return javaThisKind(node);
     case "string_literal":
     case "text_block":
       return "string";
@@ -206,6 +232,8 @@ export function javaArgKind(node: Node): string {
       const object = node.childForFieldName("object");
       const field = node.childForFieldName("field")?.text ?? "";
       if (object?.type === "this") return `@${field}`;
+      // `Club.this`: the enclosing instance of the class it names.
+      if (node.childForFieldName("field")?.type === "this" && object) return instanceKind(object.text.split(".").pop());
       // `Statement.RETURN_GENERATED_KEYS`: a constant (UPPER_CASE) of a type written by name; its own type is unknown, but it is no array (kind `#Owner`, `CONSTANT_KIND` in core; the owner lets core keep a project-declared one unknown).
       if ((object?.type === "identifier" || object?.type === "field_access") && /^[A-Z][A-Z0-9_]*$/.test(field) && /^[A-Z]/.test(object.text.split(".").pop()!)) return `#${object.text.split(".").pop()}`;
       return javaChainKind(node) ?? "?";
