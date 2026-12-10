@@ -17,6 +17,7 @@ import type { RegexLangSpec } from "../shared/regex-base.js";
 import { joinConstantClassHeaders } from "./constant-class-headers.js";
 import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
 import { escapeRegex, statePathIds } from "../shared/path-utils.js";
+import { singularize } from "../shared/inflection.js";
 import { addRubyWhereFields, withRubyArgOrigins, withRubyArgOriginsInClasses } from "./arg-origins.js";
 import type { GuardAttr } from "../../shared/route-metadata.js";
 import { applyRouteMeta } from "../../shared/route-metadata.js";
@@ -1295,7 +1296,7 @@ function localChainBefore(lines: string[], i: number, local: string): string | n
   for (let j = i - 1; j >= 0 && i - j <= 30; j--) {
     const code = (lines[j] ?? "").replace(/#.*$/, "");
     if (/^\s*def\s/.test(code)) return null;
-    const m = new RegExp(`^\\s*${local}\\s*=\\s*((?:[A-Z][\\w:]*|@?[a-z_]\\w*)(?:\\.[a-z_]\\w*[?!]?)+)\\s*(?:\\(|$|\\s+(?:if|unless)\\b)`).exec(code);
+    const m = new RegExp(`^\\s*${escapeRegex(local)}\\s*=\\s*((?:[A-Z][\\w:]*|@?[a-z_]\\w*)(?:\\.[a-z_]\\w*[?!]?)+)\\s*(?:\\(|$|\\s+(?:if|unless)\\b)`).exec(code);
     if (!m) continue;
     // Narrowed from itself (`scope = scope.includes(…)`): what it held before, narrowed.
     if (m[1]!.startsWith(`${local}.`)) {
@@ -1319,6 +1320,33 @@ const ALL_CAPS_CONSTANT_RE = /^[A-Z][A-Z\d_]+$/;
 
 /** What follows `.delete` when it is given a key: `(:fans)`, ` :fans`, ` "fans"`, ` key`. */
 const RUBY_DELETE_ARGUMENT_RE = /^(?:\(\s*[^)\s]|[ \t]+(?!(?:if|unless|while|until|and|or|not|do|then|rescue|ensure|end|in|when|else|elsif)\b)[:"'\w@])/;
+
+/** A literal key after `.delete`: `(:fans)`, ` "fans"`, `('fans')`, ` nil` — a Hash's or a Set's, never a record. */
+const RUBY_DELETE_LITERAL_RE = /^(?:\(\s*|[ \t]+)(?::["\w]|["']|nil\b)/;
+
+/** Plural-looking methods that answer a Hash or an Array, never an association: `x.keys`, `params.symbolize_keys`. */
+const RUBY_PLURAL_VALUE_METHODS = new Set([
+  "keys", "values", "ids", "errors", "attributes", "changes", "options", "params", "headers", "cookies",
+  "symbolize_keys", "stringify_keys", "deep_symbolize_keys", "deep_stringify_keys", "transform_keys", "transform_values",
+]);
+
+/**
+ * `players = club.players` … `players.delete(player)`: the local or ivar holds
+ * a collection proxy, whose `delete(record)` writes. The chain it was last
+ * assigned must end in a plural association name and start at a record — not
+ * at the request (`params`, `request`, `session`, `cookies`) nor at a constant
+ * other than `Current` (`JSON.parse`, `Set.new`, `LIMITS.keys`); `payload.dup`,
+ * `post.except` and `fields.with_indifferent_access` end in no plural name.
+ */
+function heldCollectionProxy(lines: string[], i: number, local: string): boolean {
+  const chain = localChainBefore(lines, i, local);
+  if (!chain) return false;
+  const parts = chain.split(".");
+  const root = parts[0]!;
+  if (/^(?:params|request|session|cookies)$/.test(root) || (/^[A-Z]/.test(root) && root !== "Current")) return false;
+  const last = parts[parts.length - 1]!;
+  return singularize(last) !== last && !RUBY_PLURAL_VALUE_METHODS.has(last);
+}
 
 function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] = []): DataSourceInfo[] {
   const out: DataSourceInfo[] = [];
@@ -1367,9 +1395,11 @@ function extractRubyDataSources(lines: string[], classes: readonly ClassInfo[] =
       if (!isArQueryMethod(method) && !AR_WRITE_METHODS.has(method)) continue;
       const chained = receiver.includes(".");
       // `options.delete(:fans)`: a record's own `delete` takes no argument, a Hash's takes the key.
-      // A local or ivar assigned an association chain (`players = club.players`) is a
-      // collection proxy, whose `delete(record)` takes an argument and writes.
-      if (!chained && method === "delete" && RUBY_DELETE_ARGUMENT_RE.test(line.slice(m.index! + m[0]!.length)) && !localChainBefore(lines, i, receiver)) continue;
+      // A collection proxy's `delete(record)` takes one too (`heldCollectionProxy`), never a literal key.
+      if (!chained && method === "delete") {
+        const after = line.slice(m.index! + m[0]!.length);
+        if (RUBY_DELETE_ARGUMENT_RE.test(after) && (RUBY_DELETE_LITERAL_RE.test(after) || !heldCollectionProxy(lines, i, receiver))) continue;
+      }
       // A local holding a relation (`scope = Current.account.contacts` … `scope.find(id)`):
       // the row names the chain it was assigned, which the association join resolves.
       if (!chained && !AR_WRITE_METHODS.has(method)) {

@@ -363,6 +363,48 @@ describe("rubySpec.extractDataSources — receivers that only look like models (
     `).filter((r) => r.includes(".delete"))).toEqual(["players.delete -", "@squad.delete -"]);
   });
 
+  it("drops a delete on a local holding a Hash, Set or request copy, even one assigned a chain", () => {
+    expect(rows(`
+      def update(payload, options, fields, post, query_string)
+        player = params.require(:player).permit(:name, :age)
+        player.delete(:age)
+        club = JSON.parse(request.body.read)
+        club.delete("fans")
+        match = payload.dup
+        match.delete("post_url")
+        opts = options.dup
+        opts.delete(key)
+        seen = Set.new
+        seen.delete(club)
+        query = request.query_parameters.slice(:page)
+        query.delete(name)
+        divisions = Club::DIVISIONS.keys
+        divisions.delete(name)
+        @fields = fields.with_indifferent_access
+        @fields.delete(name)
+        data = Rack::Utils.parse_nested_query(query_string)
+        data.delete(key)
+        topic = post.except(:id)
+        topic.delete(key)
+        players = club.players
+        players.delete(:captain)
+        players.delete nil
+      end
+    `).filter((r) => r.includes(".delete"))).toEqual([]);
+  });
+
+  it("keeps a delete on a collection proxy reached through Current or narrowed in place", () => {
+    expect(rows(`
+      def drop(player)
+        squad = Current.club.players
+        squad.delete(player)
+        roster = club.players
+        roster = roster.reserves
+        roster.delete(player)
+      end
+    `).filter((r) => r.includes(".delete"))).toEqual(["squad.delete -", "roster.delete -"]);
+  });
+
   it("keeps an argument-less delete followed by a keyword", () => {
     expect(rows(`
       def clean(match)
