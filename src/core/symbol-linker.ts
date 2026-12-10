@@ -7739,7 +7739,8 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       const imported = NAME.test(head) ? analysis.imports.find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined)) : undefined;
       if (imported) call = { ...call, kind: "cross-file", target: imported.source };
       const link = resolvePassedName(file, symbol, call, analysis, ctx);
-      return link ? { file: link.targetFile, symbol: link.targetSymbol, line: link.targetLine } : null;
+      if (!link) return null;
+      return { file: link.targetFile, symbol: link.targetSymbol, line: visibleSeedOverload(analysisAt, file, symbol, link) };
     },
     classOfType(file, type) {
       // Asked for every cell and invoke a type holds: one answer per (file, type) a run.
@@ -7987,6 +7988,26 @@ function viaFactoryLink(resolve: (call: CallInfo) => SymbolLink | null, call: Ca
  * when it resolved without guessing to something that can run: a function, a method or a
  * class (a component). A value — an imported constant array, a module object — is no edge.
  */
+/**
+ * The line a function value named at `file`/`symbol` reaches: a reference written outside the target's class
+ * (another file holding no part of it, in no member of it) never names a private overload, so where the name's
+ * resolution rests on one and exactly one overload of the name is not private, that one is the value. A reference
+ * inside the class keeps what it named (`ClubConfig::getLineup` there may be the private overload).
+ */
+function visibleSeedOverload(analysisAt: ReadonlyMap<string, FileAnalysis>, file: string, symbol: string, link: SymbolLink): number {
+  if (link.targetFile === file) return link.targetLine;
+  const bare = link.targetSymbol.replace(/\(.*$/s, "");
+  const dot = bare.lastIndexOf(".");
+  if (dot <= 0) return link.targetLine;
+  const owner = bare.slice(0, dot);
+  const name = bare.slice(dot + 1);
+  if (symbol.startsWith(`${owner}.`) || analysisAt.get(file)?.classes.some((c) => c.name === owner)) return link.targetLine;
+  const methods = (analysisAt.get(link.targetFile)?.classes ?? []).filter((c) => c.name === owner).flatMap((c) => c.methods.filter((m) => m.name === name));
+  if (!methods.some((m) => m.line === link.targetLine && m.visibility === "private")) return link.targetLine;
+  const visible = methods.filter((m) => m.visibility !== "private");
+  return visible.length === 1 ? visible[0]!.line : link.targetLine;
+}
+
 function resolvePassedName(
   sourceFile: string,
   sourceSymbol: string,
