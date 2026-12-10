@@ -16987,7 +16987,10 @@ function linkThroughPoint(
   if (over) return mkLink(over.file, over.symbol, over.line, "INFERRED", "injection");
   const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, point.typeFile, method);
   if (ext) return mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection");
-  const viaInterface = point.typeFile ? implementedMethod(ctx, baseChain(ctx, point.typeName, point.typeFile), method, analysis) : null;
+  // A library type the project only makes conform (`extension URLSessionDataTask: MatchTask {}`) has every requirement
+  // itself: a requirement's name is its own method, never the protocol's declaration or default body.
+  const libraryOwn = !!point.typeFile && libraryTypeOnlyExtended(ctx, point.typeName, point.typeFile);
+  const viaInterface = point.typeFile ? implementedMethod(ctx, baseChain(ctx, point.typeName, point.typeFile), method, analysis, libraryOwn) : null;
   if (viaInterface) {
     return Object.assign(mkLink(viaInterface.file, viaInterface.symbol, viaInterface.line, "INFERRED", "injection"), { viaType: point.typeName, viaTypeFile: point.typeFile });
   }
@@ -18034,6 +18037,8 @@ function implementedMethod(
   method: string,
   /** The caller: an interface's part in another module counts only where it sees it (`partVisible`). */
   analysis?: FileAnalysis,
+  /** The type is a library's (`libraryTypeOnlyExtended`): a requirement an interface declares is its own method, no answer. */
+  requirementsOwn = false,
 ): { file: string; symbol: string; line: number } | null {
   const seen = new Set<string>();
   // The interfaces a type's parts state (an interface's `extends` too: what it refines), each once across the walk.
@@ -18062,6 +18067,7 @@ function implementedMethod(
   for (let depth = 0; depth < MAX_BASE_DEPTH && level.length > 0; depth++) {
     const hits = new Map<string, { file: string; symbol: string; line: number }>();
     for (const iface of level) {
+      if (requirementsOwn && interfaceRequires(ctx, iface, method)) return null;
       const hit = interfaceMember(ctx, iface, method, analysis);
       if (hit) hits.set(`${hit.file}\0${hit.symbol}`, hit);
     }
@@ -18069,6 +18075,22 @@ function implementedMethod(
     level = level.flatMap((i) => interfacesOf(i.name, i.file, true));
   }
   return null;
+}
+
+/** Whether the interface's own declaration (not an `extension` part of it) declares `method` as a requirement. */
+function interfaceRequires(ctx: LinkContext, iface: { name: string; file: string }, method: string): boolean {
+  return (ctx.analysisAt.get(iface.file)?.classes ?? []).some((c) => c.name === iface.name && c.kind === "interface" && !c.extension && c.methods.some((m) => m.name === method));
+}
+
+/**
+ * Whether `typeName` at `file` is a library's type the project only extends: the class there is an `extension` part and
+ * no file of its type space declares the type itself.
+ */
+function libraryTypeOnlyExtended(ctx: LinkContext, typeName: string, file: string): boolean {
+  if (!ctx.classAt.get(memberKey(file, typeName))?.extension) return false;
+  const lang = ctx.languageOf.get(file) ?? "";
+  return !(ctx.classFiles.get(typeName) ?? []).some((f) =>
+    (ctx.analysisAt.get(f)?.classes ?? []).some((c) => c.name === typeName && !c.extension) && sameTypeSpace(file, lang, f, ctx.languageOf.get(f) ?? ""));
 }
 
 /**
