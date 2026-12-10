@@ -2073,7 +2073,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2094,6 +2094,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(enclosed ? { enclosed: true as const } : {}),
       ...(within ? { within } : {}),
       ...(labelled ? { labelled: true as const } : {}),
+      ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
       ...(fn.templateParameterKinds ? { templateKinds: fn.templateParameterKinds } : {}),
@@ -2835,6 +2836,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (library) for (const key of libraryKeys(link) ?? []) libraryDeclares.add(key);
     }
   };
+  /** The link's caller sees no private member of the target's class: another file holding no part of the class, and no member of it. */
+  const invisibleTo = (link: SymbolLink): boolean => {
+    if (link.sourceFile === link.targetFile) return false;
+    // A member keyed with its signature (`Gate.open(Club.Ticket)`): the owner is before the member's own name.
+    const symbol = link.targetSymbol.replace(/\(.*$/s, "");
+    const dot = symbol.lastIndexOf(".");
+    if (dot <= 0) return false;
+    const owner = symbol.slice(0, dot);
+    if (link.sourceSymbol.startsWith(`${owner}.`)) return false;
+    return !(analysisAt.get(link.sourceFile)?.classes.some((c) => c.name === owner) ?? false);
+  };
   const visit = (link: SymbolLink): void => {
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
     const scoped = scopeBound.size > 0 && scopeBound.has(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
@@ -2857,6 +2869,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return ix;
       }) : null;
       if (twin && reached && twin.line === reached[0] && twin.endLine === reached[1]) list = list.filter((o) => !o.span || (o.span[0] === reached[0] && o.span[1] === reached[1]));
+    }
+    // A private overload is no candidate for a caller outside its class (another file holding no part of it, in no member
+    // of it): the overloads the caller sees choose, and one left is the call's.
+    if (list && list.length > 1 && list.some((o) => o.private) && invisibleTo(link)) {
+      const seen = list.filter((o) => !o.private);
+      if (seen.length > 0) {
+        list = seen;
+        if (seen.length === 1 && !scoped) link.targetLine = seen[0]!.line;
+      }
     }
     if (list?.length) {
       // `Club(3)` → `Club.constructor` (Kotlin): the call names the class, the overloads its constructors.

@@ -90,6 +90,12 @@ function memberOf(m: RegExpMatchArray): PropertyInfo {
   return prop;
 }
 
+/** Whether the modifiers before a declaration's `func`, `init` or `subscript` say `private` or `fileprivate`. */
+function privateDeclaration(line: string): boolean {
+  const at = line.search(/\b(?:func|init|subscript)\b/);
+  return at > 0 && /\b(?:private|fileprivate)\b(?!\s*\()/.test(line.slice(0, at));
+}
+
 /** Declarations whose conformance list can only be protocols, never a base class. */
 const PROTOCOL_ONLY_RE = /\b(?:struct|enum|protocol|extension)\b/;
 
@@ -326,6 +332,8 @@ export const swiftSpec: RegexLangSpec = {
           delete m.requestAccess;
         }
       }
+      // `private func` / `fileprivate init`: visible in its file only (a `private(set)` modifier is a property's setter's).
+      for (const m of cls.methods) if (privateDeclaration(lines[m.line - 1] ?? "")) m.visibility = "private";
       if (cls.endLine === cls.line && cls.properties.length === 0) cls.properties = oneLineProperties(lines[cls.line - 1] ?? "");
       cls.properties = applyInjectionKeys(cls.properties);
       dropWrappedInitializers(lines, cls);
