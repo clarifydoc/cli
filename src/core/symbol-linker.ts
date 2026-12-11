@@ -7334,7 +7334,7 @@ function buildMemberTypes(
         const decls = declarationCandidates(declAt, cls.name, inSpace(classToFiles.get(cls.name) ?? [], a.filePath), "declared").filter((f) =>
           f !== a.filePath && analysisOf.get(f)?.projectId === a.projectId);
         const declFile = decls.length > 1
-          ? pickDefinition(cls.name, decls, a.filePath, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(a.filePath).has(f))
+          ? pickDefinition(cls.name, decls, a.filePath, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(a.filePath).has(f)) ?? undefined
           : decls[0];
         const decl = declFile ? declAt.get(memberKey(declFile, cls.name)) : undefined;
         for (const prop of decl?.properties ?? []) add(prop.name, prop.type, prop.qualifier, false, declFile, analysisOf.get(declFile!) ?? a, undefined, decl);
