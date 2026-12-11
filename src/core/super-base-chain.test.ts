@@ -458,4 +458,137 @@ def away():
 `);
     expect(show([club], "super().kick")).toEqual(["Club.kick -> club.py:Club.kick@3"]);
   });
+
+  // The module declares the name at its top level and again inside a function: `league.Club` is the top-level one.
+  const leagueTwinsPy = `class Club:
+    def kick(self):
+        return 0
+
+
+def cup():
+    class Club:
+        def kick(self):
+            return 9
+    return Club()
+`;
+
+  it("Python: a module declaring the name twice gives its top-level class, not a function's own", async () => {
+    const league = await analyze("python", "league.py", leagueTwinsPy);
+    const club = await analyze("python", "club.py", `import league
+
+
+class Club:
+    def kick(self):
+        return 1
+
+
+def home():
+    class Club(league.Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+`);
+    expect(show([league, club], "super().kick")).toEqual(["Club.kick -> league.py:Club.kick@2"]);
+  });
+
+  it("Python: the same where every namesake of the file is a function's own", async () => {
+    const league = await analyze("python", "league.py", leagueTwinsPy);
+    const club = await analyze("python", "club.py", `import league
+
+
+def home():
+    class Club(league.Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+
+
+def away():
+    class Club:
+        def kick(self):
+            return 2
+    return Club()
+`);
+    expect(show([league, club], "super().kick")).toEqual(["Club.kick -> league.py:Club.kick@2"]);
+  });
+
+  it("JavaScript: a module declaring the name twice gives its exported class, not a function's own", async () => {
+    const league = await analyze("javascript", "league.js", `export class Club {
+  kick() { return 0; }
+}
+
+export function cup() {
+  class Club {
+    kick() { return 9; }
+  }
+  return new Club();
+}
+`);
+    const club = await analyze("javascript", "club.js", `import * as league from './league';
+
+export class Club {
+  kick() { return 1; }
+}
+
+export function home() {
+  class Club extends league.Club {
+    kick() { return super.kick(); }
+  }
+  return new Club();
+}
+`);
+    expect(show([league, club], "super.kick")).toEqual(["Club.kick -> league.js:Club.kick@2"]);
+  });
+
+  it("Python: a qualifier rooted at a module is not the file's class of the inner name", async () => {
+    const league = await analyze("python", "league.py", `class Outer:
+    class Club:
+        def kick(self):
+            return 0
+`);
+    const club = await analyze("python", "club.py", `import league
+
+
+class Outer:
+    class Club:
+        def kick(self):
+            return 1
+
+
+def home():
+    class Club(league.Outer.Club):
+        def kick(self):
+            return super().kick()
+    return Club()
+`);
+    expect(show([league, club], "super().kick").filter((l) => l.includes("club.py:"))).toEqual([]);
+  });
+
+  it("Python: a qualifier a named import binds to a package is no project class", async () => {
+    const pitch = await analyze("python", "pitch.py", `class Form:
+    def kick(self):
+        return 0
+`);
+    const club = await analyze("python", "club.py", `from turf import forms
+
+
+def home():
+    class Form:
+        def kick(self):
+            return 1
+
+    class Club(forms.Form):
+        def play(self):
+            return super().kick()
+    return Club()
+
+
+def away():
+    class Form:
+        def kick(self):
+            return 2
+    return Form()
+`);
+    expect(show([pitch, club], "super().kick")).toEqual([]);
+  });
 });

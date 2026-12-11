@@ -1972,6 +1972,23 @@ function moduleDeclaring(ctx: LinkContext, analysis: FileAnalysis, binding: stri
   return file !== analysis.filePath && ctx.classAt.has(memberKey(file, name)) ? file : undefined;
 }
 
+/**
+ * The key a module qualifier (`league.Club`) reaches `name` by in the module's `file`: the name where the file declares it
+ * once; where it declares it twice, the key of the one namesake no function holds (a function's own class is no member of
+ * the module). Null where none or two are.
+ */
+function moduleMemberKey(ctx: LinkContext, file: string, name: string): string | null {
+  const analysis = ctx.analysisAt.get(file);
+  if (!analysis || !twinClassNames(analysis.classes)?.has(name)) return name;
+  let out: ClassInfo | undefined;
+  for (const c of analysis.classes) {
+    if (c.name !== name || c.synthetic || classHolder(analysis, c)) continue;
+    if (out) return null;
+    out = c;
+  }
+  return out ? classKey(out) : null;
+}
+
 /** The one class named `name` whose lines a class of the file named `owner` holds (`Outer.Ground`); undefined where none or two. */
 function ownedTwin(analysis: FileAnalysis, name: string, owner: string): ClassInfo | undefined {
   let out: ClassInfo | undefined;
@@ -6885,20 +6902,27 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
   if (analysis && cls?.extends && twinClassNames(analysis.classes)?.has(parent)) {
     // Only a base written bare is looked up by scope. One written through a class of the file (`Outer.Ground`) is the
     // namesake that class's lines hold. One written through anything else (a module: `league.Ground`) is never a class
-    // a function holds: the module a namespace import binds to the qualifier, where that file declares the name; else,
-    // where the file has no other class of the name, the one other file's that declares it.
+    // a function holds: the module a namespace import binds to the qualifier, where that file declares the name (its
+    // module-level one); else, where the file has no other class of the name and no import binds the qualifier, the one
+    // other file's that declares it.
     const path = cls.extends.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/);
     const owner = path.length > 1 ? path[path.length - 2]! : undefined;
-    const throughClass = owner !== undefined && analysis.classes.some((c) => c.name === owner);
+    // Through a class only where the whole qualifier is the file's own (`Outer.Club`; `league.Outer.Club` is the module's).
+    const throughClass = owner !== undefined && analysis.classes.some((c) => c.name === path[0]);
     const twin = owner === undefined ? lexicalTwin(analysis, parent, cls) : throughClass ? ownedTwin(analysis, parent, owner) : undefined;
     const loaded = owner !== undefined && !throughClass ? moduleDeclaring(ctx, analysis, owner, parent) : undefined;
     if (twin) {
       parentClass = classKey(twin);
       baseFile = classFile;
-    } else if (loaded !== undefined) baseFile = loaded;
-    else if (parentFile === classFile) {
+    } else if (loaded !== undefined) {
+      const member = loaded ? moduleMemberKey(ctx, loaded, parent) : null;
+      if (member) parentClass = member;
+      baseFile = member ? loaded : null;
+    } else if (parentFile === classFile) {
       if (owner !== undefined && !throughClass && analysis.classes.every((c) => c.name !== parent || classHolder(analysis, c))) {
-        baseFile = onlyConcrete(ctx, parent, cls.kind === "interface", classFile, true);
+        // A qualifier an import binds (`from turf import forms`) is that import's, not another project file's.
+        const bound = analysis.imports.some((i) => i.specifiers.includes(path[0]!));
+        baseFile = bound ? null : onlyConcrete(ctx, parent, cls.kind === "interface", classFile, true);
       } else if (parent === cls.name) baseFile = null;
     }
   }
