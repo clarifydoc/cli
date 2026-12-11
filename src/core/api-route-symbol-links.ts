@@ -6,6 +6,7 @@ import { queueHoleKey } from "./data-access-graph.js";
 import { keyOf } from "./symbol-graph.js";
 import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { requiresServiceTie } from "../extractors/registry.js";
+import { classHolder } from "./symbol-linker.js";
 
 /**
  * Synthesize cross-tier symbol links from the api↔route join, so the Call
@@ -229,14 +230,17 @@ export function synthesizeApiRouteSymbolLinks(
   // subclass's file, not the `BaseCRUDAPI.createOne` every subclass shares —
   // else a click on any subclass would reach every subclass's route.
   let classes: Map<string, FileAnalysis[]> | null = null;
-  const subclassMember = (link: ApiRouteLink & { viaSubclass?: string }, baseSymbol: string): { file: string; symbol: string; line: number } | null => {
-    if (!link.viaSubclass) return null;
+  const classesNamed = (name: string): FileAnalysis[] => {
     if (!classes) {
       classes = new Map();
       for (const a of analyses) for (const c of a.classes ?? []) (classes.get(c.name) ?? classes.set(c.name, []).get(c.name)!).push(a);
     }
+    return classes.get(name) ?? [];
+  };
+  const subclassMember = (link: ApiRouteLink & { viaSubclass?: string }, baseSymbol: string): { file: string; symbol: string; line: number } | null => {
+    if (!link.viaSubclass) return null;
     const project = fileOf.get(link.source)?.projectId;
-    const files = (classes.get(link.viaSubclass) ?? []).filter((a) => a.projectId === project);
+    const files = classesNamed(link.viaSubclass).filter((a) => a.projectId === project);
     if (files.length !== 1) return null;
     const cls = files[0]!.classes.find((c) => c.name === link.viaSubclass)!;
     // The subclass's own override when it has one (it calls `super.<name>`): the trace starts there.
@@ -245,17 +249,35 @@ export function synthesizeApiRouteSymbolLinks(
     return { file: files[0]!.filePath, symbol: `${link.viaSubclass}.${name}`, line: own?.line ?? cls.line };
   };
 
+  // Whether every class of the name in the source's project is one a function declares (a test callback's own):
+  // no caller outside that function reaches its inherited members.
+  const onlyFunctionOwn = (link: ApiRouteLink & { viaSubclass?: string }): boolean => {
+    if (!link.viaSubclass) return false;
+    const project = fileOf.get(link.source)?.projectId;
+    let seen = false;
+    for (const a of classesNamed(link.viaSubclass)) {
+      if (a.projectId !== project) continue;
+      for (const c of a.classes) {
+        if (c.name !== link.viaSubclass) continue;
+        if (!classHolder(a, c)) return false;
+        seen = true;
+      }
+    }
+    return seen;
+  };
+
   const out: SymbolLink[] = [];
   // One trace edge per subclass a fanned-out base request was resolved for.
-  // A subclass the hop cannot pin to one class (its name is two test callbacks' own classes) would start on the base
-  // method every subclass shares: where another subclass of the link pins, that one carries the edge alone.
+  // A subclass the hop cannot pin to one class starts on the base method every subclass shares, where its callers
+  // link (two files declare a class of its name). One whose name is only test callbacks' own classes would make the
+  // base reach the route for them alone: where another subclass of the link pins, that hop is left out.
   const hops = links.flatMap((l): Array<ApiRouteLink & { viaSubclass?: string }> => {
     if (!l.viaSubclasses?.length) return [l];
     const all = l.viaSubclasses.map((v) => ({ ...l, viaSubclass: v }));
     if (all.length === 1) return all;
     const src = innermostAt(spansFor(l.source), l.sourceLine);
     const pinned = src ? all.filter((h) => subclassMember(h, src.symbol)) : [];
-    return pinned.length > 0 ? pinned : all;
+    return pinned.length > 0 ? all.filter((h) => pinned.includes(h) || !onlyFunctionOwn(h)) : all;
   });
   for (const link of hops) {
     if (link.confidence === "AMBIGUOUS" && !link.variant) continue;

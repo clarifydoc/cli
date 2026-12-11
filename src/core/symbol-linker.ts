@@ -1943,7 +1943,7 @@ function functionOwnClassAt(ctx: LinkContext, file: string, line: number, callFi
 }
 
 /** The narrowest function or method of the file whose lines strictly hold `cls`'s (it starts before or ends after it). */
-function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | undefined {
+export function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | undefined {
   let out: FunctionInfo | undefined;
   for (const f of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) {
     if (f.line <= cls.line && f.endLine >= cls.endLine && (f.line < cls.line || f.endLine > cls.endLine) && (!out || f.endLine - f.line < out.endLine - out.line)) out = f;

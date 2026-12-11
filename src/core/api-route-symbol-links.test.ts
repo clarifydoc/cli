@@ -202,7 +202,10 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     // method is every subclass's, so the subclass that resolves carries the edge alone.
     const base = fa("web/api/base.ts", { classes: [{ name: "BaseCRUDAPI", methods: [fn("getAll", 5, 8)], line: 1 }] } as any);
     const clubs = fa("web/api/clubs.ts", { classes: [{ name: "ClubAPI", methods: [], line: 3 }] } as any);
-    const guests = fa("web/api/clubs.test.ts", { classes: [{ name: "GuestClubAPI", methods: [], line: 4 }, { name: "GuestClubAPI", methods: [], line: 12 }] } as any);
+    const guests = fa("web/api/clubs.test.ts", {
+      functions: [fn("<callback>", 3, 8), fn("<callback>", 11, 16)],
+      classes: [{ name: "GuestClubAPI", methods: [], line: 4, endLine: 6 }, { name: "GuestClubAPI", methods: [], line: 12, endLine: 14 }],
+    } as any);
     const lone = fa("web/api/referees.ts", { classes: [{ name: "RefereeAPI", methods: [], line: 2 }] } as any);
     const lone2 = fa("web/api/referees-v2.ts", { classes: [{ name: "RefereeAPI", methods: [], line: 2 }] } as any);
     const backend = fa("srv/clubs.py", { classes: [{ name: "Clubs", methods: [fn("list", 10, 20)] }] } as any);
@@ -218,6 +221,24 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     expect(http.map((l) => `${l.sourceFile}::${l.sourceSymbol} → ${l.targetFile}`)).toEqual([
       "web/api/clubs.ts::ClubAPI.getAll → srv/clubs.py",
       "web/api/base.ts::BaseCRUDAPI.getAll → srv/referees.py",
+    ]);
+  });
+
+  it("starts the edge on the shared base method for a subclass two files declare at top level, beside one pinned", () => {
+    // `class StadiumAPI extends ClubAPI` in two production files: callers of its inherited members link the base
+    // method, so the edge starts there as well as on the subclass that pins.
+    const base = fa("web/api/base.ts", { classes: [{ name: "BaseCRUDAPI", methods: [fn("getAll", 5, 8)], line: 1, endLine: 10 }] } as any);
+    const clubs = fa("web/api/clubs.ts", { classes: [{ name: "ClubAPI", methods: [], line: 3, endLine: 5 }] } as any);
+    const home = fa("web/api/stadium.ts", { classes: [{ name: "StadiumAPI", methods: [], line: 2, endLine: 4 }] } as any);
+    const away = fa("web/portal/stadium.ts", { classes: [{ name: "StadiumAPI", methods: [], line: 2, endLine: 4 }] } as any);
+    const backend = fa("srv/clubs.py", { classes: [{ name: "Clubs", methods: [fn("list", 10, 20)] }] } as any);
+    const http = synthesizeApiRouteSymbolLinks(
+      [link({ source: "web/api/base.ts", sourceLine: 6, target: "srv/clubs.py", targetLine: 12, handler: "list", routePath: "/api/clubs", viaSubclasses: ["ClubAPI", "StadiumAPI"] })],
+      [base, clubs, home, away, backend],
+    );
+    expect(http.map((l) => `${l.sourceFile}::${l.sourceSymbol} → ${l.targetFile}`)).toEqual([
+      "web/api/clubs.ts::ClubAPI.getAll → srv/clubs.py",
+      "web/api/base.ts::BaseCRUDAPI.getAll → srv/clubs.py",
     ]);
   });
 
