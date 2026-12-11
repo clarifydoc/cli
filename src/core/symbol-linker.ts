@@ -854,6 +854,12 @@ export function buildSymbolLinks(
       const declared = new Set<string>();
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
+      // Overloads of a member written apart from its class (`Whistle::Whistle(int)` beside `Whistle::Whistle()`, a part
+      // the plugin marks `extension` where class lines are no block) are spelled like functions of the file: each its own.
+      const manifest = a && !twins ? manifestFor(a.language as Language) : undefined;
+      if (manifest?.overloadedMembers && !manifest.lexicalClassRanges) {
+        for (const c of a!.classes) if (c.extension && !twins) for (const m of c.methods) twins ||= declared.size === declared.add(`${c.name}.${m.name}`).size;
+      }
       // Two classes of one name that both declare a member of one name, each nested in a function of another name (a `Fan` in
       // each of two test functions): their methods only, never the callers of a class that holds a local type of the name per overload.
       const names = a && !twins ? twinNestedClasses(a) : new Set<string>();
