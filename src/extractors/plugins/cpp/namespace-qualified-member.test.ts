@@ -1,7 +1,8 @@
 /**
  * A call written through the file's own namespace (`league::query(ex, prop)` inside `namespace league`) is read back to
  * its bare name, but a namespace lookup finds no class member: a method `steward::query` of the same file is never its
- * target, while a class of that name is still constructed (`league::card(x)`). (real-repo FP)
+ * target, while a class of that name is still constructed (`league::card(x)`). Inside a class the call keeps its
+ * written path (`league.card`); at namespace scope it is read back to `card`. (real-repo FP)
  */
 import { describe, expect, it } from "vitest";
 import { scanFiles } from "../../../core/scan-testkit.js";
@@ -26,6 +27,7 @@ class card {
  public:
   card(int x) {}
 };
+inline int whistle(int p) { return league::query(p, p) + league::card(p).x; }
 }  // namespace league
 `;
 
@@ -36,7 +38,8 @@ describe("C++ call through the file's own namespace", () => {
       const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceFile === "steward.h");
       expect(links.map((l) => `${l.sourceSymbol} ${l.callName} -> ${l.targetSymbol}`).sort()).toEqual([
         "steward_base.count tally -> steward_base.tally",
-        "steward_base.send card -> card.card",
+        "steward_base.send league.card -> card.card",
+        "whistle card -> card.card",
       ]);
     } finally {
       await scan.done();
