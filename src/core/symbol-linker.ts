@@ -4620,6 +4620,8 @@ interface LinkMemos {
   scopedName?: Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>;
   /** A file's classes of each name with their methods by name (the first of a method name wins), for `findEnclosingCallable`. */
   classMethodsByName?: Map<string, Map<string, Map<string, FunctionRow>>>;
+  /** A file's class declarations by name, every part in declaration order (`classPartsNamed`). */
+  classParts?: Map<string, Map<string, ClassInfo[]>>;
   /** A file's methods spelled by one name more than once in a class (and its twins), by `Class.method`, in declaration order. */
   methodOverloads?: Map<string, Map<string, FunctionRow[]>>;
   /** `directoryFunction` per (caller file, name); the answers are shared, so callers only read them. */
@@ -11052,6 +11054,22 @@ function overloadHolding(
     }
   }
   return null;
+}
+
+/** A file's class declarations by name (a class, its extensions, an interface and its extension), built once per file. */
+function classPartsNamed(ctx: LinkContext, file: string): Map<string, ClassInfo[]> {
+  const memo = (ctx.memos.classParts ??= new Map());
+  let by = memo.get(file);
+  if (!by) {
+    by = new Map<string, ClassInfo[]>();
+    for (const c of ctx.analysisAt.get(file)?.classes ?? []) {
+      const list = by.get(c.name);
+      if (list) list.push(c);
+      else by.set(c.name, [c]);
+    }
+    memo.set(file, by);
+  }
+  return by;
 }
 
 /** The methods of one `Class.method` spelling declared more than once (overloads; a class and its companion), built once per file. */
@@ -17985,7 +18003,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
 function interfaceDeclaration(ctx: LinkContext, info: InterfaceImplInfo): ClassInfo | undefined {
   const held = ctx.classAt.get(memberKey(info.interfaceFile, info.interfaceName));
   if (!held || held.kind === "interface") return held;
-  const own = (ctx.analysisAt.get(info.interfaceFile)?.classes ?? []).filter((c) => c.name === info.interfaceName && c.kind === "interface");
+  const own = (classPartsNamed(ctx, info.interfaceFile).get(info.interfaceName) ?? []).filter((c) => c.kind === "interface");
   return own.find((c) => info.methods.every((m) => m.inherited || c.methods.some((x) => x.name === m.name && x.line === m.line))) ?? held;
 }
 
@@ -18012,7 +18030,7 @@ function fanoutOverloads(
   const siblings = ifaceCls?.methods.filter((m) => m !== ifaceFn && m.name === ifaceFn.name) ?? [];
   // `classAt` holds one declaration of the name per file: the class's extensions there (`ClassInfo.extension`) declare
   // overloads too (a `private extension Club` after the one that declares `kick`).
-  const parts = (ctx.analysisAt.get(target.file)?.classes ?? []).filter((c) => c.name === cls.name && (c === cls || c.extension || cls.extension));
+  const parts = (classPartsNamed(ctx, target.file).get(cls.name) ?? []).filter((c) => c === cls || c.extension || cls.extension);
   const candidates = (parts.length > 1 ? parts : [cls]).flatMap((c) => c.methods.filter((m) => m.name === name));
   const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, candidates,
     cls.typeParameterNames ?? cls.typeParameters, typeKey,

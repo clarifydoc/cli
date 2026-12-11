@@ -163,6 +163,21 @@ describe("an overloaded requirement keeps the overloads that answer it", () => {
     expect(fanout([proto, impl])).toEqual(["TicketWriter.add:2 -> StandWriter.add:2", "TicketWriter.add:3 -> StandWriter.add:5"]);
   });
 
+  it("a generic requirement of the name claims no overload its concrete sibling spells apart by an associated type", () => {
+    const proto = file("League/Store.swift", [
+      cls("Store", { kind: "interface", line: 1, endLine: 5, methods: [
+        labelled("save", 3, [["_", "item", "Item"]]),
+        { ...labelled("save", 4, [["_", "items", "S"]]), typeParameterNames: ["S"] },
+      ] }),
+    ], "swift");
+    const impl = file("League/ClubStore.swift", [
+      cls("ClubStore", { implements: ["Store"], line: 1, endLine: 4, methods: [labelled("save", 2, [["_", "item", "Club"]])] }),
+      cls("Decoy", { line: 5, endLine: 7, methods: [labelled("save", 6, [["_", "item", "Club"]])] }),
+    ], "swift");
+    // `Item` is the protocol's associated type: nothing ties `save(_ item: Club)` to the generic requirement instead.
+    expect(fanout([proto, impl])).toEqual(["Store.save:3 -> ClubStore.save:2"]);
+  });
+
   it("an extension of the protocol later in its file is no requirement and hides none", () => {
     const proto = file("League/Scorer.swift", [
       cls("Scorer", { kind: "interface", line: 1, endLine: 3, methods: [labelled("score", 2, [[undefined, "goal", "Goal"]])] }),
@@ -206,6 +221,36 @@ describe("implementingOverloads with the requirement's context", () => {
     expect(implementingOverloads(to, undefined, [to, from], undefined, undefined, { labelsBind: true })?.map((m) => m.line)).toEqual([5]);
     expect(implementingOverloads(method("kick", 1, ["Ball", "Foot"]), undefined, [method("kick", 5, ["Ball"])], undefined, undefined, { siblings: [method("kick", 2, ["Ball"])] })).toEqual([]);
     expect(implementingOverloads(method("kick", 2, ["Ball"]), undefined, [method("kick", 5, ["Ball"])], undefined, undefined, { siblings: [method("kick", 1, ["Ball", "Foot"])] })).toBeNull();
+  });
+
+  it("a sibling taking any type through its type parameter claims no overload the method misfits by a stated type", () => {
+    // `on(handler: GoalHandler)` beside `<T> on(value: T)`; the implementation spells the alias out.
+    const alias = method("on", 6, ["GoalHandler"]);
+    const generic = { ...method("on", 7, ["T"]), typeParameterNames: ["T"] };
+    const hub = method("on", 4, ["(Int) -> Unit"]);
+    expect(implementingOverloads(alias, undefined, [hub], undefined, undefined, { siblings: [generic] })).toBeNull();
+    // `merge(with: Self)` beside `merge<T>(with: T)`, labels binding.
+    const self = { ...method("merge", 2, ["Self"]), params: [{ ...param("Self", "other"), argumentLabel: "with" }] };
+    const any = { ...method("merge", 3, ["T"]), typeParameterNames: ["T"], params: [{ ...param("T", "value"), argumentLabel: "with" }] };
+    const squad = { ...method("merge", 2, ["Squad"]), params: [{ ...param("Squad", "other"), argumentLabel: "with" }] };
+    expect(implementingOverloads(self, undefined, [squad], undefined, undefined, { labelsBind: true, siblings: [any] })).toBeNull();
+    // A sibling that states the overload's type still claims it, and one taking any claims an overload of another count.
+    expect(implementingOverloads(method("on", 6, ["GoalHandler"]), undefined, [method("on", 4, ["Whistle"])], undefined, undefined,
+      { siblings: [method("on", 7, ["Whistle"])] })).toEqual([]);
+    expect(implementingOverloads(method("feature", 1, []), undefined, [{ ...method("feature", 4, ["C"]), typeParameterNames: ["C"] }], undefined, undefined,
+      { siblings: [{ ...method("feature", 2, ["C"]), typeParameterNames: ["C"] }] })).toEqual([]);
+  });
+
+  it("a sibling matching the stated type this method keys apart claims the overload, a type parameter elsewhere aside (real-repo FP)", () => {
+    // `<O> add(Kit<O>, O)` beside `<O> add(KitToken<O>, O)`; the class implements the token one alone.
+    const byKit = { ...method("add", 1, ["Kit<O>", "O"]), typeParameterNames: ["O"] };
+    const byToken = { ...method("add", 2, ["KitToken<O>", "O"]), typeParameterNames: ["O"] };
+    const impl = { ...method("add", 9, ["KitToken<O>", "O"]), typeParameterNames: ["O"] };
+    expect(implementingOverloads(byKit, undefined, [impl], undefined, undefined, { siblings: [byToken] })).toEqual([]);
+    expect(implementingOverloads(byToken, undefined, [impl], undefined, undefined, { siblings: [byKit] })).toBeNull();
+    // `put(String, Item)` beside `<T> put(String, T)`: the sibling matches the key, but takes the keyed-apart value through `T`.
+    expect(implementingOverloads(method("put", 1, ["String", "Item"]), undefined, [method("put", 9, ["String", "Club"])], undefined, undefined,
+      { siblings: [{ ...method("put", 2, ["String", "T"]), typeParameterNames: ["T"] }] })).toBeNull();
   });
 
   it("the overload left once the siblings claim theirs is still compared: one of other types implements nothing (real-repo FP)", () => {
