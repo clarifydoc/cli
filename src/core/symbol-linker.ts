@@ -745,7 +745,9 @@ export function buildSymbolLinks(
     const family = interfaceFamily(info);
     const impls = family.length === 1 ? info.impls : uniqueImpls(family.flatMap((f) => f.impls));
     if (impls.length < 1) continue;
-    const ifaceCls = ctx.classAt.get(memberKey(info.interfaceFile, info.interfaceName));
+    // The interface's own declaration, never an extension of it later in its file (`extension Scorer { … }`): the
+    // extension's bodies are no requirements, and the methods the fan-out reads are the declaration's.
+    const ifaceCls = interfaceDeclaration(ctx, info);
     for (const ifaceMethod of info.methods) {
       if (ifaceMethod.inherited) continue; // its own interface's fan-out links it
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
@@ -17976,6 +17978,18 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
 }
 
 /**
+ * The class an interface entry was built from: `classAt` keeps the last declaration of a name in a file, which may be an
+ * extension of the interface written after it. Where the file holds the name more than once, the interface declaring the
+ * entry's methods at their lines.
+ */
+function interfaceDeclaration(ctx: LinkContext, info: InterfaceImplInfo): ClassInfo | undefined {
+  const held = ctx.classAt.get(memberKey(info.interfaceFile, info.interfaceName));
+  if (!held || held.kind === "interface") return held;
+  const own = (ctx.analysisAt.get(info.interfaceFile)?.classes ?? []).filter((c) => c.name === info.interfaceName && c.kind === "interface");
+  return own.find((c) => info.methods.every((m) => m.inherited || c.methods.some((x) => x.name === m.name && x.line === m.line))) ?? held;
+}
+
+/**
  * The overloads of `target`'s class an interface method fans out to (`implementingOverloads`): each with its own line, the
  * target alone where nothing tells them apart, none where no overload of the class takes the method's parameters.
  */
@@ -17991,10 +18005,18 @@ function fanoutOverloads(
   const name = target.symbol.slice(dot + 1);
   const cls = ctx.classAt.get(memberKey(target.file, owner)) ?? ctx.classAt.get(memberKey(target.file, owner.slice(owner.lastIndexOf(".") + 1)));
   if (!cls) return [target];
-  const calls = pluginFor(ctx.languageOf.get(target.file) as Language)?.calls;
+  const language = ctx.languageOf.get(target.file) as Language;
+  const calls = pluginFor(language)?.calls;
   const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
-  const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, cls.methods.filter((m) => m.name === name),
-    cls.typeParameterNames ?? cls.typeParameters, typeKey, cls.memberTypeAliases);
+  // The interface's other methods of the name claim the overloads that answer them alone.
+  const siblings = ifaceCls?.methods.filter((m) => m !== ifaceFn && m.name === ifaceFn.name) ?? [];
+  // `classAt` holds one declaration of the name per file: the class's extensions there (`ClassInfo.extension`) declare
+  // overloads too (a `private extension Club` after the one that declares `kick`).
+  const parts = (ctx.analysisAt.get(target.file)?.classes ?? []).filter((c) => c.name === cls.name && (c === cls || c.extension || cls.extension));
+  const candidates = (parts.length > 1 ? parts : [cls]).flatMap((c) => c.methods.filter((m) => m.name === name));
+  const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, candidates,
+    cls.typeParameterNames ?? cls.typeParameters, typeKey,
+    { labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: cls.memberTypeAliases });
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
 }
 

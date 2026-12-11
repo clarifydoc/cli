@@ -1,11 +1,31 @@
 import type { FunctionInfo, ParamInfo } from "../types/analysis.js";
 import { arityOf } from "./overload-fit.js";
 
+/** What else decides which overloads implement one interface method. */
+export interface RequirementContext {
+  /** The language's argument labels bind (manifest `bindingLabels`): an overload answers a method of its own labels only. */
+  labelsBind?: boolean;
+  /** The interface's other methods of the name: an overload that answers one of them, and not this one, is that one's. */
+  siblings?: readonly Pick<FunctionInfo, "params" | "typeParameterNames">[];
+  /** The implementing class's member aliases (`ClassInfo.memberTypeAliases`): the types it binds placeholders to. */
+  bindings?: Readonly<Record<string, string>>;
+}
+
+type Requirement = Pick<FunctionInfo, "params" | "typeParameterNames">;
+
 /**
  * Which of an implementing class's overloads of a name implement one interface
  * (or abstract) method: the class keys `Class.method` once, so a fan-out by name
  * reached the last overload declared for every overload of the interface
  * (`Scorer.add(Goal)` and `Scorer.add(Card)` both onto `ClubScorer.add(Card)`).
+ *
+ * Where labels bind (`RequirementContext.labelsBind`), an overload whose labels in order differ from the method's is
+ * ruled out first (`pass(to:)` implements no `pass(from:)`); the one overload left of the method's labels, where no
+ * other method of the name writes them, is the method's whatever its types spell (a type alias on one side). An
+ * overload this method does not fit (its labels, an argument count its arity refuses or a stated type keyed apart)
+ * that another method of the name fits (`RequirementContext.siblings`) is that one's: `blow(referee:)` implements
+ * `blow(referee:)`, never `blow(referee:seconds:)`, also where the class declares nothing else of the name. Every
+ * overload ruled out so: an empty list. Of several overloads, the ones left are compared as below.
  *
  * The overloads taking as many arguments as the interface method are compared
  * parameter by parameter: a pair whose types the plugin keys apart
@@ -21,22 +41,55 @@ import { arityOf } from "./overload-fit.js";
  * overload takes some. An empty list: no overload of the class implements
  * the method (its implementation is elsewhere, or the reading missed it).
  *
- * `bindings` are the implementing class's member aliases (`ClassInfo.memberTypeAliases`): a parameter written as an
- * interface type parameter the class binds by one (`typealias SwiftType = Data`) takes the bound type only, and an overload
- * writing the placeholder name itself (the class's alias) takes it closest of all. Where no overload takes it (the alias
- * spells the type otherwise), the placeholder takes any again.
+ * `RequirementContext.bindings` are the implementing class's member aliases (`ClassInfo.memberTypeAliases`): a parameter
+ * written as an interface type parameter the class binds by one (`typealias SwiftType = Data`) takes the bound type only,
+ * and an overload writing the placeholder name itself (the class's alias) takes it closest of all. Where no overload takes
+ * it (the alias spells the type otherwise), the placeholder takes any again.
  */
 export function implementingOverloads(
-  iface: Pick<FunctionInfo, "params" | "typeParameterNames"> | undefined,
+  iface: Requirement | undefined,
   ifaceTypeParams: readonly string[] | undefined,
   candidates: readonly FunctionInfo[],
   implTypeParams: readonly string[] | undefined,
   typeKey: ((t: string) => string) | undefined,
-  bindings?: Readonly<Record<string, string>>,
+  req: RequirementContext = {},
 ): FunctionInfo[] | null {
-  if (!iface || candidates.length < 2) return null;
+  if (!iface || candidates.length === 0) return null;
+  const keyOf = (t: string): string => (typeKey ? typeKey(t) : bareType(t));
+  const scoreOf = (r: Requirement, c: FunctionInfo, bound?: (t: string) => string | undefined): number =>
+    typeScore(ownParams(r.params), ownParams(c.params), new Set([...(ifaceTypeParams ?? []), ...(r.typeParameterNames ?? [])]),
+      new Set([...(implTypeParams ?? []), ...(c.typeParameterNames ?? [])]), keyOf, bound);
+  // A class declaring one overload of the name keeps it unless the labels or another method rule it out; of several, the
+  // ones left are compared below.
+  const lone = candidates.length === 1;
+  let narrowed = false;
+  if (req.labelsBind) {
+    const want = labelsOf(iface.params);
+    const labelled = candidates.filter((c) => labelsOf(c.params) === want);
+    if (labelled.length === 0) return [];
+    // The one overload of the method's labels, where no other method of the name writes them, is the method's whatever
+    // its types spell (`OnExportError` beside the function type it names).
+    if (labelled.length === 1 && !req.siblings?.some((s) => labelsOf(s.params) === want)) return lone ? null : labelled;
+    narrowed = labelled.length < candidates.length;
+    candidates = labelled;
+  }
+  const siblings = req.siblings ?? [];
+  if (siblings.length > 0) {
+    const fits = (r: Requirement, c: FunctionInfo): boolean => {
+      if (req.labelsBind && labelsOf(r.params) !== labelsOf(c.params)) return false;
+      const n = ownParams(r.params).length;
+      const { min, max } = arityOf(ownParams(c.params), c.variadic);
+      return n >= min && n <= max && scoreOf(r, c) >= 0;
+    };
+    const own = candidates.filter((c) => fits(iface, c) || !siblings.some((s) => fits(s, c)));
+    if (own.length === 0) return [];
+    narrowed ||= own.length < candidates.length;
+    candidates = own;
+  }
+  if (lone) return null;
+  const told = narrowed ? [...candidates] : null;
   const want = ownParams(iface.params);
-  if (want.length === 0 && candidates.every((c) => ownParams(c.params).length === 0)) return null;
+  if (want.length === 0 && candidates.every((c) => ownParams(c.params).length === 0)) return told;
   let pool = candidates.filter((c) => ownParams(c.params).length === want.length);
   if (pool.length === 0) {
     pool = candidates.filter((c) => {
@@ -45,10 +98,10 @@ export function implementingOverloads(
     });
     // An interface method read with no parameters where every overload takes some: a signature-only member the reading
     // states none of (`abstract member Find: int -> Car option`), so its count tells nothing.
-    if (pool.length === 0 && want.length === 0) return null;
+    if (pool.length === 0 && want.length === 0) return told;
   }
   const ifaceGenerics = new Set([...(ifaceTypeParams ?? []), ...(iface.typeParameterNames ?? [])]);
-  const keyOf = (t: string): string => (typeKey ? typeKey(t) : bareType(t));
+  const bindings = req.bindings;
   // A parameter written as exactly a placeholder the class binds (never one wrapping it, `[SwiftType]`) reads as the bound type.
   const bound = (t: string): string | undefined => {
     const name = spelled(t);
@@ -58,29 +111,8 @@ export function implementingOverloads(
     let best = -1;
     let out: FunctionInfo[] = [];
     for (const c of pool) {
-      const have = ownParams(c.params);
-      const implGenerics = new Set([...(implTypeParams ?? []), ...(c.typeParameterNames ?? [])]);
-      let score = 0;
-      let fits = true;
-      for (let i = 0; i < want.length && fits; i++) {
-        const b = have[i]?.type;
-        const w = want[i]!.type;
-        const a = (bind && w ? bound(w) : undefined) ?? w;
-        if (!a || !b) continue;
-        // The witness written through the alias name itself (`typealias Pad = Data; fit(_ pad: Pad)`) is the bound type
-        // in its closest spelling: it outranks an overload writing the bound type (`fit(spare: Data)`).
-        if (a !== w && spelled(b) === spelled(w!)) {
-          score += 3;
-          continue;
-        }
-        const placeholder = a === w && (ifaceGenerics.has(bareType(a)) || want[i]!.typeParameter);
-        // A type parameter on either side, bare or read as its bound (`Handle(TEvent e)` under `where TEvent : Event`), takes any.
-        if (placeholder || implGenerics.has(bareType(b)) || have[i]!.typeParameter) continue;
-        if (spelled(a) === spelled(b)) score += 2;
-        else if (keyOf(a) === keyOf(b)) score += 1;
-        else fits = false;
-      }
-      if (!fits) continue;
+      const score = scoreOf(iface, c, bind ? bound : undefined);
+      if (score < 0) continue;
       if (score > best) {
         best = score;
         out = [c];
@@ -91,6 +123,46 @@ export function implementingOverloads(
   const binds = !!bindings && want.some((p) => p.type && bound(p.type) !== undefined);
   const fit = rank(binds);
   return binds && fit.length === 0 ? rank(false) : fit;
+}
+
+/**
+ * How well an overload's parameters take an interface method's, position by position: -1 where a stated pair is keyed
+ * apart, else 2 per pair of one spelling and 1 per pair of one key. A type parameter on either side, bare or read as its
+ * bound (`Handle(TEvent e)` under `where TEvent : Event`), takes any. With `bound`, a placeholder the class binds reads
+ * as the bound type, and an overload writing the placeholder's own name there scores 3.
+ */
+function typeScore(
+  want: readonly ParamInfo[],
+  have: readonly ParamInfo[],
+  ifaceGenerics: ReadonlySet<string>,
+  implGenerics: ReadonlySet<string>,
+  keyOf: (t: string) => string,
+  bound?: (t: string) => string | undefined,
+): number {
+  let score = 0;
+  for (let i = 0; i < want.length; i++) {
+    const b = have[i]?.type;
+    const w = want[i]!.type;
+    const a = (bound && w ? bound(w) : undefined) ?? w;
+    if (!a || !b) continue;
+    // The witness written through the alias name itself (`typealias Pad = Data; fit(_ pad: Pad)`) is the bound type
+    // in its closest spelling: it outranks an overload writing the bound type (`fit(spare: Data)`).
+    if (a !== w && spelled(b) === spelled(w!)) {
+      score += 3;
+      continue;
+    }
+    const placeholder = a === w && (ifaceGenerics.has(bareType(a)) || want[i]!.typeParameter);
+    if (placeholder || implGenerics.has(bareType(b)) || have[i]!.typeParameter) continue;
+    if (spelled(a) === spelled(b)) score += 2;
+    else if (keyOf(a) === keyOf(b)) score += 1;
+    else return -1;
+  }
+  return score;
+}
+
+/** The labels a call writes for the parameters, in order (`argumentLabel ?? name`). */
+function labelsOf(params: readonly ParamInfo[]): string {
+  return ownParams(params).map((p) => p.argumentLabel ?? p.name).join(":");
 }
 
 /** The parameters a call passes: no receiver, no phantom constraint. */

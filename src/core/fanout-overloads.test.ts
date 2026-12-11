@@ -110,3 +110,109 @@ describe("implementingOverloads", () => {
     expect(implementingOverloads(method("save", 1), undefined, [method("save", 5, ["Car"]), method("save", 6, ["Garage"])], undefined, undefined)).toBeNull();
   });
 });
+
+describe("an overloaded requirement keeps the overloads that answer it", () => {
+  const labelled = (name: string, line: number, params: Array<[label: string | undefined, name: string, type: string]>): FunctionInfo =>
+    ({ ...method(name, line), params: params.map(([argumentLabel, n, type]) => ({ ...param(type, n), ...(argumentLabel ? { argumentLabel } : {}) })) });
+
+  it("where labels bind, a requirement reaches the overload of its labels alone", () => {
+    const proto = file("League/Mover.swift", [
+      cls("Mover", { kind: "interface", line: 1, endLine: 4, methods: [labelled("move", 2, [["to", "pitch", "Pitch"]]), labelled("move", 3, [["from", "pitch", "Pitch"]])] }),
+      cls("Fullback", { implements: ["Mover"], line: 5, endLine: 7, methods: [labelled("move", 6, [["to", "pitch", "Pitch"]])] }),
+      cls("Sweeper", { implements: ["Mover"], line: 8, endLine: 10, methods: [labelled("move", 9, [["from", "pitch", "Pitch"]])] }),
+      cls("Midfielder", { implements: ["Mover"], line: 11, endLine: 14, methods: [labelled("move", 12, [["to", "pitch", "Pitch"]]), labelled("move", 13, [["from", "pitch", "Pitch"]])] }),
+      // A namesake that names no requirement: no fan-out reaches it.
+      cls("Coach", { line: 15, endLine: 17, methods: [labelled("move", 16, [["to", "pitch", "Pitch"]])] }),
+    ], "swift");
+    expect(fanout([proto])).toEqual([
+      "Mover.move:2 -> Fullback.move:6",
+      "Mover.move:2 -> Midfielder.move:12",
+      "Mover.move:3 -> Midfielder.move:13",
+      "Mover.move:3 -> Sweeper.move:9",
+    ]);
+  });
+
+  it("a base class's overloads in an extension are read with its other parts of the file (real-repo FP)", () => {
+    const proto = file("League/Configurable.swift", [
+      cls("Configurable", { kind: "interface", line: 1, endLine: 4, methods: [labelled("configure", 2, [[undefined, "club", "Club"]]), labelled("configure", 3, [[undefined, "match", "Match"]])] }),
+    ], "swift");
+    const base = file("League/BaseCell.swift", [
+      cls("BaseCell", { line: 1, endLine: 2 }),
+      cls("BaseCell", { extension: true, line: 3, endLine: 5, methods: [labelled("configure", 4, [[undefined, "match", "Match"], [undefined, "kit", "Kit"]])] }),
+      cls("BaseCell", { extension: true, line: 6, endLine: 8, methods: [labelled("refresh", 7, [])] }),
+    ], "swift");
+    const cell = file("League/ClubCell.swift", [
+      cls("ClubCell", { extends: "BaseCell", implements: ["Configurable"], line: 1, endLine: 4, methods: [labelled("configure", 2, [[undefined, "match", "Match"]])] }),
+    ], "swift");
+    expect(fanout([proto, base, cell])).toEqual(["Configurable.configure:3 -> ClubCell.configure:2"]);
+  });
+
+  it("the one overload of a requirement's labels is its own though a type alias spells its types apart (real-repo FP)", () => {
+    const proto = file("League/TicketWriter.swift", [
+      cls("TicketWriter", { kind: "interface", line: 1, endLine: 4, methods: [
+        labelled("add", 2, [[undefined, "seat", "Seat"], [undefined, "completion", "@escaping TicketDone"]]),
+        labelled("add", 3, [[undefined, "seats", "[Seat]"], [undefined, "completion", "@escaping TicketDone"]]),
+      ] }),
+    ], "swift");
+    const impl = file("League/StandWriter.swift", [
+      cls("StandWriter", { implements: ["TicketWriter"], line: 1, endLine: 9, methods: [
+        labelled("add", 2, [[undefined, "seat", "Seat"], [undefined, "completion", "@escaping (TicketResult) -> Void"]]),
+        labelled("add", 5, [[undefined, "seats", "[Seat]"], [undefined, "completion", "@escaping (TicketResult) -> Void"]]),
+      ] }),
+    ], "swift");
+    expect(fanout([proto, impl])).toEqual(["TicketWriter.add:2 -> StandWriter.add:2", "TicketWriter.add:3 -> StandWriter.add:5"]);
+  });
+
+  it("an extension of the protocol later in its file is no requirement and hides none", () => {
+    const proto = file("League/Scorer.swift", [
+      cls("Scorer", { kind: "interface", line: 1, endLine: 3, methods: [labelled("score", 2, [[undefined, "goal", "Goal"]])] }),
+      cls("Scorer", { extension: true, line: 4, endLine: 7, methods: [labelled("score", 5, [[undefined, "goal", "Goal"], [undefined, "minute", "Int"]])] }),
+      cls("Striker", { implements: ["Scorer"], line: 8, endLine: 12, methods: [labelled("score", 9, [[undefined, "goal", "Goal"]]), labelled("score", 10, [[undefined, "goal", "Goal"], [undefined, "minute", "Int"]])] }),
+    ], "swift");
+    expect(fanout([proto])).toEqual(["Scorer.score:2 -> Striker.score:9"]);
+  });
+
+  it("a lone implementation answering another requirement of the name is that one's", () => {
+    const iface = file("league/Kicker.java", [cls("Kicker", { kind: "interface", methods: [method("kick", 3, ["Ball", "Foot"]), method("kick", 4, ["Ball"])] })]);
+    const winger = file("league/Winger.java", [cls("Winger", { implements: ["Kicker"], methods: [method("kick", 10, ["Ball"])] })]);
+    const keeper = file("league/Keeper.java", [cls("Keeper", { implements: ["Kicker"], methods: [method("kick", 10, ["Glove"])] })]);
+    // `kick(Glove)` answers neither requirement: it keeps the link a lone overload had.
+    expect(fanout([iface, winger, keeper])).toEqual(["Kicker.kick:3 -> Keeper.kick:10", "Kicker.kick:4 -> Winger.kick:10"]);
+  });
+
+  it("a lone override answering another abstract overload is that one's", () => {
+    const base = file("league/Gauge.java", [cls("Gauge", { abstract: true, methods: [
+      { ...method("setValue", 3, ["double"]), abstract: true }, { ...method("setValue", 4, ["String", "int"]), abstract: true },
+    ] })]);
+    const sub = file("league/SpeedGauge.java", [cls("SpeedGauge", { extends: "Gauge", methods: [method("setValue", 10, ["String", "int"])] })]);
+    expect(fanout([base, sub])).toEqual(["Gauge.setValue:4 -> SpeedGauge.setValue:10"]);
+  });
+
+  it("one implementation with an optional parameter answers every requirement its arity takes", () => {
+    const iface = file("league/whistle.ts", [cls("Whistle", { kind: "interface", methods: [method("blow", 2, ['"short"']), method("blow", 3, ['"long"', "number"])] })], "typescript");
+    const impl = file("league/referee.ts", [cls("Referee", { implements: ["Whistle"], methods: [
+      { ...method("blow", 8), params: [param("string", "kind"), { ...param("number", "times"), optional: true }] },
+    ] })], "typescript");
+    // Neither requirement rules the body out; the two links to one body fold into the row of the first.
+    expect(fanout([iface, impl])).toEqual(["Whistle.blow:2 -> Referee.blow:8"]);
+  });
+});
+
+describe("implementingOverloads with the requirement's context", () => {
+  it("labels rule out an overload; a sibling claims the overload this method does not fit", () => {
+    const to = { ...method("pass", 5, ["Player"]), params: [{ ...param("Player", "player"), argumentLabel: "to" }] };
+    const from = { ...method("pass", 6, ["Player"]), params: [{ ...param("Player", "player"), argumentLabel: "from" }] };
+    expect(implementingOverloads(to, undefined, [from], undefined, undefined, { labelsBind: true })).toEqual([]);
+    expect(implementingOverloads(to, undefined, [to, from], undefined, undefined, { labelsBind: true })?.map((m) => m.line)).toEqual([5]);
+    expect(implementingOverloads(method("kick", 1, ["Ball", "Foot"]), undefined, [method("kick", 5, ["Ball"])], undefined, undefined, { siblings: [method("kick", 2, ["Ball"])] })).toEqual([]);
+    expect(implementingOverloads(method("kick", 2, ["Ball"]), undefined, [method("kick", 5, ["Ball"])], undefined, undefined, { siblings: [method("kick", 1, ["Ball", "Foot"])] })).toBeNull();
+  });
+
+  it("the overload left once the siblings claim theirs is still compared: one of other types implements nothing (real-repo FP)", () => {
+    // `setSpeed(int)` beside `setSpeed(short)` and `setSpeed(byte)`; the class declares those two and `setSpeed(Number)`.
+    const fit = implementingOverloads(method("setSpeed", 1, ["int"]), undefined,
+      [method("setSpeed", 5, ["short"]), method("setSpeed", 6, ["byte"]), method("setSpeed", 7, ["Number"])], undefined, undefined,
+      { siblings: [method("setSpeed", 2, ["short"]), method("setSpeed", 3, ["byte"])] });
+    expect(fit).toEqual([]);
+  });
+});
