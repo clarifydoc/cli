@@ -123,8 +123,9 @@ constexpr gearbox::gearbox(int v) : lo_{v}, hi_{0} {}
 
 /**
  * A local or parameter named like a lowercase class but declared with another type (`gear_type gear;`,
- * `const basic_gear<P>& gear`) is that value: `gear.resize(n)` is no call of the class `gear`'s member. A local typed
- * as the class itself, and a call written through the class's path, still reach it. (real-repo FP)
+ * `const basic_gear<P>& gear`, `const garage::bench::gear& gear` through a class's member type) is that value:
+ * `gear.resize(n)` is no call of the class `gear`'s member. A local typed as the class itself, and a call written
+ * through the class's path, still reach it. (real-repo FP)
  */
 describe("a value named like a lowercase class", () => {
   it("links no member of the class through a local or parameter of another type", async () => {
@@ -185,6 +186,16 @@ int measure(const basic_gear<Protocol>& gear)
   gear.resize(1);
   return 0;
 }
+class bench
+{
+public:
+  typedef basic_gear<bench> gear;
+};
+int fit(const garage::bench::gear& gear)
+{
+  gear.resize(4);
+  return 0;
+}
 } // namespace garage
 `,
     });
@@ -192,6 +203,60 @@ int measure(const basic_gear<Protocol>& gear)
       const rows = summary.symbolLinks.filter((l) => l.sourceFile === "garage/box_service.hpp" && l.callName.startsWith("gear."))
         .map((l) => `${l.sourceLine} ${l.callName} -> ${l.targetSymbol}`).sort();
       expect(rows).toEqual(["12 gear.make -> gear.make", "18 gear.resize -> gear.resize"]);
+    } finally {
+      await done();
+    }
+  });
+
+  it("types no parameter written through a class's member type as a namesake class of another namespace", async () => {
+    const { summary, done } = await scanFiles({
+      "garage/gear.hpp": `namespace garage {
+namespace detail {
+class gear
+{
+public:
+  int teeth() const { return 1; }
+};
+class rack
+{
+public:
+  int teeth() const { return 2; }
+};
+} // namespace detail
+} // namespace garage
+`,
+      "garage/bench.hpp": `#include "garage/gear.hpp"
+namespace garage {
+template <typename Owner>
+class basic_gear
+{
+public:
+  int teeth() const { return 0; }
+};
+class bench
+{
+public:
+  typedef basic_gear<bench> gear;
+};
+} // namespace garage
+`,
+      "garage/fitter.hpp": `#include "garage/bench.hpp"
+class fitter
+{
+public:
+  fitter(const garage::bench::gear& gear)
+  {
+    count_ = gear.teeth();
+  }
+private:
+  int count_;
+};
+`,
+    });
+    try {
+      const rows = summary.symbolLinks.filter((l) => l.sourceFile === "garage/fitter.hpp" && l.callName === "gear.teeth")
+        .map((l) => `${l.callName} -> ${l.targetFile}:${l.targetSymbol}`);
+      expect(rows.filter((r) => r.includes("garage/gear.hpp"))).toEqual([]);
     } finally {
       await done();
     }

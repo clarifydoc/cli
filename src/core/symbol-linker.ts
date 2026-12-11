@@ -6253,11 +6253,24 @@ function lastIdentifier(text: string): string {
 }
 
 /**
+ * Whether the caller's parameter `name` has a type written through a path (`const garage::bench::gear&`, a class's member
+ * type) that names no project class of its last name, where the project declares classes of that name in namespaces:
+ * a value of another type, whatever namesake class the last name has.
+ */
+function paramTypedThroughForeignPath(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
+  const param = findEnclosingCallable(ctx, analysis, sourceSymbol)?.params.find((p) => p.name === name);
+  const leaf = param?.typeAsWritten && param.type ? receiverTypeName(param.type, analysis.language) : null;
+  const path = leaf ? writtenTypePath(param!.typeAsWritten, leaf, analysis.language) : null;
+  return !!path && namespacedTypeRef(ctx, path, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol)) === null;
+}
+
+/**
  * Whether the caller's own callable binds `name` as a parameter or local of another type: where a manifest's
  * `bareMemberReceivers` is set, that binding is the head of a qualified call before a class of the name is
  * (`var Audio = factory.Make(); Audio.Click()` is a call on the local, never on a project class `Audio`). A binding
  * typed as the head itself leaves the call to the class, as for a member. Without it, only a binding whose stated type
- * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`).
+ * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`), or a parameter
+ * whose type is written through a path naming no class of its name.
  */
 function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
   const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
@@ -6269,7 +6282,10 @@ function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSym
       const leaf = type ? lastIdentifier((receiverTypeName(type, lang) || type).replace(/<.*$/s, "")) : "";
       return !!leaf && leaf !== name;
     };
-    return fn.params.some((p) => p.name === name && other(p.type)) || !!fn.localTypes?.some((l) => l.name === name && other(l.type));
+    // A parameter whose type is written through a path that names no class of its name (`const garage::Pit::bay& bay`
+    // beside a class `bay` of another namespace) is a value of that other type.
+    return fn.params.some((p) => p.name === name && other(p.type)) || paramTypedThroughForeignPath(ctx, analysis, sourceSymbol, name)
+      || !!fn.localTypes?.some((l) => l.name === name && other(l.type));
   }
   const typed = (type: string | null | undefined): boolean => !type || (receiverTypeName(type, lang) || type) !== name;
   return fn.params.some((p) => p.name === name && typed(p.type)) || !!fn.localTypes?.some((l) => l.name === name && typed(l.type)) || !!fn.untypedLocals?.includes(name);
@@ -10538,7 +10554,10 @@ function resolveCallToDefinitionBody(
         // library type: the head's type says nothing against a member a project extension of a library type declares.
         const libraryHeadChain = parts.length > 2 && !call.receiverType && !chainType && declared !== null && !declEntry &&
           !!tgtClass && libraryTypePart(ctx, entry.file, tgtClass) && libraryPartFits(ctx, entry.file, tgtClass, entry.def.name.slice(entry.def.name.lastIndexOf(".") + 1), callFit(call));
-        const contradicted = foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || libraryPackageClass || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
+        // A receiver parameter typed through a path naming no class of its type's name (`const garage::bench::gear& g`)
+        // is a value of that other type: a namesake class's unique member is coincidence.
+        const foreignPathParam = parts.length === 2 && !call.receiverType && paramTypedThroughForeignPath(ctx, analysis, sourceSymbol, head);
+        const contradicted = foreignPathParam || foreignModule || (libraryDeclared && !cutHeadHoldsTarget && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) || evidenceRefused || libraryClassHead || importedLibraryType || qualifiedAway || libraryPackageClass || (classHead && head !== tgtClass && !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`)) ||
           !libraryHeadChain && declared !== null && declared !== tgtClass && !declaredNamesOwner(ctx, declared, entry.file, entry.def.name) &&
           !(declEntry && declEntry.count === 1 && declEntry.file === entry.file) &&
           !ctx.extensionMethods.has(`${entry.file}\0${entry.def.name}`) &&
@@ -15157,7 +15176,9 @@ function scopedNameUncached(
       ? { typeName: classKeyIn(analysis.classes, ownClass), typeFile: sourceFile }
       : typeName
       ? nestedTypeRef(ctx, consumer, typeName, sourceFile) ??
-        typeRefFor(ctx, typeName, sourceFile, analysis.projectId, () => namespaceScope(ctx, analysis, sourceSymbol), declared.type)
+        // A parameter's type as written keeps the path `type` drops (`const garage::Pit::bay&` → `bay`): a namesake
+        // declared in another namespace is not what that path names.
+        typeRefFor(ctx, typeName, sourceFile, analysis.projectId, () => namespaceScope(ctx, analysis, sourceSymbol), param?.typeAsWritten ?? declared.type)
       : null;
     // A bare constant (`t = Table.new` inside `module Garage`) naming one of two classes of its file: the declaration
     // the namespaces open around the method reach; a method sits in the same namespaces as every call it holds.
