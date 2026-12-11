@@ -118,9 +118,9 @@ export function readCpp(source: string, macros?: BuildMacros, variant?: string, 
   // final: the default's second try as C would only repeat that reading.
   if (variant === "c-first") {
     const asC = readC(source, macros, undefined, absolutePath, includeDirs);
-    return asC.syntaxErrors === 0 ? asC : withReads(readWithBranches(blankRawStrings(normalizeSource(source)), true, read, macros), asC);
+    return asC.syntaxErrors === 0 ? asC : withReads(readWithBranches(unwrapMinMaxNames(blankRawStrings(normalizeSource(source))), true, read, macros), asC);
   }
-  const text = blankRawStrings(normalizeSource(source));
+  const text = unwrapMinMaxNames(blankRawStrings(normalizeSource(source)));
   const parsed = readWithBranches(text, true, read, macros);
   if (parsed.syntaxErrors === 0) return parsed;
   if (REFLECTION_MARK.test(text)) {
@@ -203,6 +203,20 @@ export function blankRawStrings(text: string): string {
     at = end;
   }
   return out + text.slice(at);
+}
+
+/** `(min)` or `(max)` right after a name or a template's `>` and before an argument list. */
+const PARENTHESIZED_MIN_MAX = /([\w>])\((min|max)\)(?=[ \t]*\()/g;
+
+/**
+ * `static constexpr Gearbox (max)() {`: a declarator name parenthesized so a `max` macro cannot expand there, which the
+ * grammar reads as a construction of `Gearbox` and refuses, leaving the whole file to the patterns. The parentheses
+ * become spaces (lines and columns stay the file's). Only `min` and `max` are unwrapped, the names the idiom guards:
+ * a call handing the one argument `max` whose result is called (`pick(max)(x)`) would read as `pick max (x)`.
+ */
+export function unwrapMinMaxNames(text: string): string {
+  if (!text.includes("(min)") && !text.includes("(max)")) return text;
+  return text.replace(PARENTHESIZED_MIN_MAX, (_m, before: string, name: string) => `${before} ${name} `);
 }
 
 /** An operator expression read as a call on its left operand, whose class may have no such member. */
