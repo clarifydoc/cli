@@ -247,7 +247,16 @@ export function synthesizeApiRouteSymbolLinks(
 
   const out: SymbolLink[] = [];
   // One trace edge per subclass a fanned-out base request was resolved for.
-  const hops = links.flatMap((l): Array<ApiRouteLink & { viaSubclass?: string }> => (l.viaSubclasses?.length ? l.viaSubclasses.map((v) => ({ ...l, viaSubclass: v })) : [l]));
+  // A subclass the hop cannot pin to one class (its name is two test callbacks' own classes) would start on the base
+  // method every subclass shares: where another subclass of the link pins, that one carries the edge alone.
+  const hops = links.flatMap((l): Array<ApiRouteLink & { viaSubclass?: string }> => {
+    if (!l.viaSubclasses?.length) return [l];
+    const all = l.viaSubclasses.map((v) => ({ ...l, viaSubclass: v }));
+    if (all.length === 1) return all;
+    const src = innermostAt(spansFor(l.source), l.sourceLine);
+    const pinned = src ? all.filter((h) => subclassMember(h, src.symbol)) : [];
+    return pinned.length > 0 ? pinned : all;
+  });
   for (const link of hops) {
     if (link.confidence === "AMBIGUOUS" && !link.variant) continue;
 

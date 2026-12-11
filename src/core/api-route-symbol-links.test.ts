@@ -197,6 +197,30 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     expect([other.targetSymbol, "viaType" in other]).toEqual(["BaseCRUDAPI.createOne", false]);
   });
 
+  it("starts no edge on the shared base method for a subclass it cannot pin while another subclass's edge starts on its own", () => {
+    // Two test callbacks each declare `class GuestClubAPI extends ClubAPI`: the name is no one class, and the base
+    // method is every subclass's, so the subclass that resolves carries the edge alone.
+    const base = fa("web/api/base.ts", { classes: [{ name: "BaseCRUDAPI", methods: [fn("getAll", 5, 8)], line: 1 }] } as any);
+    const clubs = fa("web/api/clubs.ts", { classes: [{ name: "ClubAPI", methods: [], line: 3 }] } as any);
+    const guests = fa("web/api/clubs.test.ts", { classes: [{ name: "GuestClubAPI", methods: [], line: 4 }, { name: "GuestClubAPI", methods: [], line: 12 }] } as any);
+    const lone = fa("web/api/referees.ts", { classes: [{ name: "RefereeAPI", methods: [], line: 2 }] } as any);
+    const lone2 = fa("web/api/referees-v2.ts", { classes: [{ name: "RefereeAPI", methods: [], line: 2 }] } as any);
+    const backend = fa("srv/clubs.py", { classes: [{ name: "Clubs", methods: [fn("list", 10, 20)] }] } as any);
+    const backend2 = fa("srv/referees.py", { classes: [{ name: "Referees", methods: [fn("list", 10, 20)] }] } as any);
+    const http = synthesizeApiRouteSymbolLinks(
+      [
+        link({ source: "web/api/base.ts", sourceLine: 6, target: "srv/clubs.py", targetLine: 12, handler: "list", routePath: "/api/clubs", viaSubclasses: ["ClubAPI", "GuestClubAPI"] }),
+        link({ source: "web/api/base.ts", sourceLine: 6, target: "srv/referees.py", targetLine: 12, handler: "list", routePath: "/api/referees", viaSubclasses: ["RefereeAPI"] }),
+      ],
+      [base, clubs, guests, lone, lone2, backend, backend2],
+    );
+    // A request no subclass of it pins at all still starts where it is written.
+    expect(http.map((l) => `${l.sourceFile}::${l.sourceSymbol} → ${l.targetFile}`)).toEqual([
+      "web/api/clubs.ts::ClubAPI.getAll → srv/clubs.py",
+      "web/api/base.ts::BaseCRUDAPI.getAll → srv/referees.py",
+    ]);
+  });
+
   it("lists a call once when two subclasses reached its inherited method and neither has a request of its own", () => {
     const base = {
       sourceFile: "web/Club.vue", sourceSymbol: "load", sourceLine: 9, callName: "api.getAll",
