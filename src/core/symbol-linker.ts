@@ -918,7 +918,23 @@ export function buildSymbolLinks(
     const q = entry.ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
     return q === link.sourceSymbol ? "" : q;
   };
+  /**
+   * `self.init(…)` written in the very initializer it would reach: a constructor delegating to itself never returns, so
+   * the call is another initializer's (a library type's memberwise one where the project only extends the type).
+   */
+  const delegatesToItself = (link: SymbolLink): boolean => {
+    if (link.sourceFile !== link.targetFile) return false;
+    const dot = link.callName.indexOf(".");
+    if (dot <= 0 || !SELF_HEADS.has(link.callName.slice(0, dot)) || link.callName.includes(".", dot + 1)) return false;
+    const target = link.targetSymbol.replace(/\(.*$/s, "");
+    const cut = target.lastIndexOf(".");
+    if (cut <= 0 || target.slice(cut + 1) !== link.callName.slice(dot + 1)) return false;
+    const cls = ctx.classAt.get(memberKey(link.targetFile, target.slice(0, cut)));
+    const own = cls?.methods.find((m) => m.line === link.targetLine);
+    return !!cls && !!own && own.line <= link.sourceLine && link.sourceLine <= own.endLine && (own.isConstructor === true || isConstructor(own, cls));
+  };
   for (const link of links) {
+    if (delegatesToItself(link)) continue;
     // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
     const pinned = overloaded.has(link) || twinTarget(link);
