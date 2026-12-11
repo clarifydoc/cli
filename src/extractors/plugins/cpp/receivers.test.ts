@@ -201,6 +201,17 @@ class Garage {
     expect(read(src, "garage.h").classes.map((c) => `${c.name}(${c.properties.map((p) => `${p.name}:${p.type}`).join(",")})`)).toEqual(["Garage(car_:Car,lift_:Lift)"]);
   });
 
+  it("reads a field whose declaration starts with an alignment specifier", () => {
+    const src = `#pragma once
+class Garage {
+ private:
+  alignas(8) detail::Lift& lift_;
+  alignas(Car) static Car spare_;
+};
+`;
+    expect(read(src, "garage.h").classes.map((c) => `${c.name}(${c.properties.map((p) => `${p.name}:${p.type}${p.isStatic ? ":static" : ""}`).join(",")})`)).toEqual(["Garage(lift_:detail::Lift,spare_:Car:static)"]);
+  });
+
   it("types a local built by a call through what the call makes", () => {
     const src = `#include "coach.h"
 void pick() {

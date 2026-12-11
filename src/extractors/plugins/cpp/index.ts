@@ -578,7 +578,8 @@ export const cppSpec: RegexLangSpec = {
     {
       // An annotation macro may follow the declarator: `Coach coach_ GUARDED_BY(mu_);`.
       // A trailing comment may follow it: `Version* current_;  // == dummy_versions_.prev_`.
-      pattern: /^\s+(?:mutable\s+|static\s+|const\s+)*((?:struct\s+|class\s+|enum\s+)?[\w:<>,*&\s]+?)[\s*&]+([a-zA-Z_]\w*)\s*(?:\[[^\]]*\])?(?:\s+[A-Z][A-Z0-9_]+(?:\s*\([^()]*\))?)*\s*(?:=\s*[^;]+)?\s*;\s*(?:\/\/.*|\/\*.*\*\/\s*)?$/,
+      // An alignment specifier may lead it: `alignas(8) detail::Lift& lift_;`.
+      pattern: /^\s+(?:alignas\s*\([^()]*\)\s*)?(?:mutable\s+|static\s+|const\s+)*((?:struct\s+|class\s+|enum\s+)?[\w:<>,*&\s]+?)[\s*&]+([a-zA-Z_]\w*)\s*(?:\[[^\]]*\])?(?:\s+[A-Z][A-Z0-9_]+(?:\s*\([^()]*\))?)*\s*(?:=\s*[^;]+)?\s*;\s*(?:\/\/.*|\/\*.*\*\/\s*)?$/,
       build: (m): PropertyInfo | null => {
         const rawType = m[1]!.trim();
         const name = m[2]!;
@@ -593,8 +594,8 @@ export const cppSpec: RegexLangSpec = {
           name,
           type: stripCppType(rawType),
           visibility: "public",
-          isStatic: /^\s*static\b/.test(m.input ?? ""),
-          isReadonly: /^\s*(?:[\w\s]*\s)?const\b/.test(m.input ?? ""),
+          isStatic: /^\s*(?:alignas\s*\([^()]*\)\s*)?static\b/.test(m.input ?? ""),
+          isReadonly: /^\s*(?:alignas\s*\([^()]*\)\s*)?(?:[\w\s]*\s)?const\b/.test(m.input ?? ""),
           ...(pointer ? { pointer: true as const } : {}),
         };
       },
