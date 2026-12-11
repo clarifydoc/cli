@@ -89,21 +89,21 @@ describe("implementingOverloads", () => {
 
   it("a placeholder the implementing class binds by a member alias takes only the bound type", () => {
     const overloads = [method("lower", 5, ["Data"]), method("lower", 6, ["String"])];
-    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { Kit: "Data" })?.map((m) => m.line)).toEqual([5]);
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { bindings: { Kit: "Data" } })?.map((m) => m.line)).toEqual([5]);
     // Unbound, the placeholder takes any; bound to a type no overload writes, it still takes any rather than none.
     expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined)?.map((m) => m.line)).toEqual([5, 6]);
-    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { Kit: "Bytes" })?.map((m) => m.line)).toEqual([5, 6]);
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { bindings: { Kit: "Bytes" } })?.map((m) => m.line)).toEqual([5, 6]);
     // An alias of a name that is no placeholder of the interface binds nothing.
-    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { Boot: "Data" })?.map((m) => m.line)).toEqual([5, 6]);
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], overloads, undefined, undefined, { bindings: { Boot: "Data" } })?.map((m) => m.line)).toEqual([5, 6]);
   });
 
   it("an overload written as the bound placeholder itself is the closest witness", () => {
     // `typealias Kit = Data; func lower(_ v: Kit)` beside `lower(_ v: String)`: the alias spelling fits, the other type does not.
     const spelledAsAlias = [method("lower", 5, ["Kit"]), method("lower", 6, ["String"])];
-    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], spelledAsAlias, undefined, undefined, { Kit: "Data" })?.map((m) => m.line)).toEqual([5]);
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], spelledAsAlias, undefined, undefined, { bindings: { Kit: "Data" } })?.map((m) => m.line)).toEqual([5]);
     // Beside an overload that writes the bound type itself, the alias spelling is still the closer one.
     const besideBound = [method("lower", 5, ["Kit"]), method("lower", 6, ["Data"])];
-    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], besideBound, undefined, undefined, { Kit: "Data" })?.map((m) => m.line)).toEqual([5]);
+    expect(implementingOverloads(method("lower", 1, ["Kit"]), ["Kit"], besideBound, undefined, undefined, { bindings: { Kit: "Data" } })?.map((m) => m.line)).toEqual([5]);
   });
 
   it("nothing tells when the interface method states no parameters and every overload takes some", () => {
