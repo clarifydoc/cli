@@ -120,3 +120,80 @@ constexpr gearbox::gearbox(int v) : lo_{v}, hi_{0} {}
     }
   });
 });
+
+/**
+ * A local or parameter named like a lowercase class but declared with another type (`gear_type gear;`,
+ * `const basic_gear<P>& gear`) is that value: `gear.resize(n)` is no call of the class `gear`'s member. A local typed
+ * as the class itself, and a call written through the class's path, still reach it. (real-repo FP)
+ */
+describe("a value named like a lowercase class", () => {
+  it("links no member of the class through a local or parameter of another type", async () => {
+    const { summary, done } = await scanFiles({
+      "garage/gear.hpp": `namespace garage {
+namespace detail {
+class gear
+{
+public:
+  gear();
+  void resize(int teeth);
+  static gear make();
+};
+} // namespace detail
+} // namespace garage
+`,
+      "garage/impl/gear.ipp": `#include "garage/gear.hpp"
+namespace garage {
+namespace detail {
+gear::gear()
+{
+}
+
+void gear::resize(int teeth)
+{
+}
+
+gear gear::make()
+{
+  return gear();
+}
+} // namespace detail
+} // namespace garage
+`,
+      "garage/box_service.hpp": `#include "garage/gear.hpp"
+namespace garage {
+template <typename Protocol>
+class box_service
+{
+public:
+  typedef typename Protocol::gear gear_type;
+  gear_type local_gear() const
+  {
+    gear_type gear;
+    gear.resize(3);
+    detail::gear::make();
+    return gear;
+  }
+  void own_gear() const
+  {
+    detail::gear gear;
+    gear.resize(2);
+  }
+};
+template <typename Protocol>
+int measure(const basic_gear<Protocol>& gear)
+{
+  gear.resize(1);
+  return 0;
+}
+} // namespace garage
+`,
+    });
+    try {
+      const rows = summary.symbolLinks.filter((l) => l.sourceFile === "garage/box_service.hpp" && l.callName.startsWith("gear."))
+        .map((l) => `${l.sourceLine} ${l.callName} -> ${l.targetSymbol}`).sort();
+      expect(rows).toEqual(["12 gear.make -> gear.make", "18 gear.resize -> gear.resize"]);
+    } finally {
+      await done();
+    }
+  });
+});

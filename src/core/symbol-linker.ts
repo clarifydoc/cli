@@ -6227,17 +6227,34 @@ function ownMemberOfOtherType(ctx: LinkContext, analysis: FileAnalysis, sourceSy
   return false;
 }
 
+/** The last identifier written in `text` (`const basic_gear&` → `basic_gear`); "" for none. */
+function lastIdentifier(text: string): string {
+  let end = text.length;
+  while (end > 0 && !/[\w$]/.test(text[end - 1]!)) end--;
+  let start = end;
+  while (start > 0 && /[\w$]/.test(text[start - 1]!)) start--;
+  return text.slice(start, end);
+}
+
 /**
  * Whether the caller's own callable binds `name` as a parameter or local of another type: where a manifest's
  * `bareMemberReceivers` is set, that binding is the head of a qualified call before a class of the name is
  * (`var Audio = factory.Make(); Audio.Click()` is a call on the local, never on a project class `Audio`). A binding
- * typed as the head itself leaves the call to the class, as for a member.
+ * typed as the head itself leaves the call to the class, as for a member. Without it, only a binding whose stated type
+ * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`).
  */
 function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
-  if (!pluginFor(analysis.language)?.bareMemberReceivers) return false;
   const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (!fn) return false;
   const lang = analysis.language as Language;
+  if (!pluginFor(analysis.language)?.bareMemberReceivers) {
+    // Elsewhere only a binding whose stated type ends in another name (`gear_type gear;`, `const basic_gear<P>& gear`).
+    const other = (type: string | null | undefined): boolean => {
+      const leaf = type ? lastIdentifier((receiverTypeName(type, lang) || type).replace(/<.*$/s, "")) : "";
+      return !!leaf && leaf !== name;
+    };
+    return fn.params.some((p) => p.name === name && other(p.type)) || !!fn.localTypes?.some((l) => l.name === name && other(l.type));
+  }
   const typed = (type: string | null | undefined): boolean => !type || (receiverTypeName(type, lang) || type) !== name;
   return fn.params.some((p) => p.name === name && typed(p.type)) || !!fn.localTypes?.some((l) => l.name === name && typed(l.type)) || !!fn.untypedLocals?.includes(name);
 }
