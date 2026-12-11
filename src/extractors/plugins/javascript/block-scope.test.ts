@@ -350,3 +350,46 @@ export function withReplay(Base) { return class extends Base { run() { return su
     }
   });
 });
+
+/**
+ * `super.x()` in a class expression over a built-in (`class extends window.Engine`) reaches no class another file
+ * declares inside a function: a function's own class is no base outside that function. (real-repo FP)
+ */
+describe("a super call never guesses another file's function-local class", () => {
+  it("links no member of a class a test callback declares", async () => {
+    const { summary: s, done: end } = await scan({
+      "garage.test.ts": `import { Motor } from "./motor";
+it("starts the engine", () => {
+  class Engine extends Motor {
+    ignite = () => new Promise<void>((done) => done());
+  }
+  return new Engine();
+});
+it("stops the engine", () => {
+  class Engine extends Motor {
+    stop = () => 2;
+  }
+  return new Engine();
+});
+`,
+      "motor.ts": "export class Motor { idle() { return 0; } }\n",
+      "pit.spec.ts": `import { test } from "@playwright/test";
+test("ignites on the grid", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Original = window.Engine;
+    window.Engine = class extends Original {
+      override async ignite() {
+        await Promise.all([super.ignite()]);
+      }
+    };
+  });
+});
+`,
+    });
+    try {
+      expect(s.symbolLinks.filter((l) => l.callName === "super.ignite").map((l) => `${l.targetFile}:${l.targetSymbol}`)).toEqual([]);
+    } finally {
+      await end();
+    }
+  });
+});

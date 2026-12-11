@@ -1923,6 +1923,19 @@ function heldTwinClasses(analysis: FileAnalysis, twins: ReadonlySet<string>): Ma
   return out;
 }
 
+/**
+ * Whether the narrowest class of `file` holding `line` is a function's own (`classHolder`) that a call at `callLine`
+ * of `callFile` sits outside of: no name reaches that class from there.
+ */
+function functionOwnClassAt(ctx: LinkContext, file: string, line: number, callFile: string, callLine: number): boolean {
+  const a = ctx.analysisAt.get(file);
+  if (!a) return false;
+  let cls: ClassInfo | undefined;
+  for (const c of a.classes) if (c.line <= line && c.endLine >= line && (!cls || c.endLine - c.line < cls.endLine - cls.line)) cls = c;
+  const holder = cls && classHolder(a, cls);
+  return !!holder && (callFile !== file || callLine < holder.line || callLine > holder.endLine);
+}
+
 /** The narrowest function or method of the file whose lines strictly hold `cls`'s (it starts before or ends after it). */
 function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | undefined {
   let out: FunctionInfo | undefined;
@@ -10411,7 +10424,9 @@ function resolveCallToDefinitionBody(
         !(entry.def.name.includes(".") && ctx.classAt.get(memberKey(entry.file, entry.def.name.split(".")[0]!))?.fileLocal) &&
         // A private method is its class's own (and its companion's, in its file): another file's call of the name is coincidence
         // — unless that file declares the class too (a C# partial class).
-        !(entry.def.privateMember && entry.def.name.includes(".") && !ctx.classAt.has(memberKey(sourceFile, entry.def.name.split(".")[0]!)))) {
+        !(entry.def.privateMember && entry.def.name.includes(".") && !ctx.classAt.has(memberKey(sourceFile, entry.def.name.split(".")[0]!))) &&
+        // `super.x()` reaches a base: a class a function declares is no base outside that function.
+        !(head === "super" && entry.def.name.includes(".") && functionOwnClassAt(ctx, entry.file, entry.def.line, sourceFile, call.line))) {
         // Receiver-type contradiction veto: when the receiver's DECLARED type
         // is known (typed local / parameter / field) and names neither the
         // candidate's class nor its file, the unique-name match is coincidence
