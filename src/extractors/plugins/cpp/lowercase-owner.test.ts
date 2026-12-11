@@ -71,3 +71,52 @@ void tally::reset() {}
     expect(body!.classes.map((c) => [c.name, c.methods.map((m) => m.name)])).toEqual([["tally", ["tally"]]]);
   });
 });
+
+/**
+ * A class head split across preprocessor lines (`class` / `#if …` / `alignas(16)` / `#endif` / `gearbox {`) is the
+ * class's declaration: its out-of-line members join it, and a construction links the class there, never a stub placed
+ * on the first member written below. (real-repo FP)
+ */
+describe("a class head split by preprocessor lines", () => {
+  const GEARBOX = `namespace garage {
+class
+#if defined(FAST_GEARS)
+    alignas(16)
+#endif  // FAST_GEARS
+        gearbox {
+ public:
+  gearbox() = default;
+  constexpr gearbox(int v);
+  constexpr gearbox(long high, long low);
+  gearbox& operator=(int v);
+ private:
+  long lo_;
+  long hi_;
+};
+
+constexpr gearbox MakeGearbox(long high, long low) {
+  return gearbox((high), (low));
+}
+
+inline gearbox& gearbox::operator=(int v) { return *this = gearbox(v); }
+
+constexpr gearbox::gearbox(long high, long low) : lo_{low}, hi_{high} {}
+
+constexpr gearbox::gearbox(int v) : lo_{v}, hi_{0} {}
+}  // namespace garage
+`;
+  it("reads the class at its `class` line", async () => {
+    const [a] = await analyzeEach({ "gearbox.hpp": GEARBOX }, { language: "cpp" });
+    expect(a!.classes.map((c) => [c.name, c.line, !!c.extension])).toEqual([["gearbox", 2, false]]);
+  });
+  it("links a construction to the class or a constructor, never the operator's line", async () => {
+    const { summary, done } = await scanFiles({ "gearbox.hpp": GEARBOX });
+    try {
+      const at = summary.symbolLinks.filter((l) => l.callName === "gearbox").map((l) => `${l.sourceLine}->${l.targetLine}`);
+      expect(at.length).toBe(2);
+      expect(at.every((t) => !t.endsWith("->20"))).toBe(true);
+    } finally {
+      await done();
+    }
+  });
+});

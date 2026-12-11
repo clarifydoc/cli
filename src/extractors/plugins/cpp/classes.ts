@@ -73,7 +73,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   const { lines, opened } = unwrapOneLineNamespaces(sourceLines);
   // `class Slice;` only says a class exists: its declaration is the header defining it, which a forward declaration
   // in every header that names it must not stand in for.
-  const classes = extractClassesWithSpec(withoutSplitTemplateHeads(lines), spec).filter((cls) => !FORWARD_DECLARATION.test(lines[cls.line - 1] ?? "") && !USES_A_TYPE.test(lines[cls.line - 1] ?? ""));
+  const classes = extractClassesWithSpec(withoutSplitClassHeads(withoutSplitTemplateHeads(lines)), spec).filter((cls) => !FORWARD_DECLARATION.test(lines[cls.line - 1] ?? "") && !USES_A_TYPE.test(lines[cls.line - 1] ?? ""));
   for (const cls of classes) {
     addPureVirtualMethods(lines, cls, spec);
     const refused = deletedTemporaryConstructors(lines, cls);
@@ -414,6 +414,45 @@ function ownTemplateHead(lines: readonly string[], heads: readonly TemplateHead[
   if (head.endLine === fn.line && at <= head.closeColumn) return undefined;
   const between = head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
   return /[;{}]/.test(between) ? undefined : head;
+}
+
+/**
+ * A class head whose keyword stands alone on its line and whose name follows only preprocessor and attribute lines
+ * (`class` / `#if defined(FAST)` / `alignas(16)` / `#endif` / `gearbox {`), read as one head on the keyword's line:
+ * the keyword line gets the name, the lines between go blank and the name line keeps what follows the name.
+ */
+function withoutSplitClassHeads(lines: readonly string[]): string[] {
+  let out: string[] | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const keyword = lines[i]!.trim();
+    if (keyword !== "class" && keyword !== "struct") continue;
+    let j = i + 1;
+    let filler = 0;
+    while (j < lines.length && j - i <= SPLIT_HEAD_FILLER_MAX && splitHeadFiller(lines[j]!.trim())) { j++; filler++; }
+    const name = filler > 0 && j < lines.length ? SPLIT_HEAD_NAME.exec(lines[j]!.trim()) : null;
+    if (!name || CLASS_HEAD_KEYWORDS.has(name[1]!)) continue;
+    out ??= [...lines];
+    out[i] = `${lines[i]!.trimEnd()} ${name[1]}`;
+    for (let k = i + 1; k < j; k++) out[k] = " ".repeat(lines[k]!.length);
+    const row = lines[j]!;
+    const end = row.indexOf(name[1]!) + name[1]!.length;
+    out[j] = " ".repeat(end) + row.slice(end);
+    i = j;
+  }
+  return out ?? (lines as string[]);
+}
+
+/** The most lines a split class head may hold between its keyword and its name. */
+const SPLIT_HEAD_FILLER_MAX = 8;
+/** A name line of a split class head (trimmed): the name, then nothing, a base list or the body's brace. */
+const SPLIT_HEAD_NAME = /^([A-Za-z_]\w*)(?:\s*(?:final\s*)?[:{].*)?$/;
+/** Words that may follow a lone `class` keyword but name no class. */
+const CLASS_HEAD_KEYWORDS: ReadonlySet<string> = new Set(["final", "public", "private", "protected", "alignas", "template"]);
+
+/** A trimmed line that may stand between a split head's keyword and its name: a preprocessor line or an attribute. */
+function splitHeadFiller(text: string): boolean {
+  if (text.startsWith("#")) return true;
+  return /^(?:alignas\s*\([^()]*(?:\([^()]*\)[^()]*)*\)|\[\[[^\]]*\]\]|__declspec\s*\([^()]*\)|[A-Z][A-Z0-9_]+(?:\s*\([^()]*\))?)$/.test(text);
 }
 
 /**
