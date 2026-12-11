@@ -7312,12 +7312,16 @@ function buildMemberTypes(
         for (const prop of partner.cls.properties) if (!factoryOfProject(prop)) add(prop.name, prop.type, prop.qualifier, false, a.filePath, partner.a, undefined, partner.cls);
       }
       // A part that only extends a class declared elsewhere (C++ bodies in a `.cc`, the class in its header):
-      // the declaration's fields are the part's own — the one declaration of that name in the sub-project.
+      // the declaration's fields are the part's own — the one declaration of that name in the sub-project, else the
+      // one closest to the part by directory (a second copy of the tree declares the class again).
       if (cls.extension && typesSpanFiles(a.language)) {
         const decls = declarationCandidates(declAt, cls.name, inSpace(classToFiles.get(cls.name) ?? [], a.filePath), "declared").filter((f) =>
           f !== a.filePath && analysisOf.get(f)?.projectId === a.projectId);
-        const decl = decls.length === 1 ? declAt.get(memberKey(decls[0]!, cls.name)) : undefined;
-        for (const prop of decl?.properties ?? []) add(prop.name, prop.type, prop.qualifier, false, decls[0], analysisOf.get(decls[0]!) ?? a, undefined, decl);
+        const declFile = decls.length > 1
+          ? pickDefinition(cls.name, decls, a.filePath, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(a.filePath).has(f))
+          : decls[0];
+        const decl = declFile ? declAt.get(memberKey(declFile, cls.name)) : undefined;
+        for (const prop of decl?.properties ?? []) add(prop.name, prop.type, prop.qualifier, false, declFile, analysisOf.get(declFile!) ?? a, undefined, decl);
       }
 
       // Base classes as located from the class that names them (its import,
