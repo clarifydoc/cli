@@ -2161,6 +2161,12 @@ export interface LanguagePluginManifest {
    */
   constructorNames?: readonly string[];
   /**
+   * A `self.<constructor>(…)` call inside an initializer hands the construction to another initializer of the type
+   * (Swift `self.init(…)`), where elsewhere it re-runs a method like any call (Lua `self:init()`): the linker never
+   * links such a call to the initializer that writes it unless the labels it writes are that initializer's own.
+   */
+  initializerDelegation?: boolean;
+  /**
    * Generic types an `await` unwraps to their first type argument — what a
    * local initialized by `await repo.FindAsync(id)` holds when `FindAsync`
    * declares `Task<User>` (C# `Task`/`ValueTask`, TS `Promise`, Dart

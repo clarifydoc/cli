@@ -919,19 +919,32 @@ export function buildSymbolLinks(
     return q === link.sourceSymbol ? "" : q;
   };
   /**
-   * `self.init(…)` written in the very initializer it would reach: a constructor delegating to itself never returns, so
-   * the call is another initializer's (a library type's memberwise one where the project only extends the type).
+   * `self.init(…)` written in the very initializer it would reach, where the language reads such a call as handing the
+   * construction to another initializer (`initializerDelegation`, Swift): unless the labels it writes are that
+   * initializer's own (a recursion, as written), the call is another initializer's (a library type's memberwise one
+   * where the project only extends the type). Elsewhere `self:init()` re-runs a method like any other call.
    */
   const delegatesToItself = (link: SymbolLink): boolean => {
     if (link.sourceFile !== link.targetFile) return false;
     const dot = link.callName.indexOf(".");
     if (dot <= 0 || !SELF_HEADS.has(link.callName.slice(0, dot)) || link.callName.includes(".", dot + 1)) return false;
+    const name = link.callName.slice(dot + 1);
     const target = link.targetSymbol.replace(/\(.*$/s, "");
     const cut = target.lastIndexOf(".");
-    if (cut <= 0 || target.slice(cut + 1) !== link.callName.slice(dot + 1)) return false;
+    if (cut <= 0 || target.slice(cut + 1) !== name) return false;
+    const manifest = manifestFor(ctx.languageOf.get(link.sourceFile) as Language);
+    if (!manifest?.initializerDelegation) return false;
     const cls = ctx.classAt.get(memberKey(link.targetFile, target.slice(0, cut)));
-    const own = cls?.methods.find((m) => m.line === link.targetLine);
-    return !!cls && !!own && own.line <= link.sourceLine && link.sourceLine <= own.endLine && (own.isConstructor === true || isConstructor(own, cls));
+    // By name and line: a class written on one line declares every member there.
+    const own = cls?.methods.find((m) => m.name === name && m.line === link.targetLine);
+    if (!cls || !own || own.line > link.sourceLine || link.sourceLine > own.endLine || !(own.isConstructor === true || isConstructor(own, cls))) return false;
+    const call = own.calls.find((c) => c.line === link.sourceLine && c.name === link.callName);
+    // Read with its arguments, a call writing no labels writes `[]` where labels bind (as `superChainTarget` reads it).
+    const binds = call?.argCount !== undefined && !!manifest.bindingLabels;
+    const labels = call?.argLabels ?? (binds ? [] : undefined);
+    if (!call || !labels) return true;
+    const fit = { ...(call.argCountApproximate || call.argCount === undefined ? {} : { count: call.argCount }), labels, ...(binds ? { trailing: !!call.trailingClosure, bound: true } : {}) };
+    return overloadsFitting([{ line: own.line, params: own.params.filter((p) => !p.isReceiver), variadic: own.variadic }], fit).length === 0;
   };
   for (const link of links) {
     if (delegatesToItself(link)) continue;

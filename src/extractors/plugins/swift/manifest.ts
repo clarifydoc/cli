@@ -44,6 +44,8 @@ export const swiftManifest: LanguagePluginManifest = {
   typesBeyondDirectory: true,
   // `Player(name:)` runs the class's `init`.
   constructorNames: ["init"],
+  // `self.init(…)` in an initializer delegates to another initializer of the type.
+  initializerDelegation: true,
   // `for p in squad.list()` over a declared `-> [Player]`.
   collectionElementOf: elementType,
   // `cars[0].start()`, `cars.first?.start()`, `byPlate["a"]?.start()` over a declared `[Car]` / `[String: Car]`.
