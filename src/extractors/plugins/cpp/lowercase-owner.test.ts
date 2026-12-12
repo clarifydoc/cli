@@ -261,4 +261,38 @@ private:
       await done();
     }
   });
+
+  it("types a parameter written through the namespace of a class declared in two copies of the tree", async () => {
+    const pit = `namespace garage {
+class pit
+{
+public:
+  int start() { return 1; }
+};
+} // namespace garage
+`;
+    const { summary, done } = await scanFiles({
+      "include/garage/pit.hpp": pit,
+      "mirror/include/garage/pit.hpp": pit,
+      "examples/crew.cpp": `#include "garage/pit.hpp"
+class crew
+{
+public:
+  crew(garage::pit& pit)
+    : laps_(pit.start())
+  {
+  }
+private:
+  int laps_;
+};
+`,
+    });
+    try {
+      const rows = summary.symbolLinks.filter((l) => l.sourceFile === "examples/crew.cpp" && l.callName === "pit.start")
+        .map((l) => `${l.callName} -> ${l.targetSymbol}`);
+      expect(rows).toEqual(["pit.start -> pit.start"]);
+    } finally {
+      await done();
+    }
+  });
 });

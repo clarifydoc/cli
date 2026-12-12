@@ -6255,13 +6255,20 @@ function lastIdentifier(text: string): string {
 /**
  * Whether the caller's parameter `name` has a type written through a path (`const garage::bench::gear&`, a class's member
  * type) that names no project class of its last name, where the project declares classes of that name in namespaces:
- * a value of another type, whatever namesake class the last name has.
+ * a value of another type, whatever namesake class the last name has. A declaration in a namespace ending in the
+ * qualifier answers the path, even where two copies of it leave the choice open (`league::Club` declared twice).
  */
 function paramTypedThroughForeignPath(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
   const param = findEnclosingCallable(ctx, analysis, sourceSymbol)?.params.find((p) => p.name === name);
   const leaf = param?.typeAsWritten && param.type ? receiverTypeName(param.type, analysis.language) : null;
   const path = leaf ? writtenTypePath(param!.typeAsWritten, leaf, analysis.language) : null;
-  return !!path && namespacedTypeRef(ctx, path, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol)) === null;
+  if (!path || namespacedTypeRef(ctx, path, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol)) !== null) return false;
+  const last = path.slice(path.lastIndexOf("::") + 2);
+  const qualifier = path.slice(0, path.lastIndexOf("::"));
+  return !(ctx.classFiles.get(last) ?? []).some((f) => {
+    const ns = ctx.classAt.get(memberKey(f, last))?.namespace;
+    return ns === qualifier || !!ns?.endsWith(`::${qualifier}`);
+  });
 }
 
 /**
