@@ -4713,6 +4713,8 @@ interface LinkContext {
   callAt?: { symbol: string; line: number; column?: number };
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
   aliasNames?: Set<string>;
+  /** Interface name → the names of the classes implementing one of its definitions (`interfaceImplMap`), built on first use by `localHidesClassHead`. */
+  implementerNames?: Map<string, Set<string>>;
   /** Names of the object-like macros whose body is one bare name, over the project (`FileAnalysis.renamingMacros`). */
   renamingMacroNames?: Set<string>;
   /** The project's classes and their supertypes (`projectTypeHierarchy`), built on first use by `argumentsMisfit`. */
@@ -6285,12 +6287,34 @@ function paramTypedThroughForeignPath(ctx: LinkContext, analysis: FileAnalysis, 
 }
 
 /**
+ * Whether a class named `name` is a value of a type whose last name is `leaf`: it implements an interface of that name
+ * (structurally too: Go `type whistle struct` with every method of `Whistle`), or names it as a base, an implemented
+ * interface or an embedded type.
+ */
+function namesakeIsOfType(ctx: LinkContext, name: string, leaf: string): boolean {
+  if (!ctx.implementerNames) {
+    ctx.implementerNames = new Map();
+    for (const info of ctx.interfaceImplMap.values()) {
+      let names = ctx.implementerNames.get(info.interfaceName);
+      if (!names) ctx.implementerNames.set(info.interfaceName, (names = new Set()));
+      for (const im of info.impls) names.add(im.className);
+    }
+  }
+  if (ctx.implementerNames.get(leaf)?.has(name)) return true;
+  return (ctx.classFiles.get(name) ?? []).some((f) => {
+    const cls = ctx.classAt.get(memberKey(f, name));
+    return !!cls && [cls.extends, ...cls.implements, ...(cls.embeds ?? [])].some((t) => bareSupertypeName(t) === leaf);
+  });
+}
+
+/**
  * Whether the caller's own callable binds `name` as a parameter or local of another type: where a manifest's
  * `bareMemberReceivers` is set, that binding is the head of a qualified call before a class of the name is
  * (`var Audio = factory.Make(); Audio.Click()` is a call on the local, never on a project class `Audio`). A binding
  * typed as the head itself leaves the call to the class, as for a member. Without it, only a binding whose stated type
- * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`), a parameter
- * whose type is written through a path naming no class of its name, or a local the plugin states as untyped.
+ * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`) unless a class of
+ * the name implements, extends or embeds that type, a parameter whose type is written through a path naming no class
+ * of its name, or a local the plugin states as untyped.
  */
 function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
   const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
@@ -6298,9 +6322,11 @@ function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSym
   const lang = analysis.language as Language;
   if (!pluginFor(analysis.language)?.bareMemberReceivers) {
     // Elsewhere only a binding whose stated type ends in another name (`gear_type gear;`, `const basic_gear<P>& gear`).
+    // A namesake class that implements, extends or embeds that type is one of its values (Go `whistle Whistle` beside
+    // `type whistle struct` satisfying `Whistle`): the call stays the class's.
     const other = (type: string | null | undefined): boolean => {
       const leaf = type ? lastIdentifier((receiverTypeName(type, lang) || type).replace(/<.*$/s, "")) : "";
-      return !!leaf && leaf !== name;
+      return !!leaf && leaf !== name && !namesakeIsOfType(ctx, name, leaf);
     };
     // A parameter whose type is written through a path that names no class of its name (`const garage::Pit::bay& bay`
     // beside a class `bay` of another namespace) is a value of that other type. A local the plugin states as untyped
