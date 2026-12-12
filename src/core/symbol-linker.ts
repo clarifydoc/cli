@@ -11801,13 +11801,21 @@ function functionThroughNamespace(
   return candidates.length > 0 ? namespacedFunction(ctx, analysis, candidates, true) : null;
 }
 
-/** The named namespace a caller's code sits in (an anonymous namespace's enclosing one), else the file's first. */
+/**
+ * The named namespace a caller's code sits in (an anonymous namespace's enclosing one), else the file's first. A caller
+ * the reading places outside every namespace (a free function, or a member of a class part, stating none) where another
+ * function of the file states one sits in none: a file that opens `league_internal` for a helper further down does not
+ * put its top-level `Score` there.
+ */
 function callerNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string): string | undefined {
   const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
   // A method sits in the namespace its class is declared in (`league::cup::Draw.seed`).
   const dot = sourceSymbol.lastIndexOf(".");
-  const owner = !callerFn?.namespace && !callerFn?.scopeNamespace && dot > 0 ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot)))?.namespace : undefined;
-  return callerFn?.namespace ?? callerFn?.scopeNamespace ?? owner ?? analysis.functions.find((f) => f.namespace)?.namespace;
+  const ownerClass = !callerFn?.namespace && !callerFn?.scopeNamespace && dot > 0 ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot))) : undefined;
+  const placed = callerFn?.namespace ?? callerFn?.scopeNamespace ?? ownerClass?.namespace;
+  if (placed !== undefined) return placed;
+  const top = callerFn && (dot > 0 ? !!ownerClass : analysis.functions.includes(callerFn));
+  return top ? undefined : analysis.functions.find((f) => f.namespace)?.namespace;
 }
 
 /**
