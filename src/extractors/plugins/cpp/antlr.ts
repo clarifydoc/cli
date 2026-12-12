@@ -1185,7 +1185,13 @@ function headSteps(link: PostfixExpressionContext): CalleeStep[] {
   const primary = link.children[0];
   if (!(primary instanceof PrimaryExpressionContext)) return [{ kind: "other", bare: false }];
   const id = primary.idExpression();
-  if (id) return idSteps(id);
+  if (id) {
+    // `~High(v)` with no object and no `Club::` is the complement of the call `High(v)`: the grammar reads `~High` as a
+    // destructor's name, which only `obj.~Club()`, `p->~Club()` or `Club::~Club()` call.
+    const unqualified = id.qualifiedId() ? null : id.unqualifiedId();
+    const complemented = unqualified?.Tilde() ? unqualified.className()?.Identifier()?.symbol : undefined;
+    return complemented ? [idStep(complemented)] : idSteps(id);
+  }
   const head = primary.children[0];
   if (head instanceof TerminalNode && head.symbol.type === CPP14Lexer.This) return [idStep(head.symbol)];
   return [{ kind: "other", bare: false }];
