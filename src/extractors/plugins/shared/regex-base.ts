@@ -783,7 +783,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     const inline = at >= 0 ? (spec.inlineBodyColumn ?? inlineBodyColumn)(line, at + span.name.length) : -1;
     const fn: FunctionInfo = {
       name: span.name,
-      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam),
+      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments),
       returnType: spec.parseReturnType?.(line, at) ?? null,
       isAsync: pattern?.isAsync?.(line, lines, i) ?? false,
       isExported: span.isExported ?? pattern?.isExported?.(line, span.name) ?? true,
