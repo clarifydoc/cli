@@ -123,7 +123,8 @@ constexpr gearbox::gearbox(int v) : lo_{v}, hi_{0} {}
 
 /**
  * A local or parameter named like a lowercase class but declared with another type (`gear_type gear;`,
- * `const basic_gear<P>& gear`, `const garage::bench::gear& gear` through a class's member type) is that value:
+ * `const basic_gear<P>& gear`, `const garage::bench::gear& gear` through a class's member type, a local
+ * `typename Protocol::gear gear;` of a type that depends on a template parameter) is that value:
  * `gear.resize(n)` is no call of the class `gear`'s member. A local typed as the class itself, and a call written
  * through the class's path, still reach it. (real-repo FP)
  */
@@ -178,6 +179,11 @@ public:
   {
     detail::gear gear;
     gear.resize(2);
+  }
+  void spare_gear() const
+  {
+    typename Protocol::gear gear;
+    gear.resize(5);
   }
 };
 template <typename Protocol>

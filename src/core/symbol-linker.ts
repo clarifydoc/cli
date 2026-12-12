@@ -6289,8 +6289,8 @@ function paramTypedThroughForeignPath(ctx: LinkContext, analysis: FileAnalysis, 
  * `bareMemberReceivers` is set, that binding is the head of a qualified call before a class of the name is
  * (`var Audio = factory.Make(); Audio.Click()` is a call on the local, never on a project class `Audio`). A binding
  * typed as the head itself leaves the call to the class, as for a member. Without it, only a binding whose stated type
- * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`), or a parameter
- * whose type is written through a path naming no class of its name.
+ * ends in another name hides the class (C++ `gear_type gear; gear.resize(n)` beside a class `gear`), a parameter
+ * whose type is written through a path naming no class of its name, or a local the plugin states as untyped.
  */
 function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
   const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
@@ -6303,9 +6303,10 @@ function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSym
       return !!leaf && leaf !== name;
     };
     // A parameter whose type is written through a path that names no class of its name (`const garage::Pit::bay& bay`
-    // beside a class `bay` of another namespace) is a value of that other type.
+    // beside a class `bay` of another namespace) is a value of that other type. A local the plugin states as untyped
+    // (`untypedLocals`: C++ `typename Protocol::gear gear;`, a type only an instantiation names) is no namesake's.
     return fn.params.some((p) => p.name === name && other(p.type)) || paramTypedThroughForeignPath(ctx, analysis, sourceSymbol, name)
-      || !!fn.localTypes?.some((l) => l.name === name && other(l.type));
+      || !!fn.localTypes?.some((l) => l.name === name && other(l.type)) || !!fn.untypedLocals?.includes(name);
   }
   const typed = (type: string | null | undefined): boolean => !type || (receiverTypeName(type, lang) || type) !== name;
   return fn.params.some((p) => p.name === name && typed(p.type)) || !!fn.localTypes?.some((l) => l.name === name && typed(l.type)) || !!fn.untypedLocals?.includes(name);
