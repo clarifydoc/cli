@@ -11809,10 +11809,11 @@ function functionThroughNamespace(
  */
 function callerNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string): string | undefined {
   const callerFn = findEnclosingCallable(ctx, analysis, sourceSymbol);
-  // A method sits in the namespace its class is declared in (`league::cup::Draw.seed`).
+  // A method sits in the namespace its class is declared in (`league::cup::Draw.seed`), a class of an anonymous
+  // namespace in the named one around it (`league` for `namespace league { namespace { class Roster {`).
   const dot = sourceSymbol.lastIndexOf(".");
   const ownerClass = !callerFn?.namespace && !callerFn?.scopeNamespace && dot > 0 ? ctx.classAt.get(memberKey(analysis.filePath, sourceSymbol.slice(0, dot))) : undefined;
-  const placed = callerFn?.namespace ?? callerFn?.scopeNamespace ?? ownerClass?.namespace;
+  const placed = callerFn?.namespace ?? callerFn?.scopeNamespace ?? ownerClass?.namespace ?? ownerClass?.scopeNamespace;
   if (placed !== undefined) return placed;
   const top = callerFn && (dot > 0 ? !!ownerClass : analysis.functions.includes(callerFn));
   return top ? undefined : analysis.functions.find((f) => f.namespace)?.namespace;
