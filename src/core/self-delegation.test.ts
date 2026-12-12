@@ -101,4 +101,43 @@ class LineupViewController: UIViewController {
 `, "Sources/Club/LineupViewController.swift", "swift");
     expect(links).toContain("LineupViewController.init@7 --self.init--> LineupViewController.init@6");
   });
+
+  it("links no Swift self.init to its own initializer through a trailing closure or a twin of its labels", async () => {
+    const links = await rows(`import UIKit
+
+extension UIColor {
+    convenience init(home: UIColor, away: UIColor) {
+        self.init { traits in
+            traits.userInterfaceStyle == .dark ? away : home
+        }
+    }
+}
+
+struct Logbook {
+    private let pages: () -> [String]
+
+    init(pages: @escaping () -> [String]) {
+        self.pages = pages
+    }
+
+    init(shelf: Shelf) {
+        self.init {
+            shelf.pages
+        }
+    }
+}
+
+extension UIColor {
+    convenience init(_ kit: String, alpha: CGFloat = 1.0) {
+        self.init(Int(kit) ?? 0, alpha: alpha)
+    }
+
+    convenience init(_ number: Int, alpha: CGFloat = 1.0) {
+        self.init(red: 0, green: 0, blue: CGFloat(number), alpha: alpha)
+    }
+}
+`, "Sources/Club/Kit.swift", "swift");
+    // The initializers span lines 4-8, 18-22 and 26-28: no call inside one reaches it.
+    expect(links.filter((l) => /^UIColor\.init@[4-8] .*@4$|^Logbook\.init@(?:1[89]|2[0-2]) .*@18$|^UIColor\.init@2[6-8] .*@26$/.test(l))).toEqual([]);
+  });
 });

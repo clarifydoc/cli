@@ -920,8 +920,8 @@ export function buildSymbolLinks(
   };
   /**
    * `self.init(…)` written in the very initializer it would reach, where the language reads such a call as handing the
-   * construction to another initializer (`initializerDelegation`, Swift): unless the labels it writes are that
-   * initializer's own (a recursion, as written), the call is another initializer's (a library type's memberwise one
+   * construction to another initializer (`initializerDelegation`, Swift): unless the labels it writes are exactly that
+   * initializer's own and no other's (a recursion, as written), the call is another initializer's (a library type's memberwise one
    * where the project only extends the type). Elsewhere `self:init()` re-runs a method like any other call.
    */
   const delegatesToItself = (link: SymbolLink): boolean => {
@@ -939,12 +939,12 @@ export function buildSymbolLinks(
     const own = cls?.methods.find((m) => m.name === name && m.line === link.targetLine);
     if (!cls || !own || own.line > link.sourceLine || link.sourceLine > own.endLine || !(own.isConstructor === true || isConstructor(own, cls))) return false;
     const call = own.calls.find((c) => c.line === link.sourceLine && c.name === link.callName);
-    // Read with its arguments, a call writing no labels writes `[]` where labels bind (as `superChainTarget` reads it).
-    const binds = call?.argCount !== undefined && !!manifest.bindingLabels;
-    const labels = call?.argLabels ?? (binds ? [] : undefined);
-    if (!call || !labels) return true;
-    const fit = { ...(call.argCountApproximate || call.argCount === undefined ? {} : { count: call.argCount }), labels, ...(binds ? { trailing: !!call.trailingClosure, bound: true } : {}) };
-    return overloadsFitting([{ line: own.line, params: own.params.filter((p) => !p.isReceiver), variadic: own.variadic }], fit).length === 0;
+    // A recursion is read only from labels written in full: exactly the initializer's own, no trailing closure, and no
+    // other initializer of the part writing the same (`init(_ hex: String, alpha:)` beside `init(_ value: Int, alpha:)`).
+    if (!call?.argLabels || call.trailingClosure) return true;
+    const written = (m: FunctionInfo): string => m.params.filter((p) => !p.isReceiver).map((p) => p.argumentLabel ?? p.name).filter((l) => l !== "_").join(":");
+    const labels = call.argLabels.join(":");
+    return written(own) !== labels || cls.methods.some((m) => m !== own && m.name === name && written(m) === labels);
   };
   for (const link of links) {
     if (delegatesToItself(link)) continue;

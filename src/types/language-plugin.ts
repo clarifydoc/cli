@@ -2163,7 +2163,7 @@ export interface LanguagePluginManifest {
   /**
    * A `self.<constructor>(…)` call inside an initializer hands the construction to another initializer of the type
    * (Swift `self.init(…)`), where elsewhere it re-runs a method like any call (Lua `self:init()`): the linker never
-   * links such a call to the initializer that writes it unless the labels it writes are that initializer's own.
+   * links such a call to the initializer that writes it unless the labels it writes are exactly that initializer's own.
    */
   initializerDelegation?: boolean;
   /**
