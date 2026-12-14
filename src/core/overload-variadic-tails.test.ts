@@ -52,8 +52,8 @@ describe("a value argument beside a library-typed parameter, a variadic tail", (
     expect(at.get(5)).toBe("@5");
     expect(at.get(6)).toBe("@6");
     expect(at.get(7)).toBe("@7");
-    // A library exception may be a Throwable: both overloads stay candidates, the longer tail does not win.
-    expect(at.get(8)).toBe("@6 ambiguous(2)");
+    // A library exception is a Throwable (the language states its supertypes): the Throwable overload, not the longer tail.
+    expect(at.get(8)).toBe("@6");
   });
 
   it("Java: the tail's element type picks the overload; an array passed whole counts as the element", async () => {

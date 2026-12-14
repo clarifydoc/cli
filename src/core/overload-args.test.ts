@@ -182,3 +182,48 @@ describe("an unsigned key beside its signed twin (signedTwin)", () => {
     expect(bestOverload(["ulong"], [{ types: ["uint"], variadic: false }, { types: ["int"], variadic: false }], types, ranking)).toBe(-1);
   });
 });
+
+describe("library classes whose supertypes the language states (libraryAncestors)", () => {
+  /** A project `Penalty` extends the library `Foul`; `Foul` → `Infraction` → `Incident`; `Booking` is the project's own. */
+  const LIBRARY: Readonly<Record<string, readonly string[]>> = { Foul: ["Infraction", "Incident"], Infraction: ["Incident"], Incident: [] };
+  const known: TypeHierarchy = {
+    ancestors(t) {
+      if (t === "Penalty") return { names: new Set(["Foul"]), closed: false, libraryReached: true };
+      if (t === "Booking") return { names: new Set(), closed: true };
+      return null;
+    },
+    libraryAncestors: (t) => LIBRARY[t],
+  };
+
+  it("fits a library class, or a project class over one, to each stated supertype as assignable", () => {
+    expect(argFit("Foul", "Incident", known)).toBe(2);
+    expect(argFit("Penalty", "Incident", known)).toBe(2);
+    expect(argFit("Penalty", "Infraction", known)).toBe(2);
+    expect(argFit("Foul", "Foul", known)).toBe(3);
+    // What the table does not state stays unknown, never impossible.
+    expect(argFit("Foul", "Serializable", known)).toBe(1);
+    expect(argFit("Whistle", "Incident", known)).toBe(1);
+    expect(argFit("Foul", "object", known)).toBe(1);
+    // A library class never reaches a project class, and a project class's closed hierarchy says it all.
+    expect(argFit("Foul", "Booking", known)).toBe(0);
+    expect(argFit("Booking", "Incident", known)).toBe(0);
+  });
+
+  it("rules a value out of a stated library class", () => {
+    expect(argFit("string", "Incident", known)).toBe(0);
+    expect(argFit("int", "Foul", known)).toBe(0);
+    expect(argFit("0", "Foul", known)).toBe(0);
+    expect(argFit("string", "Whistle", known)).toBe(1);
+  });
+
+  it("picks the overload whose parameter the library class reaches over the top type", () => {
+    const candidates = [
+      { types: ["string", "object"], variadic: false },
+      { types: ["string", "Incident"], variadic: false },
+    ];
+    expect(bestOverload(["string", "Foul"], candidates, known)).toBe(1);
+    expect(bestOverload(["string", "Penalty"], candidates, known)).toBe(1);
+    expect(bestOverload(["string", "string"], candidates, known)).toBe(0);
+    expect(bestOverload(["string", "Foul"], candidates, types)).toBe(-1);
+  });
+});

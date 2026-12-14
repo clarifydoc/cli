@@ -1,4 +1,5 @@
 import type { LanguagePluginMeta } from "../../../types/language-plugin.js";
+import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
 import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
 import { groovySpec } from "./index.js";
 import { groovyOverloadTypeKey } from "./overload-keys.js";
@@ -35,7 +36,7 @@ export const groovyMeta: LanguagePluginMeta = {
   },
   regexSpec: groovySpec,
   // A Groovy method's parameter types fold to the keys a call's argument kinds are compared with (overloads of one arity).
-  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: groovyOverloadTypeKey, closureFitsFunctionalTypes: true },
+  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: groovyOverloadTypeKey, libraryAncestors: jvmLibraryAncestors, closureFitsFunctionalTypes: true },
   entities: new GroovyEntityExtractor(),
   builtinTypes: GROOVY_BUILTINS,
 };

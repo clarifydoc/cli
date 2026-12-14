@@ -128,6 +128,11 @@ export interface TypeHierarchy {
    */
   valueSupertypes?(valueKey: string): readonly string[] | undefined;
   /**
+   * The keys of the library supertypes of a library class the language knows (the language's `calls.libraryAncestors`:
+   * Java `IOException` → `Exception`, `Throwable`, …); undefined for a class it does not state, which stays unknown.
+   */
+  libraryAncestors?(typeKey: string): readonly string[] | undefined;
+  /**
    * Whether the project class `type` has a constructor taking one argument of the key `arg` (the language's
    * `calls.convertingConstructors`): the argument then builds the class, so it fits the class as unknown, never impossible.
    */
@@ -201,6 +206,8 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
     // A value never is a project class; an external type may be one of its supertypes (`CharSequence`, `Number`), unless the
     // language lists the ones it may be (`valueSupertypes`).
     if (types.ancestors(param)) return converts(param, arg, types);
+    // A library class the language states the supertypes of is none a value converts to (`Throwable`, `Exception`).
+    if (types.libraryAncestors?.(param)) return 0;
     const takes = types.valueSupertypes?.(arg);
     return takes && !takes.includes(param) ? 0 : 1;
   }
@@ -209,9 +216,26 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (pLambda) return 1;
   const up = types.ancestors(arg);
   // A supertype's ancestors are listed by simple name (`buffer`): a parameter that writes its template arguments (`buffer<Char>`) is that supertype.
-  if (up) return up.names.has(param) || up.names.has(param.replace(/<.*$/s, "")) ? 2 : up.closed ? converts(param, arg, types) : 1;
+  if (up) {
+    if (up.names.has(param) || up.names.has(param.replace(/<.*$/s, ""))) return 2;
+    if (up.closed) return converts(param, arg, types);
+    return reachesThroughLibrary(up.names, param, types) ? 2 : 1;
+  }
   // A type the project does not declare cannot extend one it does, only build one by its constructor.
-  return types.ancestors(param) ? converts(param, arg, types) : 1;
+  if (types.ancestors(param)) return converts(param, arg, types);
+  // A library class whose supertypes the language states (`calls.libraryAncestors`) is a subtype of each of them.
+  return types.libraryAncestors?.(arg)?.includes(param) ? 2 : 1;
+}
+
+/**
+ * Whether one of a project class's supertypes the project does not declare is a library class whose stated supertypes
+ * (`TypeHierarchy.libraryAncestors`) hold the library parameter type `param`: a class extending `RuntimeException` is a
+ * `Throwable`. Never a project class's parameter: a library class cannot extend one.
+ */
+function reachesThroughLibrary(names: ReadonlySet<string>, param: string, types: TypeHierarchy): boolean {
+  if (!types.libraryAncestors || types.ancestors(param)) return false;
+  for (const n of names) if (!types.ancestors(n) && types.libraryAncestors(n)?.includes(param)) return true;
+  return false;
 }
 
 /** How an argument that is no kind of the project class `param` fits it: unknown where a constructor of the class takes it (`TypeHierarchy.buildsFrom`), else impossible. */
@@ -220,7 +244,7 @@ const converts = (param: string, arg: string, types: TypeHierarchy): number => (
 /** How a number of an unstated width (`NUMERIC_KIND`) fits a parameter: 1 for a numeric key at least `int` wide or the top type, else as a value does. */
 function numericFit(param: string, types: TypeHierarchy, extra?: readonly string[]): number {
   if (NUMERIC_TARGETS.has(param) || param === "object") return 1;
-  if (isValueKey(param, extra) || lambdaShape(param) || pointerParts(param) || types.ancestors(param)) return 0;
+  if (isValueKey(param, extra) || lambdaShape(param) || pointerParts(param) || types.ancestors(param) || types.libraryAncestors?.(param)) return 0;
   const takes = types.valueSupertypes?.("int");
   return takes && !takes.includes(param) ? 0 : 1;
 }

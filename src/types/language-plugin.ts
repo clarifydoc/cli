@@ -1461,6 +1461,15 @@ export interface CallExtractionHooks {
    */
   valueSupertypes?(valueKey: string): readonly string[] | undefined;
   /**
+   * The keys (`overloadTypeKey` results) of the library supertypes of a library class the language knows, besides the top
+   * type: Java `NoSuchElementException` → `RuntimeException`, `Exception`, `Throwable`, `Serializable`. An argument of that
+   * class, or of a project class whose supertypes reach it, fits each listed key as a subtype does (assignable), so
+   * `new Failure(log, e, args)` takes the `Throwable` overload over the `Object...` one. A listed class is one no value
+   * argument converts to: a literal or primitive fits its parameter as impossible. Undefined for a class the language does
+   * not state, which stays unknown. Unset: every library class stays unknown.
+   */
+  libraryAncestors?(typeKey: string): readonly string[] | undefined;
+  /**
    * The type a call-chain argument (`CallInfo.argKinds` `.…`) names by the language's naming conventions where the linker
    * cannot type it (a library call's result): a getter named for its type (`.cs.getTime(12)` → `Time`), a static factory
    * of a class (`.Time.valueOf("")` → `Time`). Only confirms an overload whose parameter has that type, against a library

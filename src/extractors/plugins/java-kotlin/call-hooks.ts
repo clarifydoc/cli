@@ -5,6 +5,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
+import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
 import { javaArgKinds, javaOverloadTypeKey, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey } from "./arg-kinds.js";
 
 /**
@@ -245,6 +246,7 @@ export const javaCallHooks: CallExtractionHooks = {
   argKindsOf: javaArgKinds,
   overloadTypeKey: javaOverloadTypeKey,
   valueSupertypes: javaValueSupertypes,
+  libraryAncestors: jvmLibraryAncestors,
   resultTypeHint: javaResultTypeHint,
   argsOf: javaQueryNameArgs,
   // Where each argument comes from: a parameter, a request value, a literal.
@@ -358,6 +360,7 @@ export const kotlinCallHooks: CallExtractionHooks = {
   argKindsOf: kotlinArgKinds,
   overloadTypeKey: kotlinOverloadTypeKey,
   valueSupertypes: javaValueSupertypes,
+  libraryAncestors: jvmLibraryAncestors,
   resultTypeHint: javaResultTypeHint,
   // Where each argument comes from (named arguments by name).
   argOriginsOf: jvmArgOriginsOf,

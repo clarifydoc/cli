@@ -2440,16 +2440,23 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
   /** The `calls` hooks of the language a file is written in. */
   const callsOf = (file: string) => pluginFor(analysisAt.get(file)?.language as Language)?.calls;
-  /** Per `calls` hooks: the hierarchy with the language's value supertypes (`calls.valueSupertypes`), where it states them. */
+  /**
+   * Per `calls` hooks: the hierarchy with the language's value supertypes (`calls.valueSupertypes`) and the supertypes of
+   * the library classes it knows (`calls.libraryAncestors`), where it states them.
+   */
   const valueTyped = new Map<object, TypeHierarchy>();
   const typesWithValueSupertypes = (file: string): TypeHierarchy => {
     const calls = callsOf(file);
     const hook = calls?.valueSupertypes;
-    if (!calls || !hook) return typesOf();
+    const library = calls?.libraryAncestors;
+    if (!calls || (!hook && !library)) return typesOf();
     let wrapped = valueTyped.get(calls);
     if (!wrapped) {
       const types = typesOf();
-      valueTyped.set(calls, (wrapped = { ancestors: (t) => types.ancestors(t), valueSupertypes: (k) => hook.call(calls, k), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false, refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false }));
+      wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false, refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false };
+      if (hook) wrapped.valueSupertypes = (k) => hook.call(calls, k);
+      if (library) wrapped.libraryAncestors = (k) => library.call(calls, k);
+      valueTyped.set(calls, wrapped);
     }
     return wrapped;
   };
