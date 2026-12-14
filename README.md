@@ -564,9 +564,9 @@ silences only those. `clarifydoc-ignore-next-line [rules…]` does the same for 
 Always excluded:
 
 ```text
-node_modules, dist, build, out, .git, bin, obj,
-__pycache__, .venv, venv, vendor, target, Pods,
-*.min.js, *.bundle.js, *.d.ts
+node_modules, .clarifydoc, dist, build, out, .git, bin, obj,
+__pycache__, .venv, venv, site-packages, bower_components, vendor, target, Pods,
+*.min.js, *.bundle.js, *.d.ts, *.d.cts, *.d.mts
 ```
 
 Beyond those, a `.clarifydocignore` at the project root or a `.clarifydoc/ignore` next to the analysis excludes
