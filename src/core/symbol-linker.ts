@@ -1639,7 +1639,7 @@ function declarerUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<stri
     written.push(part);
   }
   if (written.length > 0 && written[written.length - 1] === leaf && written.length === parts.length) written.pop();
-  const classes = analysisByFileOf(ctx).get(file)?.classes ?? [];
+  const classes = ctx.analysisAt.get(file)?.classes ?? [];
   for (let n = written.length; n >= 1; n--) {
     // A path the file indexes (`Club.Kit` for a `Kit` nested in `Club`): the class at the longest written tail that is one, and its own member.
     if (ownOnly && syms instanceof TwinKeyedMap) {
@@ -1691,7 +1691,7 @@ function twinUnderWrittenPath(ctx: LinkContext, file: string, syms: Map<string, 
   const written = parts.slice(0, -1);
   if (!written.every((p) => /^\w+$/.test(p))) return undefined;
   const name = written[written.length - 1]!;
-  const analysis = analysisByFileOf(ctx).get(file);
+  const analysis = ctx.analysisAt.get(file);
   if (!analysis || !twinClassNames(analysis.classes)?.has(name)) return undefined;
   const memo = (ctx.memos.twinOwnerIndex ??= new Map());
   let ix = memo.get(file);
@@ -3765,7 +3765,7 @@ function frontendProjectIds(analyses: readonly FileAnalysis[]): Set<string> {
 
 /** Whether `def` (in `file`) makes an API call to `path` — the caller of an endpoint, never its handler. */
 function sendsRequestTo(file: string, def: SymbolDef, path: string, ctx: LinkContext): boolean {
-  const rows = analysisByFileOf(ctx).get(file)?.dataSources;
+  const rows = ctx.analysisAt.get(file)?.dataSources;
   if (!rows?.length) return false;
   const key = normalizeRoutePath(path);
   const end = def.endLine ?? def.line;
@@ -3912,7 +3912,7 @@ function specRouteHandlerLink(
  * supertype is named like the spec file `specFile`.
  */
 function servesRoutes(file: string, def: SymbolDef, specFile: string, name: string, verb: string, ctx: LinkContext): boolean {
-  const a = analysisByFileOf(ctx).get(file);
+  const a = ctx.analysisAt.get(file);
   if (!a || a.generated) return false;
   if (a.routes.some((r) => r.kind === "api")) return true;
   // A contract-first backend's class implements the interface generated from the spec and holds no route: a
@@ -4329,7 +4329,7 @@ function companionClasses(ctx: LinkContext, file: string, name: string): ClassIn
 
 function companionClassesOf(ctx: LinkContext, file: string, name: string): ClassInfo[] {
   const primary = ctx.classAt.get(memberKey(file, name));
-  const analysis = analysisByFileOf(ctx).get(file);
+  const analysis = ctx.analysisAt.get(file);
   const bare = plainSymbol(name);
   if (!primary || !analysis || !twinClassNames(analysis.classes)?.has(bare)) return primary ? [primary] : [];
   const owner = enclosingClassLine(analysis.classes, primary);
@@ -4751,8 +4751,6 @@ interface LinkContext {
   constantNames?: Set<string>;
   /** Every run of consecutive names of a package some file declares (`a.b.c` gives `a`, `b`, `a.b`, `b.c`, …), built on first use. */
   packageRuns?: Set<string>;
-  /** Analyses by path, built on first use (re-export following). */
-  analysisByFile?: Map<string, FileAnalysis>;
   /** Lazy: each file's classes that `use` a module handing over only flagged members (`mixins[].injectedOnly`); most files have none. */
   injectingClasses?: Map<string, ClassInfo[]>;
   /** Whether any file carries a module binding named by a qualified path (`League::SERVICE`); computed on first use. */
@@ -4973,7 +4971,6 @@ function definitionsBeside(
       else ctx.filesByStem.set(stem, [a.filePath]);
     }
   }
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const family = extensionFamily(header);
   const project = ctx.projectOf.get(header);
   const out: Array<{ file: string; def: SymbolDef }> = [];
@@ -4989,7 +4986,7 @@ function definitionsBeside(
     if (!def || def.name.includes(".")) continue;
     // A stub that only extends a class declared elsewhere (an out-of-line constructor) defines no type: the header's class does.
     if (ctx.classAt.get(memberKey(file, def.name))?.extension) continue;
-    const fn = ctx.analysisByFile.get(file)?.functions.find((f) => f.name === def.name && f.line === def.line);
+    const fn = ctx.analysisAt.get(file)?.functions.find((f) => f.name === def.name && f.line === def.line);
     if (fn?.isExported === false) continue;
     out.push({ file, def });
   }
@@ -5118,12 +5115,11 @@ function filesEndingWith(ctx: LinkContext, suffix: string): readonly string[] {
  * — hands on what it loads: its imports join the importer's, three barrels deep.
  */
 function forwardThroughBarrels(set: Set<string>, importer: string, ctx: LinkContext): void {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   let frontier = [...set];
   for (let depth = 0; depth < 3 && frontier.length > 0; depth++) {
     const next: string[] = [];
     for (const file of frontier) {
-      const barrel = ctx.analysisByFile.get(file);
+      const barrel = ctx.analysisAt.get(file);
       if (!barrel || barrel.functions.some((f) => !f.name.startsWith("<")) || barrel.classes.length > 0) continue;
       for (const imp of barrel.imports) {
         for (const f of importFiles(ctx, imp, file)) {
@@ -5152,13 +5148,12 @@ function packageImportsOf(analysis: FileAnalysis, ctx: LinkContext): Set<string>
   if (set) return set;
   set = new Set();
   ctx.directoryFiles ??= filesByDirectory(ctx.analyses);
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const family = extensionFamily(file);
   const members = (ctx.directoryFiles.get(dir ? `${dir}/` : "") ?? []).filter(
     (f) => f === file || (extensionFamily(f) === family && !packageTest(ctx, f)),
   );
   for (const member of members) {
-    const a = ctx.analysisByFile.get(member);
+    const a = ctx.analysisAt.get(member);
     if (!a) continue;
     for (const imp of a.imports) {
       const target = ctx.importDirectory(imp.source, member);
@@ -5332,8 +5327,7 @@ function projectImportsOf(ctx: LinkContext, analysis: FileAnalysis): readonly st
  */
 function nestedPackageFile(ctx: LinkContext, source: FileAnalysis, typeName: string, files: readonly string[], member?: string): string | null {
   if (files.length < 2 || !manifestFor(source.language as Language)?.nestedPackageLookup) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const packageOf = (f: string) => ctx.analysisByFile!.get(f)?.packageName ?? "";
+  const packageOf = (f: string) => ctx.analysisAt.get(f)?.packageName ?? "";
   const decide = (hits: string[]): string | null =>
     hits.length === 0 ? null : pickDefinition(typeName, hits, source.filePath, (f, n) => ctx.classAt.get(memberKey(f, n)), (f) => ctx.languageOf.get(f), (f) => includeClosure(ctx, source.filePath).has(f));
   const own = source.packageName?.split(".") ?? [];
@@ -5480,7 +5474,7 @@ function ownImportFile(ctx: LinkContext, source: string, fromFile: string): stri
  * the target declares, never into a package of the same name below it (`org.rocksdb` in `package a.b` is no `a.b.org`).
  */
 function importsOtherPackage(ctx: LinkContext, source: string, target: string, relativeTo?: string | null): boolean {
-  const targetAnalysis = analysisByFileOf(ctx).get(target);
+  const targetAnalysis = ctx.analysisAt.get(target);
   const declared = targetAnalysis?.packageName;
   if (!declared) return false;
   if (source === declared || source.startsWith(`${declared}.`)) return false;
@@ -5725,10 +5719,9 @@ function compiledNameMember(ctx: LinkContext, analysis: FileAnalysis, sourceFile
 function filesNamedByEvidence(ctx: LinkContext, analysis: FileAnalysis, sep: string, written: string, candidates: readonly string[], line = 0): string[] {
   const simple = written.slice(written.lastIndexOf(sep) + 1).toLowerCase();
   const full = evidenceFullName(analysis, sep, written, line);
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   return candidates.filter((f) => {
     if (f === analysis.filePath && !written.includes(sep)) return true;
-    const other = ctx.analysisByFile!.get(f);
+    const other = ctx.analysisAt.get(f);
     return declaresEvidenceName(other, sep, simple, full);
   });
 }
@@ -5751,7 +5744,7 @@ function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, 
   const lexical = manifest?.lexicalConstants;
   if (!lexical) return manifest?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
   if (!line || written.split("::").pop() !== className) return null;
-  const target = analysisByFileOf(ctx).get(filePath);
+  const target = ctx.analysisAt.get(filePath);
   if (!target || !twinClassNames(target.classes)?.has(className)) return null;
   ctx.typePaths ??= buildTypePaths(ctx.analyses);
   const top = written.startsWith("::");
@@ -5774,7 +5767,7 @@ function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, 
  */
 function enclosingTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, filePath: string, className: string): string | null {
   if (written !== className) return null;
-  const target = analysisByFileOf(ctx).get(filePath);
+  const target = ctx.analysisAt.get(filePath);
   if (!target) return null;
   const memo = (ctx.memos.twinOwnerIndex ??= new Map());
   const twin = enclosingTwin(analysis, line, className, target, (a) => {
@@ -5956,12 +5949,11 @@ function classNameMember(
   // compiler finds from here. Where no level of the lookup decides, the call stays unlinked — never the namesake
   // that merely sits nearest. (Parts of one type, split across files of one namespace, are not namesakes.)
   if (candidateFiles && candidateFiles.length > 1 && plainLookup && !path && !imported && !pinnedFiles && manifestFor(analysis.language as Language)?.nestedPackageLookup) {
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     // The index also lists files that merely hold a member of that name (a method `Seed`): they are no class of the
     // name and no namesake of it — where some file declares the class, only those take part.
     const declaring = candidateFiles.filter((f) => ctx.classAt.has(memberKey(f, simpleName)));
     if (declaring.length > 0 && declaring.length < candidateFiles.length) candidateFiles = declaring;
-    if (new Set(candidateFiles.map((f) => ctx.analysisByFile!.get(f)?.packageName ?? "")).size > 1) {
+    if (new Set(candidateFiles.map((f) => ctx.analysisAt.get(f)?.packageName ?? "")).size > 1) {
       const decided = nestedPackageFile(ctx, analysis, simpleName, candidateFiles, methodName);
       if (!decided) return null;
       candidateFiles = [decided];
@@ -5971,7 +5963,7 @@ function classNameMember(
   // body (line ranges), never a namesake nested in another class. A path no candidate holds keeps the lookup below.
   let nestedRange: Map<string, { line: number; endLine: number; bases: boolean }> | undefined;
   if (candidateFiles?.length && parts.length >= 3 && parts.slice(0, -1).every((p) => /^[A-Z]/.test(p))) {
-    const analysisByFile = analysisByFileOf(ctx);
+    const analysisByFile = ctx.analysisAt;
     const found = new Map<string, { line: number; endLine: number; bases: boolean }>();
     for (const f of candidateFiles) {
       const classes = analysisByFile.get(f)?.classes;
@@ -6193,10 +6185,9 @@ function lexicallyNamedFiles(
   // `before_action` called on the class defining it), whatever the namespaces open here.
   const open = classesOpenAt(analysis.classes, line);
   if (inheritanceChainNames(ctx, open).has(className)) return [...candidateFiles];
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const pathsIn = new Map<string, Set<string>>();
   for (const file of candidateFiles) {
-    const classes = ctx.analysisByFile.get(file)?.classes ?? [];
+    const classes = ctx.analysisAt.get(file)?.classes ?? [];
     pathsIn.set(file, new Set(classes.filter((c) => c.name === className).map((c) => lexical.pathOf(c, classes))));
   }
   const nesting = lexical.nesting(analysis.classes, line);
@@ -6988,7 +6979,7 @@ function buildNamespaceSuffixIndex(
 function qualifierFits(ctx: LinkContext, written: string, file: string): boolean {
   const path = written.replace(/<.*$/s, "").trim().split(/\.|::/);
   if (path.length < 2) return true;
-  const pkg = ctx.analysisByFile?.get(file)?.packageName;
+  const pkg = ctx.analysisAt.get(file)?.packageName;
   if (!pkg) return true;
   const qualifier = path.slice(0, -1).join(".");
   return pkg === qualifier || pkg.endsWith(`.${qualifier}`) || qualifier.startsWith(`${pkg}.`) || ctx.classAt.has(memberKey(file, path[0]!));
@@ -9144,7 +9135,7 @@ function throughNamespaceByBareName(sourceFile: string, sourceSymbol: string, ca
 
 /** The class a constructor link's target constructs (the class itself, or the class of the constructor it names). */
 function constructedClass(ctx: LinkContext, link: SymbolLink): { name: string; line: number } | null {
-  const target = analysisByFileOf(ctx).get(link.targetFile);
+  const target = ctx.analysisAt.get(link.targetFile);
   const symbol = link.targetSymbol.replace(/\(.*$/s, "");
   for (const c of target?.classes ?? []) {
     if (c.name === symbol || (symbol.startsWith(`${c.name}.`) && c.methods.some((m) => m.line === link.targetLine))) return { name: c.name, line: c.line };
@@ -9154,7 +9145,7 @@ function constructedClass(ctx: LinkContext, link: SymbolLink): { name: string; l
 
 /** The namespace a link's target is declared in, and whether it is a member of a class (a constructor, or the class itself, `constructs`). */
 function linkTargetScope(ctx: LinkContext, link: SymbolLink): { namespace: string; member: boolean; constructs: boolean } | null {
-  const target = analysisByFileOf(ctx).get(link.targetFile);
+  const target = ctx.analysisAt.get(link.targetFile);
   if (!target) return null;
   const fn = target.functions.find((f) => f.line === link.targetLine && !f.name.includes("."));
   if (fn) return { namespace: fn.namespace ?? fn.scopeNamespace ?? target.declaredNamespace ?? "", member: false, constructs: false };
@@ -9178,7 +9169,7 @@ function namesMethod(link: SymbolLink): boolean {
 /** Whether a link's target is a function declared at global scope: in no class and in no namespace. */
 function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
   if (link.targetSymbol.includes(".") || link.targetSymbol.includes("::")) return false;
-  const target = analysisByFileOf(ctx).get(link.targetFile);
+  const target = ctx.analysisAt.get(link.targetFile);
   const fn = target?.functions.find((f) => f.line === link.targetLine && !f.name.includes("."));
   if (!fn) return false;
   return !(fn.namespace ?? target!.declaredNamespace);
@@ -9194,7 +9185,7 @@ function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
  */
 function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: CallInfo, link: SymbolLink | null, analysis: FileAnalysis, ctx: LinkContext, reference: boolean): SymbolLink | null {
   if (link) {
-    const target = analysisByFileOf(ctx).get(link.targetFile);
+    const target = ctx.analysisAt.get(link.targetFile);
     if (!target || target.functions.some((f) => f.name === link.targetSymbol && f.line === link.targetLine)) return link;
     if (link.targetSymbol !== call.name) return link;
   }
@@ -9464,8 +9455,7 @@ function resolveCallToDefinitionBody(
       // The module's own top-level name — a method of a class in it is no `module.name`.
       if (subDef && subDef.name === leafName) return mkLink(sub!, subDef.name, subDef.line, "INFERRED", "import-file");
       // A module that stands for another (`sys.modules[__name__] = real_club`) forwards its members to it.
-      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-      if (isModule && !subDef && sub !== sourceFile && sub !== targetFile && ctx.analysisByFile?.get(sub!)?.exports.some((e) => e.kind === "re-export" && e.name === "*")) {
+      if (isModule && !subDef && sub !== sourceFile && sub !== targetFile && ctx.analysisAt.get(sub!)?.exports.some((e) => e.kind === "re-export" && e.name === "*")) {
         const fwd = forwardedDefinition(ctx, sub!, leafName, 0, new Set());
         if (fwd && !fwd.namespace && fwd.def.name === leafName) return mkLink(fwd.file, fwd.def.name, fwd.def.line, "INFERRED", "import-file");
       }
@@ -10215,7 +10205,6 @@ function resolveCallToDefinitionBody(
         const written = (inPackage[0]!.packageName ?? inPackage[0]!.declaredNamespace) === qualifier && writtenFromRoot(ctx, analysis, sourceSymbol, qualifier.split(".")[0]!);
         return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, written ? "EXTRACTED" : "INFERRED", "constructor");
       }
-      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       const pkgImp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(qualifier) || i.includeStem === qualifier));
       if (pkgImp && packageScoped(analysis.language)) {
         const exactDir = ctx.importDirectory.exact(pkgImp.source, sourceFile);
@@ -10229,7 +10218,7 @@ function resolveCallToDefinitionBody(
           }
         }
         if (exactDir === null) return null;
-      } else if (inPackage.length === 0 && !qualifierMayBeNestedOrAlias(qualifier, className, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis)) {
+      } else if (inPackage.length === 0 && !qualifierMayBeNestedOrAlias(qualifier, className, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisAt.get(f), analysis)) {
         // A library namespace (`System.Threading.Timer`, `com.example.lib.Scout()`) is not a project class of that name.
         return null;
       }
@@ -10281,7 +10270,6 @@ function resolveCallToDefinitionBody(
       // sub-projects (`new GetRoleHoldersQuery()` in Api → its record in
       // Application), so allow cross-project resolution here.
       // Where a package holds top-level classes only (`nestedNeedsOwner`), a class of a package the caller neither shares nor imports is none.
-      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
       if (entry && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file)) {
         return mkLink(
           entry.file,
@@ -10452,8 +10440,7 @@ function resolveCallToDefinitionBody(
       }
       if (!d || d.name.includes(".")) continue;
       if (wildcard && !sharesScope) {
-        ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-        if (!starForwards(ctx.analysisByFile.get(impFile), inlineName && d.name === inlineName ? call.name : d.name)) continue;
+        if (!starForwards(ctx.analysisAt.get(impFile), inlineName && d.name === inlineName ? call.name : d.name)) continue;
       }
       hits.set(impFile, d);
     }
@@ -10897,7 +10884,7 @@ function declaredNamesOwner(ctx: LinkContext, declared: string, file: string, de
 function writtenPathNames(ctx: LinkContext, declared: string, file: string, path: readonly string[]): boolean {
   const written = declared.replace(/<.*$/s, "").split(/::|\./).map((p) => p.trim()).filter((p) => p.length > 0);
   if (written.length === 0 || path.length === 0) return false;
-  const scope = ctx.classAt.get(memberKey(file, path[0]!))?.namespace ?? analysisByFileOf(ctx).get(file)?.packageName;
+  const scope = ctx.classAt.get(memberKey(file, path[0]!))?.namespace ?? ctx.analysisAt.get(file)?.packageName;
   const owner = [...(written.length > path.length && scope ? scope.split(/::|\./) : []), ...path];
   if (written.length > owner.length) return false;
   for (let i = 1; i <= written.length; i++) {
@@ -11315,8 +11302,7 @@ function forwardedDefinitionUncached(
   seen.add(file);
   const aliased = aliasedDefinition(ctx, file, name, depth, seen);
   if (aliased) return aliased;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const exports = ctx.analysisByFile.get(file)?.exports ?? [];
+  const exports = ctx.analysisAt.get(file)?.exports ?? [];
   let found: ForwardedDefinition | null = null;
   for (const e of exports) {
     // `export *` never carries a module's default export.
@@ -11337,7 +11323,7 @@ function forwardedDefinitionUncached(
       // `export * from` / `from m import *` forwards what the target EXPORTS: not a
       // Python `_private` name, nor one its `__all__` leaves out. A module that
       // declares no exports at all (CommonJS) still forwards its definitions.
-      else hit = definitionIn(ctx, target, inner, depth + 1, seen, e.name !== "*" || starForwards(ctx.analysisByFile.get(target), inner));
+      else hit = definitionIn(ctx, target, inner, depth + 1, seen, e.name !== "*" || starForwards(ctx.analysisAt.get(target), inner));
     }
     if (!hit) continue;
     if (found && (found.file !== hit.file || found.def.name !== hit.def.name)) return null;
@@ -11353,8 +11339,7 @@ function forwardedDefinitionUncached(
  */
 function aliasedDefinition(ctx: LinkContext, file: string, name: string, depth: number, seen: Set<string>): ForwardedDefinition | null {
   if (depth > MAX_REEXPORT_DEPTH) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const aliases = ctx.analysisByFile.get(file)?.nameAliases?.filter((a) => a.name === name);
+  const aliases = ctx.analysisAt.get(file)?.nameAliases?.filter((a) => a.name === name);
   if (!aliases?.length || aliases.some((a) => a.target !== aliases[0]!.target)) return null;
   const target = aliases[0]!.target;
   if (target === name) return null;
@@ -11367,7 +11352,7 @@ function aliasedDefinition(ctx: LinkContext, file: string, name: string, depth: 
 
 /** Whether `file` defines `name` as a function or class. */
 function callableAt(ctx: LinkContext, file: string, name: string): boolean {
-  return ctx.classAt.has(memberKey(file, name)) || !!ctx.analysisByFile?.get(file)?.functions.some((f) => f.name === name);
+  return ctx.classAt.has(memberKey(file, name)) || !!ctx.analysisAt.get(file)?.functions.some((f) => f.name === name);
 }
 
 /** A definition a re-export leads to; `namespace` when the name stands for a whole module (`export * as ns from`). */
@@ -11402,8 +11387,7 @@ function definitionIn(
  */
 function defaultDefinition(ctx: LinkContext, file: string, depth: number, seen: Set<string>): ForwardedDefinition | null {
   if (depth > MAX_REEXPORT_DEPTH) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const row = ctx.analysisByFile.get(file)?.exports.find((e) => e.kind === "default");
+  const row = ctx.analysisAt.get(file)?.exports.find((e) => e.kind === "default");
   if (!row) return forwardedDefinition(ctx, file, "default", depth, seen);
   if (row.sourceName) {
     const own = symbolIn(ctx, file, row.sourceName);
@@ -11422,8 +11406,7 @@ function defaultDefinition(ctx: LinkContext, file: string, depth: number, seen: 
  */
 function importedDefinition(ctx: LinkContext, file: string, local: string, depth: number, seen: Set<string>): ForwardedDefinition | null {
   if (depth > MAX_REEXPORT_DEPTH) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const imp = ctx.analysisByFile.get(file)?.imports.find((i) => !i.isType && i.specifiers.includes(local));
+  const imp = ctx.analysisAt.get(file)?.imports.find((i) => !i.isType && i.specifiers.includes(local));
   if (!imp) return null;
   const target = resolveTarget(imp.source, file, ctx.filePathMap);
   if (!target || target === file) return null;
@@ -11632,9 +11615,8 @@ function includedAliases(ctx: LinkContext, analysis: FileAnalysis): Map<string, 
   if (known) return known;
   const out = new Map<string, Array<{ holder: FileAnalysis; alias: NamespaceAliasInfo }>>();
   if (manifestFor(analysis.language as Language)?.importsShareScope) {
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     for (const file of includeClosure(ctx, analysis.filePath)) {
-      const holder = file === analysis.filePath ? undefined : ctx.analysisByFile.get(file);
+      const holder = file === analysis.filePath ? undefined : ctx.analysisAt.get(file);
       if (!holder?.namespaceAliases || holder.language !== analysis.language) continue;
       for (const alias of holder.namespaceAliases) {
         if (alias.endLine !== undefined) continue;
@@ -11702,7 +11684,7 @@ function visibleImports(ctx: LinkContext, analysis: FileAnalysis): readonly Impo
   if (closure.size >= 2) {
     const all = [...analysis.imports];
     for (const file of closure) {
-      const included = file === analysis.filePath ? undefined : ctx.analysisByFile?.get(file);
+      const included = file === analysis.filePath ? undefined : ctx.analysisAt.get(file);
       if (included && included.language === analysis.language) all.push(...included.imports);
     }
     out = all;
@@ -11899,7 +11881,7 @@ function fittingConstructor(
   for (const f of ctx.classFiles.get(ref.typeName) ?? []) {
     if (f !== ref.typeFile && f !== found.file && !includeClosure(ctx, f).has(ref.typeFile)) continue;
     const symbol = symbolIn(ctx, f, `${ref.typeName}.${leafName}`)?.name ?? `${ref.typeName}.${leafName}`;
-    for (const c of analysisByFileOf(ctx).get(f)?.classes ?? []) {
+    for (const c of ctx.analysisAt.get(f)?.classes ?? []) {
       if (c.name !== ref.typeName || (f !== ref.typeFile && (!c.extension || c.namespace !== ns))) continue;
       for (const m of c.methods) if (m.name === leafName) overloads.push({ file: f, symbol, line: m.line, fn: m });
     }
@@ -11921,7 +11903,7 @@ function fittingConstructor(
  */
 function takesArgumentCount(ctx: LinkContext, target: { file: string; symbol: string }, call: CallInfo): boolean {
   if (call.argCount === undefined || call.argCountApproximate) return true;
-  const a = analysisByFileOf(ctx).get(target.file);
+  const a = ctx.analysisAt.get(target.file);
   const name = target.symbol.replace(/\(.*$/s, "");
   const dot = name.lastIndexOf(".");
   const leaf = name.slice(dot + 1);
@@ -11953,8 +11935,7 @@ const MAX_STAR_CHAIN = 3;
 function starChainDefinition(ctx: LinkContext, file: string, name: string, depth: number, seen: Set<string>): { file: string; def: SymbolDef } | null {
   if (depth >= MAX_STAR_CHAIN || seen.has(file)) return null;
   seen.add(file);
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const analysis = ctx.analysisByFile.get(file);
+  const analysis = ctx.analysisAt.get(file);
   if (!analysis) return null;
   const found = new Map<string, { file: string; def: SymbolDef }>();
   for (const imp of analysis.imports) {
@@ -11963,7 +11944,7 @@ function starChainDefinition(ctx: LinkContext, file: string, name: string, depth
     if (!next || next === file) continue;
     const d = symbolIn(ctx, next, name);
     if (d) {
-      if (!d.name.includes(".") && starForwards(ctx.analysisByFile.get(next), d.name)) found.set(next, { file: next, def: d });
+      if (!d.name.includes(".") && starForwards(ctx.analysisAt.get(next), d.name)) found.set(next, { file: next, def: d });
       continue;
     }
     const deeper = starChainDefinition(ctx, next, name, depth + 1, seen);
@@ -12014,9 +11995,8 @@ function packagedTypeFiles(ctx: LinkContext, analysis: FileAnalysis, qualified: 
   const pkgDir = `/${qualified.slice(0, dot).replace(/\./g, "/")}/`;
   // A package is its directory, or — where the language declares it in the file (a C# namespace) — that name.
   const packageOf = qualified.slice(0, dot);
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const files = (ctx.classFiles.get(typeName) ?? []).filter((f) =>
-    (`/${f.slice(0, f.lastIndexOf("/") + 1)}`.endsWith(pkgDir) || ctx.analysisByFile!.get(f)?.packageName === packageOf) &&
+    (`/${f.slice(0, f.lastIndexOf("/") + 1)}`.endsWith(pkgDir) || ctx.analysisAt.get(f)?.packageName === packageOf) &&
     sameTypeSpace(analysis.filePath, analysis.language, f, ctx.languageOf.get(f) ?? ""),
   );
   const own = files.filter((f) => ctx.projectOf.get(f) === analysis.projectId);
@@ -12078,8 +12058,7 @@ function inScopeMember(
   for (const lib of scopeLibraries(ctx, analysis.filePath)) {
     const d = symbolIn(ctx, lib, name);
     if (d && d.name === name) hits.set(`${lib}\0${d.name}`, { file: lib, def: d, named: false });
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-    for (const imp of ctx.analysisByFile.get(lib)?.imports ?? []) if (imp.inScope) scopes.push({ scope: imp.inScope, from: lib });
+    for (const imp of ctx.analysisAt.get(lib)?.imports ?? []) if (imp.inScope) scopes.push({ scope: imp.inScope, from: lib });
   }
   for (const module of projectStaticScopes(ctx, analysis)) scopes.push({ scope: { module }, from: analysis.filePath });
   if (scopes.length === 0) return null;
@@ -12094,8 +12073,7 @@ function inScopeMember(
       const file = importPath(ctx, scope.module, from);
       if (file && !chained.has(file)) {
         chained.add(file);
-        ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-        for (const imp of ctx.analysisByFile.get(file)?.imports ?? []) if (imp.inScope?.transitive) scopes.push({ scope: imp.inScope, from: file });
+        for (const imp of ctx.analysisAt.get(file)?.imports ?? []) if (imp.inScope?.transitive) scopes.push({ scope: imp.inScope, from: file });
       }
     }
     const exported = ownValue(aliases, name) ?? name;
@@ -12215,7 +12193,7 @@ function moduleMembers(
  * file: `a.b.Match`), never a namesake another package or an object nests; undefined when none or several do.
  */
 function packageClassFile(ctx: LinkContext, imp: ImportInfo, name: string, sourceFile: string): string | undefined {
-  const byFile = analysisByFileOf(ctx);
+  const byFile = ctx.analysisAt;
   const pkg = imp.source.replace(/^_root_\./, "");
   const declaring = (ctx.classFiles.get(name) ?? []).filter((f) => f !== sourceFile && byFile.get(f)?.packageName === pkg && topLevelClass(byFile.get(f), name));
   return declaring.length === 1 ? declaring[0] : undefined;
@@ -12249,7 +12227,7 @@ function spelledPath(imp: ImportInfo, typeName: string): string | null {
 
 /** Does one of `source`'s imports spell the path of the class `file` nests as `typeName`? */
 function importNamesNested(ctx: LinkContext, source: FileAnalysis, file: string, typeName: string): boolean {
-  const path = declaredPathOf(ctx.analysisByFile?.get(file), typeName);
+  const path = declaredPathOf(ctx.analysisAt.get(file), typeName);
   return !!path && source.imports.some((imp) => spelledPath(imp, typeName) === path);
 }
 
@@ -12260,7 +12238,7 @@ function importNamesNested(ctx: LinkContext, source: FileAnalysis, file: string,
 function importSpellsOtherPath(ctx: LinkContext, source: FileAnalysis, imp: ImportInfo, file: string, typeName: string): boolean {
   if (!nestedNeedsOwner(source.language)) return false;
   const spelled = spelledPath(imp, typeName);
-  const path = declaredPathOf(ctx.analysisByFile?.get(file), typeName);
+  const path = declaredPathOf(ctx.analysisAt.get(file), typeName);
   return !!spelled && !!path && spelled !== path;
 }
 
@@ -12269,7 +12247,7 @@ function privateClassIn(ctx: LinkContext, file: string, name: string): boolean {
   // `classAt` keeps the last class of the name: one not private, or none, settles it without the scan.
   const last = ctx.classAt.get(memberKey(file, name));
   if (!last || !hasMarker(last, "private")) return false;
-  const same = analysisByFileOf(ctx).get(file)?.classes.filter((c) => c.name === name);
+  const same = ctx.analysisAt.get(file)?.classes.filter((c) => c.name === name);
   return !!same?.length && same.every((c) => hasMarker(c, "private"));
 }
 
@@ -12292,7 +12270,7 @@ function bareNameVisible(ctx: LinkContext, source: FileAnalysis, file: string, t
   const memo = (ctx.memos.bareNameVisible ??= new Map());
   const key = `${source.filePath}\0${file}\0${typeName}`;
   let visible = memo.get(key);
-  if (visible === undefined) memo.set(key, (visible = packageVisible(source, analysisByFileOf(ctx).get(file), typeName)));
+  if (visible === undefined) memo.set(key, (visible = packageVisible(source, ctx.analysisAt.get(file), typeName)));
   return visible;
 }
 
@@ -12340,7 +12318,7 @@ function topLevelClass(analysis: FileAnalysis | undefined, name: string): boolea
  * beside the module is not among what an import of the module puts in scope.
  */
 function declaredDirectlyIn(ctx: LinkContext, file: string, moduleName: string, def: SymbolDef): boolean {
-  const classes = analysisByFileOf(ctx).get(file)?.classes;
+  const classes = ctx.analysisAt.get(file)?.classes;
   // A type and its companion share the name (`trait Club`, `object Club`): any of them may be the module.
   const modules = classes?.filter((c) => c.name === moduleName && c.endLine > c.line);
   const member = classes?.find((c) => c.name === def.name && c.line === def.line);
@@ -12625,7 +12603,7 @@ function directoryFunction(
 function ownDirectoryFunction(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, name: string): boolean {
   const hit = directoryFunction(ctx, analysis, sourceFile, name);
   if (!hit) return false;
-  return !!analysisByFileOf(ctx).get(hit.file)?.functions.some((f) => f.name === hit.def.name);
+  return !!ctx.analysisAt.get(hit.file)?.functions.some((f) => f.name === hit.def.name);
 }
 
 function directoryFunctionUncached(
@@ -12649,10 +12627,9 @@ function directoryFunctionUncached(
   for (const file of candidates) {
     if (file === sourceFile || extensionFamily(file) !== family) continue;
     if (!sourceIsTest && isTestFile(file, (ctx.languageOf.get(file) ?? analysis.language) as Language)) continue;
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-    if (!sameDirectoryPackage(analysis, ctx.analysisByFile.get(file))) continue;
+    if (!sameDirectoryPackage(analysis, ctx.analysisAt.get(file))) continue;
     // A file that declares another package than the caller's shares no scope with it, whatever the folder.
-    const declared = ctx.analysisByFile?.get(file)?.packageName;
+    const declared = ctx.analysisAt.get(file)?.packageName;
     if (analysis.packageName && declared && declared !== analysis.packageName) continue;
     const def = symbolIn(ctx, file, name);
     if (!def || def.name.includes(".")) continue;
@@ -12671,7 +12648,7 @@ function directoryFunctionUncached(
  */
 function accessorTwinLine(ctx: LinkContext, file: string, symbol: string, targetLine: number, call: CallInfo): number {
   if (!pluginFor(ctx.languageOf.get(file) as Language)?.accessorTwinsByAccess) return targetLine;
-  const target = analysisByFileOf(ctx).get(file);
+  const target = ctx.analysisAt.get(file);
   if (!target) return targetLine;
   let twins = (ctx.memos.accessorTwins ??= new Map()).get(target);
   if (!twins) {
@@ -12867,8 +12844,7 @@ function resolveThroughDeclaredType(
       // Written through a package an import binds outside the project (`(&model.Step{}).String()` with `model` a
       // library): no project namesake of the leaf is the receiver.
       if (!direct && !throughNamespace && writtenThroughLibraryPackage(ctx, written, typeName, sourceFile)) return null;
-      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-      const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
+      const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisAt.get(f), analysis);
       // Written through a package an import binds (`[]*club_model.Shirt`): that directory's declaration.
       const inPackage = !direct && !throughNamespace && !named ? packageTypeRef(ctx, written, typeName, sourceFile) : null;
       if (named) typeFile = named;
@@ -13032,7 +13008,7 @@ function chainReceiverType(
 function writtenFromLibrary(ctx: LinkContext, declared: { type: string; file: string } | null | undefined, target?: string): boolean {
   if (!declared || !packageScoped(ctx.languageOf.get(declared.file) ?? "")) return false;
   // Any type the text names through a package no project directory holds, as a collection's element too (`[]cli.Flag`).
-  const holder = analysisByFileOf(ctx).get(declared.file);
+  const holder = ctx.analysisAt.get(declared.file);
   const qualifier = /(?<![\w.])([A-Za-z_]\w*)\.[A-Za-z_]\w*/g;
   let library = false;
   for (let m = qualifier.exec(declared.type); m && holder && !library; m = qualifier.exec(declared.type)) library = headNamesForeignPackage(holder, m[1]!, ctx);
@@ -13604,15 +13580,13 @@ function collectionDeclaration(ctx: LinkContext, language: Language, declared: s
   let dir = file.slice(0, Math.max(0, file.lastIndexOf("/")));
   let leaf = name;
   if (qualified) {
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-    const imp = ctx.analysisByFile.get(file)?.imports.find((i) => !i.isType && i.specifiers.includes(qualified[1]!));
+    const imp = ctx.analysisAt.get(file)?.imports.find((i) => !i.isType && i.specifiers.includes(qualified[1]!));
     const named = imp ? ctx.importDirectory.exact(imp.source, file) : null;
     if (named === null || named === undefined) return null;
     dir = named;
     leaf = qualified[2]!;
   }
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const caller = ctx.analysisByFile.get(file);
+  const caller = ctx.analysisAt.get(file);
   const defs = index.byName.get(leaf) ?? [];
   // The caller's own file states the name first (a file-scoped declaration too).
   const own = qualified ? [] : defs.filter((d) => d.file === file);
@@ -13623,15 +13597,15 @@ function collectionDeclaration(ctx: LinkContext, language: Language, declared: s
     // A test file sees its package's other test files (`h_test.go` beside `c_test.go`); never another package clause of
     // the directory (a `package main` generator, an external `_test` package).
     if (packageTest(ctx, file)) for (const f of ctx.directoryFiles?.get(dir ? `${dir}/` : "") ?? []) if (extensionFamily(f) === extensionFamily(file) && packageTest(ctx, f)) inDir.add(f);
-    inDir = new Set([...inDir].filter((f) => f === file || sameDirectoryPackage(caller, ctx.analysisByFile!.get(f))));
+    inDir = new Set([...inDir].filter((f) => f === file || sameDirectoryPackage(caller, ctx.analysisAt.get(f))));
   } else {
     // The imported package is the directory's dominant clause: a generator file of another one is no part of it.
     const clauses = new Map<string, number>();
-    for (const f of inDir) { const c = ctx.analysisByFile.get(f)?.packageClause; if (c) clauses.set(c, (clauses.get(c) ?? 0) + 1); }
+    for (const f of inDir) { const c = ctx.analysisAt.get(f)?.packageClause; if (c) clauses.set(c, (clauses.get(c) ?? 0) + 1); }
     const ranked = [...clauses].sort((a, b) => b[1] - a[1]);
     if (ranked.length > 1) {
       if (ranked[0]![1] === ranked[1]![1]) return null;
-      inDir = new Set([...inDir].filter((f) => ctx.analysisByFile!.get(f)?.packageClause === ranked[0]![0]));
+      inDir = new Set([...inDir].filter((f) => ctx.analysisAt.get(f)?.packageClause === ranked[0]![0]));
     }
   }
   const declaredIn = defs.filter((d) => inDir.has(d.file) && !d.fileScoped);
@@ -13970,7 +13944,7 @@ function linkedDef(ctx: LinkContext, link: Pick<SymbolLink, "targetFile" | "targ
   if (!named || named.line === link.targetLine || link.overloadsFit) return named;
   const dot = link.targetSymbol.lastIndexOf(".");
   if (dot > 0 && ctx.classAt.has(memberKey(link.targetFile, link.targetSymbol.slice(0, dot)))) return named;
-  const analysis = analysisByFileOf(ctx).get(link.targetFile);
+  const analysis = ctx.analysisAt.get(link.targetFile);
   const fn = analysis?.functions.find((f) => f.line === link.targetLine && (f.name === link.targetSymbol || f.name === link.targetSymbol.slice(dot + 1)));
   return analysis && fn && fn.name === named.name ? functionDef(analysis, fn) : named;
 }
@@ -14948,7 +14922,7 @@ function writtenTypeFile(ctx: LinkContext, written: string | null | undefined, t
 function writtenThroughLibraryPackage(ctx: LinkContext, written: string, typeName: string, declFile: string): boolean {
   if (!packageScoped(ctx.languageOf.get(declFile) ?? "")) return false;
   const head = perTypeName(LIBRARY_HEAD_PATTERNS, typeName, (t) => new RegExp(`(?:^|[^\\w.])([A-Za-z_]\\w*)\\.${escapeRegex(t)}(?![\\w.])`)).exec(written)?.[1];
-  const analysis = head ? analysisByFileOf(ctx).get(declFile) : undefined;
+  const analysis = head ? ctx.analysisAt.get(declFile) : undefined;
   return !!analysis && headNamesForeignPackage(analysis, head!, ctx);
 }
 
@@ -14965,7 +14939,7 @@ function qualifiedTypeRef(ctx: LinkContext, written: string, typeName: string, d
   // The package the file names `pkg`: by its path's last segment, or by the alias the import binds it to
   // (`leagueprov "example.com/league/prov"`), whose directory then carries the path's own last segment.
   const aliasNamesPackage = typesSpanFiles(ctx.languageOf.get(declFile));
-  const named = (analysisByFileOf(ctx).get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`) || (aliasNamesPackage && i.specifiers.includes(pkg)));
+  const named = (ctx.analysisAt.get(declFile)?.imports ?? []).filter((i) => i.source === pkg || i.source.endsWith(`/${pkg}`) || (aliasNamesPackage && i.specifiers.includes(pkg)));
   const sources = named.map((i) => i.source);
   if (sources.length === 0) return null;
   const dirNames = new Set([pkg, ...named.map((i) => i.source.slice(i.source.lastIndexOf("/") + 1))]);
@@ -15064,12 +15038,11 @@ function globalMember(ctx: LinkContext, sourceFile: string, name: string): Injec
     ctx.memos.globalMembers = index;
   }
   const installs = index.get(name) ?? [];
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   if (installs.length !== 1 || extensionFamily(installs[0]!.a.filePath) !== extensionFamily(sourceFile)) return null;
   const { a, g } = installs[0]!;
   const imp = a.imports.find((i) => i.specifiers.includes(g.binding));
   const file = imp ? importPath(ctx, imp.source, a.filePath) : a.filePath;
-  const holder = file ? ctx.analysisByFile.get(file) : undefined;
+  const holder = file ? ctx.analysisAt.get(file) : undefined;
   if (!holder) return null;
   const local = imp?.isDefault ? holder.exports.find((e) => e.kind === "default")?.sourceName ?? g.binding : g.binding;
   return scopedName(ctx, holder, holder.filePath, "<setup>", "", local);
@@ -15253,15 +15226,13 @@ function scopedNameUncached(
     if (pathSep && writtenPath && typeName && point.typeName === typeName) {
       const candidates = nameableClassFiles(ctx, typeName, sourceFile);
       if (candidates.length > 0) {
-        ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-        const named = filesByTypePath(analysis, pathSep, writtenPath, candidates, (f) => ctx.analysisByFile!.get(f));
+        const named = filesByTypePath(analysis, pathSep, writtenPath, candidates, (f) => ctx.analysisAt.get(f));
         point.typeFile = named.length === 1 ? named[0]! : named.length === 0 ? null : point.typeFile;
       }
     }
     // A local, parameter or field written through its package or namespace is the class declared there, never a namesake's.
     if (typeName && declared.type && point.typeName === typeName) {
-      ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-      const named = packageQualifiedFile(declared.type, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), analysis);
+      const named = packageQualifiedFile(declared.type, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisAt.get(f), analysis);
       if (named) point.typeFile = named;
       else if (named === null && !ref?.typeFile) point.typeFile = null;
     }
@@ -15352,10 +15323,9 @@ function moduleBindingPoint(ctx: LinkContext, analysis: FileAnalysis, sourceFile
   if (pluginFor(analysis.language)?.moduleBindingsFollowImports) {
     held.push(...requiredModuleBindings(ctx, analysis, name, key));
   } else if (pluginFor(analysis.language)?.importsShareScope) {
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     for (const imp of analysis.imports) {
       const file = importPath(ctx, imp.source, sourceFile);
-      const holder = file && file !== sourceFile ? ctx.analysisByFile.get(file) : undefined;
+      const holder = file && file !== sourceFile ? ctx.analysisAt.get(file) : undefined;
       const binding = holder?.moduleBindings?.find((b) => b.exported && nameKey(holder.language, b.name) === key);
       if (holder && binding) held.push({ holder, binding });
     }
@@ -15385,7 +15355,6 @@ function innermostLexicalBinding(analysis: FileAnalysis, name: string, at: numbe
  * (`moduleBindingsFollowImports`), a few files deep — each file once, never `analysis` itself.
  */
 function requiredModuleBindings(ctx: LinkContext, analysis: FileAnalysis, name: string, key: string): Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }> {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const ownResolver = pluginFor(analysis.language)?.resolveImport;
   const found: Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }> = [];
   const seen = new Set([analysis.filePath]);
@@ -15395,7 +15364,7 @@ function requiredModuleBindings(ctx: LinkContext, analysis: FileAnalysis, name: 
     for (const from of frontier) {
       for (const imp of from.imports) {
         const file = (ownResolver ? ownResolver(from.filePath, imp.source, undefined, importResolveContext(ctx)) : null) ?? importPath(ctx, imp.source, from.filePath);
-        const holder = file && !seen.has(file) ? ctx.analysisByFile.get(file) : undefined;
+        const holder = file && !seen.has(file) ? ctx.analysisAt.get(file) : undefined;
         if (!holder) continue;
         seen.add(file!);
         next.push(holder);
@@ -15432,8 +15401,7 @@ function collectInScopeModuleBindings(
   name: string,
   key: string,
 ): Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }> {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const byFile = ctx.analysisByFile;
+  const byFile = ctx.analysisAt;
   const out = new Map<string, { holder: FileAnalysis; binding: ModuleBindingInfo }>();
   const seen = new Set<string>();
   const visit = (file: string, depth: number, exportedOnly: boolean): void => {
@@ -15555,7 +15523,7 @@ function declaredInOtherNamespace(
  * the type is not written so, or its package declares no such type.
  */
 function packageTypeRef(ctx: LinkContext, written: string, typeName: string, sourceFile: string, hops = 0): { typeName: string; typeFile: string } | null {
-  const consumer = analysisByFileOf(ctx).get(sourceFile);
+  const consumer = ctx.analysisAt.get(sourceFile);
   if (!consumer) return null;
   const filesIn = (dir: string): readonly string[] => (ctx.directoryFiles ??= filesByDirectory(ctx.analyses)).get(dir) ?? [];
   const inPackage = packageQualifiedType(ctx.importDirectory, consumer, written, typeName, filesIn, (f) => ctx.classAt.has(memberKey(f, typeName)));
@@ -15567,7 +15535,7 @@ function packageTypeRef(ctx: LinkContext, written: string, typeName: string, sou
   // The package declares no such class but an alias of the same name for another package's (`type Club = squad.Club`):
   // the class that alias's own file names.
   if (hops >= 4) return null;
-  const aliasOf = (f: string): string | undefined => analysisByFileOf(ctx).get(f)?.typeAliases?.find((a) => a.name === typeName)?.type;
+  const aliasOf = (f: string): string | undefined => ctx.analysisAt.get(f)?.typeAliases?.find((a) => a.name === typeName)?.type;
   const aliasFiles = packageQualifiedType(ctx.importDirectory, consumer, written, typeName, filesIn, (f) => aliasOf(f) !== undefined);
   if (!aliasFiles?.length) return null;
   let found: { typeName: string; typeFile: string } | null = null;
@@ -15595,8 +15563,7 @@ function typeRefForInner(
   // A constant path where the language looks it up lexically names one class — never its last name's namesake.
   const path = lexicalPathRef(ctx, typeName, sourceFile, projectId);
   if (path !== undefined) return path;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const consumer = written ? ctx.analysisByFile.get(sourceFile) : undefined;
+  const consumer = written ? ctx.analysisAt.get(sourceFile) : undefined;
   const inPackage = written ? packageTypeRef(ctx, written, typeName, sourceFile) : null;
   if (inPackage) return inPackage;
   const inModule = written?.includes(".") ? moduleQualifiedType(ctx, written, typeName, sourceFile) : null;
@@ -15611,7 +15578,7 @@ function typeRefForInner(
   const namespaced = namespacedTypeRef(ctx, writtenTypePath(written, typeName, ctx.languageOf.get(sourceFile)) ?? typeName, sourceFile, scope);
   if (namespaced !== undefined) return namespaced;
   const named = written
-    ? packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisByFile!.get(f), consumer)
+    ? packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisAt.get(f), consumer)
     : undefined;
   if (named !== undefined) return named ? { typeName, typeFile: named } : null;
   const typeFile = typeFileFor(ctx, typeName, sourceFile, projectId);
@@ -15632,8 +15599,7 @@ function moduleQualifiedType(ctx: LinkContext, written: string, typeName: string
   const escaped = typeName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const qualifier = new RegExp(`(?:^|[^\\w.])([A-Za-z_][\\w.]*)\\.${escaped}(?![\\w.])`).exec(written)?.[1];
   if (!qualifier) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const analysis = ctx.analysisByFile.get(sourceFile);
+  const analysis = ctx.analysisAt.get(sourceFile);
   if (!analysis) return null;
   const ownResolver = pluginFor(analysis.language)?.resolveImport;
   const resolve = (source: string): string | null => (ownResolver ? ownResolver(sourceFile, source, typeName, importResolveContext(ctx)) ?? null : importPath(ctx, source, sourceFile));
@@ -15691,7 +15657,7 @@ function packageQualifiedFile(
  * a qualifier that is none of the project's namespaces, nested types or aliases: `System.IO.File` is not `League.File`.
  */
 function qualifiedElsewhere(ctx: LinkContext, file: string, written: string, typeName: string, sourceFile: string, from: FileAnalysis): boolean {
-  const byFile = analysisByFileOf(ctx);
+  const byFile = ctx.analysisAt;
   const target = byFile.get(file);
   if (!target || !(target.packageName ?? target.declaredNamespace)) return false;
   return packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => byFile.get(f), from) === null;
@@ -15783,12 +15749,11 @@ function packageQualifiedType(
  * and that name; null when no import of the file renames `local`.
  */
 function importRename(ctx: LinkContext, local: string, sourceFile: string): { imp: ImportInfo; exported: string } | null {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  for (const imp of ctx.analysisByFile.get(sourceFile)?.imports ?? []) {
+  for (const imp of ctx.analysisAt.get(sourceFile)?.imports ?? []) {
     // A default binding names the module's default, whatever the module calls it.
     if (defaultBinding(imp, local)) {
       const target = importPath(ctx, imp.source, sourceFile);
-      const own = target ? ctx.analysisByFile.get(target)?.exports.find((e) => e.kind === "default")?.sourceName : undefined;
+      const own = target ? ctx.analysisAt.get(target)?.exports.find((e) => e.kind === "default")?.sourceName : undefined;
       if (own && own !== local) return { imp, exported: own };
       continue;
     }
@@ -15857,11 +15822,10 @@ function namespaceHeadMember(ctx: LinkContext, analysis: FileAnalysis, parts: st
   if (hit === undefined) {
     const className = parts[parts.length - 2]!;
     const qualifier = parts.slice(0, -2).join(".");
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const own = analysis.packageName?.split(".") ?? [];
     const roots = [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...analysis.imports.filter((i) => i.isNamespace).map((i) => i.source)];
     const wanted = new Set(roots.map((r) => (r ? `${r}.${qualifier}` : qualifier)));
-    const hits = (ctx.classNameIndex.get(className) ?? []).filter((f) => wanted.has(ctx.analysisByFile!.get(f)?.packageName ?? "\0") && ctx.projectOf.get(f) === analysis.projectId);
+    const hits = (ctx.classNameIndex.get(className) ?? []).filter((f) => wanted.has(ctx.analysisAt.get(f)?.packageName ?? "\0") && ctx.projectOf.get(f) === analysis.projectId);
     hit = hits.length !== 1 ? null : findMethodInClass(ctx, className, hits[0]!, parts[parts.length - 1]!, analysis.filePath);
     memo.set(key, hit);
   }
@@ -15883,7 +15847,7 @@ function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: reado
   const relative = nested || (!!manifest?.singleTypeImportsShadowPackage && !manifest.importsDeclaredPackages);
   const own = relative ? analysis.packageName?.split(".") ?? [] : [];
   const roots = relative ? [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...(nested ? analysis.imports.filter((i) => i.isNamespace).map((i) => i.source) : [])] : [""];
-  const byFile = analysisByFileOf(ctx);
+  const byFile = ctx.analysisAt;
   for (let k = names.length - 1; k >= 1; k--) {
     const owner = names[k]!;
     if (!/^[A-Z]/.test(owner) || !names.slice(k + 1).every((p) => /^[A-Z]/.test(p))) continue;
@@ -15990,8 +15954,7 @@ function nestedTypeRef(
 function lexicalPathRef(ctx: LinkContext, written: string, sourceFile: string, projectId: string): { typeName: string; typeFile: string } | null | undefined {
   if (!written.includes("::") || !manifestFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.lexicalConstants) return undefined;
   ctx.typePaths ??= buildTypePaths(ctx.analyses);
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const analysisByFile = ctx.analysisByFile;
+  const analysisByFile = ctx.analysisAt;
   return lexicalPathIn({
     typePaths: ctx.typePaths,
     analysisOf: (f) => analysisByFile.get(f),
@@ -16074,7 +16037,7 @@ function ownerPathType(ctx: LinkContext, written: string, from: string, projectI
   const memo = (ctx.memos.ownerPathType ??= new Map());
   const key = `${from}\0${projectId ?? ""}\0${written}`;
   if (memo.has(key)) return memo.get(key)!;
-  const analysisByFile = analysisByFileOf(ctx);
+  const analysisByFile = ctx.analysisAt;
   const lang = ctx.languageOf.get(from) ?? "";
   const found = ownerPathIn(written, {
     fileOf: (name) => typeFileFor(ctx, name, from, projectId ?? ctx.projectOf.get(from) ?? ""),
@@ -16083,11 +16046,6 @@ function ownerPathType(ctx: LinkContext, written: string, from: string, projectI
   }, 0, !!manifestFor(lang as Language)?.ownerPathNamespaces);
   memo.set(key, found);
   return found;
-}
-
-/** The file → analysis map of the run. */
-function analysisByFileOf(ctx: LinkContext): Map<string, FileAnalysis> {
-  return ctx.analysisAt;
 }
 
 /** Whether `language`'s owner paths may lead with namespaces (`ownerPathNamespaces`): a path no owner bears out is read by its leaf. */
@@ -16255,9 +16213,8 @@ function dealias(ctx: LinkContext, typeName: string, sourceFile: string, via?: {
 
 /** The class an import of `typeName` reaches through a barrel's re-exports; null when the import names a declaration directly, or none. */
 function reexportedType(ctx: LinkContext, typeName: string, sourceFile: string): { typeName: string; typeFile: string } | null {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   let found: { typeName: string; typeFile: string } | null = null;
-  for (const imp of ctx.analysisByFile.get(sourceFile)?.imports ?? []) {
+  for (const imp of ctx.analysisAt.get(sourceFile)?.imports ?? []) {
     if (!imp.specifiers.includes(typeName)) continue;
     const barrel = importPath(ctx, imp.source, sourceFile);
     const hit = barrel ? forwardedClass(ctx, barrel, typeName, 0, new Set()) : null;
@@ -16273,7 +16230,7 @@ function forwardedClass(ctx: LinkContext, file: string, name: string, depth: num
   if (depth > MAX_REEXPORT_DEPTH || seen.has(file)) return null;
   seen.add(file);
   let found: { typeName: string; typeFile: string } | null = null;
-  for (const e of ctx.analysisByFile!.get(file)?.exports ?? []) {
+  for (const e of ctx.analysisAt.get(file)?.exports ?? []) {
     let hit: { typeName: string; typeFile: string } | null;
     if (!e.source && e.sourceName && e.name === name && (e.kind === "re-export" || e.kind === "default")) {
       // A name the module exports under another name for its own class (`export { Club as Squad }`, `export default Club`).
@@ -16384,7 +16341,6 @@ function declarationInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile
 
 function computePathCallInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, typeName: string, typeFile: string): boolean {
   if (typeFile === sourceFile || ctx.classAt.has(memberKey(sourceFile, typeName))) return true;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   // A module the path or an import names, which is the type's file or passes the type on: a barrel's re-export,
   // or a `pub use` of it (an import of the type that its module's own users then reach).
   const separator = manifestFor(analysis.language as Language)!.pathCallTypesNeedScope!.separator;
@@ -16395,7 +16351,7 @@ function computePathCallInScope(ctx: LinkContext, analysis: FileAnalysis, source
   const passesOn = (module: string, depth: number, name = typeName): boolean => {
     if (name === typeName && (module === typeFile || forwardedClass(ctx, module, typeName, 0, new Set())?.typeFile === typeFile)) return true;
     if (depth >= 3) return false;
-    const reached = ctx.analysisByFile!.get(module);
+    const reached = ctx.analysisAt.get(module);
     const onward = (imp: ImportInfo, as = name) => importFiles(ctx, imp, module).some((next) => next !== module && passesOn(next, depth + 1, as));
     // A type alias the module declares under that name (`pub type Squad = squad::Squad;`) stands for its target: the
     // type passes on when the target path, read from the module, leads to it (through further aliases).
@@ -16497,8 +16453,7 @@ function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: str
   if (!file) return file;
   // A type the file's own import names through a path confined to the importer's unit (`importConfinement`)
   // lives inside it: a namesake outside is no answer.
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const imports = ctx.analysisByFile.get(sourceFile)?.imports;
+  const imports = ctx.analysisAt.get(sourceFile)?.imports;
   if (!imports || !pluginFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.importConfinement) return file;
   const binding = imports.filter((imp) => imp.specifiers.includes(typeName) || Object.values(imp.aliases ?? {}).includes(typeName));
   return binding.length > 0 && binding.every((imp) => !withinImportConfinement(ctx, imp.source, sourceFile, file, typeName)) ? null : file;
@@ -16514,8 +16469,7 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
   const language = ctx.languageOf.get(sourceFile) as Language | undefined;
   const sep = language ? manifestFor(language)?.classNamesByEvidence?.separator : undefined;
   if (!sep || typeName.includes(sep)) return undefined;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const source = ctx.analysisByFile.get(sourceFile);
+  const source = ctx.analysisAt.get(sourceFile);
   const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(typeName) && !ownValue(i.aliases, typeName));
   if (!source || !imp) return undefined;
   const candidates = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, sourceFile).filter((f) => ctx.languageOf.get(f) === language), "declared");
@@ -16523,7 +16477,7 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
   const named = filesNamedByEvidence(ctx, source, sep, typeName, candidates);
   if (named.length === 1) return named[0]!;
   // No class there: a package's, when every candidate states another namespace; else the other rules decide.
-  const states = (f: string): boolean => !!(ctx.analysisByFile!.get(f)?.declaredNamespace || ctx.analysisByFile!.get(f)?.classes.some((c) => c.namespace));
+  const states = (f: string): boolean => !!(ctx.analysisAt.get(f)?.declaredNamespace || ctx.analysisAt.get(f)?.classes.some((c) => c.namespace));
   return named.length === 0 && candidates.every(states) ? null : undefined;
 }
 
@@ -16731,7 +16685,7 @@ function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName
   ctx.memos.importedLibrary ??= libraryImportLookup(
     (f, n) => ctx.classAt.has(memberKey(f, n)),
     (n) => ctx.classFiles.get(n) ?? [],
-    (f) => analysisByFileOf(ctx).get(f),
+    (f) => ctx.analysisAt.get(f),
     ctx.importReach,
   );
   return ctx.memos.importedLibrary(source, typeName);
@@ -16745,8 +16699,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // The file the source imports the type from, when that file declares it: two
   // same-named classes in other namespaces (`Auth\AuthenticationService`,
   // `Subsonic\AuthenticationService`) are told apart by the `use` that names one.
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const source = ctx.analysisByFile.get(sourceFile);
+  const source = ctx.analysisAt.get(sourceFile);
   if (source) {
     // A single-type import of a class no project file declares binds the name to that library class, which beats the
     // caller's own package's namesake (JLS 6.4.1): the name links no project class.
@@ -16816,7 +16769,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     const declaring = importedFiles(ctx, source).filter((f) => {
       const d = declOf(f, typeName);
       if (!d || d.extension) return false;
-      const path = spelled ? declaredPathOf(analysisByFileOf(ctx).get(f), typeName) : null;
+      const path = spelled ? declaredPathOf(ctx.analysisAt.get(f), typeName) : null;
       return !path || spelled!.has(path);
     });
     if (declaring.length === 1) return declaring[0]!;
@@ -16838,7 +16791,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     const sourceIsTest = isTestFile(sourceFile, source.language);
     const inPackage = declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
       sameTypeSpace(sourceFile, ctx.languageOf.get(sourceFile) ?? "", f, ctx.languageOf.get(f) ?? "") && reachable(f)
-      && ctx.analysisByFile!.get(f)?.packageName === source.packageName && ctx.analysisByFile!.get(f)?.projectId === projectId
+      && ctx.analysisAt.get(f)?.packageName === source.packageName && ctx.analysisAt.get(f)?.projectId === projectId
       && (sourceIsTest || !isTestFile(f, (ctx.languageOf.get(f) ?? source.language) as Language))));
     if (inPackage.length === 1) return inPackage[0]!;
   }
@@ -16847,7 +16800,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   if (source?.packageName && manifestFor(source.language as Language)?.importsDeclaredPackages && !manifestFor(source.language as Language)?.packageScope) {
     const here = declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
       f !== sourceFile && sameTypeSpace(sourceFile, ctx.languageOf.get(sourceFile) ?? "", f, ctx.languageOf.get(f) ?? "") && reachable(f)
-      && ctx.analysisByFile!.get(f)?.packageName === source.packageName && ctx.analysisByFile!.get(f)?.projectId === projectId));
+      && ctx.analysisAt.get(f)?.packageName === source.packageName && ctx.analysisAt.get(f)?.projectId === projectId));
     if (here.length === 1) return here[0]!;
   }
   // A language whose types live in nested namespaces finds the name the compiler would.
@@ -16867,7 +16820,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     if (source && nestedNeedsOwner(source.language)) {
       const distinct = [...new Set(ownFiles)];
       const named = distinct.filter((f) => importNamesNested(ctx, source, f, typeName));
-      const byFile = analysisByFileOf(ctx);
+      const byFile = ctx.analysisAt;
       ownFiles = named.length > 0 ? named : distinct.filter((f) => topLevelClass(byFile.get(f), typeName) || extendsEnclosingOf(source, byFile.get(f), typeName));
       // A top-level class of a package the file neither shares nor imports is no class its bare name means.
       ownFiles = ownFiles.filter((f) => bareNameVisible(ctx, source, f, typeName));
@@ -16925,11 +16878,10 @@ function includeClosure(ctx: LinkContext, file: string): Set<string> {
   const memo = ctx.memos.includeClosure;
   const known = memo.get(file);
   if (known) return known;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   const seen = new Set<string>([file]);
   const queue = [file];
   while (queue.length > 0 && seen.size < MAX_INCLUDE_FILES) {
-    const a = ctx.analysisByFile.get(queue.shift()!);
+    const a = ctx.analysisAt.get(queue.shift()!);
     if (!a) continue;
     for (const f of importedFiles(ctx, a)) {
       if (seen.has(f)) continue;
@@ -17084,10 +17036,9 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
   if (!family) return null;
   const values = (written: string): string | null => {
     const found = new Set<string>();
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const files = textualInclude(analysis.language) ? includeClosure(ctx, sourceFile) : new Set([sourceFile]);
     for (const f of files) {
-      const a = ctx.analysisByFile.get(f);
+      const a = ctx.analysisAt.get(f);
       if (a?.ambiguousModuleValues?.includes(written)) return null;
       const value = ownValue(a?.moduleValues, written);
       if (value !== undefined) found.add(value);
@@ -17136,7 +17087,7 @@ function namesClass(leaf: string, receiver: string): boolean {
 function classInSight(ctx: LinkContext, analysis: FileAnalysis, path: string, targetFile: string, receiver: string): boolean {
   // A class of the caller's own directory or package needs no import to be named, but a receiver whose last word is
   // not the class's (`cursor`, `feeds`) says nothing of it: the call is as likely a library member of that name.
-  const beside = sameDirectory(targetFile, analysis.filePath) || (!!analysis.packageName && analysisByFileOf(ctx).get(targetFile)?.packageName === analysis.packageName);
+  const beside = sameDirectory(targetFile, analysis.filePath) || (!!analysis.packageName && ctx.analysisAt.get(targetFile)?.packageName === analysis.packageName);
   if (beside && classWords(receiver).at(-1) === classWords(path.split(/[.:$]+/).pop()!).at(-1)) return true;
   const memo = (ctx.memos.classesInSight ??= new Map());
   let seen = memo.get(analysis.filePath);
@@ -17371,15 +17322,14 @@ function externalImport(ctx: LinkContext, file: string, source: string): boolean
   // package, an import of the path of a class a project file declares there is that file's.
   const dot = source.lastIndexOf(".");
   if (dot < 0 || !manifestFor((ctx.languageOf.get(file) ?? "") as Language)?.importsDeclaredPackages) return true;
-  const byFile = analysisByFileOf(ctx);
+  const byFile = ctx.analysisAt;
   const name = source.slice(dot + 1);
   return !(ctx.classFiles.get(name) ?? []).some((f) => byFile.get(f)?.packageName === source.slice(0, dot) && topLevelClass(byFile.get(f), name));
 }
 
 /** `file` takes `name` from a package or the standard library (`from pydantic import BaseModel`). */
 function importedExternally(ctx: LinkContext, file: string, name: string): boolean {
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const imp = ctx.analysisByFile.get(file)?.imports.find((i) => i.specifiers.includes(name));
+  const imp = ctx.analysisAt.get(file)?.imports.find((i) => i.specifiers.includes(name));
   return !!imp && externalImport(ctx, file, imp.source);
 }
 
@@ -17396,8 +17346,7 @@ const isModuleFile = (a: FileAnalysis): boolean => a.imports.length > 0 || (a.ex
  */
 function unboundAcrossModules(ctx: LinkContext, source: FileAnalysis, name: string, targetFile: string): boolean {
   if (targetFile === source.filePath || !pluginFor(source.language)?.importsBindNames || !isModuleFile(source)) return false;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const target = ctx.analysisByFile.get(targetFile);
+  const target = ctx.analysisAt.get(targetFile);
   if (!target || !isModuleFile(target) || /\.d\.[cm]?ts$/.test(targetFile)) return false;
   for (const imp of source.imports) {
     // Bound by its import — to the project only when the import is not a
@@ -18361,7 +18310,7 @@ function overloadsDeclared(ctx: LinkContext, hit: { file: string; symbol: string
   if (dot <= 0) return [];
   const owner = hit.symbol.slice(0, dot);
   const name = hit.symbol.slice(dot + 1);
-  const declarations = (ctx.analysisByFile?.get(hit.file)?.classes ?? []).filter((c) => c.name === owner);
+  const declarations = (ctx.analysisAt.get(hit.file)?.classes ?? []).filter((c) => c.name === owner);
   const own = declarations.find((c) => c.methods.some((m) => m.name === name && m.line === hit.line));
   return [own, ...declarations.filter((c) => c.extension && c !== own)].flatMap((c) => c?.methods.filter((m) => m.name === name) ?? []);
 }
@@ -18383,7 +18332,7 @@ function superChainTarget(
   const seen = new Set<string>();
   // Where labels bind (`bindingLabels`), a call read with its arguments writing none writes `[]`, and a lone definition
   // stating parameters is the call's only when they fit.
-  const binds = call.argCount !== undefined && !!manifestFor(analysisByFileOf(ctx).get(from.file)?.language as Language)?.bindingLabels;
+  const binds = call.argCount !== undefined && !!manifestFor(ctx.analysisAt.get(from.file)?.language as Language)?.bindingLabels;
   const labels = call.argLabels ?? (binds ? [] : undefined);
   while (at && !seen.has(memberKey(at.parentFile, at.parentClass))) {
     seen.add(memberKey(at.parentFile, at.parentClass));
@@ -18765,7 +18714,6 @@ function macroDefinition(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   let levels = ctx.macroReach.get(sourceFile);
   if (!levels) {
     levels = [];
-    ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
     const seen = new Set([sourceFile]);
     let level: FileAnalysis[] = [analysis];
     for (let depth = 0; depth < 4 && level.length > 0; depth++) {
@@ -18777,7 +18725,7 @@ function macroDefinition(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
           const file = importPath(ctx, imp.source, from.filePath);
           if (!file || seen.has(file)) continue;
           seen.add(file);
-          const target = ctx.analysisByFile.get(file);
+          const target = ctx.analysisAt.get(file);
           if (!target || target.projectId !== analysis.projectId) continue;
           for (const macro of target.macros ?? []) {
             if (macro.fileScoped) continue;
@@ -18846,7 +18794,7 @@ function macroBodyLinks(
 function memberSymbolIn(ctx: LinkContext, file: string, name: string, imported = false): SymbolDef | undefined {
   const def = symbolIn(ctx, file, name);
   if (!def) return def;
-  const analysis = analysisByFileOf(ctx).get(file);
+  const analysis = ctx.analysisAt.get(file);
   const named = (analysis ? nestedScopesOf(ctx, analysis) : null)?.functionsByName.get(def.name);
   const nested = (n: ScopeNode) => (!!n.parent || !!n.fn.iifeLocal) && (imported || !returnedAsMember(n));
   if (!named?.some((n) => n.line === def.line && nested(n))) return def;
@@ -18861,7 +18809,7 @@ function memberSymbolIn(ctx: LinkContext, file: string, name: string, imported =
  * nests none, or nests the name more than once without a key naming it.
  */
 function factoryMemberDef(ctx: LinkContext, file: string, factory: string, name: string): SymbolDef | undefined {
-  const analysis = analysisByFileOf(ctx).get(file);
+  const analysis = ctx.analysisAt.get(file);
   const scopes = analysis ? nestedScopesOf(ctx, analysis) : null;
   if (!analysis || !scopes) return undefined;
   const holders = (scopes.functionsByName.get(factory) ?? []).filter((n) => !n.parent);
@@ -19113,8 +19061,7 @@ function outOfLineNamespaceMember(ctx: LinkContext, className: string, classFile
   if (!language || !typesSpanFiles(language) || !importsShareScope(language) || !hasFunctionNamespaces(ctx, language)) return null;
   const cls = ctx.classAt.get(memberKey(classFile, className));
   if (!cls || cls.extension || cls.kind === "enum" || className.includes("::")) return null;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
-  const caller = ctx.analysisByFile.get(classFile);
+  const caller = ctx.analysisAt.get(classFile);
   if (!caller) return null;
   const qualified = cls.namespace ? `${cls.namespace}::${className}::${method}` : `${className}::${method}`;
   namespacedFunction(ctx, caller, [qualified]); // builds the index
@@ -19435,9 +19382,8 @@ function importedItemNameIn(ctx: LinkContext, analysis: FileAnalysis, sourceFile
 /** What a plugin's import resolver may ask, built once per linking run. */
 function importResolveContext(ctx: LinkContext): ImportResolveContext {
   if (ctx.importResolve) return ctx.importResolve;
-  ctx.analysisByFile ??= new Map(ctx.analyses.map((a) => [a.filePath, a]));
   // The project's one context (the import index and the component graph ask the same), with the run's package roots.
-  ctx.importResolve = { ...buildImportResolveContext(ctx.analyses, new Set(ctx.analysisByFile.keys())), packageRoot: packageRootLookup(ctx.packageRoots) };
+  ctx.importResolve = { ...buildImportResolveContext(ctx.analyses, new Set(ctx.analysisAt.keys())), packageRoot: packageRootLookup(ctx.packageRoots) };
   return ctx.importResolve;
 }
 
