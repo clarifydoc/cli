@@ -79,6 +79,29 @@ r.Get("/version", version)
       "GET /version",
     ]);
   });
+
+  it("scopes a Route(...) closure written on one line to its own registrations", () => {
+    const routes = extractGoRoutes(lines(`
+r := chi.NewRouter()
+r.Route("/api/v2", func(r chi.Router) {
+	r.Get("/matches", listMatches)
+	r.Route("/clubs", func(r chi.Router) { r.Post("/", createClub) })
+	r.Group(func(r chi.Router) { r.Use(requireReferee); r.Delete("/fixtures/{id}", dropFixture) })
+	r.Get("/clubs-table", clubsTable)
+})
+r.Get("/health", health)
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} ${r.handler}`)).toEqual([
+      "GET /api/v2/matches listMatches",
+      "POST /api/v2/clubs createClub",
+      "DELETE /api/v2/fixtures/{id} dropFixture",
+      "GET /api/v2/clubs-table clubsTable",
+      "GET /health health",
+    ]);
+    // A guard used inside the one-line block stays in it.
+    expect(routes.find((r) => r.handler === "dropFixture")!.middleware).toEqual(["requireReferee"]);
+    expect(routes.find((r) => r.handler === "clubsTable")!.middleware).toEqual([]);
+  });
 });
 
 describe("Go routes: gorilla mux", () => {

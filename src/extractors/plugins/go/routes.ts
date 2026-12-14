@@ -21,7 +21,9 @@ import { HTTP_VERBS } from "../../shared/http-verbs.js";
  * `PathPrefix(...).Subrouter()` carry their (possibly chained) prefix, and chi
  * `Route("/p", func(r ...) { ... })` blocks stack a prefix for routes declared
  * inside the block (tracked by brace depth — this is the regex path, there is
- * no AST). Before this, Title-case verb routers (chi/fiber) and gorilla's
+ * no AST); a block whose closure opens and closes on one line
+ * (`r.Route("/clubs", func(r chi.Router) { r.Post("/", h) })`) scopes what the
+ * line registers inside it, and a `Use` there guards that block only. Before this, Title-case verb routers (chi/fiber) and gorilla's
  * `.Methods(...)` form produced zero routes, and group prefixes were dropped,
  * so client `/api/v1/users` calls could not join gin's `users.GET("", h)`.
  *
@@ -551,6 +553,11 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
   const varGuards = new Map<string, GuardAttr[]>();
   /** Open chi Route/Group blocks: prefix + block-scoped Use apply until depth drops below entry. */
   const routeStack: Array<{ depth: number; prefix: string; guards: GuardAttr[] }> = [];
+  /**
+   * A block whose closure opens and closes on the line being read (`r.Route("/clubs", func(r chi.Router) { r.Post("/", h) })`):
+   * it scopes the registration in its body, and is dropped before the next line.
+   */
+  let lineBlock: { depth: number; prefix: string; guards: GuardAttr[] } | null = null;
   let depth = 0;
 
   const stackPrefix = (): string => routeStack.map((s) => s.prefix).join("");
@@ -745,6 +752,11 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     lastInline = false;
     lastHandlerFirst = false;
     curRow = i;
+    if (lineBlock) {
+      routeStack.splice(routeStack.indexOf(lineBlock), 1);
+      lineBlock = null;
+      while (routeStack.length > 0 && depth < routeStack[routeStack.length - 1]!.depth) routeStack.pop();
+    }
 
     const fnDecl = line.match(/^func\s+(?:\((?:\w+\s+)?\*?(\w+)(?:\[[^\]]*\])?\)\s*)?(\w+)\s*[[(]/); // `[` — a generic func's type parameters
     if (fnDecl) {
@@ -817,29 +829,42 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       }
     }
 
+    const chiBlock = group ? null : line.match(CHI_BLOCK_RE);
+    /** chi's `Route("/p", func(r) {…})` and `Group(func(r) {…})`; a forge's `Group("/p", func() {…}, mw…)`. */
+    let block: { prefix: string; closed: boolean } | null = null;
+    if (chiBlock) {
+      const { args, closed } = parseArgs(line, chiBlock.index! + chiBlock[0].length - 1);
+      const prefixed = chiBlock[2] === "Route" || (literal(args[0]) !== null && /^func\s*\(/.test(args[1] ?? ""));
+      const prefix = prefixed ? literal(args[0]) : "";
+      const body = args[prefixed ? 1 : 0];
+      if (prefix !== null && body && /^func\s*\(/.test(body)) block = { prefix, closed };
+    }
+    // The whole closure on this line (`r.Route("/clubs", func(r chi.Router) { r.Post("/", h) })`): what the line registers
+    // after it opens sits in its body. It never pops by depth, only before the next line.
+    if (block?.closed) {
+      lineBlock = { depth: -Infinity, prefix: block.prefix, guards: [] };
+      routeStack.push(lineBlock);
+    }
+
     const use = line.match(USE_RE);
+    // A `Use` inside a one-line closure guards that closure only, and a registration may follow it on the line.
+    const useInBlock = use !== null && lineBlock !== null && use.index! > chiBlock!.index!;
     if (use) {
       const { args } = parseArgs(line, use.index! + use[0].length - 1);
       const guards = args.map(classifyGuard);
       if (routeStack.length > 0) routeStack[routeStack.length - 1]!.guards.push(...guards);
       else varGuards.set(use[1]!, [...(varGuards.get(use[1]!) ?? []), ...guards]);
-      depth += braceDelta(line);
-      continue;
-    }
-
-    const chiBlock = group ? null : line.match(CHI_BLOCK_RE);
-    if (chiBlock) {
-      const { args, closed } = parseArgs(line, chiBlock.index! + chiBlock[0].length - 1);
-      // chi's `Route("/p", func(r) {…})` and `Group(func(r) {…})`; a forge's `Group("/p", func() {…}, mw…)`.
-      const prefixed = chiBlock[2] === "Route" || (literal(args[0]) !== null && /^func\s*\(/.test(args[1] ?? ""));
-      const prefix = prefixed ? literal(args[0]) : "";
-      const body = args[prefixed ? 1 : 0];
-      if (prefix !== null && body && /^func\s*\(/.test(body) && !closed) {
-        // The block body sits one brace deeper than the current depth.
-        routeStack.push({ depth: depth + braceDelta(line), prefix, guards: [] });
+      if (!useInBlock) {
         depth += braceDelta(line);
         continue;
       }
+    }
+
+    if (block && !block.closed) {
+      // The block body sits one brace deeper than the current depth.
+      routeStack.push({ depth: depth + braceDelta(line), prefix: block.prefix, guards: [] });
+      depth += braceDelta(line);
+      continue;
     }
 
     // A forge: `m.Combo("/forks").Get(repo.ListForks).Post(mw, repo.CreateFork)`, possibly over several lines.
