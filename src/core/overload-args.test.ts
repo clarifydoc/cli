@@ -165,6 +165,14 @@ describe("possibleOverloads", () => {
   it("is every overload where no argument's kind is known", () => {
     expect(possibleOverloads(["?"], [one("int"), one("Car")], types)).toEqual([0, 1]);
   });
+  it("leaves out, where conversions are ranked, an overload a tied one fits exactly where it fits less", () => {
+    // `scan(tape, 'x')`: two overloads naming `char` tie; the one whose template parameter would take the `char` is less specialized.
+    expect(possibleOverloads(["?", "char"], [one(null, "char"), one("Reel", "char"), one(null, null)], types, true)).toEqual([0, 1]);
+    // Unranked, every overload no argument misfits stays.
+    expect(possibleOverloads(["?", "char"], [one(null, "char"), one("Reel", "char"), one(null, null)], types)).toEqual([0, 1, 2]);
+    // A promotion proves nothing beside a template parameter, which deduces the `char` exactly.
+    expect(possibleOverloads(["?", "char"], [one(null, "int"), one("Reel", "int"), one(null, null)], types, true)).toEqual([0, 1, 2]);
+  });
 });
 
 describe("an unsigned key beside its signed twin (signedTwin)", () => {
