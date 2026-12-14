@@ -9178,10 +9178,9 @@ function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
 /**
  * A bare row spelled through a function verb (`CallInfo.throughVerb`: `rpc.call(kickoff, hit)`) reads as a call of the
  * function `rpc`. Where no function of that name stands (the link is null or names an object that only holds methods),
- * the call is the method of that name: the verb's own where the row states it (`rpc.call`), else `rpc.call` or
- * `rpc.apply`, taken when exactly one of the two is defined. A receiver the caller binds as a parameter or local
- * (`const r = new Referee(); r.call(x, y)`) is that value: its method is the one its declared type resolves
- * (`Referee.call`), never an object of the name elsewhere.
+ * the call is the object's method named by the verb the plugin states (`rpc.call`); a row that states no verb reads
+ * none. A receiver the caller binds as a parameter or local (`const r = new Referee(); r.call(x, y)`) is that value:
+ * its method is the one its declared type resolves (`Referee.call`), never an object of the name elsewhere.
  */
 function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: CallInfo, link: SymbolLink | null, analysis: FileAnalysis, ctx: LinkContext, reference: boolean): SymbolLink | null {
   if (link) {
@@ -9190,19 +9189,17 @@ function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: Call
     if (link.targetSymbol !== call.name) return link;
   }
   const { throughVerb, ...rest } = call;
+  if (typeof throughVerb !== "string") return link;
   // The object is a project value only where the file declares it or imports the name: a local variable of that name
   // (`const handler = makeIt()`) is no namesake object of another file.
   const boundByImport = analysis.imports.some((i) => i.specifiers.some((n) => n === call.name || n.endsWith(` as ${call.name}`)));
   const boundHere = shadowedLocally(ctx, analysis, sourceSymbol, call.name);
-  const members: SymbolLink[] = [];
-  // The verb the site wrote, where the plugin states it: `r.call(x)` never runs a member named `apply`.
-  for (const verb of typeof throughVerb === "string" ? [throughVerb] : ["call", "apply"]) {
-    const found = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${verb}` }, analysis, ctx, reference);
-    if (!found) continue;
-    if (boundHere ? !!found.strategy && TYPED_RECEIVER_STRATEGIES.has(found.strategy) && found.targetSymbol.endsWith(`.${verb}`)
-      : found.targetSymbol === `${call.name}.${verb}` && (found.targetFile === sourceFile || boundByImport)) members.push({ ...found, callName: call.name });
-  }
-  return members.length === 1 ? members[0]! : link;
+  // The verb the site wrote: `r.call(x)` never runs a member named `apply`.
+  const found = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${throughVerb}` }, analysis, ctx, reference);
+  if (!found) return link;
+  const member = boundHere ? !!found.strategy && TYPED_RECEIVER_STRATEGIES.has(found.strategy) && found.targetSymbol.endsWith(`.${throughVerb}`)
+    : found.targetSymbol === `${call.name}.${throughVerb}` && (found.targetFile === sourceFile || boundByImport);
+  return member ? { ...found, callName: call.name } : link;
 }
 
 function resolveCallUnscoped(

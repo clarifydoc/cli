@@ -1594,7 +1594,8 @@ export interface CallInfo {
    * `unique-global-blind`) nor to the factory that built its head (`factory-via`). A bare name is the receiver itself
    * (`kickoff.call(this, x)`): the function `kickoff`, or an object whose method is named `call` / `apply`
    * (`rpc.call(kickoff, hit)`), which the linker reads when no function of that name stands. The verb itself where
-   * the plugin names it (`"call"`, `"apply"`): only the receiver's member of that name is then read.
+   * the plugin names it (`"call"`, `"apply"`): only the receiver's member of that name is then read; `true` names
+   * none, so no member is.
    */
   throughVerb?: true | "call" | "apply";
   /**
