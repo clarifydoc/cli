@@ -411,7 +411,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
     const prefix = under(root, mapped.slice(0, mapped.findIndex((s) => s.includes("*"))).join("/"));
     const out: string[] = [];
     for (const f of files) {
-      if ((prefix === "" || f.startsWith(prefix + "/")) && STRIP_EXT_RE.test(f) && !f.endsWith(".d.ts")) out.push(f);
+      if ((prefix === "" || f.startsWith(prefix + "/")) && STRIP_EXT_RE.test(f) && !/\.d\.[cm]?ts$/.test(f)) out.push(f);
     }
     return out.sort();
   };

@@ -53,5 +53,6 @@ export const DEFAULT_IGNORE = [
   "**/Pods/**",
   "**/*.min.js",
   "**/*.bundle.js",
-  "**/*.d.ts",
+  // Declaration files of every module kind: `.d.cts` types a `.cjs`, `.d.mts` an `.mjs`.
+  "**/*.d.{ts,cts,mts}",
 ];

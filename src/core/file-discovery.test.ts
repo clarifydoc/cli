@@ -339,4 +339,24 @@ describe("discoverFiles — a hand-written types package", () => {
     const files = (await discoverFiles(root)).files.filter((f) => !f.relativePath.endsWith(".json")).map((f) => `${f.relativePath} ${f.language}`);
     expect(files).toEqual(["app/club.ts typescript", "types/Match.d.ts typescript", "types/index.d.ts typescript"]);
   });
+
+  it("skips a .d.cts or .d.mts declaration like a .d.ts, and reads one in a package that ships only types", async () => {
+    // A declaration beside the CommonJS or ES module it types: `export function` with no body.
+    writeFileSync(join(root, "app", "garage.cjs"), "function parkCar(bay) { return bay; }\nmodule.exports = { parkCar };\n");
+    writeFileSync(join(root, "app", "garage.d.cts"), "export function parkCar(bay?: string): string;\n");
+    writeFileSync(join(root, "app", "pitch.mjs"), "export function markPitch(size) { return size; }\n");
+    writeFileSync(join(root, "app", "pitch.d.mts"), "export function markPitch(size: number): number;\n");
+    // Decoys: a `.cts` / `.mts` module is source.
+    writeFileSync(join(root, "app", "referee.cts"), "export function whistle(): void {}\n");
+    writeFileSync(join(root, "app", "referee.mts"), "export function booking(): void {}\n");
+    mkdirSync(join(root, "car-types"), { recursive: true });
+    writeFileSync(join(root, "car-types", "package.json"), JSON.stringify({ name: "@league/car-types", types: "index.d.cts" }));
+    writeFileSync(join(root, "car-types", "index.d.cts"), "export interface Car { id: string }\n");
+    writeFileSync(join(root, "types", "Card.d.mts"), "export interface Card { minute: number }\n");
+    const files = (await discoverFiles(root)).files.filter((f) => !f.relativePath.endsWith(".json")).map((f) => f.relativePath).sort();
+    expect(files).toEqual([
+      "app/club.ts", "app/garage.cjs", "app/pitch.mjs", "app/referee.cts", "app/referee.mts",
+      "car-types/index.d.cts", "types/Card.d.mts", "types/Match.d.ts", "types/index.d.ts",
+    ]);
+  });
 });

@@ -14,6 +14,7 @@ describe("package.json imports (#…)", () => {
       imports: {
         "#db/*": "./src/db/*.js",
         "#config": { types: "./dist/config.d.ts", import: "./dist/config.js" },
+        "#rules": "./dist/rules.d.mts",
         "#cars/*.js": "./src/cars/*.ts",
         "#http": "undici",
       },
@@ -21,6 +22,7 @@ describe("package.json imports (#…)", () => {
     await writeFile(join(root, "garage", "src", "db", "clubs.ts"), "export function findClub() {}");
     await mkdir(join(root, "garage", "src", "cars"), { recursive: true });
     await writeFile(join(root, "garage", "src", "config.ts"), "export const config = {};");
+    await writeFile(join(root, "garage", "src", "rules.ts"), "export const rules = [];");
     clearTsconfigAliasCache();
   });
   afterAll(async () => {
@@ -36,6 +38,8 @@ describe("package.json imports (#…)", () => {
 
   it("reads a conditional target and a build output back to its source", () => {
     expect(applyPackageImports("#config", importer(), root)).toBe("garage/src/config");
+    // A `.d.mts` (or `.d.cts`) target is a declaration of the build output, read back like a `.d.ts`.
+    expect(applyPackageImports("#rules", importer(), root)).toBe("garage/src/rules");
   });
 
   it("leaves another package's name and an unmapped specifier as written", () => {

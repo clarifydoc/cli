@@ -40,6 +40,22 @@ describe("workspace packages", () => {
     expect(applyWorkspacePackages("@league/sdk", join(root, "packages/sdk/src/x.ts"), pkgs, root)).toBe("@league/sdk");
   });
 
+  it("never takes a .d.cts or .d.mts declaration for the package's source entry", () => {
+    const root = repo({
+      "package.json": JSON.stringify({ name: "monorepo" }),
+      "packages/garage/package.json": JSON.stringify({ name: "@league/garage", types: "./garage.d.cts" }),
+      "packages/garage/garage.d.cts": "export function parkCar(bay?: string): string;",
+      "packages/garage/garage.cjs": "module.exports = { parkCar: (bay) => bay };",
+      "packages/pitch/package.json": JSON.stringify({ name: "@league/pitch", types: "./pitch.d.mts" }),
+      "packages/pitch/pitch.d.mts": "export function markPitch(size: number): number;",
+      "packages/pitch/pitch.mjs": "export function markPitch(size) { return size; }",
+    });
+    const pkgs = loadWorkspacePackages(root);
+    const from = join(root, "web/src/a.ts");
+    expect(applyWorkspacePackages("@league/garage", from, pkgs, root)).toBe("packages/garage/garage");
+    expect(applyWorkspacePackages("@league/pitch", from, pkgs, root)).toBe("packages/pitch/pitch");
+  });
+
   it("maps the subpaths of a package that has no entry, imported only by subpath (real-repo FP)", () => {
     const root = repo({
       "web/package.json": JSON.stringify({ name: "league-web", workspaces: ["apps/*", "packages/*"] }),

@@ -2674,7 +2674,7 @@ export interface LanguagePluginManifest {
    * marker says so: below each `marker` file whose text `markerIs` accepts,
    * the files matching `pattern` — which must be the very default ignore the
    * rule lifts — are read too. TypeScript's hand-written types package:
-   * `{ marker: "package.json", pattern: "**\/*.d.ts", markerIs: <a types-only manifest> }`.
+   * `{ marker: "package.json", pattern: "**\/*.d.{ts,cts,mts}", markerIs: <a types-only manifest> }`.
    */
   readmitFiles?: ReadonlyArray<{ marker: string; pattern: string; markerIs(text: string): boolean }>;
   /**

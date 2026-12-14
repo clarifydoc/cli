@@ -238,7 +238,7 @@ const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs",
 /** A path a manifest names, as the source file it is: as written when it is source, else build output read back to `src/`. */
 function asSourceFile(dir: string, p: string): string | null {
   const abs = resolve(dir, p);
-  if (/\.(?:[mc]?[jt]sx?|svelte|vue)$/.test(p) && !p.endsWith(".d.ts") && existsSync(abs) && !/(^|[\\/])(?:build|dist|out)[\\/]/.test(relative(dir, abs))) return abs;
+  if (/\.(?:[mc]?[jt]sx?|svelte|vue)$/.test(p) && !/\.d\.[mc]?ts$/.test(p) && existsSync(abs) && !/(^|[\\/])(?:build|dist|out)[\\/]/.test(relative(dir, abs))) return abs;
   // Build output read back to its source: `./build/index.js` → `src/index.ts`.
   const asSource = p.replace(/^\.?\/?(?:build|dist|lib|out)\//, "src/").replace(/\.d\.[mc]?ts$|\.[mc]?js$/, "");
   for (const ext of SOURCE_EXTENSIONS) {

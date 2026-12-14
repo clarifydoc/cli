@@ -146,7 +146,7 @@ export const JS_PLATFORM_SUFFIXES = [".native", ".ios", ".android", ".web"] as c
 const JS_IMPORTS_BIND_NAMES = { autoImport: /(?:^|\/)(?:nuxt\.config\.[cm]?[jt]s|auto-imports\.d\.ts|\.nuxt\/imports\.d\.ts)$/ };
 
 /**
- * A hand-written types package: its `package.json` names a `.d.ts` as its
+ * A hand-written types package: its `package.json` names a `.d.ts` (`.d.cts`, `.d.mts`) as its
  * `types` and ships no code (no `main`, `module`, `exports` or `bin`), so its
  * declaration files are its source, not a compiler's output.
  */
@@ -158,7 +158,7 @@ export function isTypesOnlyPackage(text: string): boolean {
     return false;
   }
   const types = pkg.types ?? pkg.typings;
-  return typeof types === "string" && /\.d\.ts$/.test(types) && !["main", "module", "exports", "bin", "browser"].some((k) => k in pkg);
+  return typeof types === "string" && /\.d\.[cm]?ts$/.test(types) && !["main", "module", "exports", "bin", "browser"].some((k) => k in pkg);
 }
 
 export const typescriptManifest: LanguagePluginManifest = {
@@ -198,8 +198,8 @@ export const typescriptManifest: LanguagePluginManifest = {
     { extensions: [".md", ".mdx"], under: ["pages"], packageJsonMatches: /"(?:astro|vite-plugin-pages)"\s*:/ },
     { extensions: [".mdx"], under: ["pages"], packageJsonMatches: /"(?:@next\/mdx|@mdx-js\/[^"]+)"\s*:/ },
   ],
-  // `*.d.ts` is skipped as compiler output, except in a hand-written types package.
-  readmitFiles: [{ marker: "package.json", pattern: "**/*.d.ts", markerIs: isTypesOnlyPackage }],
+  // `*.d.ts` (`*.d.cts`, `*.d.mts`) is skipped as compiler output, except in a hand-written types package.
+  readmitFiles: [{ marker: "package.json", pattern: "**/*.d.{ts,cts,mts}", markerIs: isTypesOnlyPackage }],
   // A field is only reached through the instance (`this.x`); a bare name never is one.
   explicitSelfMembers: true,
   // `function run(save) { save() }` calls the parameter, never the module's `save`; a class declared in a function is its own.

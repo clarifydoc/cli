@@ -125,6 +125,16 @@ describe("JS reachability — entry points", () => {
     ]);
   });
 
+  it("never takes a declaration file of any module kind for a wildcard export's entry", async () => {
+    const m = await model(["src/club.ts", "src/club.d.ts", "src/match.d.cts", "src/pitch.d.mts"], {
+      "package.json": { exports: { "./*": { types: "./dist/*.d.mts", import: "./dist/*.mjs" } } },
+    });
+    expect(m.manifestEntries).toEqual([
+      { file: "src/club.ts", reason: "package.json exports" },
+      { file: "src/club.ts", reason: "package.json exports" },
+    ]);
+  });
+
   it("knows tool and framework conventions, gating directory conventions on the framework", async () => {
     const m = await model([]);
     const none = new Set<string>();

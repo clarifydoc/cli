@@ -415,7 +415,7 @@ function sourceOfBuilt(abs: string): string {
   const out = [...abs.matchAll(/[\\/](?:dist|build|lib|out)(?=[\\/].)/g)].pop();
   const pkg = out ? abs.slice(0, out.index) : "";
   if (!out || BASE_URL_EXTENSIONS.some((ext) => existsSync(abs + ext)) || !existsSync(join(pkg, "package.json"))) return abs;
-  const rest = abs.slice(out.index! + out[0].length + 1).replace(/\.(?:d\.ts|m?js|cjs)$/, "");
+  const rest = abs.slice(out.index! + out[0].length + 1).replace(/\.(?:d\.[cm]?ts|[cm]?js)$/, "");
   // The main bundle: the one entry the package's bundler config names (`entry: ["./entry/index.ts"]`).
   if (rest === "index") {
     for (const name of ["vite.config", "tsdown.config", "tsup.config"]) {
@@ -591,7 +591,7 @@ export function applyPackageImports(source: string, importerAbs: string, project
   }
   if (!target) return source;
   if (!target.startsWith("./")) return target; // another package
-  const abs = sourceOfBuilt(resolve(scope.dir, target).replace(/\.(?:d\.ts|m?js|cjs)$/, ""));
+  const abs = sourceOfBuilt(resolve(scope.dir, target).replace(/\.(?:d\.[cm]?ts|[cm]?js)$/, ""));
   const rel = posix.relative(toPosix(resolve(projectRoot)), toPosix(abs));
   return rel.startsWith("..") ? source : rel;
 }
