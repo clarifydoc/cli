@@ -5,6 +5,7 @@ import { csharpReceiverTypeOf } from "./local-types.js";
 import { csharpArgOriginsOf } from "./arg-origins.js";
 import { csharpArgKinds, csharpOverloadTypeKey } from "./arg-kinds.js";
 import { csharpHangfireArgs } from "./hangfire-triggers.js";
+import { csharpLibraryAncestors } from "./library-exceptions.js";
 
 /**
  * `Foo x = new();` — a target-typed construction names its class only in the
@@ -84,6 +85,7 @@ export const csharpCallHooks: CallExtractionHooks = {
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: csharpArgKinds,
   overloadTypeKey: csharpOverloadTypeKey,
+  libraryAncestors: csharpLibraryAncestors,
   argsOf: (node) => csharpTableArgs(node) ?? csharpHangfireArgs(node),
   // Where each argument comes from: a parameter, a request value, a literal (named arguments by name).
   argOriginsOf: csharpArgOriginsOf,
