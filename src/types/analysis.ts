@@ -2120,6 +2120,12 @@ export interface FunctionInfo {
    */
   requiresTemplateArgs?: true;
   /**
+   * The fewest arguments a call writing no template arguments passes to deduce every template parameter that needs it,
+   * where a parameter with a default is the first to name one (`template <class T, class C> void load(Club&, T t, C c = C())`
+   * → 3: a default argument deduces nothing). A call passing fewer is no call of it beside a namesake that takes the call.
+   */
+  deducingArgCount?: number;
+  /**
    * Declared under a template head of its own (`template <class K> int add(key_arg<K>&& k)`). Where two such functions
    * of one scope spell their parameters alike (the head, an attribute macro or an enable-if parameter tells them apart),
    * the second and later carry `#2`, `#3` in their ids; non-templated functions that spell alike keep one plain id.

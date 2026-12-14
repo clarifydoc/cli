@@ -339,7 +339,9 @@ function templateHeads(lines: readonly string[], valueOnly = false): TemplateHea
 /**
  * `FunctionInfo.requiresTemplateArgs` for the free functions whose template head declares a type parameter or `auto` (not a
  * pack, no default) that no function parameter's type mentions (`template <auto Fn, class... A> auto bind(A&&... a)`: `Fn` is
- * never deduced, so only a call writing template arguments reaches it). A non-type parameter (`size_t N`) is left out: an
+ * never deduced, so only a call writing template arguments reaches it), and `FunctionInfo.deducingArgCount` where the first
+ * parameter to mention one has a default (`template <class T, class C> void load(Club&, T t, C c = C())`: a call writing no
+ * template arguments passes `c`, or `C` is never deduced). A non-type parameter (`size_t N`) is left out: an
  * array bound the parameter's text drops may deduce it. A member, an explicit specialization and a head separated from its
  * function by a `;`, `{` or `}` are left alone. The same head states `FunctionInfo.templateParameterKinds`.
  */
@@ -349,14 +351,26 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
     if (fn.name.includes(".")) continue;
     const head = ownTemplateHead(lines, heads, fn);
     if (!head) continue;
-    const written = fn.params.map((p) => p.typeAsWritten ?? p.type ?? "").join(" ");
-    const required = head.parts.some((part) => {
-      // A type parameter or `auto`; a non-type one (`size_t N`) may be deduced from an array bound the parameter's text drops.
-      if (/=|\.\.\.|\btemplate\b/.test(part) || !/^\s*(?:typename|class|auto)\b/.test(part)) return false;
+    const typeOf = (p: FunctionInfo["params"][number]): string => p.typeAsWritten ?? p.type ?? "";
+    const written = fn.params.map(typeOf).join(" ");
+    // The type parameters and `auto` a call must deduce: no default, no pack; a non-type one (`size_t N`) may be deduced
+    // from an array bound the parameter's text drops.
+    const deduced = head.parts.flatMap((part) => {
+      if (/=|\.\.\.|\btemplate\b/.test(part) || !/^\s*(?:typename|class|auto)\b/.test(part)) return [];
       const name = /([A-Za-z_]\w*)\s*$/.exec(part)?.[1];
-      return !!name && !/^(?:class|typename|auto|int|bool|size_t|char|long|unsigned)$/.test(name) && !new RegExp(String.raw`(?<![\w:.])${escapeRegex(name)}(?!\w)`).test(written);
+      return name && !/^(?:class|typename|auto|int|bool|size_t|char|long|unsigned)$/.test(name) ? [new RegExp(String.raw`(?<![\w:.])${escapeRegex(name)}(?!\w)`)] : [];
     });
-    if (required) fn.requiresTemplateArgs = true;
+    if (deduced.some((mention) => !mention.test(written))) fn.requiresTemplateArgs = true;
+    else {
+      // A default argument deduces nothing: a parameter that alone names a type parameter is one a call must pass.
+      const passed = fn.params.filter((p) => !p.isReceiver && !p.phantom && !p.variadic);
+      let needed = 0;
+      for (const mention of deduced) {
+        const first = passed.findIndex((p) => mention.test(typeOf(p)));
+        if (first >= 0 && passed[first]!.defaultValue != null) needed = Math.max(needed, first + 1);
+      }
+      if (needed > 0 && !fn.params.some((p) => p.variadic)) fn.deducingArgCount = needed;
+    }
     if (head.parts.length > 0) fn.templateParameterKinds = head.parts.map(templateParameterKind);
   }
   // A plain function beside a template of its name (`int twin(int)` after `template <class T> int twin(T)`) is stated no template
