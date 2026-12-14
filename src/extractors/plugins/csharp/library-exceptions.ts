@@ -1,7 +1,8 @@
 /**
  * The .NET exception classes by simple name, each with its base class: C#'s `calls.libraryAncestors`, so a library
  * exception passed beside an `Exception` parameter fits it as a subtype, and a string never fits it (no value converts to
- * an exception). A name libraries commonly declare with another base is left out. Leaf data (the call hooks import it).
+ * an exception). The type key drops the namespace, so a name libraries commonly declare with another base is left out
+ * (`AuthenticationException`: a mail client's derives from `Exception`). Leaf data (the call hooks import it).
  */
 const BASE: Readonly<Record<string, string>> = {
   SystemException: "Exception",
@@ -56,19 +57,24 @@ const BASE: Readonly<Record<string, string>> = {
   XmlException: "SystemException",
   SecurityException: "SystemException",
   CryptographicException: "SystemException",
-  AuthenticationException: "SystemException",
   SerializationException: "SystemException",
   RegexMatchTimeoutException: "TimeoutException",
 };
 
+/** Each class's bases, nearest first: computed once, so the overload pass reads them without building a list per call. */
+const ANCESTORS: ReadonlyMap<string, readonly string[]> = new Map(
+  ["Exception", ...Object.keys(BASE)].map((name): [string, readonly string[]] => {
+    const out: string[] = [];
+    for (let t: string | undefined = BASE[name]; t; t = Object.hasOwn(BASE, t) ? BASE[t] : undefined) out.push(t);
+    out.push("ISerializable");
+    return [name, Object.freeze(out)];
+  }),
+);
+
 /**
- * The base classes of a .NET exception by simple name (`ArgumentNullException` → `ArgumentException`, `SystemException`,
- * `Exception`, `ISerializable`), `Exception`'s own included; undefined for a name the table does not hold.
+ * The base classes of a .NET exception by simple name, nearest first (`ArgumentNullException` → `ArgumentException`,
+ * `SystemException`, `Exception`, `ISerializable`), `Exception`'s own included; undefined for a name the table does not hold.
  */
 export function csharpLibraryAncestors(name: string): readonly string[] | undefined {
-  if (name !== "Exception" && !Object.hasOwn(BASE, name)) return undefined;
-  const out: string[] = [];
-  for (let t: string | undefined = BASE[name]; t; t = Object.hasOwn(BASE, t) ? BASE[t] : undefined) out.push(t);
-  out.push("ISerializable");
-  return out;
+  return ANCESTORS.get(name);
 }

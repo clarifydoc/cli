@@ -2444,19 +2444,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * Per `calls` hooks: the hierarchy with the language's value supertypes (`calls.valueSupertypes`) and the supertypes of
    * the library classes it knows (`calls.libraryAncestors`), where it states them.
    */
-  const valueTyped = new Map<object, TypeHierarchy>();
-  const typesWithValueSupertypes = (file: string): TypeHierarchy => {
+  const languageTyped = new Map<object, TypeHierarchy>();
+  const typesWithLanguageHooks = (file: string): TypeHierarchy => {
     const calls = callsOf(file);
     const hook = calls?.valueSupertypes;
     const library = calls?.libraryAncestors;
     if (!calls || (!hook && !library)) return typesOf();
-    let wrapped = valueTyped.get(calls);
+    let wrapped = languageTyped.get(calls);
     if (!wrapped) {
       const types = typesOf();
       wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false, refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false };
       if (hook) wrapped.valueSupertypes = (k) => hook.call(calls, k);
       if (library) wrapped.libraryAncestors = (k) => library.call(calls, k);
-      valueTyped.set(calls, wrapped);
+      languageTyped.set(calls, wrapped);
     }
     return wrapped;
   };
@@ -2592,7 +2592,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const valueMisfit = (o: Overload, kinds: readonly string[]): boolean => {
     if (!o.typeKey) return false;
-    const types = typesWithValueSupertypes(o.file);
+    const types = typesWithLanguageHooks(o.file);
     return kinds.some((k, i) => {
       const p = o.params[i];
       if (!p?.type || p.variadic || !isValueKind(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
@@ -2607,7 +2607,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const classArgumentMisfit = (o: Overload, kinds: readonly string[]): boolean => {
     if (!o.typeKey) return false;
-    const types = typesWithValueSupertypes(o.file);
+    const types = typesWithLanguageHooks(o.file);
     return kinds.some((k, i) => {
       const p = o.params[i];
       if (!p?.type || p.variadic || k === "null" || !/^[A-Za-z_][\w.:]*$/.test(k) || isValueKind(k) || !types.ancestors(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
@@ -2627,7 +2627,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const unconfirmedBy = (o: Overload, kinds: readonly string[], raw?: readonly string[]): boolean => {
     if (!o.typeKey) return false;
-    const types = typesWithValueSupertypes(o.file);
+    const types = typesWithLanguageHooks(o.file);
     const hint = callsOf(o.file)?.resultTypeHint;
     let classTyped = false;
     for (let i = 0; i < kinds.length; i++) {
@@ -2650,7 +2650,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const confirmedBy = (o: Overload, kinds: readonly string[]): boolean => {
     if (!o.typeKey) return false;
-    const types = typesWithValueSupertypes(o.file);
+    const types = typesWithLanguageHooks(o.file);
     let confirming = false;
     for (let i = 0; i < kinds.length; i++) {
       const p = o.params[i];
@@ -2816,7 +2816,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // A typed variadic parameter's element type, which the arguments in the tail are scored against (a type parameter: unknown).
         ...(o.params.some((p) => p.variadic && p.type) && !o.ranked ? variadicTail(o, typeKey) : {}),
       }));
-      const types = typesWithValueSupertypes(fits[0]!.file);
+      const types = typesWithLanguageHooks(fits[0]!.file);
       const library = reachesLibrary(link);
       const best = bestOverload(kinds, candidates, types, fits[0]!.ranked);
       if (best >= 0) return library && unconfirmedBy(fits[best]!, kinds, site.call.argKinds) ? { line: fits[best]!.line, unconfirmed: true } : { line: fits[best]!.line };

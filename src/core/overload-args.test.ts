@@ -226,4 +226,37 @@ describe("library classes whose supertypes the language states (libraryAncestors
     expect(bestOverload(["string", "string"], candidates, known)).toBe(0);
     expect(bestOverload(["string", "Foul"], candidates, types)).toBe(-1);
   });
+
+  /** `Caution` (project) extends the library `Infraction`; `Card` is a project interface `Caution` implements beside it. */
+  const nearer: TypeHierarchy = {
+    ancestors(t) {
+      if (t === "Caution") return { names: new Set(["Infraction", "Card"]), closed: false, libraryReached: true };
+      if (t === "Card") return { names: new Set(), closed: true };
+      return null;
+    },
+    libraryAncestors: (t) => LIBRARY[t],
+  };
+
+  it("picks the overload on the nearer supertype where the stated chain orders the two", () => {
+    const one = (...keys: string[]) => keys.map((k) => ({ types: [k], variadic: false }));
+    // A project class over a library one: the supertype it names beats one reached only through the library's chain.
+    expect(bestOverload(["Penalty"], one("Incident", "Foul"), known)).toBe(1);
+    expect(bestOverload(["Caution"], one("Incident", "Infraction"), nearer)).toBe(1);
+    // A library class: the nearer of two stated supertypes.
+    expect(bestOverload(["Foul"], one("Incident", "Infraction"), known)).toBe(1);
+    expect(bestOverload(["Foul"], one("Infraction", "Incident", "object"), known)).toBe(0);
+  });
+
+  it("keeps a tie where the chain does not order every parameter", () => {
+    const one = (...keys: string[]) => keys.map((k) => ({ types: [k], variadic: false }));
+    // A project interface and a library supertype: neither is the other's subtype.
+    expect(bestOverload(["Caution"], one("Card", "Incident"), nearer)).toBe(-1);
+    // Each overload nearer at one argument and farther at the other.
+    const crossed = [{ types: ["Infraction", "Incident"], variadic: false }, { types: ["Incident", "Infraction"], variadic: false }];
+    expect(bestOverload(["Foul", "Foul"], crossed, known)).toBe(-1);
+    // The same parameters twice say nothing.
+    expect(bestOverload(["Foul"], one("Incident", "Incident"), known)).toBe(-1);
+    // Without the stated chain, the language's own project hierarchy is not ordered here.
+    expect(bestOverload(["Van"], one("Car", "Car"), types)).toBe(-1);
+  });
 });

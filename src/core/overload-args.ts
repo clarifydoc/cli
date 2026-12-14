@@ -238,6 +238,41 @@ function reachesThroughLibrary(names: ReadonlySet<string>, param: string, types:
   return false;
 }
 
+/**
+ * Whether the parameter key `sub` is a subtype of the library class `sup` by what the language states of library classes
+ * (`TypeHierarchy.libraryAncestors`): a library class listing `sup`, or a project class naming `sup` or reaching it through
+ * a library supertype it names. Never by the project's own hierarchy alone, which this does not order.
+ */
+function libraryNarrower(sub: string, sup: string, types: TypeHierarchy): boolean {
+  if (!types.libraryAncestors || types.ancestors(sup)) return false;
+  const up = types.ancestors(sub);
+  if (up) return up.names.has(sup) || reachesThroughLibrary(up.names, sup, types);
+  return !!types.libraryAncestors(sub)?.includes(sup);
+}
+
+/** The key the argument at `a` is scored against: its parameter's, or the variadic tail's element (null: untyped). */
+function keyAt(o: OverloadParams, a: number): string | null {
+  if (o.variadic && a >= (o.restFrom ?? o.types.length - 1)) return o.tail ?? null;
+  return o.types[a] ?? null;
+}
+
+/**
+ * Whether overload `x` is more specific than `y` for `argCount` arguments by the library classes' stated supertypes: at every
+ * argument the two keys are the same or `x`'s is a stated subtype of `y`'s (`libraryNarrower`), and they differ somewhere.
+ * Java and C# then call `x`: `wave(Exception)` over `wave(Throwable)` for an exception the project derives from `Exception`.
+ */
+function moreSpecific(x: OverloadParams, y: OverloadParams, argCount: number, types: TypeHierarchy): boolean {
+  let narrower = false;
+  for (let a = 0; a < argCount; a++) {
+    const kx = keyAt(x, a);
+    const ky = keyAt(y, a);
+    if (kx === ky) continue;
+    if (kx === null || ky === null || !libraryNarrower(kx, ky, types)) return false;
+    narrower = true;
+  }
+  return narrower;
+}
+
 /** How an argument that is no kind of the project class `param` fits it: unknown where a constructor of the class takes it (`TypeHierarchy.buildsFrom`), else impossible. */
 const converts = (param: string, arg: string, types: TypeHierarchy): number => (types.buildsFrom?.(param, arg) ? 1 : 0);
 
@@ -295,7 +330,8 @@ export interface OverloadParams {
 /**
  * The overload the arguments fit best, by index into `candidates` (all of
  * which accept the call's arity), or -1 when the kinds cannot tell: every
- * argument unknown, no overload possible, or a tie at the top.
+ * argument unknown, no overload possible, or a tie at the top that the library classes' stated supertypes do not break
+ * (one tied overload more specific than every other: `moreSpecific`).
  */
 export function bestOverload(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking = false): number {
   return rank(argKinds, candidates, types, ranked).best;
@@ -327,9 +363,9 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
   // counts when no overload fits without, so a legal call is never left with nothing and a choice already made stays.
   const strict: Ranking = typeof ranked === "object" && ranked.convertsAmong ? { ...ranked, withoutNarrowing: true } : ranked;
   const among = typeof ranked === "object" ? ranked.convertsAmong : undefined;
-  const tiers: Array<{ best: number; bestScore: number; bestTail: number; tie: boolean; possible: number[] }> = [
-    { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [] },
-    { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [] },
+  const tiers: Array<{ best: number; bestScore: number; bestTail: number; tie: boolean; possible: number[]; scores: Array<[number, number]> }> = [
+    { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [], scores: [] },
+    { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [], scores: [] },
   ];
   candidates.forEach((o, i) => {
     let score = 0;
@@ -354,6 +390,7 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
     }
     const tier = tiers[narrowed ? 1 : 0]!;
     tier.possible.push(i);
+    tier.scores.push([score, tail]);
     if (score > tier.bestScore || (score === tier.bestScore && tail > tier.bestTail)) {
       tier.best = i;
       tier.bestScore = score;
@@ -362,5 +399,9 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
     } else if (score === tier.bestScore && tail === tier.bestTail) tier.tie = true;
   });
   const used = tiers[0]!.possible.length > 0 ? tiers[0]! : tiers[1]!;
-  return { best: used.tie ? -1 : used.best, possible: used.possible };
+  if (!used.tie || !types.libraryAncestors) return { best: used.tie ? -1 : used.best, possible: used.possible };
+  // A tie the library classes' stated supertypes may break: the one overload more specific than every other at the top.
+  const top = used.possible.filter((_, n) => used.scores[n]![0] === used.bestScore && used.scores[n]![1] === used.bestTail);
+  const specific = top.filter((i) => top.every((j) => j === i || moreSpecific(candidates[i]!, candidates[j]!, argKinds.length, types)));
+  return { best: specific.length === 1 ? specific[0]! : -1, possible: used.possible };
 }

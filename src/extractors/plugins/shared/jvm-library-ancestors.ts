@@ -1,8 +1,11 @@
 /**
  * The JDK's exception and error classes by simple name, each with its superclass: what the JVM languages (Java, Kotlin,
  * Groovy, Scala) state as `calls.libraryAncestors`, so a library exception passed beside a `Throwable` parameter fits it as
- * a subtype. A name other libraries commonly declare with another superclass (`TimeoutException`, `ParseException`,
- * `AccessDeniedException`, `SignatureException`, `ValidationException`) is left out: its ancestors are not the name's to say.
+ * a subtype. The type key drops the package, so a name other libraries commonly declare with another superclass is left
+ * out: its ancestors are not the name's to say. So are `TimeoutException`, `ParseException`, `AccessDeniedException`,
+ * `SignatureException`, `ValidationException`, and the JDK's `ConnectException`, `BindException`, `ProtocolException`,
+ * `KeyException`, `InvalidKeyException` and `NamingException` (a messaging connector's, a web framework's binding error,
+ * an HTTP client's, a token library's and a directory client's namesakes extend `RuntimeException` or `Exception`).
  * Leaf data (the plugins' call hooks import it).
  */
 const SUPERCLASS: Readonly<Record<string, string>> = {
@@ -93,12 +96,9 @@ const SUPERCLASS: Readonly<Record<string, string>> = {
   BufferOverflowException: "RuntimeException",
   BufferUnderflowException: "RuntimeException",
   SocketException: "IOException",
-  ConnectException: "SocketException",
-  BindException: "SocketException",
   SocketTimeoutException: "InterruptedIOException",
   UnknownHostException: "IOException",
   MalformedURLException: "IOException",
-  ProtocolException: "IOException",
   URISyntaxException: "Exception",
   // java.sql
   SQLException: "Exception",
@@ -121,8 +121,6 @@ const SUPERCLASS: Readonly<Record<string, string>> = {
   // java.security, javax.crypto, javax.naming, the XML APIs
   GeneralSecurityException: "Exception",
   NoSuchAlgorithmException: "GeneralSecurityException",
-  KeyException: "GeneralSecurityException",
-  InvalidKeyException: "KeyException",
   InvalidKeySpecException: "GeneralSecurityException",
   CertificateException: "GeneralSecurityException",
   InvalidAlgorithmParameterException: "GeneralSecurityException",
@@ -130,7 +128,6 @@ const SUPERCLASS: Readonly<Record<string, string>> = {
   BadPaddingException: "GeneralSecurityException",
   IllegalBlockSizeException: "GeneralSecurityException",
   PrivilegedActionException: "Exception",
-  NamingException: "Exception",
   SAXException: "Exception",
   SAXParseException: "SAXException",
   ParserConfigurationException: "Exception",
@@ -144,16 +141,23 @@ const INTERFACES: Readonly<Record<string, readonly string[]>> = {
   SQLException: ["Iterable"],
 };
 
+/** Each class's supertypes, nearest first: computed once, so the overload pass reads them without building a list per call. */
+const ANCESTORS: ReadonlyMap<string, readonly string[]> = new Map(
+  ["Throwable", ...Object.keys(SUPERCLASS)].map((name): [string, readonly string[]] => {
+    const out: string[] = [];
+    for (let t: string | undefined = name; t; t = Object.hasOwn(SUPERCLASS, t) ? SUPERCLASS[t] : undefined) {
+      if (t !== name) out.push(t);
+      for (const i of INTERFACES[t] ?? []) if (!out.includes(i)) out.push(i);
+    }
+    return [name, Object.freeze(out)];
+  }),
+);
+
 /**
- * The supertypes of a JDK exception or error class by simple name (`NoSuchElementException` → `RuntimeException`,
- * `Exception`, `Throwable`, `Serializable`), `Throwable`'s own included; undefined for a name the table does not hold.
+ * The supertypes of a JDK exception or error class by simple name, nearest first (`NoSuchElementException` →
+ * `RuntimeException`, `Exception`, `Throwable`, `Serializable`), `Throwable`'s own included; undefined for a name the table
+ * does not hold.
  */
 export function jvmLibraryAncestors(name: string): readonly string[] | undefined {
-  if (name !== "Throwable" && !Object.hasOwn(SUPERCLASS, name)) return undefined;
-  const out: string[] = [];
-  for (let t: string | undefined = name; t; t = Object.hasOwn(SUPERCLASS, t) ? SUPERCLASS[t] : undefined) {
-    if (t !== name) out.push(t);
-    for (const i of INTERFACES[t] ?? []) if (!out.includes(i)) out.push(i);
-  }
-  return out;
+  return ANCESTORS.get(name);
 }

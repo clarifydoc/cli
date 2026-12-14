@@ -84,3 +84,46 @@ describe("JDK exception arguments", () => {
     ]);
   }, 30_000);
 });
+
+const Q = "src/main/java/com/example/stadium";
+const nearest: Record<string, string> = {
+  [`${Q}/Foul.java`]: "package com.example.stadium;\npublic class Foul extends Exception { }\n",
+  [`${Q}/TransferError.java`]: "package com.example.stadium;\npublic class TransferError extends RuntimeException { }\n",
+  [`${Q}/Linesman.java`]: `package com.example.stadium;
+public class Linesman {
+    public void wave(Throwable flag) { }
+    public void wave(Exception flag) { }
+    public void flag(Exception error) { }
+    public void flag(RuntimeException error) { }
+    public void report(java.io.IOException gate) { }
+    public void report(RuntimeException gate) { }
+    public void mark(java.io.IOException gate) { }
+    public void mark(com.example.forms.BindingResult result) { }
+}
+`,
+  [`${Q}/Stadium.java`]: `package com.example.stadium;
+import com.example.gate.ConnectException;
+import com.example.gate.BindException;
+public class Stadium {
+    void offside(Linesman linesman, Foul foul) { linesman.wave(foul); }
+    void transfer(Linesman linesman, TransferError error) { linesman.flag(error); }
+    void turnstile(Linesman linesman) {
+        try { open(); } catch (ConnectException turnstile) { linesman.report(turnstile); }
+    }
+    void binding(Linesman linesman) {
+        try { open(); } catch (BindException binding) { linesman.mark(binding); }
+    }
+    private void open() { }
+}
+`,
+};
+
+describe("JDK exception supertypes in an overload choice", () => {
+  it("take the nearer supertype's overload, and leave a library namesake of a JDK exception unknown", async () => {
+    const links = buildSymbolLinks(await analyzeAll(nearest)).filter((l) => l.sourceFile.endsWith("Stadium.java") && l.targetFile?.endsWith("Linesman.java"));
+    // wave(Exception) is line 4, flag(RuntimeException) line 6; report (lines 7-8) and mark (lines 9-10) tie.
+    expect(links.map((l) => `${l.sourceSymbol} -> ${l.targetLine}${l.overloadsFit ? " tie" : ""}`).sort()).toEqual([
+      "Stadium.binding -> 10 tie", "Stadium.offside -> 4", "Stadium.transfer -> 6", "Stadium.turnstile -> 8 tie",
+    ]);
+  }, 30_000);
+});

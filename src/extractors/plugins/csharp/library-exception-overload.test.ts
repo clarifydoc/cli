@@ -53,3 +53,42 @@ describe("C# library exception arguments", () => {
     ]);
   }, 30_000);
 });
+
+const NEAREST = `using System;
+using Stadium.Security;
+namespace League {
+public class TransferException : InvalidOperationException {
+    public TransferException(string message) : base(message) { }
+}
+public class Scout {
+    public void Note(InvalidOperationException error) { }
+    public void Note(Exception error) { }
+    public void Caution(SystemException error) { }
+    public void Caution(object error) { }
+}
+public class Academy {
+    public void Sign(Scout scout, TransferException error) { scout.Note(error); }
+    public void Login(Scout scout) {
+        try { Open(); }
+        catch (AuthenticationException authEx) { scout.Caution(authEx); }
+    }
+    private void Open() { }
+}}
+`;
+
+describe("C# exception supertypes in an overload choice", () => {
+  it("take the nearer base's overload, and leave a package's namesake of a .NET exception unknown", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cs-lib-near-"));
+    const out = await mkdtemp(join(tmpdir(), "cs-lib-near-out-"));
+    await writeFile(join(root, "Academy.cs"), NEAREST);
+    const result = await analyzeFile({
+      file: { absolutePath: join(root, "Academy.cs"), relativePath: "Academy.cs", language: "csharp" },
+      frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map(),
+    } as never);
+    const links = buildSymbolLinks([result!.analysis]).filter((l) => l.sourceSymbol.startsWith("Academy.") && /^(?:Note|Caution)$/.test(l.targetSymbol.split(".").pop() ?? ""));
+    // Note(InvalidOperationException) is line 8; the two Caution overloads (lines 10-11) tie.
+    expect(links.map((l) => `${l.sourceSymbol} -> ${l.targetLine}${l.overloadsFit ? " tie" : ""}`).sort()).toEqual([
+      "Academy.Login -> 11 tie", "Academy.Sign -> 8",
+    ]);
+  }, 30_000);
+});
