@@ -336,7 +336,7 @@ export interface OverloadParams {
  * (one tied overload more specific than every other: `moreSpecific`).
  */
 export function bestOverload(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking = false): number {
-  return rank(argKinds, candidates, types, ranked).best;
+  return rank(argKinds, candidates, types, ranked, false).best;
 }
 
 /**
@@ -346,7 +346,7 @@ export function bestOverload(argKinds: readonly string[], candidates: readonly O
  * `dribble(S&, B&&, char, error_code&)` and `dribble(S&, B, Rule, error_code&)` is a tie among the `char` overloads alone.
  */
 export function possibleOverloads(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking = false): number[] {
-  return rank(argKinds, candidates, types, ranked).possible;
+  return rank(argKinds, candidates, types, ranked, true).possible;
 }
 
 /**
@@ -360,7 +360,8 @@ function tailFit(arg: string, o: OverloadParams, argCount: number, types: TypeHi
   return isValueKind(arg) || !alone ? own : Math.max(own, argFit(arg, o.tailArray ?? `${o.tail}[]`, types, ranked));
 }
 
-function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking): { best: number; possible: number[] } {
+/** `family`: whether the caller reads `possible` past a tie (`bestOverload` reads only `best`, -1 on any tie). */
+function rank(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking, family: boolean): { best: number; possible: number[] } {
   const all = candidates.map((_, i) => i);
   if (!argKinds.some((k) => k !== "?" && !isDeferredKind(k))) return { best: -1, possible: all };
   // The ranking without the plugin's narrowing conversions: an overload that fits only through one (`int` to `uint8_t`)
@@ -416,56 +417,82 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
     const specific = top.filter((i) => top.every((j) => j === i || moreSpecific(candidates[i]!, candidates[j]!, argKinds, types, ranked)));
     if (specific.length === 1) best = specific[0]!;
   }
-  if (!ranked) return { best, possible: used.possible };
+  if (!ranked || !family) return { best, possible: used.possible };
   return { best, possible: leastSpecializedOut(used.possible, fitsOf, candidates) };
 }
 
 /**
  * The tied overloads no other one outranks (`outranks`). Each overload of a fixed arity reads as one token per argument:
- * `E` where it fits exactly, else its fit and its parameter's key (a template parameter's none). Overloads of one token
- * list are compared once, and only with those of a higher score — an outranking one always scores higher — so a tied
- * family of thousands (one overload per model, an argument of no known kind) is no scan of every pair.
+ * `E` where it fits exactly, else its fit and its parameter's key (a template parameter's none); its mask is the set of
+ * its `E` positions. One outranks another exactly where its mask holds the other's and more, and its tokens off its mask
+ * are the other's there. So only overloads of a mask that holds another are indexed, by their tokens off it, and each
+ * overload of a mask some other holds is one lookup per such mask: a tied family of thousands (one overload per model,
+ * an argument of no known kind, at one score or several) is no scan of every pair.
  */
 function leastSpecializedOut(possible: readonly number[], fitsOf: ReadonlyMap<number, number[]>, candidates: readonly OverloadParams[]): number[] {
-  // An outranking overload scores higher: where every compared one scores alike, none is left out.
-  const sum = (fits: readonly number[]): number => fits.reduce((total, fit) => total + fit, 0);
-  let low = Infinity;
-  let high = -Infinity;
+  const tokenAt = (i: number, a: number): string => {
+    const fit = fitsOf.get(i)![a]!;
+    const param = candidates[i]!.types[a];
+    return fit === 4 ? "E" : `${fit}${param && param !== "?" ? param : ""}`;
+  };
+  const ofMask = new Map<string, number[]>();
   for (const i of possible) {
     const fits = fitsOf.get(i);
     if (!fits) continue;
-    const score = sum(fits);
-    if (score < low) low = score;
-    if (score > high) high = score;
+    let mask = "";
+    for (const fit of fits) mask += fit === 4 ? "1" : "0";
+    const members = ofMask.get(mask);
+    if (members) members.push(i);
+    else ofMask.set(mask, [i]);
   }
-  if (!(low < high)) return [...possible];
-  type Shape = { tokens: string[]; score: number; outranked: boolean };
-  const shapes = new Map<string, Shape>();
-  const shapeOf = new Map<number, Shape>();
-  for (const i of possible) {
-    const fits = fitsOf.get(i);
-    if (!fits) continue;
-    const params = candidates[i]!.types;
-    const tokens = fits.map((fit, a) => (fit === 4 ? "E" : `${fit}${params[a] && params[a] !== "?" ? params[a] : ""}`));
-    const key = tokens.join("\u0001");
-    let shape = shapes.get(key);
-    if (!shape) {
-      shape = { tokens, score: sum(fits), outranked: false };
-      shapes.set(key, shape);
+  // Per mask, the masks that hold it and more: the only ones an overload outranking one of it can have.
+  const holds = (outer: string, inner: string): boolean => {
+    for (let a = 0; a < inner.length; a++) if (inner[a] === "1" && outer[a] !== "1") return false;
+    return true;
+  };
+  const above = new Map<string, string[]>();
+  for (const inner of ofMask.keys()) {
+    for (const outer of ofMask.keys()) {
+      if (outer === inner || !holds(outer, inner)) continue;
+      const list = above.get(inner);
+      if (list) list.push(outer);
+      else above.set(inner, [outer]);
     }
-    shapeOf.set(i, shape);
   }
-  const byScore = [...shapes.values()].sort((x, y) => y.score - x.score);
-  for (const under of byScore) {
-    for (const over of byScore) {
-      if (over.score <= under.score) break;
-      if (outranks(over.tokens, under.tokens)) {
-        under.outranked = true;
-        break;
+  if (above.size === 0) return [...possible];
+  // An overload's tokens with those at a mask's positions blanked.
+  const offMask = (i: number, mask: string): string => {
+    let key = "";
+    for (let a = 0; a < mask.length; a++) key += mask[a] === "1" ? "\u0001" : `${tokenAt(i, a)}\u0001`;
+    return key;
+  };
+  // Per mask that holds another, each overload of it by its tokens off the mask.
+  const index = new Map<string, Map<string, number>>();
+  for (const outers of above.values()) {
+    for (const outer of outers) {
+      if (index.has(outer)) continue;
+      const byKey = new Map<string, number>();
+      for (const i of ofMask.get(outer)!) {
+        const key = offMask(i, outer);
+        if (!byKey.has(key)) byKey.set(key, i);
+      }
+      index.set(outer, byKey);
+    }
+  }
+  const tokens = (i: number): string[] => fitsOf.get(i)!.map((_, a) => tokenAt(i, a));
+  const outranked = new Set<number>();
+  for (const [inner, outers] of above) {
+    for (const under of ofMask.get(inner)!) {
+      for (const outer of outers) {
+        const over = index.get(outer)!.get(offMask(under, outer));
+        if (over !== undefined && outranks(tokens(over), tokens(under))) {
+          outranked.add(under);
+          break;
+        }
       }
     }
   }
-  return possible.filter((i) => !shapeOf.get(i)?.outranked);
+  return possible.filter((i) => !outranked.has(i));
 }
 
 /**

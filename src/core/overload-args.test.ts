@@ -187,6 +187,17 @@ describe("possibleOverloads", () => {
     expect(possibleOverloads(["Club", "char", "?"], family, types, true)).toHaveLength(5000);
     expect(performance.now() - started).toBeLessThan(2000);
   });
+  it("tells a tied family of thousands of two scores apart without comparing every overload with every other", () => {
+    // Half the overloads take a `char mark`, half an `int mark`: the `char` call scores them apart, yet each names its own
+    // kit where the argument's kind is unknown, so none outranks another and every one stays.
+    // One call per kit, as a source file calling each of them makes.
+    const family = Array.from({ length: 3000 }, (_, i) => one("Club", i % 2 ? "int" : "char", `Kit${i}`));
+    const started = performance.now();
+    for (let call = 0; call < 200; call++) expect(possibleOverloads(["Club", "char", "?"], family, types, true)).toHaveLength(3000);
+    expect(performance.now() - started).toBeLessThan(2000);
+    // Over the same kit, the exact `char` outranks the promoted `int`.
+    expect(possibleOverloads(["Club", "char", "?"], [one("Club", "int", "Kit"), one("Club", "char", "Kit"), one("Club", "char", "Ball")], types, true)).toEqual([1, 2]);
+  });
 });
 
 describe("an unsigned key beside its signed twin (signedTwin)", () => {
