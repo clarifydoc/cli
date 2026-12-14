@@ -241,6 +241,12 @@ function attributeParams(
   return { params, guards };
 }
 
+/** The next non-blank line after `row` continues a chain (`.route(…)`): the value on `row` is its receiver. */
+function nextLineContinues(lines: readonly string[], row: number): boolean {
+  for (let k = row + 1; k < lines.length; k++) if (lines[k]!.trim() !== "") return /^\s*\./.test(lines[k]!);
+  return false;
+}
+
 export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteInfo[] {
   const routes: RouteInfo[] = [];
   /** Owning fn per emitted route (parallel to `routes`; "" = top level). */
@@ -377,12 +383,19 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       }
       return opened;
     };
-    // An inline `Router::new()` on a line that continues the open chain (`.nest("/x", Router::new()…)`) is part of it.
-    if (ROUTER_NEW_RE.test(line) && !(openedChain() && /^\s*\./.test(line))) startChain(LET_ROUTER_RE.exec(line)?.[1]);
+    const outer = openedChain();
+    const letRouter = LET_ROUTER_RE.exec(line)?.[1];
+    if (ROUTER_NEW_RE.test(line) && outer && !letRouter) {
+      // An inline `Router::new()` inside the open chain (`.nest("/x", Router::new()…)`): its routes are the chain's owner's,
+      // so a `let`'s placement reaches them, but a `.layer` from here on is the inline router's, never the routes before it.
+      chain = { routes: [], nested: [], owner: outer.owner, ...(outer.binds ? { binds: outer.binds } : {}) };
+    } else if (ROUTER_NEW_RE.test(line)) startChain(letRouter);
     else if (letRouters.size > 0) {
       const head = VALUE_HEAD_RE.exec(line);
-      const receiver = head ? letRouters.get(head[2]!) : undefined;
-      if (receiver && (head![3] === "." || /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? ""))) {
+      // Inside an open chain only a new statement starts one: a name on its own line there is an argument (`.nest(` / `"/p",` / `players.clone(),`).
+      const statement = !outer || head?.[1] !== undefined || /^\s*return\b/.test(line);
+      const receiver = head && statement ? letRouters.get(head[2]!) : undefined;
+      if (receiver && (head![3] === "." || nextLineContinues(lines, i))) {
         const opened = startChain(head![1]);
         if (!nests.has(receiver)) nests.set(receiver, { prefix: "", owner: opened.owner });
         opened.nested.push(receiver);
@@ -424,7 +437,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       const w = WRAPPED_ROUTER_RE.exec(line);
       if (w && !/^(?:self|Self)::/.test(w[2]!)) {
         const calleeAt = lineStart[i]! + w.index + w[0].indexOf(w[2]!);
-        const rest = isReturnedValue(wholeText, calleeAt, w[1] !== undefined) && (w[3] === "." || /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? ""));
+        const rest = isReturnedValue(wholeText, calleeAt, w[1] !== undefined) && (w[3] === "." || nextLineContinues(lines, i));
         if (rest) crossCalls.push({ prefix: withEnclosing(lineStart[i]! + w.index, ""), callee: w[2]!, owner: currentFn });
       }
     }
@@ -452,6 +465,8 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       if (withPath) routeCalls.push({ path: withPath[1]!, args: withPath[2]!, at: open });
       else if (scopes.length > 0 && /^\s*(?:web::)?(?:get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(/.test(inner)) routeCalls.push({ path: "", args: inner, at: open });
     }
+    /** Routes this line adds → where their `.route(` opens: a `.layer` later on the line covers only those before it. */
+    const addedAt = new Map<number, number>();
     if (routeCalls.length > 0) {
       const into = openedChain() ?? openChain();
       const routeOwnerKey = into.owner;
@@ -474,6 +489,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
           routeLayers.push([...inherited]);
           routeOwn.push([]);
           into.routes.push(routes.length - 1);
+          addedAt.set(routes.length - 1, call.at);
         };
         ACTIX_TO_RE.lastIndex = 0;
         let to: RegExpExecArray | null;
@@ -497,7 +513,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       const guard = classifyGuard(inner);
       const layered = openedChain();
       if (!layered) continue;
-      for (const idx of layered.routes) routeLayers[idx]!.push(guard);
+      for (const idx of layered.routes) if ((addedAt.get(idx) ?? -1) < layer.index) routeLayers[idx]!.push(guard);
       for (const fn of layered.nested) fnLayers.set(fn, [...(fnLayers.get(fn) ?? []), guard]);
     }
 

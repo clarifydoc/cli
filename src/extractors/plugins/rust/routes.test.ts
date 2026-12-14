@@ -181,6 +181,79 @@ fn api() -> Router {
       "GET /fixtures []",
     ].sort());
   });
+
+  it("gives a layer on an inline router only to that router's routes", () => {
+    const routes = extractRustRoutes(lines(`
+fn fixtures_app() -> Router {
+    let app = Router::new()
+        .route("/fixtures", get(public_fixtures))
+        .nest("/admin", Router::new()
+            .route("/users", get(admin_users))
+            .layer(middleware::from_fn(require_admin)));
+    Router::new().nest("/a", app)
+}
+
+fn transfers_app() -> Router {
+    Router::new()
+        .route("/squad", get(squad))
+        .merge(Router::new().route("/transfers", get(transfers)).route_layer(middleware::from_fn(require_admin)))
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} [${r.middleware.join(",")}]`).sort()).toEqual([
+      "GET /a/admin/users [middleware::from_fn(require_admin)]",
+      "GET /a/fixtures []",
+      "GET /squad []",
+      "GET /transfers [middleware::from_fn(require_admin)]",
+    ].sort());
+  });
+
+  it("reads a let router named as a call's argument on its own line as part of the open chain", () => {
+    const routes = extractRustRoutes(lines(`
+fn app() -> Router {
+    let players = Router::new().route("/:id", get(get_player));
+    Router::new()
+        .route("/health", get(health))
+        .nest(
+            "/players",
+            players.clone(),
+        )
+        .route("/status", get(status))
+        .layer(from_fn(require_auth))
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} [${r.middleware.join(",")}]`).sort()).toEqual([
+      "GET /health [from_fn(require_auth)]",
+      "GET /players/:id [from_fn(require_auth)]",
+      "GET /status [from_fn(require_auth)]",
+    ]);
+  });
+
+  it("layers only the routes a one-line chain adds before the layer", () => {
+    const routes = extractRustRoutes(lines(`
+fn score_app() -> Router {
+    Router::new().route("/score", get(score)).layer(middleware::from_fn(require_auth)).route("/referee", get(referee))
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} [${r.middleware.join(",")}]`)).toEqual([
+      "GET /score [middleware::from_fn(require_auth)]",
+      "GET /referee []",
+    ]);
+  });
+
+  it("keeps an inline router written as an argument on its own line inside the let chain", () => {
+    const routes = extractRustRoutes(lines(`
+fn app() -> Router {
+    let api = Router::new()
+        .nest(
+            "/cups",
+            Router::new().route("/", get(list_cups)),
+        )
+        .route("/clubs", get(list_clubs));
+    Router::new().nest("/v4", api)
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path}`).sort()).toEqual(["GET /v4/clubs", "GET /v4/cups"]);
+  });
 });
 
 describe("Rust routes: attribute-macro handler params", () => {
