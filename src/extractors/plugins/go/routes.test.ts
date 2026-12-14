@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { extractGoRoutes } from "./routes.js";
+import type { RouteFact } from "../../../types/analysis.js";
+import { ROUTER_CALL, type RouterCall } from "../shared/router-functions.js";
 import { extractGoDataSources, normalizeRawStrings } from "./data-sources.js";
 
 /**
@@ -101,6 +103,58 @@ r.Get("/health", health)
     // A guard used inside the one-line block stays in it.
     expect(routes.find((r) => r.handler === "dropFixture")!.middleware).toEqual(["requireReferee"]);
     expect(routes.find((r) => r.handler === "clubsTable")!.middleware).toEqual([]);
+  });
+
+  it("gives a one-line block's prefix only to what the line registers inside it", () => {
+    const routes = extractGoRoutes(lines(`
+r := chi.NewRouter()
+r.Route("/garage", func(r chi.Router) {
+	r.Get("/cars", listCars); r.Route("/vans", func(r chi.Router) { r.Get("/", listVans) })
+	r.Get("/bikes", listBikes)
+})
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} ${r.handler}`)).toEqual([
+      "GET /garage/cars listCars",
+      "GET /garage/bikes listBikes",
+    ]);
+  });
+
+  it("keeps a Use written before a one-line block on the enclosing block", () => {
+    const routes = extractGoRoutes(lines(`
+r := chi.NewRouter()
+r.Route("/league", func(r chi.Router) {
+	r.Use(requireAuth); r.Group(func(r chi.Router) { r.Get("/inner", innerTable) })
+	r.Get("/table", leagueTable)
+})
+r.Get("/health", health)
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} [${r.middleware.join(",")}]`)).toEqual([
+      "GET /league/inner [requireAuth]",
+      "GET /league/table [requireAuth]",
+      "GET /health []",
+    ]);
+  });
+
+  it("mounts a router under a one-line block's prefix", () => {
+    const facts: RouteFact[] = [];
+    extractGoRoutes(lines(`
+func Routes() *chi.Mux {
+	r := chi.NewRouter()
+	r.Route("/cup", func(r chi.Router) { r.Mount("/fixtures", fixtureRoutes()) })
+	return r
+}
+`), facts);
+    const calls = facts.filter((f) => f.kind === ROUTER_CALL).map((f) => (f.data as RouterCall).prefix);
+    expect(calls).toEqual(["/cup/fixtures"]);
+  });
+
+  it("reads no route in a one-line Group whose closure takes no router", () => {
+    const routes = extractGoRoutes(lines(`
+r := chi.NewRouter()
+sf.Group(func() { cache.Get("clubs", nil) })
+r.Get("/health", health)
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path}`)).toEqual(["GET /health"]);
   });
 });
 

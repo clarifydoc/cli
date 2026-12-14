@@ -109,6 +109,9 @@ const OTHER_ROUTER_IMPORT_RE = /(?:^|\/)(?:gin-gonic\/gin|gofiber\/fiber|go-chi\
 /** `e.Add("GET", "/x", h, m…)` — Echo's registration with the verb as an argument. */
 const ECHO_ADD_RE = /(\w+|\))\.\s*Add\s*\(/;
 
+/** A registration or mount call (`r.Get(`, `r.Mount(`, `r.With(`), as opposed to a `Use`. */
+const REGISTRATION_CALL_RE = /\.\s*(?:Handle\w*|GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|Get|Post|Put|Patch|Delete|Options|Head|Method|With|Add|Route|Group|Combo|Match|Any|Path|Mount)\s*\(/;
+
 /** `r.Use(a, b)` — router-level middleware. */
 const USE_RE = /(\w+)\.\s*Use\s*\(/;
 
@@ -797,13 +800,6 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       echoVars.set(engine[1]!, builtEngine ? echoTyped(engine[0].slice(engine[0].indexOf("=") + 1)) : false);
     }
 
-    // `r.Mount("/api/v1", apiv1.Routes())`: the routes the callee's returned router holds, served under the prefix.
-    const mount = facts ? line.match(MOUNT_CALL_RE) : null;
-    if (mount && routerVars.has(mount[1]!)) {
-      const call: RouterCall = { callee: mount[3]!, prefix: joinPrefix(prefixOf(mount[1]!), mount[2]!), relative: routerVars.get(mount[1]!)!, guards: inheritedOf(mount[1]!) };
-      facts!.push({ kind: ROUTER_CALL, line: lineNo, ...(currentFn ? { owner: currentFn } : {}), data: call });
-    }
-
     const subMatch = line.match(SUBROUTER_RE);
     const subPrefix = subMatch ? literal(subMatch[3]) : null;
     const sub = subPrefix !== null ? subMatch : null;
@@ -837,24 +833,35 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       const prefixed = chiBlock[2] === "Route" || (literal(args[0]) !== null && /^func\s*\(/.test(args[1] ?? ""));
       const prefix = prefixed ? literal(args[0]) : "";
       const body = args[prefixed ? 1 : 0];
-      if (prefix !== null && body && /^func\s*\(/.test(body)) block = { prefix, closed };
+      // A one-line closure is a block when it names its prefix or takes the router (`func(r chi.Router)`), never `func()`.
+      const takesRouter = closed ? prefixed || /^func\s*\(\s*\w/.test(body ?? "") : true;
+      if (prefix !== null && body && /^func\s*\(/.test(body) && takesRouter) block = { prefix, closed };
     }
     // The whole closure on this line (`r.Route("/clubs", func(r chi.Router) { r.Post("/", h) })`): what the line registers
-    // after it opens sits in its body. It never pops by depth, only before the next line.
-    if (block?.closed) {
+    // after it opens sits in its body. It never pops by depth, only before the next line. A registration written before
+    // the block on the line (`r.Get("/a", h); r.Route(…)`) is read instead, outside it, so the block is not opened.
+    if (block?.closed && !REGISTRATION_CALL_RE.test(line.slice(0, chiBlock!.index!))) {
       lineBlock = { depth: -Infinity, prefix: block.prefix, guards: [] };
       routeStack.push(lineBlock);
     }
 
+    // `r.Mount("/api/v1", apiv1.Routes())`: the routes the callee's returned router holds, served under the prefix.
+    const mount = facts ? line.match(MOUNT_CALL_RE) : null;
+    if (mount && routerVars.has(mount[1]!)) {
+      const call: RouterCall = { callee: mount[3]!, prefix: joinPrefix(prefixOf(mount[1]!), mount[2]!), relative: routerVars.get(mount[1]!)!, guards: inheritedOf(mount[1]!) };
+      facts!.push({ kind: ROUTER_CALL, line: lineNo, ...(currentFn ? { owner: currentFn } : {}), data: call });
+    }
+
     const use = line.match(USE_RE);
-    // A `Use` inside a one-line closure guards that closure only, and a registration may follow it on the line.
-    const useInBlock = use !== null && lineBlock !== null && use.index! > chiBlock!.index!;
     if (use) {
       const { args } = parseArgs(line, use.index! + use[0].length - 1);
       const guards = args.map(classifyGuard);
-      if (routeStack.length > 0) routeStack[routeStack.length - 1]!.guards.push(...guards);
+      // A `Use` inside a one-line closure guards that closure only; one written before it guards the enclosing block.
+      const scope = lineBlock !== null && use.index! < chiBlock!.index! ? routeStack.length - 2 : routeStack.length - 1;
+      if (scope >= 0) routeStack[scope]!.guards.push(...guards);
       else varGuards.set(use[1]!, [...(varGuards.get(use[1]!) ?? []), ...guards]);
-      if (!useInBlock) {
+      // With a one-line block on the line, a registration may follow the `Use`.
+      if (!lineBlock) {
         depth += braceDelta(line);
         continue;
       }
