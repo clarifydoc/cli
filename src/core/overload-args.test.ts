@@ -259,4 +259,18 @@ describe("library classes whose supertypes the language states (libraryAncestors
     // Without the stated chain, the language's own project hierarchy is not ordered here.
     expect(bestOverload(["Van"], one("Car", "Car"), types)).toBe(-1);
   });
+
+  it("keeps a tie where an argument is not known to fit the narrower parameter", () => {
+    const one = (...keys: string[]) => keys.map((k) => ({ types: [k], variadic: false }));
+    // A library class the table does not hold fits both as unknown: it may be neither, so the narrower is no choice.
+    expect(bestOverload(["Whistle"], one("Incident", "Foul"), known)).toBe(-1);
+    expect(bestOverload(["Whistle"], one("Infraction", "Incident"), known)).toBe(-1);
+    // A project class over such a library class, and an argument of no known kind beside a known one.
+    const over: TypeHierarchy = { ...known, ancestors: (t) => (t === "Steward" ? { names: new Set(["Whistle"]), closed: false, libraryReached: true } : known.ancestors(t)) };
+    expect(bestOverload(["Steward"], one("Incident", "Foul"), over)).toBe(-1);
+    const pair = [{ types: ["string", "Incident"], variadic: false }, { types: ["string", "Foul"], variadic: false }];
+    expect(bestOverload(["string", "?"], pair, known)).toBe(-1);
+    // Known to fit the narrower key at the one argument where the keys differ: the narrower is the call.
+    expect(bestOverload(["Whistle", "Foul"], [{ types: ["Whistle", "Incident"], variadic: false }, { types: ["Whistle", "Foul"], variadic: false }], known)).toBe(1);
+  });
 });

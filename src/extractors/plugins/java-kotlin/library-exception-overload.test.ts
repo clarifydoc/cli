@@ -127,3 +127,55 @@ describe("JDK exception supertypes in an overload choice", () => {
     ]);
   }, 30_000);
 });
+
+const U = "src/main/java/com/example/gate";
+const unknownTyped: Record<string, string> = {
+  [`${U}/GateDown.java`]: "package com.example.gate;\nimport com.example.tickets.TicketException;\npublic class GateDown extends TicketException { }\n",
+  [`${U}/Steward.java`]: `package com.example.gate;
+import java.io.IOException;
+public class Steward {
+    public void flag(Exception failure) { }
+    public void flag(RuntimeException failure) { }
+    public void card(IOException failure) { }
+    public void card(Exception failure) { }
+    public void post(IOException failure, int minute) { }
+    public void post(Exception failure, int minute) { }
+}
+`,
+  [`${U}/Gate.java`]: `package com.example.gate;
+import com.example.tickets.TicketException;
+public class Gate {
+    void tickets(Steward steward) {
+        try { lock(); } catch (TicketException ticket) { steward.flag(ticket); }
+    }
+    void callAhead(Steward steward) {
+        try { lock(); } catch (TicketException busy) { steward.card(busy); }
+    }
+    void scoreboard(Steward steward) {
+        try { lock(); } catch (TicketException busy) { steward.post(busy, 45); }
+    }
+    void closed(Steward steward) {
+        try { lock(); } catch (GateDown down) { steward.card(down); }
+    }
+    private void lock() { }
+}
+`,
+  ["src/main/kotlin/com/example/gate/Turnstile.kt"]: `package com.example.gate
+import com.example.tickets.TicketException
+class Turnstile {
+    fun callAhead(steward: Steward) {
+        try { lock() } catch (busy: TicketException) { steward.card(busy) }
+    }
+    fun lock() { }
+}
+`,
+};
+
+describe("an exception argument of a library class the table does not hold", () => {
+  it("keeps the tie between overloads on stated supertypes, in Java and Kotlin", async () => {
+    const links = buildSymbolLinks(await analyzeAll(unknownTyped)).filter((l) => l.targetFile?.endsWith("Steward.java"));
+    // Every call fits both overloads of its name as unknown: none links INFERRED to the narrower one.
+    expect(links.every((l) => l.overloadsFit && l.confidence === "AMBIGUOUS")).toBe(true);
+    expect(links.map((l) => l.sourceSymbol).sort()).toEqual(["Gate.callAhead", "Gate.closed", "Gate.scoreboard", "Gate.tickets", "Turnstile.callAhead"]);
+  }, 30_000);
+});

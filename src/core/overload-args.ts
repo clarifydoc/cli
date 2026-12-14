@@ -257,17 +257,19 @@ function keyAt(o: OverloadParams, a: number): string | null {
 }
 
 /**
- * Whether overload `x` is more specific than `y` for `argCount` arguments by the library classes' stated supertypes: at every
- * argument the two keys are the same or `x`'s is a stated subtype of `y`'s (`libraryNarrower`), and they differ somewhere.
- * Java and C# then call `x`: `wave(Exception)` over `wave(Throwable)` for an exception the project derives from `Exception`.
+ * Whether overload `x` is more specific than `y` for the arguments `argKinds` by the library classes' stated supertypes: at
+ * every argument the two keys are the same, or `x`'s is a stated subtype of `y`'s (`libraryNarrower`) that the argument is
+ * known to fit (assignable or exact, never unknown), and they differ somewhere. Java and C# then call `x`: `wave(Exception)`
+ * over `wave(Throwable)` for an exception the project derives from `Exception`. An argument of a library class the table
+ * does not hold fits both keys as unknown and may be neither's subtype, so such a tie stays.
  */
-function moreSpecific(x: OverloadParams, y: OverloadParams, argCount: number, types: TypeHierarchy): boolean {
+function moreSpecific(x: OverloadParams, y: OverloadParams, argKinds: readonly string[], types: TypeHierarchy, ranked: Ranking): boolean {
   let narrower = false;
-  for (let a = 0; a < argCount; a++) {
+  for (let a = 0; a < argKinds.length; a++) {
     const kx = keyAt(x, a);
     const ky = keyAt(y, a);
     if (kx === ky) continue;
-    if (kx === null || ky === null || !libraryNarrower(kx, ky, types)) return false;
+    if (kx === null || ky === null || !libraryNarrower(kx, ky, types) || argFit(argKinds[a]!, kx, types, ranked) < 2) return false;
     narrower = true;
   }
   return narrower;
@@ -402,6 +404,6 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
   if (!used.tie || !types.libraryAncestors) return { best: used.tie ? -1 : used.best, possible: used.possible };
   // A tie the library classes' stated supertypes may break: the one overload more specific than every other at the top.
   const top = used.possible.filter((_, n) => used.scores[n]![0] === used.bestScore && used.scores[n]![1] === used.bestTail);
-  const specific = top.filter((i) => top.every((j) => j === i || moreSpecific(candidates[i]!, candidates[j]!, argKinds.length, types)));
+  const specific = top.filter((i) => top.every((j) => j === i || moreSpecific(candidates[i]!, candidates[j]!, argKinds, types, ranked)));
   return { best: specific.length === 1 ? specific[0]! : -1, possible: used.possible };
 }

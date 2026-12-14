@@ -92,3 +92,41 @@ describe("C# exception supertypes in an overload choice", () => {
     ]);
   }, 30_000);
 });
+
+const UNKNOWN = `using System;
+using System.IO;
+using Stadium.Storage;
+namespace League {
+public class GateClosedException : SaveFailedException {
+    public GateClosedException(string message) : base(message) { }
+}
+public class Referee {
+    public void Send(IOException failure) { }
+    public void Send(Exception failure) { }
+}
+public class Match {
+    public void Save(Referee referee) {
+        try { Lock(); }
+        catch (SaveFailedException saveFailed) { referee.Send(saveFailed); }
+    }
+    public void Close(Referee referee, GateClosedException closed) { referee.Send(closed); }
+    private void Lock() { }
+}}
+`;
+
+describe("C# exception argument of a library class the table does not hold", () => {
+  it("keeps the tie between overloads on stated supertypes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cs-lib-unknown-"));
+    const out = await mkdtemp(join(tmpdir(), "cs-lib-unknown-out-"));
+    await writeFile(join(root, "Match.cs"), UNKNOWN);
+    const result = await analyzeFile({
+      file: { absolutePath: join(root, "Match.cs"), relativePath: "Match.cs", language: "csharp" },
+      frameworkIds: [], projectId: "root", outputOpts: { outputDir: out, pretty: false }, verbose: false, projectRoot: root, tsconfigAliases: new Map(),
+    } as never);
+    const links = buildSymbolLinks([result!.analysis]).filter((l) => l.sourceSymbol.startsWith("Match.") && l.targetSymbol.endsWith(".Send"));
+    // Send(IOException) is line 9, Send(Exception) line 10: neither is known to take the argument, so the two tie.
+    expect(links.map((l) => `${l.sourceSymbol}${l.overloadsFit ? " tie" : ""} ${l.confidence}`).sort()).toEqual([
+      "Match.Close tie AMBIGUOUS", "Match.Save tie AMBIGUOUS",
+    ]);
+  }, 30_000);
+});
