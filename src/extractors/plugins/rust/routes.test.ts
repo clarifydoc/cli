@@ -86,6 +86,103 @@ pub fn app() -> Router {
   });
 });
 
+describe("Rust routes: axum routers bound by let", () => {
+  it("keeps each chained .route path on one line, and nests a let router by its name", () => {
+    const routes = extractRustRoutes(lines(`
+async fn serve() {
+    let players = Router::new().route("/:id", get(get_player)).route("/", post(create_player));
+    let garage = Router::new().route("/cars", get(list_cars));
+    let api = Router::new().nest("/players", players);
+    let app = Router::new().nest("/api/v3", api).merge(garage);
+    axum::serve(listener, app).await.unwrap();
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} -> ${r.handler}`).sort()).toEqual([
+      "GET /api/v3/players/:id -> get_player",
+      "GET /cars -> list_cars",
+      "POST /api/v3/players -> create_player",
+    ].sort());
+  });
+
+  it("leaves a let router nobody nests under its fn's own prefix, and reads a shadowing let as a new router", () => {
+    const routes = extractRustRoutes(lines(`
+fn club_routes() -> Router {
+    let clubs = Router::new()
+        .route("/", get(list_clubs));
+    clubs
+}
+
+fn league_routes() -> Router {
+    let table = Router::new().route("/table", get(league_table));
+    let table = Router::new().route("/", get(league_home)).nest("/standings", table);
+    table
+}
+
+pub fn app() -> Router {
+    Router::new()
+        .nest("/clubs", club_routes())
+        .nest("/league", league_routes())
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} -> ${r.handler}`).sort()).toEqual([
+      "GET /clubs -> list_clubs",
+      "GET /league -> league_home",
+      "GET /league/standings/table -> league_table",
+    ].sort());
+  });
+
+  it("carries a layer on the chain that nests a let router down to its routes", () => {
+    const routes = extractRustRoutes(lines(`
+fn app() -> Router {
+    let referees = Router::new().route("/", get(list_referees));
+    Router::new()
+        .nest("/referees", referees)
+        .layer(from_fn(require_auth));
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path}`)).toEqual(["GET /referees"]);
+    expect(routes[0]!.middleware).toEqual(["from_fn(require_auth)"]);
+  });
+
+  it("keeps an inline router written on a continuation line inside the let chain it continues", () => {
+    const routes = extractRustRoutes(lines(`
+fn app() -> Router {
+    let api = Router::new()
+        .route("/clubs", get(list_clubs))
+        .nest("/cups", Router::new().route("/", get(list_cups)))
+        .route("/players", get(list_players));
+    Router::new().nest("/api", api)
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path}`).sort()).toEqual([
+      "GET /api/clubs",
+      "GET /api/cups",
+      "GET /api/players",
+    ]);
+  });
+
+  it("reads a chain that starts at a let router as that router merged: prefix and layers reach it", () => {
+    const routes = extractRustRoutes(lines(`
+fn api() -> Router {
+    let squads = Router::new()
+        .route("/squads", get(list_squads));
+    let transfers = Router::new().route("/transfers", get(list_transfers));
+    let guarded = squads
+        .merge(transfers)
+        .layer(from_fn(require_auth));
+    let open = Router::new().route("/fixtures", get(list_fixtures));
+    let app = Router::new().nest("/api", guarded);
+    app.merge(open)
+}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} [${r.middleware.join(",")}]`).sort()).toEqual([
+      "GET /api/squads [from_fn(require_auth)]",
+      "GET /api/transfers [from_fn(require_auth)]",
+      "GET /fixtures []",
+    ].sort());
+  });
+});
+
 describe("Rust routes: attribute-macro handler params", () => {
   it("binds actix extractors explicitly, with the payload type inside the wrapper", () => {
     const routes = extractRustRoutes(lines(`

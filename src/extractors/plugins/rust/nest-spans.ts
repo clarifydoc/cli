@@ -17,6 +17,8 @@ export interface NestSpan {
   end: number;
   /** The router argument's callee as written (`api::routes`), or null when it is an inline router, a block or anything else. */
   callee: string | null;
+  /** The callee is a name not called (`.nest("/p", players)`, `players.clone()`): a router value, such as a `let` binding. */
+  value: boolean;
 }
 
 const NEST_OPEN_RE = /\.[^\S\r\n]*nest(?:_service)?[^\S\r\n]*\(\s*"((?:[^"\\\r\n]|\\.)*)"\s*,/g;
@@ -36,7 +38,7 @@ export function nestSpans(text: string): NestSpan[] {
     const argStart = m.index + m[0].length;
     const c = CALLEE_RE.exec(text.slice(argStart, Math.min(end, argStart + 200)));
     const callee = c && !INLINE_ROUTER_RE.test(c[1]!) ? c[1]! : null;
-    out.push({ at: m.index, prefix: m[1]!, argStart, end, callee });
+    out.push({ at: m.index, prefix: m[1]!, argStart, end, callee, value: callee !== null && c![2] !== "(" });
   }
   return out;
 }

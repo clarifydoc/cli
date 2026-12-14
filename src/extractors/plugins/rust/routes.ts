@@ -23,7 +23,13 @@ import { enclosingPrefix, nestSpans, type NestSpan } from "./nest-spans.js";
  * built by a SAME-FILE function: routes remember which `fn` they were declared
  * in, nest calls map that fn to a prefix (transitively — a nest inside a
  * nested fn chains), and prefixes are applied in a second pass. A fn nested
- * from another file is placed by the project pass (nest-resolver.ts).
+ * from another file is placed by the project pass (nest-resolver.ts). A router
+ * bound by `let` (`let players = Router::new()…;`) owns its chain's routes the
+ * same way, under the key `fn#name:line`: `.nest("/p", players)`,
+ * `.merge(players)` and a chain starting at it (`let api = players.merge(…)`)
+ * place it, and one nothing places is served where its fn's router is. Each
+ * `.route(` call is read by its own balanced arguments, so a one-line chain
+ * keeps every path with its own verbs.
  *
  * Parameters and guards:
  *   - An attribute-macro route has its handler right below, so its signature
@@ -51,8 +57,10 @@ const ATTR_VERB_RE = /^\s*#\[\s*(?:\w+::)*(get|post|put|patch|delete|head|option
 /** `#[route("/path", method = "GET", method = "POST")]` — actix multi-method. */
 const ATTR_ROUTE_RE = /^\s*#\[\s*(?:\w+::)*route\s*\(\s*"([^"]+)"([^)]*)\)/;
 const METHOD_ATTR_RE = /method\s*=\s*"(\w+)"/g;
-/** `.route("/path", get(handler).post(handler2))` — axum method routers. */
-const AXUM_ROUTE_RE = /\.\s*route\s*\(\s*"([^"]*)"\s*,(.*)$/;
+/** `.route(` — each call on a line is read by its own balanced arguments. */
+const ROUTE_CALL_RE = /\.\s*route\s*\(/g;
+/** `"/path", get(handler).post(handler2)` — an axum method router's arguments, path first. */
+const ROUTE_ARGS_RE = /^\s*"([^"]*)"\s*,([\s\S]*)$/;
 const AXUM_VERB_RE = /\b(get|post|put|patch|delete|head|options)\s*\(\s*([\w:]+)?/g;
 /** `web::get().to(handler)` — actix's closure-free route form. */
 /** `web::get().to(h)` — or `get().to(h)` with the verb fns imported (`use actix_web::web::{get, post}`). An empty route path (`.route("", …)`) is the scope's own path. */
@@ -104,6 +112,15 @@ function isReturnedValue(text: string, from: number, isReturn: boolean): boolean
 const LAYER_RE = /\.\s*(?:route_layer|layer)\s*\(/g;
 /** `Router::new()` / `Router::<S>::new()` opens a chain statement. */
 const ROUTER_NEW_RE = /\bRouter(?:::<[^>]*>)?::new\s*\(/;
+/** `let players = Router::new()` / `let mut api: Router<S> = axum::Router::new()` — a router bound to a local. */
+const LET_ROUTER_RE = /\blet\s+(?:mut\s+)?([a-z_]\w*)\s*(?::[^=;]+)?=\s*(?:\w+::)*Router(?:::<[^>]*>)?::new\s*\(/;
+/**
+ * A statement whose chain starts at a router value: `let api = players.merge(clubs)`, `return router.nest(…)`, or a bare
+ * `players` with the chain on the next line. The receiver's routes are the chain's, as if merged.
+ */
+const VALUE_HEAD_RE = /^\s*(?:let\s+(?:mut\s+)?([a-z_]\w*)\s*(?::[^=;]+)?=\s*|return\s+)?([a-z_]\w*)\s*(\.|$)/;
+/** `.merge(players)` / `.merge(players.clone())` — a router value merged, no prefix. */
+const VALUE_MERGE_RE = /\.\s*merge\s*\(\s*([a-z_]\w*)\s*[).]/g;
 
 /** Names that read as an authentication/authorization check. */
 const AUTH_NAME_RE = /auth|jwt|token|session|login|guard|protect|permission|role|admin|verify|require|bearer|basic|identity/i;
@@ -259,8 +276,25 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     if (!callee.includes("::") && definesFn(lines, name) && !nests.has(name)) nests.set(name, { prefix, owner: currentFn });
   };
 
-  // The axum chain statement in progress: routes and nested fns added so far.
-  let chain: { routes: number[]; nested: string[] } | null = null;
+  /**
+   * Routers bound by `let` in the current fn: name → the owner key of the chain that built it (`fn#name:line`). A chain
+   * bound by `let` owns its routes and nests under that key, so a `.nest("/p", name)` places them like a nested fn's;
+   * a key nothing nests or merges falls back to its fn (`letFns`). The name is bound once its statement ends, so
+   * `let r = Router::new().nest("/p", r);` nests the earlier `r`.
+   */
+  const letRouters = new Map<string, string>();
+  const letFns = new Map<string, string>();
+  // The axum chain statement in progress: routes and nested fns added so far, the owner of what it adds.
+  interface Chain { routes: number[]; nested: string[]; owner: string; binds?: string }
+  let chain: Chain | null = null;
+  /** The chain in progress, read through a call: the helpers below set it. */
+  const openedChain = (): Chain | null => chain;
+  const endChain = (): void => {
+    const open = openedChain();
+    if (open?.binds) letRouters.set(open.binds, open.owner);
+    chain = null;
+  };
+  const openChain = (): Chain => (chain = { routes: [], nested: [], owner: currentFn });
   // actix App / scope nesting, tracked by paren depth across lines.
   const scopes: Array<{ prefix: string; guards: GuardAttr[]; depth: number }> = [];
   let parenDepth = 0;
@@ -276,7 +310,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     while (nextSpan < spans.length && spans[nextSpan]!.at < lineEnd) hereSpans.push(spans[nextSpan++]!);
 
     const fnDef = line.match(FN_DEF_RE);
-    if (fnDef) { currentFn = fnDef[1]!; chain = null; }
+    if (fnDef) { currentFn = fnDef[1]!; chain = null; letRouters.clear(); }
 
     const verbAttr = line.match(ATTR_VERB_RE);
     if (verbAttr) {
@@ -332,23 +366,56 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     }
 
     // ── axum chain ────────────────────────────────────────────────────────
-    if (ROUTER_NEW_RE.test(line)) chain = { routes: [], nested: [] };
+    /** A chain opened on this line, bound to `name` when a `let` names it. */
+    const startChain = (name: string | undefined): Chain => {
+      endChain();
+      const opened = openChain();
+      if (name) {
+        opened.owner = `${currentFn}#${name}:${lineNo}`;
+        opened.binds = name;
+        letFns.set(opened.owner, currentFn);
+      }
+      return opened;
+    };
+    // An inline `Router::new()` on a line that continues the open chain (`.nest("/x", Router::new()…)`) is part of it.
+    if (ROUTER_NEW_RE.test(line) && !(openedChain() && /^\s*\./.test(line))) startChain(LET_ROUTER_RE.exec(line)?.[1]);
+    else if (letRouters.size > 0) {
+      const head = VALUE_HEAD_RE.exec(line);
+      const receiver = head ? letRouters.get(head[2]!) : undefined;
+      if (receiver && (head![3] === "." || /^\s*\./.test(lines.slice(i + 1).find((l) => l.trim() !== "") ?? ""))) {
+        const opened = startChain(head![1]);
+        if (!nests.has(receiver)) nests.set(receiver, { prefix: "", owner: opened.owner });
+        opened.nested.push(receiver);
+      }
+    }
 
     // Nests starting on this line (the call may continue on later lines), each under the inline routers it sits in.
     const here = hereSpans.filter((s) => s.callee !== null);
     const merge = here.length > 0 ? null : line.match(MERGE_RE);
-    const items = here.length > 0
-      ? here.map((s) => ({ prefix: withEnclosing(s.at, s.prefix), path: s.callee! }))
+    const items: Array<{ prefix: string; path: string; value?: boolean }> = here.length > 0
+      ? here.map((s) => ({ prefix: withEnclosing(s.at, s.prefix), path: s.callee!, value: s.value }))
       : merge ? [{ prefix: withEnclosing(lineStart[i]! + merge.index!, ""), path: merge[1]! }] : [];
-    for (const { prefix: nestPrefix, path: nestedPath } of items) {
+    if (letRouters.size > 0) {
+      for (const m of line.matchAll(VALUE_MERGE_RE)) {
+        if (letRouters.has(m[1]!)) items.push({ prefix: withEnclosing(lineStart[i]! + m.index, ""), path: m[1]!, value: true });
+      }
+    }
+    const owner = openedChain()?.owner ?? currentFn;
+    for (const { prefix: nestPrefix, path: nestedPath, value } of items) {
+      // A router bound by `let` in this fn, nested by its name: its chain's key takes the prefix.
+      const bound = value ? letRouters.get(nestedPath) : undefined;
+      if (bound) {
+        if (!nests.has(bound)) nests.set(bound, { prefix: nestPrefix, owner });
+        (openedChain() ?? openChain()).nested.push(bound);
+        continue;
+      }
       // A qualified path (`api::routes`) names another module's fn: the project pass places it. Only `self::`/an inline module stays here.
       const qualified = nestedPath.includes("::") && !/^(?:self|Self)::/.test(nestedPath) && !new RegExp(`\\bmod\\s+${nestedPath.split("::")[0]}\\s*\\{`).test(wholeText);
       const nestedFn = qualified ? null : nestedPath.split("::").pop()!;
-      if (qualified || !definesFn(lines, nestedPath.split("::").pop()!)) crossCalls.push({ prefix: nestPrefix, callee: nestedPath, owner: currentFn });
+      if (qualified || !definesFn(lines, nestedPath.split("::").pop()!)) crossCalls.push({ prefix: nestPrefix, callee: nestedPath, owner });
       if (nestedFn) {
-        if (!nests.has(nestedFn)) nests.set(nestedFn, { prefix: nestPrefix, owner: currentFn });
-        if (!chain) chain = { routes: [], nested: [] };
-        chain.nested.push(nestedFn);
+        if (!nests.has(nestedFn)) nests.set(nestedFn, { prefix: nestPrefix, owner });
+        (openedChain() ?? openChain()).nested.push(nestedFn);
       }
     }
 
@@ -368,43 +435,56 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     const routeAt = line.search(/\.\s*route\s*\(/);
     // A scope or resource opened earlier on this very line (`web::scope("/x").route("/y", get().to(h))`) is on the stack by now.
     if (routeAt > 0) { scanActix(line.slice(0, routeAt), scopes, services, onConfigure, () => parenDepth, (d) => { parenDepth = d; }); scanned = routeAt; }
-    if (routeAt >= 0 && !balanced(line, line.indexOf("(", routeAt)).closed) {
+    // Every `.route(` call starting on this line, each read by its own arguments: a one-line chain
+    // (`.route("/:id", get(a)).route("/", post(b))`) keeps each path with its own verbs.
+    const routeOpens = routeAt < 0 ? [] : [...line.matchAll(ROUTE_CALL_RE)].map((m) => m.index + m[0].length - 1);
+    const unclosed = (): boolean => routeOpens.some((open) => !balanced(routeText, open).closed);
+    if (routeOpens.length > 0 && unclosed()) {
       for (let k = i + 1; k < Math.min(lines.length, i + 6); k++) {
         routeText += " " + lines[k]!.trim();
-        if (balanced(routeText, routeText.indexOf("(", routeAt)).closed) break;
+        if (!unclosed()) break;
       }
     }
-    const axum = routeText.match(AXUM_ROUTE_RE) ?? (/\.\s*route\s*\(\s*(?:web::)?(?:get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(/.test(routeText) && scopes.length > 0 ? (["", "", routeText.slice(routeText.search(/\.\s*route\s*\(/))] as unknown as RegExpMatchArray) : null);
-    if (axum) {
-      if (!chain) chain = { routes: [], nested: [] };
+    const routeCalls: Array<{ path: string; args: string; at: number }> = [];
+    for (const open of routeOpens) {
+      const { inner } = balanced(routeText, open);
+      const withPath = ROUTE_ARGS_RE.exec(inner);
+      if (withPath) routeCalls.push({ path: withPath[1]!, args: withPath[2]!, at: open });
+      else if (scopes.length > 0 && /^\s*(?:web::)?(?:get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(/.test(inner)) routeCalls.push({ path: "", args: inner, at: open });
+    }
+    if (routeCalls.length > 0) {
+      const into = openedChain() ?? openChain();
+      const routeOwnerKey = into.owner;
       const scope = scopes[scopes.length - 1];
       const inherited = scope ? scopes.flatMap((s) => s.guards) : [];
-      const prefix = withEnclosing(lineStart[i]! + Math.max(routeAt, 0), scopes.map((s) => s.prefix).join(""));
-      const emit = (verb: string, handler: string | null): void => {
-        routes.push({
-          path: prefix ? joinPath(prefix, axum[1]!) : axum[1]!,
-          httpMethod: verb.toUpperCase(),
-          kind: "api",
-          handler,
-          calls: [],
-          middleware: [],
-          line: lineNo,
-        });
-        routeOwner.push(currentFn);
-        owners[lineNo] = currentFn;
-        routeLayers.push([...inherited]);
-        routeOwn.push([]);
-        chain!.routes.push(routes.length - 1);
-      };
-      ACTIX_TO_RE.lastIndex = 0;
-      let to: RegExpExecArray | null;
-      let actixHit = false;
-      while ((to = ACTIX_TO_RE.exec(axum[2]!)) !== null) { actixHit = true; emit(to[1]!, to[2]!); }
-      if (!actixHit) {
-        AXUM_VERB_RE.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = AXUM_VERB_RE.exec(axum[2]!)) !== null) {
-          emit(m[1]!, m[2] ? m[2].replace(/^:+/, "").split("::").pop()! : null);
+      for (const call of routeCalls) {
+        const prefix = withEnclosing(lineStart[i]! + call.at, scopes.map((s) => s.prefix).join(""));
+        const emit = (verb: string, handler: string | null): void => {
+          routes.push({
+            path: prefix ? joinPath(prefix, call.path) : call.path,
+            httpMethod: verb.toUpperCase(),
+            kind: "api",
+            handler,
+            calls: [],
+            middleware: [],
+            line: lineNo,
+          });
+          routeOwner.push(routeOwnerKey);
+          owners[lineNo] = routeOwnerKey;
+          routeLayers.push([...inherited]);
+          routeOwn.push([]);
+          into.routes.push(routes.length - 1);
+        };
+        ACTIX_TO_RE.lastIndex = 0;
+        let to: RegExpExecArray | null;
+        let actixHit = false;
+        while ((to = ACTIX_TO_RE.exec(call.args)) !== null) { actixHit = true; emit(to[1]!, to[2]!); }
+        if (!actixHit) {
+          AXUM_VERB_RE.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while ((m = AXUM_VERB_RE.exec(call.args)) !== null) {
+            emit(m[1]!, m[2] ? m[2].replace(/^:+/, "").split("::").pop()! : null);
+          }
         }
       }
     }
@@ -415,16 +495,19 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       const { inner, end } = balanced(line, layer.index + layer[0].length - 1);
       LAYER_RE.lastIndex = Math.max(LAYER_RE.lastIndex, end);
       const guard = classifyGuard(inner);
-      if (!chain) continue;
-      for (const idx of chain.routes) routeLayers[idx]!.push(guard);
-      for (const fn of chain.nested) fnLayers.set(fn, [...(fnLayers.get(fn) ?? []), guard]);
+      const layered = openedChain();
+      if (!layered) continue;
+      for (const idx of layered.routes) routeLayers[idx]!.push(guard);
+      for (const fn of layered.nested) fnLayers.set(fn, [...(fnLayers.get(fn) ?? []), guard]);
     }
 
     // ── actix App / scope chain ───────────────────────────────────────────
     scanActix(line.slice(scanned), scopes, services, onConfigure, () => parenDepth, (d) => { parenDepth = d; });
 
-    if (chain && (trimmed.endsWith(";") || trimmed.startsWith("}"))) chain = null;
+    if (openedChain() && (trimmed.endsWith(";") || trimmed.startsWith("}"))) endChain();
   }
+  // A router bound by `let` that nothing nests or merges is served where its fn's router is.
+  for (const [key, fn] of letFns) if (!nests.has(key)) nests.set(key, { prefix: "", owner: fn });
 
   // Apply nest prefixes: a route declared in fn F gets F's (transitive) nest
   // prefix — `.nest("/api", user_routes())` inside a fn that is itself nested
