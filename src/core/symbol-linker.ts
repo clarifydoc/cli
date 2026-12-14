@@ -9178,9 +9178,9 @@ function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
 /**
  * A bare row spelled through a function verb (`CallInfo.throughVerb`: `rpc.call(kickoff, hit)`) reads as a call of the
  * function `rpc`. Where no function of that name stands (the link is null or names an object that only holds methods),
- * the call is the object's method named by the verb the plugin states (`rpc.call`); a row that states no verb reads
- * none. A receiver the caller binds as a parameter or local (`const r = new Referee(); r.call(x, y)`) is that value:
- * its method is the one its declared type resolves (`Referee.call`), never an object of the name elsewhere.
+ * the call is the object's method named by the verb the site wrote (`rpc.call`), never the other verb's. A receiver
+ * the caller binds as a parameter or local (`const r = new Referee(); r.call(x, y)`) is that value: its method is the
+ * one its declared type resolves (`Referee.call`), never an object of the name elsewhere.
  */
 function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: CallInfo, link: SymbolLink | null, analysis: FileAnalysis, ctx: LinkContext, reference: boolean): SymbolLink | null {
   if (link) {

@@ -317,7 +317,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
     callback?: boolean;
     /** The plugin's answer to `CallExtractionHooks.throughVerbAt`. */
-    verb?: true | "call" | "apply";
+    verb?: "call" | "apply";
   }> = [];
   const boundHere = new Set<string>();
   const localHere = new Set<string>();
