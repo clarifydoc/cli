@@ -166,12 +166,26 @@ describe("possibleOverloads", () => {
     expect(possibleOverloads(["?"], [one("int"), one("Car")], types)).toEqual([0, 1]);
   });
   it("leaves out, where conversions are ranked, an overload a tied one fits exactly where it fits less", () => {
-    // `scan(tape, 'x')`: two overloads naming `char` tie; the one whose template parameter would take the `char` is less specialized.
-    expect(possibleOverloads(["?", "char"], [one(null, "char"), one("Reel", "char"), one(null, null)], types, true)).toEqual([0, 1]);
+    // `dribble(ball, 'x')`: two overloads naming `char` tie; the one whose template parameter would take the `char` is less specialized.
+    expect(possibleOverloads(["?", "char"], [one(null, "char"), one("Pitch", "char"), one(null, null)], types, true)).toEqual([0, 1]);
     // Unranked, every overload no argument misfits stays.
-    expect(possibleOverloads(["?", "char"], [one(null, "char"), one("Reel", "char"), one(null, null)], types)).toEqual([0, 1, 2]);
+    expect(possibleOverloads(["?", "char"], [one(null, "char"), one("Pitch", "char"), one(null, null)], types)).toEqual([0, 1, 2]);
     // A promotion proves nothing beside a template parameter, which deduces the `char` exactly.
-    expect(possibleOverloads(["?", "char"], [one(null, "int"), one("Reel", "int"), one(null, null)], types, true)).toEqual([0, 1, 2]);
+    expect(possibleOverloads(["?", "char"], [one(null, "int"), one("Pitch", "int"), one(null, null)], types, true)).toEqual([0, 1, 2]);
+  });
+  it("never leaves out an overload whose parameter differs where the argument's kind is unknown", () => {
+    // `kick('l', power)` with `power` of no known kind: `kick(char, int)` is exact on the `char`, yet a `long power` makes
+    // `kick(F, long)` the better one, so neither `int` nor `short` outranks it there.
+    expect(possibleOverloads(["char", "?"], [one("char", "int"), one("char", "short"), one(null, "long")], types, true)).toEqual([0, 1, 2]);
+    // The same parameter where the argument is unknown: the template parameter that would take the `char` still loses.
+    expect(possibleOverloads(["char", "?"], [one("char", "long"), one("char", "long"), one(null, "long")], types, true)).toEqual([0, 1]);
+  });
+  it("tells a tied family of thousands apart without comparing every overload with every other", () => {
+    // One overload per kit, every call passing a kit of no known kind: all of them tie, none outranks another.
+    const family = Array.from({ length: 5000 }, (_, i) => one("Club", "char", `Kit${i}`));
+    const started = performance.now();
+    expect(possibleOverloads(["Club", "char", "?"], family, types, true)).toHaveLength(5000);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
 

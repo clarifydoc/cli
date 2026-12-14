@@ -6,29 +6,29 @@
 import { describe, expect, it } from "vitest";
 import { analyzeEach, scanFiles } from "../../../core/scan-testkit.js";
 
-const SCAN = `#pragma once
+const DRIBBLE = `#pragma once
 namespace league {
-template <typename Stream, typename Tape>
-std::size_t scan_until(Stream& s, Tape&& t, char mark, error_code& ec,
-    constraint_t<is_tape_v1<Tape>::value> = 0) { return 0; }
+template <typename Stream, typename Ball>
+std::size_t dribble_until(Stream& s, Ball&& b, char cone, error_code& ec,
+    constraint_t<is_ball_v1<Ball>::value> = 0) { return 0; }
 template <typename Stream, typename Alloc>
-std::size_t scan_until(Stream& s, basic_reel<Alloc>& r, char mark, error_code& ec) { return 0; }
-template <typename Stream, typename Tape>
-std::size_t scan_until(Stream& s, Tape t, char mark, error_code& ec,
-    constraint_t<is_tape_v2<Tape>::value> = 0) { return 0; }
-template <typename Stream, typename Tape, typename Rule>
-std::size_t scan_until(Stream& s, Tape&& t, Rule rule, error_code& ec,
+std::size_t dribble_until(Stream& s, basic_pitch<Alloc>& p, char cone, error_code& ec) { return 0; }
+template <typename Stream, typename Ball>
+std::size_t dribble_until(Stream& s, Ball b, char cone, error_code& ec,
+    constraint_t<is_ball_v2<Ball>::value> = 0) { return 0; }
+template <typename Stream, typename Ball, typename Rule>
+std::size_t dribble_until(Stream& s, Ball&& b, Rule rule, error_code& ec,
     constraint_t<is_rule<Rule>::value> = 0) { return 0; }
-template <typename Stream, typename Tape>
-inline std::size_t scan_until(Stream& s, Tape&& t, char mark,
-    constraint_t<is_tape_v1<Tape>::value> = 0)
+template <typename Stream, typename Ball>
+inline std::size_t dribble_until(Stream& s, Ball&& b, char cone,
+    constraint_t<is_ball_v1<Ball>::value> = 0)
 {
   error_code ec;
-  std::size_t n = scan_until(s, static_cast<Tape&&>(t), mark, ec);
+  std::size_t n = dribble_until(s, static_cast<Ball&&>(b), cone, ec);
   return n;
 }
-template <typename Stream, typename Tape, typename Rule>
-std::size_t scan_until(Stream& s, Tape t, Rule rule, error_code& ec,
+template <typename Stream, typename Ball, typename Rule>
+std::size_t dribble_until(Stream& s, Ball b, Rule rule, error_code& ec,
     constraint_t<is_rule<Rule>::value> = 0) { return 0; }
 }
 `;
@@ -50,14 +50,27 @@ void replay(Club& club, Whistle token, Offside rule) {
 }
 `;
 
+const KICK = `#pragma once
+namespace league {
+void kick(char foot, int power) {}
+void kick(char foot, short power) {}
+template <class F> void kick(F foot, long power) {}
+}
+`;
+
+const KICKOFF = `#include "kick.hpp"
+long power_of();
+void open_play() { auto p = power_of(); league::kick('l', p); }
+`;
+
 describe("C++ overloads the arguments tie", () => {
   it("leave out an overload whose template parameter takes the argument a tied one names exactly", async () => {
-    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "scan.hpp": SCAN });
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "dribble.hpp": DRIBBLE });
     try {
-      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.callName === "scan_until");
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.callName === "dribble_until");
       expect(links).toHaveLength(1);
-      // `mark` is a `char`: the three overloads naming `char` tie; the two taking a `Rule` are less specialized.
-      expect(SCAN.split("\n")[links[0]!.targetLine - 1]).toContain("Tape&& t, char mark, error_code& ec");
+      // `cone` is a `char`: the three overloads naming `char` tie; the two taking a `Rule` are less specialized.
+      expect(DRIBBLE.split("\n")[links[0]!.targetLine - 1]).toContain("Ball&& b, char cone, error_code& ec");
       expect([links[0]!.confidence, links[0]!.overloadsFit]).toEqual(["AMBIGUOUS", 3]);
     } finally {
       await scan.done();
@@ -72,6 +85,18 @@ describe("C++ overloads the arguments tie", () => {
       // Three arguments: the condition is passed, so both three-parameter overloads stay a tie.
       expect(at("replay")).toHaveLength(1);
       expect(at("replay")[0]).not.toContain("T token) {}");
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("keep an overload whose parameter differs where the argument's kind is unknown", async () => {
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "kick.hpp": KICK, "use.cpp": KICKOFF });
+    try {
+      const links = (scan.summary.symbolLinks ?? []).filter((l) => l.callName === "league.kick");
+      expect(links).toHaveLength(1);
+      // `p` is a `long` the pass cannot see: `kick(F, long)` is what C++ takes, so it stays in the tie beside the `char` ones.
+      expect([links[0]!.confidence, links[0]!.overloadsFit]).toEqual(["AMBIGUOUS", 3]);
     } finally {
       await scan.done();
     }

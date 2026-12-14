@@ -342,8 +342,8 @@ export function bestOverload(argKinds: readonly string[], candidates: readonly O
 /**
  * The overloads (indexes into `candidates`) none of the arguments is known to misfit: where `bestOverload` finds a tie, the
  * family the call can mean. Every candidate when no argument's kind is known. With `ranked` (C++), an overload another one
- * outranks (`outranks`) is the less specialized and no part of it: `scan(s, tape, mark, ec)` with a `char mark` beside
- * `scan(S&, T&&, char, error_code&)` and `scan(S&, T, Rule, error_code&)` is a tie among the `char` overloads alone.
+ * outranks (`outranks`) is the less specialized and no part of it: `dribble(s, ball, cone, ec)` with a `char cone` beside
+ * `dribble(S&, B&&, char, error_code&)` and `dribble(S&, B, Rule, error_code&)` is a tie among the `char` overloads alone.
  */
 export function possibleOverloads(argKinds: readonly string[], candidates: readonly OverloadParams[], types: TypeHierarchy, ranked: Ranking = false): number[] {
   return rank(argKinds, candidates, types, ranked).possible;
@@ -371,11 +371,11 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
     { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [], scores: [] },
     { best: -1, bestScore: -1, bestTail: -1, tie: false, possible: [], scores: [] },
   ];
-  // Per candidate of a fixed arity, how each argument fits it (`outranks` reads them on a tie).
+  // Per candidate of a fixed arity, how each argument fits it (`leastSpecializedOut` reads them on a tie).
   const fitsOf = new Map<number, number[]>();
   candidates.forEach((o, i) => {
     let score = 0;
-    const each: number[] = [];
+    const each: number[] | undefined = ranked ? [] : undefined;
     // What the tail's element type adds beyond one point per argument: it tells variadic overloads apart, never lifts one above a fixed overload.
     let tail = 0;
     let narrowed = false;
@@ -394,9 +394,9 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
       if (fit === 0) return;
       if (among && param && among.includes(argKinds[a]!) && among.includes(param) && argFit(argKinds[a]!, param, types, strict) === 0) narrowed = true;
       score += fit;
-      each.push(fit);
+      each?.push(fit);
     }
-    if (!o.variadic) fitsOf.set(i, each);
+    if (each && !o.variadic) fitsOf.set(i, each);
     const tier = tiers[narrowed ? 1 : 0]!;
     tier.possible.push(i);
     tier.scores.push([score, tail]);
@@ -417,26 +417,72 @@ function rank(argKinds: readonly string[], candidates: readonly OverloadParams[]
     if (specific.length === 1) best = specific[0]!;
   }
   if (!ranked) return { best, possible: used.possible };
-  const possible = used.possible.filter((i) => !used.possible.some((j) => j !== i && outranks(fitsOf.get(j), fitsOf.get(i))));
-  return { best, possible };
+  return { best, possible: leastSpecializedOut(used.possible, fitsOf, candidates) };
 }
 
 /**
- * Where conversions are ranked (C++): whether the overload whose arguments fit as `over` is more specialized than the one
- * they fit as `under` (both of a fixed arity) — an exact fit (4) wherever it fits better, and no worse anywhere. An exact
- * fit is never beaten at its position: a parameter a template parameter types (`Rule rule`, unknown) deduces the
- * argument's type exactly too, and partial ordering then takes the one that names it (`char mark`); a better fit that is no
- * exact one (a promotion) proves nothing beside an unknown parameter, which may deduce the argument exactly.
+ * The tied overloads no other one outranks (`outranks`). Each overload of a fixed arity reads as one token per argument:
+ * `E` where it fits exactly, else its fit and its parameter's key (a template parameter's none). Overloads of one token
+ * list are compared once, and only with those of a higher score — an outranking one always scores higher — so a tied
+ * family of thousands (one overload per model, an argument of no known kind) is no scan of every pair.
  */
-function outranks(over: readonly number[] | undefined, under: readonly number[] | undefined): boolean {
-  if (!over || !under || over.length !== under.length) return false;
+function leastSpecializedOut(possible: readonly number[], fitsOf: ReadonlyMap<number, number[]>, candidates: readonly OverloadParams[]): number[] {
+  // An outranking overload scores higher: where every compared one scores alike, none is left out.
+  const sum = (fits: readonly number[]): number => fits.reduce((total, fit) => total + fit, 0);
+  let low = Infinity;
+  let high = -Infinity;
+  for (const i of possible) {
+    const fits = fitsOf.get(i);
+    if (!fits) continue;
+    const score = sum(fits);
+    if (score < low) low = score;
+    if (score > high) high = score;
+  }
+  if (!(low < high)) return [...possible];
+  type Shape = { tokens: string[]; score: number; outranked: boolean };
+  const shapes = new Map<string, Shape>();
+  const shapeOf = new Map<number, Shape>();
+  for (const i of possible) {
+    const fits = fitsOf.get(i);
+    if (!fits) continue;
+    const params = candidates[i]!.types;
+    const tokens = fits.map((fit, a) => (fit === 4 ? "E" : `${fit}${params[a] && params[a] !== "?" ? params[a] : ""}`));
+    const key = tokens.join("\u0001");
+    let shape = shapes.get(key);
+    if (!shape) {
+      shape = { tokens, score: sum(fits), outranked: false };
+      shapes.set(key, shape);
+    }
+    shapeOf.set(i, shape);
+  }
+  const byScore = [...shapes.values()].sort((x, y) => y.score - x.score);
+  for (const under of byScore) {
+    for (const over of byScore) {
+      if (over.score <= under.score) break;
+      if (outranks(over.tokens, under.tokens)) {
+        under.outranked = true;
+        break;
+      }
+    }
+  }
+  return possible.filter((i) => !shapeOf.get(i)?.outranked);
+}
+
+/**
+ * Where conversions are ranked (C++): whether the overload whose arguments read as `over` is more specialized than the one
+ * they read as `under` (`leastSpecializedOut`'s tokens, both of a fixed arity) — an exact fit (`E`) wherever they differ,
+ * at least once. An exact fit is never beaten at its position: a parameter a template parameter types (`Rule rule`,
+ * unknown) deduces the argument's type exactly too, and partial ordering then takes the one that names it (`char cone`);
+ * a better fit that is no exact one (a promotion) proves nothing beside an unknown parameter, which may deduce the
+ * argument exactly. Where neither fits exactly, the two are alike only over the same parameter type: an argument of no
+ * known kind may be a `long`, which `kick(F, long)` takes better than `kick(char, int)` does.
+ */
+function outranks(over: readonly string[], under: readonly string[]): boolean {
   let better = false;
   for (let a = 0; a < over.length; a++) {
-    if (over[a]! < under[a]!) return false;
-    if (over[a]! > under[a]!) {
-      if (over[a] !== 4) return false;
-      better = true;
-    }
+    if (over[a] === under[a]) continue;
+    if (over[a] !== "E") return false;
+    better = true;
   }
   return better;
 }
