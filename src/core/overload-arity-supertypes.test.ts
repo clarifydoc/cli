@@ -235,3 +235,126 @@ describe("an arity no own overload accepts continues into the supertypes", () =>
     expect(calls.some((c) => c.startsWith("12 "))).toBe(true);
   });
 });
+
+describe("the receiver naming the current object and an approximate count climb too", () => {
+  it("Swift: a self., bare or typed call whose count no own overload takes climbs to the supertype's that takes its count and labels", async () => {
+    const a = await analyzeAll({
+      "League/Referee.swift": [
+        "class Kickoff {}",
+        "class Referee {",
+        "    init() {}",
+        "    init(_ k: Kickoff) {}",
+        "    func handle(_ k: Kickoff) {}",
+        "    func handle(_ k: Kickoff, card: Int) {}",
+        "    class func make(_ k: Kickoff) -> Int { return 0 }",
+        "}",
+      ].join("\n"),
+      "League/HeadReferee.swift": [
+        "class HeadReferee: Referee {",
+        "    init(_ a: Int, _ b: Int) { super.init() }",
+        "    func handle(_ k: Kickoff, _ a: Int, _ b: Int) {}",
+        "    func handle(_ k: Kickoff, _ a: Int, _ b: Int, _ c: Int) {}",
+        "    class func make(_ a: Int, _ b: Int) -> Int { return 0 }",
+        "    func whistle(_ k: Kickoff) {",
+        "        self.handle(k)",
+        "        handle(k, card: 2)",
+        "        self.handle(k, 1, 2)",
+        "        handle(k, 9)",
+        "        _ = Self.make(k)",
+        "    }",
+        "}",
+      ].join("\n"),
+      "League/Linesman.swift": [
+        "class Linesman {",
+        "    func handle(_ k: Kickoff) {}",
+        "    func handle(_ k: Kickoff, flag: Bool) {}",
+        "}",
+      ].join("\n"),
+      "League/Use.swift": [
+        "class Use {",
+        "    func run(c: HeadReferee, k: Kickoff, other: Any) {",
+        "        c.handle(k)",
+        "        let h = HeadReferee(k)",
+        "        c.handle(k, 1, 2)",
+        "    }",
+        "}",
+      ].join("\n"),
+    }, "swift");
+    const own = callsFrom(a, "League/HeadReferee.swift", "handle");
+    expect(own).toContain("7 Referee.handle@5 [inheritance]");
+    expect(own).toContain("8 Referee.handle@6 [inheritance]");
+    expect(own).toContain("9 HeadReferee.handle@3 [direct]");
+    // Two arguments and no label: no supertype's method takes both, so the link stays on the class's own tie.
+    expect(own).toContain("10 HeadReferee.handle@4 [direct fit=2]");
+    expect(callsFrom(a, "League/HeadReferee.swift", "make")).toEqual(["11 Referee.make@7 [inheritance]"]);
+    const use = callsFrom(a, "League/Use.swift", "handle");
+    expect(use).toEqual(["3 Referee.handle@5 [inheritance]", "5 HeadReferee.handle@3 [injection]"]);
+    // A construction never climbs onto the supertype's initializer.
+    expect(callsFrom(a, "League/Use.swift", "HeadReferee")).toEqual(["4 HeadReferee.init@2 [constructor]"]);
+    // The namesake class is nobody's receiver here.
+    const all = buildSymbolLinks(a);
+    expect(all.some((l) => l.targetFile === "League/Linesman.swift")).toBe(false);
+  });
+
+  it("Swift: the class's own definition in an extension elsewhere takes the call before the supertype", async () => {
+    const a = await analyzeAll({
+      "League/Referee.swift": [
+        "class Kickoff {}",
+        "class Referee {",
+        "    func handle(_ k: Kickoff) {}",
+        "    func handle(_ k: Kickoff, card: Int) {}",
+        "}",
+      ].join("\n"),
+      "League/Coach.swift": [
+        "class Coach: Referee {",
+        "    func handle(_ k: Kickoff, _ a: Int, _ b: Int) {}",
+        "    func handle(_ k: Kickoff, _ a: Int, _ b: Int, _ c: Int) {}",
+        "    func drill(_ k: Kickoff) {",
+        "        self.handle(k)",
+        "    }",
+        "}",
+      ].join("\n"),
+      "League/Coach+Bench.swift": [
+        "extension Coach {",
+        "    func handle(_ k: Kickoff) {}",
+        "}",
+      ].join("\n"),
+    }, "swift");
+    const links = buildSymbolLinks(a).filter((l) => l.sourceFile === "League/Coach.swift" && l.callName === "self.handle");
+    expect(links.map((l) => `${l.targetFile} ${l.targetSymbol}@${l.targetLine}`)).toEqual(["League/Coach+Bench.swift Coach.handle@2"]);
+  });
+
+  it("Kotlin: a bare call in an inner class whose own overloads misfit links no namesake", async () => {
+    const a = await analyzeAll({
+      "league/Club.kt": [
+        "package league",
+        "open class Coach {",
+        "    fun handle(k: Int): Int = k",
+        "    fun handle(k: Int, note: String): Int = k",
+        "}",
+        "class Club : Coach() {",
+        "    fun handle(a: Int, b: Int, c: Int): Int = a",
+        "    fun handle(name: String, flag: Boolean): Int = 0",
+        "    fun train(): Int = this.handle(3)",
+        "    inner class Squad {",
+        "        fun handle(a: String, b: String): Int = 0",
+        "        fun handle(a: String, b: String, c: String): Int = 0",
+        "        fun drill(): Int = handle(7)",
+        "    }",
+        "}",
+      ].join("\n"),
+      "league/Stadium.kt": [
+        "package league",
+        "class Stadium {",
+        "    fun handle(k: Int): Int = k",
+        "    fun handle(k: Int, gate: String): Int = k",
+        "}",
+      ].join("\n"),
+    }, "kotlin");
+    const calls = callsFrom(a, "league/Club.kt", "handle");
+    expect(calls).toContain("9 Coach.handle@3 [inheritance]");
+    // The inner class's own overloads take no one argument, and the inner class has no supertype: the call links none of them.
+    expect(calls.filter((c) => c.startsWith("13 ") && !c.startsWith("13 Coach.handle@3"))).toEqual([]);
+    expect(buildSymbolLinks(a).some((l) => l.targetFile === "league/Stadium.kt")).toBe(false);
+  });
+});

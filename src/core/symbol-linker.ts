@@ -2974,7 +2974,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, labels?: readonly FitCall[], pastOwn?: boolean): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
     if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
-    if (link.strategy === "direct" && link.callName.includes(".") && !/^(?:this|self)\./.test(link.callName)) return false;
+    // A direct call through a path climbs only on the receiver naming the current object (`SELF_HEADS`: `this.`, `self.`, `Me.`).
+    const head = link.callName.indexOf(".");
+    if (link.strategy === "direct" && head >= 0 && !SELF_HEADS.has(link.callName.slice(0, head))) return false;
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
     if (callsOf(link.targetFile)?.hidesInheritedOverloads) return false;
@@ -3077,6 +3079,22 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // `library`: the class's own overloads misfit the arguments, so a library's of the name may be the one called.
       if (library) for (const key of libraryKeys(link) ?? []) libraryDeclares.add(key);
     }
+  };
+  /**
+   * Where labels bind, the count a call states is approximate (`CallInfo.argCountApproximate`) and never refuses a definition
+   * its labels fit. A call whose labels fit the class's own definitions but whose count none of them takes moves onto the
+   * nearest supertype's method of the name that takes both its count and its labels (`climbToSupertype`); with none, the
+   * link stays where it rests. A construction never climbs: a subclass's own initializers stand in for its supertype's.
+   */
+  const climbPastCount = (link: SymbolLink, list: readonly Overload[]): boolean => {
+    if (link.relation === "instantiates" || !list.every((o) => o.stated)) return false;
+    const dot = link.targetSymbol.lastIndexOf(".");
+    if (dot <= 0 || ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol) return false;
+    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    if (sites.length === 0 || sites.some((x) => x.call.argCount === undefined)) return false;
+    const labels = sites.map((x) => labelsOf(x, list, link));
+    if (!sites.every((x, i) => overloadsLabelsFit(list, labels[i]!).length > 0 && overloadsFitting(list, { count: x.call.argCount!, ...labels[i]! }).length === 0)) return false;
+    return climbToSupertype(link, sites.map((x) => x.call.argCount!), undefined, labels);
   };
   /** The link's caller sees no private member of the target's class: another file holding no part of the class, and no member of it. */
   const invisibleTo = (link: SymbolLink): boolean => {
@@ -3236,6 +3254,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           return;
         }
         if (list.length < 2 && !list[0]!.labelled) return;
+      }
+      if (list[0]!.labelled && !ctorOfCalled && climbPastCount(link, list)) {
+        visit(link);
+        return;
       }
       // A lone definition whose labels bind: the call's labels decide only whether it is the call's.
       if (list.length < 2) {
