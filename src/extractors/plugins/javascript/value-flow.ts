@@ -106,6 +106,30 @@ function keyOf(key: Node | null): string | null {
   return null;
 }
 
+/**
+ * The prop keys one part of a JSX tag writes: an attribute its name, a spread object literal its members' keys; null where
+ * it may write any key (a spread of anything else, a literal with a computed key or a spread of its own).
+ */
+function tagKeys(part: Node): Set<string> | null {
+  if (part.type === "jsx_attribute") {
+    const key = part.namedChild(0);
+    return new Set(key?.type === "property_identifier" ? [key.text] : []);
+  }
+  const spread = part.type === "jsx_expression" ? part.namedChild(0) : null;
+  if (spread?.type !== "spread_element") return new Set();
+  const literal = unwrap(spread.namedChild(0));
+  if (literal?.type !== "object") return null;
+  const keys = new Set<string>();
+  for (const m of literal.namedChildren) {
+    if (m.type === "comment") continue;
+    const key = m.type === "shorthand_property_identifier" ? m : m.type === "pair" ? m.childForFieldName("key") : m.type === "method_definition" ? m.childForFieldName("name") : null;
+    if (!key || key.type === "computed_property_name") return null;
+    const text = m.type === "shorthand_property_identifier" ? m.text : keyOf(key);
+    if (text) keys.add(text);
+  }
+  return keys;
+}
+
 /** An index as a key: `["save"]` → `save`, anything else → null (any element). */
 function indexKey(index: Node | null): string | null {
   return index?.type === "string" ? keyOf(index) : null;
@@ -709,7 +733,9 @@ class Flow {
    * `<Table report={report} {...{ season }} />`: a component's tag is a call of it (named as its call row is) handed one
    * object, argument 0: the attributes written as expressions and the members of an object literal spread into the tag,
    * on a one-use `<arg@L#n>` cell as a literal argument's are. An attribute writes its key only, no element cell: props are
-   * read by key. Nothing is stated for a tag whose values hold nothing.
+   * read by key. The last value written under a key is the prop: an attribute or a spread literal's member replaces what an
+   * earlier one wrote, and a spread of anything else (`{...rest}`) may replace every key written before it, so those state
+   * nothing. Nothing is stated for a tag whose values hold nothing.
    */
   private jsxElement(node: Node): void {
     const tag = node.childForFieldName("name");
@@ -718,17 +744,32 @@ class Flow {
     const line = tag!.startPosition.row + 1;
     const tmp: ValueCell = { name: `<arg@${line}#${this.tmp}>` };
     const mark = this.facts.length;
+    // Per part, the keys it writes that no later part may replace (read from the end, once).
+    const parts = node.namedChildren;
+    const kept: Array<Set<string>> = new Array(parts.length);
+    const later = new Set<string>();
+    let replaced = false;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const writes = tagKeys(parts[i]!);
+      kept[i] = new Set(replaced || !writes ? [] : [...writes].filter((k) => !later.has(k)));
+      if (!writes) replaced = true;
+      else for (const k of writes) later.add(k);
+    }
     this.handing++;
-    for (const a of node.namedChildren) {
+    for (let i = 0; i < parts.length; i++) {
+      const a = parts[i]!;
+      const keys = kept[i]!;
+      if (keys.size === 0) continue;
       if (a.type === "jsx_attribute") {
-        const key = a.namedChild(0);
+        const key = a.namedChild(0)!;
         const value = a.namedChildren.find((c) => c.type === "jsx_expression")?.namedChild(0);
-        if (key?.type !== "property_identifier" || !value) continue;
-        this.emitRefs(subOf(tmp, key.text), this.refsOf(value), a.startPosition.row + 1);
-      } else if (a.type === "jsx_expression") {
-        const spread = a.namedChild(0);
-        const literal = spread?.type === "spread_element" ? unwrap(spread.namedChild(0)) : null;
-        if (literal?.type === "object") this.assignTo(tmp, literal, a.startPosition.row + 1);
+        if (value) this.emitRefs(subOf(tmp, key.text), this.refsOf(value), a.startPosition.row + 1);
+      } else {
+        // A spread literal (`tagKeys` read it): its members a later part replaces state nothing.
+        const start = this.facts.length;
+        this.assignTo(tmp, unwrap(a.namedChild(0)!.namedChild(0)), a.startPosition.row + 1);
+        const own = this.facts.splice(start).filter((f) => !("to" in f) || f.to.name !== tmp.name || f.to.member === undefined || keys.has(f.to.member.split(/[.[]/, 1)[0]!));
+        this.facts.push(...own);
       }
     }
     this.handing--;
