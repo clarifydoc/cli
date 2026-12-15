@@ -189,7 +189,9 @@ function withLocalBase(lines: string[], i: number, url: string): string {
   if (!hole) return url;
   const base = urlOfLocal(lines, i, hole[1], true);
   if (base === null || !/^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i.test(base)) return url;
-  return base.replace(/\/+$/, "") + url.slice(hole[0].length);
+  let end = base.length;
+  while (end > 0 && base[end - 1] === "/") end--;
+  return base.slice(0, end) + url.slice(hole[0].length);
 }
 
 /** The lines after the verb's own that a `format!` argument may continue on. */
