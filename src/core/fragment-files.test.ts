@@ -135,10 +135,11 @@ describe("fragment files (.ipp, .tpp, .inc, .def)", () => {
     expect(link?.targetFile).toBe("league/include/league/impl/squad.tpp");
   });
 
-  it("keeps a construction linked to the header's class when the constructor is defined in an .ipp elsewhere", () => {
+  it("links a construction to the constructor the header declares and an .ipp defines, never a type of the .ipp", () => {
     const links = (summary.symbolLinks ?? []).filter((l) => l.sourceFile === "league/src/table.cpp" && l.callName === "Club");
     expect(links.length).toBeGreaterThan(0);
-    expect(links.every((l) => l.targetFile === "league/include/league/club.hpp")).toBe(true);
+    // `Club d(3)` takes the one-argument constructor: its prototype is in the header, its body in the .ipp.
+    expect(links.every((l) => l.targetFile === "league/include/league/impl/club.ipp" && l.targetSymbol === "Club.Club")).toBe(true);
   });
 
   it("reads a .def and an .inc that C++ includes", () => {
