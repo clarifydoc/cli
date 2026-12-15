@@ -87,22 +87,22 @@ namespace League {
   it("Java: Provider.get() on a field, this.field and a parameter reaches the wrapped class", () => {
     for (const m of ["field", "viaThis", "param"]) expect(targets(summary, `Service.${m}`, m === "viaThis" ? "this.provider.get().save" : m === "param" ? "p.get().save" : "provider.get().save")).toEqual(["ClubRepo.save"]);
   });
-  it("Java: a project generic and a project class with their own get() are not unwrapped", () => {
-    expect(targets(summary, "Service.generic", "box.get().save")).not.toContain("ClubRepo.save");
+  it("Java: a project generic's get() returning its type parameter is the type argument; a project class's own get() is not unwrapped", () => {
+    expect(targets(summary, "Service.generic", "box.get().save")).toEqual(["ClubRepo.save"]);
     expect(targets(summary, "Service.own", "holder.get().save")).not.toContain("ClubRepo.save");
   });
-  it("Kotlin: Lazy.value reaches the wrapped class; Box.value and Holder.value do not", () => {
+  it("Kotlin: Lazy.value reaches the wrapped class, Box.value its type argument; Holder.value does not", () => {
     expect(targets(summary, "Pitches.viaLazy", "declared.value.mark")).toEqual(["PitchRepo.mark"]);
-    expect(targets(summary, "Pitches.viaBox", "box.value.mark")).not.toContain("PitchRepo.mark");
+    expect(targets(summary, "Pitches.viaBox", "box.value.mark")).toEqual(["PitchRepo.mark"]);
     expect(targets(summary, "Pitches.viaHolder", "holder.value.mark")).toEqual(["StandRepo.mark"]);
     // The wrapper is a field or a method result in the middle of the chain.
     expect(targets(summary, "Pitches.midField", "factory.pitchLazy.value.mark")).toEqual(["PitchRepo.mark"]);
     expect(targets(summary, "Pitches.midCall", "factory.lazyPitch().value.mark")).toEqual(["PitchRepo.mark"]);
   });
-  it("C#: Lazy.Value and IOptions.Value reach the wrapped class; Box.Value and Holder.Value do not", () => {
+  it("C#: Lazy.Value and IOptions.Value reach the wrapped class, Box.Value its type argument; Holder.Value does not", () => {
     expect(targets(summary, "Service.Lazily", "_repo.Value.Save")).toEqual(["ClubRepo.Save"]);
     expect(targets(summary, "Service.Options", "_options.Value.Reload")).toEqual(["ClubSettings.Reload"]);
-    expect(targets(summary, "Service.Generic", "_box.Value.Save")).not.toContain("ClubRepo.Save");
+    expect(targets(summary, "Service.Generic", "_box.Value.Save")).toEqual(["ClubRepo.Save"]);
     expect(targets(summary, "Service.Own", "_holder.Value.Save")).toEqual(["PlayerRepo.Save"]);
     expect(targets(summary, "Service.Mid", "s.Monitor.CurrentValue.Reload")).toEqual(["ClubSettings.Reload"]);
     expect(targets(summary, "Service.Mid", "s.Repo().Value.Save")).toEqual(["ClubRepo.Save"]);
@@ -244,8 +244,8 @@ namespace League {
     expect(targets(summary, "Service.Lazily", "r.Save")).toEqual(["ClubRepo.Save"]);
     expect(targets(summary, "Service.Param", "s.Reload")).toEqual(["ClubSettings.Reload"]);
   });
-  it("C#: an unlisted generic's Value and a project class's Value are not unwrapped", () => {
-    expect(targets(summary, "Service.Generic", "b.Save")).not.toContain("ClubRepo.Save");
+  it("C#: a project generic's Value typed by its parameter is the type argument; a project class's Value is not unwrapped", () => {
+    expect(targets(summary, "Service.Generic", "b.Save")).toEqual(["ClubRepo.Save"]);
     expect(targets(summary, "Service.Own", "h.Save")).not.toContain("ClubRepo.Save");
   });
   it("C#: a name read twice from the wrapper stays typed (both reads agree)", () => {
