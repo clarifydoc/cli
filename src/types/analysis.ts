@@ -2103,9 +2103,11 @@ export interface FunctionInfo {
   visibility?: "public" | "private" | "protected" | "package" | null;
   /**
    * C++: on an out-of-line definition, the declaration in the included header (`Club::play` in the `.cpp` points at
-   * the prototype line). Set in memory by the header-pairs pass each run — never written to per-file JSON (the join
-   * depends on the header's text). The durable join is the two-way `header-pair` symbol link; both ends use the
-   * definition's overload id. Omitted when unpaired.
+   * the prototype line); on a free function, its prototype in an included header that defines a function of the name
+   * too. Set in memory by the header-pairs and prototype-pairs passes each run — never written to per-file JSON (the
+   * join depends on the header's text). The durable join of a member is the two-way `header-pair` symbol link; both
+   * ends use the definition's overload id. Core's overload pass reads it as an overload declared on that line.
+   * Omitted when unpaired.
    */
   pairedWith?: { file: string; line: number };
   /**
