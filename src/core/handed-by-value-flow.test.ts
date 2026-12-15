@@ -86,4 +86,27 @@ describe("the handed-parameter rule follows the arguments the calls state", () =
     ]);
     expect(from(buildSymbolLinks([script]), "playFriendly", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
   });
+
+  it("hands the helper through an object's member to the local a destructuring formal binds from it", () => {
+    // `openSeason` hands `{ anthem }` to `warmUp`, which hands `{ cb: song }` on; three calls down `closeSeason({ cb: anthem })` calls it.
+    const member = (holder: string, key: string, name: string, line: number): ValueFlowFact => ({ kind: "copy", from: { name }, to: { name: holder, member: key }, line });
+    const script = file("src/season.js", [
+      fn("openSeason", 1, [call("warmUp", 3)], { valueFlow: [member("<arg@3#0>", "anthem", "anthem", 3), arg("warmUp", 3, 0, "<arg@3#0>")] }, 4),
+      fn("anthem", 2),
+      fn("warmUp", 5, [call("kickOff", 5)], { params: [param("{ anthem: song }")], valueFlow: [member("<arg@5#0>", "cb", "song", 5), arg("kickOff", 5, 0, "<arg@5#0>")] }),
+      fn("kickOff", 6, [call("halfTime", 6)], { params: [param("{ cb }")], valueFlow: [member("<arg@6#0>", "cb", "cb", 6), arg("halfTime", 6, 0, "<arg@6#0>")] }),
+      fn("halfTime", 7, [call("closeSeason", 7)], { params: [param("{ cb }")], valueFlow: [member("<arg@7#0>", "cb", "cb", 7), arg("closeSeason", 7, 0, "<arg@7#0>")] }),
+      fn("closeSeason", 8, [call("anthem", 8)], { params: [param("{ cb: anthem }")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "closeSeason", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+
+  it("does not link a destructured namesake every call hands another value under that member", () => {
+    const script = file("src/derby.js", [
+      fn("openDerby", 1, [call("warmUp", 3)], { params: [param("{ chant }")], valueFlow: [{ kind: "copy", from: { name: "chant" }, to: { name: "<arg@3#0>", member: "anthem" }, line: 3 }, arg("warmUp", 3, 0, "<arg@3#0>")] }, 4),
+      fn("anthem", 2),
+      fn("warmUp", 5, [call("anthem", 5)], { params: [param("{ anthem }")] }),
+    ]);
+    expect(from(buildSymbolLinks([script]), "warmUp", "anthem")).toHaveLength(0);
+  });
 });

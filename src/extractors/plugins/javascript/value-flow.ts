@@ -52,6 +52,7 @@ import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
 import { boundAtSite, boundInFunctionAt, callbackParameterAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
 import { heldFunction } from "./held-functions.js";
+import { destructuredProps } from "../../shared/destructuring.js";
 
 /**
  * Callable value flow facts (`FunctionInfo.valueFlow`, `FileAnalysis.moduleValueFlow`): where a function value
@@ -279,6 +280,12 @@ class Flow {
 
   /** The function's own formals that can hold a function (data-typed ones are left out). */
   private readonly formals: Set<string>;
+  /**
+   * The names the function's own destructuring formals bind (`function Table({ report })`): a value handed in, read as
+   * that cell where an argument or a value is written, never as a namesake function. Not `names`: a call of one is
+   * no invoke of a cell the facts follow.
+   */
+  private readonly destructured: Set<string>;
   private readonly known: ReadonlySet<string>;
 
   constructor(
@@ -288,9 +295,11 @@ class Flow {
     private readonly moduleView?: ModuleFlow,
     known?: ReadonlySet<string>,
     formals: Iterable<string> = [],
+    destructured: Iterable<string> = [],
   ) {
     this.names = new Set(names);
     this.formals = new Set(formals);
+    this.destructured = new Set(destructured);
     this.known = known ?? moduleView?.known ?? new Set();
   }
 
@@ -353,6 +362,8 @@ class Flow {
         if (this.fnDepth === 0 && !this.atModule) this.returns(node.namedChild(0), node.startPosition.row + 1);
         break;
       case "for_in_statement": this.forOf(node); break;
+      case "jsx_opening_element":
+      case "jsx_self_closing_element": this.jsxElement(node); break;
     }
     for (const c of node.namedChildren) this.visit(c);
     if (fn) this.fnDepth--;
@@ -509,6 +520,7 @@ class Flow {
           if (this.root && !this.iterNames.has(n.text) && this.boundBelowRoot(n)) return [];
           return [{ cell: { name: n.text } }];
         }
+        if (this.destructured.has(n.text) && !(this.root && this.boundBelowRoot(n))) return [{ cell: { name: n.text } }];
         // A parameter of a function expression nested in the walked scope (`this.run = function (score) {…}`), or of a callback the
         // walked function is written in (`function (e, t) { function o() { de(t); } }`), is a value handed in, never the module function
         // of that name. (A parameter of a function that is a symbol of its own is read by the linker's enclosing scopes.)
@@ -691,6 +703,41 @@ class Flow {
     }
   }
 
+  /**
+   * `<Table report={report} {...{ season }} />`: a component's tag is a call of it (named as its call row is) handed one
+   * object, argument 0: the attributes written as expressions and the members of an object literal spread into the tag,
+   * on a one-use `<arg@L#n>` cell as a literal argument's are. Nothing is stated for a tag whose values hold nothing.
+   */
+  private jsxElement(node: Node): void {
+    const tag = node.childForFieldName("name");
+    const name = tag && /^[A-Z]/.test(tag.text) ? joinableCallName(tag.text) : null;
+    if (!name) return;
+    const line = tag!.startPosition.row + 1;
+    const tmp: ValueCell = { name: `<arg@${line}#${this.tmp}>` };
+    const mark = this.facts.length;
+    for (const a of node.namedChildren) {
+      if (a.type === "jsx_attribute") {
+        const key = a.namedChild(0);
+        const value = a.namedChildren.find((c) => c.type === "jsx_expression")?.namedChild(0);
+        if (key?.type !== "property_identifier" || !value) continue;
+        const refs = this.refsOf(value);
+        const at = a.startPosition.row + 1;
+        this.emitRefs(subOf(tmp, key.text), refs, at);
+        this.emitRefs(elementOf(tmp), refs, at);
+      } else if (a.type === "jsx_expression") {
+        const spread = a.namedChild(0);
+        const literal = spread?.type === "spread_element" ? unwrap(spread.namedChild(0)) : null;
+        if (literal?.type === "object") this.assignTo(tmp, literal, a.startPosition.row + 1);
+      }
+    }
+    if (this.facts.slice(mark).every((f) => f.kind === "copy" && f.from === LITERAL)) {
+      this.facts.length = mark;
+      return;
+    }
+    this.tmp++;
+    this.facts.push({ kind: "arg", call: name, line, index: 0, from: tmp });
+  }
+
   private callName(call: Node): string | null {
     return joinableCallName(javascriptCallHooks.resolveCallName?.(call) ?? null);
   }
@@ -830,7 +877,7 @@ class Flow {
     const readable = (c: ValueCell): boolean => {
       // A nested cell (`a.b`) is read through its root.
       const name = !c.name.startsWith("<") && c.name.includes(".") ? c.name.slice(0, c.name.indexOf(".")) : c.name;
-      return name === "this" || name.startsWith("<") || this.readRoots.has(name) || this.formals.has(name) || dest.has(name) || this.known.has(name) || (this.moduleView?.names.has(name) ?? false);
+      return name === "this" || name.startsWith("<") || this.readRoots.has(name) || this.formals.has(name) || this.destructured.has(name) || dest.has(name) || this.known.has(name) || (this.moduleView?.names.has(name) ?? false);
     };
     let facts = this.facts.filter((f) => {
       switch (f.kind) {
@@ -893,7 +940,8 @@ export function valueFlowOf(
   if (!body) return null;
   const view = moduleFlowOf(body.tree);
   const ids = params.filter((p) => /^[A-Za-z_$][\w$]*$/.test(p.name));
-  const flow = new Flow(ids.map((p) => p.name), skip ?? null, false, view, undefined, ids.filter((p) => !(p.type && DATA_TYPE.test(p.type.trim()))).map((p) => p.name));
+  const destructured = params.flatMap((p) => [...destructuredProps(p.name).values()].filter((n): n is string => n !== null));
+  const flow = new Flow(ids.map((p) => p.name), skip ?? null, false, view, undefined, ids.filter((p) => !(p.type && DATA_TYPE.test(p.type.trim()))).map((p) => p.name), destructured);
   flow.root = body;
   flow.declare(body);
   if (body.type !== "statement_block") flow.conciseReturn(body);
