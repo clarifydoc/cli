@@ -2115,8 +2115,8 @@ export interface FunctionInfo {
   specializedOn?: string[];
   /**
    * A template parameter of the function no function parameter's type mentions and no default covers
-   * (`template <auto Fn, class... A> auto bind(A&&... a)`): a call writing no template arguments cannot mean it, so it is
-   * no candidate for one beside a namesake that can be called without.
+   * (`template <auto Fn, class... A> auto bind(A&&... a)`, a C# `Fail<T>(Exception error)`): a call writing no template arguments
+   * cannot mean it, so it is no candidate for one beside a namesake that can be called without.
    */
   requiresTemplateArgs?: true;
   /**

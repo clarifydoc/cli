@@ -28,6 +28,25 @@ import {
   PROPERTY_KEY_ATTRIBUTES,
 } from "./local-types.js";
 
+/**
+ * Whether every type parameter a method declares (`Fail<T>(…)`) is named in a parameter's type, so a call writing no type
+ * arguments infers it: `Pass<T>(T value)` and `Wrap<T>(List<T> items)` do, `Fail<T>(Exception error)` does not, and only a
+ * call writing `Fail<Club>(error)` reaches it (`FunctionInfo.requiresTemplateArgs`). A `params T[] rest` names it as well.
+ */
+function inferableFromParameters(paramsNode: Node, typeParameters: readonly string[]): boolean {
+  const named = new Set<string>();
+  const kids = paramsNode.children;
+  for (let i = 0; i < kids.length; i++) {
+    const kid = kids[i]!;
+    // `params T[] rest` is loose tokens in the list (`params`, the type, the name), not a `parameter` node.
+    const type = kid.type === "params" ? kids[i + 1] : kid.type === "parameter" ? kid.childForFieldName("type") : null;
+    if (!type) continue;
+    if (type.type === "identifier") named.add(type.text);
+    for (const id of type.descendantsOfType("identifier")) if (id) named.add(id.text);
+  }
+  return typeParameters.every((t) => named.has(t));
+}
+
 /** xUnit, NUnit and MSTest: the attributes that make a method a test, and the ones that run around them. */
 const CSHARP_CASES: ReadonlySet<string> = new Set(["Fact", "Theory", "SkippableFact", "SkippableTheory", "Test", "TestCase", "TestCaseSource", "TestMethod", "DataTestMethod"]);
 const CSHARP_HOOKS: ReadonlySet<string> = new Set(["SetUp", "TearDown", "OneTimeSetUp", "OneTimeTearDown", "TestInitialize", "TestCleanup", "ClassInitialize", "ClassCleanup", "AssemblyInitialize", "AssemblyCleanup"]);
@@ -386,6 +405,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
       ...typeParameterNamesField(node),
     };
     if (!body && this.hasModifier(node, "abstract")) fn.abstract = true;
+    if (paramsNode && fn.typeParameterNames && !inferableFromParameters(paramsNode, fn.typeParameterNames)) fn.requiresTemplateArgs = true;
     // Each closed generic type has its own statics: a `static` method sees its class's type parameters.
     if (this.hasModifier(node, "static")) fn.seesOuterTypeParameters = true;
     const explicit = node.namedChildren.find((c) => c.type === "explicit_interface_specifier");
