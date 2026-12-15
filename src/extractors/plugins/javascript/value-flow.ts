@@ -706,7 +706,8 @@ class Flow {
   /**
    * `<Table report={report} {...{ season }} />`: a component's tag is a call of it (named as its call row is) handed one
    * object, argument 0: the attributes written as expressions and the members of an object literal spread into the tag,
-   * on a one-use `<arg@L#n>` cell as a literal argument's are. Nothing is stated for a tag whose values hold nothing.
+   * on a one-use `<arg@L#n>` cell as a literal argument's are. An attribute writes its key only, no element cell: props are
+   * read by key. Nothing is stated for a tag whose values hold nothing.
    */
   private jsxElement(node: Node): void {
     const tag = node.childForFieldName("name");
@@ -720,10 +721,7 @@ class Flow {
         const key = a.namedChild(0);
         const value = a.namedChildren.find((c) => c.type === "jsx_expression")?.namedChild(0);
         if (key?.type !== "property_identifier" || !value) continue;
-        const refs = this.refsOf(value);
-        const at = a.startPosition.row + 1;
-        this.emitRefs(subOf(tmp, key.text), refs, at);
-        this.emitRefs(elementOf(tmp), refs, at);
+        this.emitRefs(subOf(tmp, key.text), this.refsOf(value), a.startPosition.row + 1);
       } else if (a.type === "jsx_expression") {
         const spread = a.namedChild(0);
         const literal = spread?.type === "spread_element" ? unwrap(spread.namedChild(0)) : null;
