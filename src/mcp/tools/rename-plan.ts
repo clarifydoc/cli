@@ -10,7 +10,8 @@
  * lines. `registrationSpan` is tested on those lines.
  *
  * It refuses — no partial plan — on an INFERRED/AMBIGUOUS link, a line naming the symbol other than once, a route line
- * spelling no such name, or an override/implementation/interface member, and says which rows. A route with an inline
+ * spelling no such name, an override/implementation/interface member, or a caller's file exporting a definition of its own
+ * under the name (an overload beside the call, never this one's export), and says which rows. A route with an inline
  * handler (`route:<METHOD> <path>`) is refused as "a route with an inline handler", never as an unknown name.
  */
 import { symbolAnswersTo } from "../../core/owner-paths.js";
@@ -392,6 +393,12 @@ async function plan(ctx: ToolContext, loaded: LoadedAnalysis, def: Definition, t
     }
     for (const ex of fa.exports ?? []) {
       if (ex.name !== name) continue;
+      // Another file exporting a definition of its own under the name (an overload beside a caller): that export is not
+      // this one's, and where that file declares this one is not known.
+      if (f !== def.file && fa.functions.some((fn) => fn.name === name && fn.line === ex.line)) {
+        refuse(loc(f, ex.line), `exports its own \`${name}\`, another definition: where this file declares the one renamed is not known`);
+        continue;
+      }
       around.push(`${loc(f, ex.line)} ${ex.kind === "re-export" ? "re-exports" : "exports"} it${await colOf(sources, f, ex.line, name)}`);
     }
   }

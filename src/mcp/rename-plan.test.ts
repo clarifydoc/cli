@@ -275,3 +275,49 @@ describe("clarifydoc_rename_plan — a Rails-shaped project analyzed here", () =
     expect(stadium).toContain("- config/routes.rb:10:32-37");
   });
 });
+
+describe("clarifydoc_rename_plan — a namesake exported beside a caller", () => {
+  const LEDGER: Record<string, string> = {
+    "CMakeLists.txt": "project(league)\n",
+    "garage/ledger.h": [
+      "#pragma once",
+      "#include <cstdint>",
+      "namespace league {",
+      "bool Stamp(uint64_t tag, uint32_t value, char* buf);",
+      "inline bool Stamp(uint64_t tag, int32_t value, char* buf) {",
+      "  return Stamp(tag, static_cast<uint32_t>(value), buf);",
+      "}",
+      "}  // namespace league",
+      "",
+    ].join("\n"),
+    "garage/ledger.cc": [
+      "#include \"garage/ledger.h\"",
+      "namespace league {",
+      "bool Stamp(uint64_t tag, uint32_t value, char* buf) { return tag > value; }",
+      "}  // namespace league",
+      "",
+    ].join("\n"),
+  };
+  let ledgerDir = "";
+  let ledger: ReturnType<typeof buildMcpServer>["server"];
+
+  beforeAll(async () => {
+    ledgerDir = mkdtempSync(join(tmpdir(), "clarifydoc-rename-ledger-"));
+    for (const [name, text] of Object.entries(LEDGER)) {
+      mkdirSync(dirname(join(ledgerDir, name)), { recursive: true });
+      writeFileSync(join(ledgerDir, name), text);
+    }
+    ledger = buildMcpServer({ projectRoot: ledgerDir, analysisDir: join(ledgerDir, "out"), allowAnalyze: true, analyzeSettings: { gitHistory: false }, log: () => {} }).server;
+    await ledger.handleMessage({ jsonrpc: "2.0", id: 0, method: "tools/call", params: { name: "clarifydoc_analyze", arguments: {} } });
+  }, 120_000);
+  afterAll(() => rmSync(ledgerDir, { recursive: true, force: true }));
+
+  it("refuses, never lists the caller file's own overload as exporting it", async () => {
+    const res = (await ledger.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "clarifydoc_rename_plan", arguments: { symbol: "Stamp", file: "garage/ledger.cc", to: "Seal" } } })) as { result: { content: Array<{ text: string }> } };
+    const text = res.result.content[0]!.text;
+    // Line 5 is the header's inline overload, not the definition renamed.
+    expect(text).not.toMatch(/ledger\.h:5 exports it/);
+    expect(text).toContain("Refused");
+    expect(text).toMatch(/garage\/ledger\.h:5 — .*another definition/);
+  });
+});
