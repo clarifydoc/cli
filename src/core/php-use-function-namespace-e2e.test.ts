@@ -62,6 +62,39 @@ const FILES: Record<string, string> = {
   "src/Club/Scoring/Tally.php": "<?php\nnamespace Club\\Scoring;\n\nfunction tally($goals) {\n    return -$goals;\n}\n",
   "src/Lib/Whistle.php": "<?php\nnamespace Lib;\n\nfunction kickOff() {\n    return 1;\n}\n",
   "src/Lib/legacy.php": "<?php\n\nfunction referee_whistle() {\n    return 2;\n}\n",
+  // A constant and a function of one name live in separate tables: `use const` names the constant, never the function.
+  "src/League/Rules/Laws.php": "<?php\nnamespace League\\Rules;\n\nconst OFFSIDE = 1;\n\nfunction offside($p) {\n    return $p;\n}\n",
+  "src/Club/Referee.php": [
+    "<?php",
+    "namespace Club;",
+    "",
+    "use const League\\Rules\\OFFSIDE;",
+    "",
+    "class Referee {",
+    "    public function flag() {",
+    "        return OFFSIDE;",
+    "    }",
+    "}",
+    "",
+  ].join("\n"),
+  // `League\Kit\badge` is declared twice (a compat copy): which one runs is undecided, and the namesake file of
+  // another namespace the path's tail finds is neither.
+  "src/League/Kit/Pad.php": "<?php\nnamespace League\\Kit;\n\nfunction badge($s) {\n    return $s;\n}\n",
+  "src/League/Kit/PadCompat.php": "<?php\nnamespace League\\Kit;\n\nfunction badge($s) {\n    return $s;\n}\n",
+  "src/Club/Kit/Badge.php": "<?php\nnamespace Club\\Kit;\n\nfunction badge($s) {\n    return -$s;\n}\n",
+  "src/Club/Kitman.php": [
+    "<?php",
+    "namespace Club;",
+    "",
+    "use function League\\Kit\\badge as leagueBadge;",
+    "",
+    "class Kitman {",
+    "    public function stitch() {",
+    "        return leagueBadge('x');",
+    "    }",
+    "}",
+    "",
+  ].join("\n"),
 };
 
 describe("PHP use function and unqualified calls by namespace", () => {
@@ -108,6 +141,15 @@ describe("PHP use function and unqualified calls by namespace", () => {
 
   it("an unqualified call reaches the function of the caller's own namespace", () => {
     expect(targets("src/Club/Utils/Caller.php", "Caller.callSameNamespace")).toEqual(["format -> src/Club/Utils/Format.php:4"]);
+  });
+
+  it("a use const references no function of its namespace", () => {
+    expect(targets("src/Club/Referee.php", "(reference)")).toEqual([]);
+  });
+
+  it("a use function of a name its namespace declares twice links no namesake file of another namespace", () => {
+    expect(targets("src/Club/Kitman.php", "Kitman.stitch").filter((t) => t.includes("src/Club/"))).toEqual([]);
+    expect(targets("src/Club/Kitman.php", "(reference)").filter((t) => t.includes("src/Club/"))).toEqual([]);
   });
 
   it("a fully qualified call and a function a require puts in scope keep their links", () => {

@@ -1089,6 +1089,11 @@ export interface ImportInfo {
    */
   namesOnly?: true;
   /**
+   * The import binds a constant (PHP `use const League\Rules\OFFSIDE`), whose names live apart from functions': no
+   * function it names, in any case, is what it binds. Absent for every other import.
+   */
+  constant?: true;
+  /**
    * Loaded by a CommonJS `require()` (JS/TS): a package's `exports` map is
    * read with the `require` condition first, as Node does for it.
    */

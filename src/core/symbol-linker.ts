@@ -11492,8 +11492,9 @@ function namespacedFunction(
 /**
  * The free function an import names by its namespace-qualified path (`use function League\Utils\format`): the one
  * that namespace declares (`namespacedFunction`), wherever its file sits. Null when `found`, the file the path's tail
- * led to, declares only other namespaces and no file declares the name in this one: that file holds no function of
- * it. Undefined when the source names no namespace path, or nothing here decides.
+ * led to, declares namespaces but not this function in this one, however many other files do (two definitions decide
+ * nothing, and that file is neither): it holds no function of it. Undefined when the source names no namespace path,
+ * or nothing here decides.
  */
 function importedNamespacedFunction(ctx: LinkContext, analysis: FileAnalysis, source: string, found: string | null | undefined): { file: string; def: SymbolDef } | null | undefined {
   if (!source.includes("\\")) return undefined;
@@ -11501,8 +11502,9 @@ function importedNamespacedFunction(ctx: LinkContext, analysis: FileAnalysis, so
   const fn = namespacedFunction(ctx, analysis, [qualified]);
   if (fn) return fn;
   const held = found ? ctx.analysisAt.get(found) : undefined;
-  if (held && (held.declaredNamespace || held.functions.some((f) => f.namespace)) && !namespacedFunctionNamed(ctx, analysis, [qualified])) return null;
-  return undefined;
+  if (!held || !(held.declaredNamespace || held.functions.some((f) => f.namespace))) return undefined;
+  const declaring = ctx.namespacedFunctions?.get(`${analysis.language}\0${namespaceKey(qualified, analysis.language)}`) ?? [];
+  return declaring.some((h) => h.file === found) ? undefined : null;
 }
 
 /**
@@ -19358,7 +19360,7 @@ function buildReverseReferenceLinks(
       const importSource = memberOf ?? imp.source;
       const targetFile = resolveTarget(importSource, analysis.filePath, filePathMap);
       // `use function League\Utils\format as leagueFormat`: the function that namespace declares, never a namesake file's.
-      const namespaced = imp.specifiers.length === 1 ? importedNamespacedFunction(ctx, analysis, importSource, targetFile) : undefined;
+      const namespaced = imp.specifiers.length === 1 && !imp.constant ? importedNamespacedFunction(ctx, analysis, importSource, targetFile) : undefined;
       if (namespaced === null) continue;
       if (namespaced) {
         if (namespaced.file !== analysis.filePath) {

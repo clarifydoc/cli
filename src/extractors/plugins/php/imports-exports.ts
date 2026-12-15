@@ -126,6 +126,8 @@ export class PhpImportExportExtractor extends ImportExportExtractor {
       line,
       // A `use` binds the names it lists; only `require`/`include` share the included file's scope.
       namesOnly: true,
+      // `use const League\Rules\OFFSIDE`: a constant, never the namespace's function `offside`.
+      ...(useType === "const" ? { constant: true as const } : {}),
       // `use App\Models\Player as Footballer`: the file's `Footballer` is the namespace's `Player`.
       ...(leaf !== declared ? { aliases: { [leaf]: declared } } : {}),
     });
