@@ -20,8 +20,9 @@ import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/bas
  * PHP has no "exports" — top-level classes/functions are universally visible.
  * We surface them as ExportInfo for consistency with other languages.
  *
- * `use … as` renames go in `ImportInfo.aliases`. A bare call the file does not define links to the ONE included
- * file that does (`import-file`); an include written with its extension (`include 'inc/header.php'`) resolves from
+ * `use … as` renames go in `ImportInfo.aliases`; every `use` states `namesOnly`: it binds the names it lists and
+ * puts no file in scope. A bare call the file does not define links to the ONE included file that does
+ * (`import-file`); an include written with its extension (`include 'inc/header.php'`) resolves from
  * the project root, then beside the importer, then by the one file whose path ends with it (`uniquePathEnding`).
  */
 export class PhpImportExportExtractor extends ImportExportExtractor {
@@ -123,6 +124,8 @@ export class PhpImportExportExtractor extends ImportExportExtractor {
       isNamespace: false,
       isType: useType === null,
       line,
+      // A `use` binds the names it lists; only `require`/`include` share the included file's scope.
+      namesOnly: true,
       // `use App\Models\Player as Footballer`: the file's `Footballer` is the namespace's `Player`.
       ...(leaf !== declared ? { aliases: { [leaf]: declared } } : {}),
     });

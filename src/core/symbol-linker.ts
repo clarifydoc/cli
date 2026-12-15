@@ -175,11 +175,12 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
  *   reached only by `new X`. A package path whose last name is a type (`com.example.league.Scout()`) constructs
  *   that package's class the way a qualified `new` does — every qualifier segment is a lowercase package name, so a
  *   value chain (`c.Venue.Rating.IsCaptain()`) is never a construction; a library namespace is not a project namesake.
- * - Package-qualified import head; a function by its namespace-qualified name (`FileAnalysis.declaredNamespace`).
+ * - Package-qualified import head; a function by its namespace-qualified name (`FileAnalysis.declaredNamespace`), an
+ *   imported one (`use function A\B\f as g`) too, wherever its file sits, never a file of another namespace its path finds.
  * - Bare call into shared scope: a used unit (`importsShareScope`: a header's declarations are defined by the
- *   files sharing its stem, `declarationExtensions`; a `static` body never), a wildcard import's exports, the
- *   caller's package directory (`directoryScope`: the one non-test sibling declaring it), a module named by its
- *   DECLARED name.
+ *   files sharing its stem, `declarationExtensions`; a `static` body never; an import stating `namesOnly`, PHP
+ *   `use`, is none), a wildcard import's exports, the caller's package directory (`directoryScope`: the one non-test
+ *   sibling declaring it), a module named by its DECLARED name.
  * - A procedure of the project's global scope (`FileAnalysis.projectGlobals`: a VB6 standard module's, a VB.NET `Module`'s),
  *   bare or through its module's name, when no scope of the caller answers.
  * - Unique-global-leaf, evidenced and import-blind. Imported files come from the language's
@@ -9447,6 +9448,14 @@ function resolveCallToDefinitionBody(
     // and `importedFile`: a Node built-in is never the project's `assert.js`).
     const ownResolver = pluginFor(analysis.language)?.resolveImport;
     targetFile = ownResolver ? ownResolver(sourceFile, call.target, call.moduleMember ? call.member : leafName, importResolveContext(ctx)) : importPath(ctx, call.target, sourceFile);
+    // `use function League\Utils\format as leagueFormat;` names a function by its namespace, not a file: the one that
+    // namespace declares, wherever its file sits and whatever the file is called. A file the path's tail finds that
+    // declares only other namespaces (`Club\Utils\Format.php`) holds no function of this one.
+    if (!isQualified) {
+      const fn = importedNamespacedFunction(ctx, analysis, call.target, targetFile);
+      if (fn) return mkLink(fn.file, fn.def.name, fn.def.line, "EXTRACTED", "direct");
+      if (fn === null) targetFile = null;
+    }
     // A name a dotted import gives may be a module of its own (`from league.api import deps` →
     // `deps.get_club()`, `from league import scoring as sc` → `sc.tally()`): the package's file
     // of that name, when the package's entry lacks the call.
@@ -9483,9 +9492,6 @@ function resolveCallToDefinitionBody(
     // (Elixir `alias MyApp.Accounts.User`): `User.get(…)` is that module's.
     const nestedLookup = !!manifestFor(analysis.language as Language)?.nestedPackageLookup;
     if (!targetFile) {
-      // `use function App\Support\money;` — the import names a function, not a file.
-      const fn = !isQualified && call.target.includes("\\") ? namespacedFunction(ctx, analysis, [call.target.replace(/^\\/, "")]) : null;
-      if (fn) return mkLink(fn.file, fn.def.name, fn.def.line, "EXTRACTED", "direct");
       const hit = declaredModuleMember(ctx, analysis, call.target, parts, mkLink)
         ?? packagedTypeMember(ctx, analysis, call.target, parts, mkLink) ?? aliasedNamespaceMember(ctx, analysis, call.target, parts, mkLink)
         ?? throughDeclaredType()
@@ -10424,8 +10430,8 @@ function resolveCallToDefinitionBody(
     const hits = new Map<string, SymbolDef>();
     const declarations = sharesScope ? pluginFor(analysis.language)?.declarationExtensions : undefined;
     for (const imp of analysis.imports) {
-      // A script it RUNS shares no names with it.
-      if (imp.executes) continue;
+      // A script it RUNS shares no names with it; an import binding only the names it lists (`namesOnly`: PHP `use`) neither.
+      if (imp.executes || imp.namesOnly) continue;
       const wildcard = isWildcardImport(imp);
       if (!sharesScope && !wildcard) continue;
       // A language with module rules of its own (`use crate::util::pitch::*`) resolves a glob by them — not a
@@ -11481,6 +11487,22 @@ function namespacedFunction(
     }
   }
   return null;
+}
+
+/**
+ * The free function an import names by its namespace-qualified path (`use function League\Utils\format`): the one
+ * that namespace declares (`namespacedFunction`), wherever its file sits. Null when `found`, the file the path's tail
+ * led to, declares only other namespaces and no file declares the name in this one: that file holds no function of
+ * it. Undefined when the source names no namespace path, or nothing here decides.
+ */
+function importedNamespacedFunction(ctx: LinkContext, analysis: FileAnalysis, source: string, found: string | null | undefined): { file: string; def: SymbolDef } | null | undefined {
+  if (!source.includes("\\")) return undefined;
+  const qualified = source.replace(/^\\/, "");
+  const fn = namespacedFunction(ctx, analysis, [qualified]);
+  if (fn) return fn;
+  const held = found ? ctx.analysisAt.get(found) : undefined;
+  if (held && (held.declaredNamespace || held.functions.some((f) => f.namespace)) && !namespacedFunctionNamed(ctx, analysis, [qualified])) return null;
+  return undefined;
 }
 
 /**
@@ -19335,6 +19357,20 @@ function buildReverseReferenceLinks(
       const memberOf = imp.inScope?.names && !resolveTarget(imp.source, analysis.filePath, filePathMap) ? imp.inScope.module : undefined;
       const importSource = memberOf ?? imp.source;
       const targetFile = resolveTarget(importSource, analysis.filePath, filePathMap);
+      // `use function League\Utils\format as leagueFormat`: the function that namespace declares, never a namesake file's.
+      const namespaced = imp.specifiers.length === 1 ? importedNamespacedFunction(ctx, analysis, importSource, targetFile) : undefined;
+      if (namespaced === null) continue;
+      if (namespaced) {
+        if (namespaced.file !== analysis.filePath) {
+          links.push({
+            sourceFile: analysis.filePath, sourceSymbol: "(reference)", sourceLine: imp.line, callName: imp.specifiers[0]!,
+            targetFile: namespaced.file, targetSymbol: namespaced.def.name, targetLine: namespaced.def.line,
+            confidence: "EXTRACTED", strategy: "reference", relation: "reference",
+          });
+        }
+        continue;
+      }
+
       if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, importSource, analysis.filePath, targetFile)) continue;
       // A single-type import of another package's class is no reference to a project namesake found by file name.
       if (declaredPackages && importsOtherPackage(ctx, importSource, targetFile, manifest?.importsDeclaredPackages ? null : analysis.packageName)) continue;

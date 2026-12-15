@@ -1083,6 +1083,12 @@ export interface ImportInfo {
    */
   executes?: true;
   /**
+   * The import binds only the names in `specifiers` (PHP `use function League\Utils\format`, `use App\Models\Player`),
+   * in a language whose other imports put the imported file's names in scope (`importsShareScope`: PHP `require`): a
+   * bare call never reaches the file `source` leads to through it. Absent for every other import.
+   */
+  namesOnly?: true;
+  /**
    * Loaded by a CommonJS `require()` (JS/TS): a package's `exports` map is
    * read with the `require` condition first, as Node does for it.
    */
