@@ -14,7 +14,7 @@ import type {
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import type { DiscoveredFile } from "../core/file-discovery.js";
 import { LspManager } from "./lsp-manager.js";
-import { symbolLinkKey } from "../core/symbol-dedup.js";
+import { resolvedCallRows, symbolLinkKey } from "../core/symbol-dedup.js";
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
 import { buildInterfaceImplMap, closestByDir, type InterfaceImplInfo } from "../core/symbol-linker.js";
 
@@ -419,62 +419,19 @@ function collectUnresolvedCalls(analyses: FileAnalysis[], existingLinks: SymbolL
 
   for (const analysis of analyses) {
     const lang = analysis.language;
-
-    // From functions
-    for (const fn of analysis.functions) {
-      for (const call of fn.calls) {
-        if (shouldSkipCall(call, analysis.filePath, fn.name, resolvedSet)) continue;
-        unresolved.push({
-          sourceFile: analysis.filePath,
-          sourceSymbol: fn.name,
-          call,
-          language: lang,
-        });
+    const sourceFile = analysis.filePath;
+    const collect = (sourceSymbol: string, calls: CallInfo[]) => {
+      // A row on a later line of a call a link already resolved is that call (`resolvedCallRows`): no question for it.
+      const linked = resolvedCallRows(calls, (line, name) => resolvedSet.has(`${sourceFile}::${line}::${name}`));
+      for (const call of calls) {
+        if (linked.has(call) || shouldSkipCall(call)) continue;
+        unresolved.push({ sourceFile, sourceSymbol, call, language: lang });
       }
-    }
-
-    // From class methods
-    for (const cls of analysis.classes) {
-      for (const method of cls.methods) {
-        const sourceSymbol = `${cls.name}.${method.name}`;
-        for (const call of method.calls) {
-          if (shouldSkipCall(call, analysis.filePath, sourceSymbol, resolvedSet)) continue;
-          unresolved.push({
-            sourceFile: analysis.filePath,
-            sourceSymbol,
-            call,
-            language: lang,
-          });
-        }
-      }
-    }
-
-    // From routes
-    for (const route of analysis.routes) {
-      const sourceSymbol = routeSymbolName(route);
-      for (const call of route.calls) {
-        if (shouldSkipCall(call, analysis.filePath, sourceSymbol, resolvedSet)) continue;
-        unresolved.push({
-          sourceFile: analysis.filePath,
-          sourceSymbol,
-          call,
-          language: lang,
-        });
-      }
-    }
-
-    // From data sources
-    for (const ds of analysis.dataSources) {
-      for (const call of ds.calls) {
-        if (shouldSkipCall(call, analysis.filePath, ds.name, resolvedSet)) continue;
-        unresolved.push({
-          sourceFile: analysis.filePath,
-          sourceSymbol: ds.name,
-          call,
-          language: lang,
-        });
-      }
-    }
+    };
+    for (const fn of analysis.functions) collect(fn.name, fn.calls);
+    for (const cls of analysis.classes) for (const method of cls.methods) collect(`${cls.name}.${method.name}`, method.calls);
+    for (const route of analysis.routes) collect(routeSymbolName(route), route.calls);
+    for (const ds of analysis.dataSources) collect(ds.name, ds.calls);
   }
 
   return unresolved;
@@ -750,19 +707,11 @@ async function findReferences(
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
-function shouldSkipCall(
-  call: CallInfo,
-  sourceFile: string,
-  sourceSymbol: string,
-  resolvedSet: Set<string>,
-): boolean {
+function shouldSkipCall(call: CallInfo): boolean {
   // Skip non-resolvable kinds
   if (call.kind === "api-call" || call.kind === "database") return true;
   // A name read without parentheses (`CallInfo.read`) is a value unless the linker found it runs code.
-  if (call.read) return true;
-  // Skip already resolved
-  const key = `${sourceFile}::${call.line}::${call.name}`;
-  return resolvedSet.has(key);
+  return !!call.read;
 }
 
 export function deduplicateLinks(links: SymbolLink[]): SymbolLink[] {

@@ -17,7 +17,7 @@ Optional enhancement that starts language servers in Docker containers and queri
 
 1. `analyzer.ts` calls `enhanceWithLsp(options)` after text-based `buildSymbolLinks`
 2. `LspManager.initialize(languages, files)` — returns at once when no language has a configured server; otherwise reads the Docker probe (`isDockerAvailable`: a socket `/_ping` on the endpoint `DOCKER_HOST` or the current context names, `docker info` bounded to 1.5 s only for tcp/ssh/unknown ones) that `analyzer.ts` started before `buildSymbolLinks` so the wait overlaps linking (`dockerProbe`); for each language present, builds the Docker image if missing, starts a container, opens all relevant files
-3. **Phase A**: for each unresolved call (kind=cross-file with no text-based target), query `textDocument/definition` and create `SymbolLink`
+3. **Phase A**: for each unresolved call (kind=cross-file with no text-based target), query `textDocument/definition` and create `SymbolLink` (a row on a later line of a call a text link resolved is that call, `resolvedCallRows` in [../core/symbol-dedup.ts](../core/symbol-dedup.ts), and is not asked)
 4. **Phase B**: for each exported symbol, query `textDocument/references` and create reference links
 5. `LspManager.shutdownAll()` — stops containers
 

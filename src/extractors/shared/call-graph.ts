@@ -646,7 +646,7 @@ export function restoreHeldCalls(calls: CallInfo[], keep: (call: CallInfo, held:
  * (`require("./x").registerKits()`); `resolveCallName` leaves those null so a
  * function body's extra-call pass can attach the module path.
  * A call is one row per name (per handed-on values, per callback binding), or per name and line where the
- * plugin sets `topLevelRowPerLine`.
+ * plugin sets `topLevelRowPerLine`; a call keyed by its argument (`keyOf`) is one row per name and key either way.
  */
 export function extractTopLevelCalls(tree: { rootNode: Node }, language: Language): CallInfo[] {
   const hooks = callHooksByLanguage.get(language);

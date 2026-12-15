@@ -82,7 +82,9 @@ Per-tool behaviour (rename plan refusals, extract's class signatures and inline-
   hand-labelled queries on real repositories, never against the tool's own output, and every one of them is pinned by a case in `search-rank.test.ts`.
 - **"No callers" is a lower bound, and says why.** A symbol, file or route nothing resolved to never reads as safe to
   delete ([tools/caller-bounds.ts](tools/caller-bounds.ts) holds what it counts); a failed `trace to=` names the node its
-  forward walk got nearest to the target.
+  forward walk got nearest to the target. Whether a call row resolved (that bound, the callee note's "n of m calls not
+  resolved") is asked through `resolvedCallRows` ([../core/symbol-dedup.ts](../core/symbol-dedup.ts)): the linker keeps one link per
+  caller and name, so a later line of a linked call is resolved, not a call that found no definition.
 - **`clarifydoc_impact` and `clarifydoc_blast_radius` charge by member.** With the diff's lines (git, `proposed`) impact's dependents are the files naming what changed, the importer count printed beside it (core/AGENTS.md); `clarifydoc_blast_radius` takes `members` (`Class.method`, a function or a type) and `adding` for the same cut, and without them ranks direct dependents by how much of the file they use, so the default limit of 20 keeps users before bare importers.
 - **`clarifydoc_impact` can read another checkout.** `worktree=<path>` (or the server's `CLARIFYDOC_WORKTREE`; the
   working directory is never guessed) points at a linked worktree of the analyzed repository; [impact-worktree.ts](impact-worktree.ts)

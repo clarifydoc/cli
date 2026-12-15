@@ -1,4 +1,4 @@
-import type { FileAnalysis, SymbolLink, UsageSite } from "../types/analysis.js";
+import type { CallInfo, FileAnalysis, SymbolLink, UsageSite } from "../types/analysis.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 
 /**
@@ -39,6 +39,31 @@ export function isReferenceLink(l: SymbolLink): boolean {
  */
 export function isSpelledCallSite(l: Pick<SymbolLink, "relation" | "sourceSymbol" | "viaMacro">): boolean {
   return l.relation !== "reference" && l.relation !== "decorates" && l.sourceSymbol !== "(reference)" && !l.viaMacro;
+}
+
+/** What a call row claims beyond its name and place: rows alike in it resolve alike. */
+function callClaim(c: CallInfo): string {
+  return [c.target ?? "", c.key ?? "", c.boundLocally ? 1 : 0, c.callbackParam ? 1 : 0, c.passed ?? "", c.receiverType ?? "", c.receiverQualifier ?? "", c.mapMember ? 1 : 0].join("\0");
+}
+
+/**
+ * The call rows of one caller its links resolved. The linker keeps one link per caller, name and target, at the
+ * earliest line, so a row is resolved when a link spells its name at its line (`linkedAt`), and so is a row written
+ * the same way (same name and claim: target, key, local binding, receiver) on another line — the call again, as a
+ * module run top to bottom lists it once per line. A row claiming otherwise (a lambda parameter of the same name) is
+ * not. Readers that ask "did this call resolve?" (MCP notes, layer-2 queries) go through here.
+ */
+export function resolvedCallRows(calls: readonly CallInfo[], linkedAt: (line: number, name: string) => boolean): Set<CallInfo> {
+  const out = new Set<CallInfo>();
+  const linkedClaims = new Set<string>();
+  for (const c of calls) {
+    if (!linkedAt(c.line, c.name)) continue;
+    out.add(c);
+    linkedClaims.add(`${c.name}\0${callClaim(c)}`);
+  }
+  if (linkedClaims.size === 0) return out;
+  for (const c of calls) if (!out.has(c) && linkedClaims.has(`${c.name}\0${callClaim(c)}`)) out.add(c);
+  return out;
 }
 
 /**

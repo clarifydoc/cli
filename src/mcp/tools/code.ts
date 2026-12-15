@@ -9,7 +9,7 @@ import { routeOperation } from "../../core/openapi-export.js";
 import { describeReasons } from "../../core/risk-verdict.js";
 import type { McpTool } from "../protocol.js";
 import { byOrdinal } from "../../core/ordinal.js";
-import { isSpelledCallSite } from "../../core/symbol-dedup.js";
+import { isSpelledCallSite, resolvedCallRows } from "../../core/symbol-dedup.js";
 import { describeDerivation } from "../../core/param-origins.js";
 import { keyOf, nodeKey, stateNode, usageGate } from "../../core/symbol-graph.js";
 import { fileTestVerdict, testVerdictContext, type TestVerdictContext } from "../../core/test-functions.js";
@@ -917,7 +917,15 @@ function unresolvedCalls(ctx: ToolContext, links: SymbolLink[]): UnresolvedCalls
     }
     const resolvedHere = resolvedSites.get(symbolKey(file, symbol));
     const resolved = resolvedHere ? [...resolvedHere].filter((s) => !reads.has(s)).length : 0;
-    return { unresolved: Math.max(0, sites.size - resolved), total: sites.size };
+    // A row on a later line of a call a link already resolved is that call (`resolvedCallRows`).
+    const again = new Set<string>();
+    if (resolvedHere) {
+      for (const c of resolvedCallRows(calls, (line, name) => resolvedHere.has(`${line}:${name}`))) {
+        const site = `${c.line}:${c.name}`;
+        if (sites.has(site) && !resolvedHere.has(site)) again.add(site);
+      }
+    }
+    return { unresolved: Math.max(0, sites.size - resolved - again.size), total: sites.size };
   };
 }
 
