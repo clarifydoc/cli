@@ -145,8 +145,9 @@ class Builder {
     functionName: string,
     declLine: number,
     lastLine: number,
+    entryBranches: number,
   ) {
-    this.entryId = this.add("ENTRY", functionName, undefined, declLine, declLine, 0);
+    this.entryId = this.add("ENTRY", functionName, undefined, declLine, declLine, entryBranches);
     this.exitId = this.add("EXIT", "end", undefined, lastLine, lastLine, 0);
   }
 
@@ -847,13 +848,16 @@ class Builder {
  * `program` or a class body, when the function fills it. Descending to the
  * declaration that starts on the function's own line mirrors the `declRow`
  * test `measureBody` uses for the same reason.
+ *
+ * The declaration the body belongs to comes back with it — absent when no
+ * declaration opens on that line and the located node is drawn whole.
  */
-function resolveBody(
+function resolveDeclaration(
   node: FlowNode,
   declRow: number,
   spec: LanguageControlFlowSpec,
   fields: Record<ControlFlowField, readonly string[]>,
-): FlowNode | null {
+): { declaration?: FlowNode; body: FlowNode } | null {
   // Strictly the declared body, with no blind "last child" fallback: an
   // interface signature or an abstract method has no body, and falling back
   // would hand back its return type and draw a one-box graph of a declaration.
@@ -876,7 +880,12 @@ function resolveBody(
     return role === "block" || role === "wrapper" ? candidate : null;
   };
 
-  if (spec.roles.get(node.type) === "nested-function") return bodyOf(node);
+  const owned = (declaration: FlowNode): { declaration: FlowNode; body: FlowNode } | null => {
+    const body = bodyOf(declaration);
+    return body ? { declaration, body } : null;
+  };
+
+  if (spec.roles.get(node.type) === "nested-function") return owned(node);
 
   // The declaration may sit a level or two down (inside `program`, a class
   // body, an export or a variable declarator). Search breadth-first and stop
@@ -891,14 +900,14 @@ function resolveBody(
           spec.roles.get(child.type) === "nested-function" &&
           child.startPosition.row === declRow
         ) {
-          return bodyOf(child);
+          return owned(child);
         }
         next.push(child);
       }
     }
     frontier = next;
   }
-  return node;
+  return { body: node };
 }
 
 /**
@@ -924,10 +933,52 @@ export function buildControlFlow(
 
   const located = findBodyNode(tree.rootNode, fn.line, fn.endLine, makeEndRowMemo());
   if (!located) return null;
-  const body = resolveBody(located, fn.line - 1, spec, fields);
-  if (!body) return null;
+  const resolved = resolveDeclaration(located, fn.line - 1, spec, fields);
+  if (!resolved) return null;
+  const { declaration, body } = resolved;
 
-  return buildFromBody(body, { spec, complexity, fields, language, fn, filePath });
+  const entryBranches = declaration ? branchesOutsideBody(declaration, body, complexity) : 0;
+  return buildFromBody(body, { spec, complexity, fields, language, fn, filePath, entryBranches });
+}
+
+/**
+ * Branches the metric counts in the declaration around the body — a default
+ * parameter value `line = home ? "north" : "south"`, a `side = pick || "home"`,
+ * a constructor's `: base(name ?? "club")`.
+ *
+ * `measureBody` walks the whole declaration, parameter list included, while
+ * the interpreter walks only the body; those branches are charged to the
+ * graph's ENTRY, where they are evaluated, so the two numbers agree. The walk
+ * applies the metric's own parameter rule: a function written inside a
+ * parameter list (`read = (p) => …`) is its own function and counts for
+ * neither. Only the declaration itself is read: what the metric counts beyond
+ * it (a minified line holding several functions) stays a visible disagreement.
+ */
+function branchesOutsideBody(
+  declaration: FlowNode,
+  body: FlowNode,
+  complexity: LanguageComplexitySpec,
+): number {
+  const { branchNodes, logicalOps, nestingNodes, parameterListNodes, logicalOpNodes } = complexity;
+  let count = 0;
+  const walk = (n: FlowNode, inParameters: boolean): void => {
+    if (n.id === body.id) return;
+    if (inParameters && nestingNodes?.has(n.type) === true) return;
+    if (branchNodes.has(n.type)) count++;
+    if (n.type === "binary_expression" || n.type === "boolean_operator") {
+      const op = n.childForFieldName("operator");
+      if (op && logicalOps.has(op.text)) count++;
+    } else if (logicalOpNodes?.has(n.type) === true) {
+      for (const child of n.children) {
+        const op = child.isNamed ? (child.childCount === 0 ? child.text : "") : child.type;
+        if (logicalOps.has(op)) count++;
+      }
+    }
+    const below = inParameters || parameterListNodes?.has(n.type) === true;
+    for (const child of n.children) walk(child, below);
+  };
+  walk(declaration, false);
+  return count;
 }
 
 /** Everything the interpreter needs that is not the body itself. */
@@ -940,6 +991,8 @@ export interface BuildContext {
   filePath: string;
   /** Marks a graph read off the text rather than a parse tree. */
   approximate?: boolean;
+  /** Branches in the declaration outside the body (default parameter values), carried by ENTRY. */
+  entryBranches?: number;
 }
 
 /**
@@ -952,7 +1005,7 @@ export interface BuildContext {
  */
 export function buildFromBody(body: FlowNode, ctx: BuildContext): Cfg {
   const { spec, complexity, fields, language, fn, filePath } = ctx;
-  const builder = new Builder(spec, complexity, fields, fn.name, fn.line, fn.endLine);
+  const builder = new Builder(spec, complexity, fields, fn.name, fn.line, fn.endLine, ctx.entryBranches ?? 0);
   const statements =
     spec.roles.get(body.type) === "block"
       ? body.children.filter((c) => c.isNamed)
@@ -1051,7 +1104,7 @@ export function undrawnStructure(
   >;
   const located = findBodyNode(tree.rootNode, fn.line, fn.endLine, makeEndRowMemo());
   if (!located) return [];
-  const body = resolveBody(located, fn.line - 1, spec, fields);
+  const body = resolveDeclaration(located, fn.line - 1, spec, fields)?.body;
   if (!body) return [];
 
   const drawn = new Set(cfg.nodes.map((n) => `${n.nodeType}@${n.line}`));

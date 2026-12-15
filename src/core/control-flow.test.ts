@@ -90,6 +90,91 @@ describe("buildControlFlow — a function written as a parameter default", () =>
   });
 });
 
+describe("buildControlFlow — a branch in a default parameter value", () => {
+  const cases: { language: TreeSitterLanguage; file: string; source: string; complexity: number }[] = [
+    {
+      language: "typescript",
+      file: "probe.ts",
+      source: [
+        "function kickOff(match: string, side = match || 'home', line = match ? 'north' : 'south') {",
+        "  if (line === 'north') { return side; }",
+        "  return '';",
+        "}",
+      ].join("\n"),
+      complexity: 4,
+    },
+    {
+      language: "python",
+      file: "probe.py",
+      source: [
+        "def kick_off(match, line='north' if True else 'south'):",
+        "    if line == 'north':",
+        "        return match",
+        "    return ''",
+      ].join("\n"),
+      complexity: 3,
+    },
+    {
+      language: "kotlin",
+      file: "probe.kt",
+      source: [
+        "fun kickOff(match: String, line: String = if (match.isEmpty()) \"south\" else \"north\"): String {",
+        "    if (line == \"north\") { return match }",
+        "    return \"\"",
+        "}",
+      ].join("\n"),
+      complexity: 3,
+    },
+    {
+      language: "csharp",
+      file: "probe.cs",
+      source: [
+        "public class Club {",
+        "    public int KickOff(string match, int line = true ? 1 : 2) {",
+        "        if (line == 1) { return 1; }",
+        "        return 0;",
+        "    }",
+        "}",
+      ].join("\n"),
+      complexity: 3,
+    },
+    {
+      // A constructor initializer runs before the body, like a default (shape from a real repository).
+      language: "csharp",
+      file: "probe.cs",
+      source: [
+        "public class Garage : Building {",
+        "    public Garage(string name = null) : base(name ?? \"garage\") {",
+        "        if (name == null) { return; }",
+        "    }",
+        "}",
+      ].join("\n"),
+      complexity: 3,
+    },
+  ];
+
+  it.each(cases)("charges the default's branch to ENTRY in $language", async ({ language, file, source, complexity }) => {
+    const [built] = (await cfgsFor(source, language, file)).filter((b) => b.cfg !== null);
+    expect(built!.row.complexity).toBe(complexity);
+    expect(cyclomaticFromCfg(built!.cfg!, language as Language)).toBe(complexity);
+    const entry = built!.cfg!.nodes.find((n) => n.id === built!.cfg!.entry);
+    expect(entry!.inlineBranches).toBe(complexity - 2);
+  });
+
+  it("leaves a function written as the default out of both numbers", async () => {
+    const source = [
+      "function pick(match: string, side = (m: string) => (m ? 'north' : 'south')) {",
+      "  if (side(match) === 'north') { return 1; }",
+      "  return 0;",
+      "}",
+    ].join("\n");
+    const [built] = await cfgsFor(source, "typescript", "probe.ts");
+    expect(built!.row.complexity).toBe(2);
+    expect(cyclomaticFromCfg(built!.cfg!, "typescript")).toBe(2);
+    expect(built!.cfg!.nodes.find((n) => n.id === built!.cfg!.entry)!.inlineBranches).toBe(0);
+  });
+});
+
 describe("buildControlFlow — graph shapes", () => {
   it("draws both arms of an if/else and rejoins them", async () => {
     const cfg = await only(`

@@ -489,7 +489,7 @@ viewer payload changes with the viewer.
 One entry per drawn function in `diagrams[]`, each with the `cfg` and its `mermaid` text. The graph has
 `entry` and `exit` node ids, `nodes` (`id`, `kind` — `ENTRY`, `EXIT`, `STATEMENT`, `DECISION`, `LOOP`,
 `MERGE`, `RETURN`, `THROW`, `BREAK_CONTINUE`, `CATCH` — the source `line`/`endLine`, and `inlineBranches`, the
-branches inside a node that have none of their own) and `edges` (`from`, `to`, an optional `label` such as
+branches inside a node that have none of their own; on `ENTRY`, the branches in default parameter values) and `edges` (`from`, `to`, an optional `label` such as
 `true`, `false`, `throws`). `unmodelled` and `unreachableBranches` list what the graph could not represent.
 
 ## Recipes

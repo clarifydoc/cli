@@ -58,7 +58,8 @@ export interface CfgNode {
    * Branches hidden *inside* this node's own expressions — ternaries, `&&`/`||`
    * short circuits, and any branch inside a callback the graph does not
    * descend into. Rendered as a badge: a plain-looking statement that hides
-   * four decisions is exactly the thing a reader needs pointed out.
+   * four decisions is exactly the thing a reader needs pointed out. On `ENTRY`,
+   * the branches in the declaration around the body (default parameter values).
    */
   inlineBranches: number;
 }
