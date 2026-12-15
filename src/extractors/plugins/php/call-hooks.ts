@@ -40,6 +40,8 @@ export const phpCallHooks: CallExtractionHooks = {
     // A Pest case or hook (`it('…', function () {…})`) is registered for the runner, and its own test case.
     return !!call && !PEST_REGISTRATION.has(call.childForFieldName("function")?.text ?? "");
   },
+  // Module code runs top to bottom: `referee()` on line 3 and again on line 9 are two `<setup>` rows.
+  topLevelRowPerLine: true,
 
   // PHP call shapes. We normalize `$this->prop->method` chains into the
   // dotted form `this.prop.method` so the symbol-linker's injection/property

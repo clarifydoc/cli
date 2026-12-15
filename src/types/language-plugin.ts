@@ -1145,6 +1145,12 @@ export interface CallExtractionHooks {
    * or a handler registered on a router. Absent: the walk stops at every one.
    */
   runsAtTopLevel?(node: Node): boolean;
+  /**
+   * Module-level code is a script run top to bottom (Python, PHP): a name called again on another line is a
+   * `<setup>` row of its own, so every line that calls it is listed. Two calls on one line stay one row. Absent:
+   * one row per name, as in a function body.
+   */
+  topLevelRowPerLine?: boolean;
   /** Call node types whose arguments are scanned for callback identifiers (also unioned). */
   callbackArgNodeTypes?: readonly string[];
   /**

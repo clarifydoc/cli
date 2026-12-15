@@ -34,6 +34,8 @@ export const pythonCallHooks: CallExtractionHooks = {
   superStartClass: (head) => /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(head)?.[1] ?? null,
   // `ys = list(map(lambda x: referee(), xs))` at module level: the lambda runs as the module loads.
   runsAtTopLevel: lambdaHandedToCall,
+  // Module code runs top to bottom: `referee()` on line 3 and again on line 9 are two `<setup>` rows.
+  topLevelRowPerLine: true,
   // A name the function binds itself is a value when passed as an argument,
   // not a callback reference (see CallExtractionHooks.bindingSites).
   bindingSites: {

@@ -645,6 +645,8 @@ export function restoreHeldCalls(calls: CallInfo[], keep: (call: CallInfo, held:
  * `hooks.loadedCallName` names a member called on a module loaded in place
  * (`require("./x").registerKits()`); `resolveCallName` leaves those null so a
  * function body's extra-call pass can attach the module path.
+ * A call is one row per name (per handed-on values, per callback binding), or per name and line where the
+ * plugin sets `topLevelRowPerLine`.
  */
 export function extractTopLevelCalls(tree: { rootNode: Node }, language: Language): CallInfo[] {
   const hooks = callHooksByLanguage.get(language);
@@ -723,7 +725,8 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
       };
       // A bare name bound by a parameter of the callback the module runs in place is its own claim, asked once.
       const onCallback = !!name && !key && callbackBound(node, name);
-      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") : "";
+      // Where the module is a script run top to bottom, each line calling the name is its own row (`topLevelRowPerLine`).
+      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") + (hooks!.topLevelRowPerLine ? `\0@${node.startPosition.row}` : "") : "";
       if (name && key && !seen.has(`${name}\0${key}`)) {
         seen.add(`${name}\0${key}`);
         results.push({ name, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, key });
