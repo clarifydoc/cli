@@ -2,7 +2,7 @@ import { extractCsharpScheduledJobs } from "./scheduled-jobs.js";
 import { scopeTestMarks } from "../shared/test-attributes.js";
 import { extractAspireResources } from "./aspire.js";
 import { extractCsharpTypeAliases } from "./type-aliases.js";
-import { extractCsharpNamespace } from "./namespace.js";
+import { extractCsharpNamespace, extractCsharpPackageBlocks } from "./namespace.js";
 import { csharpTaint } from "./taint.js";
 import { yarpForwarders } from "./forwarders.js";
 import type { LanguagePluginMeta } from "../../../types/language-plugin.js";
@@ -99,6 +99,8 @@ export const csharpMeta: LanguagePluginMeta = {
     typeAliases: (tree) => extractCsharpTypeAliases(tree),
     // `namespace League.Clubs;` — what a `using League.Clubs;` elsewhere names.
     packageName: (tree) => extractCsharpNamespace(tree),
+    // A file of several namespace blocks: each block's namespace and lines, so a class is judged by its own.
+    packageBlocks: (tree) => extractCsharpPackageBlocks(tree),
     // A .NET Aspire AppHost: the resources it runs, under the names service discovery gives them.
     deployedResources: (_tree, sourceText) => extractAspireResources(sourceText),
     // `AddHttpClient<T>(c => c.BaseAddress = …)`, named clients, `_http.BaseAddress = …`.

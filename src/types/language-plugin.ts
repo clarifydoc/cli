@@ -992,6 +992,11 @@ export interface AstExtractorHooks {
   facadeFunctions?(tree: Tree, sourceText: string, filePath: string): import("./analysis.js").FunctionInfo[];
   /** The package or namespace the file's declarations belong to → `FileAnalysis.packageName` (C# `namespace League.Clubs;`). */
   packageName?(tree: Tree, sourceText: string): string | null;
+  /**
+   * Where the file declares types in more than one package (C# namespace blocks side by side or nested), each block's
+   * package and lines → `FileAnalysis.packageBlocks`; empty for a file of one package.
+   */
+  packageBlocks?(tree: Tree, sourceText: string): import("./analysis.js").PackageBlock[];
   /** The names of the classes the file declares inside a function body or lambda → `FileAnalysis.localTypes` (Kotlin `data class Config(..)` in a test body). */
   localTypes?(tree: Tree): string[];
   /**
@@ -1888,11 +1893,13 @@ export interface LanguagePluginManifest {
    * `projectWide` import of any file of its sub-project, the sub-project's
    * `implicitImports`). The first level declaring the name decides; two
    * imported packages declaring it decide nothing. The same search types a
-   * field, a property and a constructor parameter (`buildMemberTypes`), and a
-   * type written through an alias the file declares for a package (`M.Club`
-   * for `using M = Other.Model;`) is the class that package declares. A
-   * type's parts (`typesSpanFiles`) share one package: a namesake another
-   * package declares is never a part of it.
+   * field, a property and a constructor parameter (`buildMemberTypes`), read
+   * from the file that declares the member, and a qualified type's head is a
+   * namespace inside an enclosing one before an alias the file declares for a
+   * package (`M.Club` for `using M = Other.Model;` is the class that package
+   * declares). A type's parts (`typesSpanFiles`) share one package (the block
+   * holding each, `FileAnalysis.packageBlocks`): a namesake another package
+   * declares is never a part of it.
    */
   nestedPackageLookup?: boolean;
   /**

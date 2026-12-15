@@ -863,6 +863,13 @@ export interface FileAnalysis {
    */
   packageName?: string;
   /**
+   * Where the file declares types in more than one package (C# `namespace League.Garage { … } namespace League.Core
+   * { … }`, or a block beside a nested one), each block's package (enclosing names joined) with its 1-based lines: a
+   * class belongs to the innermost block holding its line, while `packageName` names only the first. Omitted for a
+   * file of one package or none.
+   */
+  packageBlocks?: PackageBlock[];
+  /**
    * Names of the classes the file declares inside a function body or lambda (Kotlin `data class Config(..)` in a test
    * body). Such a class is no project symbol, but its bare name means it within the file, so a namesake of another file
    * never stands for it. Omitted when the file declares none.
@@ -1280,6 +1287,13 @@ export interface ProjectGlobal {
    * for a module outside any namespace, which every file of the project sees.
    */
   namespace?: string;
+}
+
+/** One package block of a file (`FileAnalysis.packageBlocks`): its package as the language writes it, and its lines. */
+export interface PackageBlock {
+  name: string;
+  line: number;
+  endLine: number;
 }
 
 export interface ModuleNameSpan {

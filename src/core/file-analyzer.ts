@@ -731,6 +731,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (facadeClass) analysis.facadeClass = facadeClass;
     const packageName = hooks?.packageName?.(tree, sourceText);
     if (packageName) analysis.packageName = packageName;
+    const packageBlocks = hooks?.packageBlocks?.(tree, sourceText);
+    if (packageBlocks && packageBlocks.length > 0) analysis.packageBlocks = packageBlocks;
     const localTypes = hooks?.localTypes?.(tree);
     if (localTypes && localTypes.length > 0) analysis.localTypes = localTypes;
 

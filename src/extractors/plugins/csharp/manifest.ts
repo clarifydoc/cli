@@ -25,7 +25,8 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  *
  * `importsNamePackages: true` (a `using` names a namespace any file may declare), `nestedPackageLookup: true` (a
  * type name is found in the file's namespace, each enclosing one, then its usings — for locals, `new`, fields,
- * properties and constructor parameters alike; `M.Club` under `using M = Other.Model;` is `Other.Model`'s),
+ * properties and constructor parameters alike; `M.Club` under `using M = Other.Model;` is `Other.Model`'s where no
+ * enclosing namespace holds an `M`),
  * `typesSpanFiles: true` (`partial` classes split one type across files, so a type's parts are one type — of one
  * namespace: a namesake of another namespace is never a part), `bareMemberReceivers: true`.
  *
