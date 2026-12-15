@@ -99,4 +99,30 @@ describe("handed props (jsx)", () => {
     expect(from(links, "Board", "report")).toEqual([]);
     expect(from(links, "League", "report")).toEqual([expect.objectContaining({ targetSymbol: "report", targetLine: 2 })]);
   });
+
+  it("leaves a local a destructured parameter is copied into unwritten: its typed member calls keep their links (real-repo FP)", async () => {
+    const garage = [
+      "export class PitCrew {",
+      "  update(id: string) { return id; }",
+      "}",
+      "export interface GarageHelpers { crew?: PitCrew }",
+      "function save() { return 1; }",
+      "const other: { update?: () => number } = {};",
+      "export function wire() { other.update = save; }",
+      "export const tools = [",
+      "  {",
+      "    name: 'service',",
+      "    fn: async ({ args, helpers }: { args: string; helpers: unknown }) => {",
+      "      const h = helpers as GarageHelpers;",
+      "      if (!h.crew) return 0;",
+      "      return h.crew.update(args);",
+      "    },",
+      "  },",
+      "];",
+      "",
+    ].join("\n");
+    const analyses = await analyzeEach({ "src/garage.ts": garage }, { language: "typescript" });
+    const links = buildSymbolLinks(analyses).filter((l) => l.callName === "h.crew.update");
+    expect(links).toEqual([expect.objectContaining({ targetSymbol: "PitCrew.update" })]);
+  });
 });

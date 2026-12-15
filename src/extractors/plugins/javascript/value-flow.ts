@@ -282,10 +282,12 @@ class Flow {
   private readonly formals: Set<string>;
   /**
    * The names the function's own destructuring formals bind (`function Table({ report })`): a value handed in, read as
-   * that cell where an argument or a value is written, never as a namesake function. Not `names`: a call of one is
-   * no invoke of a cell the facts follow.
+   * that cell where it is handed on as an argument (`handing`), never as a namesake function there. Not `names`: a call
+   * of one is no invoke of a cell the facts follow, and a local it is copied into stays as unwritten as before.
    */
   private readonly destructured: Set<string>;
+  /** Above zero while the walk reads what a call or a tag is handed (its arguments, a literal argument's members, the attributes). */
+  private handing = 0;
   private readonly known: ReadonlySet<string>;
 
   constructor(
@@ -520,7 +522,7 @@ class Flow {
           if (this.root && !this.iterNames.has(n.text) && this.boundBelowRoot(n)) return [];
           return [{ cell: { name: n.text } }];
         }
-        if (this.destructured.has(n.text) && !(this.root && this.boundBelowRoot(n))) return [{ cell: { name: n.text } }];
+        if (this.handing > 0 && this.destructured.has(n.text) && !(this.root && this.boundBelowRoot(n))) return [{ cell: { name: n.text } }];
         // A parameter of a function expression nested in the walked scope (`this.run = function (score) {…}`), or of a callback the
         // walked function is written in (`function (e, t) { function o() { de(t); } }`), is a value handed in, never the module function
         // of that name. (A parameter of a function that is a symbol of its own is read by the linker's enclosing scopes.)
@@ -716,6 +718,7 @@ class Flow {
     const line = tag!.startPosition.row + 1;
     const tmp: ValueCell = { name: `<arg@${line}#${this.tmp}>` };
     const mark = this.facts.length;
+    this.handing++;
     for (const a of node.namedChildren) {
       if (a.type === "jsx_attribute") {
         const key = a.namedChild(0);
@@ -728,6 +731,7 @@ class Flow {
         if (literal?.type === "object") this.assignTo(tmp, literal, a.startPosition.row + 1);
       }
     }
+    this.handing--;
     if (this.facts.slice(mark).every((f) => f.kind === "copy" && f.from === LITERAL)) {
       this.facts.length = mark;
       return;
@@ -771,6 +775,7 @@ class Flow {
     // `kickoff.call(this, match)`: the receiver is no argument, and an `apply` list states none.
     const given = name && args ? receivedArguments(node) : null;
     if (name && given) {
+      this.handing++;
       let index = 0;
       for (const a of given) {
         const at = index++;
@@ -784,6 +789,7 @@ class Flow {
         const cell = this.cellFor(this.refsOf(a), "arg", line);
         if (cell) this.facts.push({ kind: "arg", call: name, line, index: at, from: cell });
       }
+      this.handing--;
     }
 
     // The invoke: a call that runs a held value.
