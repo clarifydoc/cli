@@ -28,7 +28,8 @@ import { extractLambdaEnv } from "./environment.js";
  * them, relative to the descriptor's directory (a SAM `CodeUri` joined in
  * front; a JVM / .NET `Class::method` kept as written), and `owner` is the
  * function's name in the descriptor. An HTTP API's default route — Serverless
- * `httpApi: '*'`, a SAM `HttpApi` event with neither `Path` nor `Method` — takes
+ * `httpApi: '*'` or `httpApi: { path: '*' }`, a SAM `HttpApi` event with
+ * neither a `Path` nor a `Method` key — takes
  * every request no other route matches: `ANY /{proxy+}`, the spelling of a
  * proxy resource. The project pass (`route-anchor.ts`)
  * moves each row onto the function it names. Non-HTTP events are not routes:
@@ -42,6 +43,7 @@ const CATCH_ALL = "/{proxy+}";
 
 const childOf = (n: SpecNode | undefined, key: string): SpecNode | undefined => n?.children.get(key);
 const valueOf = (n: SpecNode | undefined, key: string): string | null => childOf(n, key)?.value ?? null;
+const unquote = (text: string): string => text.replace(/^["']|["']$/g, "").trim();
 
 function normalizePath(path: string): string {
   const p = path.trim().replace(/^["']|["']$/g, "").replace(/\/{2,}/g, "/");
@@ -138,7 +140,7 @@ function serverlessRoutes(root: SpecNode): RouteInfo[] {
         if (!ev) continue;
         if (ev.value) {
           // Short forms: `http: GET users/{id}`, `httpApi: 'POST /users'`; `httpApi: '*'` is the API's default route.
-          const text = ev.value.replace(/^["']|["']$/g, "").trim();
+          const text = unquote(ev.value);
           if (kind === "httpApi" && text === "*") {
             out.push(route(CATCH_ALL, null, handler, name, ev.line));
             continue;
@@ -149,7 +151,13 @@ function serverlessRoutes(root: SpecNode): RouteInfo[] {
         }
         const path = valueOf(ev, "path");
         if (!path) continue;
-        out.push(route(readPathVariables(path, root), methodOf(valueOf(ev, "method")), handler, name, ev.line, slsAuthorizer(ev)));
+        const method = valueOf(ev, "method");
+        // The long form of the default route: `httpApi: { path: '*' }`, with `method: '*'` or none.
+        if (kind === "httpApi" && unquote(path) === "*" && (!method || unquote(method) === "*")) {
+          out.push(route(CATCH_ALL, null, handler, name, ev.line, slsAuthorizer(ev)));
+          continue;
+        }
+        out.push(route(readPathVariables(path, root), methodOf(method), handler, name, ev.line, slsAuthorizer(ev)));
       }
     }
   }
@@ -177,8 +185,11 @@ function samRoutes(root: SpecNode): RouteInfo[] {
       if (type !== "Api" && type !== "HttpApi") continue;
       const p = childOf(ev, "Properties");
       const method = valueOf(p, "Method");
-      // An `HttpApi` event that states neither is the API's default route.
-      const path = valueOf(p, "Path") ?? (type === "HttpApi" && !method ? CATCH_ALL : null);
+      // An `HttpApi` event that states neither key is the API's default route; a `Path` written
+      // as an intrinsic block (`Fn::Sub`, `Fn::Join`) is a path this reader cannot read, not that.
+      const path = p?.children.has("Path")
+        ? valueOf(p, "Path")
+        : type === "HttpApi" && !p?.children.has("Method") ? CATCH_ALL : null;
       if (!path) continue;
       const auth = valueOf(childOf(p, "Auth"), "Authorizer") ?? defaultAuth;
       out.push(route(path === CATCH_ALL ? path : readPathVariables(path, root), methodOf(method), written, name, ev.line, auth && auth !== "NONE" ? auth : undefined));

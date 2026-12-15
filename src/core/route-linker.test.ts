@@ -7,6 +7,7 @@ import {
   pairContractTwins,
   implementedContracts,
   isJoinableRoute,
+  isRootCatchAll,
   codeTwinsIndex,
 } from "./route-linker.js";
 import type { CallInfo, DataSourceInfo, RouteInfo } from "../types/analysis.js";
@@ -1208,6 +1209,35 @@ describe("one predicate: a call can name this route by URL", () => {
     expect(isJoinableRoute(jar)).toBe(false);
     expect(joined("/assets", [mount])).toEqual([]);
     expect(joined("/teams", [jar])).toEqual([]);
+  });
+});
+
+describe("a root catch-all route", () => {
+  const joined = (call: string, routes: Array<RouteInfo & { filePath: string }>) =>
+    linkApiCallsToRoutes([apiCall("web/a.ts", "get", call)], routes).map((l) => l.routePath);
+
+  it("takes every path and joins no call: `/{proxy+}`, `*`, `/{*path}`", () => {
+    const proxy = { ...route("api/serverless.yml", "", "/{proxy+}", "garage"), httpMethod: null };
+    const star = route("server/app.ts", "GET", "*", "spa");
+    const rest = route("Web/FrontendController.cs", "GET", "/{*path}", "Index");
+    for (const r of [proxy, star, rest]) expect(isRootCatchAll(r)).toBe(true);
+    expect(joined("/referees", [proxy, star, rest])).toEqual([]);
+  });
+
+  it("is not a route with a literal segment, a plain parameter, the root, or an alias with a literal", () => {
+    expect(isRootCatchAll(route("api/clubs.ts", "GET", "/clubs/{proxy+}", "club"))).toBe(false);
+    expect(isRootCatchAll(route("api/clubs.ts", "GET", "/:id", "club"))).toBe(false);
+    expect(isRootCatchAll(route("api/home.ts", "GET", "/", "home"))).toBe(false);
+    expect(isRootCatchAll({ ...route("api/pages.ts", "GET", "/{proxy+}", "page"), aliases: ["/pages/{proxy+}"] })).toBe(false);
+    const mount = { ...route("server.ts", "", "/static", "serveStatic"), httpMethod: null, mount: true as const };
+    expect(isRootCatchAll(mount)).toBe(false);
+  });
+
+  it("API Gateway's `{proxy+}` below a literal takes the rest of the path", () => {
+    const league = route("api/template.yaml", "GET", "/league/{proxy+}", "LeagueFunction");
+    expect(joined("/league/clubs", [league])).toEqual(["/league/{proxy+}"]);
+    expect(joined("/league/clubs/7/players", [league])).toEqual(["/league/{proxy+}"]);
+    expect(joined("/league", [league])).toEqual([]);
   });
 });
 

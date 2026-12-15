@@ -235,6 +235,56 @@ functions:
     ]);
   });
 
+  it("serverless.yml: the long form `httpApi: { path: '*' }` is the same default route; `http` with path '*' is not", () => {
+    expect(rows(`service: league
+functions:
+  pitLane:
+    handler: src/pits.handler
+    events:
+      - httpApi:
+          method: '*'
+          path: '*'
+  paddock:
+    handler: src/paddock.handler
+    events:
+      - httpApi:
+          path: "*"
+  garage:
+    handler: src/garage.handler
+    events:
+      - http:
+          method: any
+          path: '*'
+`)).toEqual([
+      "ANY /{proxy+} src/pits.handler pitLane",
+      "ANY /{proxy+} src/paddock.handler paddock",
+      "ANY /* src/garage.handler garage",
+    ]);
+  });
+
+  it("SAM: a Path written as an intrinsic block is no default route", () => {
+    expect(rows(`Transform: AWS::Serverless-2016-10-31
+Resources:
+  PitFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: pits/
+      Handler: app.handler
+      Events:
+        Pits:
+          Type: HttpApi
+          Properties:
+            Path:
+              Fn::Sub: /\${Stage}/pits
+        Joined:
+          Type: HttpApi
+          Properties:
+            Path:
+              Fn::Join: ['/', ['', tyres]]
+            Method: get
+`)).toEqual([]);
+  });
+
   it("SAM: an HttpApi event with neither Path nor Method is one ANY /{proxy+} route; an Api event without them is none", () => {
     expect(rows(`Transform: AWS::Serverless-2016-10-31
 Resources:

@@ -165,7 +165,7 @@ import { buildEntityGraph, reconcileEntityInheritance, propagateStiRelations, li
 import { reconcileProjectEntities } from "../extractors/entities/index.js";
 import { detectMigrations } from "./migration-detector.js";
 import { registrarValues } from "./registrar-values.js";
-import { linkApiCallsToRoutesDetailed, dedupeRoutes, isJoinableRoute, pairContractTwins, implementedContracts } from "./route-linker.js";
+import { linkApiCallsToRoutesDetailed, dedupeRoutes, isJoinableRoute, isRootCatchAll, pairContractTwins, implementedContracts } from "./route-linker.js";
 import { buildProjectDependencies, projectServesClosure } from "./project-dependencies.js";
 import { readProjectConfig, readProjectProxies, readRouteBases } from "./config-values.js";
 import { applyRouteBases, dropUnchangedLocalPaths, stateLocalPaths } from "./route-bases.js";
@@ -2161,7 +2161,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // The other half of "which screen calls this endpoint": calls that reach no
   // route (kept by the linker) and routes no call reaches. A route counts as
   // uncalled only in a sub-project some production caller in the repository
-  // does call — a service only external clients use would list every route.
+  // does call — a service only external clients use would list every route —
+  // and never a root catch-all no call can name (`isRootCatchAll`: `*`, `/{proxy+}`).
   if (apiRouteLinkStats.misses) {
     apiRouteLinkStats.misses = apiRouteLinkStats.misses.filter((m) => !isUnauthored(m.file));
     if (apiRouteLinkStats.misses.length === 0) delete apiRouteLinkStats.misses;
@@ -2174,7 +2175,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
       if ((link.sourceRole ?? "production") === "production" && link.targetProject !== undefined) calledProjects.add(link.targetProject);
     }
     const uncalled = allRoutes.filter((r) =>
-      r.kind === "api" && !r.consumed && isJoinableRoute(r) && !isContractRoute(r) && !isUnauthored(r.filePath) &&
+      r.kind === "api" && !r.consumed && isJoinableRoute(r) && !isRootCatchAll(r) && !isContractRoute(r) && !isUnauthored(r.filePath) &&
       // A webhook receiver is called by its sender, never by the repository.
       !r.webhook && !r.internal && calledProjects.has(r.projectId ?? "") && !reached.has(`${r.filePath}\u0000${r.line}`));
     if (uncalled.length > 0) {
