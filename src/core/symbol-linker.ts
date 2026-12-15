@@ -3282,12 +3282,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   }
   if (tiedRedirects.size > 0) restRedirectsWithTheirCall();
   // A link resting on a prototype (`Overload.defined`) moves to the body its declaration names, a pick or a tie alike.
+  // From the declaring file itself the link is the declaration ↔ definition join (`navigational`): the defining file
+  // includes the declaring one, so a dependency edge back would close a cycle and count each as the other's dependent.
   const prototypes = new Map<string, { file: string; line: number }>();
   for (const [key, list] of overloads) for (const o of list) if (o.defined) prototypes.set(`${key}\u0000${o.line}`, o.defined);
   if (prototypes.size > 0) {
     for (const link of touched) {
       const body = prototypes.get(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
       if (!body) continue;
+      if (link.sourceFile === link.targetFile) link.navigational = true;
       link.targetFile = body.file;
       link.targetLine = body.line;
     }

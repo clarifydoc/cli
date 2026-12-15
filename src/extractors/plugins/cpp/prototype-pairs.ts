@@ -9,7 +9,10 @@
  * Set in memory every run (any stale value cleared first), never written to per-file JSON: the join depends on the header's
  * text. No symbol links: a free function's declaration is no join a trace needs. A prototype pairs by name and parameter
  * types (`cppOverloadTypeKey` folded, a pointer kept), outside every function and class of the header (a call statement in
- * a body reads like a declaration), and only where exactly one prototype of the included headers fits.
+ * a body reads like a declaration), and only where exactly one prototype of the included headers fits. Namespaces: the
+ * prototype sits in the definition's namespace (`namespacesByLine`; none in an anonymous one), and every body of the name
+ * in the header does too: core's overload group is the header's name, whatever namespace a call is written in, so a
+ * wrapper of another namespace would reach the definition through it.
  */
 
 import { readTextFile } from "../../../core/read-text-file.js";
@@ -17,6 +20,7 @@ import { insideRoot } from "../../../core/inside-root.js";
 import type { FileAnalysis, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
 import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
+import { namespacesByLine } from "./classes.js";
 import { bodylessDeclarations } from "./declared-defaults.js";
 import { resolveImport } from "./header-pairs.js";
 
@@ -38,9 +42,9 @@ export const cppPrototypePairsPass: ProjectPass = {
     const byPath = new Map(cpp.map((a) => [a.filePath, a]));
     const namesOf = new Map<FileAnalysis, Map<string, FunctionInfo[]>>();
     const named = (a: FileAnalysis): Map<string, FunctionInfo[]> => namesOf.get(a) ?? namesOf.set(a, freeFunctionsByName(a)).get(a)!;
-    /** Per header: name → its prototypes (line, parameter key), outside every function and class of the header. */
-    const prototypes = new Map<string, Map<string, Array<{ line: number; key: string }>>>();
-    const prototypesOf = async (header: FileAnalysis): Promise<Map<string, Array<{ line: number; key: string }>>> => {
+    /** Per header: name → its prototypes (line, parameter key, namespace), outside every function and class of the header. */
+    const prototypes = new Map<string, Map<string, Array<{ line: number; key: string; ns: string }>>>();
+    const prototypesOf = async (header: FileAnalysis): Promise<Map<string, Array<{ line: number; key: string; ns: string }>>> => {
       let found = prototypes.get(header.filePath);
       if (found) return found;
       found = new Map();
@@ -51,17 +55,21 @@ export const cppPrototypePairsPass: ProjectPass = {
       let text: string;
       try { text = await readTextFile(abs); } catch { return found; }
       // The lines a function or class of the header covers (1-based).
-      const covered = new Uint8Array(text.split("\n").length + 2);
+      const lines = text.split("\n");
+      const covered = new Uint8Array(lines.length + 2);
       for (const span of [...header.functions, ...header.classes]) covered.fill(1, span.line, Math.min(span.endLine ?? span.line, covered.length - 1) + 1);
+      const anonymous: boolean[] = [];
+      const nsAt = namespacesByLine(lines, anonymous);
       for (const d of bodylessDeclarations(text, (name) => names.has(name))) {
-        if (covered[d.line]) continue;
-        (found.get(d.name) ?? found.set(d.name, []).get(d.name)!).push({ line: d.line, key: keyOf(d.params) });
+        if (covered[d.line] || anonymous[d.line - 1]) continue;
+        (found.get(d.name) ?? found.set(d.name, []).get(d.name)!).push({ line: d.line, key: keyOf(d.params), ns: nsAt[d.line - 1] ?? "" });
       }
       return found;
     };
     let paired = 0;
     for (const a of cpp) {
-      const defs = a.functions.filter((fn) => !fn.localTo && fn.params.length > 0);
+      // A definition inside an anonymous namespace (`scopeNamespace`) is the file's own: no header declares it.
+      const defs = a.functions.filter((fn) => !fn.localTo && !fn.scopeNamespace && fn.params.length > 0);
       if (defs.length === 0) continue;
       const headers: FileAnalysis[] = [];
       for (const imp of a.imports ?? []) {
@@ -71,12 +79,13 @@ export const cppPrototypePairsPass: ProjectPass = {
       if (headers.length === 0) continue;
       for (const fn of defs) {
         const key = keyOf(fn.params);
+        const ns = fn.namespace ?? "";
         const hits: Array<{ file: string; line: number }> = [];
         for (const h of headers) {
           const own = named(h).get(fn.name);
-          // The header defines the name in the definition's namespace, and no body there of the same parameters.
-          if (!own?.some((f) => (f.namespace ?? "") === (fn.namespace ?? "")) || own.some((f) => keyOf(f.params) === key)) continue;
-          for (const p of (await prototypesOf(h)).get(fn.name) ?? []) if (p.key === key) hits.push({ file: h.filePath, line: p.line });
+          // The header defines the name in the definition's namespace alone, and no body of the same parameters.
+          if (!own?.every((f) => (f.namespace ?? "") === ns) || own.some((f) => keyOf(f.params) === key)) continue;
+          for (const p of (await prototypesOf(h)).get(fn.name) ?? []) if (p.key === key && p.ns === ns) hits.push({ file: h.filePath, line: p.line });
         }
         if (hits.length !== 1) continue;
         fn.pairedWith = hits[0]!;

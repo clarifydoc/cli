@@ -104,4 +104,95 @@ void standings(Table* table) {
       await scan.done();
     }
   });
+
+  it("pairs no prototype of another namespace than the definition's, nor one whose header holds the name in two", async () => {
+    // The prototype is the other namespace's; the source file defines the referee's namesake.
+    const ledger = `#pragma once
+#include <cstdint>
+namespace league {
+bool Record(uint64_t tag, uint64_t value);
+inline bool Record(uint64_t tag, int32_t value) {
+  return Record(tag, static_cast<uint64_t>(value));
+}
+}  // namespace league
+namespace referee {
+inline bool Record(char flag) { return flag != 0; }
+}  // namespace referee
+`;
+    // The prototype is the definition's namespace, the wrapper calling it another one's: unqualified, it sees its own.
+    const whistle = `#pragma once
+#include <cstdint>
+#include <cstring>
+namespace league {
+inline bool Blow(int32_t v) { return v > 0; }
+inline bool Blow(const char* s) {
+  return Blow(static_cast<uint64_t>(strlen(s)));
+}
+}  // namespace league
+namespace referee {
+bool Blow(uint64_t v);
+inline bool Blow(double d) { return d > 1.0; }
+}  // namespace referee
+`;
+    // Every body of the name is the definition's namespace; the prototype alone is another's.
+    const card = `#pragma once
+#include <cstdint>
+namespace league {
+bool Mark(uint64_t v);
+}  // namespace league
+namespace referee {
+inline bool Mark(int32_t v) {
+  return Mark(static_cast<uint64_t>(v));
+}
+}  // namespace referee
+`;
+    const source = `#include "ledger.h"
+#include "whistle.h"
+#include "card.h"
+namespace referee {
+bool Mark(uint64_t v) { return v > 2; }
+bool Record(uint64_t tag, uint64_t value) { return tag == value; }
+bool Blow(uint64_t v) { return v == 7; }
+}  // namespace referee
+`;
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "ledger.h": ledger, "whistle.h": whistle, "card.h": card, "referee.cc": source });
+    try {
+      const into = (file: string, line: number, name: string) => (scan.summary.symbolLinks ?? [])
+        .filter((x) => x.sourceFile === file && x.sourceLine === line && x.callName === name && x.relation === "calls")
+        .map((x) => x.targetFile);
+      expect(into("ledger.h", 6, "Record")).not.toContain("referee.cc");
+      expect(into("whistle.h", 7, "Blow")).not.toContain("referee.cc");
+      expect(into("card.h", 8, "Mark")).not.toContain("referee.cc");
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("makes a header's call onto its own source file's definition no dependency edge", async () => {
+    const header = `#pragma once
+#include <cstdint>
+namespace league {
+bool Wash(uint64_t shirt);
+inline bool Wash(int32_t shirt) {
+  return Wash(static_cast<uint64_t>(shirt));
+}
+}  // namespace league
+`;
+    const source = `#include "kit.h"
+namespace league {
+bool Wash(uint64_t shirt) { return shirt > 3; }
+}  // namespace league
+`;
+    const scan = await scanFiles({ "CMakeLists.txt": "project(league)\n", "kit.h": header, "kit.cc": source });
+    try {
+      const wash = (scan.summary.symbolLinks ?? []).filter((x) => x.sourceFile === "kit.h" && x.sourceLine === 6 && x.callName === "Wash");
+      expect(wash.map((x) => `${x.targetFile}:${x.targetLine}`)).toEqual(["kit.cc:3"]);
+      // The header ↔ definition join: a trace follows it, the file graph does not (no kit.cc → kit.h → kit.cc cycle).
+      expect(wash[0]!.navigational).toBe(true);
+      expect(scan.summary.componentGraph["kit.h"] ?? []).not.toContain("kit.cc");
+      expect((scan.summary.suggestions ?? []).map((s) => s.message)).not.toContainEqual(expect.stringMatching(/Circular/));
+    } finally {
+      await scan.done();
+    }
+  });
 });
