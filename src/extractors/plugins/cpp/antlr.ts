@@ -1050,6 +1050,9 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
         const path = typed.orig ? [typed.orig, ...steps.slice(1)] : null;
         named = path ? memberPathCall(path) ?? nameCall(path, CHAIN_DEPTH) : null;
       }
+      // `cast<Pick>(&e)->type.opt_kind(`, `rows[0].league.relegate(`: named by its last two names, whose first is a member of
+      // what no name spells, never the caller's local or parameter of that name (`CallInfo.receiverCut`).
+      if (named && byPattern === undefined && !typed && cutPathName(named.name, steps)) named = { ...named, receiverCut: true };
       // `std::next(it)` / `std::prev(it)`: the iterator the standard function steps (a project function of that name is not it).
       const advance = scope && /^(?:::)?std::(?:next|prev)$/.test(first.getText())
         ? /^[A-Za-z_]\w*$/.exec(link.expressionList()?.initializerList().initializerClause()[0]?.getText() ?? "")?.[0] : undefined;
@@ -1175,6 +1178,17 @@ function memberPathCall(steps: readonly CalleeStep[]): PatternCallName | null {
   const head = ids[0]!;
   const leaf = ids.at(-1)!.name;
   return { name: ids.map((s) => s.name).join("."), leafName: leaf, line: head.line, column: head.column };
+}
+
+/**
+ * Whether a call's name keeps only the last two names of a longer path (`type.opt_kind` for `cast<Pick>(&e)->type.opt_kind(`):
+ * a step before them that no name spells (a call's result, an element, a parenthesized value), or a path past the depth
+ * `memberPathCall` names whole.
+ */
+function cutPathName(name: string, steps: readonly CalleeStep[]): boolean {
+  const owner = steps.at(-2);
+  const leaf = steps.at(-1);
+  return steps.length > 2 && owner?.kind === "id" && leaf?.kind === "id" && name === `${owner.name}.${leaf.name}`;
 }
 
 /**

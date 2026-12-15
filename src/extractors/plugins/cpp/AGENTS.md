@@ -64,7 +64,7 @@ Reads C++ (`.h`, `.hpp`, `.hxx`, `.hh`, `.cpp`, `.cc`, `.cxx`, the template and 
 
 ## Reading details by file
 
-- `antlr.ts` also names `p->m()` like `x.m()` (after what no name spells, `list[i]->m()`, it stays `m`) and seeds a positional initializer (`static struct club_ops ops = { "club", 0, club_scout, club_release };`) into value flow.
+- `antlr.ts` also names `p->m()` like `x.m()` (after what no name spells, `list[i]->m()`, it stays `m`; a path cut to its last two names after one, `cast<Pick>(&e)->type.opt_kind()` named `type.opt_kind`, is marked `CallInfo.receiverCut`, so no local `type` of the caller types it: `cutPathName`) and seeds a positional initializer (`static struct club_ops ops = { "club", 0, club_scout, club_release };`) into value flow.
 - `qt-slots.ts` marks `SLOT(name(…))` calls passed and adds a `&Owner::slot` argument as `Owner.slot`.
 - A file that does not parse is read again through `readWithBranches(text, cplusplus, read)` with each conditional's first branch; the left-out branches' calls are counted and a second-branch reading's definitions added. Refused reflection-gated files are retried with the feature tests off (`antlr.ts`).
 

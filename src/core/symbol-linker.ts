@@ -198,9 +198,12 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
  *   receiver's name is evidence only as the segment right before the method (`club.league.markTable` is called
  *   on `league`; `PlayerService.instance.x` on what `instance` holds). Refused (`receiverTypeRefuses`)
  *   when a head the callable binds types the receiver through its chain to a project class that, with ancestors
- *   and mixins, lacks the member. `CallInfo.receiverCut` (a name keeping only the receiver's last names) has no
- *   head the caller binds, so `chainReceiverType`, `receiverTypeRefuses` and the guess's declared type leave it
- *   alone (`receiverCutName`).
+ *   and mixins, lacks the member. A `CallInfo.receiverCut` name (keeping only the receiver's last names), in any
+ *   language: `receiverTypeRefuses` reads a binding of the head's name only as the owner of a field of that name
+ *   (`squad.squad.get_mut`), the guess's declared type reads no local or parameter of the
+ *   caller, and the typed strategies read a head that is the method's own receiver as its field of that name
+ *   (`cutHeadIsReceiver`, through `LinkContext.tailHead`); where names
+ *   spell a receiver from its head (`receiverCutName`) neither `chainReceiverType` nor the guess reads the caller's field.
  * - Generic type-argument, plus the route, spec, fan-out and reference producers.
  * - Abstract dispatch (`abstractDispatchLinks`): a call landing on an abstract method (`FunctionInfo.abstract`) is re-aimed at the ONE
  *   override below the class it dispatches on.
@@ -7117,6 +7120,8 @@ interface InjectionPoint {
   qualifier?: string;
   /** The type as written, generic arguments kept (`IRepository<TModel>`). */
   written?: string;
+  /** The file `written` is read in (whose imports name its type arguments), where a member's declaration states it. */
+  writtenIn?: string;
   /** The member's own name (Spring's by-name fallback matches it against bean names). */
   member: string;
   /** The class the member belongs to (contextual bindings key on it). */
@@ -7428,7 +7433,10 @@ function buildMemberTypes(
           if (twin) point.typeName = classKey(twin);
         }
         if (qualifier) point.qualifier = qualifier;
-        if (type && type.includes("<")) point.written = type;
+        if (type && type.includes("<")) {
+          point.written = type;
+          point.writtenIn = importer.filePath;
+        }
         members.set(name, point);
       };
       for (const m of cls.methods) {
@@ -10601,7 +10609,7 @@ function resolveCallToDefinitionBody(
         // as a class of its own, may serve it. A chain the linker cannot type keeps the head's type as before.
         const chainType = parts.length > 2 && !call.receiverType ? chainReceiverType(ctx, analysis, sourceFile, sourceSymbol, call) : null;
         const declared = (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
-          ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2));
+          ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2, !!call.receiverCut));
         // A receiver declared with a library's or the language's own type (`std::string_view`, `String`) names no
         // class the typed strategies read: the project's unique method of the leaf is a namesake.
         const libraryDeclared = declared === null && parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) &&
@@ -10888,6 +10896,26 @@ function receiverCutName(analysis: FileAnalysis, call: CallInfo): boolean {
 }
 
 /**
+ * A name cut from a longer path (`CallInfo.receiverCut`) whose first name is a local or parameter of the calling method
+ * typed as the method's own class: the receiver itself (Go `func (ctx *Fixture) Deadline() { return ctx.ctx.Deadline() }`,
+ * named `ctx.Deadline`), so the cut-off part is that receiver and the head its field of the name, never the receiver again:
+ * the typed strategies then read the head as a member of the caller's class (`LinkContext.tailHead`), as a call in a method
+ * with no such binding does (`b.left.Insert(` inside `Insert(left *Bracket)` reaches `Bracket.Insert` through the field `left`).
+ * A binding of another type is kept: a local named for the field usually holds what it holds (`spare := r.spare.Clone()`).
+ */
+function cutHeadIsReceiver(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, head: ChainSegment): boolean {
+  if (!call.receiverCut || head.call || head.ctor) return false;
+  const dot = sourceSymbol.indexOf(".");
+  const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
+  const callable = consumer ? findEnclosingCallable(ctx, analysis, sourceSymbol) : undefined;
+  if (!callable) return false;
+  const key = nameKey(analysis.language, head.name);
+  const ownType = (type: string | null | undefined): boolean => !!type && receiverTypeName(type, analysis.language) === consumer;
+  return !!callable.localTypes?.some((l) => nameKey(analysis.language, l.name) === key && ownType(l.type)) ||
+    callable.params.some((p) => nameKey(analysis.language, p.name) === key && ownType(p.type));
+}
+
+/**
  * DECLARED type of `head` as visible from `sourceSymbol`: a typed local of the
  * enclosing callable, one of its parameters, or a property of the enclosing
  * class. Null when nothing declares it — dynamic receivers stay heuristic.
@@ -10899,6 +10927,8 @@ function receiverDeclaredType(
   head: string,
   /** The call goes through fields or calls off the head (`a.b.m()`), not straight to a method of it (`a.m()`). */
   chained = false,
+  /** The name is cut from a longer path (`CallInfo.receiverCut`): its head is no local or parameter of the caller. */
+  cut = false,
 ): string | null {
   const lang = analysis.language;
   /** Prefer a written namespace path (`lib::Twin`) over the bare leaf so unique-global cannot match a namesake. */
@@ -10913,7 +10943,7 @@ function receiverDeclaredType(
     }
     return bare;
   };
-  const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const callable = cut ? undefined : findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (callable) {
     const local = callable.localTypes?.find((l) => l.name === head);
     // A soft local types the calls on it, but never vetoes the name guess a chain off it falls back to.
@@ -12959,6 +12989,17 @@ function resolveThroughDeclaredType(
 
   const receiver = receiverChainOf(call.name, analysis.language);
   if (!receiver || receiver.length === 0 || receiver.length > MAX_RECEIVER_CHAIN + 1 || receiverCutName(analysis, call)) return null;
+  // A name cut from a longer path (`CallInfo.receiverCut`) whose first name is the method's own receiver: the head is that
+  // receiver's field of the name, read as a member of the caller's class (`ctx.tailHead`), never as the binding.
+  if (ctx.tailHead !== receiver[0]!.name && cutHeadIsReceiver(ctx, analysis, sourceSymbol, call, receiver[0]!)) {
+    const outerTail = ctx.tailHead;
+    ctx.tailHead = receiver[0]!.name;
+    try {
+      return resolveThroughDeclaredType(sourceFile, sourceSymbol, call, analysis, ctx, parts, leafName, mkLink);
+    } finally {
+      ctx.tailHead = outerTail;
+    }
+  }
   // A name a lambda around the call binds, typed by what the lambda is handed (`CallInfo.receiverFrom`): this
   // call's own scope, so another lambda binding the same name elsewhere in the method decides nothing here.
   if (call.receiverFrom && !receiver[0]!.call && !receiver[0]!.ctor) {
@@ -13184,7 +13225,7 @@ function receiverTypeRefuses(
   if (ctx.extensionMethods.has(`${target.file}\0${target.symbol}`)) return false;
   // The call states its receiver's type: Strategy 7's own veto reads it as written.
   if (call.receiverType || call.receiverQualifier || receiverCutName(analysis, call)) return false;
-  const receiver = receiverChainOf(call.name, analysis.language);
+  let receiver = receiverChainOf(call.name, analysis.language);
   if (!receiver || receiver.length === 0 || receiver.length > MAX_RECEIVER_CHAIN + 1) return false;
   // A head the callable itself binds — a local (typed as written or by its initializer) or a parameter —, its
   // own instance's member chain (`this.club.x`), or, where the name spells the receiver from its head
@@ -13204,6 +13245,18 @@ function receiverTypeRefuses(
         !!scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, 0));
   if (!bound) return false;
   if (call.boundLocally && callable?.params.some((p) => p.name === head.name)) return false;
+  // A name cut from a longer path (`CallInfo.receiverCut`): the binding of its head's name is the receiver's owner only
+  // where its class declares a field of that very name (`squad.squad.get_mut(` named `squad.get_mut`), and the receiver
+  // is then that field  a library's value refuses every project member. Any other binding of the name is unrelated
+  // (a `type` another block declares beside `cast<Pick>(&e)->type.opt_kind(`) and refuses nothing.
+  if (call.receiverCut) {
+    if (receiver.length !== 1) return false;
+    const owner = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false);
+    if (!owner?.typeFile || !fieldDeclaredType(ctx, owner, head.name)) return false;
+    receiver = [head, { name: head.name, call: false }];
+    const field = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false);
+    if (!field?.typeFile || !ctx.classAt.has(memberKey(field.typeFile, declaredTypeName(ctx, field.typeFile, field.typeName)))) return true;
+  }
   const point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false);
   if (!point?.typeFile || !point.typeName || point.qualifier) return false;
   const typeName = declaredTypeName(ctx, point.typeFile, point.typeName);
@@ -13489,12 +13542,52 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
         continue;
       }
     }
-    point = seg.call
+    // `club.info.Value`, `club.box.get()` on a member declared `LazyRef<ClubInfo>`: what the wrapper's own type parameter
+    // stands for there.
+    const bound = point.written ? typeArgumentMember(ctx, point, seg, awaited && i === rest.length - 1) : null;
+    point = bound ?? (seg.call
       ? methodResult(ctx, point, seg.name, awaited && i === rest.length - 1, undefined, literalsFor(literals, seg))
       : ctx.memberTypes.get(memberKey(point.typeFile, point.typeName))?.get(nameKey(ctx.languageOf.get(point.typeFile), seg.name)) ??
-        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name);
+        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name));
   }
   return point;
+}
+
+/**
+ * A member read or method call on a value whose declared type is a generic project class written with its type arguments
+ * (`point.written`: a member declared `LazyRef<ClubInfo>`), where that class itself declares the member's type, or the
+ * method's result, as one of its own type parameters (`TChild Value`, `TChild Get()`, Java `T get()`): the type argument
+ * written at that position, read in the file that writes it. The class is the file's one declaration of the name taking that
+ * many type arguments (`LazyRef<TChild>` beside `LazyRef<TParent, TChild>`). Null for anything else (a member a base declares, a type
+ * built over the parameter such as `List<TChild>`, a method binding a type parameter of its own of that name, a count of
+ * type arguments the class does not take), which the plain member and result reading answer.
+ */
+function typeArgumentMember(ctx: LinkContext, point: InjectionPoint, seg: ChainSegment, awaited: boolean): InjectionPoint | null {
+  if (!point.typeFile || !point.writtenIn || seg.ctor || seg.index) return null;
+  const generic = parseGenericType(point.written!);
+  if (!generic || generic.args.length === 0) return null;
+  const className = declaredTypeName(ctx, point.typeFile, point.typeName);
+  // The declaration taking that many type arguments: a file may declare `LazyRef<TChild>` and `LazyRef<TParent, TChild>`.
+  const arity = (c: ClassInfo): number => (c.typeParameters ?? c.typeParameterNames)?.length ?? 0;
+  const twins = (ctx.analysisAt.get(point.typeFile)?.classes ?? []).filter((c) => c.name === className && arity(c) === generic.args.length);
+  const cls = twins.length === 1 ? twins[0]! : undefined;
+  const names = cls?.typeParameters ?? cls?.typeParameterNames;
+  if (!cls || !names) return null;
+  const language = ctx.languageOf.get(point.typeFile);
+  let declared: string | null | undefined;
+  if (seg.call) {
+    const hit = findMethodInClass(ctx, point.typeName, point.typeFile, seg.name);
+    if (!hit || hit.file !== point.typeFile || hit.symbol !== `${className}.${seg.name}`) return null;
+    const def = symbolIn(ctx, hit.file, hit.symbol);
+    // Written inside that declaration, never a twin's method of the name.
+    if (!def || def.line < cls.line || (cls.endLine > 0 && def.line > cls.endLine)) return null;
+    declared = !def.typeParameterNames?.length && !def.generic ? def.declaredReturn ?? def.returnType : null;
+  } else {
+    const key = nameKey(language, seg.name);
+    declared = cls.properties.find((p) => nameKey(language, p.name) === key && p.type)?.type;
+  }
+  const arg = boundParameter(declared?.replace(/\?$/, ""), names, generic.args);
+  return arg ? returnedPoint(ctx, arg, point.writtenIn, point, awaited) : null;
 }
 
 /** The language's hook for taking a value out of a declared type (`valueOut`), if it states one. */
