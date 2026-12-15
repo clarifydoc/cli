@@ -156,11 +156,15 @@ function chainedClientCall(lines: string[], i: number): RegExpMatchArray | null 
  * `format!` rendered with its literal arguments in place and every other one
  * a `${…}` hole (`format!("{}{}", base, "/getquote")` → `${base}/getquote`).
  */
-function urlOfLocal(lines: string[], i: number, name: string | undefined): string | null {
+function urlOfLocal(lines: string[], i: number, name: string | undefined, withinFn = false): string | null {
   if (!name) return null;
   for (let j = i; j >= Math.max(0, i - 80); j--) {
     const m = new RegExp(`\\blet\\s+(?:mut\\s+)?${name}\\s*(?::[^=]+)?=\\s*(.*)$`).exec(lines[j]!);
-    if (!m) continue;
+    if (!m) {
+      // The head of the fn the call is in: a `let` above it is another fn's.
+      if (withinFn && FN_HEAD_RE.test(lines[j]!)) return null;
+      continue;
+    }
     let rhs = m[1]!;
     for (let k = j + 1; k < lines.length && !/;\s*$/.test(rhs) && k < j + 20; k++) rhs += " " + lines[k]!.trim();
     rhs = rhs.replace(/;\s*$/, "").trim();
@@ -170,6 +174,22 @@ function urlOfLocal(lines: string[], i: number, name: string | undefined): strin
     return fmt ? renderFormat(fmt[1]!, splitRustArgs(fmt[2]!)) : null;
   }
   return null;
+}
+
+/** A line opening a fn item (`pub async fn transfer(`), where a scan up for the fn's own `let` stops. */
+const FN_HEAD_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]*"\s+)?fn\s/;
+
+/**
+ * A rendered URL opening with the hole of a local (`${base}/list`) whose `let` in the same fn holds a URL — a literal or a
+ * `format!` that opens with a scheme or a slash (`let base = format!("http://localhost:{}/api/clubs", port)`): that URL in
+ * front of the rest. A local holding anything else, a parameter and another fn's local of the name leave the hole.
+ */
+function withLocalBase(lines: string[], i: number, url: string): string {
+  const hole = /^\$\{([A-Za-z_]\w*)\}(?=\/)/.exec(url);
+  if (!hole) return url;
+  const base = urlOfLocal(lines, i, hole[1], true);
+  if (base === null || !/^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i.test(base)) return url;
+  return base.replace(/\/+$/, "") + url.slice(hole[0].length);
 }
 
 /** The lines after the verb's own that a `format!` argument may continue on. */
@@ -193,7 +213,7 @@ function urlOfInlineFormat(lines: string[], i: number, verbAt: number): string |
   if (!/^\s*[,)]/.test(text.slice(close + 1))) return null;
   const url = fmt ? renderFormat(fmt[1]!, splitRustArgs(fmt[2]!)) : null;
   // A cache key (`user:{}`) is no URL: it opens with a scheme, a slash or a base hole the path follows.
-  return url !== null && /^(?:[a-z][a-z0-9+.-]*:\/\/|\/|\$\{[^}]*\}\/)/i.test(url) ? url : null;
+  return url !== null && /^(?:[a-z][a-z0-9+.-]*:\/\/|\/|\$\{[^}]*\}\/)/i.test(url) ? withLocalBase(lines, i, url) : null;
 }
 
 /** A file's lines joined once, for the helper lookups of all its request calls. */

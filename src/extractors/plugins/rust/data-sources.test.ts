@@ -267,6 +267,45 @@ describe("Rust ureq and surf calls", () => {
   });
 });
 
+describe("Rust HTTP calls whose format! starts at a local base", () => {
+  it("put the base a `let` of the same fn holds in front, never a parameter's or another fn's (real-repo FP)", () => {
+    const src = `async fn sign(client: &reqwest::Client, base: &str) -> Value {
+    client.post(format!("{base}/sign")).send().await
+}
+
+async fn transfer_window_closes(server: &Server) {
+    let base = format!(
+        "http://localhost:{}/api/leagues/premier/clubs",
+        server.port()
+    );
+    let listed = client
+        .get(format!("{base}/list"))
+        .send()
+        .await;
+    let one = client.get(format!("{}/get/{id}", base)).send().await;
+    let root = "/api/garage";
+    let cars = client.get(format!("{root}/cars")).send().await;
+    let slug = "clubs";
+    let odd = client.get(format!("{slug}/x")).send().await;
+}
+
+async fn shadowed(server: &Server) {
+    let base = format!("http://localhost:{}/api/cars", server.port());
+    let base = pick(base);
+    let cars = client.get(format!("{base}/list")).send().await;
+}`;
+    const calls = extractRustDataSources(src.split("\n")).filter((d) => d.kind === "api-call");
+    expect(calls.map((c) => `${c.name} ${c.target} @${c.line}`)).toEqual([
+      "POST ${base}/sign @2",
+      "GET http://localhost:${server.port()}/api/leagues/premier/clubs/list @11",
+      "GET http://localhost:${server.port()}/api/leagues/premier/clubs/get/${id} @14",
+      "GET /api/garage/cars @16",
+      "GET ${slug}/x @18",
+      "GET ${base}/list @24",
+    ]);
+  });
+});
+
 describe("Rust HTTP calls through a URL helper that is a method, ends in `?` or joins onto a base", () => {
   const impl = `impl LeagueClient {
     fn make_url(&self, path: &str) -> Result<Url, url::ParseError> { self.base.join(path) }
