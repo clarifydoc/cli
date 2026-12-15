@@ -206,3 +206,71 @@ Resources:
     ]);
   });
 });
+
+describe("catch-all HTTP API events", () => {
+  it("serverless.yml: `httpApi: '*'` is one ANY /{proxy+} route on the function; explicit events stay as written", () => {
+    expect(rows(`service: league
+functions:
+  matchApi:
+    handler: src/match.handler
+    events:
+      - httpApi: '*'
+  fixtures:
+    handler: src/fixtures.handler
+    events:
+      - httpApi: "*"
+  clubs:
+    handler: src/clubs.list
+    events:
+      - httpApi: 'GET /clubs'
+      - httpApi:
+          method: '*'
+          path: /clubs/{id}
+      - http: '*'
+`)).toEqual([
+      "ANY /{proxy+} src/match.handler matchApi",
+      "ANY /{proxy+} src/fixtures.handler fixtures",
+      "GET /clubs src/clubs.list clubs",
+      "ANY /clubs/{id} src/clubs.list clubs",
+    ]);
+  });
+
+  it("SAM: an HttpApi event with neither Path nor Method is one ANY /{proxy+} route; an Api event without them is none", () => {
+    expect(rows(`Transform: AWS::Serverless-2016-10-31
+Resources:
+  GarageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: garage/
+      Handler: app.handler
+      Events:
+        Everything:
+          Type: HttpApi
+        Bare:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GarageApi
+        Rest:
+          Type: Api
+        HalfStated:
+          Type: HttpApi
+          Properties:
+            Method: get
+  CarFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: garage/
+      Handler: cars.handler
+      Events:
+        ListCars:
+          Type: HttpApi
+          Properties:
+            Path: /cars
+            Method: get
+`)).toEqual([
+      "ANY /{proxy+} garage/app.handler GarageFunction",
+      "ANY /{proxy+} garage/app.handler GarageFunction",
+      "GET /cars garage/cars.handler CarFunction",
+    ]);
+  });
+});
