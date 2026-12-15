@@ -1887,7 +1887,12 @@ export interface LanguagePluginManifest {
    * first, then among the packages the file imports (its own imports, a
    * `projectWide` import of any file of its sub-project, the sub-project's
    * `implicitImports`). The first level declaring the name decides; two
-   * imported packages declaring it decide nothing.
+   * imported packages declaring it decide nothing. The same search types a
+   * field, a property and a constructor parameter (`buildMemberTypes`), and a
+   * type written through an alias the file declares for a package (`M.Club`
+   * for `using M = Other.Model;`) is the class that package declares. A
+   * type's parts (`typesSpanFiles`) share one package: a namesake another
+   * package declares is never a part of it.
    */
   nestedPackageLookup?: boolean;
   /**

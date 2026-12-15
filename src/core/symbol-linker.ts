@@ -287,7 +287,8 @@ export function buildSymbolLinks(
   const typeAliases = buildTypeAliasIndex(analyses, filePathMap);
   const packageRoots = packageRootsOf(subProjects);
   const importReach = importReachLookup((f) => analysisAt.get(f), filePathMap, packageRoots, analyses);
-  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, importReach);
+  const implicitImports = new Map(subProjects.filter((p) => p.implicitImports?.length).map((p) => [p.id, p.implicitImports!]));
+  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, importReach, implicitImports);
   const ctx: LinkContext = {
     filePathMap,
     analysisAt,
@@ -321,7 +322,7 @@ export function buildSymbolLinks(
     importDirectory: packageDirectory,
     packageRoots,
     importReach,
-    implicitImports: new Map(subProjects.filter((p) => p.implicitImports?.length).map((p) => [p.id, p.implicitImports!])),
+    implicitImports,
     declaredReferences: declaredReferenceClosure(subProjects),
     packagesByLanguage: new Map(),
     packageImportsCache: new Map(),
@@ -5425,6 +5426,24 @@ function projectImportsOf(ctx: LinkContext, analysis: FileAnalysis): readonly st
 }
 
 /**
+ * The files among `files` at the first level of the `nestedPackageLookup` search from `source` that holds any: its own
+ * package, each enclosing one innermost first, the global package, then the packages its namespace imports and
+ * `projectImports` (its sub-project's) name. Only the last level may hold several packages; empty where none holds one.
+ */
+function nestedPackageLevel(source: FileAnalysis, files: readonly string[], packageOf: (f: string) => string, projectImports: () => readonly string[]): string[] {
+  const own = source.packageName?.split(".") ?? [];
+  for (let i = own.length; i > 0; i--) {
+    const pkg = own.slice(0, i).join(".");
+    const hits = files.filter((f) => packageOf(f) === pkg);
+    if (hits.length > 0) return hits;
+  }
+  const global = files.filter((f) => packageOf(f) === "");
+  if (global.length > 0) return global;
+  const imported = new Set([...source.imports.filter((i) => i.isNamespace).map((i) => i.source), ...projectImports()]);
+  return files.filter((f) => imported.has(packageOf(f)));
+}
+
+/**
  * `nestedPackageLookup` (C#): the file declaring type `typeName` among
  * `files`, as the compiler finds it from `source` — its own package first,
  * then each enclosing one, innermost first (`League.Clubs.Web` sees
@@ -5440,16 +5459,7 @@ function nestedPackageFile(ctx: LinkContext, source: FileAnalysis, typeName: str
   const packageOf = (f: string) => ctx.analysisAt.get(f)?.packageName ?? "";
   const decide = (hits: string[]): string | null =>
     hits.length === 0 ? null : pickDefinition(typeName, hits, source.filePath, (f, n) => ctx.classAt.get(memberKey(f, n)), (f) => ctx.languageOf.get(f), (f) => includeClosure(ctx, source.filePath).has(f));
-  const own = source.packageName?.split(".") ?? [];
-  for (let i = own.length; i > 0; i--) {
-    const pkg = own.slice(0, i).join(".");
-    const hits = files.filter((f) => packageOf(f) === pkg);
-    if (hits.length > 0) return decide(hits);
-  }
-  const global = files.filter((f) => packageOf(f) === "");
-  if (global.length > 0) return decide(global);
-  const imported = new Set([...source.imports.filter((i) => i.isNamespace).map((i) => i.source), ...projectImportsOf(ctx, source)]);
-  const hits = files.filter((f) => imported.has(packageOf(f)));
+  const hits = nestedPackageLevel(source, files, packageOf, () => projectImportsOf(ctx, source));
   if (new Set(hits.map(packageOf)).size === 1) return decide(hits);
   // Several imported packages declare the name: the one class that declares the called member (its bases and parts
   // searched as for any member) is the one meant; none or several leave the call undecided. Out-of-scope files never count.
@@ -7201,6 +7211,8 @@ function buildMemberTypes(
   importDirectory?: ImportDirectoryResolver,
   /** `typesOnlyThroughImports`: the files each file reaches through its imports. */
   importReach?: ImportReach,
+  /** Per sub-project id: the packages its build imports into every file (`SubProject.implicitImports`). */
+  implicitImports?: ReadonlyMap<string, readonly string[]>,
 ): Map<string, Map<string, InjectionPoint>> {
   // Every definition of a class name (a name can recur across services/features).
   const classToFiles = new Map<string, string[]>();
@@ -7346,6 +7358,27 @@ function buildMemberTypes(
     const consumer = analysisOf.get(consumerFile);
     return !!consumer && libraryImport(consumer, typeName);
   };
+  // Where types live in nested packages (`nestedPackageLookup`), a name several packages declare is the one the
+  // compiler finds from the consumer (`nestedPackageLevel`, as `typeFileFor` reads a local's type); a search no level
+  // decides (two imported packages) leaves the other rules to choose.
+  let projectWide: Map<string, string[]> | undefined;
+  const projectImports = (projectId: string): readonly string[] => {
+    if (!projectWide) {
+      projectWide = new Map();
+      for (const a of analyses) for (const imp of a.imports) if (imp.projectWide) (projectWide.get(a.projectId) ?? projectWide.set(a.projectId, []).get(a.projectId)!).push(imp.source);
+    }
+    return [...(projectWide.get(projectId) ?? []), ...(implicitImports?.get(projectId) ?? [])];
+  };
+  const nestedPackageDecl = (typeName: string, consumerFile: string): string | null => {
+    const consumer = analysisOf.get(consumerFile);
+    if (!consumer || !manifestFor(consumer.language as Language)?.nestedPackageLookup) return null;
+    const files = declaredFirst(typeName, inSpace(classToFiles.get(typeName) ?? [], consumerFile));
+    const packageOf = (f: string): string => analysisOf.get(f)?.packageName ?? "";
+    if (new Set(files.map(packageOf)).size < 2) return null;
+    const hits = nestedPackageLevel(consumer, files, packageOf, () => projectImports(consumer.projectId));
+    if (new Set(hits.map(packageOf)).size !== 1) return null;
+    return pickDefinition(typeName, hits, consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
+  };
   // A class inside an anonymous namespace (`fileLocal`) is its own file's: the consumer's own one stands, another file's never.
   const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false): string | null =>
     importedLibraryAt(typeName, consumerFile) ? null :
@@ -7354,6 +7387,7 @@ function buildMemberTypes(
     // The consumer's own declaration of the name (a class nested in its object, beside a namesake of another file) is the
     // type its name means there, as `typeFileForInner` reads it; not where one type spans files (partial classes, Go).
     (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName)) && !declAt.get(memberKey(consumerFile, typeName))!.extension && !typesSpanFiles(languageOfFile.get(consumerFile)) ? consumerFile : null) ??
+    nestedPackageDecl(typeName, consumerFile) ??
     pickDefinition(typeName, declaredFirst(typeName, inSpace((classToFiles.get(typeName) ?? []).filter((f) => !confinedAway(typeName, consumerFile, f) && ((f === consumerFile && !(skipOwnLocal && declAt.get(memberKey(f, typeName))?.fileLocal)) || !declAt.get(memberKey(f, typeName))?.fileLocal || closureOf(consumerFile).has(f))), consumerFile)), consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
 
   // One type declared across several files of a directory — a Go struct
@@ -16105,11 +16139,18 @@ function packageQualifiedFile(
   if (!qualifier) return undefined;
   const files = filesOf(typeName);
   const home = files.length > 0 ? analysisOf(files[0]!)?.language : undefined;
-  const named = files.filter((f) => {
+  const declaredIn = (q: string, exact = false): string[] => files.filter((f) => {
     const a = analysisOf(f);
     const ns = a?.packageName ?? a?.declaredNamespace;
-    return !!ns && (!home || a?.language === home) && (ns === qualifier || ns.endsWith(`.${qualifier}`));
+    return !!ns && (!home || a?.language === home) && (ns === q || (!exact && ns.endsWith(`.${q}`)));
   });
+  // Where types live in nested packages (`nestedPackageLookup`), a qualifier led by an alias the writing file declares
+  // for a package (C# `using M = Other.Model;` … `M.Club`) is that package: the one class it declares.
+  const head = qualifier.split(".", 1)[0]!;
+  const alias = from && manifestFor(from.language as Language)?.nestedPackageLookup ? from.typeAliases?.find((t) => t.name === head) : undefined;
+  const aliased = alias ? declaredIn(alias.type + qualifier.slice(head.length), true) : [];
+  if (aliased.length === 1) return aliased[0];
+  const named = declaredIn(qualifier);
   if (named.length === 1) return named[0];
   if (named.length > 1) return undefined;
   return qualifierMayBeNestedOrAlias(qualifier, typeName, filesOf, analysisOf, from) ? undefined : null;
@@ -19438,7 +19479,7 @@ function embeddedInterfaceMethod(
  * `Class.method` defined in ANOTHER file than the class declaration, where the
  * language puts it there: a Go method beside its type in the same package
  * directory, a C# partial class's other half (a file that declares the same
- * class in the same sub-project), an `extension` part implementing an
+ * class in the same sub-project and package), an `extension` part implementing an
  * interface for the type in any sub-project. Unique-or-nothing, but for the
  * caller's own part (`nearFile`) among several.
  */
@@ -19466,8 +19507,14 @@ function methodBesideClass(
   const family = extensionFamily(classFile);
   // A part naming another namespace's class of this name (`Home::Club` beside `Away::Club`) is that class's.
   const namespace = ctx.classAt.get(memberKey(classFile, className))?.namespace ?? "";
+  // Where types live in nested packages (`nestedPackageLookup`), the parts of one type share its file's package: a
+  // namesake another package declares (`League.Core.Base` beside `League.Legacy.Base`) is another type, in any folder.
+  // A part of another language of the family (a markup file's code block) states no package and is not judged by it.
+  const packageOf = manifestFor(language as Language)?.nestedPackageLookup ? (f: string) => ctx.analysisAt.get(f)?.packageName ?? "" : null;
+  const ownPackage = packageOf?.(classFile);
   let hits = files.filter((f) => {
     if (f === classFile || extensionFamily(f) !== family) return false;
+    if (packageOf && ctx.languageOf.get(f) === language && packageOf(f) !== ownPackage) return false;
     const part = ctx.classAt.get(memberKey(f, className));
     if (part?.namespace !== undefined && part.namespace !== namespace) return false;
     // A class inside an anonymous namespace is its own file's: never a part of the type another file declares.
