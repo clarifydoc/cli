@@ -13,7 +13,7 @@ import {
   DEFAULT_CONTROL_FLOW_FIELDS,
   DEFAULT_WILDCARD_LABELS,
 } from "../extractors/shared/control-flow-defaults.js";
-import { findBodyNode, makeEndRowMemo } from "./complexity-analyzer.js";
+import { branchesAt, findBodyNode, makeEndRowMemo } from "./complexity-analyzer.js";
 
 /**
  * Build a control-flow graph for one function body.
@@ -282,18 +282,14 @@ class Builder {
   }
 
   /**
-   * Branch nodes and logical operators anywhere under `n` — the same rules
-   * `complexity-analyzer.measureBody` counts by, so the two agree on what a
-   * branch is.
+   * Branch nodes and logical operators anywhere under `n` — `branchesAt`, the
+   * rule `complexity-analyzer.measureBody` counts by, so the two agree on what
+   * a branch is.
    */
   private scan(n: FlowNode): number {
     let count = 0;
     const walk = (x: FlowNode): void => {
-      if (this.complexity.branchNodes.has(x.type)) count++;
-      if (x.type === "binary_expression" || x.type === "boolean_operator") {
-        const op = x.childForFieldName("operator");
-        if (op && this.complexity.logicalOps.has(op.text)) count++;
-      }
+      count += branchesAt(x, this.complexity);
       for (const c of x.children) walk(c);
     };
     walk(n);
@@ -944,11 +940,13 @@ export function buildControlFlow(
 /**
  * Branches the metric counts in the declaration around the body — a default
  * parameter value `line = home ? "north" : "south"`, a `side = pick || "home"`,
- * a constructor's `: base(name ?? "club")`.
+ * a constructor's `: base(name ?? "club")`, and an annotation or attribute
+ * argument the declaration node holds (`@Size(max = live ? 10 : 20)`).
  *
- * `measureBody` walks the whole declaration, parameter list included, while
- * the interpreter walks only the body; those branches are charged to the
- * graph's ENTRY, where they are evaluated, so the two numbers agree. The walk
+ * `measureBody` walks the whole declaration, parameter list and annotations
+ * included, while the interpreter walks only the body; those branches are
+ * charged to the graph's ENTRY, where they are evaluated, so the two numbers
+ * agree. The walk
  * applies the metric's own parameter rule: a function written inside a
  * parameter list (`read = (p) => …`) is its own function and counts for
  * neither. Only the declaration itself is read: what the metric counts beyond
@@ -959,21 +957,12 @@ function branchesOutsideBody(
   body: FlowNode,
   complexity: LanguageComplexitySpec,
 ): number {
-  const { branchNodes, logicalOps, nestingNodes, parameterListNodes, logicalOpNodes } = complexity;
+  const { nestingNodes, parameterListNodes } = complexity;
   let count = 0;
   const walk = (n: FlowNode, inParameters: boolean): void => {
     if (n.id === body.id) return;
     if (inParameters && nestingNodes?.has(n.type) === true) return;
-    if (branchNodes.has(n.type)) count++;
-    if (n.type === "binary_expression" || n.type === "boolean_operator") {
-      const op = n.childForFieldName("operator");
-      if (op && logicalOps.has(op.text)) count++;
-    } else if (logicalOpNodes?.has(n.type) === true) {
-      for (const child of n.children) {
-        const op = child.isNamed ? (child.childCount === 0 ? child.text : "") : child.type;
-        if (logicalOps.has(op)) count++;
-      }
-    }
+    count += branchesAt(n, complexity);
     const below = inParameters || parameterListNodes?.has(n.type) === true;
     for (const child of n.children) walk(child, below);
   };
@@ -991,7 +980,7 @@ export interface BuildContext {
   filePath: string;
   /** Marks a graph read off the text rather than a parse tree. */
   approximate?: boolean;
-  /** Branches in the declaration outside the body (default parameter values), carried by ENTRY. */
+  /** Branches in the declaration outside the body (default values, initializer, annotations), carried by ENTRY. */
   entryBranches?: number;
 }
 

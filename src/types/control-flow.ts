@@ -59,7 +59,8 @@ export interface CfgNode {
    * short circuits, and any branch inside a callback the graph does not
    * descend into. Rendered as a badge: a plain-looking statement that hides
    * four decisions is exactly the thing a reader needs pointed out. On `ENTRY`,
-   * the branches in the declaration around the body (default parameter values).
+   * the branches the metric counts in the declaration around the body: default
+   * parameter values, a constructor initializer, an annotation's arguments.
    */
   inlineBranches: number;
 }

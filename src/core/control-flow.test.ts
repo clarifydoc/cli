@@ -151,6 +151,21 @@ describe("buildControlFlow — a branch in a default parameter value", () => {
       ].join("\n"),
       complexity: 3,
     },
+    {
+      // The metric reads an annotation's arguments as part of the declaration, so ENTRY carries them too.
+      language: "java",
+      file: "Match.java",
+      source: [
+        "public class Match {",
+        "    @SuppressWarnings(LIVE ? \"rawtypes\" : \"unchecked\")",
+        "    public int kickOff(int line) {",
+        "        if (line == 1) { return 1; }",
+        "        return 0;",
+        "    }",
+        "}",
+      ].join("\n"),
+      complexity: 3,
+    },
   ];
 
   it.each(cases)("charges the default's branch to ENTRY in $language", async ({ language, file, source, complexity }) => {

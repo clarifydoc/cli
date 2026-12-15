@@ -25,6 +25,45 @@ interface BodyMetrics {
  */
 const ELSE_LIKE = /^else|^elif|else_if|elseif/;
 
+/** The parts of a syntax node the branch rule reads — a parse tree's node or a synthesized one. */
+interface BranchCountedNode {
+  readonly type: string;
+  readonly text: string;
+  readonly isNamed: boolean;
+  readonly childCount: number;
+  readonly children: readonly BranchCountedNode[];
+  childForFieldName(fieldName: string): BranchCountedNode | null;
+}
+
+/**
+ * Logical operators `n` itself writes, each one cyclomatic branch: the
+ * `operator` field of a `binary_expression` / `boolean_operator`, or the token
+ * children of a `spec.logicalOpNodes` chain (`build && deploy || rollback` —
+ * unnamed in the shell's `list`, a named leaf in F#'s `infix_op`). Children
+ * are not descended into.
+ */
+export function logicalOperatorsAt(n: BranchCountedNode, spec: LanguageComplexitySpec): number {
+  const type = n.type;
+  const opField = type === "binary_expression" || type === "boolean_operator" ? n.childForFieldName("operator") : null;
+  if (opField) return spec.logicalOps.has(opField.text) ? 1 : 0;
+  if (spec.logicalOpNodes?.has(type) !== true) return 0;
+  let count = 0;
+  for (const child of n.children) {
+    const op = child.isNamed ? (child.childCount === 0 ? child.text : "") : child.type;
+    if (spec.logicalOps.has(op)) count++;
+  }
+  return count;
+}
+
+/**
+ * Cyclomatic branches `n` itself adds — a branch node, plus its logical
+ * operators. The one rule the metric and the control-flow graph both count by,
+ * so the two cannot drift apart on what a branch is.
+ */
+export function branchesAt(n: BranchCountedNode, spec: LanguageComplexitySpec): number {
+  return (spec.branchNodes.has(n.type) ? 1 : 0) + logicalOperatorsAt(n, spec);
+}
+
 /**
  * Walk a function body once, measuring cyclomatic branches, cognitive
  * complexity and nesting depth together.
@@ -48,7 +87,6 @@ const ELSE_LIKE = /^else|^elif|else_if|elseif/;
  */
 function measureBody(root: TSNode, declRow: number, spec: LanguageComplexitySpec): BodyMetrics {
   const branchSet = spec.branchNodes;
-  const logicalOps = spec.logicalOps;
   const nestingSet = spec.nestingNodes;
   const parameterLists = spec.parameterListNodes;
   const m: BodyMetrics = { branches: 0, cognitive: 0, nestingDepth: 0 };
@@ -81,23 +119,9 @@ function measureBody(root: TSNode, declRow: number, spec: LanguageComplexitySpec
 
     // Logical operators in binary expressions count as a branch (cyclomatic)
     // and as one cognitive increment.
-    const opField = type === "binary_expression" || type === "boolean_operator" ? n.childForFieldName("operator") : null;
-    if (opField) {
-      if (logicalOps.has(opField.text)) {
-        m.branches++;
-        m.cognitive++;
-      }
-    } else if (spec.logicalOpNodes?.has(type)) {
-      // `build && deploy || rollback`: the operator is a token child —
-      // unnamed (the shell's `list`) or a named leaf (F#'s `infix_op`).
-      for (const child of n.children) {
-        const op = child.isNamed ? (child.childCount === 0 ? child.text : "") : child.type;
-        if (logicalOps.has(op)) {
-          m.branches++;
-          m.cognitive++;
-        }
-      }
-    }
+    const operators = logicalOperatorsAt(n, spec);
+    m.branches += operators;
+    m.cognitive += operators;
 
     for (const child of n.children) {
       walk(child, childDepth, type, parametersBelow);
