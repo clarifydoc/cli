@@ -1541,12 +1541,18 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
   const name = `${cls.name}.${method.name}`;
   const seen = defs.get(key);
   // What an explicit interface implementation stored first is not an overload of the class's own member.
-  const prev = seen?.explicitOnly && !method.explicitInterface ? undefined : seen;
+  let prev = seen?.explicitOnly && !method.explicitInterface ? undefined : seen;
   // A class-level member beside an instance one of its name (a Kotlin companion's `foo` and the
-  // class's own): the instance one answers `x.foo()`, the class-level one `X.foo()` (`X.self.foo`).
+  // class's own): the instance one answers `x.foo()`, the class-level one `X.foo()` (`X.self.foo`),
+  // whichever is declared first; the class-level overloads fold under `X.self.foo` among themselves.
+  const selfKey = `${keyPrefix}.self.${method.name}`;
   if (method.classLevel && prev && !prev.classLevel && prev.line !== method.line) {
-    defs.set(`${keyPrefix}.self.${method.name}`, { name, line: method.line, endLine: method.endLine, classLevel: true });
+    registerMethod(defs, `${keyPrefix}.self`, cls, method);
     return undefined;
+  }
+  if (!method.classLevel && prev?.classLevel && prev.line !== method.line && !defs.has(selfKey)) {
+    defs.set(selfKey, prev);
+    prev = undefined;
   }
   // An explicit interface implementation shares its name with the class's own member: the member a
   // class-typed receiver reaches is the latter, whichever line comes first.
@@ -2249,7 +2255,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2271,6 +2277,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(within ? { within } : {}),
       ...(labelled ? { labelled: true as const } : {}),
       ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
+      ...(owner && fn.classLevel ? { classLevel: true as const } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
       ...(fn.deducingArgCount ? { deducingArgCount: fn.deducingArgCount } : {}),
@@ -3106,6 +3113,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return ix;
       }) : null;
       if (twin && reached && twin.line === reached[0] && twin.endLine === reached[1]) list = list.filter((o) => !o.span || (o.span[0] === reached[0] && o.span[1] === reached[1]));
+    }
+    // A class-level member and an instance one of its name (a Kotlin companion's `create` beside the class's own) are no
+    // overloads of each other: the side of the member the link rests on chooses among its own side's alone. The link
+    // names a line of a twin pair, so it is kept apart from a call of the caller onto the other side's member.
+    if (list && list.length > 1 && list.some((o) => o.classLevel) && list.some((o) => !o.classLevel)) {
+      const onClass = list.find((o) => o.line === link.targetLine)?.classLevel === true;
+      list = list.filter((o) => !!o.classLevel === onClass);
+      touched.add(link);
     }
     // A private overload is no candidate for a caller outside its class (another file holding no part of it, in no member
     // of it): the overloads the caller sees choose, and one left is the call's.
@@ -9591,6 +9606,11 @@ function resolveCallToDefinitionBody(
   let def = isQualified
     ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name))
     : imported ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
+  // `Club.create()` on a class of the file that declares a class-level `create` beside an instance one: the
+  // class-level member (`Club.self.create`), as the class-name tier reads a call on the class from another file.
+  if (def && isQualified && parts.length === 2 && targetFile === sourceFile && !call.receiverRebound && ctx.classAt.has(memberKey(sourceFile, parts[0]!))) {
+    def = fileSymbols.get(`${parts[0]}.self.${parts[1]}`) ?? def;
+  }
   // `const { kickoff } = useMatch()`: the member of the factory the call destructures from, never a namesake nested in another factory of the file.
   if (!isQualified && call.kind === "cross-file" && call.member !== undefined && call.via && targetFile !== sourceFile) {
     const own = factoryMemberDef(ctx, targetFile, call.via, exported ?? call.name);
