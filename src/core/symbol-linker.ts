@@ -200,9 +200,9 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
  *   when a head the callable binds types the receiver through its chain to a project class that, with ancestors
  *   and mixins, lacks the member. A `CallInfo.receiverCut` name (keeping only the receiver's last names), in any
  *   language: `receiverTypeRefuses` reads a binding of the head's name only as the owner of a field of that name
- *   (`squad.squad.get_mut`), the guess's declared type reads no local or parameter of the
- *   caller, and the typed strategies read a head that is the method's own receiver as its field of that name
- *   (`cutHeadIsReceiver`, through `LinkContext.tailHead`); where names
+ *   (`squad.squad.get_mut`), the guess's declared type reads no local or parameter of the caller where some
+ *   project field of the name holds the target's class (`fieldNamedHolds`), and the typed strategies read a head
+ *   that is the method's own receiver as its field of that name (`cutHeadIsReceiver`, through `LinkContext.tailHead`); where names
  *   spell a receiver from its head (`receiverCutName`) neither `chainReceiverType` nor the guess reads the caller's field.
  * - Generic type-argument, plus the route, spec, fan-out and reference producers.
  * - Abstract dispatch (`abstractDispatchLinks`): a call landing on an abstract method (`FunctionInfo.abstract`) is re-aimed at the ONE
@@ -10608,13 +10608,19 @@ function resolveCallToDefinitionBody(
         // project member, while a project type that lacks the member does not — a Dart `extension … on` it, read
         // as a class of its own, may serve it. A chain the linker cannot type keeps the head's type as before.
         const chainType = parts.length > 2 && !call.receiverType ? chainReceiverType(ctx, analysis, sourceFile, sourceSymbol, call) : null;
+        const tgtClass = entry.def.name.includes(".") ? entry.def.name.split(".")[0]! : null;
+        // A name cut from a longer path (`CallInfo.receiverCut`) has as its head a field of what the cut-off part reads,
+        // not the caller's local or parameter of that name, where some project field of the name holds the target's class
+        // (`cast<Pick>(&e)->type.opt_kind()` beside a `type` another block declares). Where none does, the head can reach
+        // the target through no field, and the caller's binding of the name is the evidence left (`|v| v.link.is_empty()`
+        // beside a `link: &Link` parameter is never a project `is_empty`).
+        const cutReadsNoBinding = !!call.receiverCut && (!tgtClass || fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass));
         const declared = (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
-          ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2, !!call.receiverCut));
+          ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2, cutReadsNoBinding));
         // A receiver declared with a library's or the language's own type (`std::string_view`, `String`) names no
         // class the typed strategies read: the project's unique method of the leaf is a namesake.
         const libraryDeclared = declared === null && parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) &&
           !!receiverDeclaredLibrary(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), call);
-        const tgtClass = entry.def.name.includes(".") ? entry.def.name.split(".")[0]! : null;
         const declEntry = declared ? classEntryFor(classCatalog.get(declared), sourceFile) : undefined;
         // An extension method is called on a type that does not declare it
         // (`footer.AddStaticRowElement()` → a static `this BandBase band`

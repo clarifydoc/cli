@@ -15,7 +15,8 @@ import type { ProjectAnalysis, SymbolLink } from "../types/analysis.js";
  * `ctx.Deadline` is never typed as the method's own receiver but as its field of that name (`b.left.Insert(` inside
  * `Insert(left *Bracket)` reaches `Bracket.Insert`, a C++ `mates[0]->captain->Touch()` beside a `Player* captain` parameter
  * reaches `Player.Touch` through the field), and a local named for the field still types it
- * (`spare := r.spare.Clone()`); the caller's field of the name still vetoes a guess.
+ * (`spare := r.spare.Clone()`); the caller's field of the name still vetoes a guess, and so does a Rust parameter of the
+ * name typed by a library where no project field of the name holds the target's class (`|v| v.link.is_empty()`).
  */
 const PROJECTS: Record<string, Record<string, string>> = {
   csharp: {
@@ -223,6 +224,43 @@ func (ctx *Fixture) Deadline() (time.Time, bool) {
 }
 `,
   },
+  rust: {
+    "Cargo.toml": `[workspace]\nmembers = ["crates/garage", "crates/pitstop"]\n`,
+    "crates/garage/Cargo.toml": `[package]\nname = "garage"\nversion = "0.1.0"\n`,
+    "crates/pitstop/Cargo.toml": `[package]\nname = "pitstop"\nversion = "0.1.0"\n\n[dependencies]\ngarage = { path = "../garage" }\nbrochure = "2"\nlink = "2"\n`,
+    "crates/garage/src/lib.rs": "pub mod tyre_limit;\n",
+    "crates/garage/src/tyre_limit.rs": `pub struct TyreLimitForm {
+  pub front: Option<i32>,
+}
+
+impl TyreLimitForm {
+  fn is_empty(&self) -> bool {
+    self.front.is_none()
+  }
+}
+
+pub fn save(form: &TyreLimitForm) -> bool {
+  if form.is_empty() {
+    return false;
+  }
+  true
+}
+`,
+    "crates/pitstop/src/lib.rs": `use garage::tyre_limit::save;
+use link::Link;
+use brochure::Page;
+
+fn read_brochure(html: String, link: &Link) -> Option<Link> {
+  let page = Page::from_string(html).ok()?;
+  page
+    .gallery
+    .images
+    .first()
+    .filter(|v| !v.link.is_empty())
+    .and_then(|v| link.join(&v.link).ok())
+}
+`,
+  },
   cpp: {
     "CMakeLists.txt": "project(league CXX)\n",
     "include/league/ref.h": `#pragma once
@@ -383,6 +421,10 @@ describe("chains through a generic wrapper's member, and cut path heads", () => 
     expect(targets("go", "Bracket.Rotate", "right.Rotate")).toEqual(["match/bracket.go::Bracket.Rotate"]);
     expect(targets("go", "Lineup.Size", "next.Size")).toEqual(["match/bracket.go::Lineup.Size"]);
     expect(targets("go", "Bracket.Swap", "wheel.Rotate")).toEqual(["match/bracket.go::Wheel.Rotate"]);
+  });
+
+  it("guesses no project method for a cut head named like a library-typed parameter", () => {
+    expect(targets("rust", "read_brochure", "link.is_empty")).toEqual([]);
   });
 
   it("reads a cut head named like a parameter of the caller's own type as the caller's field of that name", () => {
