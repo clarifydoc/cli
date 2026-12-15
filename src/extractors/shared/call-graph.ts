@@ -911,10 +911,11 @@ export function classifyCalls(
     const ownParam = call.boundLocally === true || ownBindings?.has(root) === true;
 
     // 1. Check cross-file: exact match on import specifier — unless the file declares the name itself:
-    // a later `def save` rebinds an imported `save` (Python), a file's own top-level `fun save` wins over
-    // `import utils.save` (Kotlin); where the two clash (TS, PHP) the code does not compile.
+    // a later `def save` rebinds an imported `save` (Python); where the two clash (TS, PHP) the code does not compile.
+    // Where the language ranks an explicit import above the package's own declarations (`importsBindOverOwnFunctions`,
+    // Kotlin), `import utils.save` wins over the file's own top-level `fun save`.
     // An import inside a function (`ImportInfo.scope`) is no module-level rebinding: it is what that function's body calls.
-    const ownDefinition = !call.name.includes(".") && ownFunctions?.has(call.name) === true && !scopedNames?.has(call.name);
+    const ownDefinition = !call.name.includes(".") && ownFunctions?.has(call.name) === true && !scopedNames?.has(call.name) && !hooks?.importsBindOverOwnFunctions;
     const directMatch = ownParam || ownDefinition ? undefined : importMap.get(call.name);
     if (directMatch) {
       call.kind = "cross-file";

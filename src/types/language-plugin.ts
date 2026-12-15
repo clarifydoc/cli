@@ -1513,6 +1513,12 @@ export interface CallExtractionHooks {
    * receiver alone. Unset, a plain call may pass it first (C# `Total(club, 3)` of `Total(this Club c, int n)`).
    */
   receiverNeverPassed?: boolean;
+  /**
+   * An explicit import of a name (`import org.thirdparty.whistle`, an alias included) binds a bare call over a top-level
+   * function the file declares itself (Kotlin: explicit imports rank above the package's own declarations). Unset, the
+   * file's own function wins (`classifyCalls` step 1: Python's later `def` rebinds the import).
+   */
+  importsBindOverOwnFunctions?: boolean;
 }
 
 /**

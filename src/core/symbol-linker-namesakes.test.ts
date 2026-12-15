@@ -10,7 +10,7 @@ import type { ProjectAnalysis } from "../types/analysis.js";
  * Same-name precision: a call reaches the definition the language would run,
  * never a namesake that only shares its name — another class of the file, a
  * namespace twin, a companion member through an instance, an import the file
- * shadows, a method whose arity cannot accept the call.
+ * shadows (or, in Kotlin, an import that shadows the file's own function), a method whose arity cannot accept the call.
  */
 const FILES: Record<string, string> = {
   "py/requirements.txt": "flask==3.0.0\n",
@@ -196,9 +196,12 @@ describe("same-name precision in the symbol linker", () => {
     .map((l) => `${l.callName} -> ${l.targetFile}::${l.targetSymbol}${l.confidence === "AMBIGUOUS" ? " [AMBIGUOUS]" : ""}`)
     .sort();
 
-  it("a function the file declares wins over an import of its name (Python, Kotlin)", () => {
+  it("a function the file declares wins over an import of its name (Python)", () => {
     expect(from("py/league/table.py", "table")).toEqual(["rank -> py/league/table.py::rank"]);
-    expect(from("kt/src/main/kotlin/league/Main.kt", "wash")).toEqual(["polish -> kt/src/main/kotlin/league/Main.kt::polish"]);
+  });
+
+  it("an explicit import wins over a function the file declares (Kotlin: imports rank above the package)", () => {
+    expect(from("kt/src/main/kotlin/league/Main.kt", "wash")).toEqual(["polish -> kt/src/main/kotlin/garage/Tools.kt::polish"]);
   });
 
   it("C#: a bare call reaches the class, its bases or a `using static` type — never another class of the file", () => {
