@@ -3085,6 +3085,33 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (link.sourceSymbol.startsWith(`${owner}.`)) return false;
     return !(analysisAt.get(link.sourceFile)?.classes.some((c) => c.name === owner) ?? false);
   };
+  /** The link's caller is a member of the class object (`FunctionInfo.classLevel`: a Kotlin companion's). */
+  const callerOnClass = (link: SymbolLink): boolean => {
+    const dot = link.sourceSymbol.lastIndexOf(".");
+    if (dot <= 0) return false;
+    const owner = link.sourceSymbol.slice(0, dot);
+    const name = link.sourceSymbol.slice(dot + 1);
+    return analysisAt.get(link.sourceFile)?.classes.some((c) => c.name === owner
+      && c.methods.some((m) => m.name === name && m.classLevel && m.line <= link.sourceLine && link.sourceLine <= m.endLine)) === true;
+  };
+  /**
+   * Whether a call onto a group holding class-level members beside instance ones (`Overload.classLevel`) means the
+   * class-level side. A link resting on a class-level member (a call on the class, `Club.create()`) does; a call on a value
+   * (`club.create()`) does not. A bare call, or one on `this`, runs on its caller's side: a class-level caller reaches the
+   * class object's members alone (an instance member needs an instance); an instance caller's own members come first, and
+   * the class object's take the call only where the arguments choose one of them (`sign(7)` beside an instance `sign()`
+   * and a class-level `sign(years)`), a tie among class-level ones included.
+   */
+  const callSide = (link: SymbolLink, list: Overload[]): boolean => {
+    const at = (line: number): boolean => list.find((o) => o.line === line)?.classLevel === true;
+    if (at(link.targetLine)) return true;
+    const dot = link.callName.lastIndexOf(".");
+    if (dot >= 0 && link.callName.slice(0, dot) !== "this") return false;
+    if (callerOnClass(link)) return true;
+    const choice = choose(list, link);
+    if (choice && "line" in choice) return at(choice.line);
+    return !!choice && "tie" in choice && choice.lines.every(at);
+  };
   const visit = (link: SymbolLink): void => {
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
     const scoped = scopeBound.size > 0 && scopeBound.has(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
@@ -3115,11 +3142,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (twin && reached && twin.line === reached[0] && twin.endLine === reached[1]) list = list.filter((o) => !o.span || (o.span[0] === reached[0] && o.span[1] === reached[1]));
     }
     // A class-level member and an instance one of its name (a Kotlin companion's `create` beside the class's own) are no
-    // overloads of each other: the side of the member the link rests on chooses among its own side's alone. The link
-    // names a line of a twin pair, so it is kept apart from a call of the caller onto the other side's member.
+    // overloads of each other: the call's side chooses among its own side's alone (`callSide`). The link names a line of a
+    // twin pair, so it is kept apart from a call of the caller onto the other side's member.
     if (list && list.length > 1 && list.some((o) => o.classLevel) && list.some((o) => !o.classLevel)) {
-      const onClass = list.find((o) => o.line === link.targetLine)?.classLevel === true;
+      const onClass = callSide(link, list);
       list = list.filter((o) => !!o.classLevel === onClass);
+      if (!scoped && !list.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...list.map((o) => o.line));
       touched.add(link);
     }
     // A private overload is no candidate for a caller outside its class (another file holding no part of it, in no member
@@ -9287,6 +9315,25 @@ function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: Call
   return member ? { ...found, callName: call.name } : link;
 }
 
+/**
+ * An explicit import that outranks the file's own top-level function (`calls.importsBindOverOwnFunctions`) binds only a
+ * bare call it can take: where the imported file's functions of the name all refuse the argument count and one of the
+ * file's own takes it, the lookup goes on to the package, and the file's own function is the call's. Otherwise `link`.
+ */
+function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext, link: SymbolLink): SymbolLink {
+  if (call.kind !== "cross-file" || call.name.includes(".") || link.targetFile === sourceFile || link.targetSymbol.includes(".")) return link;
+  const n = call.argCount;
+  if (n === undefined || call.argCountApproximate || !pluginFor(analysis.language as Language)?.calls?.importsBindOverOwnFunctions) return link;
+  const takes = (fn: FunctionInfo): boolean => {
+    const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver), fn.variadic);
+    return n >= min && n <= max;
+  };
+  const theirs = ctx.analysisAt.get(link.targetFile)?.functions.filter((f) => f.name === link.targetSymbol) ?? [];
+  const own = theirs.length > 0 && !theirs.some(takes) ? analysis.functions.find((f) => f.name === call.name && takes(f)) : undefined;
+  if (!own) return link;
+  return { ...callLink(sourceFile, sourceSymbol, call, { file: sourceFile, symbol: own.name, line: own.line }, "EXTRACTED", "direct"), ...(call.column !== undefined ? { sourceColumn: call.column } : {}) };
+}
+
 function resolveCallUnscoped(
   sourceFile: string,
   sourceSymbol: string,
@@ -9297,6 +9344,7 @@ function resolveCallUnscoped(
   reference = false,
 ): SymbolLink | null {
   let link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+  if (link && !reference) link = ownOverUnfitImport(sourceFile, sourceSymbol, call, analysis, ctx, link);
   if (!link && !reference) link = throughNamespaceByBareName(sourceFile, sourceSymbol, call, analysis, ctx);
   // A struct literal (`User{...}`) only ever builds a type: a function or method of that name (the enclosing
   // `Client.User()` itself) is no target. The class lookup a `new` takes is asked instead, or nothing links.
