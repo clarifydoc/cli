@@ -2246,7 +2246,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true };
+  type Overload = { file: string; line: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2278,6 +2278,23 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
       ...(owner && twinClasses?.has(owner.name) ? { span: [owner.line, owner.endLine] as [number, number], ...(localClasses?.has(owner) ? { local: [localClasses.get(owner)!.line, localClasses.get(owner)!.endLine] as [number, number] } : {}) } : {}) });
   };
+  /**
+   * A definition whose declaration a plugin paired in another file (`FunctionInfo.pairedWith`: a header's prototype) is an
+   * overload of that file's group too, on the prototype's line: the header's own calls choose among its bodies and the
+   * prototypes it declares (`static_cast<uint64_t>(v)` in a wrapper reaches the `uint64_t` overload defined in the source file).
+   */
+  const addDeclared = (definedIn: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, labelled?: boolean): void => {
+    const at = fn.pairedWith;
+    if (!at || at.file === definedIn) return;
+    add(at.file, name, fn, typeKey, strict, flags, owner, false, undefined, undefined, labelled);
+    const list = overloads.get(`${at.file}\u0000${name}`)!;
+    const declared = list[list.length - 1]!;
+    declared.line = at.line;
+    declared.defined = { file: definedIn, line: fn.line };
+    // The span of a twin class is the definition's file's, no line of the declaring one.
+    delete declared.span;
+    delete declared.local;
+  };
   let twinClasses: Set<string> | undefined;
   /** The file's language may pass an extension's receiver as a call's first argument (`calls.receiverNeverPassed` unset). */
   let receiverPassed = true;
@@ -2304,7 +2321,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     localClasses = twinClasses ? heldTwinClasses(a, twinClasses) : undefined;
     for (const fn of a.functions) {
       if (fn.localTo) scopeBound.add(`${a.filePath}\u0000${fn.name}\u0000${fn.line}`);
-      if (!nesting?.get(fn)?.parent) add(a.filePath, fn.name, fn, typeKey, strict, flags, undefined, false, undefined, undefined, labelled);
+      if (!nesting?.get(fn)?.parent) {
+        add(a.filePath, fn.name, fn, typeKey, strict, flags, undefined, false, undefined, undefined, labelled);
+        addDeclared(a.filePath, fn.name, fn, typeKey, strict, flags, undefined, labelled);
+      }
       // A nested namesake is a candidate of its own line (a link names a line): its arity is no other scope's overload's.
       else {
         const key = `${a.filePath}\u0000${fn.name}\u0000${fn.line}`;
@@ -2328,6 +2348,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       for (const m of cls.methods) {
         if (defaults?.has(memberSignature(m))) continue;
         add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, enclosed.has(m), outerNames, within.get(m), labelled && !callable?.has(m.name));
+        if (cls.extension) addDeclared(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls, labelled && !callable?.has(m.name));
       }
       const ctor = cls.methods.find((m) => isConstructor(m, cls));
       if (ctor) ctorsOf.set(`${a.filePath}\u0000${cls.name}`, `${cls.name}.${ctor.name}`);
@@ -2336,7 +2357,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // A lone definition is kept only where its arity is checked (`strictArity`) or its labels bind (`bindingLabels`, with
   // parameters stated): a call it cannot accept reaches nothing.
   // …or where it is written inside another method its language keeps local: a bare call outside that method does not reach it.
-  for (const [key, list] of overloads) if (list.length < 2 && !list[0]!.strict && !list[0]!.within && !(list[0]!.labelled && list[0]!.stated)) overloads.delete(key);
+  const lone = (list: readonly Overload[]): boolean => list.length < 2 && !list[0]!.strict && !list[0]!.within && !(list[0]!.labelled && list[0]!.stated);
+  for (const [key, list] of overloads) if (lone(list)) overloads.delete(key);
+  // Two definitions paired with one prototype line name no one body there: neither is that prototype's overload. A group
+  // of prototypes alone holds no body a link can rest on (a header class declaring every method out of line).
+  for (const [key, list] of overloads) {
+    if (!list.some((o) => o.defined)) continue;
+    const claims = new Map<number, number>();
+    for (const o of list) claims.set(o.line, (claims.get(o.line) ?? 0) + 1);
+    const kept = list.filter((o) => !o.defined || claims.get(o.line) === 1);
+    if (kept.every((o) => o.defined) || lone(kept)) overloads.delete(key);
+    else overloads.set(key, kept);
+  }
   if (overloads.size === 0) return touched;
   const unfit = new Set<SymbolLink>();
 
@@ -3200,7 +3232,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // the tie is among its siblings, never the overload holding the call.
         const holder = convertingHolder(link, lines, list);
         if (holder !== undefined) lines = lines.filter((l) => l !== holder);
-        if (!scoped && !lines.includes(link.targetLine)) link.targetLine = Math.min(...lines);
+        // Resting anew, a tie keeps to a body of the group's own file where it holds one: a prototype's (`defined`) is elsewhere.
+        if (!scoped && !lines.includes(link.targetLine)) {
+          const bodies = lines.filter((l) => !list!.some((o) => o.line === l && o.defined));
+          link.targetLine = Math.min(...(bodies.length > 0 ? bodies : lines));
+        }
         if (lines.length === 1) delete link.overloadsFit;
         else {
           link.overloadsFit = lines.length;
@@ -3245,6 +3281,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     } else unfit.add(link);
   }
   if (tiedRedirects.size > 0) restRedirectsWithTheirCall();
+  // A link resting on a prototype (`Overload.defined`) moves to the body its declaration names, a pick or a tie alike.
+  const prototypes = new Map<string, { file: string; line: number }>();
+  for (const [key, list] of overloads) for (const o of list) if (o.defined) prototypes.set(`${key}\u0000${o.line}`, o.defined);
+  if (prototypes.size > 0) {
+    for (const link of touched) {
+      const body = prototypes.get(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
+      if (!body) continue;
+      link.targetFile = body.file;
+      link.targetLine = body.line;
+    }
+  }
   if (unfit.size > 0) {
     // In place, one pass: a spread of a six-figure link list into splice overflows the call stack.
     let kept = 0;

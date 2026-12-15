@@ -65,7 +65,18 @@ function endsDeclaration(text: string, from: number): boolean {
  * a comment, string or preprocessor line skipped). Lines are 1-based.
  */
 export function declarationsWithDefaults(text: string): DefaultedDeclaration[] {
-  const out: DefaultedDeclaration[] = [];
+  return bodylessDeclarations(text, (_name, inner) => inner.includes("="))
+    .filter((d) => d.params.some((p) => p.defaultValue != null && !p.defaultValue.startsWith("=")) && /(?<![=!<>])=(?!=)/.test(d.inner))
+    .map(({ name, line, params }) => ({ name, line, params }));
+}
+
+/**
+ * Every bodyless declaration of `text` whose name and parameter text `wanted` accepts (one linear scan, as
+ * `declarationsWithDefaults`). A statement calling a function (`play(n);` in a body) reads the same: a caller keeps only those
+ * outside every function and class it knows of.
+ */
+export function bodylessDeclarations(text: string, wanted: (name: string, inner: string) => boolean): Array<DefaultedDeclaration & { inner: string }> {
+  const out: Array<DefaultedDeclaration & { inner: string }> = [];
   const n = text.length;
   let line = 1;
   let name = "";
@@ -109,9 +120,9 @@ export function declarationsWithDefaults(text: string): DefaultedDeclaration[] {
     const inner = text.slice(open + 1, k);
     const declared = name;
     name = "";
-    if (!inner.includes("=") || !endsDeclaration(text, i)) continue;
+    if (!wanted(declared, inner) || !endsDeclaration(text, i)) continue;
     const params = splitBracketedArgs(inner).map((p) => cppSpec.parseParam!(p)).filter((p): p is ParamInfo => !!p);
-    if (params.some((p) => p.defaultValue != null && !p.defaultValue.startsWith("=")) && /(?<![=!<>])=(?!=)/.test(inner)) out.push({ name: declared, line: startLine, params });
+    out.push({ name: declared, line: startLine, params, inner });
   }
   return out;
 }

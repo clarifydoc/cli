@@ -11,6 +11,7 @@ import { cppGrpcService } from "../shared/grpc-stubs.js";
 import { isObjcHeader } from "../shared/objc-header.js";
 import { cppHeaderPairsPass } from "./header-pairs.js";
 import { cppDeclaredDefaultsPass } from "./declared-defaults.js";
+import { cppPrototypePairsPass } from "./prototype-pairs.js";
 
 const CPP_BUILTINS: ReadonlySet<string> = new Set<string>([
   ...C_BUILTINS,
@@ -51,5 +52,5 @@ export const cppMeta: LanguagePluginMeta = {
   // The parse states each call's argument count and kinds (`CallInfo.argCount`/`argKinds`); the linker chooses among
   // same-named definitions by them, and a call it cannot count is a tie of them all (`uncountedCallsTie`). No tree-sitter reading, so no call node types.
   calls: { callNodeTypes: new Set<string>(), overloadTypeKey: cppOverloadTypeKey, conversionRanks: true, convertsTo: { basic_string: ["string_view"] }, convertingConstructors: true, convertsAmong: ["boolean", "char", "uchar", "short", "ushort", "int", "uint", "long", "ulong", "float", "double"], signedTwin: { uchar: "char", ushort: "short", uint: "int", ulong: "long" }, placeholderType: (key) => key === "auto" || key.startsWith("decltype"), bracedListType: (written) => /^(?:const\s+)?(?:::)?(?:std::)?initializer_list\s*</.test(written), misfitCheckedParam: (written) => written.trimEnd().endsWith("*"), pointeeConst: cppPointeeConst, templateArgumentKind: cppTemplateArgumentKind, knownForeignType: () => true, hidesInheritedOverloads: true, explicitSpecializations: true, uncountedCallsTie: true },
-  projectPasses: [cppHeaderPairsPass, cppDeclaredDefaultsPass],
+  projectPasses: [cppHeaderPairsPass, cppPrototypePairsPass, cppDeclaredDefaultsPass],
 };
