@@ -179,18 +179,21 @@ const call = (name: string, leafName: string, at: TSNode): PatternCallName => ({
   column: at.startPosition.column,
 });
 
-/** A call's argument list: `value_arguments` in `(…)` (a `[…]` one is a subscript), and whether a closure trails. */
-function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trailing: boolean } | null {
+/**
+ * A call's argument list: `value_arguments` in `(…)` (a `[…]` one is a subscript), whether a closure trails, and how many
+ * do (`load(id) { } failed: { }` passes two).
+ */
+function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trailing: boolean; closures: number } | null {
   const suffix = node.namedChild(1);
   if (!suffix || suffix.type !== "call_suffix") return null;
   let args: TSNode | null = null;
-  let trailing = false;
+  let closures = 0;
   for (let i = 0; i < suffix.namedChildCount; i++) {
     const part = suffix.namedChild(i)!;
     if (part.type === "value_arguments") args ??= part;
-    else if (part.type === "lambda_literal") trailing = true;
+    else if (part.type === "lambda_literal") closures++;
   }
-  return { args, subscript: args?.child(0)?.type === "[", trailing };
+  return { args, subscript: args?.child(0)?.type === "[", trailing: closures > 0, closures };
 }
 
 /** A callee as steps; `"s".f(` and a tuple field `x.0.f(` are receivers the patterns read the bare method on. */
@@ -327,10 +330,12 @@ function returnedType(value: TSNode): TSNode | null | undefined {
  * A function named by its labels (`Referee.award(for:minute:)`, `g(_:)`: one argument of labels and no value) is a
  * reference to it: every parameter's label, `_` included, and as many arguments.
  */
-function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }, node: TSNode): CallArguments {
+function argumentsOf(suffix: { args: TSNode | null; trailing: boolean; closures: number }, node: TSNode): CallArguments {
   const labels: string[] = [];
-  const trailing = suffix.trailing || trailsAfterEffects(node);
-  let count = trailing ? 1 : 0;
+  // Each trailing closure is an argument: the first fills the parameter past the last label, each later one its own label's.
+  const closures = suffix.closures || trailsAfterEffects(node);
+  const trailing = closures > 0;
+  let count = closures;
   const only = suffix.args?.namedChildCount === 1 ? suffix.args.namedChild(0) : null;
   const named = only?.type === "value_argument" && !trailing ? namedChildren(only) : [];
   if (named.length > 0 && named.every((c) => c.type === "value_argument_label")) {
@@ -349,16 +354,16 @@ function argumentsOf(suffix: { args: TSNode | null; trailing: boolean }, node: T
 
 /**
  * `let m = Monitor(center: c) { … }`, `try await wait(of: u) { … }`: the grammar may hang the closure on a call of the
- * call (or of the `try`/`await` expression around it) whose own suffix holds no parentheses; the closure is the call's
- * trailing argument.
+ * call (or of the `try`/`await` expression around it) whose own suffix holds no parentheses; the closures are the call's
+ * trailing arguments, and their number is returned (0: none).
  */
-function trailsAfterEffects(node: TSNode): boolean {
+function trailsAfterEffects(node: TSNode): number {
   let at = node;
   while (at.parent && (at.parent.type === "try_expression" || at.parent.type === "await_expression")) at = at.parent;
   const outer = at.parent;
-  if (outer?.type !== "call_expression" || outer.namedChild(0)?.id !== at.id) return false;
+  if (outer?.type !== "call_expression" || outer.namedChild(0)?.id !== at.id) return 0;
   const suffix = suffixOf(outer);
-  return !!suffix && !suffix.args && suffix.trailing;
+  return suffix && !suffix.args ? suffix.closures : 0;
 }
 
 function calleeName(node: TSNode, text: string): PatternCallName | null {

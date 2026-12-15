@@ -1,5 +1,5 @@
 /**
- * E-658: a call whose argument count no overload of the receiver's own class accepts continues into the supertypes
+ * A call whose argument count no overload of the receiver's own class accepts continues into the supertypes
  * (superclass chain, then interfaces) before it links nothing. Only a call on a receiver of a known type climbs; a language
  * whose name lookup stops at the declaring class (C++) never does.
  */
@@ -321,7 +321,90 @@ describe("the receiver naming the current object and an approximate count climb 
       ].join("\n"),
     }, "swift");
     const links = buildSymbolLinks(a).filter((l) => l.sourceFile === "League/Coach.swift" && l.callName === "self.handle");
-    expect(links.map((l) => `${l.targetFile} ${l.targetSymbol}@${l.targetLine}`)).toEqual(["League/Coach+Bench.swift Coach.handle@2"]);
+    // The class's own member, not a supertype's: the link keeps its strategy.
+    expect(links.map((l) => `${l.targetFile} ${l.targetSymbol}@${l.targetLine} [${l.strategy}]`)).toEqual(["League/Coach+Bench.swift Coach.handle@2 [direct]"]);
+  });
+
+  it("Swift: every trailing closure counts, so a call passing two stays on the class's own method that takes them", async () => {
+    const a = await analyzeAll({
+      "League/Referee.swift": [
+        "class Kickoff {}",
+        "class Referee {",
+        "    func handle(_ a: Int, then: () -> Void) {}",
+        "    func service(_ k: Kickoff, done: () -> Void) {}",
+        "}",
+      ].join("\n"),
+      "League/HeadReferee.swift": [
+        "class HeadReferee: Referee {",
+        "    func handle(_ a: Int, then: () -> Void, other: () -> Void) {}",
+        "    func service(_ k: Kickoff, done: () -> Void, failed: () -> Void) {}",
+        "    func service(_ k: Kickoff, _ a: Int, _ b: Int, _ c: Int) {}",
+        "    func whistle(_ k: Kickoff) {",
+        "        handle(3) { } other: { }",
+        "        self.service(k) { } failed: { }",
+        "        handle(4) { }",
+        "    }",
+        "}",
+      ].join("\n"),
+      "League/Linesman.swift": [
+        "class Linesman {",
+        "    func handle(_ a: Int, then: () -> Void, other: () -> Void) {}",
+        "}",
+      ].join("\n"),
+    }, "swift");
+    const calls = callsFrom(a, "League/HeadReferee.swift", "handle");
+    expect(calls).toContain("6 HeadReferee.handle@2 [direct]");
+    // One trailing closure: two arguments, which only the supertype's method takes.
+    expect(calls).toContain("8 Referee.handle@3 [inheritance]");
+    expect(callsFrom(a, "League/HeadReferee.swift", "service")).toEqual(["7 HeadReferee.service@3 [direct]"]);
+    expect(buildSymbolLinks(a).some((l) => l.targetFile === "League/Linesman.swift")).toBe(false);
+  });
+
+  it("a parameter or local spelled like the current object (`me`, `cls`) never climbs into the caller's supertypes", async () => {
+    const java = await analyzeAll({
+      "league/Club.java": [
+        "package league;",
+        "class Coach {",
+        "    int handle(int a) { return a; }",
+        "}",
+        "class Club extends Coach {",
+        "    int handle(int a, int b, int c) { return a; }",
+        "    int handle(String s, boolean f) { return 0; }",
+        "    int train(Stadium me) { return me.handle(3); }",
+        "    int drill() { Stadium cls = new Stadium(); return cls.handle(5); }",
+        "    int own() { return this.handle(6); }",
+        "}",
+      ].join("\n"),
+      "league/Stadium.java": [
+        "package league;",
+        "class Stadium {",
+        "    int handle(int a) { return a; }",
+        "    int handle(int a, String gate) { return a; }",
+        "}",
+      ].join("\n"),
+    }, "java");
+    const calls = callsFrom(java, "league/Club.java", "handle");
+    expect(calls.filter((c) => /^(?:8|9) Coach\./.test(c))).toEqual([]);
+    expect(calls).toContain("10 Coach.handle@3 [inheritance]");
+    const kotlin = await analyzeAll({
+      "league/Club.kt": [
+        "package league",
+        "open class Coach {",
+        "    fun handle(k: Int): Int = k",
+        "}",
+        "class Club : Coach() {",
+        "    fun handle(a: Int, b: Int, c: Int): Int = a",
+        "    fun handle(name: String, flag: Boolean): Int = 0",
+        "    fun train(me: Stadium): Int = me.handle(3)",
+        "    fun drill(): Int { val cls = Stadium(); return cls.handle(6) }",
+        "}",
+        "class Stadium {",
+        "    fun handle(k: Int): Int = k",
+        "    fun handle(k: Int, gate: String): Int = k",
+        "}",
+      ].join("\n"),
+    }, "kotlin");
+    expect(callsFrom(kotlin, "league/Club.kt", "handle").filter((c) => c.includes("Coach."))).toEqual([]);
   });
 
   it("Kotlin: a bare call in an inner class whose own overloads misfit links no namesake", async () => {

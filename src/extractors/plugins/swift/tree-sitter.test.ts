@@ -285,6 +285,11 @@ describe("Swift reader — an implicit member call (real-repo FP)", () => {
     expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.trailingClosure ?? false])).toEqual([["load", 2, true], ["save", 1, false], ["settle", 2, true], ["Monitor", 2, true]]);
   });
 
+  it("counts every trailing closure, labelled ones after the first too", () => {
+    const fns = readSwift("final class Board {\n    func go() async throws {\n        handle(3) { } other: { }\n        let m = try await Monitor(center: 4) { 5 } done: { 6 }\n        load { } then: { } last: { }\n    }\n}\n").functions;
+    expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.trailingClosure ?? false])).toEqual([["handle", 3, true], ["Monitor", 3, true], ["load", 3, true]]);
+  });
+
   it("reads a function named by its labels as a reference taking every one of them, `_` included", () => {
     const fns = readSwift("final class Match {\n    func run() {\n        play(scorer: Referee.award(for:minute:))\n        pick(Squad.add(_:at:))\n    }\n}\n").functions;
     expect(fns[0]!.calls.map((c) => [c.name, c.argCount, c.argLabels])).toEqual([["play", 1, ["scorer"]], ["Referee.award", 2, ["for", "minute"]], ["pick", 1, undefined], ["Squad.add", 2, ["_", "at"]]]);

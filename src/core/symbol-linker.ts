@@ -2974,9 +2974,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, labels?: readonly FitCall[], pastOwn?: boolean): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
     if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
-    // A direct call through a path climbs only on the receiver naming the current object (`SELF_HEADS`: `this.`, `self.`, `Me.`).
+    // A direct call through a path climbs only on the receiver naming the current object (`SELF_HEADS`: `this.`, `self.`,
+    // `Self.`). A parameter or local of the caller spelled so (`me`, `cls`) is another value, whose class is not this one's.
     const head = link.callName.indexOf(".");
-    if (link.strategy === "direct" && head >= 0 && !SELF_HEADS.has(link.callName.slice(0, head))) return false;
+    if (link.strategy === "direct" && head >= 0) {
+      const word = link.callName.slice(0, head);
+      if (!SELF_HEADS.has(word)) return false;
+      const bound = (fn: FunctionInfo): boolean => fn.params.some((p) => !p.isReceiver && p.name === word) || !!fn.localTypes?.some((l) => l.name === word);
+      if (sitesAt(link.sourceFile, link.sourceLine, link.callName).some((x) => bound(x.fn))) return false;
+    }
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
     if (callsOf(link.targetFile)?.hidesInheritedOverloads) return false;
@@ -2999,11 +3005,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const hit = methodAlongAncestors(ctx, owner, link.targetFile, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => ownGroup(f, sym) || !takes(f, sym));
     if (!hit || (hit.file === link.targetFile && hit.symbol === link.targetSymbol) || !takes(hit.file, hit.symbol)) return false;
     climbed.add(link);
+    // The class's own part in another file (an extension) is no supertype: the link keeps its strategy, as `partElsewhere` does.
+    const ownPart = hit.symbol.slice(0, hit.symbol.lastIndexOf(".")) === owner;
     link.targetFile = hit.file;
     link.targetSymbol = hit.symbol;
     link.targetLine = hit.line;
-    link.strategy = "inheritance";
-    link.relation = relationForStrategy("inheritance");
+    if (!ownPart) {
+      link.strategy = "inheritance";
+      link.relation = relationForStrategy("inheritance");
+    }
     if (link.confidence === "EXTRACTED") link.confidence = "INFERRED";
     return true;
   };
