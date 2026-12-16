@@ -2974,12 +2974,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, labels?: readonly FitCall[], pastOwn?: boolean): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
     if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
-    // A direct call through a path climbs only on the receiver naming the current object (`SELF_HEADS`: `this.`, `self.`,
-    // `Self.`). A parameter or local of the caller spelled so (`me`, `cls`) is another value, whose class is not this one's.
+    // A direct call through a path climbs only on the receiver naming the current object: `this.`, `self.` and what the
+    // language adds (`selfReceivers`). Not `SELF_HEADS`, every language's words at once: `me` or `Self` is a field or
+    // variable of another class elsewhere. A parameter or local of the caller spelled so is another value too.
     const head = link.callName.indexOf(".");
     if (link.strategy === "direct" && head >= 0) {
       const word = link.callName.slice(0, head);
-      if (!SELF_HEADS.has(word)) return false;
+      if (word !== "this" && word !== "self" && !manifestFor(analysisAt.get(link.sourceFile)?.language as Language)?.selfReceivers?.includes(word)) return false;
       const bound = (fn: FunctionInfo): boolean => fn.params.some((p) => !p.isReceiver && p.name === word) || !!fn.localTypes?.some((l) => l.name === word);
       if (sitesAt(link.sourceFile, link.sourceLine, link.callName).some((x) => bound(x.fn))) return false;
     }

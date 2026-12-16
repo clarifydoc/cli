@@ -1946,6 +1946,12 @@ export interface LanguagePluginManifest {
    */
   bindingLabels?: boolean;
   /**
+   * Receiver words besides `this` and `self` that always name the current object or its type (Swift `Self`), never a
+   * field, parameter or variable: a call on one whose argument count no overload of the class takes continues into the
+   * supertypes (`pickOverloads`). Leaf data.
+   */
+  selfReceivers?: readonly string[];
+  /**
    * An extension method (`ParamInfo.isReceiver`) links only from a file that has its declaring file in
    * scope by this language's import rules: the same file, a `using` of its namespace (or `using static`
    * of its class), its own or an enclosing namespace, a project-wide import, an imported project. Needs

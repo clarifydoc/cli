@@ -407,6 +407,51 @@ describe("the receiver naming the current object and an approximate count climb 
     expect(callsFrom(kotlin, "league/Club.kt", "handle").filter((c) => c.includes("Coach."))).toEqual([]);
   });
 
+  it("a field or property spelled like another language's current object (`me`, `Self`) never climbs either", async () => {
+    const java = await analyzeAll({
+      "league/Club.java": [
+        "package league;",
+        "class Coach {",
+        "    int handle(int a) { return a; }",
+        "}",
+        "class Club extends Coach {",
+        "    Stadium me;",
+        "    int handle(int a, int b, int c) { return a; }",
+        "    int handle(String s, boolean f) { return 0; }",
+        "    int train() { return me.handle(3); }",
+        "    int own() { return this.handle(6); }",
+        "}",
+        "class Stadium {",
+        "    int handle(int a) { return a; }",
+        "    int handle(int a, String gate) { return a; }",
+        "}",
+      ].join("\n"),
+    }, "java");
+    const calls = callsFrom(java, "league/Club.java", "handle");
+    expect(calls.filter((c) => c.startsWith("9 Coach."))).toEqual([]);
+    expect(calls).toContain("10 Coach.handle@3 [inheritance]");
+    const csharp = await analyzeAll({
+      "League/Club.cs": [
+        "namespace League {",
+        "  class Coach { public int Handle(int a) => a; }",
+        "  class Club : Coach {",
+        "    public Stadium Self { get; set; }",
+        "    public Stadium Me;",
+        "    public int Handle(int a, int b, int c) => a;",
+        "    public int Handle(string s, bool f) => 0;",
+        "    public int Train() => Self.Handle(3);",
+        "    public int Drill() => Me.Handle(3);",
+        "    public int Own() => this.Handle(6);",
+        "  }",
+        "  class Stadium { public int Handle(int a) => a; public int Handle(int a, string gate) => a; }",
+        "}",
+      ].join("\n"),
+    }, "csharp");
+    const cs = callsFrom(csharp, "League/Club.cs", "Handle");
+    expect(cs.filter((c) => /^(?:8|9) Coach\./.test(c))).toEqual([]);
+    expect(cs).toContain("10 Coach.Handle@2 [inheritance]");
+  });
+
   it("Kotlin: a bare call in an inner class whose own overloads misfit links no namesake", async () => {
     const a = await analyzeAll({
       "league/Club.kt": [
