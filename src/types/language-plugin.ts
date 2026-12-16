@@ -1519,6 +1519,13 @@ export interface CallExtractionHooks {
    * file's own function wins (`classifyCalls` step 1: Python's later `def` rebinds the import).
    */
   importsBindOverOwnFunctions?: boolean;
+  /**
+   * With `importsBindOverOwnFunctions`: whether the language refuses an argument of the kind `kind` (an `overloadTypeKey` key
+   * or `null`) where a parameter is written `paramType`, as far as its own rules say (Kotlin: `null` for a type without `?`,
+   * a `Double` for a `Float`); undefined leaves it to the widenings and supertypes core knows. Read only to tell whether an
+   * explicit import can take a call.
+   */
+  refusesArgument?(kind: string, paramType: string): boolean | undefined;
 }
 
 /**

@@ -6,7 +6,7 @@ import { genericResolveCallName } from "../../shared/call-graph.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
-import { javaArgKinds, javaOverloadTypeKey, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey } from "./arg-kinds.js";
+import { javaArgKinds, javaOverloadTypeKey, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
 
 /**
  * Resolve the qualified call name for both JVM grammars.
@@ -344,6 +344,7 @@ export const kotlinCallHooks: CallExtractionHooks = {
   receiverNeverPassed: true,
   // An explicit import outranks the package's own top-level functions, the file's included.
   importsBindOverOwnFunctions: true,
+  refusesArgument: kotlinRefusesArgument,
   // No nested scopes: Kotlin lambdas and anonymous functions have no symbol
   // of their own (`list.forEach { repo.save(it) }` is the enclosing
   // function's call), and the plugin extracts no local `fun`s or

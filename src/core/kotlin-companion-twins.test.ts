@@ -281,3 +281,156 @@ fun wash(): Int {
     }
   });
 });
+
+describe("Kotlin explicit import whose function cannot take the argument's kind", () => {
+  const TOOLS = `package com.example.garage
+
+typealias Paint = String
+
+class Car(val plate: String)
+
+fun polish(coats: Int): Int = coats
+fun wax(paint: Paint): Int = 1
+fun park(car: Car): Int = 1
+fun rinse(litres: Double): Int = 1
+fun score(goals: Int?): Int = 1
+fun kick(times: Int = 1, after: () -> Unit): Int = 1
+fun tow(car: Car): Int = 1
+`;
+  /** Scans a league file that imports every function of `TOOLS` and declares its own, and gives the calls of `work` as `call -> file:line`. */
+  const work = async (own: string, body: string, more: Record<string, string> = {}, imports = "") => {
+    const head = `package com.example.league
+
+import com.example.garage.polish
+import com.example.garage.wax
+import com.example.garage.park
+import com.example.garage.rinse
+import com.example.garage.score
+import com.example.garage.kick
+import com.example.garage.tow
+${imports}
+`;
+    const text = `${head}${own}\n${body}`;
+    const lines = text.split("\n");
+    const scan = await scanFiles({
+      "build.gradle.kts": BUILD,
+      "src/main/kotlin/com/example/garage/Tools.kt": TOOLS,
+      "src/main/kotlin/com/example/league/Garage.kt": text,
+      ...more,
+    });
+    try {
+      return scan.summary
+        .symbolLinks!.filter((l) => l.sourceSymbol.split(".").pop() === "work" && l.strategy !== "reference")
+        .map((l) => {
+          const file = l.targetFile.split("/").pop()!;
+          const at = file === "Garage.kt" ? lines[l.targetLine - 1] : (more[l.targetFile] ?? TOOLS).split("\n")[l.targetLine - 1];
+          return `${lines[l.sourceLine - 1]!.trim()} -> ${file}: ${at!.trim().replace(/ = .*$/, "")} ${l.confidence}`;
+        });
+    } finally {
+      await scan.done();
+    }
+  };
+
+  it("gives way to the file's own function, and keeps every call it can take", async () => {
+    const rows = await work(
+      `class Player(val goals: Int)
+fun polish(car: String): Int = 1
+fun park(player: Player): Int = 1
+fun rinse(litres: Int): Int = 1
+fun score(goals: String): Int = 1
+fun kick(label: String): Int = 1
+`,
+      `fun work(car: String, coats: Int, player: Player) {
+    polish("estate")
+    polish(3)
+    park(player)
+    rinse(2)
+    rinse(2.5)
+    score("three")
+    score(null)
+    kick("off")
+    kick { }
+}
+fun workOn() {}
+`,
+    );
+    expect(rows).toEqual([
+      'polish("estate") -> Garage.kt: fun polish(car: String): Int EXTRACTED',
+      "polish(3) -> Tools.kt: fun polish(coats: Int): Int EXTRACTED",
+      "park(player) -> Garage.kt: fun park(player: Player): Int EXTRACTED",
+      "rinse(2) -> Garage.kt: fun rinse(litres: Int): Int EXTRACTED",
+      "rinse(2.5) -> Tools.kt: fun rinse(litres: Double): Int EXTRACTED",
+      'score("three") -> Garage.kt: fun score(goals: String): Int EXTRACTED',
+      "score(null) -> Tools.kt: fun score(goals: Int?): Int EXTRACTED",
+      'kick("off") -> Garage.kt: fun kick(label: String): Int EXTRACTED',
+      "kick { } -> Tools.kt: fun kick(times: Int EXTRACTED",
+    ]);
+  });
+
+  it("an argument of an unknown or narrowed type refuses nothing: the import keeps the call", async () => {
+    const rows = await work(
+      "fun polish(car: String): Int = 1\nfun wax(coats: Int): Int = 1\nfun score(goals: String): Int = 1\n",
+      `fun work(any: Any, car: String) {
+    if (any is Int) polish(any)
+    score(car.length)
+    wax("red")
+    wax(3)
+}
+`,
+    );
+    // The alias `Paint` is a `String`.
+    expect(rows).toEqual([
+      "if (any is Int) polish(any) -> Tools.kt: fun polish(coats: Int): Int EXTRACTED",
+      "score(car.length) -> Tools.kt: fun score(goals: Int?): Int EXTRACTED",
+      'wax("red") -> Tools.kt: fun wax(paint: Paint): Int EXTRACTED',
+      "wax(3) -> Garage.kt: fun wax(coats: Int): Int EXTRACTED",
+    ]);
+  });
+
+  it("a lambda's parameter is its own variable, not the function's parameter of the name", async () => {
+    const own = "fun polish(car: String): Int = 1\n";
+    expect(await work(own, "fun work(item: String) {\n    listOf(1).forEach { item: Int -> polish(item) }\n}\n")).toEqual([
+      "listOf(1).forEach { item: Int -> polish(item) } -> Tools.kt: fun polish(coats: Int): Int EXTRACTED",
+    ]);
+  });
+
+  it("two classes of one name in two packages are two types, unless one extends the other", async () => {
+    expect(await work("class Car(val name: String)\nfun park(car: Car): Int = 1\n", "fun work(car: Car) {\n    park(car)\n}\n")).toEqual(["park(car) -> Garage.kt: fun park(car: Car): Int EXTRACTED"]);
+    expect(await work("class Car(plate: String) : com.example.garage.Car(plate)\nfun tow(plate: String): Int = 1\n", "fun work(car: Car) {\n    tow(car)\n}\n")).toEqual(["tow(car) -> Tools.kt: fun tow(car: Car): Int EXTRACTED"]);
+  });
+
+  it("the imported package's file that takes the call wins, then the class's member, then the caller's package", async () => {
+    const more = {
+      "src/main/kotlin/com/example/garage/Fold.kt": "package com.example.garage\n\nfun fold(size: Int): Int = 1\nfun scrub(size: Int): Int = 1\nfun save(size: Int): Int = 1\n",
+      "src/main/kotlin/com/example/garage/Unfold.kt": "package com.example.garage\n\nfun fold(label: String): Int = 1\n",
+      "src/main/kotlin/com/example/league/Beside.kt": "package com.example.league\n\nfun scrub(label: String): Int = 1\n",
+    };
+    const imports = "import com.example.garage.fold\nimport com.example.garage.scrub\nimport com.example.garage.save\n";
+    expect(
+      await work(
+        "fun fold(on: Boolean): Int = 1\n",
+        'class Bay {\n    fun save(): Int = 1\n    fun work() {\n        fold("map")\n        fold(3)\n        fold(true)\n        scrub("floor")\n        save()\n        save(2)\n    }\n}\n',
+        more,
+        imports,
+      ),
+    ).toEqual([
+      'fold("map") -> Unfold.kt: fun fold(label: String): Int EXTRACTED',
+      "fold(3) -> Fold.kt: fun fold(size: Int): Int EXTRACTED",
+      "fold(true) -> Garage.kt: fun fold(on: Boolean): Int EXTRACTED",
+      'scrub("floor") -> Beside.kt: fun scrub(label: String): Int EXTRACTED',
+      "save() -> Garage.kt: fun save(): Int EXTRACTED",
+      "save(2) -> Fold.kt: fun save(size: Int): Int EXTRACTED",
+    ]);
+  });
+
+  it("a capitalised function of a project package named like a library's root (`io.`) is the one its import names", async () => {
+    const more = { "src/main/kotlin/io/example/stadium/Crest.kt": "package io.example.stadium\n\nfun Crest(size: Int) {}\n" };
+    expect(await work("", "fun work() {\n    Crest(3)\n}\n", more, "import io.example.stadium.Crest\n")).toEqual(["Crest(3) -> Crest.kt: fun Crest(size: Int) {} EXTRACTED"]);
+  });
+
+  it("a library import keeps the call, unless the file's own function plainly takes a class only the project knows", async () => {
+    const own = "class Player(val goals: Int)\nfun best(a: Player, b: Player): Player = a\nfun whistle(ms: Long) {}\n";
+    const imports = "import org.thirdparty.best\nimport org.thirdparty.whistle\n";
+    expect(await work(own, "fun work(a: Player, b: Player) {\n    best(a, b)\n    best(1, 2)\n    whistle(1)\n}\n", {}, imports)).toEqual(["best(a, b) -> Garage.kt: fun best(a: Player, b: Player): Player INFERRED"]);
+  });
+});

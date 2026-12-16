@@ -33,7 +33,7 @@ import {
   type ValueFlowFact,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
-import type { ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
+import type { CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classesOpenAt } from "./class-nesting.js";
@@ -53,7 +53,7 @@ import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameT
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, BRACED_LIST, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -4831,6 +4831,8 @@ interface LinkContext {
   packageTestMemo?: Map<string, boolean>;
   /** Files of one declared package (sub-project + language + package), built on first use by `packageScope` languages. */
   samePackageIndex?: Map<string, string[]>;
+  /** Every package a project file declares (`FileAnalysis.packageName`), built on first use. */
+  packageNames?: Set<string>;
   /** Files per directory (with trailing `/`), built on first use by `directoryScope` languages. */
   directoryFiles?: Map<string, string[]>;
   /** `FileAnalysis.projectGlobals` by sub-project, language and (folded) name, built on first use. */
@@ -9315,23 +9317,232 @@ function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: Call
   return member ? { ...found, callName: call.name } : link;
 }
 
+/** The overloads a file declares under `symbol`: its functions of the name, or a class's methods (`Tools.polish`). */
+function overloadsSpelled(ctx: LinkContext, file: string, symbol: string): readonly FunctionInfo[] {
+  const at = ctx.analysisAt.get(file);
+  if (!at) return [];
+  const named = functionsNamed(ctx, at).get(symbol);
+  const dot = symbol.lastIndexOf(".");
+  if (named || dot <= 0) return named ?? [];
+  return ctx.classAt.get(memberKey(file, symbol.slice(0, dot)))?.methods.filter((m) => m.name === symbol.slice(dot + 1)) ?? [];
+}
+
+/** The module a file's import of the function `name` takes it from, and the name it has there. */
+function importedFrom(imp: ImportInfo, name: string): { module: string; exported: string } {
+  const exported = ownValue(imp.aliases, name) ?? name;
+  const suffix = `.${exported}`;
+  return { module: imp.inScope?.module ?? (imp.source.endsWith(suffix) ? imp.source.slice(0, -suffix.length) : imp.source), exported };
+}
+
+/** Whether `path` is a package a project file declares, or a path below one. */
+function underProjectPackage(ctx: LinkContext, path: string): boolean {
+  const packages = (ctx.packageNames ??= new Set(ctx.analyses.flatMap((a) => (a.packageName ? [a.packageName] : []))));
+  for (let end = path.length; end > 0; end = path.lastIndexOf(".", end - 1)) if (packages.has(path.slice(0, end))) return true;
+  return false;
+}
+
+/** Whether the file names the library type `name`: one the language gives every file, or one an import spells from outside the project's packages. */
+function namesLibraryType(ctx: LinkContext, analysis: FileAnalysis, name: string): boolean {
+  const spelled = analysis.imports.find((i) => !i.glob && i.specifiers.includes(name));
+  if (spelled) return ownValue(spelled.aliases, name) === undefined && !underProjectPackage(ctx, spelled.source);
+  return manifestFor(analysis.language as Language)?.defaultImportedClasses?.has(name) === true;
+}
+
+/**
+ * A written type as an argument's fit reads it: the key the plugin folds it to, through the project's type aliases (the
+ * marker `typealias` on the class an alias is stated as), with the type an alias stands for as written. Null where the key
+ * says nothing: a type parameter, a name several declarations read apart, a name neither the project nor an import declares.
+ */
+function statedType(ctx: LinkContext, file: string, written: string, typeKey: (t: string) => string): { key: string; written: string; file: string } | null {
+  let nullable = false;
+  for (let hop = 0; hop < MAX_RESULT_DEPTH; hop++) {
+    if (declaredTypeParameter(ctx, file, written)) return null;
+    const key = typeKey(written);
+    const declaring = ctx.classFiles.get(typeHeadName(plainParamType(written))) ?? [];
+    nullable ||= /\?\s*$/.test(written);
+    if (declaring.length === 0) {
+      const at = ctx.analysisAt.get(file);
+      const known = key.startsWith("->") || key === "object" || isValueKey(key) || (!!at && namesLibraryType(ctx, at, key));
+      return known ? { key, written: nullable ? `${plainParamType(written)}?` : written, file } : null;
+    }
+    // A project class sharing the name of a value type (`class Character`) is not that value.
+    if (isValueKey(key) || key === "object" || key.startsWith("->")) return null;
+    const aliases = declaring.filter((f) => hasMarker(ctx.classAt.get(memberKey(f, key)) ?? {}, "typealias"));
+    if (aliases.length === 0) return { key, written: nullable ? `${plainParamType(written)}?` : written, file };
+    const target = declaring.length === 1 ? ctx.classAt.get(memberKey(aliases[0]!, key))?.extends : undefined;
+    if (!target) return null;
+    written = target;
+    file = aliases[0]!;
+  }
+  return null;
+}
+
+/** The declared path (`com.example.league.Car`) of the project class a file means by `name`: the one an import spells, else its package's own; null where neither says. */
+function classPathSeenFrom(ctx: LinkContext, file: string, name: string): string | null {
+  const at = ctx.analysisAt.get(file);
+  if (!at?.packageName) return null;
+  const imp = at.imports.find((i) => !i.glob && i.specifiers.includes(name));
+  if (imp) return ownValue(imp.aliases, name) === undefined ? spelledPath(imp, name) : null;
+  const beside = (ctx.classFiles.get(name) ?? []).filter((f) => ctx.analysisAt.get(f)?.packageName === at.packageName);
+  return beside.length === 1 ? declaredPathOf(ctx.analysisAt.get(beside[0]!), name) : null;
+}
+
+/** A call's arguments as `passes` weighs them: each one's kind, and whether the calling file itself spells its type. */
+interface PassedArguments { kinds: Array<{ kind: string; own: boolean }>; file: string; language: string; calls: CallExtractionHooks; types: TypeHierarchy }
+
+/** What a bare call passes, its variables typed as the overload pass types them. Null where the call states no kinds. */
+function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, calls: CallExtractionHooks): PassedArguments | null {
+  const typeKey = calls.overloadTypeKey;
+  const callable = call.argKinds?.length && typeKey ? findEnclosingCallable(ctx, analysis, sourceSymbol) : null;
+  if (!callable || !typeKey) return null;
+  const file = analysis.filePath;
+  const declared = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const isClass = (t: string): boolean => declared.ancestors(t) !== null;
+  const at = { fn: callable, cls: ctx.classAt.get(memberKey(file, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
+  const kinds = call.argKinds!.map((arg) => {
+    if (!arg.startsWith("@")) return { kind: arg, own: true };
+    const kind = variableKind(arg.slice(1), at, typeKey, isClass);
+    return kind !== "?" ? { kind, own: true } : { kind: variableKind(arg.slice(1), at, typeKey, isClass, inheritedFieldOf(ctx, file)), own: false };
+  });
+  const types: TypeHierarchy = {
+    ...declared,
+    ...(calls.valueSupertypes ? { valueSupertypes: (k: string) => calls.valueSupertypes!(k) } : {}),
+    ...(calls.libraryAncestors ? { libraryAncestors: (k: string) => calls.libraryAncestors!(k) } : {}),
+  };
+  return { kinds, file, language: analysis.language, calls, types };
+}
+
+/**
+ * How one argument meets a parameter of a function `file` declares: `false` where it plainly cannot be passed, `true` where
+ * it plainly can, undefined where either type is unknown. A variable of a wider type than the parameter (`Any`, a base
+ * class) may have been narrowed by a test before the call, so it is unknown, never refused.
+ */
+function argumentMeets(ctx: LinkContext, passed: PassedArguments, i: number, param: ParamInfo, file: string): boolean | undefined {
+  const { kind, own } = passed.kinds[i]!;
+  const typeKey = passed.calls.overloadTypeKey!;
+  if (!param.type || kind === "?" || isDeferredKind(kind)) return undefined;
+  const want = statedType(ctx, file, param.type, typeKey);
+  if (!want) return undefined;
+  if (kind === "null" && ctx.languageOf.get(file) !== passed.language) return undefined;
+  const literal = kind === "null" || kind.startsWith("->") || isValueKey(kind);
+  const have = literal ? { key: kind } : own ? statedType(ctx, passed.file, kind, typeKey) : passed.types.ancestors(kind) ? { key: kind } : null;
+  if (!have) return undefined;
+  const refused = passed.calls.refusesArgument?.(have.key, want.written);
+  if (refused !== undefined) return !refused;
+  const { types } = passed;
+  const fit = argFit(have.key, want.key, types);
+  const up = types.ancestors(have.key);
+  if (up && types.ancestors(want.key)) {
+    if (have.key === want.key) {
+      // Two classes of one name in two packages are two types, unless the one extends the other.
+      const [a, b] = [own ? classPathSeenFrom(ctx, passed.file, have.key) : null, want.written.includes(".") ? null : classPathSeenFrom(ctx, want.file, want.key)];
+      return a && b && a !== b ? (up.names.has(have.key) ? undefined : false) : true;
+    }
+    if (fit >= 2) return true;
+    // A library supertype is never a subtype of a project class, so one the class's file names as such leaves the class refused.
+    const [holder, ...others] = ctx.classFiles.get(have.key) ?? [];
+    const at = holder && others.length === 0 ? ctx.analysisAt.get(holder) : undefined;
+    const decl = holder ? ctx.classAt.get(memberKey(holder, have.key)) : undefined;
+    const byPath = (n: string): boolean => [decl?.extends, ...(decl?.implements ?? [])].some((t) => !!t && t.replace(/<.*$/s, "").endsWith(`.${n}`) && !underProjectPackage(ctx, t.replace(/<.*$/s, "")));
+    const placed = [...up.names].every((n) => types.ancestors(n) !== null || (!!at && (namesLibraryType(ctx, at, n) || byPath(n))));
+    return placed && argFit(want.key, have.key, types) < 2 ? false : undefined;
+  }
+  if (fit > 0) return fit >= 2 ? true : undefined;
+  if (!literal && argFit(want.key, have.key, types) > 0) return undefined;
+  // An enum has library supertypes its declaration does not write.
+  if (up && !isValueKey(want.key) && ctx.classFiles.get(have.key)?.some((f) => ctx.classAt.get(memberKey(f, have.key))?.kind === "enum")) return undefined;
+  return false;
+}
+
+/**
+ * Whether a bare call can be a call of `fn`: its arity takes the argument count, and no argument's kind is one its
+ * parameter refuses (`argumentMeets`). A lambda written last may trail the call, where it fills the last parameter.
+ */
+function takesCall(ctx: LinkContext, fn: FunctionInfo, file: string, count: number, passed: PassedArguments | null): boolean {
+  const params = fn.params.filter((p) => !p.isReceiver);
+  const { min, max } = arityOf(params, fn.variadic);
+  if (count < min || count > max) return false;
+  if (!passed || passed.kinds.length !== count) return true;
+  const rest = params.findIndex((p) => p.variadic);
+  const meets = (i: number, p: ParamInfo | undefined): boolean =>
+    !p || argumentMeets(ctx, passed, i, p.variadic && p.type ? { ...p, type: p.type.replace(/(?:\[\]|\*|\.\.\.)$/, "") } : p, file) !== false;
+  return passed.kinds.every(({ kind }, i) =>
+    meets(i, rest >= 0 && i >= rest ? params[rest] : params[i]) || (i === count - 1 && kind.startsWith("->") && meets(i, params[params.length - 1])));
+}
+
 /**
  * An explicit import that outranks the file's own top-level function (`calls.importsBindOverOwnFunctions`) binds only a
- * bare call it can take: where the imported file's functions of the name all refuse the argument count and one of the
- * file's own takes it, the lookup goes on to the package, and the file's own function is the call's. Otherwise `link`.
+ * bare call it can take. Where every function the import names refuses the call (`takesCall`: the argument count, or an
+ * argument's kind; an unknown kind refuses nothing), the lookup goes on: a member of the caller's class, the file's own
+ * function, then its package's. Of several files of the imported package declaring the name, the one that takes the call is
+ * the import's. An import from outside the project states no signature and keeps the call, unless `ownOverLibraryImport`
+ * says otherwise. Otherwise `link`.
  */
-function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext, link: SymbolLink): SymbolLink {
-  if (call.kind !== "cross-file" || call.name.includes(".") || link.targetFile === sourceFile || link.targetSymbol.includes(".")) return link;
-  const n = call.argCount;
-  if (n === undefined || call.argCountApproximate || !pluginFor(analysis.language as Language)?.calls?.importsBindOverOwnFunctions) return link;
-  const takes = (fn: FunctionInfo): boolean => {
-    const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver), fn.variadic);
-    return n >= min && n <= max;
-  };
-  const theirs = ctx.analysisAt.get(link.targetFile)?.functions.filter((f) => f.name === link.targetSymbol) ?? [];
-  const own = theirs.length > 0 && !theirs.some(takes) ? analysis.functions.find((f) => f.name === call.name && takes(f)) : undefined;
-  if (!own) return link;
-  return { ...callLink(sourceFile, sourceSymbol, call, { file: sourceFile, symbol: own.name, line: own.line }, "EXTRACTED", "direct"), ...(call.column !== undefined ? { sourceColumn: call.column } : {}) };
+function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext, link: SymbolLink | null): SymbolLink | null {
+  if (call.kind !== "cross-file" || call.name.includes(".") || link?.targetFile === sourceFile) return link;
+  const calls = pluginFor(analysis.language as Language)?.calls;
+  const count = call.argCount;
+  if (!calls?.importsBindOverOwnFunctions || count === undefined || call.argCountApproximate) return link;
+  const linkTo = (file: string, symbol: string, line: number, confidence: Confidence, strategy: SymbolLinkStrategy): SymbolLink =>
+    ({ ...callLink(sourceFile, sourceSymbol, call, { file, symbol, line }, confidence, strategy), ...(call.column !== undefined ? { sourceColumn: call.column } : {}) });
+  const binders = analysis.imports.filter((i) => !i.glob && !i.isNamespace && i.specifiers.includes(call.name));
+  const imported = new Map<string, { file: string; symbol: string }>();
+  for (const imp of binders) {
+    const { module, exported } = importedFrom(imp, call.name);
+    for (const hit of moduleMembers(ctx, analysis, module, sourceFile, exported)) if (hit.file !== sourceFile) imported.set(`${hit.file}\0${hit.def.name}`, { file: hit.file, symbol: hit.def.name });
+  }
+  const passed = passedArguments(ctx, analysis, sourceSymbol, call, calls);
+  if (link && !imported.has(`${link.targetFile}\0${link.targetSymbol}`)) {
+    // A member the import does not name was reached another way (a receiver, a supertype).
+    if (link.targetSymbol.includes(".")) return link;
+    imported.set(`${link.targetFile}\0${link.targetSymbol}`, { file: link.targetFile, symbol: link.targetSymbol });
+  }
+  if (imported.size === 0) return ownOverLibraryImport(ctx, analysis, call, binders, passed, linkTo);
+  /** The first overload of a symbol that takes the call; null where none does. */
+  const taker = (file: string, symbol: string): FunctionInfo | null =>
+    overloadsSpelled(ctx, file, symbol).find((fn) => (file === sourceFile || fn.visibility !== "private") && takesCall(ctx, fn, file, count, passed)) ?? null;
+  if (link && taker(link.targetFile, link.targetSymbol)) return link;
+  const hits = [...imported.values()];
+  // A class, a value: what the import names is no function these parameters describe.
+  if (hits.some((h) => overloadsSpelled(ctx, h.file, h.symbol).length === 0)) return link;
+  const takers = hits.flatMap((h) => { const fn = taker(h.file, h.symbol); return fn ? [{ ...h, line: fn.line }] : []; });
+  if (takers.length > 0) return takers.length === 1 ? linkTo(takers[0]!.file, takers[0]!.symbol, takers[0]!.line, "EXTRACTED", "import-file") : link;
+  const consumer = callerClass(ctx, analysis, sourceSymbol, call.line);
+  const member = consumer ? findMethodInClass(ctx, consumer, sourceFile, call.name, sourceFile) : null;
+  const beside = directoryFunction(ctx, analysis, sourceFile, call.name);
+  for (const at of [member, { file: sourceFile, symbol: call.name }, beside && { file: beside.file, symbol: beside.def.name }]) {
+    const fn = at && taker(at.file, at.symbol);
+    if (fn) return linkTo(at.file, at.symbol, fn.line, "EXTRACTED", at === member && at.file !== sourceFile ? "inheritance" : "direct");
+  }
+  return link;
+}
+
+/**
+ * A call under an explicit import of a library's function (`import kotlin.math.max`), whose signature nothing here states:
+ * the import keeps it, unless an argument is a class of the project with no library supertype and the file's own function of
+ * the name plainly takes every argument (`max(a, b)` of two `Player`s beside `fun max(a: Player, b: Player)`). No library
+ * names that class, so only a library function taking anything could be meant: the file's own is the call's, INFERRED.
+ */
+function ownOverLibraryImport(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  call: CallInfo,
+  binders: readonly ImportInfo[],
+  passed: PassedArguments | null,
+  linkTo: (file: string, symbol: string, line: number, confidence: Confidence, strategy: SymbolLinkStrategy) => SymbolLink,
+): SymbolLink | null {
+  const own = passed ? functionsNamed(ctx, analysis).get(call.name) : undefined;
+  if (!own || !passed || binders.length === 0 || binders.some((i) => underProjectPackage(ctx, importedFrom(i, call.name).module))) return null;
+  const projectOnly = passed.kinds.some(({ kind }) => {
+    const declaring = ctx.classFiles.get(kind) ?? [];
+    return declaring.length > 0 && passed.types.ancestors(kind)?.closed === true && declaring.every((f) => ctx.classAt.get(memberKey(f, kind))?.kind === "class");
+  });
+  if (!projectOnly) return null;
+  const fn = own.find((f) => {
+    const params = f.params.filter((p) => !p.isReceiver);
+    return params.length === passed.kinds.length && params.every((p, i) => !p.variadic && argumentMeets(ctx, passed, i, p, analysis.filePath) === true);
+  });
+  return fn ? linkTo(analysis.filePath, call.name, fn.line, "INFERRED", "direct") : null;
 }
 
 function resolveCallUnscoped(
@@ -9344,7 +9555,7 @@ function resolveCallUnscoped(
   reference = false,
 ): SymbolLink | null {
   let link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, call, analysis, ctx, reference);
-  if (link && !reference) link = ownOverUnfitImport(sourceFile, sourceSymbol, call, analysis, ctx, link);
+  if (!reference) link = ownOverUnfitImport(sourceFile, sourceSymbol, call, analysis, ctx, link);
   if (!link && !reference) link = throughNamespaceByBareName(sourceFile, sourceSymbol, call, analysis, ctx);
   // A struct literal (`User{...}`) only ever builds a type: a function or method of that name (the enclosing
   // `Client.User()` itself) is no target. The class lookup a `new` takes is asked instead, or nothing links.

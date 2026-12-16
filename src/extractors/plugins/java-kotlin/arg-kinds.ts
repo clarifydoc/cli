@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 
 /**
@@ -21,6 +22,9 @@ const VALUE_KEYS: Readonly<Record<string, string>> = {
   String: "string",
   Object: "object", Any: "object",
 };
+
+/** The keys that are one value type each (the top type is none). */
+const VALUE_KEY_NAMES: ReadonlySet<string> = new Set(Object.values(VALUE_KEYS).filter((k) => k !== "object"));
 
 /**
  * The JDK's functional interfaces by result: `Runnable` and the consumers
@@ -75,11 +79,25 @@ export function kotlinOverloadTypeKey(type: string): string {
   if (/^->/.test(type)) return type;
   const fnType = /^\(?\s*(?:suspend\s+)?(?:[\w.<>?]+\.)?\(([^()]*)\)\s*->\s*(.+?)\)?\??$/s.exec(type.trim());
   if (fnType) {
-    const params = fnType[1]!.trim() ? fnType[1]!.split(",").length : 0;
+    const params = fnType[1]!.trim() ? splitTopLevel(fnType[1]!, { brackets: "()[]<>", quotes: "" }).length : 0;
     return `->${params}:${fnType[2]!.trim() === "Unit" ? "void" : "value"}`;
   }
   if (simpleType(type) === "Unit") return "?";
   return javaOverloadTypeKey(type);
+}
+
+/** The keys an `Int` may be passed as: the same type, and what an integer literal adapts to (the kinds do not tell a literal from a variable). */
+const KOTLIN_INT_TARGETS: ReadonlySet<string> = new Set(["int", "long", "short", "byte"]);
+
+/**
+ * Kotlin's own say on an argument (`calls.refusesArgument`): `null` goes only where the type is written nullable, and no
+ * number widens (a `Long` is never an `Int`'s `Double`), only an integer literal adapts. Undefined for anything else.
+ */
+export function kotlinRefusesArgument(kind: string, paramType: string): boolean | undefined {
+  if (kind === "null") return !/\?\s*$/.test(paramType);
+  const want = kotlinOverloadTypeKey(paramType);
+  if (!VALUE_KEY_NAMES.has(kind) || !VALUE_KEY_NAMES.has(want)) return undefined;
+  return kind === "int" ? !KOTLIN_INT_TARGETS.has(want) : kind !== want;
 }
 
 /** A Java numeric literal's key: `1L` → long, `2f` → float, `2.0` → double. */
@@ -393,13 +411,25 @@ export function typeVariableArgs(
   const argKind = language === "java" ? javaArgKind : kotlinArgKind;
   const known = new Map<string, string>();
   for (const p of params) if (!p.isReceiver) known.set(p.name, p.type ? typeKey(p.type) : "?");
-  const declare = (name: string | undefined, type: string | undefined | null, init?: Node | null): void => {
-    if (!name || known.has(name)) return;
-    if (type && type !== "var") known.set(name, typeKey(type));
-    else {
-      const k = init ? argKind(init) : "?";
-      known.set(name, k.startsWith("@") ? "?" : k);
+  // Kotlin: a name declared again (a lambda's parameter, a `val` of another block) is another variable inside its own scope.
+  const again = new Map<string, Array<{ key: string; at: Node; scope: Node }>>();
+  const declare = (name: string | undefined, type: string | undefined | null, init?: Node | null, at?: Node): void => {
+    if (!name || (known.has(name) && !at)) return;
+    const k = type && type !== "var" ? typeKey(type) : init ? argKind(init) : "?";
+    const key = k.startsWith("@") ? "?" : k;
+    if (!known.has(name)) known.set(name, key);
+    if (at) (again.get(name) ?? again.set(name, []).get(name)!).push({ key, at, scope: kotlinScopeOf(at, body) });
+  };
+  const keyAt = (name: string, call: { line: number; column?: number }): string | undefined => {
+    // The innermost scope around the call that declares the name before it: the last one entered, its last declaration.
+    let found: { key: string; scope: Node } | undefined;
+    for (const d of again.get(name) ?? []) {
+      if (call.column === undefined || !precedes(d.at.startPosition, call) || !precedes(d.scope.startPosition, call) || precedes(d.scope.endPosition, call)) continue;
+      if (!found || d.scope.startIndex >= found.scope.startIndex) found = d;
     }
+    if (found) return found.key;
+    const param = params.find((p) => p.name === name && !p.isReceiver);
+    return param?.type ? typeKey(param.type) : known.get(name);
   };
   const visit = (n: Node): void => {
     switch (n.type) {
@@ -428,20 +458,20 @@ export function typeVariableArgs(
         const name = decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text;
         const type = decl?.namedChildren.find((c) => c.type !== "simple_identifier")?.text;
         const eq = n.children.findIndex((c) => c.type === "=");
-        declare(name, type, eq >= 0 ? n.children[eq + 1] : null);
+        declare(name, type, eq >= 0 ? n.children[eq + 1] : null, language === "kotlin" ? n : undefined);
         break;
       }
       case "lambda_parameters":
         for (const p of n.namedChildren) {
           const name = p.namedChildren.find((c) => c.type === "simple_identifier")?.text;
           const type = p.namedChildren.find((c) => c.type !== "simple_identifier")?.text;
-          declare(name, type);
+          declare(name, type, null, p);
         }
         break;
       case "for_statement":
         if (language === "kotlin") {
           const decl = n.namedChildren.find((c) => c.type === "variable_declaration");
-          declare(decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text, decl?.namedChildren.find((c) => c.type !== "simple_identifier")?.text);
+          declare(decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text, decl?.namedChildren.find((c) => c.type !== "simple_identifier")?.text, null, decl);
         }
         break;
     }
@@ -450,6 +480,21 @@ export function typeVariableArgs(
   visit(body);
   for (const c of calls) {
     if (!c.argKinds?.some((k) => k.startsWith("@"))) continue;
-    c.argKinds = c.argKinds.map((k) => (k.startsWith("@") ? known.get(k.slice(1)) ?? k : k));
+    c.argKinds = c.argKinds.map((k) => (k.startsWith("@") ? keyAt(k.slice(1), c) ?? k : k));
   }
+}
+
+/** Whether a tree position lies at or before a call (`line` 1-based). */
+function precedes(at: { row: number; column: number }, call: { line: number; column?: number }): boolean {
+  return at.row + 1 < call.line || (at.row + 1 === call.line && at.column <= (call.column ?? 0));
+}
+
+/** The Kotlin nodes a declaration inside is visible in. */
+const KOTLIN_SCOPES: ReadonlySet<string> = new Set(["lambda_literal", "for_statement", "control_structure_body", "function_body", "when_entry", "try_expression", "catch_block", "finally_block", "anonymous_function"]);
+
+/** The nearest scope around a Kotlin declaration, the method's body at the latest. */
+function kotlinScopeOf(decl: Node, body: Node): Node {
+  let at = decl.parent;
+  while (at && at.id !== body.id && !KOTLIN_SCOPES.has(at.type)) at = at.parent;
+  return at ?? body;
 }
