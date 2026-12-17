@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { csharpReceiverTypeOf } from "./local-types.js";
 import { csharpArgOriginsOf } from "./arg-origins.js";
 import { csharpArgKinds, csharpOverloadTypeKey } from "./arg-kinds.js";
@@ -67,12 +68,12 @@ export const csharpCallHooks: CallExtractionHooks = {
     extraCallee(callee, call) {
       if (callee.type === "identifier_name") return callee.text;
       // member_access_expression is already covered generically; kept for parity
-      if (callee.type === "member_access_expression") return callee.text;
+      if (callee.type === "member_access_expression") return codeText(callee);
       // `_maybe?.Maybe()` → `_maybe?.Maybe` (core normalizes the `?`). An
       // element access (`a?[0]()`) is not a member call.
       if (callee.type === "conditional_access_expression") {
         const last = callee.namedChild(callee.namedChildCount - 1);
-        return last?.type === "member_binding_expression" ? callee.text : null;
+        return last?.type === "member_binding_expression" ? codeText(callee) : null;
       }
       if (call.type === "implicit_object_creation_expression") return implicitCreationName(call);
       return null;

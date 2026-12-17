@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { CallInfo, ParamInfo } from "../../../types/analysis.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * What each argument of a C# call is, as its own expression says
@@ -103,7 +104,7 @@ function csharpChainKind(node: Node): string | null {
     at = at.childForFieldName("expression");
   }
   if (!at || (at.type !== "identifier" && at.type !== "this_expression" && at.type !== "this" && at.type !== "invocation_expression")) return null;
-  const text = node.text;
+  const text = codeText(node);
   if (/=>|[{}?]/.test(text)) return null;
   // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
   return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;

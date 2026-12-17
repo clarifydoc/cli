@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { DataMutationInfo, Language } from "../../../types/analysis.js";
 import { DataMutationExtractor } from "../../data-mutations/base.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /** React state setter patterns (setXxx) */
 const SET_STATE_PATTERN = /^set[A-Z]/;
@@ -18,7 +19,7 @@ export class JavaScriptMutationExtractor extends DataMutationExtractor {
     // setState / setXxx() calls
     if (node.type === "call_expression") {
       const fn = node.childForFieldName("function");
-      const fnName = fn?.text;
+      const fnName = fn ? codeText(fn) : undefined;
 
       if (fnName) {
         if (SET_STATE_PATTERN.test(fnName) || fnName === "setState") {

@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityIssue } from "../../../types/analysis.js";
 import { handlerTaint, type TaintFacts, type TaintSpec } from "../shared/handler-taint.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * Request input followed through an ASP.NET action (see `handlerTaint`). An
@@ -58,7 +59,7 @@ const spec: TaintSpec = {
       const fn = node.childForFieldName("function");
       if (!fn) return null;
       const args = (node.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type === "argument").map((a) => a.namedChildren[a.namedChildren.length - 1] ?? a);
-      return { callee: fn.text.replace(/\s+/g, "").replace(/<[^>]*>$/, ""), args };
+      return { callee: codeText(fn).replace(/\s+/g, "").replace(/<[^>]*>$/, ""), args };
     }
     if (node.type === "object_creation_expression") {
       const type = node.childForFieldName("type")?.text;

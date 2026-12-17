@@ -1,5 +1,6 @@
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { phpLocatorType } from "./di.js";
 import { phpArgOriginsOf } from "./arg-origins.js";
 
@@ -59,14 +60,14 @@ export const phpCallHooks: CallExtractionHooks = {
         const obj = n.childForFieldName("object");
         const name = n.childForFieldName("name");
         if (name) {
-          return obj ? `${normalizePhpReceiver(obj.text)}.${name.text}` : name.text;
+          return obj ? `${normalizePhpReceiver(codeText(obj))}.${name.text}` : name.text;
         }
       }
       if (n.type === "scoped_call_expression") {
         const scope = n.childForFieldName("scope");
         const name = n.childForFieldName("name");
         if (name) {
-          return scope ? `${scope.text}.${name.text}` : name.text;
+          return scope ? `${codeText(scope)}.${name.text}` : name.text;
         }
       }
       return null;

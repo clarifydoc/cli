@@ -10,7 +10,7 @@
  */
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
-import { namedChildren, descendants } from "../shared/ts-nodes.js";
+import { codeChildren as namedChildren, descendants } from "../shared/ts-nodes.js";
 import { FLUTTER_EVENTS } from "./closure-flow.js";
 import { namedType, isFunctionHeldField, plainTypeName, readClosureStatements } from "../shared/value-flow-live.js";
 

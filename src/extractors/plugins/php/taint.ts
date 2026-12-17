@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityIssue } from "../../../types/analysis.js";
 import { handlerTaint, type TaintFacts, type TaintSpec } from "../shared/handler-taint.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * Request input followed through PHP request handling (see `handlerTaint`):
@@ -50,9 +51,9 @@ const spec: TaintSpec = {
       return fn ? { callee: fn.replace(/^\\/, ""), args: argsOf(node) } : null;
     }
     if (node.type === "member_call_expression" || node.type === "nullsafe_member_call_expression") {
-      const obj = node.childForFieldName("object")?.text ?? "";
+      const obj = node.childForFieldName("object");
       const name = node.childForFieldName("name")?.text ?? "";
-      return { callee: `${obj}->${name}`, args: argsOf(node) };
+      return { callee: `${obj ? codeText(obj) : ""}->${name}`, args: argsOf(node) };
     }
     if (node.type === "scoped_call_expression") {
       const scope = node.childForFieldName("scope")?.text ?? "";

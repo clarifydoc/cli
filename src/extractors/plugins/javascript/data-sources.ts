@@ -25,7 +25,7 @@ import { resolveUrlBuilders } from "./url-builders.js";
 import { dropCollectionLookups } from "./collection-lookups.js";
 import { confirmImportedClients } from "./imported-clients.js";
 import { extractCalls } from "../../shared/call-graph.js";
-import { enclosingFunctionNode, literalString as sharedLiteralString, stripQuotes, unwrapExpression } from "../../shared/node-helpers.js";
+import { codeText, enclosingFunctionNode, literalString as sharedLiteralString, stripQuotes, unwrapExpression } from "../../shared/node-helpers.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { foldValue, toAppRelativeUrl } from "../../shared/value-resolver.js";
 import { astToValueExpr, buildScope } from "./value-capture.js";
@@ -1871,7 +1871,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
       // root through `??`/`||` is that root for this call.
       const injectedFetch = this.injectedFetch(fn);
       const fnName = injectedFetch ? "fetch" : calleeLeaf(fn);
-      const ormChain = fn && fn.type === "member_expression" ? fn.text : fnName;
+      const ormChain = fn && fn.type === "member_expression" ? codeText(fn) : fnName;
       // A call emitted as an HTTP api-call below must not ALSO be emitted as a
       // database op: `apiClient.get("/owners")` is HTTP, but its leaf `get`
       // collides with Drizzle's `.get()` in ORM_METHODS.
@@ -1908,7 +1908,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
       // tRPC client: `trpc.post.byId.useQuery(…)`, `api.post.create.useMutation()`,
       // `utils.post.byId.fetch()` request the procedure's path (see routes/trpc.ts).
       if (fnName && fn?.type === "member_expression" && TRPC_CLIENT_VERBS.has(fnName) && (this.trpcClient ??= /trpc/i.test(this.sourceText))) {
-        const chain = fn.text.replace(/\s+/g, "");
+        const chain = codeText(fn).replace(/\s+/g, "");
         const parts = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*){2,}$/.test(chain) ? chain.split(".") : [];
         const path = parts.slice(1, -1).filter((p, i) => !(i === 0 && p === "client"));
         // `t.procedure.query(getGarage)`, `t.protectedProcedure.mutation(…)`: the server
@@ -1942,7 +1942,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
         const recv = fn && fn.type === "member_expression" ? directReceiver(fn) : null;
         // `http.silently.withRetries.put(…)`: getters that configure the client keep it the client —
         // a chain of plain property reads off an HTTP-client root is trusted like the root.
-        const chainText = fn?.text.replace(/\s+/g, "") ?? "";
+        const chainText = fn ? codeText(fn).replace(/\s+/g, "") : "";
         const clientChain = !!recvRoot && CLIENT_ROOT_RE.test(recvRoot) && !this.localNamedLikeLibrary(recvRoot) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(chainText) &&
           !chainText.split(".").slice(1, -1).some((seg) => REQUEST_DATA_SEGMENT.test(seg));
         const trustedReceiver = !!jqueryVerb || clientChain || (!!recv && (HTTP_RECEIVER_RE.test(recv) || /client$/i.test(recv)) && !this.localNamedLikeLibrary(recv) && !this.isDynamoClient(recv));

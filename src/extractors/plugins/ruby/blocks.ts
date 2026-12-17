@@ -479,7 +479,7 @@ const OPEN_END = /(?:[,([{|\\+\-*\/=<>&!]|\b(?:do|then|and|or|not|if|unless|whil
  * The lines calls are read from: the code lines (`rubyCodeLinesOf`), where a chain written across lines with the dot
  * opening the next line (`Club\n    .where(league: id)\n    .order(:name)`) carries the chain so far onto that line
  * (`Club.where(league: id)`, then `Club.where(league: id).order(:name)`), so each call is read on its own line with
- * its receiver. A line the chain cannot continue from (one ending in `,`, `(`, `do`, an operator, `end`) carries nothing.
+ * its receiver; a comment line between two links is passed over. A line the chain cannot continue from (one ending in `,`, `(`, `do`, an operator, `end`) carries nothing.
  */
 export function rubyCallLinesOf(lines: readonly string[]): readonly string[] {
   const hit = callLinesMemo.get(lines);
@@ -498,6 +498,8 @@ export function rubyCallLinesOf(lines: readonly string[]): readonly string[] {
       continue;
     }
     const t = line.trim();
+    // A comment line between two links (`Club` / `# the active ones` / `.where(…)`) leaves the chain open.
+    if (!t && chain !== null && /^\s*#/.test(lines[i]!)) continue;
     chain = t && !OPEN_END.test(t) && !LEADING_DOT.test(line) && !CHAIN_NEVER_STARTS.test(t) ? t : null;
   }
   const result = out ?? code;

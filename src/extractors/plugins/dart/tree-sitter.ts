@@ -6,8 +6,9 @@ import { callStep, nameCall, patternNamedCall, type CalleeStep } from "../shared
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { dartDiCallPatterns } from "./di.js";
 import { CLASS_LIKE, fieldInitFacts, fileScopeOf, nameNodeOf, functionFacts, moduleFacts, type CallRefs, type ClassScope, type FileScope } from "./value-flow.js";
-import { namedChildren } from "../shared/ts-nodes.js";
+import { codeChildren as namedChildren } from "../shared/ts-nodes.js";
 import { idStep } from "../shared/callee-names.js";
+import { codeOfSpan } from "../../shared/node-helpers.js";
 
 /** How many calls deep a chain is named (the linker types each step through declared return types). */
 const CHAIN_DEPTH = 8;
@@ -355,7 +356,7 @@ function readRun(children: TSNode[], start: number, owner: PatternCallName[] | n
     if (part.type === "argument_part") {
       const args = namedChildren(part).find((c) => c.type === "arguments");
       if (owner) {
-        const source = `${walk.text.slice(primary.startIndex, args?.startIndex ?? part.startIndex)}(`;
+        const source = `${codeOfSpan(primary, walk.text.slice(primary.startIndex, args?.startIndex ?? part.startIndex), primary.startIndex)}(`;
         const at = primary.startPosition;
         const byPattern = patternNamedCall(source, dartDiCallPatterns, at.row + 1, at.column);
         let named = byPattern === undefined ? nameCall(steps, CHAIN_DEPTH, { paths: true }) : byPattern;

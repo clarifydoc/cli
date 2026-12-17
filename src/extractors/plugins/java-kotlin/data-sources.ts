@@ -10,6 +10,7 @@ import { DAPR_TOPIC_RE, daprRow } from "../shared/dapr-pubsub.js";
 import { brokerOfTemplate } from "../../shared/message-brokers.js";
 import { kotlinNameAndType } from "./functions-classes.js";
 import { HTTP_VERBS_LOWER } from "../../shared/http-verbs.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * Java / Kotlin data-source extractor — surfaces jOOQ, Spring Data / JPA,
@@ -1922,7 +1923,7 @@ export function resolveCall(node: Node): CallParts | null {
     if (!name) return null;
     const obj = node.childForFieldName("object");
     const argList = node.childForFieldName("arguments");
-    return { method: name, receiver: obj?.text ?? "", firstArg: firstJavaArg(argList) };
+    return { method: name, receiver: obj ? codeText(obj) : "", firstArg: firstJavaArg(argList) };
   }
 
   // Kotlin call_expression: child(0) is the callee, followed by a call_suffix.
@@ -1933,7 +1934,8 @@ export function resolveCall(node: Node): CallParts | null {
   if (callee.type === "navigation_expression") {
     const suffix = callee.children.find((c) => c.type === "navigation_suffix");
     method = suffix?.children.find((c) => c.type === "simple_identifier")?.text ?? null;
-    receiver = callee.child(0)?.text ?? "";
+    const object = callee.child(0);
+    receiver = object ? codeText(object) : "";
   } else if (callee.type === "simple_identifier") {
     method = callee.text; // unqualified call, e.g. `table("x")`
   }

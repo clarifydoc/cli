@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { callArgs, fieldChildren, pascalReceiverTypeOf } from "./di.js";
 
 /** Control-transfer std procedures — statement-position identifiers that are
@@ -191,7 +192,7 @@ export const pascalCallHooks: CallExtractionHooks = {
       if (!first) return null;
       if (first.type === "inherited") return inheritedCallName(first);
       if (first.type !== "identifier" && first.type !== "exprDot" && first.type !== "exprTpl") return null;
-      const name = first.text;
+      const name = codeText(first);
       const leaf = name.split(".").pop()!.toLowerCase();
       if (PASCAL_STATEMENT_NOISE.has(leaf)) return null;
       return name;
@@ -199,7 +200,7 @@ export const pascalCallHooks: CallExtractionHooks = {
     return genericResolveCallName(node, {
       extraCallee(callee, n) {
         if (n.type === "exprCall") {
-          if (callee.type === "exprDot") return callee.text;
+          if (callee.type === "exprDot") return codeText(callee);
           if (callee.type === "identifier") return callee.text;
           if (callee.type === "inherited") return inheritedCallName(callee);
           if (callee.type === "exprTpl") return callee.text;

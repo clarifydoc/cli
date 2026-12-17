@@ -28,6 +28,7 @@ import type { ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysi
 import { PY_BUILTIN_CALLS } from "./di.js";
 import { isStandardModule } from "./standard-library.js";
 import { pythonManifest } from "./manifest.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 type Fact = ValueFlowFact;
 
@@ -69,7 +70,7 @@ const pos = (n: Node): number => n.startPosition.row + 1;
 function callNameOf(call: Node): string | null {
   const callee = call.childForFieldName("function") ?? call.child(0);
   if (!callee) return null;
-  return callee.type === "identifier" || callee.type === "attribute" ? callee.text : null;
+  return callee.type === "identifier" || callee.type === "attribute" ? codeText(callee) : null;
 }
 
 function unwrap(node: Node | null | undefined): Node | null {

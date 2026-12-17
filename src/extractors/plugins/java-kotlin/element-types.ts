@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import { callChainText } from "../../shared/call-graph.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { ELEMENT_HOP } from "../../shared/collection-element.js";
 import { classLiteralArgTypes } from "./di-expressions.js";
 import type { CallInfo, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
@@ -401,7 +402,7 @@ export function jvmElementFacts(
   const fromElements: LocalType[] = [];
   const elementSource = (node: Node | null | undefined): string | null => {
     if (!node) return null;
-    const text = node.text.trim();
+    const text = codeText(node).trim();
     // `this.clubs`, `repo.clubs`: a field read off `this` or a name; the call forms through the language's call spelling.
     if (/^(?:this\.)?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(text)) return text;
     return callChainText(node, language);
@@ -422,7 +423,7 @@ export function jvmElementFacts(
     let state: ElementState | null = null;
     if (written) state = stateOfType(written, rules);
     else {
-      const loop = iterable ? chainState(iterable.text, rootState, rules) : null;
+      const loop = iterable ? chainState(codeText(iterable), rootState, rules) : null;
       // Kotlin loops a map directly: each step is its entry.
       state = loop?.kind === "coll" ? elementState(loop, rules)
         : loop?.kind === "map" && language === "kotlin" && loop.key ? { kind: "entry", elem: loop.elem, key: loop.key } : null;
@@ -437,7 +438,7 @@ export function jvmElementFacts(
   };
   const bindChain = (name: string | null | undefined, init: Node | null | undefined): void => {
     if (!name) return;
-    const state = init ? chainState(init.text, rootState, rules) : null;
+    const state = init ? chainState(codeText(init), rootState, rules) : null;
     if (state) table.set(name, state);
     else table.delete(name);
     if (state?.kind === "value") bind(name, state.type);
@@ -483,7 +484,7 @@ export function jvmElementFacts(
       if (args?.type !== "argument_list" || call?.type !== "method_invocation" || args.namedChildren.length !== 1) return null;
       const object = call.childForFieldName("object");
       const name = call.childForFieldName("name")?.text;
-      return object && name ? { receiver: object.text, method: name, node: object } : null;
+      return object && name ? { receiver: codeText(object), method: name, node: object } : null;
     }
     const call = lambda.parent?.type === "annotated_lambda" ? lambda.parent.parent?.parent : null;
     if (call?.type !== "call_expression") return null;
@@ -492,7 +493,7 @@ export function jvmElementFacts(
     const last = callee.namedChildren[callee.namedChildCount - 1];
     const method = last?.type === "navigation_suffix" ? last.namedChildren.find((c) => c.type === "simple_identifier")?.text : undefined;
     const receiver = callee.child(0);
-    return receiver && method ? { receiver: receiver.text, method, node: receiver } : null;
+    return receiver && method ? { receiver: codeText(receiver), method, node: receiver } : null;
   };
 
   // The names a lambda binds, over the lambda's own extent: a call inside it reads the lambda's binding of a name
@@ -658,7 +659,7 @@ export function jvmElementFacts(
    */
   const wrappedSourceOf = (n: Node, depth: number): LambdaSource | null | undefined => {
     const step = callParts(n);
-    const owner = step?.object.text;
+    const owner = step ? codeText(step.object) : undefined;
     if (!step || !owner || step.lambda) return undefined;
     const value = WRAP_VALUE.get(owner)?.has(step.method);
     if (!value && !WRAP_ELEMENTS.get(owner)?.has(step.method)) return undefined;
@@ -763,7 +764,7 @@ export function jvmElementFacts(
       }
       if (!inner || !name || !(rules.keeps.has(name) || peeledOperator(name, language))) return cur;
       // `clubs.iterator().next()` is an element, not the Flux-to-Mono step of that name.
-      if (JAVA_REACTIVE_PICKS.has(name) && /\b(?:list)?[iI]terator\s*\(\s*\)$/.test(inner.text)) return cur;
+      if (JAVA_REACTIVE_PICKS.has(name) && /\b(?:list)?[iI]terator\s*\(\s*\)$/.test(codeText(inner))) return cur;
       cur = inner;
     }
     return cur;
@@ -801,7 +802,7 @@ export function jvmElementFacts(
         const name = n.childForFieldName("name")?.text;
         const iterable = n.childForFieldName("value");
         if (type === "var") {
-          if (!bindEntry(name, iterable)) bindFrom(name, iterable, iterable ? loopElement(iterable.text, rootState, rules) : null);
+          if (!bindEntry(name, iterable)) bindFrom(name, iterable, iterable ? loopElement(codeText(iterable), rootState, rules) : null);
         } else if (type) bindEntry(name, null, type);
         break;
       }
@@ -855,13 +856,13 @@ export function jvmElementFacts(
         if (decl.type === "variable_declaration") {
           const t = decl.children.find((x) => x.type === "user_type" || x.type === "nullable_type")?.text;
           if (!(t ? bindEntry(nameOf(decl), null, t) : bindEntry(nameOf(decl), iterable))) {
-            bindFrom(nameOf(decl), iterable, t ? classOf(t) : iterable ? loopElement(iterable.text, rootState, rules) : null);
+            bindFrom(nameOf(decl), iterable, t ? classOf(t) : iterable ? loopElement(codeText(iterable), rootState, rules) : null);
           }
         } else {
           // `for ((club, player) in roster)`, `roster.entries`, `clubs.withIndex()`: a pair per step — a map's key and
           // value, an index and its element.
           const vars = decl.namedChildren;
-          const text = iterable?.text.trim() ?? "";
+          const text = iterable ? codeText(iterable).trim() : "";
           const indexed = /^([\s\S]+?)\.withIndex\(\)$/.exec(text);
           const entries = /^([\s\S]+?)\.entries$/.exec(text);
           const state = text ? chainState(indexed?.[1] ?? entries?.[1] ?? text, rootState, rules) : null;

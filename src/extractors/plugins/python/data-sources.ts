@@ -11,6 +11,7 @@ import { extractPythonHttpClientRegistrations, pythonClientKey } from "./http-cl
 import { DAPR_TOPIC_RE, daprRow } from "../shared/dapr-pubsub.js";
 import { HTTP_VERBS_LOWER } from "../../shared/http-verbs.js";
 import { ownValue } from "../../shared/own-value.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * Python data sources: SQLAlchemy/Django/Peewee/raw SQL, queues and MQTT.
@@ -219,7 +220,7 @@ export class PythonDataSourceExtractor extends DataSourceExtractor {
     }
     if (node.type === "call") {
       const fn = node.childForFieldName("function");
-      const fnName = fn?.text;
+      const fnName = fn ? codeText(fn) : undefined;
 
       if (fnName) {
         // pika (RabbitMQ): channel.basic_publish(exchange=, routing_key=, body=)

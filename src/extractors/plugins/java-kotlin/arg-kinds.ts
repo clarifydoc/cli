@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -161,7 +162,7 @@ function javaChainKind(node: Node): string | null {
   // A string or a character literal keeps its quotes and loses its text: what it says types nothing, never reaches the
   // output, and a `.` or a `(` inside it is no part of the chain. One pass reads both from the left, so a `"` inside a
   // character literal (`'"'`) opens no string.
-  const text = node.text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => m[0] + m[0]);
+  const text = codeText(node).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => m[0] + m[0]);
   if (/->|[{}]/.test(text)) return null;
   // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
   return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;

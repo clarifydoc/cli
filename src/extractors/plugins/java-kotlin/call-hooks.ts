@@ -3,6 +3,7 @@ import { jvmArgOriginsOf } from "./arg-origins.js";
 import type { CallInfo } from "../../../types/analysis.js";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
@@ -27,7 +28,7 @@ function resolveJvmCallName(node: Node): string | null {
     const nameNode = node.childForFieldName("name");
     const obj = node.childForFieldName("object");
     if (nameNode) {
-      return obj ? `${compactChain(obj.text)}.${nameNode.text}` : nameNode.text;
+      return obj ? `${compactChain(codeText(obj))}.${nameNode.text}` : nameNode.text;
     }
   }
   if (node.type === "call_expression") {
@@ -35,7 +36,7 @@ function resolveJvmCallName(node: Node): string | null {
     if (callee && (callee.type === "navigation_expression" || callee.type === "simple_identifier")) {
       // Collapse whitespace so a multiline fluent chain yields a clean dotted name.
       // `this@ClubScreen.save()` names the labelled class's own member: `ClubScreen.save`.
-      return compactChain(callee.text).replace(/\s+/g, "").replace(/^this@([A-Z]\w*)\.(\w+)$/, "$1.$2");
+      return compactChain(codeText(callee)).replace(/\s+/g, "").replace(/^this@([A-Z]\w*)\.(\w+)$/, "$1.$2");
     }
   }
   return genericResolveCallName(node);

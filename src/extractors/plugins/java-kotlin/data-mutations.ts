@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { DataMutationInfo, Language } from "../../../types/analysis.js";
 import { DataMutationExtractor } from "../../data-mutations/base.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { callArguments, resolveCall } from "./data-sources.js";
 
 /**
@@ -38,9 +39,10 @@ export class JavaKotlinMutationExtractor extends DataMutationExtractor {
           fnName === "merge" ||
           fnName === "flush"
         ) {
+          const text = codeText(node);
           mutations.push({
             kind: "db-write",
-            target: node.text.length > 100 ? fnName : node.text,
+            target: text.length > 100 ? fnName : text,
             value: null,
             line: node.startPosition.row + 1,
           });

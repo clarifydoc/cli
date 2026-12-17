@@ -12,6 +12,69 @@ export function stripQuotes(s: string): string {
   return s;
 }
 
+/** What a grammar calls a comment, or a directive line that adds and drops no code (C# `#pragma warning disable …`, `#region`). */
+const NOT_CODE_TYPES = [
+  "comment", "line_comment", "block_comment", "multiline_comment", "html_comment",
+  "preproc_pragma", "preproc_region", "preproc_endregion", "preproc_nullable",
+];
+/** Text that may hold a comment of some grammar: only then is the tree asked. */
+const MAY_HOLD_COMMENT = /\/[/*]|#|<!--|\(\*|\{/;
+/** Each tree's comments as start/end offsets in order, found once: every link of a long chain asks for them. */
+const COMMENTS_OF_TREE = new WeakMap<object, number[]>();
+
+function commentsOf(node: Node): number[] {
+  const hit = COMMENTS_OF_TREE.get(node.tree);
+  if (hit) return hit;
+  const spans: number[] = [];
+  let last = 0;
+  for (const c of node.tree.rootNode.descendantsOfType(NOT_CODE_TYPES)) {
+    if (!c || c.startIndex < last) continue;
+    last = c.endIndex;
+    spans.push(c.startIndex, last);
+  }
+  COMMENTS_OF_TREE.set(node.tree, spans);
+  return spans;
+}
+
+/**
+ * A node's text without the comments inside it: a chain `club\n  // the first team\n  .save` reads as its uncommented twin
+ * `club\n  .save`. A comment goes with the whitespace on one side of it, so one on a line of its own takes the line
+ * along; two words it alone kept apart stay apart. The tree says what a comment is, so `"https://…"` or `'#fff'` in an argument stays.
+ */
+export function codeText(node: Node): string {
+  return codeOfSpan(node, node.text, node.startIndex);
+}
+
+/** `codeText` of `text`, the source from offset `base` on: a run of sibling nodes no one node spans. `at` is any node of the tree. */
+export function codeOfSpan(at: Node, text: string, base: number): string {
+  if (!MAY_HOLD_COMMENT.test(text)) return text;
+  const spans = commentsOf(at);
+  // The first comment starting inside the text.
+  let lo = 0;
+  let hi = spans.length / 2;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid * 2]! < base) lo = mid + 1;
+    else hi = mid;
+  }
+  let out = "";
+  let from = 0;
+  for (let i = lo * 2; i < spans.length && spans[i + 1]! - base <= text.length; i += 2) {
+    let cut = spans[i]! - base;
+    let next = spans[i + 1]! - base;
+    const spaced = cut > from && /\s/.test(text[cut - 1]!);
+    // Code after it on its line keeps the whitespace before the comment (`club\n  /* first */ .save`), else the line goes.
+    let code = next;
+    while (text[code] === " " || text[code] === "\t") code++;
+    if (spaced && code < text.length && text[code] !== "\n" && text[code] !== "\r") next = code;
+    else while (cut > from && /\s/.test(text[cut - 1]!)) cut--;
+    out += text.slice(from, cut);
+    from = next;
+    if (/\w/.test(text[cut - 1] ?? "") && /\w/.test(text[from] ?? "")) out += " ";
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
 /** A node whose body runs when it is called, not when the file loads (JS/TS grammars). */
 export const FUNCTION_NODE = /^(?:function_declaration|function_expression|function|arrow_function|method_definition|generator_function_declaration|generator_function)$/;
 

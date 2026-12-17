@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { DataMutationInfo, Language } from "../../../types/analysis.js";
 import { DataMutationExtractor } from "../../data-mutations/base.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 export class PythonMutationExtractor extends DataMutationExtractor {
   readonly languages: Language[] = ["python"];
@@ -24,7 +25,7 @@ export class PythonMutationExtractor extends DataMutationExtractor {
     if (node.type === "call") {
       const fn = node.childForFieldName("function");
       if (fn?.text) {
-        const text = fn.text;
+        const text = codeText(fn);
         if (
           text.includes(".add") ||
           text.includes(".commit") ||

@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { DataMutationInfo, Language } from "../../../types/analysis.js";
 import { DataMutationExtractor } from "../../data-mutations/base.js";
 import { CI_DB_RECEIVER } from "./data-sources.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /** CodeIgniter Query Builder writes; the first string argument is the table. */
 const CI_WRITE_VERBS: ReadonlySet<string> = new Set([
@@ -39,7 +40,8 @@ export class PhpMutationExtractor extends DataMutationExtractor {
     // ORM writes: `$model->save()`, `$model->update(...)`, `$model->delete()`
     if (node.type === "member_call_expression") {
       const method = node.childForFieldName("name")?.text ?? "";
-      const recv = node.childForFieldName("object")?.text ?? "";
+      const object = node.childForFieldName("object");
+      const recv = object ? codeText(object) : "";
       // CodeIgniter's writes name their table: `$this->db->insert('clubs', $row)`.
       if (CI_DB_RECEIVER.test(recv) && CI_WRITE_VERBS.has(method)) {
         mutations.push({

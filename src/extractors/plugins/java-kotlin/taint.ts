@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityIssue } from "../../../types/analysis.js";
 import { handlerTaint, type TaintFacts, type TaintSpec } from "../shared/handler-taint.js";
 import { annotationName, annotationNodes } from "./di-annotations.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * Request input followed through a Spring MVC / JAX-RS handler (see
@@ -143,7 +144,7 @@ const kotlinSpec: TaintSpec = {
     if (node.type !== "call_expression") return null;
     const head = node.child(0);
     if (!head || head.type === "call_expression") return null;
-    const callee = head.text.replace(/\s+/g, "").replace(/\?\./g, ".");
+    const callee = codeText(head).replace(/\s+/g, "").replace(/\?\./g, ".");
     const args = (node.namedChildren.find((c) => c.type === "call_suffix")?.namedChildren.find((c) => c.type === "value_arguments")?.namedChildren ?? [])
       .map((a) => (a.type === "value_argument" ? a.namedChildren[a.namedChildren.length - 1] ?? a : a));
     // `ProcessBuilder(cmd)` / `File(path)`: Kotlin constructs without `new`.

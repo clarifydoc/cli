@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityIssue } from "../../../types/analysis.js";
 import { boundIdentifiers, handlerTaint, type TaintFacts, type TaintSpec } from "../shared/handler-taint.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /** `@app.route(…)`, `@router.get(…)`, `@bp.post(…)`, `@api_view(…)`. */
 const ROUTE_DECORATOR = /^@\s*[\w.]*\b(?:route|get|post|put|patch|delete|api_view|websocket)\s*\(/;
@@ -46,7 +47,8 @@ const spec: TaintSpec = {
   },
   call(node) {
     if (node.type !== "call") return null;
-    const callee = node.childForFieldName("function")?.text;
+    const fn = node.childForFieldName("function");
+    const callee = fn ? codeText(fn) : "";
     if (!callee) return null;
     const args = (node.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type !== "keyword_argument" && a.type !== "comment");
     return { callee: callee.replace(/\s+/g, ""), args };

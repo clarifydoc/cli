@@ -12,6 +12,7 @@ import {
   stateOfType,
   valueOfChain,
 } from "../shared/element-chain.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { CSHARP_BUILTINS } from "./builtins.js";
 import { bareTypeName, iterationSource } from "./local-types.js";
 
@@ -182,7 +183,7 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
             continue;
           }
           const init = decl.namedChildren.find((c) => c.id !== nameNode!.id && c.type !== "bracketed_argument_list");
-          const state = init ? chainState(init.text, rootState, RULES) : null;
+          const state = init ? chainState(codeText(init), rootState, RULES) : null;
           if (state) table.set(name, state);
           else table.delete(name);
           if (state?.kind === "value") bind(name, state.type);
@@ -204,7 +205,7 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
         const left = node.childForFieldName("left");
         const right = node.childForFieldName("right");
         if (typeNode?.type === "implicit_type" && left?.type === "identifier") {
-          const element = right ? loopElement(right.text, rootState, RULES) : null;
+          const element = right ? loopElement(codeText(right), rootState, RULES) : null;
           // A collection the body does not type (`await repo.AllAsync()`, `repo.All()`, a base's field): the element
           // of the type that call or member declares, read by the linker.
           const source = !element && right ? iterationSource(right) : null;
@@ -241,7 +242,7 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
             const nameNode = fn.childForFieldName("name");
             const method = nameNode?.type === "generic_name" ? nameNode.namedChildren.find((c) => c.type === "identifier")?.text : nameNode?.text;
             const receiver = fn.childForFieldName("expression");
-            if (method && receiver) found = callbackElement(receiver.text, method, rootState, RULES);
+            if (method && receiver) found = callbackElement(codeText(receiver), method, rootState, RULES);
           }
         }
         names.forEach((n, i) => {

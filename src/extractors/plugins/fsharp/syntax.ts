@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { ParamInfo } from "../../../types/analysis.js";
+import { codeText } from "../../shared/node-helpers.js";
 import { stripAngleGroups } from "../shared/path-utils.js";
 
 /**
@@ -99,7 +100,7 @@ export function calleeName(node: Node): string | null {
   }
   if (node.type === "typed_expression") return calleeName(node.namedChildren[0]!);
   if (node.type === "dot_expression") {
-    const text = stripAngleGroups(node.text).replace(/\s+/g, "");
+    const text = stripAngleGroups(codeText(node)).replace(/\s+/g, "");
     return /^[A-Za-z_][\w'.]*$/.test(text) ? text : null;
   }
   return null;

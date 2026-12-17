@@ -322,6 +322,24 @@ describe("extractCalls — member chains written across lines", () => {
     expect(await callsIn(`class A { void F() { _repo\n      .Save(club); } }`, "csharp", "method_declaration")).toContain("_repo.Save");
   });
 
+  it("names a chain with comments between its links, or inside its arguments, as without them", async () => {
+    const calls = await callsIn(`function f() {
+  club
+    // isn't (the first
+    .locate("https://league.example/#a", /* the id */ 4) // a team.of(
+    /* by
+       name */
+    .save();
+}`, "typescript", "function_declaration");
+    expect(calls).toEqual(expect.arrayContaining(["club.locate", `club.locate("https://league.example/#a", 4).save`]));
+    expect(await callsIn(`def f():\n    return (\n        club  # isn't (\n        .locate("#1")\n        # then\n        .save()\n    )\n`, "python", "function_definition"))
+      .toEqual(expect.arrayContaining(["club.locate", `club.locate("#1").save`]));
+    expect(await callsIn(`class A { void f() { new /* a */ Club(); } }`, "java", "method_declaration")).toContain("new Club");
+    // A C# directive line between two links adds no code either.
+    expect(await callsIn(`class A { void F() {\n  club.Rule(1)\n#pragma warning disable CS0612\n    .Kit(2)\n#region goals\n    .Goal();\n#endregion\n} }`, "csharp", "method_declaration"))
+      .toEqual(expect.arrayContaining(["club.Rule(1).Kit", "club.Rule(1).Kit(2).Goal"]));
+  });
+
   it("keeps a name with no broken chain, and whitespace on one line, as written", async () => {
     const { compactCallName } = await import("./call-graph.js");
     expect(compactCallName("club.save")).toBe("club.save");

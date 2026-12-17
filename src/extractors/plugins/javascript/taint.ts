@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityIssue } from "../../../types/analysis.js";
 import { boundIdentifiers, handlerTaint, type TaintFacts, type TaintSpec } from "../shared/handler-taint.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /** The first parameter of an Express/Fastify/Koa handler, as it is usually named. */
 const REQUEST_PARAM = /^(?:req|request|ctx)$/;
@@ -30,7 +31,8 @@ const spec: TaintSpec = {
   },
   call(node) {
     if (node.type !== "call_expression" && node.type !== "new_expression") return null;
-    const callee = (node.childForFieldName("function") ?? node.childForFieldName("constructor"))?.text;
+    const fn = node.childForFieldName("function") ?? node.childForFieldName("constructor");
+    const callee = fn ? codeText(fn) : "";
     if (!callee) return null;
     const args = (node.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type !== "comment");
     return { callee: callee.replace(/\s+/g, "").replace(/\?\./g, "."), args };

@@ -4,6 +4,7 @@ import { sqlAccessRow, statementAccesses } from "../shared/sql-string-sources.js
 import type { DataSourceInfo, Language } from "../../../types/analysis.js";
 import { DataSourceExtractor } from "../../data-sources/base.js";
 import { phpWhereFields } from "./arg-origins.js";
+import { codeText } from "../../shared/node-helpers.js";
 
 /**
  * A CodeIgniter Query Builder receiver, including fluent chains: `$this->db`
@@ -306,7 +307,7 @@ export class PhpDataSourceExtractor extends DataSourceExtractor {
       const nameNode = node.childForFieldName("name");
       const objNode = node.childForFieldName("object");
       const method = nameNode?.text ?? "";
-      const recvText = objNode?.text ?? "";
+      const recvText = objNode ? codeText(objNode) : "";
       const line = node.startPosition.row + 1;
       const callText = `${recvText}->${method}`;
 

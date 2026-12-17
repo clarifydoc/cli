@@ -51,6 +51,8 @@ import { chainedConstructorName, javaMethodRefName, kotlinReferenceName } from "
 import { javaManifest } from "./manifest.js";
 import { FN_DEFAULT_IMPORTED, FN_INTERFACES } from "./function-types.js";
 import { wrapsWhole } from "../shared/text-scan.js";
+import { codeText } from "../../shared/node-helpers.js";
+import { codeChildren } from "../shared/ts-nodes.js";
 
 type Lang = "java" | "kotlin";
 
@@ -516,9 +518,9 @@ class Flow {
     } else if (node.type === "call_expression" && this.lang === "kotlin") {
       const callee = node.children[0];
       if (callee?.type === "navigation_expression") {
-        const name = callee.namedChildren[1]?.namedChildren[0]?.text;
+        const name = codeChildren(callee)[1]?.namedChildren[0]?.text;
         if (name && ELEMENT_METHODS.has(name)) {
-          base = this.refOf(callee.namedChildren[0]);
+          base = this.refOf(codeChildren(callee)[0]);
           const first = node.children.find((c) => c.type === "call_suffix")?.namedChildren.find((c) => c.type === "value_arguments")?.namedChildren[0]?.namedChildren[0];
           key = name === "get" || name === "getValue" || name === "getOrDefault" ? Flow.literalKey(first) : null;
         }
@@ -536,7 +538,7 @@ class Flow {
     if (node.type === "call_expression" && this.lang === "kotlin") {
       const callee = node.children[0];
       if (callee?.type === "simple_identifier") return callee.text;
-      if (callee?.type === "navigation_expression" && callee.namedChildren[0]?.type === "this_expression") return callee.namedChildren[1]?.namedChildren[0]?.text;
+      if (callee?.type === "navigation_expression" && codeChildren(callee)[0]?.type === "this_expression") return codeChildren(callee)[1]?.namedChildren[0]?.text;
     }
     return undefined;
   }
@@ -598,7 +600,7 @@ class Flow {
     if (node.type === "method_invocation") {
       const name = node.childForFieldName("name")?.text;
       const obj = node.childForFieldName("object");
-      return name ? (obj ? `${norm(obj.text)}.${name}` : name) : null;
+      return name ? (obj ? `${norm(codeText(obj))}.${name}` : name) : null;
     }
     // `this(…)` / `super(…)`: the construction the call list names (`new Club`).
     if (node.type === "explicit_constructor_invocation") return chainedConstructorName(node);
@@ -608,7 +610,7 @@ class Flow {
     }
     if (node.type === "call_expression") {
       const callee = node.children[0];
-      return callee ? norm(callee.text) : null;
+      return callee ? norm(codeText(callee)) : null;
     }
     return null;
   }
@@ -899,9 +901,9 @@ class Flow {
     } else {
       const callee = n.children[0];
       if (callee?.type === "simple_identifier") { name = callee.text; bare = true; }
-      else if (callee?.type === "navigation_expression" && callee.namedChildren.length === 2) {
-        head = callee.namedChildren[0];
-        const suffix = callee.namedChildren[1];
+      else if (callee?.type === "navigation_expression" && codeChildren(callee).length === 2) {
+        head = codeChildren(callee)[0];
+        const suffix = codeChildren(callee)[1];
         if (suffix?.type !== "navigation_suffix" || suffix.text.startsWith("::")) return null;
         name = suffix.namedChildren[0]?.text;
       } else return null;
@@ -1021,8 +1023,8 @@ class Flow {
   private valuesOf(node: Node | null | undefined): Ref | null {
     if (!node) return null;
     if (node.type === "method_invocation" && node.childForFieldName("name")?.text === "values") return this.refOf(node.childForFieldName("object"));
-    if (node.type === "navigation_expression" && node.namedChildren[1]?.namedChildren[0]?.text === "values") return this.refOf(node.namedChildren[0]);
-    if (node.type === "call_expression" && node.children[0]?.type === "navigation_expression" && node.children[0].namedChildren[1]?.namedChildren[0]?.text === "values") return this.refOf(node.children[0].namedChildren[0]);
+    if (node.type === "navigation_expression" && codeChildren(node)[1]?.namedChildren[0]?.text === "values") return this.refOf(codeChildren(node)[0]);
+    if (node.type === "call_expression" && node.children[0]?.type === "navigation_expression" && codeChildren(node.children[0])[1]?.namedChildren[0]?.text === "values") return this.refOf(codeChildren(node.children[0])[0]);
     return null;
   }
 
@@ -1188,8 +1190,8 @@ class Flow {
     } else if (node.type === "call_expression") {
       const callee = node.children[0];
       if (callee?.type === "navigation_expression") {
-        receiver = callee.namedChildren[0];
-        method = callee.namedChildren[1]?.namedChildren[0]?.text;
+        receiver = codeChildren(callee)[0];
+        method = codeChildren(callee)[1]?.namedChildren[0]?.text;
       }
     }
     if (!receiver || !method || !ADD_METHODS.has(method) || args.nodes.length === 0) return;
@@ -1211,8 +1213,8 @@ class Flow {
       lambda = node.childForFieldName("arguments")?.namedChildren.find((c) => c.type === "lambda_expression");
     } else if (node.type === "call_expression") {
       const callee = node.children[0];
-      if (callee?.type === "navigation_expression" && callee.namedChildren[1]?.namedChildren[0]?.text === "forEach") {
-        receiver = callee.namedChildren[0];
+      if (callee?.type === "navigation_expression" && codeChildren(callee)[1]?.namedChildren[0]?.text === "forEach") {
+        receiver = codeChildren(callee)[0];
         const suffix = node.children.find((c) => c.type === "call_suffix");
         lambda = suffix?.namedChildren.find((c) => c.type === "annotated_lambda")?.namedChildren.find((c) => c.type === "lambda_literal")
           ?? suffix?.namedChildren.find((c) => c.type === "value_arguments")?.namedChildren[0]?.namedChildren.find((c) => c.type === "lambda_literal");
@@ -1239,9 +1241,9 @@ class Flow {
       if (!callee) return;
       if (callee.type === "simple_identifier" || callee.type === "indexing_expression") receiver = callee;
       else if (callee.type === "navigation_expression") {
-        const name = callee.namedChildren[1]?.namedChildren[0]?.text;
+        const name = codeChildren(callee)[1]?.namedChildren[0]?.text;
         if (!name || !(name === "invoke" || INVOKE_METHODS.has(name))) return;
-        receiver = callee.namedChildren[0];
+        receiver = codeChildren(callee)[0];
       }
     }
     if (!receiver) return;

@@ -168,6 +168,12 @@ describe("ruby chains continued on a line opening with a dot", () => {
     expect(got).toEqual(expect.arrayContaining(["garage.park@2", "Club.where@4", "Club.where().order@5", "squad.promote@7"]));
   });
 
+  it("passes over the comment lines between two hops, and ends the chain at a blank or a code line", async () => {
+    const got = await callsOnCallLines(["  Club", "    # the league's own", "    # isn't (", "    .where(league: id)", "    # by name", "    .order(:name)", "", "  squad", "  # then", "  garage.open", "    .park(1)"].join("\n"));
+    expect(got).toEqual(expect.arrayContaining(["Club.where@4", "Club.where().order@6", "garage.open.park@11"]));
+    expect(got.filter((c) => c.startsWith("squad"))).toEqual([]);
+  });
+
   it("never carries a definition into a heredoc's or a literal's blanked method (real-repo FP)", async () => {
     const { rubyCallLinesOf } = await import("./blocks.js");
     const src = ["  def format_line(match)", "    <<~LINE.strip", "      [#{match}]", "    LINE", "  end", "  def scored?(goal)", "    %i[home away].include?(goal.side)", "  end"];

@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { Language, CallInfo, CallArgOrigin, ImportInfo } from "../../types/analysis.js";
 import type { CallExtractionHooks } from "../../types/language-plugin.js";
+import { codeText } from "./node-helpers.js";
 import { dbRootRefused, isApiCall, isDatabaseCall, isDatabaseHandleOrigin } from "./call-patterns.js";
 
 /**
@@ -224,8 +225,8 @@ export const NOISE_CALLS = new Set([
  *     `local_declaration_statement`) say a declarator names a value, so `Runnable r = () -> club.save();` leaves
  *     `club.save` on the enclosing method's row.
  *  2. `resolveCallName` names the callee (plugins compose `genericResolveCallName`); whatever it returns, a chain
- *     written across lines is named as on one line (`compactCallName`), so the call and its `localTypes[].from`
- *     spelling link like the one-line twin.
+ *     written across lines is named as on one line (`compactCallName`) and without the comments in it (`codeText`),
+ *     so the call and its `localTypes[].from` spelling link like the one-line twin.
  *  3. `collectExtraCalls` adds call shapes (JSX component refs, Python decorators).
  *  4. `heldFunction` is a function expression extracted as a function of its own though no declarator names it (a
  *     callback handed on to run later): the walk stops there and records the enclosing function handing it on
@@ -1115,7 +1116,7 @@ export function genericResolveCallName(node: Node, opts?: GenericResolveOptions)
     callee.type === "selector_expression" ||
     callee.type === "member_access_expression"
   ) {
-    return callee.text;
+    return codeText(callee);
   }
 
   if (
@@ -1123,7 +1124,7 @@ export function genericResolveCallName(node: Node, opts?: GenericResolveOptions)
     callee.type === "qualified_name" ||
     callee.type === "dot_qualified_expression"
   ) {
-    return callee.text;
+    return codeText(callee);
   }
 
   if (opts?.extraCallee) {
@@ -1135,7 +1136,7 @@ export function genericResolveCallName(node: Node, opts?: GenericResolveOptions)
     const typeNode =
       node.childForFieldName("type") ??
       node.childForFieldName("constructor");
-    if (typeNode) return `new ${typeNode.text}`;
+    if (typeNode) return `new ${codeText(typeNode)}`;
   }
 
   return null;
