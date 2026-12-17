@@ -2390,6 +2390,8 @@ export interface FunctionInfo {
    * loop or `with … as` target, import, nested definition — or takes `global`/`nonlocal` to assign, whether or not
    * it types them. Where a manifest's `moduleLocalsInScope` lets a function read the module's typed bindings, the
    * linker never reads such a name through the module's binding: what the body reads is not known to be it.
+   * Also an imported name the function binds to a value (`for cup in cups:` after `from league import cup`) while its
+   * body reads a module's member off it (`cup.draw.pick()`): the linker never walks it as the package.
    */
   boundNames?: string[];
   /**

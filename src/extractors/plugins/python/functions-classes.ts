@@ -8,6 +8,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
 import { scanRequestAccess } from "./request-access.js";
 import { importedModuleLocals, returnedModule } from "./returned-modules.js";
 import { pyStringValue } from "./data-sources.js";
+import { escapeRegex } from "../shared/path-utils.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import {
   annotatedAliases,
@@ -25,7 +26,7 @@ import {
   resultChainText,
   type MethodSource,
 } from "./di.js";
-import { functionValueFlow, moduleAssignedNames, moduleFlowOf, rebindingNamesOf, selfAssignedAttributes } from "./value-flow.js";
+import { fromImportedNames, functionValueFlow, moduleAssignedNames, moduleFlowOf, rebindingNamesOf, selfAssignedAttributes } from "./value-flow.js";
 
 /**
  * Annotated class attributes whose value is an ORM column/relationship call.
@@ -53,8 +54,8 @@ const MEMBER_GATE = /^[^\S\r\n\u2028\u2029]*[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*(?:\.
 /** An assignment expression binding a name to a name or a construction: `(q := p)`, `if (q := Club()):`. */
 const WALRUS_GATE = /:=\s*[A-Za-z_][\w.]*\s*[(:)]/;
 
-/** A call's result unpacked into a bracketed or starred target: `a, (b, c) = load()`, `(a, b) = load()`, `head, *rest = load()`. */
-const UNPACK_GATE = /^[^\S\r\n\u2028\u2029]*(?:[A-Za-z_]\w*[ \t]*,[ \t]*)*[([*][\w \t,*()[\]]*=[ \t]*[\w.]+[ \t]*\(/m;
+/** A call's result unpacked into a bracketed or starred target, on one line or (in brackets) several: `a, (b, c) = load()`, `(a, b) = load()`, `head, *rest = load()`. */
+const UNPACK_GATE = /^[^\S\r\n\u2028\u2029]*(?:[A-Za-z_]\w*[ \t]*,[ \t]*)*[([*][\w\s,*()[\]]{0,300}=[ \t]*[\w.]+[ \t]*\(/m;
 
 /** A body with a `for` loop or comprehension: over a typed collection parameter it types the target. */
 const LOOP_GATE = /\bfor\s+(?:[\w,()]+\s+)+?in\s/;
@@ -90,6 +91,8 @@ export class PythonExtractor extends FunctionClassExtractor {
   private moduleExternal: ReadonlySet<string> = new Set();
   /** Names the file's own module-level statements assign (a function's own binding of one is recorded: `FunctionInfo.boundNames`). */
   private moduleNames: ReadonlySet<string> = new Set();
+  /** Names the file's `from … import` statements bind, any of which may be a package (`FunctionInfo.boundNames`). */
+  private importedNames: ReadonlySet<string> = new Set();
   /** The file being extracted mentions `lambda` (the only gate a named lambda needs). */
   private hasLambda = false;
 
@@ -107,11 +110,13 @@ export class PythonExtractor extends FunctionClassExtractor {
     this.moduleHeld = flow.held;
     this.moduleExternal = flow.external;
     this.moduleNames = moduleAssignedNames(tree.rootNode);
+    this.importedNames = fromImportedNames(tree.rootNode, sourceText);
     this.hasLambda = sourceText.includes("lambda");
     try {
       return super.extractFunctions(tree, sourceText);
     } finally {
       this.moduleNames = new Set();
+      this.importedNames = new Set();
       this.hasLambda = false;
       this.aliases = new Map();
       this.moduleHeld = new Set();
@@ -123,12 +128,14 @@ export class PythonExtractor extends FunctionClassExtractor {
     this.aliases = new Map([...annotatedAliases(tree.rootNode, sourceText), ...typeVarBounds(tree.rootNode, sourceText)]);
     this.moduleHeld = moduleFlowOf(tree.rootNode, sourceText).held;
     this.moduleNames = moduleAssignedNames(tree.rootNode);
+    this.importedNames = fromImportedNames(tree.rootNode, sourceText);
     try {
       const classes = super.extractClasses(tree, sourceText);
       if (sourceText.includes(".register(")) applyVirtualSubclasses(tree.rootNode, classes);
       return classes;
     } finally {
       this.moduleNames = new Set();
+      this.importedNames = new Set();
       this.aliases = new Map();
       this.moduleHeld = new Set();
     }
@@ -304,6 +311,14 @@ export class PythonExtractor extends FunctionClassExtractor {
         const own = mentioned.filter((n) => rebound.has(n));
         if (own.length > 0) fn.boundNames = own;
       }
+    }
+    // An imported name the body reads a module's member off (`cup.draw.pick()`) and also binds to a value
+    // (`for cup in cups:`): the linker never walks it as the package. An import in the body is no such binding.
+    if (body && this.importedNames.size > 0) {
+      const heads = [...this.importedNames].filter((n) => bodyText.includes(`${n}.`) && new RegExp(`(?<![\\w.])${escapeRegex(n)}\\.\\w+\\.\\w`).test(bodyText));
+      const held = heads.length > 0 ? rebindingNamesOf(body, true) : undefined;
+      const own = held ? heads.filter((n) => held.has(n) && !fn.boundNames?.includes(n)) : [];
+      if (own.length > 0) fn.boundNames = [...(fn.boundNames ?? []), ...own];
     }
     // A URL helper (`def clubs_slug(slug): return f"{prefix}/clubs/{slug}"`): the path it returns,
     // its parameters as `{name}`, a module's value as a `${…}` hole.

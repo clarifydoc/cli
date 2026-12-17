@@ -4,12 +4,12 @@
  * beside a namesake (`garage.py`, another class's nested `Kit`, a package that binds the name itself) that must not link.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { analyze } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
-import type { ProjectAnalysis } from "../../../types/analysis.js";
+import type { FileAnalysis, ProjectAnalysis } from "../../../types/analysis.js";
 
 const FILES: Record<string, string> = {
   "pyproject.toml": '[project]\nname = "league"\n',
@@ -42,6 +42,14 @@ def shuffle_teams(): ...
 
 
 def sort_points(): ...
+
+
+class Wheel:
+    def spin_fast(self): ...
+
+
+class Badge:
+    def shine(self): ...
 `,
   "unpack.py": `from typing import Tuple
 
@@ -90,6 +98,14 @@ def head():
 def tail():
     *rest, last = row()
     last.kick()
+
+
+def spread():
+    (
+        a,
+        (b, c),
+    ) = load()
+    c.kick()
 
 
 def unstated():
@@ -229,10 +245,229 @@ def untyped(club):
     kit = club.Kit()
     kit.wash()
 `,
+  // Two classes deep, and a class nested in a base of the same name.
+  "academy.py": `class Academy:
+    class Kit:
+        class Badge:
+            def shine(self): ...
+
+        @classmethod
+        def order(cls): ...
+
+        def fold(self): ...
+
+    class Cap:
+        def __init__(self, size): ...
+
+    def deep(self):
+        badge = self.Kit.Badge()
+        badge.shine()
+
+    @classmethod
+    def deep_class(cls):
+        badge = cls.Kit.Badge()
+        badge.shine()
+
+    def ordered(self):
+        self.Kit.order()
+
+    def helper(self):
+        def inner():
+            self.Kit()
+        return inner
+
+
+class Visitors:
+    class Kit:
+        def fold(self): ...
+
+
+class Juniors(Academy):
+    class Kit(Academy.Kit):
+        def extra(self): ...
+
+    class Scarf(Kit):
+        def wave(self): ...
+
+    def use(self):
+        kit = self.Kit()
+        kit.fold()
+        kit.extra()
+
+    def wrap(self):
+        scarf = self.Scarf()
+        scarf.fold()
+
+
+class Guests(Visitors):
+    class Kit(Visitors.Kit): ...
+
+
+class Loop(Circle.Kit):
+    class Kit: ...
+
+
+class Circle(Loop.Kit):
+    class Kit: ...
+
+
+def deep_param(academy: Academy):
+    badge = academy.Kit.Badge()
+    badge.shine()
+
+
+def deep_local():
+    academy = Academy()
+    badge = academy.Kit.Badge()
+    badge.shine()
+
+
+def inherited(juniors: Juniors):
+    juniors.Kit().fold()
+
+
+def off_class():
+    kit = Academy.Kit()
+    kit.fold()
+
+
+def circular(loop: Loop):
+    loop.fold()
+`,
+  "reserves.py": `from academy import Academy
+
+
+class Reserves(Academy):
+    class Cap(Academy.Cap): ...
+
+    def bare(self):
+        super().Kit()
+
+    def built(self):
+        super().Cap(3)
+
+    def named(self):
+        super(Reserves, self).Kit()
+`,
+  // A class read off a value of a library: nothing says it is the project's one class with the method.
+  "desk.py": `import broadcastlib
+from garage import Wheel
+
+
+class Desk:
+    def __init__(self):
+        self.client = broadcastlib.Client()
+
+    def field(self):
+        visit = self.client.Session()
+        visit.spin_fast()
+
+    def own(self):
+        tyre = self.Tyre()
+        tyre.spin_fast()
+
+
+def typed(client: broadcastlib.Client):
+    visit = client.Session()
+    visit.spin_fast()
+
+
+def untyped(client):
+    visit = client.Session()
+    visit.spin_fast()
+
+
+def local():
+    client = broadcastlib.connect()
+    visit = client.Session()
+    visit.spin_fast()
+
+
+def pooled(pool):
+    conn = pool.Connection()
+    conn.spin_fast()
+`,
   "people/__init__.py": "from .player import Player\n",
   "people/player.py": "class Player:\n    def score(self): ...\n",
   "forwarded.py": "from people import Player\n\n\ndef play():\n    p = Player()\n    p.score()\n",
-  "league/__init__.py": "",
+  // The package binds two of its sub-packages' names to values.
+  "league/__init__.py": "from .registry import trophy\n\nshield = make_shield()\n",
+  "league/registry.py": "class Box: ...\n\n\ntrophy = Box()\n",
+  "league/trophy/__init__.py": "",
+  "league/trophy/draw.py": "class Draw:\n    def pick(self): ...\n\n\ndef shuffle_teams(): ...\n",
+  "league/shield/__init__.py": "",
+  "league/shield/draw.py": "def shuffle_teams(): ...\n",
+  "league/vase/__init__.py": "",
+  "league/vase/draw.py": "def shuffle_teams(): ...\n",
+  "league/plate/__init__.py": "import somelib\n\nif somelib.fast:\n    draw = somelib.make_draw()\n",
+  "league/plate/draw.py": "def shuffle_teams(): ...\n",
+  "league/values.py": `from league import cup, plate, shield, trophy, vase
+
+vase = make_vase()
+
+
+def head_value():
+    shield.draw.shuffle_teams()
+
+
+def head_import():
+    trophy.draw.shuffle_teams()
+
+
+def head_built():
+    draw = trophy.draw.Draw()
+    draw.pick()
+
+
+def head_here():
+    vase.draw.shuffle_teams()
+
+
+def in_block():
+    plate.draw.shuffle_teams()
+
+
+def assigned(registry):
+    cup = registry[0]
+    cup.draw.shuffle_teams()
+
+
+def assigned_built(registry):
+    cup = registry[0]
+    draw = cup.draw.Draw(3)
+    draw.pick()
+
+
+def looped(cups):
+    for cup in cups:
+        cup.draw.shuffle_teams()
+
+
+def entered(opener):
+    with opener.best as cup:
+        cup.draw.shuffle_teams()
+
+
+def comprehended(cups):
+    return [cup.draw.shuffle_teams() for cup in cups]
+
+
+def in_lambda():
+    return lambda cup: cup.draw.shuffle_teams()
+
+
+def enclosing(registry):
+    cup = registry[0]
+
+    def inner():
+        cup.draw.shuffle_teams()
+    return inner
+
+
+def imported_here():
+    from league import cup
+    cup.draw.shuffle_teams()
+`,
   "league/cup/__init__.py": "",
   "league/cup/draw.py": `class Draw:
     def __init__(self, n): ...
@@ -320,6 +555,7 @@ describe("Python receiver shapes", () => {
       "nested: a.close -> unpack.py:Stadium.close",
       "nested: b.whistle -> unpack.py:Referee.whistle",
       "nested: c.kick -> unpack.py:Ball.kick",
+      "spread: c.kick -> unpack.py:Ball.kick",
       "tail: last.kick -> unpack.py:Ball.kick",
     ]);
   });
@@ -363,6 +599,53 @@ describe("Python receiver shapes", () => {
       "through_instance: Club().Kit().wash -> club.py:Club.Kit.wash",
       "through_local: kit.wash -> club.py:Club.Kit.wash",
       "through_param: club.Kit().wash -> club.py:Club.Kit.wash",
+    ]);
+  });
+
+  it("steps through a class nested in a nested class", () => {
+    expect(links("academy.py", "shine", "order", "Badge")).toEqual([
+      "Academy.deep: badge.shine -> academy.py:Academy.Kit.Badge.shine",
+      "Academy.deep: self.Kit.Badge -> academy.py:Academy.Kit.Badge",
+      "Academy.deep_class: badge.shine -> academy.py:Academy.Kit.Badge.shine",
+      "Academy.deep_class: cls.Kit.Badge -> academy.py:Academy.Kit.Badge",
+      "Academy.ordered: self.Kit.order -> academy.py:Academy.Kit.order",
+      "deep_local: academy.Kit.Badge -> academy.py:Academy.Kit.Badge",
+      "deep_local: badge.shine -> academy.py:Academy.Kit.Badge.shine",
+      "deep_param: academy.Kit.Badge -> academy.py:Academy.Kit.Badge",
+      "deep_param: badge.shine -> academy.py:Academy.Kit.Badge.shine",
+    ]);
+  });
+
+  it("finds a nested class's base by the path written, never by its bare name", () => {
+    expect(links("academy.py", "fold", "extra", "Kit")).toEqual([
+      "Academy.helper.inner: self.Kit -> academy.py:Academy.Kit",
+      "Juniors.use: kit.extra -> academy.py:Juniors.Kit.extra",
+      "Juniors.use: kit.fold -> academy.py:Academy.Kit.fold",
+      "Juniors.use: self.Kit -> academy.py:Juniors.Kit",
+      "Juniors.wrap: scarf.fold -> academy.py:Academy.Kit.fold",
+      "inherited: juniors.Kit -> academy.py:Juniors.Kit",
+      "inherited: juniors.Kit().fold -> academy.py:Academy.Kit.fold",
+      "off_class: kit.fold -> academy.py:Academy.Kit.fold",
+    ]);
+  });
+
+  it("links a nested class read off super() to the base's", () => {
+    expect(links("reserves.py", "Kit", "Cap")).toEqual([
+      "Reserves.bare: super().Kit -> academy.py:Academy.Kit",
+      "Reserves.built: super().Cap -> academy.py:Academy.Cap.__init__",
+      "Reserves.named: super(Reserves, self).Kit -> academy.py:Academy.Kit",
+    ]);
+  });
+
+  it("never guesses a project method for a class read off an unknown value, nor takes its call for a query", async () => {
+    expect(links("desk.py", "spin_fast")).toEqual([]);
+    const desk = JSON.parse(await readFile(join(dir, "out", "desk.py.json"), "utf8")) as FileAnalysis;
+    expect(desk.functions.find((f) => f.name === "pooled")?.calls.find((c) => c.name === "conn.spin_fast")?.kind).toBe("internal");
+  });
+
+  it("walks no package whose name a value holds: in its own package, in the file or in the function", () => {
+    expect(links("league/values.py", "shuffle_teams", "pick", "Draw")).toEqual([
+      "imported_here: cup.draw.shuffle_teams -> league/cup/draw.py:shuffle_teams",
     ]);
   });
 

@@ -4807,6 +4807,16 @@ interface LinkMemos {
   writtenPathDeclarer?: Map<string, SymbolDef | null>;
   /** The class names `nestedClassMember` can answer (`nestedClassNames`). */
   nestedClassNames?: ReadonlySet<string>;
+  /** `classNesting` per file. */
+  classNesting?: Map<string, ClassNesting>;
+  /** `nestedClassMember` results by file, owner and class name (null: none). */
+  nestedClassMember?: Map<string, NestedClassHit | null>;
+  /** `classByPath` results by file, declaring class and written path. */
+  classByPath?: Map<string, { typeName: string; typeFile: string } | null | undefined>;
+  /** `packageSubmodule` results by file and path (null: none). */
+  packageSubmodule?: Map<string, string | null>;
+  /** `localClassDefinition`: the file's classes of a name with the function holding each, by file and name. */
+  classOwners?: Map<string, Array<{ c: ClassInfo; owner: ScopeNode | null }>>;
   /** `inheritedFieldType` results per class, by file and field name (null: none). */
   inheritedField?: Map<ClassInfo, Map<string, string | null>>;
   /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
@@ -7076,19 +7086,7 @@ function callsFromTemplate(call: CallInfo, sourceSymbol: string, caller: ScopeNo
  * stands); null when every class of that name is another function's.
  */
 function localClassDefinition(ctx: LinkContext, analysis: FileAnalysis, call: CallInfo): ClassInfo | null | undefined {
-  const named = analysis.classes.filter((c) => c.name === call.name);
-  if (named.length === 0) return undefined;
-  const scopes = [...(nestedScopesOf(ctx, analysis)?.nodes ?? callableNesting(analysis).values())];
-  // The innermost callable holding a class: a function whose body declares it, never its own method.
-  const ownerOf = (c: ClassInfo): ScopeNode | null => {
-    let owner: ScopeNode | null = null;
-    for (const n of scopes) {
-      if (c.methods.includes(n.fn) || n.line > c.line || c.endLine > n.endLine || (n.line === c.line && n.endLine === c.endLine)) continue;
-      if (!owner || n.depth > owner.depth) owner = n;
-    }
-    return owner;
-  };
-  const owned = named.map((c) => ({ c, owner: ownerOf(c) }));
+  const owned = classesWithOwners(ctx, analysis, call.name);
   if (!owned.some((o) => o.owner)) return undefined;
   // In reach: declared in a function whose span holds the call — the caller or one enclosing it.
   const holding = owned.filter((o) => o.owner && o.owner.line <= call.line && call.line <= o.owner.endLine);
@@ -7098,7 +7096,27 @@ function localClassDefinition(ctx: LinkContext, analysis: FileAnalysis, call: Ca
   if (top.length > 0) return top[top.length - 1]!.c;
   // No top-level class of that name: a top-level function of it still answers, another function's class never.
   const def = symbolIn(ctx, analysis.filePath, call.name);
-  return def && !named.some((c) => c.line === def.line) ? undefined : null;
+  return def && !owned.some((o) => o.c.line === def.line) ? undefined : null;
+}
+
+/** The file's classes named `name`, each with the innermost callable holding it: a function whose body declares it, never its own method. Read once per file and name. */
+function classesWithOwners(ctx: LinkContext, analysis: FileAnalysis, name: string): ReadonlyArray<{ c: ClassInfo; owner: ScopeNode | null }> {
+  const memo = (ctx.memos.classOwners ??= new Map<string, Array<{ c: ClassInfo; owner: ScopeNode | null }>>());
+  const key = memberKey(analysis.filePath, name);
+  const known = memo.get(key);
+  if (known) return known;
+  const named = analysis.classes.filter((c) => c.name === name);
+  const scopes = named.length > 0 ? [...(nestedScopesOf(ctx, analysis)?.nodes ?? callableNesting(analysis).values())] : [];
+  const out = named.map((c) => {
+    let owner: ScopeNode | null = null;
+    for (const n of scopes) {
+      if (n.line > c.line || c.endLine > n.endLine || (n.line === c.line && n.endLine === c.endLine) || c.methods.includes(n.fn)) continue;
+      if (!owner || n.depth > owner.depth) owner = n;
+    }
+    return { c, owner };
+  });
+  memo.set(key, out);
+  return out;
 }
 
 /** The class of `file` that `def` (an entry of its symbol index) is a method of, or null for a free function. */
@@ -7294,6 +7312,12 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const cls = ctx.classAt.get(key);
+  const nested = cls?.extends ? classByPath(ctx, cls.extends, classFile, className) : undefined;
+  if (nested !== undefined) {
+    const base = nested && { parentClass: nested.typeName, parentFile: nested.typeFile };
+    cache.set(key, base);
+    return base;
+  }
   // `Base<T>` / `Base[T]` names the class `Base`.
   const parent = cls?.extends ? bareClassName(cls.extends) : "";
   const located = parent && parent !== className
@@ -10303,8 +10327,10 @@ function resolveCallToDefinitionBody(
       if (hit && (hit.file !== sourceFile || !hit.symbol.startsWith(`${consumer}.`))) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: consumer, viaTypeFile: sourceFile });
       }
-      // `self.Kit()` where the caller's class, or a base, nests `class Kit`: that class, never a namesake another class nests.
-      const owner = !hit && consumer ? classAround(analysis, consumer, call.line) : undefined;
+      // `self.Kit()` where the caller's class, or a base, nests `class Kit`: that class, never a namesake another class
+      // nests. A function written in a method has no class in its symbol: the class around it is its `self`'s.
+      const owner = !hit && manifestFor(analysis.language as Language)?.nestedClassesAreMembers && nestedClassNames(ctx).has(leafName)
+        ? classAround(ctx, analysis, consumer || callerClass(ctx, analysis, sourceSymbol, call.line) || "", call.line) : undefined;
       const inner = owner ? nestedClassMember(ctx, classKeyIn(analysis.classes, owner), sourceFile, leafName) : null;
       if (inner) return nestedConstruction(ctx, inner, callFit(call), mkLink, inner.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
       def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : memberSymbolIn(ctx, targetFile, leafName);
@@ -10374,6 +10400,12 @@ function resolveCallToDefinitionBody(
         const reached = superChainTarget(ctx, from, leafName, call);
         if (reached === null) return null;
         if (reached) return mkLink(reached.file, reached.symbol, reached.line, "INFERRED", "inheritance");
+      }
+      // `super().Kit()`: the class the nearest base nests (`nestedClassesAreMembers`).
+      if (onSuper && from && nestedClassNames(ctx).has(leafName)) {
+        const start = from.file === sourceFile && from.name === cls.name ? classKeyIn(analysis.classes, classAround(ctx, analysis, cls.name, call.line) ?? cls) : from.name;
+        const inner = nestedClassMember(ctx, start, from.file, leafName, true);
+        if (inner) return nestedConstruction(ctx, inner, callFit(call), mkLink, "INFERRED", "inheritance");
       }
       // What the class's own lookup (C3 order where bases are several) finds: a bare match in a base's file stands
       // only when it is that member, or a member of the base itself.
@@ -11872,23 +11904,47 @@ function dottedModuleMember(
  * called name as the module the dotted name walks to (`packageSubmodule`) defines or forwards it.
  */
 function packageSubmoduleMember(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, parts: string[]): ForwardedDefinition | null {
-  if (shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) return null;
+  if (heldByValue(ctx, analysis, sourceSymbol, parts[0]!)) return null;
   const module = packageSubmodule(ctx, analysis, sourceFile, parts.slice(0, -1));
   const hit = module ? definitionIn(ctx, module, parts[parts.length - 1]!, 0, new Set()) : null;
   return hit && !hit.namespace ? hit : null;
 }
 
 /**
+ * Whether `name` is a value where `sourceSymbol` reads it: a parameter, a typed local or a rebound import
+ * (`FunctionInfo.boundNames`) of the callable or of a function it is written in.
+ */
+function heldByValue(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
+  const fn = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const holds = (f: FunctionInfo): boolean => f.params.some((p) => p.name === name) || !!f.localTypes?.some((l) => l.name === name) || !!f.boundNames?.includes(name);
+  if (!fn) return false;
+  if (holds(fn)) return true;
+  for (let n = nestedScopesOf(ctx, analysis)?.byFunction.get(fn)?.parent; n; n = n.parent) if (holds(n.fn)) return true;
+  return false;
+}
+
+/**
  * The file of the module `path` (`cup.draw`) names, where its first name is a package a `from` import binds and each
- * next one a module inside it (`submodulesAreMembers`). Null when a package's index file binds the name to something
- * else (a class, a function, a value it assigns, a library's module): the name is that, never the file called so.
+ * next one a module inside it (`submodulesAreMembers`). Null when the file itself assigns the first name, or when the
+ * index file of the package a name is read from (the first one's included) binds it to something else (a class, a
+ * function, a value it assigns, a library's module): the name is that, never the file called so.
  */
 function packageSubmodule(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, path: readonly string[]): string | null {
+  if (path.length < 2 || !manifestFor(analysis.language as Language)?.submodulesAreMembers) return null;
+  const memo = (ctx.memos.packageSubmodule ??= new Map());
+  const key = `${sourceFile}\0${path.join(".")}`;
+  let file = memo.get(key);
+  if (file === undefined) memo.set(key, (file = packageSubmoduleUncached(ctx, analysis, sourceFile, path)));
+  return file;
+}
+
+function packageSubmoduleUncached(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, path: readonly string[]): string | null {
   const manifest = manifestFor(analysis.language as Language);
   const stems = manifest?.directoryIndexStems;
   const resolve = pluginFor(analysis.language)?.resolveImport;
-  if (!manifest?.submodulesAreMembers || !stems || !resolve || path.length < 2) return null;
+  if (!stems || !resolve) return null;
   const head = path[0]!;
+  if (moduleAssigns(analysis, head)) return null;
   const moduleAt = (dotted: string) => resolve(sourceFile, dotted, undefined, importResolveContext(ctx));
   // Every import binding the name must lead to one package (a function may import it again).
   const bound = analysis.imports.filter((i) => !i.isType && i.specifiers.includes(head)).map((i) => {
@@ -11898,6 +11954,13 @@ function packageSubmodule(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   });
   if (bound.length === 0 || bound.some((b) => !b.module || b.module !== bound[0]!.module)) return null;
   let { name, dotted, module } = bound[0]!;
+  // The index file of the package the head is read from (`league/__init__.py` of `from league import cup`).
+  const outer = module!.split("/").slice(0, -2).join("/");
+  const extension = module!.slice(module!.lastIndexOf("."));
+  for (const stem of stems) {
+    const index = `${outer ? `${outer}/` : ""}${stem}${extension}`;
+    if (ctx.analysisAt.has(index) && bindsOtherThanModule(ctx, index, name, module!)) return null;
+  }
   for (const next of path.slice(1)) {
     // The module so far is the index file of the directory its name gives.
     const segments = module?.split("/") ?? [];
@@ -11914,6 +11977,12 @@ function packageSubmodule(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   return module === sourceFile ? null : module;
 }
 
+/** Whether the file's own module-level statements assign `name`: one of the top level, or a typed one in a block (`if fast: draw = make()`). */
+function moduleAssigns(analysis: FileAnalysis, name: string): boolean {
+  return !!analysis.moduleNames?.some((m) => m.name === name)
+    || !!analysis.functions.find((f) => f.name === "<setup>")?.localTypes?.some((l) => l.name === name);
+}
+
 /** Whether the index file `file` itself declares, assigns, imports or forwards `name` as anything but the module `module`. */
 function bindsOtherThanModule(ctx: LinkContext, file: string, name: string, module: string): boolean {
   const own = symbolIn(ctx, file, name);
@@ -11921,7 +11990,7 @@ function bindsOtherThanModule(ctx: LinkContext, file: string, name: string, modu
   const forwarded = forwardedDefinition(ctx, file, name, 0, new Set());
   if (forwarded && !forwarded.namespace) return true;
   const index = ctx.analysisAt.get(file);
-  if (index?.moduleNames?.some((m) => m.name === name)) return true;
+  if (index && moduleAssigns(index, name)) return true;
   const resolve = index ? pluginFor(index.language)?.resolveImport : undefined;
   return !!index?.imports.some((i) => !i.isType && !i.scope && i.specifiers.includes(name)
     && resolve?.(file, i.source, ownValue(i.aliases, name) ?? name, importResolveContext(ctx)) !== module);
@@ -13892,6 +13961,7 @@ function chainPoint(
       ? own.call ? methodResult(ctx, self, own.name, false, undefined, literalsFor(literals, own)) : ctx.memberTypes.get(memberKey(self.typeFile!, self.typeName))?.get(nameKey(analysis.language, own.name)) ?? readerResult(ctx, self, own.name)
       : own.call ? ownMethodResult(ctx, sourceFile, consumer, own.name, false, literalsFor(literals, own)) : ownMember(ctx, sourceFile, consumer, own.name)
         ?? (consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? readerResult(ctx, { typeName: consumer, typeFile: sourceFile, member: "", consumer }, own.name) : null)
+        ?? nestedClassRead(ctx, consumer, sourceFile, own.name, consumer)
         ?? globalMember(ctx, sourceFile, own.name));
     rest = receiver.slice(entered ? 3 : 2);
     // `this.provider.get().save()`: the field declares a wrapper and the next hop takes the value out of it.
@@ -14117,7 +14187,8 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
     point = bound ?? (seg.call
       ? methodResult(ctx, point, seg.name, awaited && i === rest.length - 1, undefined, literalsFor(literals, seg))
       : ctx.memberTypes.get(memberKey(point.typeFile, point.typeName))?.get(nameKey(ctx.languageOf.get(point.typeFile), seg.name)) ??
-        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name));
+        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name)
+        ?? nestedClassRead(ctx, point.typeName, point.typeFile, seg.name, point.consumer));
   }
   return point;
 }
@@ -15553,8 +15624,7 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
   if (!hit) {
     if (unwrap) return null;
     // `club.Kit()`: the owner's nested class, called through a value of it (`nestedClassesAreMembers`).
-    const inner = nestedClassMember(ctx, point.typeName, point.typeFile, method);
-    return inner ? { typeName: inner.key, typeFile: inner.file, member: "", consumer: point.consumer, container: false } : frameworkSelfMember(ctx, point, method);
+    return nestedClassRead(ctx, point.typeName, point.typeFile, method, point.consumer) ?? frameworkSelfMember(ctx, point, method);
   }
   const def = symbolIn(ctx, hit.file, hit.symbol);
   if (unwrap) {
@@ -15580,25 +15650,37 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
  * class is an attribute of its owner (`nestedClassesAreMembers`): what `club.Kit()`, `self.Kit()` and `Club().Kit()`
  * construct. A class held by a method of the owner is that method's local, no attribute. Null when a nearer class
  * declares a method or a property of the name (that is what the name reads), when an owner declares it twice, and
- * for an owner name its file declares twice and the caller gives no key of (`classKey`).
+ * for an owner name its file declares twice and the caller gives no key of (`classKey`). With `aboveOwn`, the bases only
+ * (`super().Kit()`).
  */
-function nestedClassMember(ctx: LinkContext, className: string, classFile: string, name: string): NestedClassHit | null {
-  const language = ctx.languageOf.get(classFile) as Language;
-  if (!manifestFor(language)?.nestedClassesAreMembers) return null;
-  if (!nestedClassNames(ctx).has(name)) return null;
+function nestedClassMember(ctx: LinkContext, className: string, classFile: string, name: string, aboveOwn = false): NestedClassHit | null {
+  if (!manifestFor(ctx.languageOf.get(classFile) as Language)?.nestedClassesAreMembers || !nestedClassNames(ctx).has(name)) return null;
+  const memo = (ctx.memos.nestedClassMember ??= new Map());
+  const key = `${memberKey(classFile, className)}\0${name}${aboveOwn ? "\0" : ""}`;
+  let hit = memo.get(key);
+  if (hit === undefined) memo.set(key, (hit = nestedClassMemberUncached(ctx, className, classFile, name, aboveOwn)));
+  return hit;
+}
+
+function nestedClassMemberUncached(ctx: LinkContext, className: string, classFile: string, name: string, aboveOwn: boolean): NestedClassHit | null {
   const start = ctx.classAt.get(memberKey(classFile, className));
-  const line = (pluginFor(language)?.multipleInheritance && start?.implements.length ? methodResolutionOrder(ctx, className, classFile) : null) ?? baseChain(ctx, className, classFile);
-  for (const c of line) {
+  const several = pluginFor(ctx.languageOf.get(classFile) as Language)?.multipleInheritance && start?.implements.length;
+  const line = (several ? methodResolutionOrder(ctx, className, classFile) : null) ?? baseChain(ctx, className, classFile);
+  for (const c of aboveOwn ? line.slice(1) : line) {
     const classes = ctx.analysisAt.get(c.file)?.classes ?? [];
     const owner = ctx.classAt.get(memberKey(c.file, c.name));
     if (!owner || (!c.name.includes("@L") && twinClassNames(classes)?.has(c.name))) return null;
     if (owner.methods.some((m) => m.name === name) || owner.properties.some((p) => p.name === name)) return null;
-    const inside = (o: { line: number; endLine: number }, i: ClassInfo): boolean => o !== i && o.line < i.line && i.endLine <= o.endLine;
-    const held = classes.filter((k) => k.name === name && !k.synthetic && inside(owner, k)
-      && !owner.methods.some((m) => inside(m, k)) && !classes.some((b) => inside(owner, b) && inside(b, k)));
+    const held = (classNesting(ctx, c.file).inside.get(owner)?.get(name) ?? []).filter((k) => !owner.methods.some((m) => m.line < k.line && k.endLine <= m.endLine));
     if (held.length > 0) return held.length === 1 ? { key: classKeyIn(classes, held[0]!), file: c.file, cls: held[0]! } : null;
   }
   return null;
+}
+
+/** The class `nestedClassMember` finds, as a receiver: what `self.Kit` is and what `club.Kit()` makes. */
+function nestedClassRead(ctx: LinkContext, className: string, classFile: string, name: string, consumer: string): InjectionPoint | null {
+  const inner = nestedClassMember(ctx, className, classFile, name);
+  return inner && { typeName: inner.key, typeFile: inner.file, member: "", consumer, container: false };
 }
 
 /** A nested class found through its owner: the key its file's classes give it, its file and its declaration. */
@@ -15625,27 +15707,117 @@ function nestedClassNames(ctx: LinkContext): ReadonlySet<string> {
   const names = new Set<string>();
   for (const a of ctx.analyses) {
     if (a.classes.length < 2 || !manifestFor(a.language as Language)?.nestedClassesAreMembers) continue;
-    for (const c of a.classes) if (a.classes.some((o) => o !== c && o.line < c.line && c.endLine <= o.endLine)) names.add(c.name);
+    for (const c of classNesting(ctx, a.filePath).around.keys()) names.add(c.name);
   }
   return (ctx.memos.nestedClassNames = names);
 }
 
+/** How the classes of one file nest, by their lines. */
+interface ClassNesting {
+  /** The innermost class around each nested class. */
+  around: Map<ClassInfo, ClassInfo>;
+  /** The classes directly inside each class, by name. */
+  inside: Map<ClassInfo, Map<string, ClassInfo[]>>;
+  /** Every class by name, in line order. */
+  named: Map<string, ClassInfo[]>;
+}
+
+/** {@link ClassNesting} of `file`, built once per run by one sweep over its classes in line order. */
+function classNesting(ctx: LinkContext, file: string): ClassNesting {
+  const memo = (ctx.memos.classNesting ??= new Map<string, ClassNesting>());
+  const known = memo.get(file);
+  if (known) return known;
+  const out: ClassNesting = { around: new Map(), inside: new Map(), named: new Map() };
+  const open: ClassInfo[] = [];
+  const classes = (ctx.analysisAt.get(file)?.classes ?? []).filter((c) => !c.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine);
+  for (const c of classes) {
+    while (open.length > 0 && !(open.at(-1)!.line < c.line && c.endLine <= open.at(-1)!.endLine)) open.pop();
+    const owner = open.at(-1);
+    if (owner) {
+      out.around.set(c, owner);
+      const inside = out.inside.get(owner) ?? out.inside.set(owner, new Map()).get(owner)!;
+      inside.set(c.name, [...(inside.get(c.name) ?? []), c]);
+    }
+    const named = out.named.get(c.name);
+    if (named) named.push(c);
+    else out.named.set(c.name, [c]);
+    open.push(c);
+  }
+  memo.set(file, out);
+  return out;
+}
+
 /** The declaration of `name` in `analysis` whose lines hold `line`, the innermost of several; undefined when none does. */
-function classAround(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
-  return analysis.classes
-    .filter((c) => c.name === name && !c.synthetic && c.line <= line && line <= c.endLine)
-    .sort((a, b) => b.line - a.line)[0];
+function classAround(ctx: LinkContext, analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
+  return classNesting(ctx, analysis.filePath).named.get(name)?.filter((c) => c.line <= line && line <= c.endLine).at(-1);
 }
 
 /**
  * Whether `def` is a class some class of `file` nests, where a nested class is an attribute of its owner: no member
  * of any other class, so a `self.Kit()` whose own class and bases nest no `Kit` does not reach it.
  */
-function nestedElsewhere(ctx: LinkContext, file: string, def: SymbolDef): boolean {
-  if (!manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers) return false;
-  const classes = ctx.analysisAt.get(file)?.classes ?? [];
-  const cls = classes.find((c) => c.name === def.name && c.line === def.line);
-  return !!cls && classes.some((o) => o !== cls && !o.synthetic && o.line < cls.line && cls.endLine <= o.endLine);
+function nestedElsewhere(ctx: LinkContext, file: string, def: Pick<SymbolDef, "name" | "line">): boolean {
+  if (!manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers || !nestedClassNames(ctx).has(def.name)) return false;
+  const { named, around } = classNesting(ctx, file);
+  const cls = named.get(def.name)?.find((c) => c.line === def.line);
+  return !!cls && around.has(cls);
+}
+
+/**
+ * The class a path written in `file` names (`Home.Kit`, a bare `Kit` beside two of that name), where a nested class is
+ * an attribute of its owner (`nestedClassesAreMembers`) and some class of the project nests one of the path's last name.
+ * `within` is the class whose base the path is: a bare name is first one the class around it nests above it. Null when
+ * only another class's nested namesake has the name; undefined where the bare name decides as in any language.
+ */
+function classByPath(ctx: LinkContext, written: string, file: string, within?: string): { typeName: string; typeFile: string } | null | undefined {
+  if (!manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers || !nestedClassNames(ctx).has(bareClassName(written))) return undefined;
+  const path = written.replace(/[<[(].*$/s, "").trim().split(".");
+  const memo = (ctx.memos.classByPath ??= new Map());
+  const key = `${file}\0${within ?? ""}\0${path.join(".")}`;
+  if (memo.has(key)) return memo.get(key);
+  // A hierarchy that leads back here (`class A(B.Kit)`, `class B(A.Kit)`) finds no class.
+  memo.set(key, null);
+  const from = within === undefined ? undefined : ctx.classAt.get(memberKey(file, within));
+  let found: { typeName: string; typeFile: string } | null | undefined;
+  // A class a function declares sees that function's names first: the scope lookup reads those (`lexicalTwin`).
+  const inFunction = path.length === 1 && from && classesWithOwners(ctx, ctx.analysisAt.get(file)!, from.name).some((o) => o.c === from && o.owner);
+  if (!inFunction) {
+    found = classAtPath(ctx, path, file, from) ?? (nameReachesNested(ctx, path[path.length - 1]!, file) ? null : undefined);
+  }
+  memo.set(key, found);
+  return found;
+}
+
+/** Whether the bare `name` would lead `file` to a class another one nests, which only its owner reaches. */
+function nameReachesNested(ctx: LinkContext, name: string, file: string): boolean {
+  const at = locateClass(ctx, name, file, ctx.projectOf.get(file) ?? "root");
+  const cls = at ? ctx.classAt.get(memberKey(at, name)) : undefined;
+  return !!cls && classNesting(ctx, at!).around.has(cls);
+}
+
+/** {@link classByPath}'s walk: the first name as `file` reads it, then each next one as a class the one before nests, or a module holds. */
+function classAtPath(ctx: LinkContext, path: readonly string[], file: string, within: ClassInfo | undefined): { typeName: string; typeFile: string } | null {
+  const analysis = ctx.analysisAt.get(file);
+  const leaf = path[path.length - 1]!;
+  if (!analysis) return null;
+  if (path.length === 1) {
+    const { around } = classNesting(ctx, file);
+    const owner = within && around.get(within);
+    // The classes no function holds: those beside `within` in its owner's body, above it, then the module's own.
+    const free = classesWithOwners(ctx, analysis, leaf).filter((o) => !o.owner && o.c !== within).map((o) => o.c);
+    const beside = owner ? free.filter((c) => around.get(c) === owner && c.line < within.line).at(-1) : undefined;
+    const top = beside ? [beside] : free.filter((c) => !around.has(c));
+    if (top.length > 0) return top.length === 1 ? { typeName: classKeyIn(analysis.classes, top[0]!), typeFile: file } : null;
+    if (!analysis.imports.some((i) => i.specifiers.includes(leaf))) return null;
+    const imported = importedTypeRef(ctx, leaf, file, analysis.projectId);
+    const at = imported ? imported.typeFile : locateClass(ctx, leaf, file, analysis.projectId);
+    const typeName = imported?.typeName ?? leaf;
+    return at && at !== file && ctx.classAt.has(memberKey(at, typeName)) ? { typeName, typeFile: at } : null;
+  }
+  const owner = classAtPath(ctx, path.slice(0, -1), file, within);
+  if (!owner) return moduleQualifiedType(ctx, path.join("."), leaf, file);
+  const inner = nestedClassMember(ctx, owner.typeName, owner.typeFile, leaf);
+  return inner && { typeName: inner.key, typeFile: inner.file };
 }
 
 /**
@@ -16000,6 +16172,8 @@ function scopedNameUncached(
     local = undefined;
     if (!callable?.params.some((p) => nameKey(analysis.language, p.name) === key)) return null;
   }
+  const made = local?.type && !local.qualifier ? memberConstructionPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, local.type, depth) : undefined;
+  if (made !== undefined) return made && { ...made, member: name };
   const param = local || memberOnly ? undefined : callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
   const declared = local ?? param;
   if (declared) {
@@ -16099,6 +16273,31 @@ function scopedNameUncached(
   if (pluginFor(analysis.language)?.explicitSelfMembers) return null;
   return receiverMember(ctx, analysis, sourceFile, callable, name) ?? ownMember(ctx, sourceFile, consumer, name, sourceSymbol.slice(sourceSymbol.indexOf(".") + 1))
     ?? (pluginFor(analysis.language)?.directoryNamesShared && callable?.boundNames?.includes(name) ? null : moduleBindingPoint(ctx, analysis, sourceFile, consumer, name, callable?.line));
+}
+
+/**
+ * A local typed by a class read off something (`kit = self.Kit()`, `club.Kit.Badge()`, `Club.Kit()`: the type is the path
+ * as written), where a nested class is an attribute of its owner. Off a value: what the chain of nested classes and
+ * methods leads to. Off a class: the one that class nests. Null where the owner is a class of the project that holds no
+ * such class, or only another class's nested namesake has the name: the local has no type then, and the path it states
+ * still refuses a guess by a member's name. Undefined for anything else, which is looked up by its name.
+ */
+function memberConstructionPoint(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, type: string, depth: number): InjectionPoint | null | undefined {
+  if (!manifestFor(analysis.language as Language)?.nestedClassesAreMembers || !/^\w+(?:\.\w+)+$/.test(type)) return undefined;
+  const head = type.slice(0, type.indexOf("."));
+  if (SELF_HEADS.has(head) || heldByValue(ctx, analysis, sourceSymbol, head)) {
+    const point = initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: `${type}()` }, depth);
+    if (point || depth >= MAX_INITIALIZER_DEPTH) return point;
+    const owner = receiverChainOf(type, analysis.language);
+    const known = !owner || (owner.length === 1 && SELF_HEADS.has(head)
+      ? ctx.classAt.has(memberKey(sourceFile, consumer))
+      : !!chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, owner, depth + 1, false)?.typeFile);
+    // The value may be the module of its name (a `models` parameter), never a sub-module of the package it hides.
+    const path = type.split(".");
+    return known || packageSubmodule(ctx, analysis, sourceFile, path.slice(0, -1)) || nameReachesNested(ctx, path[path.length - 1]!, sourceFile) ? null : undefined;
+  }
+  const named = classByPath(ctx, type, sourceFile);
+  return named && { typeName: named.typeName, typeFile: named.typeFile, member: "", consumer };
 }
 
 /** Module bindings being typed through their initializer call, to stop a cycle between them. */
@@ -19326,7 +19525,8 @@ function methodAlongAncestors(
         }
       }
     }
-    const written = bareClassName(ctx.classAt.get(key)?.extends ?? baseOfSplitType(ctx, name, file));
+    const stated = ctx.classAt.get(key)?.extends;
+    const written = bareClassName(stated ?? baseOfSplitType(ctx, name, file));
     const viaImplements = (): { file: string; symbol: string; line: number } | null => {
       if (!throughImplements) return null;
       for (const base of ctx.classAt.get(key)?.implements ?? []) {
@@ -19339,6 +19539,14 @@ function methodAlongAncestors(
       return null;
     };
     if (!written) return viaImplements();
+    const nested = stated ? classByPath(ctx, stated, file, name) : undefined;
+    if (nested !== undefined) {
+      if (!nested) return viaImplements();
+      if (throughImplements) return methodAlongAncestors(ctx, nested.typeName, nested.typeFile, method, nearFile, seen, side, classLevelOnly, true, unusable) ?? viaImplements();
+      name = nested.typeName;
+      file = nested.typeFile;
+      continue;
+    }
     // `class Turbo extends Motor` for `import { Engine as Motor }`: the module's `Engine`.
     const imported = importedTypeRef(ctx, written, file, ctx.projectOf.get(file) ?? "root");
     const base = imported?.typeName ?? written;
@@ -19397,7 +19605,15 @@ function baseChain(ctx: LinkContext, className: string, classFile: string): Arra
   let file = classFile;
   for (let depth = 0; depth < MAX_BASE_DEPTH && !out.some((c) => c.name === name && c.file === file); depth++) {
     out.push({ name, file });
-    const written = bareClassName(ctx.classAt.get(memberKey(file, name))?.extends ?? null);
+    const stated = ctx.classAt.get(memberKey(file, name))?.extends;
+    const nested = stated ? classByPath(ctx, stated, file, name) : undefined;
+    if (nested !== undefined) {
+      if (!nested) break;
+      name = nested.typeName;
+      file = nested.typeFile;
+      continue;
+    }
+    const written = bareClassName(stated ?? null);
     const imported = written ? importedTypeRef(ctx, written, file, ctx.projectOf.get(file) ?? "root") : undefined;
     const base = imported?.typeName ?? written;
     const baseFile = imported ? imported.typeFile : base ? locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root") : null;
@@ -19527,6 +19743,9 @@ function methodResolutionOrder(ctx: LinkContext, name: string, file: string, dep
   const inner = new Set(seen).add(key);
   const bases: Array<{ name: string; file: string }> = [];
   for (const written of [cls.extends, ...cls.implements]) {
+    const nested = written ? classByPath(ctx, written, file, name) : undefined;
+    if (nested) bases.push({ name: nested.typeName, file: nested.typeFile });
+    if (nested !== undefined) continue;
     const base = bareClassName(written);
     const baseFile = base ? locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root") : null;
     if (base && baseFile) bases.push({ name: base, file: baseFile });

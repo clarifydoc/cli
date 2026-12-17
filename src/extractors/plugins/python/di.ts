@@ -385,18 +385,8 @@ function castType(call: Node): string | null {
   return first.type === "string" ? stringValue(first) : collapse(first.text);
 }
 
-/** Whether `call` constructs a class read off a value (`self.Kit()`, `club.Kit()` with `club` a name `isValue` says the function holds), not off a module or a class. */
-function constructsMember(call: Node, isValue: (name: string) => boolean): boolean {
-  const fn = call.childForFieldName("function");
-  const head = fn?.type === "attribute" ? /^([a-z_]\w*)\./.exec(fn.text)?.[1] : undefined;
-  return head !== undefined && (head === "self" || head === "cls" || isValue(head));
-}
-
-/**
- * What `node` evaluates to, as stated by the source. `scope` types a bare name; with `isValue`, a class read off a
- * value states nothing here (which class it is depends on the value's own type, which the linker reads).
- */
-function valueFact(node: Node, scope: (name: string) => Fact, isValue?: (name: string) => boolean): Fact {
+/** What `node` evaluates to, as stated by the source. `scope` types a bare name. */
+function valueFact(node: Node, scope: (name: string) => Fact): Fact {
   switch (node.type) {
     case "none":
       return NONE;
@@ -404,11 +394,11 @@ function valueFact(node: Node, scope: (name: string) => Fact, isValue?: (name: s
       return scope(node.text);
     case "parenthesized_expression": {
       const inner = node.namedChild(0);
-      return inner ? valueFact(inner, scope, isValue) : UNKNOWN;
+      return inner ? valueFact(inner, scope) : UNKNOWN;
     }
     case "call": {
       const cls = constructedType(node);
-      if (cls) return isValue && constructsMember(node, isValue) ? UNKNOWN : { type: collapse(cls) };
+      if (cls) return { type: collapse(cls) };
       const cast = castType(node);
       if (cast) return { type: cast };
       return lookupFact(node) ?? UNKNOWN;
@@ -685,7 +675,7 @@ export function collectLocalTypes(
           const left = n.childForFieldName("left");
           const right = n.childForFieldName("right");
           // Only a value that states its own type counts: a plain name's fact depends on where it is read.
-          const stated = n.type === "assignment" && right && right.type !== "identifier" ? valueFact(right, scope, isValue) : null;
+          const stated = n.type === "assignment" && right && right.type !== "identifier" ? valueFact(right, scope) : null;
           if (left?.type === "identifier") add(left.text, n.startIndex, stated);
           else boundNames(left, (b) => add(b, n.startIndex, null));
         } else if (n.type === "named_expression") {
@@ -714,7 +704,7 @@ export function collectLocalTypes(
   };
   /** An assignment's value as a fact: a plain name another binding of which follows in the same loop states nothing. */
   const flowFact = (value: Node, at: Node): Fact => {
-    const fact = valueFact(value, scope, isValue);
+    const fact = valueFact(value, scope);
     return value.type === "identifier" && fact !== UNKNOWN && fact !== NONE && reboundLater(value.text, at, fact) ? UNKNOWN : fact;
   };
   /**
@@ -750,7 +740,6 @@ export function collectLocalTypes(
     if (paramNames.has(name)) return paramFact(params.find((p) => p.name === name));
     return table.get(name) ?? UNKNOWN;
   };
-  const isValue = (name: string): boolean => paramNames.has(name) || table.bindCount(name) > 0;
   // Collections whose element type the source states (a parameter, an annotated local), by name: `collections`.
   /** A `for` target (a statement's or a comprehension's): typed by what it loops over, else true is not returned. */
   const bindLoop = (clause: Node): boolean => {
@@ -984,7 +973,7 @@ export function collectLocalTypes(
       const expr = value?.namedChild(0);
       const alias = value?.childForFieldName("alias")?.namedChild(0);
       if (!expr || alias?.type !== "identifier") return false;
-      const fact = valueFact(expr, scope, isValue);
+      const fact = valueFact(expr, scope);
       // `async with` enters through `__aenter__`.
       const enter = item.parent?.parent?.children.some((c) => c.type === "async") ? "__aenter__" : "__enter__";
       table.assign(alias.text, UNKNOWN);

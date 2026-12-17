@@ -129,8 +129,9 @@ export function boundNamesOf(body: Node | null, params: readonly ParamInfo[]): {
  * The names a function body rebinds in its own scope or reaches for through `global`/`nonlocal` and may
  * assign: every assignment, loop or `with … as` target, walrus, `match` capture, `del`, import, nested `def`/class
  * (and the `global`/`nonlocal` names declared inside one), each `global` or `nonlocal` name. A module-level binding such a name stands for is not what the body's reads of it see.
+ * With `valuesOnly`, the names bound to values: no import counts, and a lambda's parameters do.
  */
-export function rebindingNamesOf(body: Node | null): Set<string> {
+export function rebindingNamesOf(body: Node | null, valuesOnly = false): Set<string> {
   const names = new Set<string>();
   const walk = (node: Node): void => {
     for (const n of node.namedChildren) {
@@ -153,10 +154,14 @@ export function rebindingNamesOf(body: Node | null): Set<string> {
         case "as_pattern": targetNames(n.childForFieldName("alias")?.namedChild(0) ?? n.childForFieldName("alias"), names); break;
         case "global_statement": case "nonlocal_statement": for (const c of n.namedChildren) names.add(c.text); break;
         case "import_statement": case "import_from_statement":
+          if (valuesOnly) break;
           for (const spec of n.namedChildren) {
             const bound = spec.type === "aliased_import" ? spec.childForFieldName("alias") : spec.type === "dotted_name" ? spec : null;
             if (bound) names.add(bound.text.split(".")[0]!);
           }
+          break;
+        case "lambda":
+          if (valuesOnly) for (const p of n.childForFieldName("parameters")?.namedChildren ?? []) targetNames(p.type === "identifier" ? p : p.childForFieldName("name") ?? p.namedChild(0), names);
           break;
         default: break;
       }
@@ -179,6 +184,20 @@ function declaredOuterNames(scope: Node, into: Set<string>): void {
     if (n.type === "global_statement" || n.type === "nonlocal_statement") for (const c of n.namedChildren) into.add(c.text);
     else declaredOuterNames(n, into);
   }
+}
+
+/** The names the file's `from … import` statements bind, inside a function too (`from league import cup as c` → `c`). */
+export function fromImportedNames(root: Node, sourceText: string): Set<string> {
+  const names = new Set<string>();
+  if (!/\bfrom\b/.test(sourceText)) return names;
+  for (const stmt of root.descendantsOfType("import_from_statement")) {
+    const module = stmt?.childForFieldName("module_name");
+    for (const spec of stmt?.namedChildren ?? []) {
+      const bound = spec.type === "aliased_import" ? spec.childForFieldName("alias") : spec.type === "dotted_name" && spec.id !== module?.id ? spec : null;
+      if (bound) names.add(bound.text);
+    }
+  }
+  return names;
 }
 
 /** What the module's own statements bind: names assigned at module level, never defs, classes or imports. */
