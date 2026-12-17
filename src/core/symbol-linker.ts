@@ -9887,11 +9887,13 @@ function resolveCallToDefinitionBody(
     const link = resolveCallToDefinition(sourceFile, sourceSymbol, plain, analysis, ctx, reference);
     return link && link.relation === "calls" && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy)) ? link : null;
   }
-  // An operator, an index or an attribute assignment (`CallInfo.syntax`): a member the receiver's own type gives, never a guess by name.
+  // An operator, an index, an attribute assignment or a member read without parentheses (`CallInfo.syntax`): a member the
+  // receiver's own type gives, never a guess by name; `readByItsType` says which class may answer a read.
   if (call.syntax) {
     const { syntax: _syntax, ...plain } = call;
+    if (call.receiverType) plain.receiverType = constantInScope(ctx, analysis, call.line, call.receiverType);
     const link = resolveCallToDefinition(sourceFile, sourceSymbol, plain, analysis, ctx, reference);
-    if (link && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return readByItsType(sourceFile, sourceSymbol, call, analysis, ctx) ? link : null;
+    if (link && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return readByItsType(sourceFile, sourceSymbol, plain, analysis, ctx) ? link : null;
     if (!reference) recordAttributeWrite(sourceFile, sourceSymbol, call, analysis, ctx);
     return null;
   }
@@ -13560,7 +13562,7 @@ function resolveThroughDeclaredType(
   }
 
   if (call.receiverType || call.receiverQualifier) {
-    let typeName = receiverTypeName(call.receiverType, analysis.language, true);
+    let typeName = scopedTypeName(call.receiverType, analysis.language);
     if (!typeName && !call.receiverQualifier) return null;
     if (typeName) typeName = unownedPathLeaf(ctx, typeName, sourceFile, analysis.projectId);
     const imported = typeName ? importedTypeRef(ctx, typeName, sourceFile, analysis.projectId) : undefined;
@@ -13742,9 +13744,9 @@ function recordAttributeWrite(sourceFile: string, sourceSymbol: string, call: Ca
 /**
  * A member read without parentheses (`transfer.name`, a `CallInfo.syntax` row with a plain name) may be an attribute no
  * method backs, a column above all. Once the receiver is typed as a project class, only that class, an ancestor or a
- * module it mixes in answers it: false when none has the member, and when the one found is a namesake declared at another
- * constant path (`Pages::Transfer#name` for a `Transfer`) or an ancestor whose name several paths declare. True for every
- * other syntax call, and where the receiver's class is not known here.
+ * module it mixes in answers it: false when none has the member, and when the one found is a namesake of one of them
+ * declared at another constant path (`Pages::Transfer#name` for a `Transfer`, see `isAncestorAt`). True for every other
+ * syntax call, and where the receiver's class is not known here.
  */
 function readByItsType(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): boolean {
   const member = call.name.slice(call.name.lastIndexOf(".") + 1);
@@ -13768,12 +13770,74 @@ function readByItsType(sourceFile: string, sourceSymbol: string, call: CallInfo,
   if (!owner || owner === type) return true;
   const pathIn = (file: string, cls: ClassInfo): string => lexical.pathOf(cls, ctx.analysisAt.get(file)?.classes ?? []);
   const leafOf = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
-  if (leafOf(owner.name) === leafOf(type.name)) return pathIn(hit.file, owner) === pathIn(point.typeFile, type);
+  const ownerPath = pathIn(hit.file, owner);
+  if (leafOf(owner.name) === leafOf(type.name)) return ownerPath === pathIn(point.typeFile, type) || isAncestorAt(ctx, lexical, pathIn(point.typeFile, type), ownerPath);
   const paths = new Set((ctx.classFiles.get(owner.name) ?? []).flatMap((f) => {
     const cls = ctx.classAt.get(memberKey(f, owner.name));
     return cls ? [pathIn(f, cls)] : [];
   }));
-  return paths.size <= 1;
+  return paths.size <= 1 || isAncestorAt(ctx, lexical, pathIn(point.typeFile, type), ownerPath);
+}
+
+/**
+ * Whether the class or module declared at constant path `ancestor` is one the class at `path` descends from or mixes
+ * in, each name looked up from where it is written (`lexicalConstants`): `Admin::Player < ::Player` descends from
+ * `Player`, and `Base` in `module Home` is `Home::Base`, whatever other `Base` the project declares.
+ */
+function isAncestorAt(ctx: LinkContext, lexical: NonNullable<LanguagePluginManifest["lexicalConstants"]>, path: string, ancestor: string): boolean {
+  const typePaths = (ctx.typePaths ??= buildTypePaths(ctx.analyses));
+  const seen = new Set([path]);
+  for (const at of seen) {
+    if (seen.size > MAX_ANCESTOR_PATHS) return false;
+    for (const decl of typePaths.get(at) ?? []) {
+      const classes = ctx.analysisAt.get(decl.file)?.classes ?? [];
+      const cls = classes.find((c) => c.name === decl.name && c.line === decl.line);
+      if (!cls) continue;
+      const nesting = lexical.nesting(classes, cls.line);
+      // A superclass is read outside the class it heads (and is never that class), a mixin inside it.
+      const named = [
+        ...(cls.extends ? [constantPaths(cls.extends.trim(), nesting).filter((p) => p !== at && !p.startsWith(`${at}::`))] : []),
+        ...(cls.mixins ?? []).filter((m) => m.kind !== "extend").map((m) => constantPaths(m.name, nesting)),
+      ];
+      for (const paths of named) {
+        const found = paths.find((p) => typePaths.has(p));
+        if (found === ancestor) return true;
+        if (found) seen.add(found);
+      }
+    }
+  }
+  return false;
+}
+const MAX_ANCESTOR_PATHS = 200;
+
+/** The paths a constant written `written` may name under the namespaces `nesting` (innermost first), then at the top level. */
+const constantPaths = (written: string, nesting: readonly string[]): string[] =>
+  written.startsWith("::") ? [written.slice(2)] : [...nesting.map((scope) => `${scope}::${written}`), written];
+
+/**
+ * A type named at `line` as the absolute path of the project class it means there (`Transfer` inside `module League` →
+ * `::League::Transfer`, else `::Transfer`), where constants are looked up lexically (`lexicalConstants`); the name as
+ * written where no class of the project has such a path.
+ */
+function constantInScope(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string): string {
+  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
+  if (!lexical) return written;
+  const typePaths = (ctx.typePaths ??= buildTypePaths(ctx.analyses));
+  const found = constantPaths(written, lexical.nesting(analysis.classes, line)).find((p) => typePaths.has(p));
+  return found ? `::${found}` : written;
+}
+
+/**
+ * The type name of a declared `raw`, for a site that resolves it: `receiverTypeName` with its owner path, and, where
+ * constants are looked up lexically (`lexicalConstants`), still absolute when written so (`::Club`): the class declared
+ * there, never the `League::Club` of the namespace around the caller.
+ */
+function scopedTypeName(raw: string | null | undefined, language: Language): string | null {
+  const name = receiverTypeName(raw, language, true);
+  if (!name || !raw?.includes("::") || !manifestFor(language)?.lexicalConstants) return name;
+  const leaf = name.slice(name.lastIndexOf(":") + 1);
+  const absolute = /(?<![\w:])(?:::[A-Z]\w*)+(?![\w:])/.exec(raw)?.[0];
+  return absolute?.endsWith(`::${leaf}`) ? absolute : name;
 }
 
 /**
@@ -16040,7 +16104,7 @@ function instancePoint(
   consumer: string,
   bareCall = false,
 ): InjectionPoint | null {
-  const typeName = bareCall ? written : receiverTypeName(written, (ctx.languageOf.get(sourceFile) ?? "") as Language, true);
+  const typeName = bareCall ? written : scopedTypeName(written, (ctx.languageOf.get(sourceFile) ?? "") as Language);
   if (!typeName || (bareCall && !/^[A-Z]/.test(typeName))) return null;
   const ref = typeRefFor(ctx, typeName, sourceFile, projectId);
   if (!ref || (bareCall && !ctx.classAt.has(memberKey(ref.typeFile, ref.typeName)))) return null;
@@ -16214,7 +16278,7 @@ function scopedNameUncached(
   const param = local || memberOnly ? undefined : callable?.params.find((p) => nameKey(analysis.language, p.name) === key);
   const declared = local ?? param;
   if (declared) {
-    let typeName = receiverTypeName(declared.type, analysis.language, true);
+    let typeName = scopedTypeName(declared.type, analysis.language);
     if (typeName) typeName = unownedPathLeaf(ctx, typeName, sourceFile, analysis.projectId);
     // `x: Either` for `type Either = Club | Player`: the union the alias states, its names read where it is declared.
     const unionAlias = typeName && !declared.qualifier && branches && ctx.typeAliases && pluginFor(analysis.language)?.candidateTypeUnions

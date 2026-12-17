@@ -57,7 +57,8 @@ import { rubyModuleBindings } from "./module-bindings.js";
 import { stripHashComment } from "../shared/text-scan.js";
 import { extractRubyModuleValueFlow, extractRubyValueFlow } from "./value-flow.js";
 import { addRubySyntaxCalls } from "./syntax-calls.js";
-import { addTypedReads, statedReaders, typedFields, withoutMust } from "./typed-reads.js";
+import { addTypedReads, typedMembers, variablesNamedIn, withoutMust } from "./typed-reads.js";
+import { markRebound, rebindingsOf, type Rebinding } from "./rebindings.js";
 
 /** The helper name of a `resources … as: :teams` route: `teams`, `team`, `new_team`, `edit_team`. */
 /**
@@ -323,11 +324,14 @@ export function rubyInlineBodyColumn(line: string, from: number): number {
 /**
  * The names a method binds as locals, wherever in its body: its parameters,
  * `x =` / `x ||=`, `a, b = …` (multiple assignment), block parameters
- * `|a, (b, c)|`, `rescue => e` and `for x in`. A bare name among them is the
+ * `|a, (b, c)|`, `rescue => e`, `for x in`, and what `rebindings` found: a
+ * lambda's parameters, a pattern's variables. A bare name among them is the
  * local, never a call of a same-named method.
  */
-function boundLocals(lines: readonly string[], fn: FunctionInfo): Set<string> {
-  const bound = new Set(fn.params.map((p) => p.name));
+function boundLocals(lines: readonly string[], fn: FunctionInfo, rebindings: readonly Rebinding[]): Set<string> {
+  // A splat or block parameter is the local `rest`, `blk`; its sigil stays in the parameter's name.
+  const bound = new Set(fn.params.flatMap((p) => [p.name, p.name.replace(/^[*&]+/, "")]));
+  for (const r of rebindings) bound.add(r.name);
   for (const [, text] of bodyLines(lines, fn)) {
     const code = text.replace(/#.*$/, "");
     for (const m of code.matchAll(/(?:^|[^\w.@:])([a-z_]\w*)\s*(?:\|\|)?=(?![=~>])/g)) bound.add(m[1]!);
@@ -441,7 +445,8 @@ function addImplicitReceiverCalls(lines: readonly string[], fn: FunctionInfo, bo
  * `raise Full unless squad_has_room?`. Ruby needs no parens or `self.`, so the
  * call patterns, which need evidence, miss these; the class's own method list
  * is that evidence. A name the method binds as a local or parameter is the
- * local, and a `:name` symbol, `name:` key or `.name` member is no own call.
+ * local, and a `:name` symbol, `name:` key or `.name` member is no own call;
+ * beside such a local, `self.name` still calls the method (`self.players.pick(*players)`).
  */
 function addOwnMethodCalls(lines: readonly string[], fn: FunctionInfo, bound: ReadonlySet<string>, own: ReadonlySet<string>): void {
   if (own.size === 0) return;
@@ -453,6 +458,13 @@ function addOwnMethodCalls(lines: readonly string[], fn: FunctionInfo, bound: Re
       const name = m[1]!;
       if (!own.has(name) || bound.has(name) || /\bdef\s+$/.test(code.slice(0, m.index))) continue;
       if (have.has(`${name}@${i + 1}`)) continue;
+      have.add(`${name}@${i + 1}`);
+      fn.calls.push({ name, kind: "internal", target: null, line: i + 1 });
+    }
+    if (!code.includes("self.")) continue;
+    for (const m of code.matchAll(/(?<![\w.@$:])self\.([a-z_]\w*[?!]?)(?![\w(]|\s*(?:\|\|)?=[^=~>])/g)) {
+      const name = m[1]!;
+      if (!own.has(name) || !bound.has(name) || have.has(`${name}@${i + 1}`)) continue;
       have.add(`${name}@${i + 1}`);
       fn.calls.push({ name, kind: "internal", target: null, line: i + 1 });
     }
@@ -589,17 +601,21 @@ function addTypedLocalCalls(lines: readonly string[], fn: FunctionInfo, elementH
   if (typed.length === 0) return;
   const fields = new Set(typed.filter((l) => l.field).map((l) => l.name));
   const plain = new Set(typed.filter((l) => !l.field).map((l) => l.name));
-  const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
+  const have = new Map(fn.calls.map((c) => [`${c.name}@${c.line}`, c]));
   const re = new RegExp(`(?<![\\w.@$:])(@?)(${[...new Set(typed.map((l) => l.name))].join("|")})(&)?\\.([a-z_]\\w*[?!]?)(?![\\w(]|\\s*=[^=~>])`, "g");
   for (const [i, text] of bodyLines(lines, fn)) {
     const code = text.replace(/\s#.*$/, "");
     for (const m of code.matchAll(re)) {
       if (!(m[1] === "@" ? fields : plain).has(m[2]!)) continue;
       const name = `${m[2]}.${m[4]}`;
-      if (have.has(`${name}@${i + 1}`)) continue;
-      have.add(`${name}@${i + 1}`);
+      const same = have.get(`${name}@${i + 1}`);
+      // `club&.name && club.name`: one row, read as the plain call it also is.
+      if (same && !m[3]) delete same.syntax;
+      if (same) continue;
       // `club&.name` may as well read a column: the linker answers it by the type alone.
-      fn.calls.push({ name, kind: "internal", target: null, line: i + 1, ...(m[3] ? { syntax: true as const } : {}) });
+      const call: CallInfo = { name, kind: "internal", target: null, line: i + 1, ...(m[3] ? { syntax: true as const } : {}) };
+      have.set(`${name}@${i + 1}`, call);
+      fn.calls.push(call);
     }
   }
 }
@@ -639,9 +655,9 @@ function rewriteConstantLocals(lines: readonly string[], fn: FunctionInfo): void
  * type (`untypedLocals`, so the linker never guesses its calls by name), or — where the iterated
  * collection is a typed association or model query — the first element of it (`localTypes[].from`).
  * A block that rebinds a method parameter (`def train(club); … each { |club| … }`) does not become a
- * function-wide local (that would also strip the outer formal's type): calls inside that block are
- * `boundLocally`, so Strategy 2 refuses the formal for them. Returns the names typed by an iterated
- * collection.
+ * function-wide local (that would also strip the outer formal's type): `markRebound` marks the calls
+ * inside that block `boundLocally`, so Strategy 2 refuses the formal for them. Returns the names typed by
+ * an iterated collection.
  */
 function addBlockParamTypes(lines: readonly string[], fn: FunctionInfo, associations: ReadonlySet<string>, bound: ReadonlySet<string>): Set<string> {
   const heads = new Set<string>([...associations].filter((n) => !bound.has(n)));
@@ -656,7 +672,7 @@ function addBlockParamTypes(lines: readonly string[], fn: FunctionInfo, associat
     if (fn.localTypes?.some((l) => l.name === p.name && !l.field)) continue;
     // A method parameter the block rebinds must not become a function-wide untyped/from local —
     // that would also strip the outer formal's type from `club.save` above the block. Those sites
-    // are marked `boundLocally` below instead.
+    // are marked `boundLocally` by `markRebound` instead.
     if (formalNames.has(p.name)) continue;
     if (!seen.has(p.name)) {
       seen.add(p.name);
@@ -665,26 +681,6 @@ function addBlockParamTypes(lines: readonly string[], fn: FunctionInfo, associat
         elements.add(p.name);
       }
       if (!fn.untypedLocals?.includes(p.name)) (fn.untypedLocals ??= []).push(p.name);
-    }
-  }
-  // Calls on a name a block rebinds from a formal: mark them so Strategy 2 does not take the formal.
-  const shadowed = params.filter((p) => formalNames.has(p.name));
-  if (shadowed.length > 0) {
-    const ends = rubyBlockEndsOf(lines);
-    for (const p of shadowed) {
-      // `ends` stores the exclusive 0-based index after the closer; same-line `{ |x| … }` has no entry.
-      const afterClose = ends.get(p.openLine);
-      for (const c of fn.calls) {
-        const head = c.name.split(".")[0]!;
-        if (head !== p.name && head !== `@${p.name}`) continue;
-        if (afterClose !== undefined) {
-          // Body lines are openLine+1 .. closer-1 (0-based) → 1-based openLine+2 .. afterClose-1.
-          if (c.line < p.openLine + 2 || c.line > afterClose - 1) continue;
-        } else if (c.line !== p.openLine + 1) {
-          continue;
-        }
-        c.boundLocally = true;
-      }
     }
   }
   return elements;
@@ -722,15 +718,20 @@ const SELF_READER = /^self\.[a-z_]\w*[?!]?\(\)$/;
 /**
  * `club.award_honours` where `club` is no local but a memoizing reader of the class (`readers`, each with its
  * `returnedFrom`): the head is the reader's result, a local typed from `self.club()` as an association reader's is.
- * Only a name the method binds nowhere.
+ * Only a name the method binds nowhere. So is the result of a reader or method whose `sig` states its class (`stated`),
+ * unless the method names an instance variable of that name (`variables`): `@captain.sprint` is the call
+ * `captain.sprint` too, and the variable's own type is what it is made on.
  */
-function addReaderHeads(lines: readonly string[], fn: FunctionInfo, readers: ReadonlySet<string>, bound: ReadonlySet<string>): void {
-  for (const x of readers) {
-    if (x === fn.name || bound.has(x) || fn.localTypes?.some((l) => l.name === x)) continue;
-    const head = new RegExp(`(?<![\\w@$:.])(?:self\\.)?${escapeRegex(x)}&?\\.[a-z_]`);
-    if (!fn.calls.some((d) => d.name.startsWith(`${x}.`)) && !bodyLines(lines, fn).some(([, t]) => head.test(t))) continue;
+function addReaderHeads(lines: readonly string[], fn: FunctionInfo, readers: ReadonlySet<string>, bound: ReadonlySet<string>, stated: ReadonlySet<string>, variables: ReadonlySet<string>): void {
+  if (readers.size === 0 && stated.size === 0) return;
+  const heads = new Set(fn.calls.flatMap((d) => (d.name.includes(".") ? [d.name.slice(0, d.name.indexOf("."))] : [])));
+  for (const [, t] of bodyLines(lines, fn)) for (const m of t.matchAll(/(?<![\w@$:.])(?:self\.)?([a-z_]\w*[?!]?)&?\.[a-z_]/g)) heads.add(m[1]!);
+  const add = (x: string): void => {
+    if (x === fn.name || bound.has(x) || fn.localTypes?.some((l) => l.name === x)) return;
     (fn.localTypes ??= []).push({ name: x, type: "", from: `self.${x}()` });
-  }
+  };
+  for (const x of readers) if (heads.has(x)) add(x);
+  if (!fn.classLevel) for (const x of heads) if (stated.has(x) && !variables.has(x)) add(x);
 }
 
 /** The association readers a model class declares: `has_many :players` → `players` (a chain off it is typed by the reader). */
@@ -779,12 +780,14 @@ function addMemberChainCalls(lines: readonly string[], fn: FunctionInfo, associa
   }
   if (heads.size === 0) return;
   const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
+  // A chain of two steps has one that another dot or an argument list follows: most bodies have no such line.
+  const body = bodyLines(lines, fn).filter(([, t]) => /\.[a-z_]\w*[?!]?[.(]/.test(t));
   // A step may carry arguments (`players.find_by(id: 1).injure!`): they are dropped from the name, as the steps' types
   // do not depend on them. One level of nested parentheses is read.
-  const re = new RegExp(`(?<![\\w.@$:])(@?)(${[...heads].join("|")})((?:\\.[a-z_]\\w*[?!]?(?:\\((?:[^()]|\\([^()]*\\))*\\))?){2,4})(?![\\w?!]|\\s*=[^=~>])`, "g");
-  for (const [i, text] of bodyLines(lines, fn)) {
+  const re = body.length === 0 ? null : new RegExp(`(?<![\\w.@$:])(@?)(${[...heads].join("|")})((?:\\.[a-z_]\\w*[?!]?(?:\\((?:[^()]|\\([^()]*\\))*\\))?){2,4})(?![\\w?!]|\\s*=[^=~>])`, "g");
+  for (const [i, text] of body) {
     const code = text.replace(/\s#.*$/, "");
-    for (const m of code.matchAll(re)) {
+    for (const m of code.matchAll(re!)) {
       if (!(m[1] === "@" ? fields : plain).has(m[2]!) && !(m[1] === "@" && selfSteps.has(m[2]!) && /^\.(?:reload|lock!)\b/.test(m[3]!))) continue;
       const name = `${m[2]}${m[3]!.replace(/\((?:[^()]|\([^()]*\))*\)/g, "")}`;
       if (have.has(`${name}@${i + 1}`)) continue;
@@ -1596,6 +1599,9 @@ export const rubySpec: RegexLangSpec = {
     // A concern's `class_methods do` block is the `ClassMethods` module its includers are extended with.
     addConcernClassMethods(lines, classes);
 
+    const code = rubyCodeLinesOf(lines);
+    const asserted = withoutMust(code);
+    const ends = () => rubyBlockEndsOf(code);
     for (const cls of classes) {
       addScopeMethods(lines, cls);
       addMacroMembers(lines, cls, classes);
@@ -1616,10 +1622,10 @@ export const rubySpec: RegexLangSpec = {
       cls.properties.push(...properties);
       // `agents.find(id)` with no local `agents` calls the method `agents` first.
       // Read from code only: a word in a heredoc or `%w[]` is no call.
-      const code = rubyCodeLinesOf(lines);
       const associations = associationNames(lines, cls);
       // The method's locals, read once for the passes that tell a local from a call.
-      const boundOf = new Map(cls.methods.map((m) => [m, boundLocals(code, m)]));
+      const reboundOf = new Map(cls.methods.map((m) => [m, rebindingsOf(bodyLines(code, m), lines, ends)]));
+      const boundOf = new Map(cls.methods.map((m) => [m, boundLocals(code, m, reboundOf.get(m)!)]));
       // A memoizing reader (`def club; @club ||= Club.find(…); end`) returns what it assigns.
       for (const m of cls.methods) {
         const memo = memoizedReturn(lines, m, boundOf.get(m)!);
@@ -1629,10 +1635,7 @@ export const rubySpec: RegexLangSpec = {
       // A controller's or a module's (a concern's) methods may be `before_action` filters.
       const mayFilter = /Controller$/.test(cls.name) || /^\s*module\b/.test(lines[cls.line - 1] ?? "");
       const names = classMethodNames(code, cls);
-      const stated = statedReaders(cls);
-      const held = typedFields(cls);
-      const typedMembers = { fields: held.fields, readers: new Set([...held.readers, ...stated]) };
-      const asserted = withoutMust(code);
+      const members = typedMembers(cls);
       for (const m of cls.methods) {
         const bound = boundOf.get(m)!;
         addOwnClassCalls(code, cls, m, names);
@@ -1642,10 +1645,11 @@ export const rubySpec: RegexLangSpec = {
         if (mayFilter && haltsCaller(lines.slice(m.line, Math.max(m.line, m.endLine)))) (m.markers ??= []).push(HALTS_CALLER);
         const fields = assignedFieldTypes(lines, m, bound, mayFilter);
         if (fields.length > 0) (m.localTypes ??= []).push(...fields);
-        addReaderHeads(asserted, m, m.classLevel || stated.size === 0 ? readers : new Set([...readers, ...stated]), bound);
+        const variables = variablesNamedIn(bodyLines(code, m));
+        addReaderHeads(asserted, m, readers, bound, members.stated, variables);
         addAnonymousClassCalls(code, m);
-        // Before the block pass: it marks the calls on a parameter's name a block rebinds.
-        addTypedReads(bodyLines(code, m), m, bound, typedMembers);
+        addTypedReads(bodyLines(code, m), m, reboundOf.get(m)!, { members, bound, variables });
+        markRebound(m, reboundOf.get(m)!);
         const elements = addBlockParamTypes(code, m, associations, bound);
         addTypedLocalCalls(asserted, m, elements);
         addLocalFromReaderChain(code, m);
@@ -1751,7 +1755,11 @@ export const rubySpec: RegexLangSpec = {
     withRubyArgOrigins(lines, fns);
     const code = rubyCodeLinesOf(lines);
     for (const fn of fns) {
-      if (!fn.testCase) addTypedReads(bodyLines(code, fn), fn, new Set());
+      if (!fn.testCase && (fn.params.length > 0 || code.slice(fn.line - 1, fn.endLine).some((l) => l.includes("T.")))) {
+        const rebindings = fn.params.length > 0 ? rebindingsOf(bodyLines(code, fn), lines, () => rubyBlockEndsOf(code)) : [];
+        addTypedReads(bodyLines(code, fn), fn, rebindings);
+        markRebound(fn, rebindings);
+      }
       const valueFlow = extractRubyValueFlow(code, fn, null, inlineBodyOf(code, fn));
       if (valueFlow) fn.valueFlow = valueFlow;
     }

@@ -155,6 +155,9 @@ export function declaredReturnType(lines: readonly string[], defIdx: number): st
     }
     break;
   }
+  // `params(blk: T.proc.returns(Player)).returns(Mascot)`: what a parameter returns is not what the method does.
+  const params = sigText.search(/\bparams\s*\(/);
+  if (params >= 0) sigText = sigText.slice(0, params) + sigText.slice(sigText.indexOf("(", params) + (balanced(sigText, sigText.indexOf("(", params))?.length ?? 0) + 2);
   const at = sigText.search(/\.?\breturns\s*\(/);
   const body = at >= 0 ? balanced(sigText, sigText.indexOf("(", at)) : null;
   const type = body !== null ? rubyTypeText(body) : null;
@@ -255,12 +258,14 @@ function valueFact(rhs: string, scope: (name: string) => Fact): Fact {
   const key = containerLookupKey(t);
   if (key) return { type: "", qualifier: key };
   const asserted = /^T\.(let|cast|must)\(/.exec(t);
-  if (asserted && matchingParen(t, asserted[0].length - 1) === t.length - 1) {
+  if (asserted && t.endsWith(")")) {
     const inner = t.slice(asserted[0].length, -1);
-    // `T.must(x)` is `x`, known not to be nil.
-    if (asserted[1] === "must") return valueFact(inner, scope);
+    // `T.must(x)` is `x`, known not to be nil; not `T.must(x).y(z)`, whose last parenthesis closes another call.
+    if (asserted[1] === "must") return matchingParen(blankStringLiterals(t), asserted[0].length - 1) === t.length - 1 ? valueFact(inner, scope) : UNKNOWN;
+    // Read to the last parenthesis, as a string in the value may hold one of its own.
     const parts = splitBracketedArgs(inner);
-    const type = parts.length === 2 ? rubyTypeText(parts[1]!) : null;
+    // `T.let(x, Player).swap(Mascot)`: the assertion closed before the last parenthesis, and the call's result has no type.
+    const type = parts.length === 2 && !/^[^()]*\)/.test(parts[1]!) ? rubyTypeText(parts[1]!) : null;
     return type ? { type } : UNKNOWN;
   }
   if (/^[a-z_]\w*$/.test(t)) return scope(t);

@@ -51,7 +51,7 @@ const BLOCK_RUNNERS = new Set(["each", "map", "flat_map", "select", "filter", "f
 /** Names in a parameter list text (`a, b = 1, *rest, &blk, k:`). */
 const paramNames = (text: string): string[] => text.split(",").map((x) => /^\s*[*&]*([a-z_]\w*)/.exec(x)?.[1]).filter((x): x is string => !!x);
 /** A line with its string literals emptied, so what is inside one is no call. */
-const blankStrings = (text: string): string => text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+export const blankStrings = (text: string): string => text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
 
 /** `lambda` names the held closure each seed (`s<index>`) and cell (`c<index>`) came from, for core's cap. */
 interface Values { cells: ValueCell[]; seeds: string[]; results: Array<{ call: string; line: number }>; lambda?: Map<string, string> }
