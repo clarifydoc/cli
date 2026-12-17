@@ -1,7 +1,7 @@
 import { readFile } from "fs/promises";
 import { join } from "path";
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
-import { manifestFor } from "../extractors/registry.js";
+import { ensureLanguagesLoaded, manifestFor, pluginFor } from "../extractors/registry.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { analyzeWorkingFiles, loadFileAnalyses } from "./changed-symbols.js";
@@ -81,6 +81,9 @@ export async function checkPatch(
   }
   const stored = await loadFileAnalyses(analysisDir, [...wanted].filter((f) => !contents.has(f)));
   const all = new Map<string, Pick<FileAnalysis, "functions" | "classes">>([...stored, ...proposed]);
+  // A getter's plugin says what its result may take: the ones of the stored files are loaded here (a served analysis loads none).
+  const gettersIn = [...all].filter(([, a]) => [...a.functions, ...a.classes.flatMap((c) => c.methods)].some((f) => f.getter));
+  await ensureLanguagesLoaded(gettersIn.flatMap(([file]) => getLanguageForFile(file) ?? []));
   // Every definition by name: how many arguments it takes (required..total, open-ended when variadic).
   const accepts = new Map<string, Array<[number, number]>>();
   for (const [file, a] of all) {
@@ -92,7 +95,10 @@ export async function checkPatch(
       const params = (fn.params ?? []).filter((p) => p.name !== "self" && p.name !== "this");
       // A decorator that may rewrite the signature leaves nothing to judge.
       const rewritten = keeps !== null && (fn.decorators ?? []).some((d) => !keeps.has(d.replace(/\(.*$/s, "").trim()));
-      const variadic = rewritten || arity?.extraAllowed || fn.variadic || params.some((p) => p.variadic || /^\.\.\.|^\*|\.\.\.$|^params\b/.test(p.name) || /\.\.\.|\[\]\s*\.\.\./.test(p.type ?? ""));
+      // A getter takes no list, but what it returns may (`def guard: Guard`, called `guard { … }`): nothing to judge either.
+      const applied = language && fn.getter && params.length === 0 ? pluginFor(language)?.calls?.resultApplication : undefined;
+      const handsOn = !!applied && !(fn.returnType && applied.never(fn.returnType));
+      const variadic = rewritten || handsOn || arity?.extraAllowed || fn.variadic || params.some((p) => p.variadic || /^\.\.\.|^\*|\.\.\.$|^params\b/.test(p.name) || /\.\.\.|\[\]\s*\.\.\./.test(p.type ?? ""));
       const required = rewritten || arity?.missingAllowed ? 0 : params.filter((p) => p.defaultValue === null && !p.optional && !p.variadic && !/\?$/.test(p.name)).length;
       // Keyed by language family: a Python `park` says nothing of a TypeScript call to `park`.
       const key = `${extensionFamily(file) ?? language ?? ""}\0${name}`;

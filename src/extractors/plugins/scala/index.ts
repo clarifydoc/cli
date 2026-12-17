@@ -231,10 +231,11 @@ function extractScalaParams(lines: string[], i: number, name: string): ParamInfo
 /**
  * The declared result type of a `def`: everything between the `)` (or the
  * name, for a parameterless def) and the `=` that opens the body. Feeds
- * `typeReferences`, which is how a Scala service reaches its model types.
+ * `typeReferences`, which is how a Scala service reaches its model types. A
+ * function type is read whole (`Match => Unit`, never the `Match` it takes).
  */
 function parseScalaReturnType(line: string): string | null {
-  const m = line.match(/\)\s*:\s*([^={]+?)\s*(?:=|\{|$)/) ?? line.match(/\bdef\s+\w+\s*:\s*([^={]+?)\s*(?:=|\{|$)/);
+  const m = line.match(/\)\s*:\s*((?:[^={]|=>)+?)\s*(?:=(?!>)|\{|$)/) ?? line.match(/\bdef\s+\w+\s*:\s*((?:[^={]|=>)+?)\s*(?:=(?!>)|\{|$)/);
   const type = m?.[1]?.trim();
   return type && type !== "" ? type : null;
 }
@@ -302,31 +303,51 @@ function readWrappedReturnTypes(lines: string[], fns: readonly FunctionInfo[]): 
   }
 }
 
-/** How far past its bracket a parameter list's `implicit` / `using` is looked for. */
-const CONTEXT_LIST_HEAD = 80;
+/** The index past the blanks and block comments at `at`. */
+function pastBlanks(code: string, at: number): number {
+  for (;;) {
+    while (/\s/.test(code[at] ?? "")) at++;
+    if (!code.startsWith("/*", at)) return at;
+    const end = code.indexOf("*/", at + 2);
+    if (end < 0) return code.length;
+    at = end + 2;
+  }
+}
 
 /**
  * `FunctionInfo.paramLists` of each `def` among `fns` whose name another one shares: the lists it declares, when it
- * declares several. An `implicit` / `using` list is none: a call leaves it to the compiler. Read as far as
- * `WRAPPED_SIGNATURE_LINES` go.
+ * declares several. An `implicit` / `using` list is none: a call leaves it to the compiler, or writes it out
+ * (`FunctionInfo.contextList`). Read as far as `WRAPPED_SIGNATURE_LINES` go.
  */
 function countParameterLists(lines: string[], fns: readonly FunctionInfo[]): void {
   const named = new Map<string, number>();
   for (const fn of fns) named.set(fn.name, (named.get(fn.name) ?? 0) + 1);
+  /** `${line}:${name}` → the `def`s of the name read on that line so far: two overloads may share one. */
+  const read = new Map<string, number>();
   for (const fn of fns) {
     if (named.get(fn.name)! < 2 || !(lines[fn.line - 1] ?? "").includes("(")) continue;
     const { code } = window(lines, fn.line - 1, WRAPPED_SIGNATURE_LINES);
-    const head = new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\b`).exec(code);
+    const nth = read.get(`${fn.line}:${fn.name}`) ?? 0;
+    read.set(`${fn.line}:${fn.name}`, nth + 1);
+    const heads = new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\b`, "g");
+    let head = heads.exec(code);
+    for (let n = 0; head && n < nth; n++) head = heads.exec(code);
     if (!head) continue;
     let count = 0;
+    let context = false;
     for (let at = head.index + head[0].length; ; ) {
-      while (/\s/.test(code[at] ?? "")) at++;
+      at = pastBlanks(code, at);
       if (code[at] !== "(" && code[at] !== "[") break;
-      if (code[at] === "(" && !/^\(\s*(?:implicit|using)\b/.test(code.slice(at, at + CONTEXT_LIST_HEAD))) count++;
+      if (code[at] === "(") {
+        const first = pastBlanks(code, at + 1);
+        if (/^(?:implicit|using)\b/.test(code.slice(first, first + 9))) context = true;
+        else count++;
+      }
       at = closeOf(code, at);
       if (at < 0) break;
     }
     if (count > 1) fn.paramLists = count;
+    if (context && count > 0) fn.contextList = true;
   }
 }
 

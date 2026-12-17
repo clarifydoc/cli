@@ -7,7 +7,7 @@ import { scalaPackages } from "./packages.js";
 import { scalaManifest } from "./manifest.js";
 import { applyScalaExtensions } from "./extensions.js";
 import { scalaRequestSchema } from "./request-schema.js";
-import { scalaOverloadTypeKey } from "./arg-kinds.js";
+import { scalaOverloadTypeKey, scalaResultNeverApplied } from "./arg-kinds.js";
 import { scalaReachability } from "./reachability.js";
 import { SCALA_SECURITY_RULES } from "./security-rules.js";
 
@@ -42,8 +42,10 @@ export const scalaMeta: LanguagePluginMeta = {
   },
   regexSpec: scalaSpec,
   routeResolvers: [http4sRouterResolver],
-  // The reader states a parenthesised call's argument count and kinds (arg-kinds.ts); the linker picks among overloads by them.
-  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: scalaOverloadTypeKey, libraryAncestors: jvmLibraryAncestors, generatorBindsElement: true, uncountedCallsTie: true, enclosedMethodsAreLocal: true },
+  // The reader states what a lowercase-named call passes to its first list (parentheses, a block, a spread) and how many lists
+  // it writes (arg-kinds.ts); the linker picks among overloads by them. A call it states nothing for (a file the grammar
+  // refuses, read by the patterns) is a tie of every overload (`uncountedCallsTie`), never the last one declared.
+  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: scalaOverloadTypeKey, libraryAncestors: jvmLibraryAncestors, generatorBindsElement: true, uncountedCallsTie: true, resultApplication: { member: "apply", never: scalaResultNeverApplied }, enclosedMethodsAreLocal: true },
   securityRules: SCALA_SECURITY_RULES,
   // Functions and calls read by tree-sitter-scala while the `tree-sitter:scala` feature is on (tree-sitter.ts).
   treeSitter: { grammar: "scala", extensions: [".scala", ".sc"], load: () => import("./tree-sitter.js").then((m) => m.loadScalaReader()) },

@@ -1857,10 +1857,17 @@ export interface CallInfo {
   argCount?: number;
   /**
    * The argument lists the call writes, when it writes several (Scala `warn(ex)("late")`, `using(file) { … }`):
-   * `argCount` and `argKinds` are the first one's. Where those leave several overloads, the linker takes the ones that
-   * declare as many lists (`FunctionInfo.paramLists`).
+   * `argCount` and `argKinds` are the first one's. A later list written as context (`play(m)(using k)`) is not counted, and
+   * the count is then stated even when it is one. Where those leave several overloads, the linker takes the ones that
+   * declare as many lists (`FunctionInfo.paramLists`), and keeps as ties the ones that declare fewer and may take the rest
+   * (`FunctionInfo.contextList`, `calls.resultApplication`).
    */
   argLists?: number;
+  /**
+   * With `argLists`: the last list may be context written out (Scala `save(m)(ec)`), each of its arguments a name, a member
+   * or a call, never a literal, a lambda or a block.
+   */
+  passesContext?: true;
   /**
    * The count was read off the tokens of an unexpanded macro's arguments (C++), not parsed: it may choose among overloads,
    * but never says that no definition accepts the call (an earlier declaration may give a parameter the default the
@@ -2101,6 +2108,12 @@ export interface FunctionInfo {
    * `CallInfo.argLists`.
    */
   paramLists?: number;
+  /**
+   * The function declares, after the lists `paramLists` counts, one the compiler fills when a call leaves it out (Scala
+   * `(implicit ec: Ctx)`, `(using k: Ctx)`), and the file declares its name more than once: a call may write one list more
+   * (`CallInfo.passesContext`).
+   */
+  contextList?: true;
   returnType: string | null;
   /**
    * A generic function's type parameters and each parameter's type as written (`func Pick[T any](xs []T) T` →

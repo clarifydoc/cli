@@ -1420,6 +1420,8 @@ export interface CallArguments {
   argCount: number;
   /** `CallInfo.argLists`. */
   lists?: number;
+  /** `CallInfo.passesContext`. */
+  passesContext?: true;
   argKinds?: string[];
   /** `CallInfo.argLabels`. */
   argLabels?: string[];
@@ -1467,11 +1469,12 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
-    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.lists ? `)(${args.lists}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
+    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
       if (args) {
         call.argCount = args.argCount;
         if (args.lists) call.argLists = args.lists;
+        if (args.passesContext) call.passesContext = true;
         if (args.argKinds) call.argKinds = args.argKinds;
         if (args.argLabels?.length) call.argLabels = args.argLabels;
         if (args.trailing) call.trailingClosure = true;

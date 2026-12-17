@@ -1380,6 +1380,13 @@ export interface CallExtractionHooks {
    */
   generatorBindsElement?: boolean;
   /**
+   * An argument list may be handed to what a call or a getter read returns (Scala `rows(m)(0)`, `guard { … }` on
+   * `def guard: Guard`): `member` is the method a class declares for it (`apply`), `never(type)` whether a declared type no
+   * project class answers to takes none (`Unit`, `Int`). An overload that declares fewer lists than a call writes then stays
+   * one the call may mean. Unset: a call's lists are all its callee's.
+   */
+  resultApplication?: { member: string; never(type: string): boolean };
+  /**
    * A method written inside another method of its class is that method's own (an anonymous instance's member, a local
    * `def`): a bare call reaches it only from inside the instance's body where `FunctionInfo.localTo` states it, else
    * the method written around it, and there before the class's namesakes (Scala). Unset where such a span is a clause of one function or a method another class is given.

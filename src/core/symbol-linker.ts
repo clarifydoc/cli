@@ -2264,7 +2264,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; lists?: number; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
+  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2280,7 +2280,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
     list.push({ file, line: fn.line, stated: params.length > 0, receiver: receiverPassed && fn.params.some((p) => p.isReceiver), min, max, params, variadic, typeKey, ...(strict ? { strict } : {}),
-      ...(fn.paramLists ? { lists: fn.paramLists } : {}),
+      ...(fn.paramLists ? { lists: fn.paramLists } : resultsApplied && fn.getter && fn.params.length === 0 ? { lists: 0 } : {}),
+      ...(fn.contextList ? { context: true as const } : {}),
+      ...(resultsApplied ? { result: fn.declaredReturnType ?? fn.returnType } : {}),
       ...(flags?.ranked ? { ranked: flags.ranked } : {}),
       ...(flags?.explicit ? { explicit: true } : {}),
       ...(enclosed ? { enclosed: true as const } : {}),
@@ -2318,6 +2320,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   let twinClasses: Set<string> | undefined;
   /** The file's language may pass an extension's receiver as a call's first argument (`calls.receiverNeverPassed` unset). */
   let receiverPassed = true;
+  /** The file's language hands an argument list to a call's result (`calls.resultApplication`). */
+  let resultsApplied = false;
   /** The twin classes of the file a function or method holds (`function first() { class Club {} }`): each is that scope's own. */
   let localClasses: Map<ClassInfo, FunctionInfo> | undefined;
   /** The functions an anonymous function's body holds (`FunctionInfo.localTo`), by file, name and line: a link onto one is that scope's, no overload's pick. */
@@ -2327,6 +2331,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
     if (calls?.noOverloads) continue;
     receiverPassed = !calls?.receiverNeverPassed;
+    resultsApplied = !!calls?.resultApplication;
     const typeKey = calls?.overloadTypeKey;
     const strict = calls?.strictArity;
     const flags = calls?.conversionRanks || calls?.explicitSpecializations ? { ranked: rankingOf(calls), explicit: calls.explicitSpecializations } : undefined;
@@ -2422,7 +2427,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             continue;
           }
           const had = sites!.get(key) ?? sites!.set(key, []).get(key)!;
-          const same = (h: Site) => h.call.argCount === call.argCount && h.call.argLists === call.argLists && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join()
+          const same = (h: Site) => h.call.argCount === call.argCount && h.call.argLists === call.argLists && h.call.passesContext === call.passesContext && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join()
             && h.call.argLabels?.join() === call.argLabels?.join() && h.call.trailingClosure === call.trailingClosure;
           fn ??= ctx && a ? calledTemplateView(ctx, a, cls ? `${cls.name}.${declared.name}` : declared.name, declared) : declared;
           if (!had.some(same)) had.push({ call, fn, cls, file });
@@ -2717,6 +2722,49 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     }
     return confirming;
   };
+  /** Whether an argument's kind is known to misfit its parameter (variadic tails and type parameters left out). */
+  const misfitBy = (o: Overload, kinds: readonly string[]): boolean => {
+    if (!o.typeKey) return false;
+    const types = typesWithLanguageHooks(o.file);
+    return kinds.some((k, i) => {
+      const p = o.params[i];
+      if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) return false;
+      return argFit(k, keyIn(o.typeKey!, o.file, p.type, o.ranked), types, o.ranked) === 0;
+    });
+  };
+  /** Per member name (`calls.resultApplication.member`), the project classes declaring it. */
+  const applicable = new Map<string, Set<string>>();
+  const appliedResults = new Map<Overload, boolean>();
+  /**
+   * Whether an argument list may be handed to what the overload returns (`rows(m)(0)` on a `List`, `guard { … }` on a
+   * getter's `Guard`): not where its result is a type the language says takes none, a project class whose whole hierarchy
+   * declares no such member, or a type constructor passed in (`F[Unit]`). A result nobody states may take one.
+   */
+  const resultTakesList = (o: Overload): boolean => {
+    const hook = callsOf(o.file)?.resultApplication;
+    if (!hook || o.result === undefined) return false;
+    const known = appliedResults.get(o);
+    if (known !== undefined) return known;
+    const read = (): boolean => {
+      if (!o.result) return true;
+      if (hook.never(o.result)) return false;
+      const key = o.typeKey ? o.typeKey(o.result) : o.result;
+      if (o.typeParameters?.has(key)) return key === o.result.trim();
+      const up = typesOf().ancestors(key);
+      if (!up || !up.closed) return true;
+      let declaring = applicable.get(hook.member);
+      if (!declaring) {
+        applicable.set(hook.member, (declaring = new Set()));
+        for (const a of analyses) for (const c of a.classes) if (c.methods.some((m) => m.name === hook.member)) declaring.add(c.name);
+      }
+      return declaring.has(key) || [...up.names].some((n) => declaring!.has(n));
+    };
+    const takes = read();
+    appliedResults.set(o, takes);
+    return takes;
+  };
+  /** A getter whose result the call's first list may be handed to (`def guard: Guard`, called `guard { … }`): any count is its. */
+  const handsOn = (o: Overload): boolean => o.lists === 0 && resultTakesList(o);
   /**
    * The labels a call writes, as the fit test reads them: where the group's language binds labels, a call writing none
    * writes `[]` and states whether it ends in a trailing closure. A link the value-flow solver made reaches a function
@@ -2738,6 +2786,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (n === undefined) return undefined;
     const named = labelsOf(site, list, link);
     let fits = overloadsFitting(list, { count: n, ...named });
+    // A getter whose result takes the list (`def wall: Guard` beside `wall(a, b)`, called `wall { … }`) is the call's where no
+    // overload of the count, one the arguments do not misfit and that needs no further list, can be.
+    const handing = n > 0 ? list.filter(handsOn) : [];
+    if (handing.length > 0) {
+      const others = fits.filter((o) => o.lists !== 0 && !misfitBy(o, o.typeKey ? kindsOf(site, link, o.typeKey, o.ranked) : []));
+      if (!others.some((o) => (o.lists ?? 1) <= (site.call.argLists ?? 1))) {
+        const family = [...handing, ...others];
+        return family.length === 1 ? { line: family[0]!.line } : tied(family, undefined);
+      }
+    }
     const binds = !!named.bound && list.every((o) => o.stated);
     if (binds) {
       // Labels bind: a call they fit to no definition is another's (a library's, a supertype's); the count, read off the
@@ -2758,9 +2816,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // (`move(by:)` beside `move(by:animated: = true)`), never one whose arguments take other types
     // (`book(with: URLRequest, done:)` beside `book(with: URL?, seats: = 1, done:)`): which one those mean is not known.
     const tiedExactly = (several: Overload[], ranked: Ranking | undefined): Choice => {
-      // A call written with several argument lists (`warn(ex)("late")`) means one of the tied that declare as many, else more, where one does.
+      // A call written with several argument lists (`warn(ex)("late")`) means one of the tied that declare as many, or fewer
+      // where the rest has another taker: the context list (`save(m)(ec)`) or the result (`rows(m)(0)`). Else one that declares more.
       const lists = site.call.argLists;
-      const declaring = lists ? several.filter((o) => (o.lists ?? 1) === lists) : [];
+      const declaring = lists ? several.filter((o) => {
+        const own = o.lists ?? 1;
+        return own === lists || (own < lists && ((!!o.context && !!site.call.passesContext && own + 1 === lists) || resultTakesList(o)));
+      }) : [];
       const curried = lists && declaring.length === 0 ? several.filter((o) => (o.lists ?? 1) > lists) : declaring;
       if (curried.length === 1 && several.length > 1) return { line: curried[0]!.line };
       const family = curried.length > 0 ? curried : several;
@@ -2883,8 +2945,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const types = typesWithLanguageHooks(fits[0]!.file);
       const library = reachesLibrary(link);
       const best = bestOverload(kinds, candidates, types, fits[0]!.ranked);
-      if (best >= 0) return library && unconfirmedBy(fits[best]!, kinds, site.call.argKinds) ? { line: fits[best]!.line, unconfirmed: true } : { line: fits[best]!.line };
-      // A tie: the family is the overloads no argument's kind misfits.
+      // The best fit needs a list more than the call writes (`attempt { 3 }` on `attempt(n: Int)(f: => T)`) and another fits: a tie.
+      const written = site.call.argLists ?? 1;
+      const short = best >= 0 && (fits[best]!.lists ?? 1) > written && possibleOverloads(kinds, candidates, types, fits[0]!.ranked).some((i) => (fits[i]!.lists ?? 1) <= written);
+      if (best >= 0 && !short) return library && unconfirmedBy(fits[best]!, kinds, site.call.argKinds) ? { line: fits[best]!.line, unconfirmed: true } : { line: fits[best]!.line };
+      // The family of a tie is the overloads no argument's kind misfits.
       const possible = possibleOverloads(kinds, candidates, types, fits[0]!.ranked).map((i) => fits[i]!);
       // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
       if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
@@ -3283,9 +3348,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const group = list;
         if (counts.length > 0 && counts.every((n) => n !== undefined && !group.some((o) => accepts(o, n)) && !near?.some((o) => accepts(o, n)))) {
           // The arity is no overload of the receiver's own class: a supertype's overload of that arity is the call's.
-          if (climbToSupertype(link, counts as number[])) visit(link);
-          else unfit.add(link);
-          return;
+          if (climbToSupertype(link, counts as number[])) {
+            visit(link);
+            return;
+          }
+          // …else a getter's result takes the list (`handsOn`), which the choice below settles.
+          if (!group.some(handsOn)) {
+            unfit.add(link);
+            return;
+          }
         }
         if (list.length < 2 && !list[0]!.labelled) return;
       }

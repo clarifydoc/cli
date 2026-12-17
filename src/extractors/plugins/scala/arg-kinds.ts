@@ -3,17 +3,17 @@ import type { CallArguments } from "../shared/regex-base.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 
 /**
- * What a Scala call passes (`CallInfo.argCount` / `argKinds`) and how a declared type folds to the key the overload
+ * What a Scala call passes (`CallInfo.argCount` / `argKinds` / `argLists`) and how a declared type folds to the key the overload
  * chooser compares it with (`calls.overloadTypeKey`). One look at each argument's node type, never a walk.
  */
 
 /** A spread argument (`xs: _*`, Scala 3 `xs*`): the kind only a repeated parameter takes (`SPREAD_KIND` in core's overload-args.ts). */
 const SPREAD_KIND = "*";
 
-/** Scala's value types and the top types → the chooser's keys. */
+/** Scala's value types, the top types and `Unit` (which takes a value of any type, discarded) → the chooser's keys. */
 const VALUE_KEYS: Readonly<Record<string, string>> = {
   Int: "int", Long: "long", Short: "short", Byte: "byte", Float: "float", Double: "double", Char: "char", Boolean: "boolean",
-  String: "string", Any: "object", AnyRef: "object", AnyVal: "object", Object: "object",
+  String: "string", Any: "object", AnyRef: "object", AnyVal: "object", Object: "object", Unit: "object",
 };
 
 /** `A => B` / `(A, B) => C` / `() => Unit` → `->N:value|void`; null for a type that is no function type. */
@@ -31,7 +31,11 @@ function functionKey(type: string): string | null {
   return `->${head === "" ? 0 : splitTopLevel(head, { brackets: "()[]", quotes: "", tail: "keep" }).length}:${type.slice(arrow + 2).trim() === "Unit" ? "void" : "value"}`;
 }
 
-/** `String` → `string`, `scala.Int` → `int`, `Either[Throwable, _]` → `Either`, `A => B` → `->1:value`, a by-name `=> T` and a repeated `T*` → `T`'s key. */
+/**
+ * `String` → `string`, `scala.Int` → `int`, `Either[Throwable, _]` → `Either`, `A => B` → `->1:value`, a by-name `=> T` and a
+ * repeated `T*` → `T`'s key. `Unit` is the top type's: a value of any type is discarded where one is expected (`stop { m }`
+ * on `body: => Unit`).
+ */
 export function scalaOverloadTypeKey(type: string): string {
   if (/^->/.test(type)) return type;
   const written = type.trim();
@@ -40,6 +44,19 @@ export function scalaOverloadTypeKey(type: string): string {
   if (fn) return fn;
   const name = written.replace(/\*$/, "").replace(/\[.*$/s, "").trim().split(".").pop()!;
   return VALUE_KEYS[name] ?? name;
+}
+
+/** The standard library's types no argument list can be handed to: none has an `apply` of its own (a `String` has, `"late"(0)`). */
+const NEVER_APPLIED: ReadonlySet<string> = new Set([
+  "Unit", "Nothing", "Null", "Int", "Long", "Short", "Byte", "Float", "Double", "Char", "Boolean", "BigInt", "BigDecimal",
+  "Option", "Some", "None", "Either", "Left", "Right", "Try", "Success", "Failure", "Future", "Iterator",
+]);
+
+/** Whether a declared result takes no argument list (`calls.resultApplication.never`): a value type, an `Option`, a tuple. */
+export function scalaResultNeverApplied(type: string): boolean {
+  const written = type.trim();
+  if (functionKey(written)) return false;
+  return written.startsWith("(") || NEVER_APPLIED.has(written.replace(/\[.*$/s, "").trim().split(".").pop()!);
 }
 
 /**
@@ -108,21 +125,44 @@ function argKind(arg: TSNode): string {
   }
 }
 
+/** What a block may hold alone and hand over as it is: a lambda, a literal, a variable. */
+const BLOCK_VALUES: ReadonlySet<string> = new Set([
+  "lambda_expression", "identifier", "string", "interpolated_string_expression", "integer_literal", "floating_point_literal",
+  "boolean_literal", "character_literal", "null_literal",
+]);
+
 /**
  * The one argument a block hands over (`f { … }`): `->N` for a lambda (`{ x => … }`), `->` for a `case` block, which may
- * take several parameters (`{ case (a, b) => … }` fills a function of two as well as one of a pair), `?` for a block of
- * statements, whose value the last one gives.
+ * take several parameters (`{ case (a, b) => … }` fills a function of two as well as one of a pair), the kind of the one
+ * literal or variable it holds (`{ "late" }`), `?` for a block of statements, whose value the last one gives.
  */
 function blockKind(block: TSNode): string {
   if (block.type === "case_block") return "->";
   const only = block.namedChildCount === 1 ? block.namedChild(0)! : null;
-  return only?.type === "lambda_expression" ? argKind(only) : "?";
+  return only && BLOCK_VALUES.has(only.type) ? argKind(only) : "?";
 }
+
+/** What an implicit written out is: a name, a member, a call, an instance; never a literal, a lambda or an operator. */
+const CONTEXT_VALUES: ReadonlySet<string> = new Set(["identifier", "field_expression", "call_expression", "generic_function", "instance_expression", "this"]);
+
+/** Whether a later argument list may fill an implicit one (`CallInfo.passesContext`). */
+function mayBeContext(list: TSNode): boolean {
+  if (list.type !== "arguments" || list.namedChildCount === 0) return false;
+  for (let i = 0; i < list.namedChildCount; i++) {
+    const arg = list.namedChild(i)!;
+    if (!CONTEXT_VALUES.has(arg.type) && !/comment$/.test(arg.type)) return false;
+  }
+  return true;
+}
+
+/** How far into an argument list its `using` is looked for. */
+const USING_HEAD = 80;
 
 /**
  * What a call passes to its callee's first parameter list: the count and the kinds. A block is one argument (`f { … }`),
  * and of a curried call (`f(a)(b)`, `f(a) { … }`) the first list is the callee's, the one a `def`'s parameters are read
- * from, so the later lists are only counted (`lists`). A spread (`xs: _*`) is `*`, which only a repeated parameter takes. Undefined
+ * from, so the later lists are only counted (`lists`), one written `(using …)` left out: it fills a context list, which a
+ * declaration's count leaves out too. A spread (`xs: _*`) is `*`, which only a repeated parameter takes. Undefined
  * for a call of a call's result (the later lists) and a capitalised callee (a construction or `apply`, whose parameters
  * are the class's).
  */
@@ -144,8 +184,17 @@ export function scalaCallArguments(call: TSNode): CallArguments | undefined {
     }
   }
   let lists = 1;
-  for (let at = call; at.parent?.type === "call_expression" && at.parent.childForFieldName("function")?.id === at.id; at = at.parent) lists++;
-  return { argCount: kinds.length, ...(lists > 1 ? { lists } : {}), ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...scopeOf(call, kinds) };
+  let context = false;
+  let last: TSNode | null = null;
+  for (let at = call.parent, inner = call; at?.type === "call_expression" && at.childForFieldName("function")?.id === inner.id; inner = at, at = at.parent) {
+    const list = at.childForFieldName("arguments");
+    if (/^\(\s*using\b/.test(list?.text.slice(0, USING_HEAD) ?? "")) context = true;
+    else {
+      lists++;
+      last = list;
+    }
+  }
+  return { argCount: kinds.length, ...(lists > 1 || context ? { lists } : {}), ...(last && mayBeContext(last) ? { passesContext: true as const } : {}), ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...scopeOf(call, kinds) };
 }
 
 /** The `case` clause a call with a variable or member-access argument sits in, as a scope: each clause of a handler binds its own `res`. */

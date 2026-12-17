@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadScalaReader } from "./tree-sitter.js";
-import { scalaOverloadTypeKey } from "./arg-kinds.js";
+import { scalaOverloadTypeKey, scalaResultNeverApplied } from "./arg-kinds.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { awaitedType } from "../../shared/awaited-type.js";
 import type { ParsedStructure } from "../../../types/language-plugin.js";
@@ -17,6 +17,7 @@ describe("Scala overload type keys", () => {
     expect(scalaOverloadTypeKey("String")).toBe("string");
     expect(scalaOverloadTypeKey("scala.Int")).toBe("int");
     expect(scalaOverloadTypeKey("Any")).toBe("object");
+    expect(scalaOverloadTypeKey("=> Unit")).toBe("object");
     expect(scalaOverloadTypeKey("Either[Throwable, _]")).toBe("Either");
     expect(scalaOverloadTypeKey("Club.Id")).toBe("Id");
     expect(scalaOverloadTypeKey("Player*")).toBe("Player");
@@ -32,7 +33,7 @@ describe("Scala overload type keys", () => {
 describe("Scala call arguments", () => {
   const argsOf = (call: string) => {
     const read = callsOf(`    ${call}`).find((c) => c.name.endsWith("go"));
-    return read?.argCount === undefined ? undefined : { argCount: read.argCount, ...(read.argLists ? { argLists: read.argLists } : {}), ...(read.argKinds ? { argKinds: read.argKinds } : {}) };
+    return read?.argCount === undefined ? undefined : { argCount: read.argCount, ...(read.argLists ? { argLists: read.argLists } : {}), ...(read.passesContext ? { passesContext: true } : {}), ...(read.argKinds ? { argKinds: read.argKinds } : {}) };
   };
 
   it("states the count and the kind of each argument", () => {
@@ -67,13 +68,21 @@ describe("Scala call arguments", () => {
   });
 
   it("states the first parameter list of a curried call, and a block as one argument", () => {
-    expect(argsOf("Referee.go(a)(b)")).toEqual({ argCount: 1, argLists: 2, argKinds: ["@a"] });
+    expect(argsOf("Referee.go(a)(b)")).toEqual({ argCount: 1, argLists: 2, passesContext: true, argKinds: ["@a"] });
+    expect(argsOf('Referee.go(a)(b, "late")')).toEqual({ argCount: 1, argLists: 2, argKinds: ["@a"] });
     expect(argsOf("Referee.go(a, 1) { b }")).toEqual({ argCount: 2, argLists: 2, argKinds: ["@a", "int"] });
     expect(argsOf("Referee.go { x => 1 }")).toEqual({ argCount: 1, argKinds: ["->1"] });
     expect(argsOf("Referee.go { (x, y) => 1 }")).toEqual({ argCount: 1, argKinds: ["->2"] });
     // A `case` block may fill a function of several parameters; a block of statements says nothing of its value.
     expect(argsOf("Referee.go { case (x, y) => 1 }")).toEqual({ argCount: 1, argKinds: ["->"] });
-    expect(argsOf("Referee.go { b }")).toEqual({ argCount: 1 });
+    expect(argsOf("Referee.go { b(); c }")).toEqual({ argCount: 1 });
+    expect(argsOf("Referee.go { b }")).toEqual({ argCount: 1, argKinds: ["@b"] });
+    expect(argsOf('Referee.go { "late" }')).toEqual({ argCount: 1, argKinds: ["string"] });
+  });
+
+  it("counts no list written `(using …)`, and states the count where one is", () => {
+    expect(argsOf("Referee.go(a)(using b)")).toEqual({ argCount: 1, argLists: 1, argKinds: ["@a"] });
+    expect(argsOf("Referee.go(a)(b)(using c)")).toEqual({ argCount: 1, argLists: 2, passesContext: true, argKinds: ["@a"] });
   });
 
   it("states a standard interpolated string as a string, another interpolator's result as unknown", () => {
@@ -90,7 +99,30 @@ describe("Scala call arguments", () => {
   });
 });
 
+describe("Scala declared results", () => {
+  const resultOf = (src: string) => extractWithRegex(`object Garage {\n  ${src}\n}\n`, "A.scala", "scala").classes[0]!.methods[0]!.returnType;
+
+  it("reads a function type whole, not the parameter it takes", () => {
+    expect(resultOf("def wash: Car => Unit = c => ()")).toBe("Car => Unit");
+    expect(resultOf("def wash(n: Int): (Car, Int) => Int = (c, k) => k")).toBe("(Car, Int) => Int");
+    expect(resultOf("def wash(n: Int): List[Car] = Nil")).toBe("List[Car]");
+    expect(resultOf("def wash(n: Int): Unit { }")).toBe("Unit");
+  });
+
+  it("knows the results no argument list can be handed to", () => {
+    expect(["Unit", "scala.Int", "Option[Car]", "Future[Car => Int]", "(Car, Int)"].map(scalaResultNeverApplied)).toEqual([true, true, true, true, true]);
+    expect(["Car => Unit", "() => Unit", "(Car, Int) => Unit", "List[Car]", "String", "Car"].map(scalaResultNeverApplied)).toEqual([false, false, false, false, false, false]);
+  });
+});
+
 describe("Scala parameter lists", () => {
+  it("counts the lists a name declared twice takes, a context list stated apart", () => {
+    const src = "object Garage {\n  def wash(c: Car)(n: Int): Unit = ()\n  def wash(c: Van)(/* kept */ implicit k: Kit): Unit = ()\n  def wash(a: Int) /* (b) */ (b: Int)(using k: Kit): Unit = ()\n  def lone(a: Int)(b: Int): Unit = ()\n}\n";
+    expect(extractWithRegex(src, "A.scala", "scala").classes[0]!.methods.map((m) => [m.name, m.paramLists, m.contextList])).toEqual([
+      ["wash", 2, undefined], ["wash", undefined, true], ["wash", 2, true], ["lone", undefined, undefined],
+    ]);
+  });
+
   const paramsOf = (src: string) => extractWithRegex(src, "A.scala", "scala").classes[0]!.methods.map((m) => [m.name, m.params.map((p) => `${p.name}${p.variadic ? "*" : ""}`)]);
 
   it("reads no parameters for a def with no list, whatever call its body makes (real-repo FP)", () => {
