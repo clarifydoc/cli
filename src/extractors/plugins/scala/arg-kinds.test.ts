@@ -32,7 +32,7 @@ describe("Scala overload type keys", () => {
 describe("Scala call arguments", () => {
   const argsOf = (call: string) => {
     const read = callsOf(`    ${call}`).find((c) => c.name.endsWith("go"));
-    return read?.argCount === undefined ? undefined : { argCount: read.argCount, ...(read.argKinds ? { argKinds: read.argKinds } : {}) };
+    return read?.argCount === undefined ? undefined : { argCount: read.argCount, ...(read.argLists ? { argLists: read.argLists } : {}), ...(read.argKinds ? { argKinds: read.argKinds } : {}) };
   };
 
   it("states the count and the kind of each argument", () => {
@@ -66,12 +66,26 @@ describe("Scala call arguments", () => {
     expect(calls.map((c) => c.line)).toEqual([3, 4]);
   });
 
-  it("states none where the count is no evidence of the overload", () => {
-    // A spread, a trailing block, a later parameter list, and a capitalised callee (a construction or `apply`).
-    expect(argsOf("Referee.go(xs: _*)")).toBeUndefined();
-    expect(argsOf("Referee.go { x => 1 }")).toBeUndefined();
-    expect(argsOf("Referee.go(a)(b)")).toBeUndefined();
-    expect(argsOf("Referee.go(a) { b }")).toBeUndefined();
+  it("states the first parameter list of a curried call, and a block as one argument", () => {
+    expect(argsOf("Referee.go(a)(b)")).toEqual({ argCount: 1, argLists: 2, argKinds: ["@a"] });
+    expect(argsOf("Referee.go(a, 1) { b }")).toEqual({ argCount: 2, argLists: 2, argKinds: ["@a", "int"] });
+    expect(argsOf("Referee.go { x => 1 }")).toEqual({ argCount: 1, argKinds: ["->1"] });
+    expect(argsOf("Referee.go { (x, y) => 1 }")).toEqual({ argCount: 1, argKinds: ["->2"] });
+    // A `case` block may fill a function of several parameters; a block of statements says nothing of its value.
+    expect(argsOf("Referee.go { case (x, y) => 1 }")).toEqual({ argCount: 1, argKinds: ["->"] });
+    expect(argsOf("Referee.go { b }")).toEqual({ argCount: 1 });
+  });
+
+  it("states a standard interpolated string as a string, another interpolator's result as unknown", () => {
+    expect(argsOf('Referee.go(s"a $b", f"$c%2d", raw"d", sql"select $e")')).toEqual({ argCount: 4, argKinds: ["string", "string", "string", "?"] });
+  });
+
+  it("states a spread as `*`", () => {
+    expect(argsOf("Referee.go(xs: _*)")).toEqual({ argCount: 1, argKinds: ["*"] });
+    expect(argsOf("Referee.go(a, xs*)")).toEqual({ argCount: 2, argKinds: ["@a", "*"] });
+  });
+
+  it("states none for a capitalised callee (a construction or `apply`)", () => {
     expect(callsOf("    Club(1)").find((c) => c.name === "Club")?.argCount).toBeUndefined();
   });
 });

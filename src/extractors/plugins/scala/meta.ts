@@ -43,7 +43,7 @@ export const scalaMeta: LanguagePluginMeta = {
   regexSpec: scalaSpec,
   routeResolvers: [http4sRouterResolver],
   // The reader states a parenthesised call's argument count and kinds (arg-kinds.ts); the linker picks among overloads by them.
-  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: scalaOverloadTypeKey, libraryAncestors: jvmLibraryAncestors, generatorBindsElement: true, enclosedMethodsAreLocal: true },
+  calls: { callNodeTypes: new Set<string>(), overloadTypeKey: scalaOverloadTypeKey, libraryAncestors: jvmLibraryAncestors, generatorBindsElement: true, uncountedCallsTie: true, enclosedMethodsAreLocal: true },
   securityRules: SCALA_SECURITY_RULES,
   // Functions and calls read by tree-sitter-scala while the `tree-sitter:scala` feature is on (tree-sitter.ts).
   treeSitter: { grammar: "scala", extensions: [".scala", ".sc"], load: () => import("./tree-sitter.js").then((m) => m.loadScalaReader()) },

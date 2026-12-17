@@ -67,6 +67,12 @@ export const NUMERIC_KIND = "0";
 /** The keys a number of an unstated width may be passed as. */
 const NUMERIC_TARGETS: ReadonlySet<string> = new Set(["int", "long", "float", "double"]);
 
+/**
+ * A collection spread over a variadic parameter (Scala `xs: _*`): it fits the variadic tail, whatever the elements are, and
+ * never a fixed parameter, so `book(seats: _*)` beside `book(Seat*)` and `book(List[Seat])` is the first.
+ */
+export const SPREAD_KIND = "*";
+
 /** A parameter key no braced list reaches (a template parameter's own type: nothing deduces from the list): the overload pass refuses it. */
 export const NOT_FROM_BRACED_LIST = "!{}";
 
@@ -178,7 +184,7 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
 const promoteOrConvert = (arg: string, param: string): number => (PROMOTES_TO[arg]?.includes(param) ? 3 : 2);
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
-  if (param === NOT_FROM_TEMPORARY) return 0;
+  if (param === NOT_FROM_TEMPORARY || arg === SPREAD_KIND) return 0;
   if (!param || param === "?" || arg === "?" || isDeferredKind(arg)) return 1;
   // A braced list fits no parameter a template parameter types; any other (the list type, a class it may construct) as far as anyone can tell.
   if (arg === BRACED_LIST) return param === NOT_FROM_BRACED_LIST ? 0 : 1;
@@ -354,7 +360,7 @@ export function possibleOverloads(argKinds: readonly string[], candidates: reado
  * array of the element counts too where the argument is the only one in the tail (an array passed whole); a value is never an array.
  */
 function tailFit(arg: string, o: OverloadParams, argCount: number, types: TypeHierarchy, ranked: Ranking): number {
-  if (!o.tail) return 1;
+  if (!o.tail || arg === SPREAD_KIND) return 1;
   const own = argFit(arg, o.tail, types, ranked);
   const alone = argCount === (o.restFrom ?? o.types.length - 1) + 1;
   return isValueKind(arg) || !alone ? own : Math.max(own, argFit(arg, o.tailArray ?? `${o.tail}[]`, types, ranked));

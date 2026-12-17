@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { argFit, bestOverload, possibleOverloads, type TypeHierarchy } from "./overload-args.js";
+import { argFit, bestOverload, possibleOverloads, SPREAD_KIND, type TypeHierarchy } from "./overload-args.js";
 
 /** Car ← Van, Lorry implements an external `Serializable`. */
 const types: TypeHierarchy = {
@@ -54,6 +54,22 @@ describe("bestOverload", () => {
   it("does not compare arguments past a variadic parameter", () => {
     const log = [{ types: ["string", "object"], variadic: true }, { types: ["int", "string"], variadic: false }];
     expect(bestOverload(["string", "int"], log, types)).toBe(0);
+  });
+});
+
+describe("a spread argument (SPREAD_KIND)", () => {
+  const fixed = { types: ["List"], variadic: false };
+  const repeated = { types: ["Car"], variadic: true, tail: "Car", tailArray: "Car[]" };
+  it("fits only a variadic tail, at its position", () => {
+    expect(argFit(SPREAD_KIND, "List", types)).toBe(0);
+    expect(argFit(SPREAD_KIND, null, types)).toBe(0);
+    expect(bestOverload([SPREAD_KIND], [fixed, repeated], types)).toBe(1);
+    expect(bestOverload(["Van", SPREAD_KIND], [{ types: ["Car", "Car"], variadic: true, tail: "Car" }, { types: ["Van", "List"], variadic: false }], types)).toBe(0);
+    // The first argument is past no repeated parameter here: a fixed one stands at its position.
+    expect(possibleOverloads([SPREAD_KIND], [{ types: ["Car", "Car"], variadic: true, tail: "Car" }, fixed], types)).toEqual([]);
+  });
+  it("tells nothing apart between two variadic overloads", () => {
+    expect(bestOverload([SPREAD_KIND], [repeated, { types: ["Seat"], variadic: true, tail: "Seat" }], types)).toBe(-1);
   });
 });
 

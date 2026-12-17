@@ -302,6 +302,34 @@ function readWrappedReturnTypes(lines: string[], fns: readonly FunctionInfo[]): 
   }
 }
 
+/** How far past its bracket a parameter list's `implicit` / `using` is looked for. */
+const CONTEXT_LIST_HEAD = 80;
+
+/**
+ * `FunctionInfo.paramLists` of each `def` among `fns` whose name another one shares: the lists it declares, when it
+ * declares several. An `implicit` / `using` list is none: a call leaves it to the compiler. Read as far as
+ * `WRAPPED_SIGNATURE_LINES` go.
+ */
+function countParameterLists(lines: string[], fns: readonly FunctionInfo[]): void {
+  const named = new Map<string, number>();
+  for (const fn of fns) named.set(fn.name, (named.get(fn.name) ?? 0) + 1);
+  for (const fn of fns) {
+    if (named.get(fn.name)! < 2 || !(lines[fn.line - 1] ?? "").includes("(")) continue;
+    const { code } = window(lines, fn.line - 1, WRAPPED_SIGNATURE_LINES);
+    const head = new RegExp(String.raw`\bdef\s+${escapeRegex(fn.name)}\b`).exec(code);
+    if (!head) continue;
+    let count = 0;
+    for (let at = head.index + head[0].length; ; ) {
+      while (/\s/.test(code[at] ?? "")) at++;
+      if (code[at] !== "(" && code[at] !== "[") break;
+      if (code[at] === "(" && !/^\(\s*(?:implicit|using)\b/.test(code.slice(at, at + CONTEXT_LIST_HEAD))) count++;
+      at = closeOf(code, at);
+      if (at < 0) break;
+    }
+    if (count > 1) fn.paramLists = count;
+  }
+}
+
 /**
  * The primary constructor's parameter lists (every one but an `implicit` /
  * `using` list, which carries context). For a `case class` the parameters
@@ -695,7 +723,9 @@ export const scalaSpec: RegexLangSpec = {
 
   // Writes and throws: a method's with the members its type declares, a free function's without.
   postProcessClasses: (lines, classes) => {
-    dropLibraryLocals(lines, classes.flatMap((c) => c.methods));
+    const methods = classes.flatMap((c) => c.methods);
+    dropLibraryLocals(lines, methods);
+    countParameterLists(lines, methods);
     for (const cls of classes) {
       readWrappedReturnTypes(lines, cls.methods);
       markScalaClassTypeParameters(lines, cls);
@@ -710,6 +740,7 @@ export const scalaSpec: RegexLangSpec = {
   postProcessFunctions: (lines, fns) => {
     dropLibraryLocals(lines, fns);
     readWrappedReturnTypes(lines, fns);
+    countParameterLists(lines, fns);
     for (const fn of fns) {
       applyEffects(fn, scalaMemberEffects(lines, fn, null, null));
       markScalaTypeParameters(lines, fn);

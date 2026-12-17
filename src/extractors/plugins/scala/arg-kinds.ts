@@ -7,6 +7,9 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
  * chooser compares it with (`calls.overloadTypeKey`). One look at each argument's node type, never a walk.
  */
 
+/** A spread argument (`xs: _*`, Scala 3 `xs*`): the kind only a repeated parameter takes (`SPREAD_KIND` in core's overload-args.ts). */
+const SPREAD_KIND = "*";
+
 /** Scala's value types and the top types → the chooser's keys. */
 const VALUE_KEYS: Readonly<Record<string, string>> = {
   Int: "int", Long: "long", Short: "short", Byte: "byte", Float: "float", Double: "double", Char: "char", Boolean: "boolean",
@@ -63,13 +66,14 @@ function appliedKind(fn: TSNode): string {
 }
 
 /**
- * One argument's key, or `?`: a literal's canonical type, `new Club(…)` its type, `Some(…)`/`None` an `Option`, a variable
+ * One argument's key, or `?`: a literal's canonical type (`s"…"` a string's, another interpolator's result is its own), `new Club(…)` its type, `Some(…)`/`None` an `Option`, a variable
  * `@name`, a lambda `->N`, a protobuf `Message.parseFrom(…)` its message, a member access or call chain `.chain` and a
  * construction `+Name` (both typed by the linker).
  */
 function argKind(arg: TSNode): string {
   switch (arg.type) {
     case "string": return "string";
+    case "interpolated_string_expression": return /^(?:s|f|raw)"/.test(arg.text) ? "string" : "?";
     case "integer_literal": return /[lL]$/.test(arg.text) ? "long" : "int";
     case "floating_point_literal": return /[fF]$/.test(arg.text) ? "float" : "double";
     case "boolean_literal": return "boolean";
@@ -105,26 +109,43 @@ function argKind(arg: TSNode): string {
 }
 
 /**
- * The arguments of a parenthesised call: their count and kinds. Undefined where the count is no safe evidence of the
- * overload — a block argument (`f { … }`), a spread (`xs: _*`), a call whose result is called again (`f(a)(b)`, the
- * parameter lists past the first), and a capitalised callee (a construction or `apply`, whose parameters are the class's).
+ * The one argument a block hands over (`f { … }`): `->N` for a lambda (`{ x => … }`), `->` for a `case` block, which may
+ * take several parameters (`{ case (a, b) => … }` fills a function of two as well as one of a pair), `?` for a block of
+ * statements, whose value the last one gives.
+ */
+function blockKind(block: TSNode): string {
+  if (block.type === "case_block") return "->";
+  const only = block.namedChildCount === 1 ? block.namedChild(0)! : null;
+  return only?.type === "lambda_expression" ? argKind(only) : "?";
+}
+
+/**
+ * What a call passes to its callee's first parameter list: the count and the kinds. A block is one argument (`f { … }`),
+ * and of a curried call (`f(a)(b)`, `f(a) { … }`) the first list is the callee's, the one a `def`'s parameters are read
+ * from, so the later lists are only counted (`lists`). A spread (`xs: _*`) is `*`, which only a repeated parameter takes. Undefined
+ * for a call of a call's result (the later lists) and a capitalised callee (a construction or `apply`, whose parameters
+ * are the class's).
  */
 export function scalaCallArguments(call: TSNode): CallArguments | undefined {
   const fn = call.childForFieldName("function");
   const args = call.childForFieldName("arguments");
-  if (!fn || !args || args.type !== "arguments" || fn.type === "call_expression") return undefined;
-  if (call.parent?.type === "call_expression" && call.parent.childForFieldName("function")?.id === call.id) return undefined;
+  if (!fn || !args || fn.type === "call_expression") return undefined;
   const leaf = fn.type === "field_expression" ? fn.childForFieldName("field") : fn.type === "generic_function" ? fn.childForFieldName("function") : fn;
   const written = leaf?.type === "field_expression" ? leaf.childForFieldName("field")?.text : leaf?.text;
   if (!written || !/^[a-z_]/.test(written)) return undefined;
   const kinds: string[] = [];
-  for (let i = 0; i < args.namedChildCount; i++) {
-    const arg = args.namedChild(i)!;
-    if (arg.type === "vararg") return undefined;
-    if (arg.type === "comment" || arg.type === "block_comment") continue;
-    kinds.push(argKind(arg));
+  if (args.type === "block" || args.type === "case_block") kinds.push(blockKind(args));
+  else if (args.type !== "arguments") return undefined;
+  else {
+    for (let i = 0; i < args.namedChildCount; i++) {
+      const arg = args.namedChild(i)!;
+      if (arg.type === "comment" || arg.type === "block_comment") continue;
+      kinds.push(arg.type === "vararg" ? SPREAD_KIND : argKind(arg));
+    }
   }
-  return { argCount: kinds.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...scopeOf(call, kinds) };
+  let lists = 1;
+  for (let at = call; at.parent?.type === "call_expression" && at.parent.childForFieldName("function")?.id === at.id; at = at.parent) lists++;
+  return { argCount: kinds.length, ...(lists > 1 ? { lists } : {}), ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...scopeOf(call, kinds) };
 }
 
 /** The `case` clause a call with a variable or member-access argument sits in, as a scope: each clause of a handler binds its own `res`. */

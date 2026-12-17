@@ -1856,6 +1856,12 @@ export interface CallInfo {
    */
   argCount?: number;
   /**
+   * The argument lists the call writes, when it writes several (Scala `warn(ex)("late")`, `using(file) { … }`):
+   * `argCount` and `argKinds` are the first one's. Where those leave several overloads, the linker takes the ones that
+   * declare as many lists (`FunctionInfo.paramLists`).
+   */
+  argLists?: number;
+  /**
    * The count was read off the tokens of an unexpanded macro's arguments (C++), not parsed: it may choose among overloads,
    * but never says that no definition accepts the call (an earlier declaration may give a parameter the default the
    * definition lacks), so the arity refusals (`unfit`, the patch check's arity finding, the constructor arity rule) skip it.
@@ -1875,7 +1881,8 @@ export interface CallInfo {
    * `0` for a number whose width the expression does not state (`a * 2`);
    * `->N` for a lambda of N parameters (`->`
    * when the count is open), `:void` when its body returns no value, `:value`
-   * when it must; `?` when nothing is known. Present only when some argument
+   * when it must; `*` for a collection spread over a variadic parameter
+   * (Scala `xs: _*`); `?` when nothing is known. Present only when some argument
    * is known.
    */
   argKinds?: string[];
@@ -2088,6 +2095,12 @@ export interface FunctionInfo {
    * `**kwargs`, which are no parameters a caller names). Omitted otherwise.
    */
   variadic?: boolean;
+  /**
+   * The parameter lists the function declares, when it declares several and the file declares its name more than once
+   * (Scala `def warn(e: Throwable)(msg: String)` beside `def warn(msg: String)`); `params` holds the first. Read with
+   * `CallInfo.argLists`.
+   */
+  paramLists?: number;
   returnType: string | null;
   /**
    * A generic function's type parameters and each parameter's type as written (`func Pick[T any](xs []T) T` →
