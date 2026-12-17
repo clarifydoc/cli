@@ -20,7 +20,7 @@ import type { FileAnalysis, ProjectAnalysis, RouteInfo } from "../../types/analy
 import type { LoadedAnalysis } from "../store.js";
 import { loc, plural } from "../format.js";
 import { byOrdinal } from "../../core/ordinal.js";
-import { isSpelledCallSite, resolvedCallRows } from "../../core/symbol-dedup.js";
+import { isSpelledCallSite, readsLikeValue, resolvedCallRows } from "../../core/symbol-dedup.js";
 import { declarationsAbove, inheritanceIndex } from "../../core/overrides.js";
 import { isTestPath, type ToolContext } from "./context.js";
 
@@ -101,7 +101,7 @@ async function buildNameIndex(ctx: ToolContext, loaded: LoadedAnalysis): Promise
         // A row on a later line of a call its caller's link already resolved is that call (`resolvedCallRows`).
         const linked = resolvedCallRows(calls ?? [], (line, name) => resolved.has(`${file}\u0000${line}\u0000${name}`));
         for (const c of calls ?? []) {
-          if (c.kind === "database" || c.kind === "api-call" || c.read) continue;
+          if (c.kind === "database" || c.kind === "api-call" || readsLikeValue(c)) continue;
           const key = `${c.line}\u0000${c.name}`;
           if (seen.has(key)) continue;
           seen.add(key);

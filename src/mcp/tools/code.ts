@@ -9,7 +9,7 @@ import { routeOperation } from "../../core/openapi-export.js";
 import { describeReasons } from "../../core/risk-verdict.js";
 import type { McpTool } from "../protocol.js";
 import { byOrdinal } from "../../core/ordinal.js";
-import { isSpelledCallSite, resolvedCallRows } from "../../core/symbol-dedup.js";
+import { isSpelledCallSite, readsLikeValue, resolvedCallRows } from "../../core/symbol-dedup.js";
 import { describeDerivation } from "../../core/param-origins.js";
 import { keyOf, nodeKey, stateNode, usageGate } from "../../core/symbol-graph.js";
 import { fileTestVerdict, testVerdictContext, type TestVerdictContext } from "../../core/test-functions.js";
@@ -901,9 +901,9 @@ function unresolvedCalls(ctx: ToolContext, links: SymbolLink[]): UnresolvedCalls
     if (!analysis) return undefined;
     const calls = callsOfSymbol(analysis, symbol);
     if (!calls) return undefined;
-    // A name read without parentheses (`CallInfo.read`) is a call only where it resolved: unresolved, it was a value.
-    const reads = new Set(calls.filter((c) => c.read).map((c) => `${c.line}:${c.name}`));
-    const sites = new Set(calls.filter((c) => c.kind !== "database" && !c.read).map((c) => `${c.line}:${c.name}`));
+    // A name read without parentheses (`readsLikeValue`) is a call only where it resolved: unresolved, it was a value.
+    const reads = new Set(calls.filter(readsLikeValue).map((c) => `${c.line}:${c.name}`));
+    const sites = new Set(calls.filter((c) => c.kind !== "database" && !readsLikeValue(c)).map((c) => `${c.line}:${c.name}`));
     if (sites.size === 0) return undefined;
     if (!resolvedSites) {
       resolvedSites = new Map();

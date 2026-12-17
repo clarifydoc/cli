@@ -41,6 +41,15 @@ export function isSpelledCallSite(l: Pick<SymbolLink, "relation" | "sourceSymbol
   return l.relation !== "reference" && l.relation !== "decorates" && l.sourceSymbol !== "(reference)" && !l.viaMacro;
 }
 
+/**
+ * A row the source reads like a value (`CallInfo.read`, or a `CallInfo.syntax` member with a plain name, Ruby
+ * `x = club.rank`): a call only where it resolved. Unresolved, it was an attribute, and no count of calls that did not
+ * resolve includes it.
+ */
+export function readsLikeValue(c: CallInfo): boolean {
+  return !!c.read || (!!c.syntax && /[A-Za-z_]\w*[?!]?$/.test(c.name));
+}
+
 /** What a call row claims beyond its name and place: rows alike in it resolve alike. */
 function callClaim(c: CallInfo): string {
   return [c.target ?? "", c.key ?? "", c.boundLocally ? 1 : 0, c.callbackParam ? 1 : 0, c.passed ?? "", c.receiverType ?? "", c.receiverQualifier ?? "", c.mapMember ? 1 : 0].join("\0");
