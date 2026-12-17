@@ -1079,7 +1079,8 @@ export interface ImportInfo {
   glob?: true;
   /**
    * The lines of the function whose body holds the import (Python `def f(): from x import y`, decorators
-   * included): the name binds there and in the functions nested in it, not in the rest of the file. Absent for
+   * included; a CommonJS `const { x } = require("./y")` in a function, the block's own lines when a nested block
+   * holds it): the name binds there and in the functions nested in it, not in the rest of the file. Absent for
    * an import at the module's or a class body's level.
    */
   scope?: { line: number; endLine: number };
@@ -1617,6 +1618,11 @@ export interface CallInfo {
    * of the file's own namesake object, found by the full name, is not its definition.
    */
   receiverRebound?: true;
+  /**
+   * The call is written on the file's own export object (CommonJS `exports.kickOff()`, `module.exports.kickOff()`): the
+   * exported name. It is this file's export or nothing, never a namesake elsewhere.
+   */
+  ownExport?: string;
   /**
    * The row is spelled through a function verb (`parent.refresh.apply(this, args)`) and names the member chain the call
    * runs. The chain's owner is not stated, so a dotted name is never linked by its leaf alone (`unique-global`,

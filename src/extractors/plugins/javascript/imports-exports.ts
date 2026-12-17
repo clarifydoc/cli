@@ -1,7 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import { ImportExportExtractor } from "../../imports-exports/base.js";
 import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/base.js";
-import { FUNCTION_NODE, stripQuotes } from "../../shared/node-helpers.js";
+import { enclosingFunctionNode, FUNCTION_NODE, paramNames, stripQuotes } from "../../shared/node-helpers.js";
 import { spawnImports } from "../shared/process-spawns.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { peelTypes, wrappedDefaultName } from "./wrapped-functions.js";
@@ -214,7 +214,9 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
       // Source → whether a load-time import of it is recorded already.
       const seen = new Map<string, boolean>();
       for (const imp of imports) if (!imp.dynamic || !seen.has(imp.source)) seen.set(imp.source, !imp.dynamic);
-      this.collectNestedRequires(node, imports, seen, false);
+      const bound: ImportInfo[] = [];
+      this.collectNestedRequires(node, imports, seen, null, bound);
+      dropOneLineTwins(bound);
     }
   }
 
@@ -222,9 +224,22 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
    * Every other `require("module")`: under a condition (`if (parentPort) require("./worker")`),
    * inside a function, or chained (`require("./x").setup()`). A module already imported is not
    * recorded again. Inside a function the module loads when the function runs, not with the
-   * file — `dynamic`, as a lazy `import()` is, so no cycle it closes is a load-order cycle.
+   * file — `dynamic`, as a lazy `import()` is, so no cycle it closes is a load-order cycle. The names a
+   * function binds to it (`const { kickOff } = require("./match")`, kept in `bound`) are that function's alone
+   * (`ImportInfo.scope`), so each such statement is a row of its own.
    */
-  private collectNestedRequires(node: Node, imports: ImportInfo[], seen: Map<string, boolean>, inFunction: boolean): void {
+  private collectNestedRequires(node: Node, imports: ImportInfo[], seen: Map<string, boolean>, fn: Node | null, bound: ImportInfo[]): void {
+    const inFunction = fn !== null;
+    const own = fn && node.type === "variable_declarator" ? localRequireBinding(node) : null;
+    if (own) {
+      if (!seen.has(own.source)) seen.set(own.source, false);
+      const { source, specifiers, isDefault, aliases } = own;
+      const info: ImportInfo = { source, specifiers, isDefault, isNamespace: false, isType: false, line: node.startPosition.row + 1, commonJs: true, dynamic: true, scope: bindingScope(node, fn!) };
+      if (Object.keys(aliases).length > 0) info.aliases = aliases;
+      imports.push(info);
+      bound.push(info);
+      return;
+    }
     const source = requiredSource(node);
     if (source !== null) {
       const known = seen.get(source);
@@ -233,8 +248,8 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
         imports.push({ source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: node.startPosition.row + 1, commonJs: true, ...(inFunction ? { dynamic: true as const } : {}) });
       }
     }
-    const nested = inFunction || FUNCTION_NODE.test(node.type);
-    for (const child of node.namedChildren) this.collectNestedRequires(child, imports, seen, nested);
+    const inner = FUNCTION_NODE.test(node.type) ? node : fn;
+    for (const child of node.namedChildren) this.collectNestedRequires(child, imports, seen, inner, bound);
   }
 
   /**
@@ -601,7 +616,29 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
   }
 }
 
-/** `require("./x")` → `./x`; anything else → null. */
+/** The lines a declarator of function `fn` binds its names in: the function's for a `var` or in its own body, else its block's. */
+function bindingScope(decl: Node, fn: Node): { line: number; endLine: number } {
+  const statement = decl.parent;
+  const block = statement?.type === "lexical_declaration" ? statement.parent : null;
+  const at = block?.type === "statement_block" && block.parent?.id !== fn.id ? block : fn;
+  return { line: at.startPosition.row + 1, endLine: at.endPosition.row + 1 };
+}
+
+/**
+ * Scopes are lines: two functions written on one line that bind one name to different modules (a minified file) cannot
+ * be told apart, so neither row keeps the name.
+ */
+function dropOneLineTwins(bound: readonly ImportInfo[]): void {
+  const sources = new Map<string, string | null>();
+  const oneLine = bound.filter((i) => i.scope!.line === i.scope!.endLine);
+  const key = (imp: ImportInfo, name: string): string => `${imp.scope!.line}\0${name}`;
+  for (const imp of oneLine) for (const name of imp.specifiers) {
+    const known = sources.get(key(imp, name));
+    sources.set(key(imp, name), known === undefined || known === imp.source ? imp.source : null);
+  }
+  for (const imp of oneLine) imp.specifiers = imp.specifiers.filter((name) => sources.get(key(imp, name)) !== null);
+}
+
 /** `module.exports = function kickoff() {…}` / `= class Kickoff {…}` / `= kickoff` → `kickoff`; anything else → null. */
 function cjsDefaultName(node: Node | null): string | null {
   if (node?.type !== "assignment_expression" || node.childForFieldName("left")?.text.replace(/\s+/g, "") !== "module.exports") return null;
@@ -696,6 +733,59 @@ function stripInlineLoaders(imports: ImportInfo[]): ImportInfo[] {
   return out;
 }
 
+/**
+ * What a declarator binds to a module it loads: the whole of it (`const match = require("./match")`), its members
+ * (`const { kickOff: start } = require("./match")`) or one (`const start = require("./match").kickOff`). Null for any
+ * other declarator, and for a pattern that binds no member by name.
+ */
+function requireBinding(decl: Node): { source: string; specifiers: string[]; isDefault: boolean; aliases: Record<string, string> } | null {
+  const name = decl.childForFieldName("name");
+  const value = decl.childForFieldName("value");
+  if (!name || !value) return null;
+  if (value.type === "member_expression" && name.type === "identifier") {
+    const object = value.childForFieldName("object");
+    const source = object ? requiredSource(object) : null;
+    const member = value.childForFieldName("property")?.text;
+    if (source === null || !member) return null;
+    // `require("./x").default` is the module's default export.
+    return { source, specifiers: [name.text], isDefault: member === "default", aliases: member === "default" || member === name.text ? {} : { [name.text]: member } };
+  }
+  const source = requiredSource(value);
+  if (source === null) return null;
+  if (name.type === "identifier") return { source, specifiers: [name.text], isDefault: true, aliases: {} };
+  if (name.type !== "object_pattern") return null;
+  const bound = patternBindings(name);
+  if (bound.specifiers.length === 0) return null;
+  const aliases = Object.fromEntries(Object.entries(bound.aliases).filter(([local, exported]) => local !== exported));
+  return { source, specifiers: bound.specifiers, isDefault: false, aliases };
+}
+
+/**
+ * `requireBinding` of a declarator inside a function, whose names are that function's (`ImportInfo.scope`). Null at the
+ * module's own level, and in a bundle's module (`bundledRequire`).
+ */
+export function localRequireBinding(decl: Node): ReturnType<typeof requireBinding> {
+  const own = requireBinding(decl);
+  return own && enclosingFunctionNode(decl) && !bundledRequire(decl) ? own : null;
+}
+
+/**
+ * True where `require` at `node` is a bundle's loader: the parameter of a module function the bundle holds under an id
+ * (`define("league/match", [...], function (require, exports) {…})`) or in its table (`{ 1: [function (require) {…}] }`).
+ * Its paths are relative to that id, mostly naming another module of the same file, never to the file. A lone
+ * `define(function (require) {…})` has the file's own place.
+ */
+function bundledRequire(node: Node): boolean {
+  for (let fn = enclosingFunctionNode(node); fn; fn = enclosingFunctionNode(fn)) {
+    if (!paramNames(fn).includes("require")) continue;
+    const holder = fn.parent;
+    if (holder?.type === "array" || holder?.type === "pair") return true;
+    return holder?.type === "arguments" && holder.namedChildren[0]?.type === "string";
+  }
+  return false;
+}
+
+/** `require("./x")` → `./x`; anything else → null. */
 export function requiredSource(node: Node): string | null {
   if (node.type !== "call_expression" || node.childForFieldName("function")?.text !== "require") return null;
   const args = node.childForFieldName("arguments")?.namedChildren ?? [];

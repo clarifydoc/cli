@@ -316,6 +316,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     rebound?: boolean;
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
     callback?: boolean;
+    /** The plugin's answer to `CallExtractionHooks.ownExportOf`. */
+    ownExport?: string;
     /** The plugin's answer to `CallExtractionHooks.throughVerbAt`. */
     verb?: "call" | "apply";
   }> = [];
@@ -344,6 +346,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       if (block) candidates[candidates.length - 1]!.block = block;
     }
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
+    const ownExport = isReference ? null : hooks.ownExportOf?.(node, name);
+    if (ownExport) candidates[candidates.length - 1]!.ownExport = ownExport;
     const verb = isReference ? false : hooks.throughVerbAt?.(node);
     if (verb) candidates[candidates.length - 1]!.verb = verb;
   };
@@ -505,6 +509,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.libraryOption) call.libraryOption = c.libraryOption;
     if (c.mapMember) call.mapMember = true;
     if (c.rebound) call.receiverRebound = true;
+    if (c.ownExport) call.ownExport = c.ownExport;
     if (c.verb) call.throughVerb = c.verb;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || (ancestorLocals.size > 0 && ancestorLocals.has(c.name)))) call.boundLocally = true;
     if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
@@ -742,6 +747,8 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         // A parameter of the callback the module runs in place (`each(list, function (side, referee) { referee(side); })`) is a
         // value handed in, as in a function body.
         if (onCallback) { call.boundLocally = true; call.callbackParam = true; }
+        const ownExport = hooks!.ownExportOf?.(node, name);
+        if (ownExport) call.ownExport = ownExport;
         // Same rules as `extractCalls`: a lookup chained into the call names
         // its receiver; a noise-named member call is held for the
         // typed-receiver pass rather than dropped.
@@ -890,6 +897,8 @@ export function classifyCalls(
   const scopedNames = imports.some((i) => i.scope) ? new Set(imports.filter((i) => i.scope && !i.isType).flatMap((i) => i.specifiers)) : undefined;
   outer:
   for (const call of calls) {
+    // A call on the file's own export object is into this file, whatever its leaf is called (`exports.save()`).
+    if (call.ownExport) continue;
     // 0. Auto-imported globals (e.g. Vue <script setup> compiler macros)
     // A name the file imports itself (`import { emit } from "./bus"`) is that import, never the global.
     const auto = importMap.has(call.name) ? null : hooks?.classifyAutoImported?.(call.name);
@@ -905,10 +914,12 @@ export function classifyCalls(
     // It may still be an API or database call by its name (steps 3-4).
     // A local destructured from a factory's result (`const { frac } = useFraction()`) is the factory's (step 2b).
     // Unless the file defines the name itself: the call is then the local value's, and the alias would only hand it to that function.
+    // It hides an import an enclosing function holds (`ImportInfo.scope`) all the same; a name a dynamic `import()` binds is both.
+    const heldLocally = call.boundLocally === true && scopedNames?.has(call.name) === true;
     if (call.boundLocally && variableAliases?.has(call.name) && !(ownFunctions?.has(call.name) && !call.name.includes("."))) delete call.boundLocally;
     const dotAt = call.name.indexOf(".");
     const root = dotAt < 0 ? call.name : call.name.slice(0, dotAt);
-    const ownParam = call.boundLocally === true || ownBindings?.has(root) === true;
+    const ownParam = heldLocally || call.boundLocally === true || ownBindings?.has(root) === true;
 
     // 1. Check cross-file: exact match on import specifier — unless the file declares the name itself:
     // a later `def save` rebinds an imported `save` (Python); where the two clash (TS, PHP) the code does not compile.

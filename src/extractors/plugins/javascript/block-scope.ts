@@ -1,4 +1,5 @@
 import { verbCallee } from "./call-verb.js";
+import { localRequireBinding } from "./imports-exports.js";
 import type { Node } from "web-tree-sitter";
 
 /**
@@ -22,12 +23,12 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; mayRequire?: boolean; published?: Set<string>; declared?: Set<string> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
   let m = memos.get(node.tree);
-  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map() });
+  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map() });
   return m;
 };
 
@@ -165,10 +166,10 @@ function varsOf(fn: Node, functionValues = false): Set<string> {
 }
 
 /**
- * The hook `CallExtractionHooks.declaredFunctionNames`: the functions the statements directly in a function's body
+ * The functions the statements directly in a function's body
  * declare (`function lap() {}`), and the aliases of the file's own functions it declares (`publishedAlias`). Such a name is that function throughout the body, whatever an outer scope binds.
  */
-export function declaredFunctionNames(fn: Node): Set<string> {
+function declaredFunctionNames(fn: Node): Set<string> {
   const out = new Set<string>();
   const body = fn.childForFieldName("body");
   if (body?.type !== "statement_block") return out;
@@ -184,6 +185,59 @@ export function declaredFunctionNames(fn: Node): Set<string> {
     const name = stmt.childForFieldName("name");
     if (name) out.add(name.text);
   }
+  return out;
+}
+
+/**
+ * The names `fn` binds to a module it loads itself (`const { kickOff } = require("./match")`), in its own body and the
+ * blocks of it, not in a nested function: imports of that scope (`ImportInfo.scope`), never values it makes.
+ */
+function loadedIn(fn: Node): Set<string> {
+  const m = memo(fn);
+  const hit = m.loaded.get(fn.id);
+  if (hit) return hit;
+  const out = new Set<string>();
+  const walk = (n: Node): void => {
+    for (const c of n.namedChildren) {
+      if (FUNCTION_BOUNDARIES.has(c.type)) continue;
+      if (c.type === "variable_declarator") for (const name of localRequireBinding(c)?.specifiers ?? []) out.add(name);
+      walk(c);
+    }
+  };
+  m.mayRequire ??= fn.tree.rootNode.text.includes("require(");
+  if (m.mayRequire) walk(fn);
+  m.loaded.set(fn.id, out);
+  return out;
+}
+
+/** True where the nearest binding of `name` around `site` is a module its own function loads (`loadedIn`). */
+function loadedAt(site: Node, name: string): boolean {
+  for (let p = site.parent; p && p.type !== "program"; p = p.parent) {
+    if (p.type === "statement_block" || p.type === "switch_body") {
+      if (!declaredIn(p).has(name)) continue;
+    } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
+      if (headBinds(p, name)) return false;
+      continue;
+    } else if (FUNCTION_BOUNDARIES.has(p.type)) {
+      if (!varsOf(p).has(name)) {
+        if (parametersOnce(p).has(name)) return false;
+        continue;
+      }
+    } else continue;
+    let fn: Node | null = p;
+    while (fn && !FUNCTION_BOUNDARIES.has(fn.type)) fn = fn.parent;
+    return !!fn && loadedIn(fn).has(name);
+  }
+  return false;
+}
+
+/**
+ * The hook `CallExtractionHooks.declaredFunctionNames`: the functions a scope's body declares (`declaredFunctionNames`)
+ * and the names it binds to a module it loads, which a closure inside it calls as that module's.
+ */
+export function closureFunctionNames(fn: Node): Set<string> {
+  const out = declaredFunctionNames(fn);
+  for (const name of loadedIn(fn)) out.add(name);
   return out;
 }
 
@@ -355,7 +409,7 @@ function shorthandParameter(fn: Node, name: string): boolean {
  */
 export function boundAtSite(site: Node, name: string): boolean {
   const dot = name.indexOf(".");
-  if (dot < 0) return boundInFunctionAt(site, name) || (verbCallee(site) !== null && parameterAround(site, name));
+  if (dot < 0) return (boundInFunctionAt(site, name) && !loadedAt(site, name)) || (verbCallee(site) !== null && parameterAround(site, name));
   const head = name.slice(0, dot).replace(/[?!]$/, "");
   return /^[A-Za-z_$][\w$]*$/.test(head) && parameterShadowedAt(site, head);
 }
@@ -380,6 +434,29 @@ export function bindingScopeAt(site: Node, name: string, stop?: Node): "inner" |
 }
 
 /**
+ * True where CommonJS's `exports` / `module` at `site` is the file's own: nothing binds the name, or the parameter of a
+ * function written in place that wraps the module (`define(function (require, exports, module) {…})`,
+ * `(function (exports) {…})(this.league = {})`). A local, the file's own declaration or a named function's parameter
+ * of that name is another value.
+ */
+export function moduleObjectAt(site: Node, name: string): boolean {
+  for (let p = site.parent; p; p = p.parent) {
+    if (p.type === "program") return !topLevelNames(p).has(name);
+    if (p.type === "statement_block" || p.type === "switch_body") {
+      if (declaredIn(p).has(name)) return false;
+    } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
+      if (headBinds(p, name)) return false;
+    } else if (FUNCTION_BOUNDARIES.has(p.type)) {
+      if (varsOf(p).has(name)) return false;
+      if (parametersOnce(p).has(name)) {
+        return (p.type === "function_expression" || p.type === "arrow_function") && (p.parent?.type === "arguments" || p.parent?.type === "parenthesized_expression" || p.parent?.type === "call_expression");
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * True where `name` at `site` is a binding of the module itself: no enclosing block, loop, catch or function
  * (parameters included) between the site and the top level binds it, and the top level declares or imports it.
  */
@@ -389,10 +466,11 @@ export function moduleBindingAt(site: Node, name: string): boolean {
 
 /**
  * True where a parameter, local, loop or catch binding of an enclosing scope hides `name` at `site`
- * (`CallExtractionHooks.receiverReboundAt`): a call through it is on that binding, never on a module's namesake.
+ * (`CallExtractionHooks.receiverReboundAt`): a call through it is on that binding, never on a module's namesake. A
+ * module the function loads itself is an import there, as at the top level.
  */
 export function reboundBelowModuleAt(site: Node, name: string): boolean {
-  return bindingScopeAt(site, name) === "inner";
+  return bindingScopeAt(site, name) === "inner" && !loadedAt(site, name);
 }
 
 /** Every name the statements directly in `block` bind: variables whatever they hold, functions and classes. */

@@ -7,6 +7,7 @@ import type { ImportResolveContext } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
 import { isExternalPackage } from "../extractors/shared/link-scoring.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { scopedSourceAt } from "./import-scope.js";
 
 /**
  * Project-wide import index, built once after per-file extraction. Works
@@ -184,7 +185,9 @@ export function enrichFileDataSources(
 
     // 1) Direct name match — strongest signal.
     if (root) {
-      const src = idx.sourceFor(a.filePath, root);
+      // A name a function imports for itself says nothing of another function's (`const db = require("./clubs-db")`).
+      const scoped = scopedSourceAt(a, root, ds.line);
+      const src = scoped === undefined ? idx.sourceFor(a.filePath, root) : scoped;
       if (src) {
         ds.target = src;
         continue;
@@ -388,6 +391,19 @@ export function importResolveContext(analyses: readonly FileAnalysis[], knownFil
   };
 }
 
+/** The names no import of the file's own level binds and its functions bind to different modules. */
+function namesBoundApart(imports: readonly ImportInfo[]): Set<string> {
+  const apart = new Set<string>();
+  if (!imports.some((i) => i.scope)) return apart;
+  const fileWide = new Set(imports.filter((i) => !i.scope).flatMap((i) => i.specifiers ?? []));
+  const sources = new Map<string, string>();
+  for (const imp of imports) if (imp.scope) for (const name of imp.specifiers) {
+    if (!fileWide.has(name) && (sources.get(name) ?? imp.source) !== imp.source) apart.add(name);
+    sources.set(name, imp.source);
+  }
+  return apart;
+}
+
 /** The name an import binds `spec` from (`from pkg import items as legacy` → `items`); a default import's local name stays. */
 function exportedName(imp: { aliases?: Record<string, string> }, spec: string): string {
   const exported = ownValue(imp.aliases, spec);
@@ -426,6 +442,8 @@ export function buildImportIndex(analyses: FileAnalysis[], subProjects?: readonl
     const lm = new Map<string, string>();
     const sm = new Map<string, string>();
     const ns: string[] = [];
+    // A name only functions import for themselves (`ImportInfo.scope`), from different modules, has no file-wide answer.
+    const apart = namesBoundApart(a.imports ?? []);
     for (const imp of a.imports ?? []) {
       // Imports with no name bindings = namespace/wildcard/side-effect.
       // C# `using System.Linq`, Java/Kotlin `import com.foo.*`, Python
@@ -437,13 +455,13 @@ export function buildImportIndex(analyses: FileAnalysis[], subProjects?: readonl
         continue;
       }
       for (const spec of named) {
-        if (!sm.has(spec)) sm.set(spec, imp.source);
+        if (!sm.has(spec) && !apart.has(spec)) sm.set(spec, imp.source);
       }
       // Resolved per specifier, not once per import: `from app.api.routes
       // import authentication, comments` names two different FILES in one
       // statement, so a single resolution would map both to whichever one won.
       for (const spec of named) {
-        if (lm.has(spec)) continue;
+        if (lm.has(spec) || apart.has(spec)) continue;
         // An aliased name (`from app.api import items as legacy`) names the module it was exported as.
         const resolved = resolveSpecifier(a.filePath, imp, spec);
         if (resolved) lm.set(spec, resolved);

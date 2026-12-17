@@ -15,6 +15,7 @@ import { extractFunctions, extractClasses } from "../extractors/functions-classe
 import { extractRoutes } from "../extractors/routes/index.js";
 import { extractDataAccess } from "../extractors/data-access.js";
 import { extractEntities, mergeEntities } from "../extractors/entities/index.js";
+import { classifyInScope } from "./import-scope.js";
 import { classifyCalls, extractTopLevelCalls } from "../extractors/shared/call-graph.js";
 import { hasDbRootTypes } from "../extractors/shared/call-patterns.js";
 import { patternBindings } from "../extractors/shared/destructuring.js";
@@ -793,25 +794,24 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       }
       return out;
     };
-    // An import inside a function (`ImportInfo.scope`) binds for the callables within its lines only.
-    const scoped = analysis.imports.some((i) => i.scope);
-    const importsFor = (fn: { line: number; endLine: number }): ImportInfo[] =>
-      scoped ? analysis.imports.filter((i) => !i.scope || (i.scope.line <= fn.line && fn.endLine <= i.scope.endLine)) : analysis.imports;
+    // An import inside a function (`ImportInfo.scope`) binds for the calls within its lines only.
+    const classify = (calls: CallInfo[], ...rest: RestOfClassify): CallInfo[] =>
+      classifyInScope(calls, analysis.imports, (group, imports) => classifyCalls(group, imports, language, variableAliases, localSymbols, ...rest));
     for (const fn of analysis.functions) {
-      fn.calls = classifyCalls(fn.calls, importsFor(fn), language, variableAliases, localSymbols, paramNames(fn), receiverTypes(fn), receiverOrigins(fn), ownFunctions);
+      fn.calls = classify(fn.calls, paramNames(fn), receiverTypes(fn), receiverOrigins(fn), ownFunctions);
     }
     for (const cls of analysis.classes) {
       for (const method of cls.methods) {
-        method.calls = classifyCalls(method.calls, importsFor(method), language, variableAliases, localSymbols, paramNames(method), receiverTypes(method, cls), receiverOrigins(method), ownFunctions);
+        method.calls = classify(method.calls, paramNames(method), receiverTypes(method, cls), receiverOrigins(method), ownFunctions);
       }
     }
     for (const route of analysis.routes) {
-      route.calls = classifyCalls(route.calls, analysis.imports, language, variableAliases, localSymbols);
+      route.calls = classify(route.calls);
     }
     // Also classify calls inside data source callbacks (lifecycle hooks, watchers)
     for (const ds of analysis.dataSources) {
       if (ds.calls.length > 0) {
-        ds.calls = classifyCalls(ds.calls, analysis.imports, language, variableAliases, localSymbols);
+        ds.calls = classify(ds.calls);
       }
     }
 
@@ -906,7 +906,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const declared = new Set([...analysis.functions.map((f) => f.name), ...analysis.classes.flatMap((c) => c.methods.map((m) => m.name))]);
     const markupCalls = hooks?.markupCalls?.(analysis.interactiveElements, file.relativePath, declared) ?? [];
     if (markupCalls.length > 0) {
-      const classified = classifyCalls(markupCalls, analysis.imports, language, variableAliases, localSymbols);
+      const classified = classify(markupCalls);
       let setup = analysis.functions.find((f) => f.name === "<setup>");
       if (!setup) {
         setup = { name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: [], line: 1, endLine: 1 };
@@ -933,7 +933,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const contractCalls = hooks?.contractCalls?.(tree, sourceText);
     if (contractCalls && contractCalls.length > 0) analysis.contractCalls = contractCalls;
     for (const fn of hooks?.markupFunctions?.(analysis.interactiveElements, file.relativePath, declared) ?? []) {
-      fn.calls = classifyCalls(fn.calls, analysis.imports, language, variableAliases, localSymbols);
+      fn.calls = classify(fn.calls);
       analysis.functions.push(fn);
     }
     if (hooks?.propFlows) {
@@ -1089,6 +1089,9 @@ function detectDirectives(
     });
   }
 }
+
+/** What `classifyCalls` takes after the file's own symbols: the caller's bindings and types. */
+type RestOfClassify = Parameters<typeof classifyCalls> extends [unknown, unknown, unknown, unknown?, unknown?, ...infer R] ? R : never;
 
 /** The functions another function's span strictly contains (`<setup>` and other `<…>` pseudo-functions aside), in one sweep. */
 function nestedFunctions(functions: readonly FunctionInfo[]): Set<FunctionInfo> {

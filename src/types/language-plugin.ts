@@ -1119,7 +1119,8 @@ export interface CallExtractionHooks {
   /**
    * The names of the functions a scope's own body declares (JavaScript `function lap() {}`). A name an enclosing
    * scope declares as a function is that function at a call inside it, so a local an outer scope binds under the
-   * same name (`var lap = window`) is not what the call names (`CallInfo.boundLocally` stays unset).
+   * same name (`var lap = window`) is not what the call names (`CallInfo.boundLocally` stays unset). So are the
+   * names the scope binds to a module it loads (`const { lap } = require("./lap")`): an import of that scope.
    */
   declaredFunctionNames?(scope: Node): Iterable<string>;
   /**
@@ -1277,6 +1278,11 @@ export interface CallExtractionHooks {
    * value, so no member of a same-file namesake object answers it by its full name.
    */
   receiverReboundAt?(node: Node, name: string): boolean;
+  /**
+   * The export a call name spells through the file's own export object (CommonJS `exports.kickOff` → `kickOff`), or
+   * null, also where the site's own scope binds that name to another value (`const exports = new Map()`). Sets `CallInfo.ownExport`: the call is of this file's export, whatever its leaf is called.
+   */
+  ownExportOf?(node: Node, name: string): string | null;
   /**
    * Whether a call is spelled through a function verb (`parent.refresh.apply(this, args)`): the row names the function
    * value the call runs, held by a member whose owner the site does not state. Sets `CallInfo.throughVerb`, which keeps

@@ -3,7 +3,7 @@ import type { ImportInfo } from "../../../types/analysis.js";
 import type { VariableAliasBinding } from "../../../types/language-plugin.js";
 import { buildImportMaps } from "../../shared/call-graph.js";
 import { containerLookup } from "./di.js";
-import { requiredSource } from "./imports-exports.js";
+import { localRequireBinding, requiredSource } from "./imports-exports.js";
 
 /**
  * Extract variable-to-call assignments, in any scope.
@@ -126,10 +126,11 @@ export function extractJsVariableAliases(
           fromHolders.push({ pattern: nameNode, holder: valueNode.text });
           continue;
         }
-        // A function's own `require`: `const { promoteClub: promote } = require("./clubs")`,
-        // `const relegate = require("./clubs").relegateClub` bind the module's members by name, as
-        // the same lines at the top of the module do. (The whole module, `const clubs = require(…)`,
-        // stays as it was.)
+        // A function's own `require` is an import of that function (`ImportInfo.scope`), no file-wide alias.
+        if (localRequireBinding(decl)) continue;
+        // One in a block of the module's own level (`if (x) { const { promoteClub: promote } = require("./clubs") }`,
+        // `const relegate = require("./clubs").relegateClub`) binds the module's members by name, as the same lines at
+        // the top of the module do.
         const required = requiredMember(nameNode, valueNode);
         if (required) {
           for (const [local, member] of required.bound) bind(local, required.source, undefined, member);

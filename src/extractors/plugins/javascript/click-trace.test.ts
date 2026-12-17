@@ -99,7 +99,7 @@ export default observer(() => { axios.get("/api/garages"); return null; });`;
 });
 
 describe("a function's own require", () => {
-  it("binds a destructured or member require inside a function to the module's members, not the whole module", async () => {
+  it("is an import of that function, its renamed members and the whole module alike", async () => {
     const src = `function endSeason() {
   const { promoteClub: promote, saveClub } = require("./clubs");
   const relegate = require("./clubs").relegateClub;
@@ -114,13 +114,19 @@ describe("a function's own require", () => {
     const imports = new JavaScriptImportExportExtractor().extractImports(tree, src);
     const aliases = extractJsVariableAliases(tree, imports);
     const calls = classifyCalls(fns[0]!.calls, imports, "javascript", aliases, new Set(["endSeason"]), new Set());
-    expect(calls.filter((c) => c.name !== "require").map((c) => `${c.name}:${c.kind}:${c.target}:${c.member ?? ""}`)).toEqual([
-      "promote:cross-file:./clubs:promoteClub",
-      "saveClub:cross-file:./clubs:saveClub",
-      "relegate:cross-file:./clubs:relegateClub",
-      // The whole module bound by name keeps the binding it had.
-      "fixtures.reschedule:internal:null:",
+    expect(calls.filter((c) => c.name !== "require").map((c) => `${c.name}:${c.kind}:${c.target}`)).toEqual([
+      "promote:cross-file:./clubs",
+      "saveClub:cross-file:./clubs",
+      "relegate:cross-file:./clubs",
+      "fixtures.reschedule:cross-file:./fixtures",
     ]);
+    const scope = { line: 1, endLine: 9 };
+    expect(imports.map((i) => ({ source: i.source, specifiers: i.specifiers, aliases: i.aliases, isDefault: i.isDefault, scope: i.scope }))).toEqual([
+      { source: "./clubs", specifiers: ["promote", "saveClub"], aliases: { promote: "promoteClub" }, isDefault: false, scope },
+      { source: "./clubs", specifiers: ["relegate"], aliases: { relegate: "relegateClub" }, isDefault: false, scope },
+      { source: "./fixtures", specifiers: ["fixtures"], aliases: undefined, isDefault: true, scope },
+    ]);
+    expect([...aliases.keys()]).toEqual([]);
   });
 });
 

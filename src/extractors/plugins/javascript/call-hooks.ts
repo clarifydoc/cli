@@ -1,6 +1,6 @@
 import { argOriginsOf } from "./arg-origins.js";
 import { argumentNodes, receivedArguments, verbCallee } from "./call-verb.js";
-import { blockFunctionAt, boundAtSite, callbackParameterAt, declaredFunctionNames, moduleBindingAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
+import { blockFunctionAt, boundAtSite, callbackParameterAt, closureFunctionNames, moduleBindingAt, moduleObjectAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -123,7 +123,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
     for_in_statement: ["left"],
     catch_clause: ["parameter"],
   },
-  declaredFunctionNames,
+  declaredFunctionNames: closureFunctionNames,
   bindingPatterns: {
     formal_parameters: ["*"],
     required_parameter: ["pattern"],
@@ -229,7 +229,8 @@ export const javascriptCallHooks: CallExtractionHooks = {
 
   // `ACTIONS.send(club)` on a map holding `send`: the map's own key, not a noise-named method.
   // Only where the file's top-level object is the binding in scope: a parameter or local of that name is another value.
-  statedMember: (node, name) => dispatchMapMember(name, node, true) && (moduleBindingAt(node, name.slice(0, name.indexOf("."))) || ownMemberObjectAt(node, name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1))),
+  // A call on the file's own export object (`exports.send()`) is of the project whatever its leaf.
+  statedMember: (node, name) => ownExportOf(node, name) !== null || dispatchMapMember(name, node, true) && (moduleBindingAt(node, name.slice(0, name.indexOf("."))) || ownMemberObjectAt(node, name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1))),
   receiverReboundAt: (node, name) => {
     const dot = name.indexOf(".");
     const head = dot > 0 ? name.slice(0, dot).replace(/[?!]$/, "") : "";
@@ -286,6 +287,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
   // `container.get<IUserRepo>(TYPES.UserRepo).fetchUserById(1)`,
   // `(this.gadget as GadgetService).buffGadget()`) names its receiver's type.
   receiverTypeOf: (node) => receiverTypeOfCall(node) ?? signalReceiverTypeOfCall(node),
+  ownExportOf,
   boundAt: boundAtSite,
   callbackBoundAt: callbackParameterAt,
   throughVerbAt: (node) => verbCallee(node)?.verb ?? false,
@@ -301,6 +303,13 @@ export const javascriptCallHooks: CallExtractionHooks = {
     return origins.some((o) => o.origin.kind !== "literal") ? origins : null;
   },
 };
+
+/** `exports.kickOff` / `module.exports.kickOff` → `kickOff`, the file's own export; a deeper path is a member of one. */
+function ownExportOf(node: Node, name: string): string | null {
+  const m = /^(module|exports)(?:\.exports)?\.([A-Za-z_$][\w$]*)$/.exec(name);
+  if (!m || (m[1] === "module") !== name.startsWith("module.exports.")) return null;
+  return moduleObjectAt(node, m[1]!) ? m[2]! : null;
+}
 
 /** `<client>.<router>.<procedure>.query` / `.mutate`, never on `this` (the extractor's own rule for an api-call row). */
 const TRPC_CLIENT_CALL_RE = /^(?!this\.)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*){2,}\.(?:query|mutate)$/;

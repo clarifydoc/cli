@@ -62,6 +62,7 @@ import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followU
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
+import { importsAtLine } from "./import-scope.js";
 
 /** One method of an overloaded name: its parameter count, `FunctionInfo.generic` and declared result. */
 interface OverloadEntry {
@@ -5617,7 +5618,8 @@ function moduleReceiver(analysis: FileAnalysis, head: string, targetFile: string
     const dir = ctx.importDirectory(imp.source, analysis.filePath);
     return dir !== null && targetFile.slice(0, Math.max(0, targetFile.lastIndexOf("/"))) === dir;
   }
-  for (const imp of analysis.imports) {
+  // A name another function of the file imports for itself binds nothing at this call.
+  for (const imp of importsAtLine(analysis, ctx.callAt?.line)) {
     const resolved = importPath(ctx, imp.source, analysis.filePath);
     // An include binds no name: the header's stem is the only head it can be the module of, never "any head".
     const names = imp.includeStem !== undefined ? [imp.includeStem] : imp.specifiers;
@@ -9854,6 +9856,22 @@ function foreignMemberLink(ctx: LinkContext, target: { language: Language; type:
   return null;
 }
 
+/**
+ * What a call on the file's own export object reaches (`CallInfo.ownExport`): the one function the file exports under
+ * the name (`stated`); else its one top-level function of the name, which an object literal exports
+ * (`module.exports = { kickOff }`); else what the file forwards under it. Two functions exported under the name decide nothing.
+ */
+function ownExportDefinition(ctx: LinkContext, analysis: FileAnalysis, name: string): { file: string; def: SymbolDef; stated?: true } | null {
+  const named = analysis.functions.filter((f) => f.name === name);
+  const exported = named.filter((f) => f.isExported);
+  const at = (f: FunctionInfo): SymbolDef => ({ name: f.name, line: f.line, endLine: f.endLine });
+  if (exported.length > 0) return exported.length === 1 ? { file: analysis.filePath, def: at(exported[0]!), stated: true } : null;
+  const top = named.filter((f) => !analysis.functions.some((o) => o !== f && !o.name.startsWith("<") && o.line <= f.line && f.endLine <= o.endLine));
+  if (top.length > 0) return top.length === 1 ? { file: analysis.filePath, def: at(top[0]!) } : null;
+  const forwarded = forwardedDefinition(ctx, analysis.filePath, name, 0, new Set());
+  return forwarded && !forwarded.namespace ? { file: forwarded.file, def: forwarded.def } : null;
+}
+
 function resolveCallToDefinitionBody(
   sourceFile: string,
   sourceSymbol: string,
@@ -9902,6 +9920,8 @@ function resolveCallToDefinitionBody(
   // Split once: "userStore.fetchUsers" → head "userStore", leaf "fetchUsers"
   const parts = call.name.split(".");
   const isQualified = parts.length > 1;
+  // What binds a name at this call: not an import another function of the file holds (`ImportInfo.scope`).
+  const importsHere = importsAtLine(analysis, call.line);
   // `Shape::Kind::make()` names an associated item of a type, which no import or module path binds.
   if (isQualified && !reference && isAssociatedTypePath(ctx, analysis, call)) return null;
   // `crate::Util::tune()` where `Util` is no type but a module file of the project: a function of that module.
@@ -9938,6 +9958,10 @@ function resolveCallToDefinitionBody(
     const made = reference ? link : constructionLink(link, call, ctx);
     return made.targetSymbol.includes("@L") ? { ...made, targetSymbol: plainSymbol(made.targetSymbol) } : made;
   };
+  if (call.ownExport) {
+    const own = ownExportDefinition(ctx, analysis, call.ownExport);
+    return own ? mkLink(own.file, own.def.name, own.def.line, own.stated ? "EXTRACTED" : "INFERRED", "direct") : null;
+  }
   // A local bound to a module (`mod = load_backend()` where that function returns an imported module,
   // `m = importlib.import_module("other")`): the call is that module's own top-level function.
   const viaModuleLocal = parts.length === 2 && !reference ? moduleLocalCall(ctx, analysis, sourceFile, sourceSymbol, parts[0]!, leafName, mkLink) : null;
@@ -10036,7 +10060,7 @@ function resolveCallToDefinitionBody(
     // `deps.get_club()`, `from league import scoring as sc` → `sc.tally()`): the package's file
     // of that name, when the package's entry lacks the call.
     const moduleImport = parts.length === 2 && !call.target.includes("/") && !(targetFile && symbolIndex.get(targetFile)?.has(call.name))
-      ? analysis.imports.find((i) => i.source === call.target && !i.isType && i.specifiers.includes(parts[0]!))
+      ? importsHere.find((i) => i.source === call.target && !i.isType && i.specifiers.includes(parts[0]!))
       : undefined;
     if (moduleImport && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const moduleName = ownValue(moduleImport.aliases, parts[0]!) ?? parts[0]!;
@@ -10102,7 +10126,7 @@ function resolveCallToDefinitionBody(
   // (`handler.render` is not `Handler.render`).
   // `import { addPlayer as signPlayer }`: the call names the local alias, the module defines the export.
   // `const { remove: removeCar } = useGarage()`: the call names the local, the factory's module defines the member.
-  const exported = !isQualified && call.kind === "cross-file" ? ownValue(analysis.imports.find((i) => ownValue(i.aliases, call.name))?.aliases, call.name) ?? call.member : undefined;
+  const exported = !isQualified && call.kind === "cross-file" ? ownValue(importsHere.find((i) => ownValue(i.aliases, call.name))?.aliases, call.name) ?? call.member : undefined;
   // A receiver the call site rebinds (`function run(cache) { cache.get(k) }`) is no namesake object's member.
   // An imported name is the target file's top-level declaration, never a nested namesake; a factory result's member may be nested.
   const imported = targetFile !== sourceFile && call.member === undefined;
@@ -10272,10 +10296,10 @@ function resolveCallToDefinitionBody(
   let boundDefault = false;
   if (call.kind === "cross-file" && parts.length <= 2) {
     const head = parts[0]!;
-    const defaultImport = analysis.imports.some((i) => i.source === call.target && defaultBinding(i, head));
+    const defaultImport = importsHere.some((i) => i.source === call.target && defaultBinding(i, head));
     const viaDefault = defaultImport ? defaultDefinition(ctx, targetFile, 0, new Set()) : null;
     // `import * as utils from "./utils"; utils.format()` — the member by its own name.
-    const viaNamespace = isQualified && analysis.imports.some((i) => i.isNamespace && i.specifiers.includes(head));
+    const viaNamespace = isQualified && importsHere.some((i) => i.isNamespace && i.specifiers.includes(head));
     // A default the module names like the binding (`import Club from "./club"`) is the plain lookup's.
     const sameDef = !!def && !!viaDefault && viaDefault.file === targetFile && viaDefault.def.name === def.name;
     const fwd = viaDefault && !sameDef && (viaDefault.def.name !== "default" || !def || def.reexport) ? viaDefault
@@ -10518,7 +10542,7 @@ function resolveCallToDefinitionBody(
       // The target file was found from the head's name (`club.league.relegated?` beside `from league.club import
       // Club`), not from a binding the file imports: a class member found by the leaf alone is evidenced by the
       // first segment only, while the method is called on the last.
-      const headGuessed = parts.length > 2 && !analysis.imports.some((imp) => imp.specifiers.includes(parts[0]!) || defaultBinding(imp, parts[0]!));
+      const headGuessed = parts.length > 2 && !importsHere.some((imp) => imp.specifiers.includes(parts[0]!) || defaultBinding(imp, parts[0]!));
       // The class path's own member (see below), looked up once: it does not depend on the suffix.
       let ownedMember: SymbolDef | null | undefined;
       for (let i = 1; i < parts.length; i++) {
@@ -10579,7 +10603,7 @@ function resolveCallToDefinitionBody(
   const instanceClass = (): string | undefined => {
     const bound = boundName ?? parts[0]!;
     if (!targetFile || ctx.classAt.has(memberKey(targetFile, bound))) return bound;
-    if (!boundDefault && !analysis.imports.some((i) => defaultBinding(i, parts[0]!))) return undefined;
+    if (!boundDefault && !importsHere.some((i) => defaultBinding(i, parts[0]!))) return undefined;
     const target = ctx.analysisAt.get(targetFile);
     const cls = target?.exports.find((e) => e.kind === "default")?.instanceOf;
     return cls && ctx.classAt.has(memberKey(targetFile, cls)) ? cls : undefined;
@@ -10609,7 +10633,7 @@ function resolveCallToDefinitionBody(
   // or nothing — never the factory, never a builtin that merely shares a member's name on a plain value.
   // A receiver that is the binding of a module's exported factory result (`import Gateway from "./gateway"`, the module
   // ends `export default new Proxy(ClubApi(), …)`) is a factory's result too: the member the call names, or nothing.
-  const exportedVia = !def && !call.via && call.kind === "cross-file" && isQualified && parts.length === 2 && targetFile ? exportedFactoryOf(ctx, targetFile, parts[0]!, boundName, boundDefault || analysis.imports.some((i) => i.source === call.target && defaultBinding(i, parts[0]!))) : undefined;
+  const exportedVia = !def && !call.via && call.kind === "cross-file" && isQualified && parts.length === 2 && targetFile ? exportedFactoryOf(ctx, targetFile, parts[0]!, boundName, boundDefault || importsHere.some((i) => i.source === call.target && defaultBinding(i, parts[0]!))) : undefined;
   const statedFactory = !def && call.kind === "cross-file" && (call.via ?? exportedVia) && targetFile ? statedFactoryOf(ctx, symbolIndex, targetFile, (call.via ?? exportedVia)!) : null;
   const statedMember = statedFactory ? statedFactoryMember(statedFactory, parts, call.headMember, !isQualified ? exported ?? call.name : undefined) : undefined;
   if (statedFactory && statedMember !== "open") {
@@ -10813,7 +10837,7 @@ function resolveCallToDefinitionBody(
         const written = (inPackage[0]!.packageName ?? inPackage[0]!.declaredNamespace) === qualifier && writtenFromRoot(ctx, analysis, sourceSymbol, qualifier.split(".")[0]!);
         return mkLink(inPackage[0]!.filePath, ctor ? `${className}.${ctor.name}` : className, ctor?.line ?? cls.line, written ? "EXTRACTED" : "INFERRED", "constructor");
       }
-      const pkgImp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(qualifier) || i.includeStem === qualifier));
+      const pkgImp = importsHere.find((i) => !i.isType && (i.specifiers.includes(qualifier) || i.includeStem === qualifier));
       if (pkgImp && packageScoped(analysis.language)) {
         const exactDir = ctx.importDirectory.exact(pkgImp.source, sourceFile);
         const dir = exactDir === undefined ? ctx.importDirectory(pkgImp.source, sourceFile) : exactDir;
@@ -10897,7 +10921,7 @@ function resolveCallToDefinitionBody(
   if (!def && isQualified) {
     const head = parts[0]!;
     // An include names its header's stem as the qualifier of what the header declares (`utility::trim` through `utility.h`).
-    let imp = analysis.imports.find((i) => !i.isType && (i.specifiers.includes(head) || i.includeStem === head));
+    let imp = importsHere.find((i) => !i.isType && (i.specifiers.includes(head) || i.includeStem === head));
     if (!imp) {
       const full = injectedAlias(ctx, analysis, head, call.line);
       if (full) imp = { source: full, specifiers: [head], isDefault: false, isNamespace: false, isType: false, line: 0 };
@@ -12140,7 +12164,8 @@ function defaultDefinition(ctx: LinkContext, file: string, depth: number, seen: 
  */
 function importedDefinition(ctx: LinkContext, file: string, local: string, depth: number, seen: Set<string>): ForwardedDefinition | null {
   if (depth > MAX_REEXPORT_DEPTH) return null;
-  const imp = ctx.analysisAt.get(file)?.imports.find((i) => !i.isType && i.specifiers.includes(local));
+  // What a function of the file imports for itself is no name of the module.
+  const imp = ctx.analysisAt.get(file)?.imports.find((i) => !i.isType && !i.scope && i.specifiers.includes(local));
   if (!imp) return null;
   const target = resolveTarget(imp.source, file, ctx.filePathMap);
   if (!target || target === file) return null;
