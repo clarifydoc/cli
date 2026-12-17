@@ -4,6 +4,7 @@ import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/bas
 import { enclosingFunctionNode, FUNCTION_NODE, paramNames, stripQuotes } from "../../shared/node-helpers.js";
 import { spawnImports } from "../shared/process-spawns.js";
 import { escapeRegex } from "../shared/path-utils.js";
+import { ownValue } from "../../shared/own-value.js";
 import { peelTypes, wrappedDefaultName } from "./wrapped-functions.js";
 import { tableEntry } from "./functions-classes.js";
 import { moduleLoaders } from "./loaded-members.js";
@@ -132,7 +133,7 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
   private mayHaveDynamicImport = true;
   /** A plugin or router loaded inline where it is registered: `register(require("./clubs"))`, `use("/api", require("./api"))`. */
   private mayRegisterRequire = false;
-  /** Any `require(` in the text: a nested one (`if (x) require("./y")`, inside a function) is still an import. */
+  /** Any `require(` (or `require (`) in the text: a nested one (`if (x) require("./y")`, inside a function) is still an import. */
   private mayHaveRequire = false;
 
   /** Each static import's local bindings and the statement's text range, for the unused check. */
@@ -140,7 +141,7 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
 
   extractImports(tree: Tree, sourceText: string, opts: { embedded?: boolean } = {}): ImportInfo[] {
     this.mayHaveDynamicImport = sourceText.includes("import(");
-    this.mayHaveRequire = sourceText.includes("require(");
+    this.mayHaveRequire = /\brequire\s*\(/.test(sourceText);
     this.mayRegisterRequire = this.mayHaveRequire && /\.(?:register|use)\s*\(/.test(sourceText);
     this.bindings = [];
     const imports = stripInlineLoaders(super.extractImports(tree, sourceText, opts));
@@ -216,7 +217,7 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
       for (const imp of imports) if (!imp.dynamic || !seen.has(imp.source)) seen.set(imp.source, !imp.dynamic);
       const bound: ImportInfo[] = [];
       this.collectNestedRequires(node, imports, seen, null, bound);
-      dropOneLineTwins(bound);
+      dropScopeTwins(bound);
     }
   }
 
@@ -238,6 +239,9 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
       if (Object.keys(aliases).length > 0) info.aliases = aliases;
       imports.push(info);
       bound.push(info);
+      // A default of the pattern may load another module (`const { kickOff = require("./training").kickOff } = require("./match")`).
+      const pattern = node.childForFieldName("name");
+      if (pattern) this.collectNestedRequires(pattern, imports, seen, fn, bound);
       return;
     }
     const source = requiredSource(node);
@@ -625,18 +629,19 @@ function bindingScope(decl: Node, fn: Node): { line: number; endLine: number } {
 }
 
 /**
- * Scopes are lines: two functions written on one line that bind one name to different modules (a minified file) cannot
- * be told apart, so neither row keeps the name.
+ * Scopes are lines: two rows of one scope that bind one name to different modules cannot be told apart, whether two
+ * functions written on one line (a minified file) or two branches of one `var`
+ * (`if (x) { var m = require("./match") } else { var m = require("./training") }`), so neither keeps the name.
  */
-function dropOneLineTwins(bound: readonly ImportInfo[]): void {
+function dropScopeTwins(bound: readonly ImportInfo[]): void {
   const sources = new Map<string, string | null>();
-  const oneLine = bound.filter((i) => i.scope!.line === i.scope!.endLine);
-  const key = (imp: ImportInfo, name: string): string => `${imp.scope!.line}\0${name}`;
-  for (const imp of oneLine) for (const name of imp.specifiers) {
+  const key = (imp: ImportInfo, name: string): string => `${imp.scope!.line}:${imp.scope!.endLine}\0${name}`;
+  for (const imp of bound) for (const name of imp.specifiers) {
     const known = sources.get(key(imp, name));
-    sources.set(key(imp, name), known === undefined || known === imp.source ? imp.source : null);
+    const from = `${imp.source}\0${ownValue(imp.aliases, name) ?? (imp.isDefault ? "" : name)}`;
+    sources.set(key(imp, name), known === undefined || known === from ? from : null);
   }
-  for (const imp of oneLine) imp.specifiers = imp.specifiers.filter((name) => sources.get(key(imp, name)) !== null);
+  for (const imp of bound) imp.specifiers = imp.specifiers.filter((name) => sources.get(key(imp, name)) !== null);
 }
 
 /** `module.exports = function kickoff() {…}` / `= class Kickoff {…}` / `= kickoff` → `kickoff`; anything else → null. */

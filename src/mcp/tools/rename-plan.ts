@@ -380,11 +380,18 @@ async function plan(ctx: ToolContext, loaded: LoadedAnalysis, def: Definition, t
   // Imports, exports and re-exports that name it.
   const around: string[] = [];
   const files = [...new Set([def.file, ...callerFiles, ...importers])].sort(byOrdinal);
+  // An import row the analysis leads to another definition (two functions each `require` a module under one name) is that one's.
+  const boundElsewhere = new Set<string>();
+  const read = new Set(files);
+  for (const l of summary.symbolLinks ?? []) {
+    if (l.relation === "reference" && l.sourceFile !== l.targetFile && l.targetFile !== def.file && read.has(l.sourceFile)) boundElsewhere.add(`${l.sourceFile}\0${l.sourceLine}\0${l.callName}`);
+  }
   for (const f of files.slice(0, IMPORT_FILES_READ)) {
     const fa = await ctx.store.fileAnalysis(f);
     if (!fa) continue;
     for (const imp of fa.imports ?? []) {
       const renamedFrom = Object.entries(imp.aliases ?? {}).find(([, exported]) => exported === name);
+      if (boundElsewhere.has(`${f}\0${imp.line}\0${renamedFrom?.[0] ?? name}`)) continue;
       if (renamedFrom && renamedFrom[0] !== name) {
         around.push(`${loc(f, imp.line)} imports it as \`${renamedFrom[0]}\` from ${imp.source}; the local name stays, the imported name changes`);
       } else if (imp.specifiers.includes(name) && f !== def.file) {

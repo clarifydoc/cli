@@ -9,6 +9,7 @@ import { importsNameDirectories, manifestFor, pluginFor } from "../extractors/re
 import { isTestFile } from "./test-file-detector.js";
 import { buildWrapperIndex } from "./wrapper-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { importBinding, importsAtLine } from "./import-scope.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 
@@ -360,7 +361,7 @@ export function expandRequestFactories(
       }
       // `httplib.NewClientRequest(method, url)`: a function of the package directory the import names.
       if (!objectRows && site.receiver && importsNameDirectories(a.language)) {
-        const imp = (a.imports ?? []).find((i) => i.specifiers.includes(site.receiver!));
+        const imp = importsAtLine(a, site.line).find((i) => i.specifiers.includes(site.receiver!));
         const dir = imp ? (importDirectory ??= buildImportDirectoryResolver(analyses))(imp.source, a.filePath) : null;
         const hits = dir === null ? [] : [...factories.keys()].filter((k) => k.endsWith(`::${site.callee}`) && dirOf(k.slice(0, k.indexOf("::"))) === dir);
         if (hits.length === 1) objectRows = factories.get(hits[0]!);
@@ -1059,7 +1060,8 @@ function passThroughHelpers(analyses: readonly FileAnalysis[]): Set<string> {
  * module file's own name (`mod urls`, `from . import urls as u`) that the module does not export as a member.
  */
 export function bindsModule(byFile: ReadonlyMap<string, FileAnalysis>, file: string, head: string, source: string): boolean {
-  const imp = byFile.get(file)?.imports.find((i) => i.specifiers.includes(head));
+  const analysis = byFile.get(file);
+  const imp = analysis && importBinding(analysis, head, (i) => i.specifiers.includes(head));
   if (!imp || imp.isDefault) return false;
   if (imp.isNamespace) return true;
   const declared = ownValue(imp.aliases, head) ?? head;

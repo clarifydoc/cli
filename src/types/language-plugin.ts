@@ -1279,10 +1279,10 @@ export interface CallExtractionHooks {
    */
   receiverReboundAt?(node: Node, name: string): boolean;
   /**
-   * The export a call name spells through the file's own export object (CommonJS `exports.kickOff` → `kickOff`), or
-   * null, also where the site's own scope binds that name to another value (`const exports = new Map()`). Sets `CallInfo.ownExport`: the call is of this file's export, whatever its leaf is called.
+   * The export a call name spells through the file's own export object (CommonJS `exports.kickOff` → `kickOff`, with
+   * the local name an export statement gives it), or null, also where the site's own scope binds that name to another value (`const exports = new Map()`). Sets `CallInfo.ownExport`: the call is of this file's export, whatever its leaf is called.
    */
-  ownExportOf?(node: Node, name: string): string | null;
+  ownExportOf?(node: Node, name: string): { name: string; local?: string } | null;
   /**
    * Whether a call is spelled through a function verb (`parent.refresh.apply(this, args)`): the row names the function
    * value the call runs, held by a member whose owner the site does not state. Sets `CallInfo.throughVerb`, which keeps

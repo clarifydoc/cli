@@ -534,7 +534,9 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
           // `require()` / `import x from` of a module with only named exports.
           const target = byPath.get(t);
           if (!target) continue;
-          if (imp.isDefault && !target.exports.some((e) => e.name === "default")) {
+          // So is a whole `require()` of one that has a default too (`module.exports = report; module.exports.finish = …`):
+          // the binding is the module object, whose every export may be read off it, passed on or iterated.
+          if (imp.isDefault && (imp.commonJs || !target.exports.some((e) => e.name === "default"))) {
             requests.push([t, "*"]);
             continue;
           }

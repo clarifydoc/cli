@@ -45,6 +45,20 @@ const FILES: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/senior.js": "function blowWhistle(club) { return club; }\nmodule.exports = { blowWhistle };\n",
+  "src/youth.js": "function blowWhistle() { return 'youth'; }\nmodule.exports = { blowWhistle };\n",
+  "src/whistles.js": [
+    "function youth(list) {",
+    "  const { blowWhistle } = require('./youth');",
+    "  return list.map(blowWhistle);",
+    "}",
+    "function senior(list) {",
+    "  const { blowWhistle } = require('./senior');",
+    "  return list.map(blowWhistle);",
+    "}",
+    "module.exports = { youth, senior };",
+    "",
+  ].join("\n"),
 };
 
 let dir = "";
@@ -99,6 +113,12 @@ describe("clarifydoc_rename_plan", () => {
     expect((await plan({ symbol: "playMatch", to: "host match" })).isError).toBe(true);
     const taken = await plan({ symbol: "playMatch", to: "playTwice" });
     expect(taken.text).toContain("already exists beside it");
+  });
+
+  it("leaves out the import of another module's function of the name", async () => {
+    const { text } = await plan({ symbol: "blowWhistle", file: "src/senior.js", to: "soundWhistle" });
+    expect(text).toContain("src/whistles.js:6");
+    expect(text).not.toContain("src/whistles.js:2");
   });
 
   it("says when nothing is named so", async () => {

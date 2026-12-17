@@ -24,12 +24,12 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; published?: Set<string>; declared?: Set<string> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; published?: Set<string>; declared?: Set<string> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
   let m = memos.get(node.tree);
-  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), wrapperExports: new Map() });
+  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), loadedVars: new Map(), loadedAnywhere: new Map(), wrapperExports: new Map() });
   return m;
 };
 
@@ -190,55 +190,75 @@ function declaredFunctionNames(fn: Node): Set<string> {
 }
 
 /**
- * The names `fn` binds to a module it loads itself (`const { kickOff } = require("./match")`), in its own body and the
- * blocks of it, not in a nested function: imports of that scope (`ImportInfo.scope`), never values it makes.
+ * The names `decls` bind to a module their function loads (`const { kickOff } = require("./match")`): imports of that
+ * scope (`ImportInfo.scope`), never values it makes. A name one of them gives another value is none.
  */
-function loadedIn(fn: Node): Set<string> {
-  const m = memo(fn);
-  const hit = m.loaded.get(fn.id);
-  if (hit) return hit;
+function loadedBy(decls: readonly Node[]): Set<string> {
   const out = new Set<string>();
-  const walk = (n: Node): void => {
-    for (const c of n.namedChildren) {
-      if (FUNCTION_BOUNDARIES.has(c.type)) continue;
-      if (c.type === "variable_declarator") for (const name of localRequireBinding(c)?.specifiers ?? []) out.add(name);
-      walk(c);
-    }
-  };
-  m.mayRequire ??= fn.tree.rootNode.text.includes("require(");
-  if (m.mayRequire) walk(fn);
-  m.loaded.set(fn.id, out);
+  const others = new Set<string>();
+  for (const d of decls) {
+    const loaded = localRequireBinding(d);
+    if (loaded) for (const name of loaded.specifiers) out.add(name);
+    else if (d.childForFieldName("value")) patternNames(d.childForFieldName("name"), others);
+  }
+  for (const name of others) out.delete(name);
   return out;
 }
 
-/** True where the nearest binding of `name` around `site` is a module its own function loads (`loadedIn`). */
+/** The declarators of `fn`'s body and the blocks of it, not of a nested function; `varsOnly`: the hoisted ones. */
+function declaratorsOf(fn: Node, varsOnly: boolean): Node[] {
+  const out: Node[] = [];
+  const walk = (n: Node): void => {
+    for (const c of n.namedChildren) {
+      if (FUNCTION_BOUNDARIES.has(c.type)) continue;
+      if (c.type === "variable_declarator" && (!varsOnly || n.type === "variable_declaration")) out.push(c);
+      walk(c);
+    }
+  };
+  walk(fn);
+  return out;
+}
+
+/** The declarators of the statements directly in `block` (those `declaredIn` reads). */
+function declaratorsIn(block: Node): Node[] {
+  return block.namedChildren.flatMap((stmt) =>
+    stmt.type === "switch_case" || stmt.type === "switch_default" ? declaratorsIn(stmt)
+      : stmt.type === "lexical_declaration" || stmt.type === "variable_declaration" ? stmt.namedChildren.filter((d) => d.type === "variable_declarator") : []);
+}
+
+function loadedOnce(store: "loaded" | "loadedVars" | "loadedAnywhere", scope: Node): Set<string> {
+  const m = memo(scope);
+  const hit = m[store].get(scope.id);
+  if (hit) return hit;
+  m.mayRequire ??= /\brequire\s*\(/.test(scope.tree.rootNode.text);
+  const out = m.mayRequire ? loadedBy(store === "loaded" ? declaratorsIn(scope) : declaratorsOf(scope, store === "loadedVars")) : new Set<string>();
+  m[store].set(scope.id, out);
+  return out;
+}
+
+/** True where the nearest binding of `name` around `site` is a module the function loads, by that very declaration. */
 function loadedAt(site: Node, name: string): boolean {
   for (let p = site.parent; p && p.type !== "program"; p = p.parent) {
     if (p.type === "statement_block" || p.type === "switch_body") {
-      if (!declaredIn(p).has(name)) continue;
+      if (declaredIn(p).has(name)) return loadedOnce("loaded", p).has(name);
     } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
       if (headBinds(p, name)) return false;
-      continue;
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
-      if (!varsOf(p).has(name)) {
-        if (parametersOnce(p).has(name)) return false;
-        continue;
-      }
-    } else continue;
-    let fn: Node | null = p;
-    while (fn && !FUNCTION_BOUNDARIES.has(fn.type)) fn = fn.parent;
-    return !!fn && loadedIn(fn).has(name);
+      if (varsOf(p).has(name)) return loadedOnce("loadedVars", p).has(name);
+      if (parametersOnce(p).has(name)) return false;
+    }
   }
   return false;
 }
 
 /**
  * The hook `CallExtractionHooks.declaredFunctionNames`: the functions a scope's body declares (`declaredFunctionNames`)
- * and the names it binds to a module it loads, which a closure inside it calls as that module's.
+ * and the names it binds to a module it loads, which a closure inside it calls as that module's. A name a block of the
+ * scope binds to another value is left out: which of the two a closure sees is not told apart here.
  */
 export function closureFunctionNames(fn: Node): Set<string> {
   const out = declaredFunctionNames(fn);
-  for (const name of loadedIn(fn)) out.add(name);
+  for (const name of loadedOnce("loadedAnywhere", fn)) out.add(name);
   return out;
 }
 
@@ -435,26 +455,73 @@ export function bindingScopeAt(site: Node, name: string, stop?: Node): "inner" |
 }
 
 /**
- * True where `member` of CommonJS's `exports` / `module.exports` (`object`) at `site` is an export of the file a call
- * can be linked to. Where nothing binds `object` it is the file's own export object. Where it is the parameter of a
+ * What `member` of CommonJS's `exports` / `module.exports` (`object`) is at `site`, or null where the call is no export of
+ * the file. Where nothing binds `object` it is the file's own export object; `local` is then the name the module's own
+ * statements export under it (`statedExports`). Where it is the parameter of a
  * function written in place that wraps a module (`define(function (require, exports, module) {…})`,
  * `(function (exports) {…})(this.league = {})`) it is that module's own, one of several in a bundle: only a member the
  * wrapper states to be the function it declares (`exports.kickOff = kickOff`) is answered. A local, the file's own
  * declaration or another function's parameter of that name is another value.
  */
-export function ownExportAt(site: Node, object: string, member: string): boolean {
+export function ownExportAt(site: Node, object: string, member: string): { name: string; local?: string } | null {
   for (let p = site.parent; p; p = p.parent) {
-    if (p.type === "program") return !topLevelNames(p).has(object);
+    if (p.type === "program") {
+      if (topLevelNames(p).has(object)) return null;
+      const local = statedExports(p).get(member);
+      return { name: member, ...(local ? { local } : {}) };
+    }
     if (p.type === "statement_block" || p.type === "switch_body") {
-      if (declaredIn(p).has(object)) return false;
+      if (declaredIn(p).has(object)) return null;
     } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
-      if (headBinds(p, object)) return false;
+      if (headBinds(p, object)) return null;
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
-      if (varsOf(p).has(object)) return false;
-      if (parametersOnce(p).has(object)) return wrapperExports(p).has(member);
+      if (varsOf(p).has(object)) return null;
+      if (parametersOnce(p).has(object)) return wrapperExports(p).has(member) ? { name: member, local: member } : null;
     }
   }
-  return false;
+  return null;
+}
+
+/**
+ * The local name each export of a CommonJS module is given by the statements of its own level and their blocks
+ * (`exports.kickOff = begin`, `module.exports = { begin, kickOff: begin }`); null for one that is given another value (a
+ * function written in place, `training.warmUp`) or two names.
+ */
+function statedExports(program: Node): Map<string, string | null> {
+  const m = memo(program);
+  if (m.stated) return m.stated;
+  const out = (m.stated = new Map<string, string | null>());
+  const state = (name: string, value: Node | null): void => {
+    // `exports.kickOff = void 0;`: a compiler's placeholder for the assignment below it.
+    if (value && /^(?:void\s+0|undefined|null)$/.test(value.text)) return;
+    const local = value && (value.type === "identifier" || value.type === "shorthand_property_identifier") ? value.text : null;
+    out.set(name, out.has(name) && out.get(name) !== local ? null : local);
+  };
+  const assigned = (a: Node): void => {
+    const targets: string[] = [];
+    let value: Node | null = a;
+    for (; value?.type === "assignment_expression"; value = value.childForFieldName("right")) targets.push(value.childForFieldName("left")?.text.replace(/\s+/g, "") ?? "");
+    for (const t of targets) {
+      const member = /^(?:module\.)?exports\.([A-Za-z_$][\w$]*)$/.exec(t)?.[1];
+      if (member) state(member, value);
+      else if (t === "module.exports" && value?.type === "object") {
+        for (const p of value.namedChildren) {
+          if (p.type === "shorthand_property_identifier") state(p.text, p);
+          else if (p.type === "pair") state((p.childForFieldName("key")?.text ?? "").replace(/^(["'])(.*)\1$/s, "$2"), p.childForFieldName("value"));
+          else if (p.type === "method_definition") state(p.childForFieldName("name")?.text ?? "", null);
+        }
+      }
+    }
+  };
+  const walk = (n: Node): void => {
+    for (const c of n.namedChildren) {
+      if (FUNCTION_BOUNDARIES.has(c.type)) continue;
+      if (c.type === "assignment_expression") assigned(c);
+      else if (c.type === "expression_statement" || c.type === "sequence_expression" || c.type === "variable_declarator" || /(?:_statement|_declaration|_block|_clause)$/.test(c.type)) walk(c);
+    }
+  };
+  walk(program);
+  return out;
 }
 
 /**

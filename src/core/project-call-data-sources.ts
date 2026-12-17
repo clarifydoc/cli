@@ -1,4 +1,4 @@
-import type { FileAnalysis, SymbolLink, SymbolLinkStrategy } from "../types/analysis.js";
+import type { DataSourceInfo, FileAnalysis, SymbolLink, SymbolLinkStrategy } from "../types/analysis.js";
 import { markersOf } from "./markers.js";
 
 /**
@@ -25,7 +25,10 @@ import { markersOf } from "./markers.js";
  *    ActiveRecord scope calling `where` on implicit self carries its query in
  *    a shape the extractors may not see;
  *  - a method of an interface — a Spring Data `findByEmail` IS the query, and
- *    its implementation is generated, not in the project.
+ *    its implementation is generated, not in the project;
+ *  - a call that hands its own statement to a wrapper (`exports.query("SELECT * FROM clubs")`
+ *    into `(sql) => pool.query(sql)`): the table is stated at the call alone,
+ *    and the wrapper names none.
  *
  * A `db-write` data mutation (`ClubStore.save(club)` on a static helper
  * class) goes the same way, matched by its call text.
@@ -48,11 +51,35 @@ export function demoteProjectCallDataSources(
     const link = linkAt.get(siteKey(file, line, callName));
     return !!link && !isPersistenceBoundary(byFile.get(link.targetFile), link.targetSymbol);
   };
+  /**
+   * Whether the function `link` leads to states no table of its own and makes a database call, or hands a parameter of
+   * its own to a call the project does not define (`(sql) => pool.query(sql)`): the call site's statement names the table.
+   */
+  const runsCallersStatement = (link: SymbolLink, depth = 0): boolean => {
+    const a = byFile.get(link.targetFile);
+    const fn = a && [...a.functions, ...a.classes.flatMap((c) => c.methods)].find((f) => f.line === link.targetLine);
+    if (!a || !fn) return false;
+    if (a.dataSources?.some((ds) => ds.kind === "database" && ds.entity && fn.line <= ds.line && ds.line <= fn.endLine)) return false;
+    return fn.calls.some((c) => {
+      const next = linkAt.get(siteKey(a.filePath, c.line, c.name));
+      return next ? depth < MAX_WRAPPERS && next.targetLine !== link.targetLine && runsCallersStatement(next, depth + 1)
+        : c.kind === "database" || !!c.argOrigins?.some((o) => o.origin.kind === "param");
+    });
+  };
+  /**
+   * The table comes from the statement the call is handed: stated as the row's target, no part of the call's own name
+   * and not the class whose method runs (`form.save()` on a `ClubForm` names the form, not a table).
+   */
+  const statesTable = (file: string, ds: DataSourceInfo): boolean => {
+    if (!ds.entity || ds.target !== ds.entity || canonicalCallText(ds.name).split(".").includes(ds.entity)) return false;
+    const link = linkAt.get(siteKey(file, ds.line, ds.name));
+    return !!link && !link.targetSymbol.split(".").slice(0, -1).includes(ds.entity) && runsCallersStatement(link);
+  };
   let dropped = 0;
   for (const a of analyses) {
     if (a.dataSources?.some((ds) => ds.kind === "database")) {
       a.dataSources = a.dataSources.filter((ds) => {
-        if (ds.kind !== "database" || ds.declared || !intoProject(a.filePath, ds.line, ds.name)) return true;
+        if (ds.kind !== "database" || ds.declared || !intoProject(a.filePath, ds.line, ds.name) || statesTable(a.filePath, ds)) return true;
         dropped++;
         return false;
       });
@@ -78,6 +105,9 @@ export function demoteProjectCallDataSources(
 const MEMBER_RESOLVING = new Set<SymbolLinkStrategy>([
   "direct", "inheritance", "interface-redirect", "injection", "di-binding", "deep-qualified", "class-name",
 ]);
+
+/** Wrappers a statement is followed through (`listClubs` → `all` → `query` → the driver). */
+const MAX_WRAPPERS = 3;
 
 /** Identity of one call site: file, line and the canonical call text. */
 function siteKey(file: string, line: number, callName: string): string {

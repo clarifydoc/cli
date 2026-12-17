@@ -317,7 +317,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
     callback?: boolean;
     /** The plugin's answer to `CallExtractionHooks.ownExportOf`. */
-    ownExport?: string;
+    ownExport?: CallInfo["ownExport"];
     /** The plugin's answer to `CallExtractionHooks.throughVerbAt`. */
     verb?: "call" | "apply";
   }> = [];
@@ -914,11 +914,12 @@ export function classifyCalls(
     // It may still be an API or database call by its name (steps 3-4).
     // A local destructured from a factory's result (`const { frac } = useFraction()`) is the factory's (step 2b).
     // Unless the file defines the name itself: the call is then the local value's, and the alias would only hand it to that function.
-    // It hides an import an enclosing function holds (`ImportInfo.scope`) all the same; a name a dynamic `import()` binds is both.
-    const heldLocally = call.boundLocally === true && scopedNames?.has(call.name) === true;
-    if (call.boundLocally && variableAliases?.has(call.name) && !(ownFunctions?.has(call.name) && !call.name.includes("."))) delete call.boundLocally;
+    // It hides an import an enclosing function holds (`ImportInfo.scope`) all the same, and so does a nearer binding of
+    // a dotted call's head (`receiverRebound`); a name a dynamic `import()` binds is both.
     const dotAt = call.name.indexOf(".");
     const root = dotAt < 0 ? call.name : call.name.slice(0, dotAt);
+    const heldLocally = (call.boundLocally === true || (dotAt > 0 && call.receiverRebound === true)) && scopedNames?.has(root) === true;
+    if (call.boundLocally && variableAliases?.has(call.name) && !(ownFunctions?.has(call.name) && !call.name.includes("."))) delete call.boundLocally;
     const ownParam = heldLocally || call.boundLocally === true || ownBindings?.has(root) === true;
 
     // 1. Check cross-file: exact match on import specifier — unless the file declares the name itself:

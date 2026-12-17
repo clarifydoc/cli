@@ -53,6 +53,7 @@ import { overloadsFitting, type FitDef } from "./overload-fit.js";
 import { resolveImportSource } from "./import-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
+import { importBinding } from "./import-scope.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
@@ -230,7 +231,7 @@ export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: Cal
   const heldWritten = (a: FileAnalysis, name: string, member: string): boolean => {
     const key = member.split(".")[0];
     if (writtenPairs.get(`${name}\0${key}`)?.includes(a.filePath)) return true;
-    const from = (a.imports ?? []).find((i) => !i.isType && (i.specifiers.includes(name) || ownValue(i.aliases, name) !== undefined));
+    const from = importBinding(a, name, (i) => !i.isType);
     const target = from ? resolveImportSource(a.filePath, from.source, knownFiles) : null;
     return !!target && !!writtenPairs.get(`${ownValue(from!.aliases, name) ?? name}\0${key}`)?.includes(target);
   };

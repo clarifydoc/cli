@@ -6,6 +6,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import type { SpecClients } from "./spec-client-calls.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { importBinding } from "./import-scope.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 /** A client proxy's type: the interface a registration names, or a class generated from the spec as one file imports it. */
@@ -95,7 +96,7 @@ export function clientProxyCalls(
     const from = localFor?.(f.filePath, name);
     const source = from ? byPath.get(from) : undefined;
     if (!source) return null;
-    const imp = f.imports.find((i) => !i.isType && !i.isNamespace && i.specifiers.includes(name));
+    const imp = importBinding(f, name, (i) => !i.isType && !i.isNamespace && i.specifiers.includes(name));
     const exported = ownValue(imp?.aliases, name) ?? (imp?.isDefault && imp.specifiers[0] === name ? "default" : name);
     return { file: source, local: source.exports.find((e) => e.name === exported && !e.source)?.sourceName ?? exported };
   };

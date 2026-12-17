@@ -5,6 +5,7 @@ import { importsNameDirectories, pluginFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver } from "./import-directories.js";
 import { isTestFile } from "./test-file-detector.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { importBinding } from "./import-scope.js";
 
 /**
  * The string value a name stands for, followed into the module that defines
@@ -202,7 +203,7 @@ export function buildModuleValueLookup(
     // An import naming the head from elsewhere (`import { RouteKey } from "some-lib"`) is that module's, not this table's:
     // fill only when what it imports from names the owner's file (`@app/route-keys` → `src/route-keys.ts`).
     const head = expr.slice(0, dot);
-    const imp = (a.imports ?? []).find((i) => !i.executes && i.specifiers.includes(head));
+    const imp = importBinding(a, head, (i) => !i.executes && i.specifiers.includes(head));
     if (imp && !importNamesFile(imp.source, owners[0]!.filePath)) return null;
     const v = ownValue(owners[0]!.moduleValues, expr);
     return v === undefined ? null : { value: v, file: owners[0]!.filePath };
@@ -220,7 +221,7 @@ export function buildModuleValueLookup(
     const dot = expr.indexOf(".");
     const head = dot < 0 ? expr : expr.slice(0, dot);
     const rest = dot < 0 ? null : expr.slice(dot + 1);
-    const imp = (a.imports ?? []).find((i) => !i.executes && i.specifiers.includes(head));
+    const imp = importBinding(a, head, (i) => !i.executes && i.specifiers.includes(head));
     const source = importIndex.localFor(fromFile, head);
     if (imp && source && source !== fromFile) {
       const mod = byFile.get(source)?.moduleValues;

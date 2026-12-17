@@ -274,6 +274,19 @@ describe("analyzeReachability", () => {
     expect(r.exports.map((e) => `${e.filePath} ${e.name}`)).toEqual(["linked.ts f"]);
   });
 
+  it("reads every export of a module a `require` binds whole, one with a default too", () => {
+    const whole = (extra: Record<string, unknown>) => run(
+      [
+        file({ filePath: "main.ts", imports: [imp("./season", ["season"], { isDefault: true, ...extra })] }),
+        file({ filePath: "season.ts", exports: [exp("default"), exp("finish")] }),
+      ],
+      stubModel(["main.ts"]),
+    ).exports.map((e) => `${e.filePath} ${e.name}`);
+    expect(whole({ commonJs: true })).toEqual([]);
+    // `import season from "./season"` binds the default alone.
+    expect(whole({})).toEqual(["season.ts finish"]);
+  });
+
   it("treats a package entry's re-exports as used and never judges its own exports", () => {
     const r = run(
       [

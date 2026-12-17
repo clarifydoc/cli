@@ -1620,9 +1620,10 @@ export interface CallInfo {
   receiverRebound?: true;
   /**
    * The call is written on the file's own export object (CommonJS `exports.kickOff()`, `module.exports.kickOff()`): the
-   * exported name. It is this file's export or nothing, never a namesake elsewhere.
+   * exported name, and the file's own name for what an export statement gives it (`exports.kickOff = begin` → `begin`;
+   * absent where no statement names one). It is this file's export or nothing, never a namesake, in this file or elsewhere.
    */
-  ownExport?: string;
+  ownExport?: { name: string; local?: string };
   /**
    * The row is spelled through a function verb (`parent.refresh.apply(this, args)`) and names the member chain the call
    * runs. The chain's owner is not stated, so a dotted name is never linked by its leaf alone (`unique-global`,

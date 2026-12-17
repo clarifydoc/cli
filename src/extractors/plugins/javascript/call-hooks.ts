@@ -304,11 +304,11 @@ export const javascriptCallHooks: CallExtractionHooks = {
   },
 };
 
-/** `exports.kickOff` / `module.exports.kickOff` → `kickOff`, the file's own export; a deeper path is a member of one. */
-function ownExportOf(node: Node, name: string): string | null {
+/** `exports.kickOff` / `module.exports.kickOff`: the file's own export `kickOff`; a deeper path is a member of one. */
+function ownExportOf(node: Node, name: string): { name: string; local?: string } | null {
   const m = /^(module|exports)(?:\.exports)?\.([A-Za-z_$][\w$]*)$/.exec(name);
   if (!m || (m[1] === "module") !== name.startsWith("module.exports.")) return null;
-  return ownExportAt(node, m[1]!, m[2]!) ? m[2]! : null;
+  return ownExportAt(node, m[1]!, m[2]!);
 }
 
 /** `<client>.<router>.<procedure>.query` / `.mutate`, never on `this` (the extractor's own rule for an api-call row). */

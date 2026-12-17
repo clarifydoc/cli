@@ -35,8 +35,11 @@ import { localRequireBinding, requiredSource } from "./imports-exports.js";
  */
 export function extractJsVariableAliases(
   tree: { rootNode: Node },
-  imports: ImportInfo[],
+  allImports: ImportInfo[],
 ): Map<string, VariableAliasBinding> {
+  // An alias holds file-wide, so a name a function imports for itself (`ImportInfo.scope`) makes none: `const c = new Club()`
+  // in a function that binds no `Club` is not of the module another one requires.
+  const imports = allImports.filter((i) => !i.scope);
   const aliases = new Map<string, VariableAliasBinding>();
   const conflicted = new Set<string>();
   const { importMap } = buildImportMaps(imports);

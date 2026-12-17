@@ -51,6 +51,37 @@ describe("demoteProjectCallDataSources", () => {
     expect(names(svc)).toEqual(["Player.active", "players.findByEmail"]);
   });
 
+  it("keeps a table stated in what the call hands a wrapper that names none", () => {
+    const row = (name: string, line: number, entity: string): DataSourceInfo => ({ ...ds(name, line), target: entity, entity }) as DataSourceInfo;
+    const fn = (name: string, line: number, calls: unknown[]) => ({ name, line, endLine: line, calls });
+    const handed = { name: "pool.query", line: 1, kind: "cross-file", argOrigins: [{ index: 0, origin: { kind: "param", name: "sql" } }] };
+    const mk = () => file("clubs.js", { dataSources: [row("db.query", 3, "clubs"), row("db.all", 4, "players"), row("clubs.list", 5, "clubs")] });
+    const links = [
+      link("clubs.js", 3, "db.query", "db.js", "query"),
+      link("clubs.js", 4, "db.all", "db.js", "all", { targetLine: 2 }),
+      link("clubs.js", 5, "clubs.list", "db.js", "query"),
+      link("db.js", 2, "query", "db.js", "query"),
+    ];
+    const functions = [fn("query", 1, [handed]), fn("all", 2, [{ name: "query", line: 2, kind: "internal" }])] as any;
+    const kept = mk();
+    demoteProjectCallDataSources([kept, file("db.js", { functions })], links);
+    // `clubs.list`: the entity is the call's own name, not a statement it hands on.
+    expect(names(kept)).toEqual(["db.query", "db.all"]);
+
+    // `form.save(to)` on a `ClubForm`: the row names the class whose method runs.
+    const form = file("clubs.js", { dataSources: [row("form.save", 3, "ClubForm")] });
+    demoteProjectCallDataSources([form, file("db.js", { classes: [{ name: "ClubForm", decorators: [], methods: functions }] as any })], [link("clubs.js", 3, "form.save", "db.js", "ClubForm.query")]);
+    expect(names(form)).toEqual([]);
+
+    // A function that states a table itself, or passes nothing on, answers for the call.
+    const stated = mk();
+    demoteProjectCallDataSources([stated, file("db.js", { functions, dataSources: [row("pool.query", 1, "cars")] })], links);
+    expect(names(stated)).toEqual([]);
+    const pure = mk();
+    demoteProjectCallDataSources([pure, file("db.js", { functions: [fn("query", 1, []), fn("all", 2, [])] as any })], links);
+    expect(names(pure)).toEqual([]);
+  });
+
   it("drops a db-write mutation made by a call into a project class, keeping one into an entity", () => {
     const coach = file("Coach.java", {
       dataMutations: [

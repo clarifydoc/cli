@@ -1,10 +1,59 @@
 import type { CallInfo, FileAnalysis, ImportInfo } from "../types/analysis.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 // The imports that bind at one line: every import of the file's own level, and of those inside a function
 // (`ImportInfo.scope`) the ones whose lines hold it.
 
-interface ScopedImports { count: number; scoped: ImportInfo[]; lists: Map<string, readonly ImportInfo[]> }
+interface ScopedImports { count: number; scoped: ImportInfo[]; lists: Map<string, readonly ImportInfo[]>; binders: Map<string, readonly ImportInfo[]> }
 const scopedOf = new WeakMap<FileAnalysis, ScopedImports>();
+
+const listsOriginal = (imp: ImportInfo, name: string): boolean =>
+  imp.specifiers.includes(name) && ownValue(imp.aliases, name) === undefined && !!imp.aliases && Object.values(imp.aliases).includes(name);
+
+/**
+ * The scoped rows of `imports`, as bindings. A row may list the exported name beside its local one
+ * (`from league.match import Match as CoreMatch`): where another import binds that name, this one does not.
+ */
+function scopedRows(imports: readonly ImportInfo[]): ImportInfo[] {
+  return imports.filter((i) => i.scope).map((imp) => {
+    const hidden = imp.specifiers.filter((n) => listsOriginal(imp, n) && imports.some((o) => o.specifiers.includes(n) && !listsOriginal(o, n)));
+    return hidden.length === 0 ? imp : { ...imp, specifiers: imp.specifiers.filter((n) => !hidden.includes(n)) };
+  });
+}
+
+/** The scoped imports of a file, read once; a project pass may add an import to a file after the first look at it. */
+function scopedImportsOf(analysis: FileAnalysis): ScopedImports {
+  let entry = scopedOf.get(analysis);
+  if (entry?.count !== analysis.imports.length) {
+    scopedOf.set(analysis, (entry = { count: analysis.imports.length, scoped: scopedRows(analysis.imports), lists: new Map(), binders: new Map() }));
+  }
+  return entry;
+}
+
+/** Whether a function of the file imports something for itself: a name of the file may then mean another module per line. */
+export function hasScopedImports(analysis: FileAnalysis): boolean {
+  return scopedImportsOf(analysis).scoped.length > 0;
+}
+
+const binds = (imp: ImportInfo, name: string): boolean => imp.specifiers.includes(name) || ownValue(imp.aliases, name) !== undefined;
+
+/** Every import that binds `name`, where a function of the file binds it for itself; empty where none does. */
+export function scopedBinders(analysis: FileAnalysis, name: string): readonly ImportInfo[] {
+  const entry = scopedImportsOf(analysis);
+  if (entry.scoped.length === 0) return [];
+  let found = entry.binders.get(name);
+  if (!found) entry.binders.set(name, (found = entry.scoped.some((i) => binds(i, name)) ? [...analysis.imports.filter((i) => !i.scope), ...entry.scoped].filter((i) => binds(i, name)) : []));
+  return found;
+}
+
+/**
+ * The import that binds `name` for a question that states no line: the file's own level's, else the functions' where
+ * they all bind it to one module. `accepts` narrows the rows asked.
+ */
+export function importBinding(analysis: FileAnalysis, name: string, accepts: (imp: ImportInfo) => boolean = () => true): ImportInfo | undefined {
+  const found = (analysis.imports ?? []).filter((i) => binds(i, name) && accepts(i));
+  return found.find((i) => !i.scope) ?? (found.every((i) => i.source === found[0]!.source) ? found[0] : undefined);
+}
 
 /** The scoped imports whose lines hold `line`, widest scope first, with a key naming the set. */
 function holding(scoped: readonly ImportInfo[], line: number): { key: string; held: ImportInfo[] } {
@@ -19,7 +68,7 @@ function holding(scoped: readonly ImportInfo[], line: number): { key: string; he
  * import of a name wins. Returns `calls`.
  */
 export function classifyInScope(calls: CallInfo[], imports: ImportInfo[], classify: (calls: CallInfo[], imports: ImportInfo[]) => void): CallInfo[] {
-  const scoped = imports.filter((i) => i.scope);
+  const scoped = scopedRows(imports);
   if (scoped.length === 0) {
     classify(calls, imports);
     return calls;
@@ -52,11 +101,7 @@ export function scopedSourceAt(analysis: FileAnalysis, name: string, line: numbe
  * a name at a call only: what a file imports at all (evidence, its dependencies) is `analysis.imports`.
  */
 export function importsAtLine(analysis: FileAnalysis, line: number | undefined): readonly ImportInfo[] {
-  let entry = scopedOf.get(analysis);
-  // A project pass may add an import to a file after the first look at it.
-  if (entry?.count !== analysis.imports.length) {
-    scopedOf.set(analysis, (entry = { count: analysis.imports.length, scoped: analysis.imports.filter((i) => i.scope), lists: new Map() }));
-  }
+  const entry = scopedImportsOf(analysis);
   if (entry.scoped.length === 0 || !line) return analysis.imports;
   const { key, held } = holding(entry.scoped, line);
   let list = entry.lists.get(key);
