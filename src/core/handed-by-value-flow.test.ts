@@ -101,12 +101,31 @@ describe("the handed-parameter rule follows the arguments the calls state", () =
     expect(from(buildSymbolLinks([script]), "closeSeason", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
   });
 
-  it("does not link a destructured namesake every call hands another value under that member", () => {
-    const script = file("src/derby.js", [
-      fn("openDerby", 1, [call("warmUp", 3)], { params: [param("{ chant }")], valueFlow: [{ kind: "copy", from: { name: "chant" }, to: { name: "<arg@3#0>", member: "anthem" }, line: 3 }, arg("warmUp", 3, 0, "<arg@3#0>")] }, 4),
-      fn("anthem", 2),
+  it("does not link a namesake of a helper its declarer does nothing with but call, and keeps the link where that is not known", () => {
+    const derby = (helper: Partial<FunctionInfo>) => file("src/derby.js", [
+      fn("openDerby", 1, [call("anthem", 3), call("warmUp", 3)], { params: [param("{ chant }")], valueFlow: [{ kind: "copy", from: { name: "chant" }, to: { name: "<arg@3#0>", member: "anthem" }, line: 3 }, arg("warmUp", 3, 0, "<arg@3#0>")] }, 4),
+      fn("anthem", 2, [], helper),
       fn("warmUp", 5, [call("anthem", 5)], { params: [param("{ anthem }")] }),
     ]);
-    expect(from(buildSymbolLinks([script]), "warmUp", "anthem")).toHaveLength(0);
+    expect(from(buildSymbolLinks([derby({ onlyCalled: true })]), "warmUp", "anthem")).toHaveLength(0);
+    expect(from(buildSymbolLinks([derby({})]), "warmUp", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+  });
+
+  it("counts no further hops past a hand-down the count does not reach", () => {
+    // `anthem` is followed through members down to `stageFive`, past the three hops; the value `stageFive` hands `encore` is not stated.
+    const member = (line: number): ValueFlowFact => ({ kind: "copy", from: { name: "anthem" }, to: { name: `<arg@${line}#0>`, member: "anthem" }, line });
+    const stages = ["stageOne", "stageTwo", "stageThree", "stageFour", "stageFive"];
+    const script = file("src/season.js", [
+      fn("openSeason", 1, [call("stageOne", 3), call("anthem", 3, { passed: "argument" })], { valueFlow: [member(3), arg("stageOne", 3, 0, "<arg@3#0>")] }, 4),
+      fn("anthem", 2),
+      ...stages.map((name, i) => fn(name, 5 + i, stages[i + 1] ? [call(stages[i + 1]!, 5 + i)] : [call("anthem", 5 + i), call("encore", 5 + i)], {
+        params: [param("{ anthem }")],
+        ...(stages[i + 1] ? { valueFlow: [member(5 + i), arg(stages[i + 1]!, 5 + i, 0, `<arg@${5 + i}#0>`)] } : {}),
+      })),
+      fn("encore", 20, [call("anthem", 20)], { params: [param("{ anthem }")] }),
+    ]);
+    const links = buildSymbolLinks([script]);
+    expect(from(links, "stageFive", "anthem")[0]).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+    expect(from(links, "encore", "anthem")).toHaveLength(0);
   });
 });

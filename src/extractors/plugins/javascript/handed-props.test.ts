@@ -1,8 +1,8 @@
 /**
  * An inner helper handed down through components' props: a tag's attributes and the members of an object literal spread
  * into it are the object handed to the component (value-flow `arg` facts), and a destructuring formal binds the member
- * under its key, so the handed-parameter rule follows the helper however many components down. A namesake prop handed
- * another value stays unlinked.
+ * under its key, so the handed-parameter rule follows the helper however many components down. A namesake prop of a
+ * helper its declarer only calls stays unlinked; one that is a value anywhere may be what a prop of its name holds.
  */
 import { describe, it, expect } from "vitest";
 import { buildSymbolLinks } from "../../../core/symbol-linker.js";
@@ -226,32 +226,6 @@ describe("handed props (jsx)", () => {
       expect(from(links, "Round", "score")).toEqual([expect.objectContaining({ targetSymbol: "score", targetLine: 2 })]);
       expect(from(links, "Net", "score")).toEqual([]);
     });
-
-    it("stops at a component a call hands another value under the helper's name", async () => {
-      const league = [
-        "export function League({ fixtures }) {",
-        "  function score() {",
-        "    return 'league';",
-        "  }",
-        "  return <Round score={score} tally={fixtures} />;",
-        "}",
-        "function Round({ score, tally }) {",
-        "  score();",
-        "  return <Pitch score={tally} />;",
-        "}",
-        "function Pitch({ score }) {",
-        "  return <Net score={score} />;",
-        "}",
-        "function Net({ score }) {",
-        "  score();",
-        "  return null;",
-        "}",
-        "",
-      ].join("\n");
-      const { links } = await linksOf({ "src/League.jsx": league });
-      expect(from(links, "Round", "score")).toEqual([expect.objectContaining({ targetSymbol: "score", targetLine: 2 })]);
-      expect(from(links, "Net", "score")).toEqual([]);
-    });
   });
 
   describe("an object literal handed to a call keeps the last value written under a key", () => {
@@ -273,7 +247,7 @@ describe("handed props (jsx)", () => {
       const { analyses } = await linksOf({ "src/club.js": source });
       // The default stays stated, as one value the member may hold.
       expect(analyses[0]!.functions.find((f) => f.name === "season")!.valueFlow).toContainEqual(
-        expect.objectContaining({ kind: "copy", from: { name: "fallback" }, to: expect.objectContaining({ member: "report" }), partial: true }));
+        expect.objectContaining({ kind: "copy", from: { name: "fallback" }, to: expect.objectContaining({ member: "report" }) }));
       expect(await helper(source, "board", "report")).toEqual(linked(2));
     });
 
@@ -318,18 +292,16 @@ describe("handed props (jsx)", () => {
       ].join("\n"), "foul", "tackle")).toEqual(linked(2));
     });
 
-    it("does not link a namesake whose key a later member writes another value under", async () => {
-      expect(await helper([
+    it("states nothing for a member a later one of its key replaces", async () => {
+      const { analyses } = await linksOf({ "src/club.js": [
         "export function final({ tally, ...rest }) {",
         "  function report() { return 1; }",
-        "  report();",
         "  return board({ ...rest, ...{ report }, report: tally });",
         "}",
-        "function board({ report }) {",
-        "  return report();",
-        "}",
         "",
-      ].join("\n"), "board", "report")).toEqual([]);
+      ].join("\n") });
+      const copies = analyses[0]!.functions.find((f) => f.name === "final")!.valueFlow!.filter((f) => f.kind === "copy" && f.to.member === "report");
+      expect(copies).toEqual([expect.objectContaining({ from: { name: "tally" } })]);
     });
   });
 
@@ -358,6 +330,41 @@ describe("handed props (jsx)", () => {
 
     it("does not link a local copied from another parameter", async () => {
       expect(await season(["  report();", "  const go = tally;", "  return <Board report={go} ready={ready} />;"], "tally, ready")).toEqual([]);
+    });
+
+    it("links a helper a destructured parameter falls back to, by an assignment or a default", async () => {
+      for (const fallback of ["  if (!tally) tally = report;", "  tally = tally || report;", "  tally ||= report;", "  tally ??= report;", "  [tally] = [report];", "  function reset() { tally = report; }\n  reset();", "  for (tally of [report]) ready();"]) {
+        expect((await season([fallback, "  return <Board report={tally} />;"]))[0], fallback).toMatchObject({ targetLine: 2, confidence: "INFERRED" });
+      }
+      expect(await season(["  const Row = ({ go = report }) => <Board report={go} />;", "  return <Row go={tally} />;"])).toEqual(linked);
+    });
+
+    it("links a helper handed to a component another name of a function's body runs", async () => {
+      for (const body of [
+        ["  const View = ready ? Board : Other;", "  return <><Board report={tally} /><View report={report} /></>;"],
+        ["  const View = Board;", "  return <><Board report={tally} /><View report={report} /></>;"],
+        ["  return <><Board report={tally} /><List row={Board} report={report} /></>;"],
+        ["  return [<Board report={tally} />, createElement(Board, { report })];"],
+        ["  const views = [Board];", "  return [<Board report={tally} />, ready(views, { report })];"],
+      ]) expect(await season(body), body.join(" ")).toEqual(linked);
+    });
+
+    it("links a helper handed inside a callback that calls it", async () => {
+      expect(await season(["  report();", "  return <Board report={ready ? tally : () => report()} />;"])).toEqual(linked);
+      expect(await season(["  const go = () => report();", "  return <><Board report={tally} /><Board report={go} /></>;"])).toEqual(linked);
+    });
+
+    it("links a helper a destructured parameter of its name hands to a plain one", async () => {
+      const { links } = await linksOf({ "src/derby.js": [
+        "export function derby(tally) {",
+        "  function report() { return 1; }",
+        "  return half({ report, tally });",
+        "}",
+        "function half({ report, tally }) { return full(report, tally); }",
+        "function full(report) { return report(); }",
+        "",
+      ].join("\n") });
+      expect(from(links, "full", "report")).toEqual([expect.objectContaining({ targetLine: 2, confidence: "INFERRED" })]);
     });
 
     it("links a helper handed through a component another name runs (memo)", async () => {

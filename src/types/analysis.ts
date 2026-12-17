@@ -1472,18 +1472,13 @@ export type ValueFlowFact =
   /** `to` holds the function named `fn` as written (`save`, `this.save`, `Club::save`, a held pseudo-name). */
   | { kind: "seed"; to: ValueCell; fn: string; line: number; lambda?: string; within?: string[] }
   /** `to` is assigned what `from` holds. */
-  /**
-   * `partial`: the facts do not state all `to` may hold (`ready ? tally : debounce(report)`, or a member a later spread
-   * may replace, `{ report: fallback, ...handlers }`), so the copy is no evidence that `to` holds nothing else.
-   */
-  | { kind: "copy"; from: ValueCell; to: ValueCell; line: number; lambda?: string; ifFnType?: string; partial?: true }
+  | { kind: "copy"; from: ValueCell; to: ValueCell; line: number; lambda?: string; ifFnType?: string }
   /**
    * `from` is passed as written argument `index` (0-based) of the call; `name` instead says which formal a named
    * argument (`Btn(onPressed: save)`) binds, `index` then being unused (-1). `elements`: the argument is a list or map
-   * whose element cell (`from` + `[]`) the callee's formal receives too (PHP, Ruby). `partial`: the call, or
-   * another of its name on the line, also hands a value no fact states (a spread, a call, a function written in place).
+   * whose element cell (`from` + `[]`) the callee's formal receives too (PHP, Ruby).
    */
-  | { kind: "arg"; call: string; line: number; index: number; from: ValueCell; name?: string; elements?: true; partial?: true }
+  | { kind: "arg"; call: string; line: number; index: number; from: ValueCell; name?: string; elements?: true }
   /** `to` receives what the call returns. */
   | { kind: "result"; call: string; line: number; to: ValueCell }
   /** The function returns what `from` holds. */
@@ -2300,6 +2295,13 @@ export interface FunctionInfo {
    * (Scala).
    */
   localTo?: { line: number; endLine: number; column: number; endColumn: number };
+  /**
+   * Declared in another function whose every mention of its name is a call that function's own body makes (`function
+   * report() {} report();`): never stored, returned, handed on, assigned, or called from a callback that may itself be
+   * handed on, so no parameter or prop of any function holds it. Stated only where another function of the file binds
+   * the name as a parameter (or a member a parameter takes apart). JavaScript/TypeScript; absent where not known.
+   */
+  onlyCalled?: true;
   /** The first sentence of its doc comment or docstring, capped (core/doc-comments.ts). Absent when it has none. */
   doc?: string;
   /** The type aliases (`using Al = Second;`, `typedef Second Al;`) the body declares, as `FileAnalysis.typeAliases` spells them: in this function a name that is one stands for its type, never for a class of the project it happens to share a name with. */

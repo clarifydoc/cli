@@ -519,6 +519,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   type Base = { kind: "local"; key: string } | { kind: "module"; file: string; name: string; namespace?: boolean };
   const baseOf = (s: Scope, name: string): Base | null => {
     if (boundNames(s).has(name)) return { kind: "local", key: `L\0${s.file}\0${cellSymOf(s)}\0${name}` };
+    // A one-use cell (a tag's attributes) is its own function's: no other scope is searched for it.
+    if (name.startsWith("<arg@")) return null;
     const outer = enclosingBinder(s, name);
     if (outer) return { kind: "local", key: `L\0${outer.file}\0${cellSymOf(outer)}\0${name}` };
     const imported = host.importedBinding(s.file, name);

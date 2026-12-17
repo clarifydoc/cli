@@ -35,6 +35,7 @@ import { testCaseFunctions } from "./test-cases.js";
 import { heldFunctionNodes } from "./held-functions.js";
 import { angularMember, injectedTypes, readAngularFacts } from "./angularjs.js";
 import { fieldValueFlow, valueFlowOf } from "./value-flow.js";
+import { markOnlyCalled } from "./only-called.js";
 import { memberEffectsOf, withJsDocThrows } from "./member-effects.js";
 import { contractHandlerObjects } from "./contract-handlers.js";
 import { HOOK_NAME, VUE_MACROS } from "./vue-macros.js";
@@ -2339,6 +2340,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
         }
       }
     }
+    markOnlyCalled(tree.rootNode, functions);
     return functions;
   }
 

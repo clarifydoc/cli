@@ -161,9 +161,6 @@ function lastWrites(parts: readonly Node[]): Array<{ keys: Set<string>; replacea
   return out;
 }
 
-/** Expressions that stand for data, never a function. */
-const DATA_VALUES: ReadonlySet<string> = new Set(["string", "template_string", "number", "true", "false", "null", "undefined", "regex", "unary_expression", "comment"]);
-
 /** An index as a key: `["save"]` → `save`, anything else → null (any element). */
 function indexKey(index: Node | null): string | null {
   return index?.type === "string" ? keyOf(index) : null;
@@ -340,20 +337,13 @@ class Flow {
   private readonly formals: Set<string>;
   /**
    * The names the function's own destructuring formals bind (`function Table({ report })`): a value handed in, read as
-   * that cell where it is handed on as an argument (`handing`), never as a namesake function there. Not `names`: a call
-   * of one is no invoke of a cell the facts follow, and a local it is copied into stays as unwritten as before.
+   * that cell where it is handed on as an argument (`handing`). In a call's arguments a function of the file it shares its
+   * name with is stated beside it, the linker saying whether that inner function may be what it was handed; in a tag never.
+   * Not `names`: a call of one is no invoke of a cell the facts follow, and a local it is copied into stays as unwritten as before.
    */
   private readonly destructured: Set<string>;
-  /** Above zero while the walk reads what a call or a tag is handed (its arguments, a literal argument's members, the attributes). */
-  private handing = 0;
-  /** Cells another value than the facts state may sit in (`leaveOpen`), as `name\0member`: the copies into them are `partial`. */
-  private readonly open = new Set<string>();
-  /** The calls handing a value no fact states, as `line\0name` (two calls of one name on a line are one to the facts). */
-  private readonly handsMore = new Set<string>();
-  /** The arguments no fact states, on an empty cell: kept only beside a stated one of the same call name, line and index (`prune`). */
-  private readonly silent: Array<Extract<ValueFlowFact, { kind: "arg" }>> = [];
-  /** The one-use cells of the objects written in place as an argument or a tag: what core reads their members' evidence from. */
-  private readonly written = new Set<string>();
+  /** What the walk is reading the handed values of: a call (its arguments, a literal argument's members) or a tag (its attributes). */
+  private handing: "call" | "tag" | null = null;
   private readonly known: ReadonlySet<string>;
 
   constructor(
@@ -589,7 +579,10 @@ class Flow {
           if (this.root && !this.iterNames.has(n.text) && this.boundBelowRoot(n)) return [];
           return [{ cell: { name: n.text } }];
         }
-        if (this.handing > 0 && this.destructured.has(n.text) && !(this.root && this.boundBelowRoot(n))) return [{ cell: { name: n.text } }];
+        if (this.handing && this.destructured.has(n.text) && !(this.root && this.boundBelowRoot(n))) {
+          const namesake = this.handing === "call" && this.known.has(n.text) && !callbackParameterAt(n, n.text);
+          return [{ cell: { name: n.text }, ...(namesake ? { fn: n.text } : {}) }];
+        }
         // A parameter of a function expression nested in the walked scope (`this.run = function (score) {…}`), or of a callback the
         // walked function is written in (`function (e, t) { function o() { de(t); } }`), is a value handed in, never the module function
         // of that name. (A parameter of a function that is a symbol of its own is read by the linker's enclosing scopes.)
@@ -636,47 +629,9 @@ class Flow {
     }
   }
 
-  /** `to` holds what `value` stands for; left open where the facts do not state all of it. */
-  private emitStated(to: ValueCell, value: Node | null, line: number): void {
-    this.emitRefs(to, this.refsOf(value), line);
-    if (!this.states(value)) this.leaveOpen(to);
-  }
-
-  /** Marks a local, or a member of an object handed on, as one that may hold a value no fact states. */
-  private leaveOpen(to: ValueCell): void {
-    if (this.atModule || to.module || to.name.startsWith("<arg@") !== (to.member !== undefined) || to.name.startsWith("<return@")) return;
-    this.open.add(`${to.name}\0${to.member ?? ""}`);
-  }
-
   /** Whether `name` reads as a value a destructuring formal binds (`destructured`), no local of the walk. */
   private takenApart(name: string): boolean {
     return this.destructured.has(name) && !this.names.has(name);
-  }
-
-  /** Whether the cells `refsOf` reads from an expression are all it can stand for, data aside (`ready ? report : debounce(report)` is not). */
-  private states(node: Node | null | undefined, depth = 0): boolean {
-    const n = unwrap(node);
-    if (!n || DATA_VALUES.has(n.type)) return true;
-    if (depth > 2) return false;
-    switch (n.type) {
-      case "identifier": if (NOT_VALUES.has(n.text)) return true; break;
-      case "ternary_expression":
-        return this.states(n.childForFieldName("consequence"), depth + 1) && this.states(n.childForFieldName("alternative"), depth + 1);
-      case "binary_expression": {
-        const op = n.childForFieldName("operator")?.text;
-        if (op === "||" || op === "??") return this.states(n.childForFieldName("left"), depth + 1) && this.states(n.childForFieldName("right"), depth + 1);
-        return op === "&&" ? this.states(n.childForFieldName("right"), depth + 1) : true;
-      }
-      case "object":
-        return n.namedChildren.every((m) => {
-          if (m.type === "comment") return true;
-          if (m.type === "shorthand_property_identifier") return this.states(m, depth + 1);
-          if (m.type === "pair") return this.states(m.childForFieldName("value"), depth + 1);
-          return m.type === "spread_element" && writtenKeys(m) !== null && this.states(m.namedChild(0), depth + 1);
-        });
-    }
-    const refs = this.refsOf(n, depth);
-    return refs.length > 0 && refs.every((r) => r.cell !== undefined);
   }
 
   /** The members of an object literal spread into the object `to` (`{ tally, ...{ report } }`), those under `keys` only, by key alone. */
@@ -714,15 +669,14 @@ class Flow {
       const last = lastWrites(parts);
       for (let i = 0; i < parts.length; i++) {
         const m = parts[i]!;
-        const { keys, replaceable } = last[i]!;
-        // A later member or spread literal may replace the value: what was written stays stated, as one value the member may hold.
-        if (replaceable) for (const k of keys) this.leaveOpen(subOf(to, k));
+        // A spread or a computed key further on may replace the value: what was written stays stated, as one value the member may hold.
+        const { keys } = last[i]!;
         if (m.type === "spread_element") {
           const literal = unwrap(m.namedChild(0));
           if (literal?.type === "object" && keys.size > 0) this.spreadLiteral(to, literal, keys, m.startPosition.row + 1, depth + 1);
         } else if (m.type === "shorthand_property_identifier") {
           if (!keys.has(m.text)) continue;
-          this.emitStated(subOf(to, m.text), m, line);
+          this.emitRefs(subOf(to, m.text), this.refsOf(m), line);
           this.emitRefs(elementOf(to), this.refsOf(m), line);
         } else if (m.type === "pair") {
           const key = keyOf(m.childForFieldName("key"));
@@ -734,8 +688,9 @@ class Flow {
             // `kit[kind].run()`: an element of the object is any of its members, so a computed key reads them all.
             this.assignTo(elementOf(to), inner, m.startPosition.row + 1, depth + 1);
           }
-          if (key) this.emitStated(subOf(to, key), held, m.startPosition.row + 1);
-          this.emitRefs(elementOf(to), this.refsOf(held), m.startPosition.row + 1);
+          const refs = this.refsOf(held);
+          if (key) this.emitRefs(subOf(to, key), refs, m.startPosition.row + 1);
+          this.emitRefs(elementOf(to), refs, m.startPosition.row + 1);
         }
       }
       return;
@@ -773,10 +728,9 @@ class Flow {
       }
       const name = this.callName(call);
       if (name) this.facts.push({ kind: "result", call: name, line: call.startPosition.row + 1, to });
-      else this.leaveOpen(to);
       return;
     }
-    this.emitStated(to, v, line);
+    this.emitRefs(to, this.refsOf(v), line);
   }
 
   /** The first argument of a `reactive(…)`-style call, when it is an object literal or a name the function holds: the value the result stands for. */
@@ -844,8 +798,7 @@ class Flow {
    * on a one-use `<arg@L#n>` cell as a literal argument's are. An attribute writes its key only, no element cell: props are
    * read by key. The last value written under a key is the prop (`lastWrites`, as in an object literal): an attribute or a spread
    * literal's member replaces what an earlier one wrote, and a spread of anything else (`{...rest}`) may replace every key written
-   * before it, so those state nothing. Nothing is stated for a tag whose values hold nothing. The argument is `partial` where the
-   * tag hands something no fact states (such a spread, a call, a function written in place, children).
+   * before it, so those state nothing. Nothing is stated for a tag whose values hold nothing.
    */
   private jsxElement(node: Node): void {
     const tag = node.childForFieldName("name");
@@ -856,32 +809,22 @@ class Flow {
     const mark = this.facts.length;
     const parts = node.namedChildren;
     const last = lastWrites(parts);
-    let partial = node.parent?.type === "jsx_element" && node.parent.namedChildren.some((c) => c.type === "jsx_element" || c.type === "jsx_self_closing_element" || (c.type === "jsx_expression" && !this.states(c.namedChild(0))));
-    this.handing++;
+    this.handing = "tag";
     for (let i = 0; i < parts.length; i++) {
       const a = parts[i]!;
       const { keys, replaceable } = last[i]!;
       const line = a.startPosition.row + 1;
       if (a.type === "jsx_attribute") {
         const value = a.namedChild(1);
-        const held = value?.type === "jsx_expression" ? value.namedChild(0) : value;
-        // An object as an attribute's value (`helpers={{ report }}`) states none of its members.
-        if (unwrap(held)?.type === "object" || !this.states(held)) partial = true;
-        if (!replaceable && value?.type === "jsx_expression") for (const key of keys) this.emitStated(subOf(tmp, key), held, line);
+        if (!replaceable && value?.type === "jsx_expression") for (const key of keys) this.emitRefs(subOf(tmp, key), this.refsOf(value.namedChild(0)), line);
       } else if (a.type === "jsx_expression") {
         const literal = unwrap(a.namedChild(0)?.namedChild(0));
-        if (writtenKeys(a) === null || !this.states(literal)) partial = true;
         if (!replaceable && keys.size > 0 && literal) this.spreadLiteral(tmp, literal, keys, line, 0);
       }
     }
-    this.handing--;
-    if (partial) this.handsMore.add(`${line}\0${name}`);
-    if (this.facts.length === mark) {
-      if (partial) this.silent.push({ kind: "arg", call: name, line, index: 0, from: { name: `<arg@${line}#?>` } });
-      return;
-    }
+    this.handing = null;
+    if (this.facts.length === mark) return;
     this.tmp++;
-    this.written.add(tmp.name);
     this.facts.push({ kind: "arg", call: name, line, index: 0, from: tmp });
   }
 
@@ -920,34 +863,24 @@ class Flow {
     // `kickoff.call(this, match)`: the receiver is no argument, and an `apply` list states none.
     const given = name && args ? receivedArguments(node) : null;
     if (name && given) {
-      this.handing++;
+      this.handing = "call";
       let index = 0;
       for (const a of given) {
         const at = index++;
-        const silent = !this.states(a);
-        if (silent) this.handsMore.add(`${line}\0${name}`);
-        const nothing = (): void => void (silent && this.silent.push({ kind: "arg", call: name, line, index: at, from: { name: `<arg@${line}#?>` } }));
-        if (a.type === "spread_element") {
-          nothing();
-          continue;
-        }
+        if (a.type === "spread_element") continue;
         const literal = unwrap(a);
         if (literal?.type === "object") {
           const held = this.literalArg(literal, line, at === 0 ? this.typeArgumentOf(node) : undefined);
-          if (held) {
-            this.written.add(held.name);
-            this.facts.push({ kind: "arg", call: name, line, index: at, from: held });
-          } else nothing();
+          if (held) this.facts.push({ kind: "arg", call: name, line, index: at, from: held });
           continue;
         }
         // Beside another value (`ready ? score : tally`) a destructured name adds nothing the facts could follow.
         const refs = this.refsOf(a);
-        const others = refs.filter((r) => !r.cell || r.cell.member !== undefined || !this.takenApart(r.cell.name));
+        const others = refs.filter((r) => r.fn !== undefined || !r.cell || r.cell.member !== undefined || !this.takenApart(r.cell.name));
         const cell = this.cellFor(others.length > 0 ? others : refs, "arg", line);
         if (cell) this.facts.push({ kind: "arg", call: name, line, index: at, from: cell });
-        else nothing();
       }
-      this.handing--;
+      this.handing = null;
     }
 
     // The invoke: a call that runs a held value.
@@ -1041,19 +974,10 @@ class Flow {
       const name = !c.name.startsWith("<") && c.name.includes(".") ? c.name.slice(0, c.name.indexOf(".")) : c.name;
       return name === "this" || name.startsWith("<") || this.readRoots.has(name) || this.formals.has(name) || this.destructured.has(name) || dest.has(name) || this.known.has(name) || (this.moduleView?.names.has(name) ?? false);
     };
-    // A value dropped here is one its place may hold and no fact states.
-    const unread = new Set<string>();
     let facts = this.facts.filter((f) => {
       switch (f.kind) {
-        case "copy":
-          if (f.from === LITERAL || readable(f.from)) return true;
-          this.leaveOpen(f.to);
-          if (this.written.has(f.to.name)) unread.add(f.to.name);
-          return false;
-        case "arg":
-          if (readable(f.from)) return true;
-          this.handsMore.add(`${f.line}\0${f.call}`);
-          return false;
+        case "copy": return f.from === LITERAL || readable(f.from);
+        case "arg": return readable(f.from);
         case "return": return readable(f.from);
         case "invoke": return readable(f.cell) || (this.moduleView?.written.has(f.cell.name) ?? false);
         default: return true;
@@ -1073,15 +997,7 @@ class Flow {
       return true;
     });
     this.facts.length = 0;
-    for (const f of facts) {
-      if (f.kind === "copy" && f.from !== LITERAL && this.open.has(`${f.to.name}\0${f.to.member ?? ""}`)) this.facts.push({ ...f, partial: true });
-      // Only where core weighs the argument as evidence: an object written in place, a name a destructuring formal binds.
-      else if (f.kind === "arg" && (this.written.has(f.from.name) || this.takenApart(f.from.name)) && (unread.has(f.from.name) || this.handsMore.has(`${f.line}\0${f.call}`))) this.facts.push({ ...f, partial: true });
-      else this.facts.push(f);
-    }
-    if (this.silent.length === 0) return;
-    const weighed = new Set(facts.flatMap((f) => (f.kind === "arg" && (this.written.has(f.from.name) || this.takenApart(f.from.name)) ? [`${f.line}\0${f.call}\0${f.index}`] : [])));
-    for (const f of this.silent) if (weighed.has(`${f.line}\0${f.call}\0${f.index}`)) this.facts.push(f);
+    this.facts.push(...facts);
   }
 
   /** Names the module-level walk's file calls or indexes (a module-level result is only worth stating when something runs it). */
