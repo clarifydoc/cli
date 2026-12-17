@@ -891,6 +891,12 @@ export interface FileAnalysis {
    */
   httpClientBases?: Record<string, string>;
   /**
+   * Clients this file does not declare but gives another base, or replaces (`ApiService.dio.options.baseUrl = url` in
+   * the app's start): `ApiService.dio`, a variable's bare name, or `.dio` when the object holding it is not known.
+   * The base such a client was built with (`httpClientBases`, `httpClientRegistrations`) is not the one its calls use.
+   */
+  httpClientRebases?: string[];
+  /**
    * The HTTP servers this file starts and the port each listens on (`app.listen(4142)`), when its language states
    * them (`LanguagePluginManifest.statesServerListens`). A port read from the environment, a flag or anything but a
    * literal is open (`port` absent). Call origins read it: a loopback request to a literal port no server of a

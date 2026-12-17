@@ -112,6 +112,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   localTypes: "optional",
   packageClause: "optional",
   httpClientBases: "optional",
+  httpClientRebases: "optional",
   serverListens: "optional",
   projectGlobals: "optional",
   implicitMembers: "optional",

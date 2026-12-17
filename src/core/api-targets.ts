@@ -10,6 +10,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { buildWrapperIndex } from "./wrapper-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { importBinding, importsAtLine } from "./import-scope.js";
+import { LOCAL_MACHINE } from "./url-values.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 
@@ -78,7 +79,7 @@ function isCodeText(url: string): boolean {
 }
 
 /** A server on this machine: a loopback host. */
-const LOOPBACK_ORIGIN = /^(?:https?|wss?):\/\/(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?=\/|$)/i;
+const LOOPBACK_ORIGIN = new RegExp(String.raw`^(?:https?|wss?):\/\/(?:${LOCAL_MACHINE})(?::\d+)?(?=\/|$)`, "i");
 /** A host the source leaves as a hole (`http://${IP}:5000`, a websocket's `//${host}`): some server, not stated which. */
 const HOLE_HOST_ORIGIN = /^(?:(?:https?|wss?):)?\/\/[^/]*\$\{[^/]*?(?=\/|$)/i;
 const RELATIVE_PATH = /^[A-Za-z0-9_.~-]+(?:[/?#]|$)/;

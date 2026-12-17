@@ -1,39 +1,87 @@
 import type { DataSourceInfo, FileAnalysis } from "../types/analysis.js";
 import type { ImportIndex } from "./import-index.js";
+import { isTestFile } from "./test-file-detector.js";
+
+/** The class of a class-qualified client (`ApiService` of `ApiService.dio`), or null for a plain variable's. */
+const ownerOf = (client: string): string | null => (client.indexOf(".") > 0 ? client.slice(0, client.indexOf(".")) : null);
+
+/** The clients a file states a base for. */
+const statedClients = (a: FileAnalysis): string[] => [
+  ...Object.keys(a.httpClientBases ?? {}),
+  ...(a.httpClientRegistrations ?? []).map((r) => r.client),
+];
+
+/**
+ * Whether the base `file` states for `client` is replaced by another file of its sub-project
+ * (`FileAnalysis.httpClientRebases`; a test's own base says nothing about the program's). A class's clients go
+ * together: a getter hands on the field that states the base, and the write names only one of the two. A class that no
+ * file of the writing sub-project states a client of is one of another sub-project.
+ */
+export function rebasedClients(analyses: readonly FileAnalysis[]): (file: string, client: string) => boolean {
+  /** What is written → the sub-projects writing it. */
+  const writes = new Map<string, Set<string | undefined>>();
+  for (const a of analyses) {
+    if (!a.httpClientRebases?.length || isTestFile(a.filePath, a.language)) continue;
+    for (const w of a.httpClientRebases) (writes.get(w) ?? writes.set(w, new Set()).get(w)!).add(a.projectId);
+  }
+  if (writes.size === 0) return () => false;
+  const stating = new Map<string, Set<string | undefined>>();
+  for (const a of analyses) {
+    for (const c of statedClients(a)) {
+      const owner = ownerOf(c);
+      if (owner) (stating.get(owner) ?? stating.set(owner, new Set()).get(owner)!).add(a.projectId);
+    }
+  }
+  /** File → its classes and variables whose base is replaced. */
+  const replaced = new Map<string, Set<string>>();
+  for (const a of analyses) {
+    const hit = new Set<string>();
+    for (const c of statedClients(a)) {
+      const owner = ownerOf(c);
+      const member = `.${c.slice(c.indexOf(".") + 1)}`;
+      const named = [...(writes.get(c) ?? [])].some((p) => p === a.projectId || (owner !== null && !stating.get(owner)!.has(p)));
+      if (named || (owner !== null && writes.get(member)?.has(a.projectId))) hit.add(owner ?? c);
+    }
+    if (hit.size > 0) replaced.set(a.filePath, hit);
+  }
+  return (file, client) => replaced.get(file)?.has(ownerOf(client) ?? client) ?? false;
+}
 
 /**
  * The file stating the client a qualified name (`ApiService.dio`, a class's member) means, seen from `file`: its own
- * when it declares the class, else the one file of its sub-project that does. A class two files of the sub-project
- * declare names no client, whichever of them states a base.
+ * when it declares the class, else the one file of its sub-project and language that does; a class a test declares
+ * (a fake) counts only for tests, or where nothing else declares it. A class two files declare names no client,
+ * whichever of them states a base.
  */
 export function qualifiedClientFiles(analyses: readonly FileAnalysis[]): (file: string, client: string) => string | null {
-  const heads = new Set<string>();
-  for (const a of analyses) {
-    for (const c of [...Object.keys(a.httpClientBases ?? {}), ...(a.httpClientRegistrations ?? []).map((r) => r.client)]) {
-      const dot = c.indexOf(".");
-      if (dot > 0) heads.add(c.slice(0, dot));
-    }
+  const owners = new Set<string>();
+  for (const a of analyses) for (const c of statedClients(a)) {
+    const owner = ownerOf(c);
+    if (owner) owners.add(owner);
   }
-  if (heads.size === 0) return () => null;
-  const projectOf = new Map<string, string | undefined>();
-  /** Sub-project and class → the files declaring it. */
-  const files = new Map<string, Set<string>>();
-  const keyOf = (project: string | undefined, cls: string) => JSON.stringify([project ?? "", cls]);
+  if (owners.size === 0) return () => null;
+  const byFile = new Map<string, FileAnalysis>();
+  /** Sub-project, language and class → the files declaring it, each with whether it is a test. */
+  const files = new Map<string, Map<string, boolean>>();
+  const keyOf = (a: FileAnalysis, cls: string) => JSON.stringify([a.projectId ?? "", a.language, cls]);
   for (const a of analyses) {
-    projectOf.set(a.filePath, a.projectId);
+    byFile.set(a.filePath, a);
     for (const c of a.classes) {
-      if (!heads.has(c.name)) continue;
-      const key = keyOf(a.projectId, c.name);
-      (files.get(key) ?? files.set(key, new Set()).get(key)!).add(a.filePath);
+      if (!owners.has(c.name)) continue;
+      const key = keyOf(a, c.name);
+      (files.get(key) ?? files.set(key, new Map()).get(key)!).set(a.filePath, isTestFile(a.filePath, a.language));
     }
   }
   return (file, client) => {
-    const dot = client.indexOf(".");
-    if (dot <= 0) return null;
-    const declaring = files.get(keyOf(projectOf.get(file), client.slice(0, dot)));
+    const from = byFile.get(file);
+    const owner = ownerOf(client);
+    const declaring = from && owner ? files.get(keyOf(from, owner)) : undefined;
     if (!declaring) return null;
     if (declaring.has(file)) return file;
-    return declaring.size === 1 ? [...declaring][0]! : null;
+    const all = [...declaring];
+    const program = isTestFile(file, from!.language) ? all : all.filter(([, test]) => !test);
+    const pool = program.length > 0 ? program : all;
+    return pool.length === 1 ? pool[0]![0] : null;
   };
 }
 
@@ -46,8 +94,9 @@ export function qualifiedClientFiles(analyses: readonly FileAnalysis[]): (file: 
  * serving `/users` appeared, it bound the call to the wrong backend. The
  * client's base is a stated fact (`FileAnalysis.httpClientBases`, in the
  * calling file, the one `client` is imported from, or the one declaring the
- * class a qualified `ApiService.dio` names), so it is applied before the join. A target that is not app-relative (`https://…`) or already
- * carries the base is left alone.
+ * class a qualified `ApiService.dio` names), so it is applied before the join —
+ * unless another file replaces it. A target that is not app-relative
+ * (`https://…`) or already carries the base is left alone.
  *
  * Mutates the aggregated api-call rows in place; returns how many changed.
  */
@@ -61,11 +110,12 @@ export function applyHttpClientBases(
   if (bases.size === 0) return 0;
 
   const qualified = qualifiedClientFiles(analyses);
+  const rebased = rebasedClients(analyses);
   const baseFor = (file: string, client: string): string | null => {
     const own = bases.get(file)?.[client];
-    if (own !== undefined) return own;
+    if (own !== undefined) return rebased(file, client) ? null : own;
     const declaring = qualified(file, client);
-    if (declaring) return bases.get(declaring)?.[client] ?? null;
+    if (declaring) return rebased(declaring, client) ? null : bases.get(declaring)?.[client] ?? null;
     const from = importIndex.localFor(file, client);
     if (!from) return null;
     const theirs = bases.get(from);

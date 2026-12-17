@@ -33,6 +33,7 @@ describe("splitUnknownBase", () => {
 
   it("drops a loopback origin — a server on this machine, named by its port — but leaves another host's URL alone", () => {
     expect(splitUnknownBase("http://localhost:5000/api/series")).toEqual({ target: "/api/series", origin: "http://localhost:5000" });
+    expect(splitUnknownBase("http://10.0.2.2:5000/api/series")).toEqual({ target: "/api/series", origin: "http://10.0.2.2:5000" });
     expect(splitUnknownBase("https://api.github.com/repos")).toBeNull();
   });
 

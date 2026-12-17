@@ -12,9 +12,9 @@ import { serviceForLoopbackPort, serviceOfHost } from "./external-services.js";
 import type { ImportIndex } from "../types/project.js";
 import type { ProjectConfigValue } from "./config-values.js";
 import { manifestFor, serviceConfigFor } from "../extractors/registry.js";
-import { isLoopbackHost, parseAddress, urlValue } from "./url-values.js";
+import { isLoopbackHost, isPrivateNetworkHost, parseAddress, urlValue } from "./url-values.js";
 import { resolveHost } from "./service-addresses.js";
-import { qualifiedClientFiles } from "./http-client-bases.js";
+import { qualifiedClientFiles, rebasedClients } from "./http-client-bases.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 type Evidence = CallOrigin["evidence"][number];
@@ -37,7 +37,8 @@ type Evidence = CallOrigin["evidence"][number];
  *
  * A project is named only when every value that resolves names the same one;
  * values naming two projects decide nothing (AMBIGUOUS). A host no project
- * answers to is `external`.
+ * answers to is `external`; a private network address a client's base spells
+ * out (`192.168.1.20`) is not: its port names the project, or it stays unnamed.
  *
  * Then forwarding: a request arriving at a project that declares a matching
  * rule — a frontend's dev proxy (for a call that states no base and so goes
@@ -98,6 +99,7 @@ export function resolveCallOrigins(input: {
   }
 
   const qualified = qualifiedClientFiles(analyses);
+  const rebased = rebasedClients(analyses);
   /** The registration a call's client names — one base, or none. */
   const registrationOf = (call: ApiCall, project: string): { base: CallBaseRef; evidence: Evidence } | null => {
     if (call.baseRef?.kind === "client") {
@@ -125,7 +127,7 @@ export function resolveCallOrigins(input: {
       if (regs.length === 0 && theirs.length === 1) regs = theirs;
       file = from;
     }
-    if (regs.length !== 1) return null;
+    if (regs.length !== 1 || rebased(file, regs[0]!.client)) return null;
     return { base: regs[0]!.base, evidence: { step: "client", detail: call.client, file, line: regs[0]!.line } };
   };
 
@@ -218,12 +220,21 @@ export function resolveCallOrigins(input: {
     /** Hosts several projects answer to: they name none, and veto the rest. */
     let shared = false;
     let unknownLoopback: string | undefined;
+    /** A private address the code spells out: a machine nearby, known by its port at most. */
+    let nearby: { host: string; path: string } | undefined;
+    const spelled = found.ref.kind === "literal" && !!call.target?.startsWith("/");
     for (const v of values) {
       evidence.push(v.evidence);
       const addr = parseAddress(v.value);
       if (!addr) continue;
       const hostLabel = isLoopbackHost(addr.host) ? `localhost:${addr.port ?? ""}` : addr.host;
-      const r = resolveHost(addresses, addr.host, addr.port);
+      let r = resolveHost(addresses, addr.host, addr.port);
+      if (r.kind === "unknown" && spelled && !isLoopbackHost(addr.host) && isPrivateNetworkHost(addr.host)) {
+        // `http://192.168.1.20:3000`, a client's base while the server runs on a machine of the same network: the port says which.
+        nearby = { host: `${addr.host}:${addr.port ?? ""}`, path: addr.path };
+        r = resolveHost(addresses, "localhost", addr.port);
+        if (r.kind === "unknown") continue;
+      }
       if (r.kind === "project") {
         const prev = projects.get(r.project);
         // A service name reads better than `localhost:5102` for the same project.
@@ -256,7 +267,7 @@ export function resolveCallOrigins(input: {
       if (call.target) call.target = rebase(call.target, hit.path);
       if (call.targetAlternatives) call.targetAlternatives = call.targetAlternatives.map((t) => rebase(t, hit.path));
       delete call.baseExpr;
-      return { baseRef: found.ref, host: hit.host, project, confidence: clean && !allFallback && !found.assumed ? "EXTRACTED" : "INFERRED", evidence };
+      return { baseRef: found.ref, host: hit.host, project, confidence: clean && !allFallback && !found.assumed && !nearby ? "EXTRACTED" : "INFERRED", evidence };
     }
     if (projects.size > 1 || shared) return { baseRef: found.ref, confidence: "AMBIGUOUS", evidence };
     // A discovery name no project here registers under: a service elsewhere, never a third party.
@@ -275,6 +286,12 @@ export function resolveCallOrigins(input: {
         delete call.baseExpr;
       }
       return { baseRef: found.ref, host: hit.host, external: true, confidence: allFallback ? "INFERRED" : "EXTRACTED", evidence };
+    }
+    if (nearby) {
+      // Not a system of its own, and not named: the path is whole, the routes here stay candidates.
+      call.target = rebase(call.target!, nearby.path);
+      delete call.baseExpr;
+      return { baseRef: found.ref, host: nearby.host, confidence: "INFERRED", evidence };
     }
     return { baseRef: found.ref, ...(unknownLoopback ? { host: unknownLoopback } : {}), confidence: "INFERRED", evidence };
   };

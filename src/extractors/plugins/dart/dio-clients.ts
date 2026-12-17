@@ -1,7 +1,7 @@
 import type { CallBaseRef, HttpClientRegistration } from "../../../types/analysis.js";
-import { escapeRegex } from "../shared/path-utils.js";
-import { blankStringAwareComments, callArgsAt, lineIndex, lineStarts, matchingBracket } from "../shared/text-scan.js";
+import { blankStringAwareComments, lineIndex } from "../shared/text-scan.js";
 import { dartUrlExpr } from "./request-wrappers.js";
+import { dartScopes, type DartChain, type DartClass, type DartDecl, type DartScopes } from "./scopes.js";
 
 /**
  * Dio clients a file builds with a base URL — `final Dio _dio = Dio(BaseOptions(baseUrl: 'http://league-api:8080/api/v2'))`,
@@ -9,33 +9,53 @@ import { dartUrlExpr } from "./request-wrappers.js";
  * Dio puts the base in front of the path a request names, so `_dio.get('/clubs')` asks for `/api/v2/clubs`.
  *
  * Each client is keyed by what holds it: `ClubApi._dio` for a member of a class (two classes of one file each have
- * their own `_dio`), the bare name for a variable. The api-call row carries that key as its `client` only where the
- * name means that client: a member inside its class, a local in its block, and never where a parameter or another
- * declaration of the name is nearer. A getter handing the client on (`static Dio get dio => _dio;`) is the client
- * under its own name.
+ * their own `_dio`), the bare name for a variable. Every name is read by the file's scopes ([scopes.ts](scopes.ts)):
+ * the api-call row carries the key as its `client` only where the nearest declaration of the name is that client. A
+ * getter handing the client on (`static Dio get dio => _dio;`) is the client under its own name.
  *
- * Only a base the source states is recorded: a literal, a constant of the same file, or an environment value (with
- * the literal it falls back to). A client assigned twice, or whose `options` the file writes later, states none.
+ * Only a base the source states is recorded: a literal, a constant of the same file that is in scope (or named with
+ * its class), or an environment value (with the literal it falls back to). A client given a value twice, or whose
+ * options' base the file writes later — straight, in a cascade, through a getter or a variable holding it, or on an
+ * object it cannot tell — states none. A write to a client of another file is stated as a `rebase`, and core drops
+ * that client's base.
  */
 export interface DioClients {
   /** Client key → the path of its base (`FileAnalysis.httpClientBases`). */
   bases: Record<string, string>;
   registrations: HttpClientRegistration[];
-  /** The client a request at `row`/`col` (0-based) is made through, its receiver as written. */
+  /** Clients of other files this one gives another base (`FileAnalysis.httpClientRebases`). */
+  rebases: string[];
+  /** The client the request at `row`/`col` (0-based; its receiver, or the `.` of a verb on a line of its own) is made through. */
   clientAt(row: number, col: number, receiver: string): string | undefined;
 }
 
-interface Block { open: number; close: number }
-interface ClassBlock extends Block { name: string }
-interface Client { key: string; name: string; cls?: ClassBlock; scope: Block }
-
-const NONE: DioClients = { bases: {}, registrations: [], clientAt: () => undefined };
+const NONE: DioClients = { bases: {}, registrations: [], rebases: [], clientAt: () => undefined };
 const memo = new WeakMap<string[], DioClients>();
 
 export function dioClients(lines: string[]): DioClients {
   let found = memo.get(lines);
-  if (!found) memo.set(lines, (found = lines.some((l) => l.includes("BaseOptions")) ? readClients(lines) : NONE));
+  if (!found) memo.set(lines, (found = lines.some(concernsClients) ? readClients(lines) : NONE));
   return found;
+}
+
+const CLIENT_NAME = /dio|client|http|api/i;
+const MEMBER_WRITE = /\.\s*(\w+)\s*(?:\?\?)?=(?![=>])/g;
+/** The line builds a client or its options, or writes a member that can be one. */
+function concernsClients(line: string): boolean {
+  if (line.includes("BaseOptions") || line.includes("Dio(")) return true;
+  if (!line.includes("=")) return false;
+  for (const m of line.matchAll(MEMBER_WRITE)) if (m[1] === "baseUrl" || m[1] === "options" || /dio/i.test(m[1]!)) return true;
+  return false;
+}
+
+/** The file being read: its scopes, its text, and what is written to each name. */
+interface Source {
+  scopes: DartScopes;
+  raw: string;
+  /** Declaration → the first token of each value it is given after its declaration. */
+  writes: Map<DartDecl, number[]>;
+  /** Members a constructor takes from its caller. */
+  formals: Set<DartDecl>;
 }
 
 function readClients(lines: string[]): DioClients {
@@ -45,162 +65,258 @@ function readClients(lines: string[]): DioClients {
     raw.replace(/'''[\s\S]*?'''|"""[\s\S]*?"""/g, (m) => m.replace(/[^\n]/g, " ")),
     { quotes: "\"'", strings: "blank", stringsEndAtLine: true },
   );
-  const file: Block = { open: -1, close: code.length };
-  const blocks = blocksOf(code);
-  const classes = classesOf(code);
-  const classAt = (at: number) => classes.find((c) => c.open < at && at < c.close);
-  const lineAt = lineIndex(code);
+  const scopes = dartScopes(code);
+  const { text } = scopes;
+  const src: Source = { scopes, raw, writes: new Map(), formals: new Set() };
+  for (const f of scopes.formals) {
+    const d = scopes.member(f.cls, f.name);
+    if (d) src.formals.add(d);
+  }
 
-  const clients: Client[] = [];
-  const bases: Record<string, string> = {};
-  const registrations: HttpClientRegistration[] = [];
-  for (const m of code.matchAll(/(?<![\w.$])Dio\s*\(/g)) {
-    const bound = binderOf(code, m.index);
-    const option = bound && baseUrlArg(code, raw, m.index + m[0].length - 1);
-    const base = option && baseOf(option, code, raw, 0);
-    if (!bound || !base) continue;
-    const cls = classAt(m.index);
-    const block = innermost(blocks, m.index) ?? file;
-    // A declaration inside a body is that block's local; any other name in a class is the class's member.
-    const local = bound.declared && block !== file && block.open !== cls?.open;
-    if (!local && !cls && !bound.declared) continue;
-    const scope = local ? block : cls ?? file;
-    if (!settled(code, bound.name, scope)) continue;
-    const member = local ? undefined : cls;
-    const client: Client = { key: member ? `${member.name}.${bound.name}` : bound.name, name: bound.name, ...(member ? { cls: member } : {}), scope };
-    for (const c of [client, ...(member ? gettersOf(code, member, client.name) : [])]) {
-      clients.push(c);
-      if (base.path !== undefined) bases[c.key] = base.path;
-      if (base.ref) registrations.push({ client: c.key, scope: "file", base: base.ref, line: lineAt(m.index) });
+  // Each `Dio(…)` with the declaration holding it. A name the class inherits is a member of its own.
+  const inherited = new Map<DartClass, Map<string, DartDecl>>();
+  const inheritedOf = (tok: number, name: string) => {
+    const cls = scopes.classAt(tok);
+    return cls && inherited.get(cls)?.get(name);
+  };
+  const built: Array<{ tok: number; decl: DartDecl }> = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "Dio" || text[i + 1] !== "(" || text[i - 1] === ".") continue;
+    const j = text[i - 1] === "new" ? i - 2 : i - 1;
+    let decl: DartDecl | undefined;
+    if (text[j] === "=>") {
+      decl = scopes.declaredAt(j - 1);
+      if (!decl?.getter) continue;
+    } else if (text[j] === "=" || text[j] === "??=") {
+      const { names, start } = scopes.chainBefore(j);
+      const name = names[names.length - 1]!;
+      const own = names.length === 2 && names[0] === "this";
+      if (names.length !== 1 && !own) continue;
+      const cls = scopes.classAt(i);
+      decl = scopes.declaredAt(start) ?? (own ? cls && scopes.member(cls, name) : scopes.lookup(name, i));
+      if (!decl && cls && (own || !scopes.declares(name, i))) {
+        const members = inherited.get(cls) ?? inherited.set(cls, new Map()).get(cls)!;
+        decl = members.get(name) ?? { name, tok: -1, kind: "member", from: cls.open, to: cls.close, cls, fixed: false, getter: false };
+        members.set(name, decl);
+      }
+    }
+    if (decl && decl.kind !== "param") built.push({ tok: i, decl });
+  }
+
+  // What is written to which name, anywhere in the file.
+  const rebased = new Set<DartDecl>();
+  /** `Dio(…)` and `BaseOptions(…)` calls a cascade on them re-bases. */
+  const rebasedCalls = new Set<number>();
+  const optionWrites = new Set<DartDecl>();
+  /** Names of no declaration here that are re-based or replaced: `ClubApi.dio`, a variable's bare name, `.dio` of an object nobody can tell. */
+  const elsewhere = new Set<string>();
+  const exported = new Set<string>();
+  const resolve = (names: readonly string[], tok: number) => resolveChain(scopes, inheritedOf, names, tok);
+  for (let i = 1; i < text.length; i++) {
+    const plain = text[i] === "=" || text[i] === "??=";
+    if (!plain && text[i] !== "+=") continue;
+    const chain = scopes.chainBefore(i);
+    if (chain.names.length === 1 && scopes.declaredAt(chain.start)) continue;
+    const names = followed(scopes, chain);
+    const last = names.list[names.list.length - 1]!;
+    const optionsAt = last === "baseUrl" && names.list[names.list.length - 2] === "options" ? names.list.length - 2
+      : last === "options" ? names.list.length - 1 : -1;
+    if (last === "baseUrl") {
+      if (chain.call !== undefined && chain.names.length === 2) rebasedCalls.add(chain.call);
+      for (const d of resolve(names.list.slice(0, -1), names.tok).decls) optionWrites.add(d);
+    }
+    if (optionsAt > 0) {
+      if (chain.call !== undefined && optionsAt === 1) rebasedCalls.add(chain.call);
+      const target = resolve(names.list.slice(0, optionsAt), names.tok);
+      for (const d of target.decls) rebased.add(d);
+      for (const k of target.keys) {
+        elsewhere.add(k);
+        if (last === "baseUrl" || text[i + 1] === "BaseOptions" || CLIENT_NAME.test(k.slice(k.lastIndexOf(".") + 1))) exported.add(k);
+      }
+      continue;
+    }
+    if (!plain) continue;
+    const target = resolve(chain.names, i);
+    for (const d of target.decls) (src.writes.get(d) ?? src.writes.set(d, []).get(d)!).push(i + 1);
+    for (const k of target.keys) {
+      elsewhere.add(k);
+      if (CLIENT_NAME.test(last) || text[i + 1] === "Dio") exported.add(k);
     }
   }
-  if (clients.length === 0) return NONE;
+  const rebases = [...exported].sort();
+  if (built.length === 0) return rebases.length ? { ...NONE, rebases } : NONE;
+
+  const aliases = new Map<DartDecl, DartDecl[]>();
+  for (const g of scopes.getters) {
+    const to = handsOn(scopes, g);
+    for (const d of to ? resolve(to.list, to.tok).decls : []) if (d !== g) (aliases.get(d) ?? aliases.set(d, []).get(d)!).push(g);
+  }
+
+  const lineAt = lineIndex(code);
+  const clients: Array<{ decl: DartDecl; key: string; path?: string; registration?: HttpClientRegistration }> = [];
+  for (const { tok, decl } of built) {
+    const options = optionsOf(src, tok, optionWrites);
+    if (options === null || rebasedCalls.has(tok) || rebasedCalls.has(options)) continue;
+    // Given a value once, and neither its options nor their base are written anywhere.
+    if (valuesOf(src, decl).length > 1 || rebased.has(decl) || src.formals.has(decl)) continue;
+    const held = [decl, ...(aliases.get(decl) ?? [])].map((d) => ({ decl: d, key: d.cls ? `${d.cls.name}.${d.name}` : d.name }));
+    if (held.some((h) => elsewhere.has(h.key) || (h.decl.cls && elsewhere.has(`.${h.decl.name}`)))) continue;
+    const base = baseUrlOf(src, options);
+    if (!base) continue;
+    for (const h of held) {
+      clients.push({
+        ...h,
+        ...(base.path !== undefined ? { path: base.path } : {}),
+        ...(base.ref ? { registration: { client: h.key, scope: "file", base: base.ref, line: lineAt(scopes.at[tok]!) } } : {}),
+      });
+    }
+  }
   // One key, two clients (a local of the same name in two functions): the key names neither.
   const count = new Map<string, number>();
   for (const c of clients) count.set(c.key, (count.get(c.key) ?? 0) + 1);
   const sole = clients.filter((c) => count.get(c.key) === 1);
-  for (const key of Object.keys(bases)) if (count.get(key) !== 1) delete bases[key];
-  const starts = lineStarts(code);
+  const keyOf = new Map(sole.map((c) => [c.decl, c.key]));
+  const starts: number[] = [];
+  for (let i = 0, at = 0; i < lines.length; at += lines[i]!.length + 1, i++) starts.push(at);
 
   return {
-    bases,
-    registrations: registrations.filter((r) => count.get(r.client) === 1),
+    bases: Object.fromEntries(sole.flatMap((c) => (c.path !== undefined ? [[c.key, c.path]] : []))),
+    registrations: sole.flatMap((c) => (c.registration ? [c.registration] : [])),
+    rebases,
     clientAt(row, col, receiver) {
-      const at = starts[row]! + col;
-      const near = sole.filter((c) => c.name === receiver && c.scope.open < at && at < c.scope.close)
-        .sort((a, b) => b.scope.open - a.scope.open)[0];
-      if (!near) return undefined;
-      if (!near.cls && near.scope !== file) return near.key;
-      // A local or a parameter of the member, or a field of the class where the client is a variable of the file, hides it.
-      const own = classAt(at);
-      if (declares(code.slice(memberStart(code, blocks, own, at), at), receiver)) return undefined;
-      if (!near.cls && own && declares(code.slice(own.open, own.close), receiver)) return undefined;
-      return near.key;
+      let i = scopes.tokenAt(starts[row]! + col);
+      if (text[i] === "." || text[i] === "?.") i--;
+      const own = text[i] === "this" || (text[i - 1] === "." && text[i - 2] === "this");
+      if (text[i] === "this") i += 2;
+      if (text[i] !== receiver || (text[i - 1] === "." && !own)) return undefined;
+      const cls = own ? scopes.classAt(i) : undefined;
+      const decl = (own ? cls && scopes.member(cls, receiver) : scopes.lookup(receiver, i)) ??
+        (own || !scopes.declares(receiver, i) ? inheritedOf(i, receiver) : undefined);
+      return decl && keyOf.get(decl);
     },
   };
 }
 
-/** Every `{…}` of the code, in order of its opening. */
-function blocksOf(code: string): Block[] {
-  const out: Block[] = [];
-  const open: Block[] = [];
-  for (let i = 0; i < code.length; i++) {
-    if (code[i] === "{") {
-      const b = { open: i, close: code.length };
-      out.push(b);
-      open.push(b);
-    } else if (code[i] === "}") {
-      const b = open.pop();
-      if (b) b.close = i;
+/** A chain of names whose head is a variable or a getter standing for another chain (`final dio = ClubApi.dio;`), written out. */
+function followed(scopes: DartScopes, chain: DartChain): { list: readonly string[]; tok: number } {
+  let list: readonly string[] = chain.names;
+  let tok = chain.start;
+  for (let hop = 0; hop < 3 && list.length > 1; hop++) {
+    const head = scopes.lookup(list[0]!, tok);
+    const to = head && handsOn(scopes, head);
+    if (!to) break;
+    list = [...to.list, ...list.slice(1)];
+    tok = to.tok;
+  }
+  return { list, tok };
+}
+
+/** The chain of names a getter returns or a variable is declared with (`=> _dio;`, `{ return _dio; }`, `= ClubApi.dio;`), or null. */
+function handsOn(scopes: DartScopes, d: DartDecl): { list: string[]; tok: number } | null {
+  const { text } = scopes;
+  let from = d.kind === "param" ? undefined : d.value;
+  if (d.getter) from = text[d.tok + 1] === "=>" ? d.tok + 2 : text[d.tok + 1] === "{" && text[d.tok + 2] === "return" ? d.tok + 3 : undefined;
+  if (from === undefined) return null;
+  const list: string[] = [];
+  let i = from;
+  for (;; i += 2) {
+    if (!/^[A-Za-z_$]/.test(text[i] ?? "") || text[i] === "null") return null;
+    list.push(text[i]!);
+    if (text[i + 1] === "!") i++;
+    if (text[i + 1] !== "." && text[i + 1] !== "?.") break;
+  }
+  return text[i + 1] === ";" || text[i + 1] === "," ? { list, tok: from } : null;
+}
+
+/**
+ * The declarations a chain of names means (the variable and, through a getter or an alias, what that stands for), and
+ * the keys of what this file does not declare: `ClubApi.dio`, a bare name, `.dio` for a member of an unknown object.
+ */
+function resolveChain(
+  scopes: DartScopes,
+  inheritedOf: (tok: number, name: string) => DartDecl | undefined,
+  names: readonly string[],
+  tok: number,
+  depth = 0,
+): { decls: DartDecl[]; keys: string[] } {
+  const name = names[names.length - 1]!;
+  const head = names[0]!;
+  if (name === "?" || name.endsWith("()") || name === "this" || name === "super") return { decls: [], keys: [] };
+  const own = names.length === 2 && (head === "this" || head === "super");
+  const cls = scopes.classAt(tok);
+  let decl: DartDecl | undefined;
+  const keys: string[] = [];
+  if (names.length === 1 || own) {
+    decl = own ? cls && head === "this" ? scopes.member(cls, name) : undefined : scopes.lookup(name, tok);
+    if (!decl && (own || !scopes.declares(name, tok))) {
+      decl = head === "super" ? undefined : inheritedOf(tok, name);
+      if (names.length === 1) keys.push(name);
+      for (const s of cls?.supers ?? []) keys.push(`${s}.${name}`);
     }
-  }
-  return out;
+  } else if (names.length === 2 || (names.length === 3 && head === "this")) {
+    const holder = names.length === 3 ? cls && scopes.member(cls, names[1]!) : scopes.lookup(head, tok);
+    const owner = holder ? typeOf(scopes, holder) : /^[A-Z]/.test(head) ? head.replace(/\(\)$/, "") : undefined;
+    if (!owner) {
+      // An import's prefix (`api.leagueDio`) is no object: the variable itself may be meant.
+      return { decls: [], keys: [`.${name}`, ...(/^[a-z_$][\w$]*$/.test(head) && !scopes.declares(head, tok) ? [name] : [])] };
+    }
+    const declaring = scopes.classNamed(owner);
+    decl = declaring && (scopes.member(declaring, name) ?? inheritedOf(declaring.open + 1, name));
+    if (!decl) keys.push(`${owner}.${name}`);
+  } else keys.push(`.${name}`);
+  if (!decl) return { decls: [], keys };
+  const to = depth < 3 ? handsOn(scopes, decl) : null;
+  const further = to ? resolveChain(scopes, inheritedOf, to.list, to.tok, depth + 1) : { decls: [], keys: [] };
+  return { decls: [decl, ...further.decls], keys: [...keys, ...further.keys] };
 }
 
-function innermost(blocks: Block[], at: number): Block | undefined {
-  let hit: Block | undefined;
-  for (const b of blocks) {
-    if (b.open >= at) break;
-    if (b.close > at) hit = b;
-  }
-  return hit;
+/** The class a variable is declared with or built as (`ClubRepo repo`, `final repo = ClubRepo()`), or undefined. */
+function typeOf(scopes: DartScopes, d: DartDecl): string | undefined {
+  const { text } = scopes;
+  const declared = text[d.tok - 1] === "?" ? text[d.tok - 2] : text[d.tok - 1];
+  if (declared && /^_*[A-Z]/.test(declared)) return declared;
+  return d.value !== undefined && /^_*[A-Z]/.test(text[d.value] ?? "") && text[d.value + 1] === "(" ? text[d.value] : undefined;
 }
 
-function classesOf(code: string): ClassBlock[] {
-  const out: ClassBlock[] = [];
-  for (const m of code.matchAll(/(?<![\w.$])(?:class|mixin)\s+([A-Za-z_$][\w$]*)/g)) {
-    const open = code.indexOf("{", m.index);
-    const close = open < 0 ? -1 : matchingBracket(code, open, { pair: "{}" });
-    if (close > 0) out.push({ name: m[1]!, open, close });
-  }
-  return out;
+/** The values a declaration is given, `null` aside: the first token of each. */
+function valuesOf(src: Source, d: DartDecl): number[] {
+  return [...(d.value !== undefined ? [d.value] : []), ...(src.writes.get(d) ?? [])].filter((v) => src.scopes.text[v] !== "null");
 }
 
-/** The name the expression at `at` is bound to: `… _dio = `, `this._dio = `, `_dio ??= `, `Dio get dio => `. */
-function binderOf(code: string, at: number): { name: string; declared: boolean } | null {
-  const head = code.slice(Math.max(0, at - 200), at).trimEnd();
-  const statement = head.slice(Math.max(...[";", "{", "}", "(", ")", ",", ":"].map((c) => head.lastIndexOf(c))) + 1);
-  const getter = /\bget\s+([A-Za-z_$][\w$]*)\s*=>$/.exec(statement);
-  if (getter) return { name: getter[1]!, declared: true };
-  const m = /(?<![\w$])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\?\?)?=$/.exec(statement);
-  if (!m) return null;
-  return { name: m[2]!, declared: !m[1] && /\b(?:final|var|late|const|Dio)\b/.test(statement.slice(0, m.index)) };
+/** The `BaseOptions` the `Dio(` at `tok` is given, written there or in a variable given them once; null for any other. */
+function optionsOf(src: Source, tok: number, optionWrites: ReadonlySet<DartDecl>): number | null {
+  const { scopes } = src;
+  const { text } = scopes;
+  const made = (i: number): number | null => {
+    const at = text[i] === "const" || text[i] === "new" ? i + 1 : i;
+    return text[at] === "BaseOptions" && text[at + 1] === "(" ? at : null;
+  };
+  const first = tok + 2;
+  if (!/^[A-Za-z_$]/.test(text[first] ?? "") || (text[first + 1] !== "," && text[first + 1] !== ")")) return made(first);
+  const held = scopes.lookup(text[first]!, first);
+  if (!held || held.kind === "param" || optionWrites.has(held) || src.formals.has(held)) return null;
+  const values = valuesOf(src, held);
+  return values.length === 1 ? made(values[0]!) : null;
 }
 
-/** The `baseUrl:` value of the options the `Dio(` at `open` is given, written there or in a variable of the file. */
-function baseUrlArg(code: string, raw: string, open: number): string | null {
-  const first = callArgsAt(code, open)[0];
-  if (!first) return null;
-  let at = first.at + first.text.length - first.text.trimStart().length;
-  const held = /^[A-Za-z_$][\w$]*$/.exec(first.text.trim())?.[0];
-  if (held) {
-    const made = [...code.matchAll(new RegExp(String.raw`(?<![\w.$])${escapeRegex(held)}\s*=(?!=)\s*`, "g"))];
-    if (made.length !== 1) return null;
-    at = made[0]!.index + made[0]![0].length;
-  }
-  const options = /^(?:(?:const|new)\s+)?BaseOptions\s*\(/.exec(code.slice(at, at + 60));
-  if (!options) return null;
-  for (const arg of callArgsAt(code, at + options[0].length - 1)) {
-    const label = /^\s*baseUrl\s*:/.exec(arg.text);
-    if (label) return raw.slice(arg.at + label[0].length, arg.at + arg.text.length).trim();
+/** What the `baseUrl:` of the `BaseOptions(` at `tok` states. */
+function baseUrlOf(src: Source, tok: number): Base | null {
+  const { text, close, expressionEnd } = src.scopes;
+  const end = close[tok + 1]!;
+  for (let i = tok + 2; i < end; i = expressionEnd(i) + 1) {
+    if (text[i] === "baseUrl" && text[i + 1] === ":") return baseOf(src, written(src, i + 2), i + 2, 0);
   }
   return null;
 }
 
-/** The name is given a value once in the scope, and neither its options nor their base are written there. */
-function settled(code: string, name: string, scope: Block): boolean {
-  const text = code.slice(scope.open + 1, scope.close);
-  const n = String.raw`(?<![\w$])${escapeRegex(name)}`;
-  if ([...text.matchAll(new RegExp(String.raw`${n}\s*(?:\?\?)?=(?![=>])`, "g"))].length > 1) return false;
-  const written = String.raw`\s*options\s*(?:=(?!=)|\.\s*baseUrl\s*=(?!=))`;
-  return !new RegExp(String.raw`(?:${n}\s*[!?]?\.|\.\.)${written}`).test(text);
+/** The expression starting at a token, as written. */
+function written(src: Source, tok: number): string {
+  const { text, at, expressionEnd } = src.scopes;
+  const last = expressionEnd(tok) - 1;
+  return last < tok ? "" : src.raw.slice(at[tok], at[last]! + text[last]!.length);
 }
 
-/** Getters of the class that hand the client on: `static Dio get dio => _dio;`, `Dio get dio { return _dio; }`. */
-function gettersOf(code: string, cls: ClassBlock, name: string): Client[] {
-  return [...code.slice(cls.open, cls.close).matchAll(/\bget\s+([A-Za-z_$][\w$]*)\s*(?:=>|\{\s*return\b)\s*([A-Za-z_$][\w$]*)\s*;/g)]
-    .filter((m) => m[2] === name && m[1] !== name)
-    .map((m) => ({ key: `${cls.name}.${m[1]}`, name: m[1]!, cls, scope: cls }));
-}
-
-/** Where the member (or top-level function) holding `at` starts, its parameters included. */
-function memberStart(code: string, blocks: Block[], cls: ClassBlock | undefined, at: number): number {
-  const floor = cls?.open ?? -1;
-  const outer = blocks.find((b) => b.open > floor && b.open < at && b.close > at);
-  let depth = 0;
-  let i = (outer?.open ?? at) - 1;
-  for (; i > floor; i--) {
-    const c = code[i]!;
-    if (c === ")" || c === "]") depth++;
-    else if (c === "(" || c === "[") depth--;
-    else if (depth <= 0 && (c === ";" || c === "{" || c === "}")) break;
-  }
-  return i + 1;
-}
-
-/** The code declares the name as a variable or a parameter. */
-const declares = (code: string, name: string): boolean =>
-  new RegExp(String.raw`(?<![\w$])(?:Dio\??\s+|final\s+|var\s+|late\s+|this\s*\.\s*)${escapeRegex(name)}\s*[=;,)}]`).test(code);
+interface Base { path?: string; ref?: CallBaseRef }
 
 const HOST = /^https?:\/\/[^/\s$]+/i;
 const ENV = [
@@ -210,21 +326,21 @@ const ENV = [
   /^dotenv\s*\.\s*(?:get|maybeGet)\s*\(\s*(['"])(\w+)\1\s*(?:,\s*fallback\s*:([^]*))?\)$/,
 ];
 
-/** What a base expression states: the path in front of every request, and the host or the variable it is read from. */
-function baseOf(expr: string, code: string, raw: string, depth: number): { path?: string; ref?: CallBaseRef } | null {
+/** What a base expression at `tok` states: the path in front of every request, and the host or the variable it is read from. */
+function baseOf(src: Source, expr: string, tok: number, depth: number): Base | null {
   const text = expr.trim();
   if (depth > 3 || !text) return null;
   const or = text.lastIndexOf("??");
   const env = envOf(or > 0 ? text.slice(0, or).trim() : text);
   if (env) {
-    const fallback = baseText(or > 0 ? text.slice(or + 2) : env.fallback ?? "", code, raw, depth + 1);
+    const fallback = baseText(src, or > 0 ? text.slice(or + 2) : env.fallback ?? "", tok, depth + 1);
     const path = fallback === null ? null : pathOf(fallback);
     const hosted = fallback !== null && HOST.test(fallback) && !fallback.includes("${");
     return { ...(path !== null ? { path } : {}), ref: { kind: "env", key: env.key, ...(hosted ? { fallback } : {}) } };
   }
-  const constant = constantOf(text, code, raw);
-  if (constant !== null) return baseOf(constant, code, raw, depth + 1);
-  const url = baseText(text, code, raw, depth);
+  const constant = constantAt(src, text, tok);
+  if (constant !== null) return baseOf(src, written(src, constant), constant, depth + 1);
+  const url = baseText(src, text, tok, depth);
   const path = url === null ? null : pathOf(url);
   if (url === null || path === null) return null;
   return { path, ...(HOST.test(url) && !url.includes("${") ? { ref: { kind: "literal", key: url } } : {}) };
@@ -239,24 +355,27 @@ function envOf(text: string): { key: string; fallback?: string } | null {
 }
 
 /** A string expression with the constants this file states put in; what is left unknown stays a `${…}` hole. */
-function baseText(expr: string, code: string, raw: string, depth: number): string | null {
+function baseText(src: Source, expr: string, tok: number, depth: number): string | null {
   const url = expr.trim() ? dartUrlExpr(expr) : null;
   if (url === null || depth > 3) return null;
   return url.replace(/\$\{([\w.$]+)\}/g, (hole, name: string) => {
-    const value = constantOf(name, code, raw);
-    return (value === null ? null : baseText(value, code, raw, depth + 1)) ?? hole;
+    const value = constantAt(src, name, tok);
+    return (value === null ? null : baseText(src, written(src, value), value, depth + 1)) ?? hole;
   });
 }
 
-/** The value of a constant the file declares once, by its name or as `ClubConfig.base`. */
-function constantOf(name: string, code: string, raw: string): string | null {
-  const leaf = /^(?:[A-Z][\w$]*\.)?([A-Za-z_$][\w$]*)$/.exec(name)?.[1];
-  if (!leaf) return null;
-  const made = [...code.matchAll(new RegExp(String.raw`\b(?:const|final)\s+(?:String\??\s+)?${escapeRegex(leaf)}\s*=(?!=)`, "g"))];
-  if (made.length !== 1) return null;
-  const from = made[0]!.index + made[0]![0].length;
-  const end = code.indexOf(";", from);
-  return end < 0 ? null : raw.slice(from, end).trim();
+/**
+ * Where the value of a constant starts, the name read as the code at `tok` means it: the nearest declaration of a bare
+ * name, `ClubConfig.base` only of a `ClubConfig` in this file. Null for a parameter, or a member its constructor fills.
+ */
+function constantAt(src: Source, name: string, tok: number): number | null {
+  const { scopes } = src;
+  const m = /^(?:(this|[A-Z][\w$]*)\.)?([A-Za-z_$][\w$]*)$/.exec(name);
+  if (!m) return null;
+  const cls = m[1] === "this" ? scopes.classAt(tok) : m[1] ? scopes.classNamed(m[1]) : undefined;
+  const d = m[1] ? cls && scopes.member(cls, m[2]!) : scopes.lookup(m[2]!, tok);
+  if (!d || d.kind === "param" || !d.fixed || d.value === undefined) return null;
+  return src.formals.has(d) || src.writes.has(d) ? null : d.value;
 }
 
 /** The path of a base, without its trailing slash; null when part of it is unknown. A leading hole is a host nobody states. */

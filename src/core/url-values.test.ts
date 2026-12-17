@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isLoopbackHost, parseAddress, urlValue } from "./url-values.js";
+import { isLoopbackHost, isPrivateNetworkHost, parseAddress, urlValue } from "./url-values.js";
 
 describe("urlValue", () => {
   it("keeps addresses and strips the credentials an address carries", () => {
@@ -30,7 +30,12 @@ describe("parseAddress", () => {
   });
 
   it("knows the machine itself", () => {
-    for (const h of ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "+", "*"]) expect(isLoopbackHost(h), h).toBe(true);
-    expect(isLoopbackHost("cars")).toBe(false);
+    for (const h of ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "+", "*", "10.0.2.2"]) expect(isLoopbackHost(h), h).toBe(true);
+    for (const h of ["cars", "10.0.2.20", "10.1.2.2", "192.168.1.20"]) expect(isLoopbackHost(h), h).toBe(false);
+  });
+
+  it("knows an address of a private network", () => {
+    for (const h of ["192.168.1.20", "10.1.2.3", "172.16.0.4", "172.31.0.4"]) expect(isPrivateNetworkHost(h), h).toBe(true);
+    for (const h of ["172.32.0.4", "192.169.1.1", "8.8.8.8", "10.example.com", "cars"]) expect(isPrivateNetworkHost(h), h).toBe(false);
   });
 });

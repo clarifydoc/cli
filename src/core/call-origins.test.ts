@@ -104,6 +104,28 @@ describe("resolveCallOrigins", () => {
     expect(c!.origin).not.toHaveProperty("external");
   });
 
+  it("reads a client's private address by its port, and keeps the routes here open when no port says", () => {
+    const at = (key: string) => run(
+      [call("app/A.cs", "/items", { baseExpr: "", baseRef: { kind: "client", key: "A" } })],
+      [analysis("app/A.cs", "app", "csharp", [{ client: "A", scope: "project", base: { kind: "literal", key }, line: 1 }])],
+    )[0]!;
+    expect(at("http://192.168.1.20:5102/api")).toMatchObject({ target: "/api/items", origin: { project: "fleet", confidence: "INFERRED" } });
+    expect(at("http://10.0.2.2:5102/api")).toMatchObject({ target: "/api/items", origin: { project: "fleet", confidence: "EXTRACTED" } });
+    const unnamed = at("http://192.168.1.20:5999/api");
+    expect(unnamed).toMatchObject({ target: "/api/items", origin: { host: "192.168.1.20:5999", confidence: "INFERRED" } });
+    expect(unnamed.origin).not.toHaveProperty("external");
+    expect(at("https://api.garage.example/api").origin).toMatchObject({ external: true });
+  });
+
+  it("places no call by a client's base another file replaces", () => {
+    const own = analysis("src/fleetApi.ts", "cars", "typescript", [{ client: "FleetApi.http", scope: "file", base: { kind: "literal", key: "http://fleet:8080" }, line: 1 }]);
+    const main = { ...analysis("src/main.ts", "cars", "typescript"), httpClientRebases: ["FleetApi.http"] } as FileAnalysis;
+    const calls = () => [call("src/fleetApi.ts", "/cars", { client: "FleetApi.http" })];
+    const withClasses = (...files: FileAnalysis[]) => files.map((a) => ({ ...a, classes: [] }) as unknown as FileAnalysis);
+    expect(run(calls(), withClasses(own))[0]!.origin).toMatchObject({ project: "fleet" });
+    expect(run(calls(), withClasses(own, main))[0]!.origin).toBeUndefined();
+  });
+
   it("reads a vendor's server at its default local port as that vendor, unless a project listens there (real-repo FP)", () => {
     const [ollama, own] = run(
       [

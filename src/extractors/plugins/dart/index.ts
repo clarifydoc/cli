@@ -358,13 +358,12 @@ export function extractDartDataSources(lines: string[]): DataSourceInfo[] {
     const split = trimmed.startsWith(".") ? SPLIT_VERB_RE.exec(line) : null;
     let prev = i - 1;
     while (split && prev >= 0 && !lines[prev]!.trim()) prev--;
-    const splitReceiver = split && prev >= 0 ? /(?<![\w.])(?:this\.|[A-Z]\w*\.)?([A-Za-z_$]\w*)\s*$/.exec(lines[prev]!)?.[1] : undefined;
-    const httpCalls = [...line.matchAll(HTTP_CALL_RE)].map((m) => ({ receiver: m[1]!, verb: m[2]!, index: m.index!, text: m[0]! }));
-    if (split && splitReceiver) httpCalls.unshift({ receiver: splitReceiver, verb: split[2]!, index: split[1]!.length, text: split[0]!.slice(split[1]!.length) });
+    const above = split && prev >= 0 ? /(?<![\w.])(?:this\.|([A-Z]\w*)\.)?([A-Za-z_$]\w*)\s*$/.exec(lines[prev]!) : null;
+    const httpCalls = [...line.matchAll(HTTP_CALL_RE)].map((m) => ({ receiver: m[1]!, verb: m[2]!, index: m.index!, text: m[0]!, owner: /^([A-Z]\w*)\.\w+\./.exec(m[0]!)?.[1] }));
+    if (split && above) httpCalls.unshift({ receiver: above[2]!, owner: above[1], verb: split[2]!, index: split[1]!.length, text: split[0]!.slice(split[1]!.length) });
     for (const m of httpCalls) {
-      const { receiver, verb } = m;
+      const { receiver, verb, owner } = m;
       // `ApiService.dio.get(…)` goes through that class's member, whichever file declares it.
-      const owner = /^([A-Z]\w*)\.\w+\./.exec(m.text)?.[1];
       const client = owner ? `${owner}.${receiver}` : dioClients(lines).clientAt(i, m.index, receiver);
       // A name that says nothing (`leagueGate`) is a client when the file builds it as one.
       if (!isDartHttpReceiver(receiver) && !typedClients.has(receiver) && (owner || !client)) continue;
@@ -1428,6 +1427,7 @@ export const dartSpec: RegexLangSpec = {
   extractPathArgCalls: extractDartPathArgCalls,
   extractHttpClientRegistrations: (lines) => [...generatedApiClients(lines), ...dioClients(lines).registrations],
   extractHttpClientBases: (lines) => dioClients(lines).bases,
+  extractHttpClientRebases: (lines) => dioClients(lines).rebases,
   extractRoutes: (lines, _classes, _file, _functions, facts) => extractDartRoutes(lines, facts),
   extractInteractiveElements: (lines) => extractFlutterInteractiveElements(lines),
   // Inline closure handlers as functions of their own (see `flutterClosureFunctions`).

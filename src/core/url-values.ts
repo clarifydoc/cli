@@ -43,9 +43,17 @@ export function parseAddress(url: string): ParsedAddress | null {
   };
 }
 
-const LOOPBACK = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|\+|\*)$/;
+/** Hosts of a URL that are the developer's own machine, as pattern text; `10.0.2.2` is what the Android emulator calls the machine it runs on. */
+export const LOCAL_MACHINE = String.raw`localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|10\.0\.2\.2`;
+const LOOPBACK = new RegExp(String.raw`^(?:${LOCAL_MACHINE}|\+|\*)$`);
+const PRIVATE_NETWORK = /^(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})$/;
 
-/** The machine itself: `localhost`, `127.0.0.1`, and Kestrel's `+`/`*` wildcards. */
+/** An address of a private network (`192.168.1.20`): some machine nearby, which no name says. */
+export function isPrivateNetworkHost(host: string): boolean {
+  return PRIVATE_NETWORK.test(host);
+}
+
+/** The machine itself: `localhost`, `127.0.0.1`, the Android emulator's `10.0.2.2`, and Kestrel's `+`/`*` wildcards. */
 export function isLoopbackHost(host: string): boolean {
   return LOOPBACK.test(host.toLowerCase());
 }
