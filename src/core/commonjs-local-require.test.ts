@@ -143,6 +143,26 @@ define("league/fixture", ["require", "exports"], function (require, exports) {
   exports.first = new Referee("b");
 });
 `,
+  "src/emitter.js": `define("league/emitter", ["require", "exports"], function (require, exports) {
+  var blowWhistle = function () { this.blown = true; };
+  var stopClock = function () { this.stopped = true; };
+  exports.emit = function (e) { e.blowWhistle = blowWhistle; e.stopClock = stopClock; };
+});
+define("league/event", ["require", "exports"], function (require, exports) {
+  function showCard() { return "red"; }
+  function bookPlayer() { return "yellow"; }
+  exports.endMatch = function (e) {
+    exports.blowWhistle(e);
+    exports.stopClock(e);
+    exports.bookPlayer(e);
+    return exports.showCard();
+  };
+  exports.blowWhistle = function (e) { return e; };
+  exports.stopClock = function (e) { return e; };
+  exports.bookPlayer = function (e) { return bookPlayer(e); };
+  exports.showCard = showCard;
+});
+`,
   "src/table.js": `bundle({
   1: [function (require, module, exports) {
     function Coach(name) { this.name = name; }
@@ -261,6 +281,10 @@ describe("a call on the file's own export object", () => {
   });
   it("is the wrapper's parameter in a wrapped module", () => {
     expect(calls("wrapped.js", "season")).toEqual(["exports.kickOff -> wrapped.js:kickOff INFERRED"]);
+  });
+  it("is what its own module of a bundle states, never another module's local of the name (real-repo FP)", () => {
+    const own = result.symbolLinks!.filter((l) => l.sourceFile === "src/emitter.js" && l.callName.startsWith("exports."));
+    expect(own.map((l) => `${l.callName} -> ${l.targetFile}:${l.targetLine} ${l.confidence}`)).toEqual(["exports.showCard -> src/emitter.js:7 INFERRED"]);
   });
   it("is no local or parameter that happens to be called exports", () => {
     expect([...calls("transfers.js", "local"), ...calls("transfers.js", "handed")]).toEqual([]);

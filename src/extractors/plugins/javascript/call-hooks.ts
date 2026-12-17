@@ -1,6 +1,6 @@
 import { argOriginsOf } from "./arg-origins.js";
 import { argumentNodes, receivedArguments, verbCallee } from "./call-verb.js";
-import { blockFunctionAt, boundAtSite, callbackParameterAt, closureFunctionNames, moduleBindingAt, moduleObjectAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
+import { blockFunctionAt, boundAtSite, callbackParameterAt, closureFunctionNames, moduleBindingAt, ownExportAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -308,7 +308,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
 function ownExportOf(node: Node, name: string): string | null {
   const m = /^(module|exports)(?:\.exports)?\.([A-Za-z_$][\w$]*)$/.exec(name);
   if (!m || (m[1] === "module") !== name.startsWith("module.exports.")) return null;
-  return moduleObjectAt(node, m[1]!) ? m[2]! : null;
+  return ownExportAt(node, m[1]!, m[2]!) ? m[2]! : null;
 }
 
 /** `<client>.<router>.<procedure>.query` / `.mutate`, never on `this` (the extractor's own rule for an api-call row). */
