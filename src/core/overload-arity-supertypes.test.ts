@@ -550,6 +550,116 @@ describe("the receiver naming the current object and an approximate count climb 
     ]);
   });
 
+  it("a `self` typed by a spelling that resolves to no project class still climbs; a library or other project class does not", async () => {
+    const scala = await analyzeAll({
+      "league/Coach.scala": [
+        "package league",
+        "abstract class Coach {",
+        "  def handle(k: Int): Int = k",
+        "}",
+        "class Stadium {",
+        "  def handle(k: Int): Int = k",
+        "}",
+        "object Boss { type Alias = Club }",
+      ].join("\n"),
+      "league/Club.scala": [
+        "package league",
+        "import league.Boss.Alias",
+        "import scala.concurrent.Future",
+        "class Club extends Coach {",
+        "  type Own = Club",
+        "  def handle(a: Int, b: Int, c: Int): Int = a",
+        "  def handle(name: String, flag: Boolean): Int = 0",
+        "  def train(): Int = { val self: this.type = this; self.handle(1) }",
+        "  def drill(): Int = { val self: Club.this.type = this; self.handle(2) }",
+        "  def lead(self: this.type): Int = self.handle(3)",
+        "  def wave(self: Boss.Alias): Int = self.handle(4)",
+        "  def cup(self: Alias): Int = self.handle(5)",
+        "  def rest(self: Own): Int = self.handle(6)",
+        "  def park(self: Stadium): Int = self.handle(7)",
+        "}",
+        "object Solo extends Coach {",
+        "  def handle(a: Int, b: Int, c: Int): Int = a",
+        "  def handle(name: String, flag: Boolean): Int = 0",
+        "  def open(): Int = { val self: Solo.type = this; self.handle(8) }",
+        "}",
+      ].join("\n"),
+    }, "scala");
+    expect(callsFrom(scala, "league/Club.scala", "self.handle").filter((c) => c.includes("Coach.")).sort()).toEqual(
+      [8, 9, 10, 11, 12, 13, 19].map((line) => `${line} Coach.handle@3 [inheritance]`).sort(),
+    );
+    // The package starts as a well-known library's does: what a class of the project holds is still the project's.
+    const kotlin = await analyzeAll({
+      "org/apache/league/Club.kt": [
+        "package org.apache.league",
+        "import org.apache.league.Club.Solo",
+        "import java.util.concurrent.Future",
+        "open class Coach {",
+        "    fun handle(k: Int): Int = k",
+        "}",
+        "class Club : Coach() {",
+        "    fun handle(a: Int, b: Int, c: Int): Int = a",
+        "    fun handle(name: String, flag: Boolean): Int = 0",
+        "    fun library(self: Future<Int>): Int = self.handle(1)",
+        "    companion object : Coach() {",
+        "        fun train(): Int { val self: Companion = this; return self.handle(2) }",
+        "        fun lead(self: Club.Companion): Int = self.handle(3)",
+        "    }",
+        "    object Solo : Coach() {",
+        "        fun open(): Int { val self: Solo = this; return self.handle(4) }",
+        "    }",
+        "}",
+      ].join("\n"),
+    }, "kotlin");
+    expect(callsFrom(kotlin, "org/apache/league/Club.kt", "self.handle").filter((c) => c.includes("Coach."))).toEqual([
+      "12 Coach.handle@5 [inheritance]", "13 Coach.handle@5 [inheritance]", "16 Coach.handle@5 [inheritance]",
+    ]);
+    const java = await analyzeAll({
+      "league/Club.java": [
+        "package league;",
+        "import league.Squad.Pack;",
+        "class Coach {",
+        "    int handle(int a) { return a; }",
+        "    static class Kit extends Coach { }",
+        "}",
+        "class Club extends Coach {",
+        "    int handle(int a, int b, int c) { return a; }",
+        "    int handle(String s, boolean f) { return 0; }",
+        "    static int train(Club.Kit self) { return self.handle(1); }",
+        "    static int lead(Pack self) { return self.handle(2); }",
+        "}",
+        "class Squad { static class Pack extends Club { } }",
+        "class Bench { static class Pack { } }",
+      ].join("\n"),
+    }, "java");
+    expect(callsFrom(java, "league/Club.java", "self.handle")).toEqual(["10 Coach.handle@4 [inheritance]", "11 Coach.handle@4 [inheritance]"]);
+  });
+
+  it("a supertype carrying the class's own simple name is a supertype, not the class's own part", async () => {
+    const a = await analyzeAll({
+      "league/Coach.java": [
+        "package league;",
+        "public class Coach {",
+        "    public static class Builder {",
+        "        public Builder handle(int a) { return this; }",
+        "    }",
+        "}",
+      ].join("\n"),
+      "league/Club.java": [
+        "package league;",
+        "import league.Coach.Builder;",
+        "public class Club extends Coach {",
+        "    public static class Builder extends Coach.Builder {",
+        "        public Builder handle(int a, int b) { return this; }",
+        "        void train() { Builder self = this; self.handle(1); }",
+        "        void lead() { Coach.Builder self = this; self.handle(2); }",
+        "    }",
+        "}",
+      ].join("\n"),
+    }, "java");
+    expect(callsFrom(a, "league/Club.java", "self.handle")).toEqual(["6 Builder.handle@4 [inheritance]", "7 Builder.handle@4 [inheritance]"]);
+  });
+
   it("Kotlin: a bare call in an inner class whose own overloads misfit links no namesake", async () => {
     const a = await analyzeAll({
       "league/Club.kt": [

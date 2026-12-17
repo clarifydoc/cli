@@ -3017,7 +3017,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!declared.every(reaches)) return false;
     climbed.add(link);
     // The class's own part in another file (an extension) is no supertype: the link keeps its strategy, as `partElsewhere` does.
-    const ownPart = hit.symbol.slice(0, hit.symbol.lastIndexOf(".")) === owner;
+    // A supertype may carry the class's own name (`Club.Builder extends Coach.Builder`), so the name alone says nothing.
+    const ownPart = hit.symbol.slice(0, hit.symbol.lastIndexOf(".")) === owner
+      && [hit.file, link.targetFile].some((f) => ctx.classAt.get(memberKey(f, owner))?.extension);
     link.targetFile = hit.file;
     link.targetSymbol = hit.symbol;
     link.targetLine = hit.line;
@@ -3625,9 +3627,11 @@ function declaredTypeParameter(ctx: LinkContext, file: string, written: string):
 
 /**
  * The declared type of the parameter or local `name` of the calling function (`Stadium self`), read in the scope of the
- * call; `file` null where it is no project class. Null where no parameter or local binds the name and where its type cannot
- * be decided: none stated, a dynamic one, a type parameter, an unresolved alias, a name several classes share, several
- * bindings of the name with other types.
+ * call; `file` null where it is shown to be no project class: a plain name the file imports from a package the project does
+ * not declare. Null where no parameter or local binds the name and where its type cannot be decided: none stated, several
+ * bindings of the name with other types, or any other spelling that resolves to no one project class (a type parameter, an
+ * alias, a name several classes share, a path such as `this.type` or `Club.Kit`). A name the project seems not to declare is
+ * no proof either: a type member or an object folded into its class is stated nowhere.
  */
 function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo }, name: string): { name: string; file: string | null } | null {
   // Sibling blocks may bind the name to other types, and one call of a name stands for its repeats in the function.
@@ -3643,10 +3647,19 @@ function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo;
     ctx.callAt = outer;
   }
   if (!point?.typeName || DYNAMIC_TYPES.has(point.typeName)) return null;
-  if (point.typeFile) return { name: declaredTypeName(ctx, point.typeFile, point.typeName), file: point.typeFile };
-  const shared = ctx.classFiles.has(point.typeName) && !importedExternally(ctx, link.sourceFile, point.typeName);
-  const undecided = shared || aliasNameSet(ctx).has(point.typeName) || declaredTypeParameter(ctx, link.sourceFile, point.typeName);
-  return undecided ? null : { name: point.typeName, file: null };
+  if (point.typeFile) {
+    const declared = declaredTypeName(ctx, point.typeFile, point.typeName);
+    // Another class of the name in that file (`Coach.Kit` beside `Bench.Kit`) with supertypes of its own may be the one meant.
+    const read = ctx.classAt.get(memberKey(point.typeFile, declared));
+    const twin = ctx.analysisAt.get(point.typeFile)?.classes.some((c) => c !== read && c.name === declared && !c.extension && (!!c.extends || c.implements.length > 0));
+    return twin ? null : { name: declared, file: point.typeFile };
+  }
+  const plain = [...types][0]!.split(/[<[]/, 1)[0]!.trim().replace(/[?!]$/, "");
+  if (!/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(plain) || !importedExternally(ctx, link.sourceFile, plain)) return null;
+  // A path under a package the project declares (`league.Club.Kit`) may name what a class of it holds.
+  const source = analysis.imports.find((i) => i.specifiers.includes(plain))!.source;
+  const own = ctx.analyses.some((a) => a.packageName && source.startsWith(`${a.packageName}.`));
+  return own || aliasNameSet(ctx).has(plain) || declaredTypeParameter(ctx, link.sourceFile, plain) ? null : { name: plain, file: null };
 }
 
 /**
