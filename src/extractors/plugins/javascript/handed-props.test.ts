@@ -418,6 +418,16 @@ describe("handed props (jsx)", () => {
     expect(from(links, "kick", "onGoal")).toEqual([]);
   });
 
+  it("follows a function handed to a call of the module's own code", async () => {
+    const { links } = await linksOf({ "src/table.js": [
+      "function shortScore() { return 1; }",
+      "export const scores = { short: nullable(shortScore) };",
+      "function nullable(formatter) { return (n) => formatter(n); }",
+      "",
+    ].join("\n") });
+    expect(from(links, "nullable", "formatter")).toEqual([expect.objectContaining({ targetSymbol: "shortScore", strategy: "value-flow" })]);
+  });
+
   it("leaves a local a destructured parameter is copied into unwritten: its typed member calls keep their links (real-repo FP)", async () => {
     const garage = [
       "export class PitCrew {",

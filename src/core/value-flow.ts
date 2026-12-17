@@ -435,10 +435,25 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     }
   }
 
+  /** Every name a function or method of the file binds: one that none does has no enclosing binder to search for. */
+  const fileBindings = new Map<FileAnalysis, Set<string>>();
+  const boundInFile = (a: FileAnalysis): Set<string> => {
+    let names = fileBindings.get(a);
+    if (names) return names;
+    fileBindings.set(a, (names = new Set()));
+    const add = (g: FunctionInfo, symbol: string): void => {
+      const gs = scopeOfFn.get(g) ?? scopeAt.get(`${a.filePath}\0${symbol}`);
+      if (gs) for (const n of boundNames(gs)) names!.add(n);
+    };
+    for (const g of a.functions) add(g, g.name);
+    for (const c of a.classes) for (const m of c.methods) add(m, `${c.name}.${m.name}`);
+    return names;
+  };
+
   /** The innermost enclosing top-level function that binds `name` (a closure reads its parent's locals). */
   /** The innermost enclosing top-level function that binds `name` (a closure reads its parent's locals). */
   const enclosingBinder = (s: Scope, name: string): Scope | null => {
-    if (!s.fn || (s.cls && !s.fn.enclosingClass) || s.symbol === "<setup>") return null;
+    if (!s.fn || (s.cls && !s.fn.enclosingClass) || s.symbol === "<setup>" || !boundInFile(s.analysis).has(name)) return null;
     let best: Scope | null = null;
     const me = s.fn;
     // On a line a function shares with others (a minified file) the columns say who holds whom: a function that starts after
@@ -519,8 +534,6 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   type Base = { kind: "local"; key: string } | { kind: "module"; file: string; name: string; namespace?: boolean };
   const baseOf = (s: Scope, name: string): Base | null => {
     if (boundNames(s).has(name)) return { kind: "local", key: `L\0${s.file}\0${cellSymOf(s)}\0${name}` };
-    // A one-use cell (a tag's attributes) is its own function's: no other scope is searched for it.
-    if (name.startsWith("<arg@")) return null;
     const outer = enclosingBinder(s, name);
     if (outer) return { kind: "local", key: `L\0${outer.file}\0${cellSymOf(outer)}\0${name}` };
     const imported = host.importedBinding(s.file, name);
