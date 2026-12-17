@@ -658,15 +658,19 @@ function cjsDefaultName(node: Node | null): string | null {
  * `module.exports = { build, forge: maker }` and `exports.build = build` / `module.exports.build = build` over names
  * the file binds from `require` (`const { build } = require('./thing')`, `const maker = require('./maker')`) state
  * each as a source-less `re-export` that the linker's `forwardedDefinition` follows through the import like
- * `export { build }`; a name the file declares itself is no barrel entry. A default import's reference row names the
+ * `export { build }`. A class or function the file declares itself is stated only under another name
+ * (`module.exports = { winger: Winger }`), as `export { Winger as winger }`: under its own name it is no barrel
+ * entry. A default import's reference row names the
  * default export; `export { default as x } from`, sourceless re-exports and `export * as ns` lead to the definition
  * the same way.
  */
 function cjsBarrelExports(assign: Node | null, program: Node, line: number, exports: ExportInfo[]): void {
   if (assign?.type !== "assignment_expression") return;
-  const required = requiredNames(program);
-  if (required.size === 0) return;
   const left = assign.childForFieldName("left")?.text.replace(/\s+/g, "") ?? "";
+  if (!/^(?:module\.)?exports(?:\.|$)/.test(left)) return;
+  const { required, declared } = moduleNames(program);
+  if (required.size === 0 && declared.size === 0) return;
+  const forwards = (name: string, local: string): boolean => required.has(local) || (name !== local && declared.has(local));
   const right = assign.childForFieldName("right");
   if (left === "module.exports") {
     if (right?.type !== "object") return;
@@ -676,8 +680,9 @@ function cjsBarrelExports(assign: Node | null, program: Node, line: number, expo
       } else if (p.type === "pair") {
         const key = p.childForFieldName("key");
         const value = p.childForFieldName("value");
-        if (value?.type !== "identifier" || !required.has(value.text) || !key || (key.type !== "property_identifier" && key.type !== "string")) continue;
+        if (value?.type !== "identifier" || !key || (key.type !== "property_identifier" && key.type !== "string")) continue;
         const name = stripQuotes(key.text);
+        if (!forwards(name, value.text)) continue;
         exports.push({ name, kind: "re-export", line, ...(name !== value.text ? { sourceName: value.text } : {}) });
       }
     }
@@ -685,25 +690,39 @@ function cjsBarrelExports(assign: Node | null, program: Node, line: number, expo
   }
   // `exports.build = build` / `module.exports.build = build`
   const member = /^(?:module\.)?exports\.([A-Za-z_$][\w$]*)$/.exec(left);
-  if (!member || right?.type !== "identifier" || !required.has(right.text)) return;
+  if (!member || right?.type !== "identifier" || !forwards(member[1]!, right.text)) return;
   const name = member[1]!;
   exports.push({ name, kind: "re-export", line, ...(name !== right.text ? { sourceName: right.text } : {}) });
 }
 
-/** Local names bound at module scope from a `require(…)`. */
-function requiredNames(program: Node): Set<string> {
+interface ModuleNames { required: Set<string>; declared: Set<string> }
+const moduleNamesOf = new WeakMap<Node["tree"], ModuleNames>();
+
+/** The names bound at module scope from a `require(…)`, and those of the classes and functions declared there; read once per file. */
+function moduleNames(program: Node): ModuleNames {
+  const hit = moduleNamesOf.get(program.tree);
+  if (hit) return hit;
   const required = new Set<string>();
+  const declared = new Set<string>();
+  moduleNamesOf.set(program.tree, { required, declared });
   for (const stmt of program.children) {
+    if (/^(?:class|function|generator_function)_declaration$/.test(stmt.type)) {
+      const name = stmt.childForFieldName("name")?.text;
+      if (name) declared.add(name);
+      continue;
+    }
     if (stmt.type !== "lexical_declaration" && stmt.type !== "variable_declaration") continue;
     for (const d of stmt.children) {
       const init = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
-      if (!init || !requiredSource(init)) continue;
+      if (!init) continue;
       const target = d.childForFieldName("name");
+      if (target?.type === "identifier" && /^(?:arrow_function|function_expression|generator_function|class)$/.test(init.type)) declared.add(target.text);
+      if (!requiredSource(init)) continue;
       if (target?.type === "identifier") required.add(target.text);
       else if (target?.type === "object_pattern") for (const n of patternBindings(target).specifiers) required.add(n);
     }
   }
-  return required;
+  return { required, declared };
 }
 
 /**

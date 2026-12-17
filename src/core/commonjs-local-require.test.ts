@@ -184,6 +184,31 @@ function handed(exports) {
 }
 module.exports = { has, local, handed };
 `,
+  "src/wingers.js": `class Winger { cross(ball) { return ball; } }
+function signWinger() { return 1; }
+const sellWinger = () => 2;
+const caps = 3;
+module.exports = { winger: Winger, begin: signWinger, caps: caps };
+module.exports.finish = sellWinger;
+exports.seal = sellWinger;
+`,
+  "src/winger-decoy.js": `class Winger { cross(ball) { return ball; } }
+function begin() { return 3; }
+function finish() { return 4; }
+module.exports = { Winger, begin, finish };
+`,
+  "src/transfer-desk.js": `const { winger: TopWinger, finish } = require("./wingers");
+function local() {
+  const { winger: Winger, begin } = require("./wingers");
+  new Winger();
+  return begin();
+}
+function top() {
+  new TopWinger();
+  return finish();
+}
+module.exports = { local, top };
+`,
   "src/garage.js": `function openGarage() { return 1; }
 module.exports = {
   openGarage,
@@ -269,6 +294,18 @@ describe("a require inside a function", () => {
   it("leaves a top-level require binding file-wide", () => {
     expect(calls("top.js", "first")).toEqual(["kickOff -> match.js:kickOff EXTRACTED"]);
     expect(calls("top.js", "second")).toEqual(["kickOff -> match.js:kickOff EXTRACTED"]);
+  });
+});
+
+describe("a module's own class or function exported under another name", () => {
+  const reached = (symbol: string): string[] =>
+    result.symbolLinks!
+      .filter((l) => l.sourceFile === "src/transfer-desk.js" && l.sourceSymbol === symbol && (l.relation === "calls" || l.relation === "instantiates"))
+      .map((l) => `${l.callName} -> ${l.targetFile.slice(4)}:${l.targetSymbol} ${l.confidence}`)
+      .sort();
+  it("is reached through a function's own require and a top-level one alike (real-repo FP)", () => {
+    expect(reached("local")).toEqual(["Winger -> wingers.js:Winger INFERRED", "begin -> wingers.js:signWinger EXTRACTED"]);
+    expect(reached("top")).toEqual(["TopWinger -> wingers.js:Winger INFERRED", "finish -> wingers.js:sellWinger EXTRACTED"]);
   });
 });
 
