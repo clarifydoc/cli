@@ -6,6 +6,7 @@ import { callStep, nameCall, patternNamedCall, type CalleeStep } from "../shared
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { dartDiCallPatterns } from "./di.js";
 import { CLASS_LIKE, fieldInitFacts, fileScopeOf, nameNodeOf, functionFacts, moduleFacts, type CallRefs, type ClassScope, type FileScope } from "./value-flow.js";
+// Every child read here is code: a comment is no step of a chain and no argument.
 import { codeChildren as namedChildren } from "../shared/ts-nodes.js";
 import { idStep } from "../shared/callee-names.js";
 import { codeOfSpan } from "../../shared/node-helpers.js";

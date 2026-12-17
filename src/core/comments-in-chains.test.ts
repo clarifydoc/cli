@@ -88,6 +88,21 @@ add("Dart", {
   "lib/use.dart": `import 'garage.dart';\n${each(chains("//"), (n, c) => `void ${n}(Garage g) {\n  g${c};\n}`)}\n`,
 }, "//", ["build", "paint", "wheels"]);
 
+// Pascal writes its block comments in braces and in `(* *)`.
+const PASCAL_NOTES: Record<string, string> = {
+  plain: "g.paint('red').wheels(4).build();",
+  between: "g\n    // two-tone, isn't it (yes\n    .paint('red')\n    { four. (one each }\n    .wheels(4).build();",
+  trailing: "g (* the first *) .paint('red') { red } .wheels(4) // four\n    .build();",
+  inString: "g.paint('{red} // (* no *)').wheels(4).build();",
+};
+CASES.push({
+  language: "Pascal", callers: Object.keys(PASCAL_NOTES), expected: ["build", "paint", "wheels"],
+  files: {
+    ...pair((b) => `${b}s.pas`, (b, p) => `unit ${b}s;\ninterface\ntype\n  T${p} = class\n  end;\n  T${b} = class\n  public\n    function paint(c: string): T${b};\n    function wheels(n: Integer): T${b};\n    function build: T${p};\n  end;\nimplementation\nfunction T${b}.paint(c: string): T${b};\nbegin\n  Result := Self;\nend;\nfunction T${b}.wheels(n: Integer): T${b};\nbegin\n  Result := Self;\nend;\nfunction T${b}.build: T${p};\nbegin\n  Result := nil;\nend;\nend.\n`),
+    "UseGarage.pas": `unit UseGarage;\ninterface\nuses Garages;\nimplementation\n${Object.entries(PASCAL_NOTES).map(([n, c]) => `procedure ${n}(g: TGarage);\nbegin\n  ${c}\nend;\n`).join("")}end.\n`,
+  },
+});
+
 describe.each(CASES)("a comment inside a method chain — $language", ({ files, callers, expected }) => {
   let dir: string;
   let project: ProjectAnalysis;
@@ -161,8 +176,17 @@ def clubs(session, notify):
         .register(clubs)
     )
     return found
+
+
+def players(session):
+    return (
+        session~
+        .query(Player)~
+        .filter(Player.fit)~
+        .all()
+    )
 `,
-    holds: [`"entity":"Club"`, `"kind":"db-write"`],
+    holds: [`"entity":"Club"`, `"entity":"Player"`, `"kind":"db-write"`],
   },
   php: {
     text: `<?php
@@ -299,5 +323,51 @@ class ClubQuery {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }, 60_000);
+});
+
+/** The links of one project, as `caller > target confidence`. */
+async function linksOf(files: Record<string, string>): Promise<string[]> {
+  const dir = await mkdtemp(join(tmpdir(), "comment-links-"));
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, "src", name)), { recursive: true });
+      await writeFile(join(dir, "src", name), text);
+    }
+    await analyze({ projectRoot: join(dir, "src"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    return (await loadReportSummary(join(dir, "out"))).symbolLinks!
+      .map((l) => `${l.sourceSymbol} > ${l.targetSymbol} ${l.targetLine} ${l.confidence}`).sort();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+describe("a long comment in a short chain argument", () => {
+  const note = `// the first choice of the board for this season, ${"agreed with the sponsors and the supporters trust, ".repeat(4)}then confirmed`;
+  const java = (c: string) => ({
+    "league/Car.java": "package league;\npublic class Car {\n  public int wheels() { return 4; }\n  public Car tuned() { return this; }\n}\n",
+    "league/Garage.java": `package league;\npublic class Garage {\n  void park(int n) {}\n  void park(String s) {}\n  void run(Car car) {\n    park(car.tuned()${c}\n      .tuned().wheels());\n  }\n}\n`,
+  });
+  const cs = (c: string) => ({
+    "Garage.cs": `namespace League;\npublic class Car {\n  public int Wheels() { return 4; }\n  public Car Tuned() { return this; }\n}\npublic class Garage {\n  void Park(int n) {}\n  void Park(string s) {}\n  void Run(Car car) {\n    Park(car.Tuned()${c}\n      .Tuned().Wheels());\n  }\n}\n`,
+  });
+  it.each([["Java", java, "Garage.park(int) 3 EXTRACTED"], ["C#", cs, "Garage.Park(int) 7 EXTRACTED"]] as const)("picks the overload the uncommented call picks — %s", async (_language, files, overload) => {
+    const plain = await linksOf(files(""));
+    expect(plain.join("\n")).toContain(overload);
+    expect(await linksOf(files(` ${note}`))).toEqual(plain);
+  }, 60_000);
+});
+
+describe("a documentation comment between the links of a Dart chain", () => {
+  it("leaves the type the container is asked for", async () => {
+    const files = (c: string) => ({
+      "pubspec.yaml": "name: league\n",
+      "lib/use.dart": `import 'package:get_it/get_it.dart';\nfinal getIt = GetIt.instance;\nabstract class Store { void save(); }\nclass ClubStore implements Store { void save() {} }\nclass Stadium { void save() {} }\nvoid setup() {\n  getIt${c}\n    .registerSingleton<Store>(ClubStore());\n}\nvoid use() {\n  getIt${c}\n    .get<Store>()${c}\n    .save();\n}\n`,
+    });
+    const targets = async (c: string) => (await linksOf(files(c))).map((l) => l.replace(/ \d+ /, " "));
+    const plain = await targets("");
+    expect(plain.join("\n")).toContain("use > ClubStore.save");
+    expect(await targets("\n    // the club, isn't it")).toEqual(plain);
+    expect(await targets("\n    /// the club, isn't it")).toEqual(plain);
   }, 60_000);
 });

@@ -116,6 +116,25 @@ describe("F# data access and imports", () => {
     ]);
   });
 
+  it("names a call written across a comment as its plain twin", async () => {
+    const a = (await analyze([
+      "module League.Use",
+      "let plain (g: Garage) =",
+      "  g.shop.paint(\"red\")",
+      "let between (g: Garage) =",
+      "  g.shop",
+      "    // two-tone, isn't it (yes",
+      "    .paint(\"red\")",
+      "let trailing (g: Garage) =",
+      "  g.shop. // the first",
+      "    paint(\"red\")",
+      "let block (g: Garage) =",
+      "  g.shop (* two-tone. *) .paint(\"red\")",
+    ].join("\n")))!;
+    expect(a.functions.map((f) => [f.name, f.calls.map((c) => c.name)])).toEqual(
+      ["plain", "between", "trailing", "block"].map((name) => [name, ["g.shop.paint"]]));
+  });
+
   it("reads opens and script directives", async () => {
     const a = (await analyze("#load \"helpers.fsx\"\n#r \"nuget: Dapper, 2.1.0\"\nopen System.Data\nopen Shop.Domain\nlet x = 1", "build.fsx"))!;
     expect(a.imports.map((i) => i.source)).toEqual(["./helpers.fsx", "Dapper", "System.Data", "Shop.Domain"]);

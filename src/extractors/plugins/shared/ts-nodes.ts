@@ -1,5 +1,6 @@
 /** Small walks over a tree-sitter node that the grammar-backed readers of several plugins share. */
 import type { TSNode } from "../../../parsers/parser-manager.js";
+import { isCode } from "../../shared/node-helpers.js";
 
 export function namedChildren(node: TSNode): TSNode[] {
   const out: TSNode[] = [];
@@ -7,9 +8,9 @@ export function namedChildren(node: TSNode): TSNode[] {
   return out;
 }
 
-/** The named children that are code: a grammar puts a comment among them wherever one is written, between the links of a chain too. */
+/** The named children that are code (`isCode`): no comment is a step of a chain. */
 export function codeChildren(node: TSNode): TSNode[] {
-  return namedChildren(node).filter((c) => !c.type.endsWith("comment"));
+  return namedChildren(node).filter(isCode);
 }
 
 export function descendants(node: TSNode, type: string): TSNode[] {

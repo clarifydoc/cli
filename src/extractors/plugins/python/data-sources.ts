@@ -661,7 +661,7 @@ function statementModel(call: Node): StatedModel | null {
   while (cur?.type === "call") {
     const fn = cur.childForFieldName("function");
     if (fn?.type !== "attribute") break;
-    if (PY_STATEMENT_LEAVES.has(fn.childForFieldName("attribute")?.text ?? "") && datastoreChain(fn.text)) handed = cur;
+    if (PY_STATEMENT_LEAVES.has(fn.childForFieldName("attribute")?.text ?? "") && datastoreChain(codeText(fn))) handed = cur;
     cur = fn.childForFieldName("object");
   }
   if (!handed) return null;

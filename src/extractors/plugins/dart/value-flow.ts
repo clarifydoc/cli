@@ -10,6 +10,7 @@
  */
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+// Every child read here is code: a comment is no step of a chain and no argument.
 import { codeChildren as namedChildren, descendants } from "../shared/ts-nodes.js";
 import { FLUTTER_EVENTS } from "./closure-flow.js";
 import { namedType, isFunctionHeldField, plainTypeName, readClosureStatements } from "../shared/value-flow-live.js";

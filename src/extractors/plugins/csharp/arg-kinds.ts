@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { CallInfo, ParamInfo } from "../../../types/analysis.js";
-import { codeText } from "../../shared/node-helpers.js";
+import { shortCodeText } from "../../shared/node-helpers.js";
 
 /**
  * What each argument of a C# call is, as its own expression says
@@ -80,7 +80,7 @@ function blockReturnsValue(block: Node): boolean {
   return false;
 }
 
-/** The longest chain argument stated as text: longer is no plain chain, and its text is never read. */
+/** The longest chain argument stated as text, comments aside: longer is no plain chain. */
 const MAX_CHAIN_TEXT = 160;
 
 /**
@@ -90,7 +90,6 @@ const MAX_CHAIN_TEXT = 160;
  * written type arguments, or is too long to be one.
  */
 function csharpChainKind(node: Node): string | null {
-  if (node.endIndex - node.startIndex > MAX_CHAIN_TEXT) return null;
   let at: Node | null = node;
   while (at && (at.type === "member_access_expression" || at.type === "invocation_expression")) {
     if (at.type === "invocation_expression") {
@@ -104,8 +103,8 @@ function csharpChainKind(node: Node): string | null {
     at = at.childForFieldName("expression");
   }
   if (!at || (at.type !== "identifier" && at.type !== "this_expression" && at.type !== "this" && at.type !== "invocation_expression")) return null;
-  const text = codeText(node);
-  if (/=>|[{}?]/.test(text)) return null;
+  const text = shortCodeText(node, MAX_CHAIN_TEXT);
+  if (text === null || /=>|[{}?]/.test(text)) return null;
   // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
   return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;
 }

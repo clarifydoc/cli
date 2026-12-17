@@ -14,9 +14,11 @@ export function stripQuotes(s: string): string {
 
 /** What a grammar calls a comment, or a directive line that adds and drops no code (C# `#pragma warning disable …`, `#region`). */
 const NOT_CODE_TYPES = [
-  "comment", "line_comment", "block_comment", "multiline_comment", "html_comment",
+  "comment", "line_comment", "block_comment", "multiline_comment", "documentation_comment", "html_comment",
   "preproc_pragma", "preproc_region", "preproc_endregion", "preproc_nullable",
 ];
+/** Whether a child is code: a grammar puts a comment among the children wherever one is written, between the links of a chain too. */
+export const isCode = (node: { type: string }): boolean => !NOT_CODE_TYPES.includes(node.type);
 /** Text that may hold a comment of some grammar: only then is the tree asked. */
 const MAY_HOLD_COMMENT = /\/[/*]|#|<!--|\(\*|\{/;
 /** Each tree's comments as start/end offsets in order, found once: every link of a long chain asks for them. */
@@ -43,6 +45,16 @@ function commentsOf(node: Node): number[] {
  */
 export function codeText(node: Node): string {
   return codeOfSpan(node, node.text, node.startIndex);
+}
+
+/** How far past its limit `shortCodeText` reads: room for a comment or two in a short chain, never a whole block. */
+const COMMENT_ROOM = 2000;
+
+/** A node's `codeText` where that is at most `max` long, else null: a long comment makes no short chain long. A far longer span is not read. */
+export function shortCodeText(node: Node, max: number): string | null {
+  if (node.endIndex - node.startIndex > max + COMMENT_ROOM) return null;
+  const text = codeText(node);
+  return text.length > max ? null : text;
 }
 
 /** `codeText` of `text`, the source from offset `base` on: a run of sibling nodes no one node spans. `at` is any node of the tree. */

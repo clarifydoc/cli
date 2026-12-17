@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
-import { codeText } from "../../shared/node-helpers.js";
+import { shortCodeText } from "../../shared/node-helpers.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -139,7 +139,7 @@ export function javaResultTypeHint(kind: string): string | null {
   return GETTER_RESULT.exec(kind)?.[1] ?? FACTORY_RESULT.exec(kind)?.[1] ?? null;
 }
 
-/** The longest chain argument stated as text: longer is no plain chain, and its text is never read. */
+/** The longest chain argument stated as text, comments aside: longer is no plain chain. */
 const MAX_CHAIN_TEXT = 160;
 
 /**
@@ -149,7 +149,6 @@ const MAX_CHAIN_TEXT = 160;
  * or written type arguments, or is too long to be one.
  */
 function javaChainKind(node: Node): string | null {
-  if (node.endIndex - node.startIndex > MAX_CHAIN_TEXT) return null;
   let at: Node | null = node;
   while (at && (at.type === "field_access" || at.type === "method_invocation")) {
     if (at.type === "method_invocation" && at.childForFieldName("type_arguments")) return null;
@@ -159,10 +158,12 @@ function javaChainKind(node: Node): string | null {
     at = object;
   }
   if (!at || (at.type !== "identifier" && at.type !== "this" && at.type !== "method_invocation")) return null;
+  const code = shortCodeText(node, MAX_CHAIN_TEXT);
+  if (code === null) return null;
   // A string or a character literal keeps its quotes and loses its text: what it says types nothing, never reaches the
   // output, and a `.` or a `(` inside it is no part of the chain. One pass reads both from the left, so a `"` inside a
   // character literal (`'"'`) opens no string.
-  const text = codeText(node).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => m[0] + m[0]);
+  const text = code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => m[0] + m[0]);
   if (/->|[{}]/.test(text)) return null;
   // The text is short (`MAX_CHAIN_TEXT`): line breaks and the blanks around a `.` go, as a chain is written on one line.
   return `.${text.replace(/\s*\.\s*/g, ".").replace(/\s+/g, " ")}`;
