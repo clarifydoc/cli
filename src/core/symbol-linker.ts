@@ -7138,6 +7138,13 @@ function memberClassOf(ctx: LinkContext, file: string, def: SymbolDef): string |
   return null;
 }
 
+/** Whether `def` is a method of one of several same-named classes of its file (`memberClassOf` knows the one the class map holds). */
+function memberOfTwin(analysis: FileAnalysis, def: SymbolDef): boolean {
+  const dot = def.name.lastIndexOf(".");
+  const owner = dot > 0 ? plainSymbol(def.name.slice(0, dot)) : "";
+  return !!owner && !!twinClassNames(analysis.classes)?.has(owner) && analysis.classes.some((c) => c.name === owner && c.methods.some((m) => m.line === def.line));
+}
+
 /** A destructuring pattern as written (`{ boost }`, `{ tune: boost }`, `[first, ...rest]`) binds `name`. */
 function bindsName(pattern: string, name: string): boolean {
   return new RegExp(`(?:^|[{\\[,]|:|\\.\\.\\.)\\s*${escapeRegex(name)}\\s*(?:$|[}\\],=])`).test(pattern);
@@ -10252,13 +10259,16 @@ function resolveCallToDefinitionBody(
   } else {
     const memberFirst = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
       && findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide()) !== null;
-    if (ownerClass !== undefined && (!def || memberClassOf(ctx, sourceFile, def) !== null || memberFirst)) {
+    // A method of a class the file declares twice (`trait Desk` beside `object Desk`) whose own declaration the class map
+    // does not hold is no free function: the caller's own class (nested in either) answers before it.
+    const twinMember = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && memberOfTwin(analysis, def);
+    if (ownerClass !== undefined && (!def || memberClassOf(ctx, sourceFile, def) !== null || memberFirst || twinMember)) {
       const hit = findMethodInClass(ctx, ownerClass, sourceFile, leafName, undefined, callerSide());
       if (hit && hit.file === sourceFile && hit.symbol.startsWith(`${ownerClass}.`)) {
         if (def?.name !== hit.symbol || def?.line !== hit.line) def = symbolIn(ctx, sourceFile, hit.symbol);
       } else if (hit) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: ownerClass, viaTypeFile: sourceFile });
-      } else if (def) {
+      } else if (def && !twinMember) {
         // Another class's member is in reach only from a class it encloses (a Java inner class) —
         // or, where the extractor drops receivers (`p->kick()`), as a guess.
         const other = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, def)!));
