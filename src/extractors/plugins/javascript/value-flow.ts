@@ -50,7 +50,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
-import { boundAtSite, boundInFunctionAt, callbackParameterAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
+import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
 import { heldFunction } from "./held-functions.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 
@@ -892,7 +892,9 @@ class Flow {
       // included) or local of the walked scopes binds it at the site; there the call runs a value no cell holds (`unresolved`).
       const writtenAtTop = !this.names.has(callee.text) && this.moduleView?.written.has(callee.text) === true;
       const unresolved = writtenAtTop && !here && (parameterAround(node, callee.text) || boundInFunctionAt(node, callee.text));
-      if (here || writtenAtTop) this.facts.push({ kind: "invoke", cell: { name: callee.text }, call: callee.text, line, ...(unresolved ? { unresolved: true as const } : {}) });
+      // A function a scope between the site and the top level declares by that name is what the call runs, not what the module's holds.
+      const nearer = writtenAtTop && !here && !unresolved && boundBelowModuleAt(node, callee.text);
+      if (here || writtenAtTop) this.facts.push({ kind: "invoke", cell: { name: callee.text }, call: callee.text, line, ...(unresolved ? { unresolved: true as const } : {}), ...(nearer ? { nearer: true as const } : {}) });
       return;
     }
     if (callee.type === "subscript_expression") {
@@ -904,7 +906,9 @@ class Flow {
       const key = indexKey(callee.childForFieldName("index"));
       const callName = key ? `${text}.${key}` : `${text}[]`;
       this.extraCalls.push({ name: callName, kind: "internal", target: null, line, column: node.startPosition.column });
-      this.facts.push({ kind: "invoke", cell, call: callName, line });
+      // A list a scope around the walked function binds (`function firstOf(...moves) { return () => moves[i](); }`) is not the module's.
+      const nearer = object.name !== "this" && !this.names.has(object.name) && boundBelowModuleAt(node, object.name);
+      this.facts.push({ kind: "invoke", cell, call: callName, line, ...(nearer ? { nearer: true as const } : {}) });
       return;
     }
     if (callee.type !== "member_expression") return;

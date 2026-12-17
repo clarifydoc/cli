@@ -1493,12 +1493,16 @@ export type ValueFlowFact =
    * callback's parameter, a variable of an enclosing function) binds the name: the call runs a value the facts do not follow, so no
    * namesake claims it (`suppress`) and no cell is read.
    *
+   * `nearer`: the cell is the module's, and a scope between the call and the top level binds the name too (a function it declares, a list
+   * it takes as a rest parameter): the call never runs what the cell holds, so it gets no link from it. The name tiers are asked as
+   * for any invoke, and the cell still takes part in the solve.
+   *
    * `ifFnType`: the cell is declared with a type this file neither declares nor reads as a function type (a name that may be
    * a class or a function-type alias another file declares); the call runs it only when a file of the same language lists
    * that name in `FileAnalysis.functionTypeAliases`. A `copy` states it the same way: a C parameter typed by a typedef another
    * header may declare as a function type, stored into a field.
    */
-  | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true };
+  | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true; nearer?: true };
 
 /** One part of an entry call's target name: a literal as written, or a data item holding the name (`CallInfo.entry`). */
 export interface EntryPart {

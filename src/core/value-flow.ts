@@ -287,7 +287,8 @@ export function hasValueFlowFacts(analyses: readonly FileAnalysis[]): boolean {
 }
 
 interface Target { file: string; symbol: string; line: number }
-interface InvokeSite { scope: Scope; call: string; line: number; key: string }
+/** `nearer`: the call runs a nearer binding of the name, never what the cell holds (`ValueFlowFact` "invoke"): it gets no link. */
+interface InvokeSite { scope: Scope; call: string; line: number; key: string; nearer?: true }
 interface ArgUse { index: number; cell: number; name?: string; elements?: boolean }
 
 /**
@@ -938,7 +939,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         case "invoke": {
           if (f.unresolved) break;
           const cell = cellOf(s, f.cell);
-          if (cell !== null) addInvoke(cell, { scope: s, call: f.call, line: f.line, key: callSiteKey(s.file, s.symbol, f.line, f.call) });
+          if (cell !== null) addInvoke(cell, { scope: s, call: f.call, line: f.line, key: callSiteKey(s.file, s.symbol, f.line, f.call), ...(f.nearer ? { nearer: true as const } : {}) });
           break;
         }
       }
@@ -1037,6 +1038,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     if (!held || held.size === 0) continue;
     const confidence = held.size <= INFERRED_TARGETS ? "INFERRED" : "AMBIGUOUS";
     for (const inv of sites) {
+      // Only the link is withheld; the solve above read the site as any other, so no other cell holds more or less for it.
+      if (inv.nearer) continue;
       const productionSource = !host.isTest(inv.scope.file);
       for (const t of held) {
         const target = targets[t]!;

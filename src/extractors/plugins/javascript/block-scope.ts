@@ -22,12 +22,12 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; published?: Set<string>; declared?: Set<string> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
   let m = memos.get(node.tree);
-  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map() });
+  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map() });
   return m;
 };
 
@@ -393,6 +393,43 @@ export function moduleBindingAt(site: Node, name: string): boolean {
  */
 export function reboundBelowModuleAt(site: Node, name: string): boolean {
   return bindingScopeAt(site, name) === "inner";
+}
+
+/** Every name the statements directly in `block` bind: variables whatever they hold, functions and classes. */
+function everyNameIn(block: Node): Set<string> {
+  const m = memo(block);
+  const hit = m.everyName.get(block.id);
+  if (hit) return hit;
+  const out = new Set<string>();
+  const read = (stmt: Node): void => {
+    if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") declaratorNames(stmt, out, true);
+    else if (stmt.type === "switch_case" || stmt.type === "switch_default") for (const s of stmt.namedChildren) read(s);
+    else if (stmt.type === "function_declaration" || stmt.type === "generator_function_declaration" || stmt.type === "class_declaration" || stmt.type === "abstract_class_declaration") {
+      const name = stmt.childForFieldName("name");
+      if (name) out.add(name.text);
+    }
+  };
+  for (const stmt of block.namedChildren) read(stmt);
+  m.everyName.set(block.id, out);
+  return out;
+}
+
+/**
+ * True where `name` at `site` is bound by any scope below the top level, so it is never the module's binding of that name: as
+ * `reboundBelowModuleAt`, and by a function or a function value a scope around the site declares too, which that one leaves to
+ * the linker (`build((e) => { function kickoff() {} function play() { kickoff(); } })` beside a module-level `var kickoff`).
+ */
+export function boundBelowModuleAt(site: Node, name: string): boolean {
+  for (let p = site.parent; p && p.type !== "program"; p = p.parent) {
+    if (p.type === "statement_block" || p.type === "switch_body") {
+      if (everyNameIn(p).has(name)) return true;
+    } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
+      if (headBinds(p, name)) return true;
+    } else if (FUNCTION_BOUNDARIES.has(p.type)) {
+      if (parametersOnce(p).has(name) || varsOf(p, true).has(name)) return true;
+    }
+  }
+  return false;
 }
 
 /** Whether an object literal (through `as`/`satisfies`) holds `key`: a pair, a method or a shorthand member. */
