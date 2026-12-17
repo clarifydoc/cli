@@ -245,7 +245,7 @@ export function containerLookupKey(text: string): string | null {
   return keyOf(m[2] ?? m[3]!);
 }
 
-/** What an assigned expression is: a construction, a container lookup, `T.let(x, Type)`, a typed name. */
+/** What an assigned expression is: a construction, a container lookup, `T.let(x, Type)` / `T.cast(x, Type)`, a typed name. */
 function valueFact(rhs: string, scope: (name: string) => Fact): Fact {
   const t = stripHashComment(rhs.trim());
   if (t === "nil") return NONE;
@@ -254,9 +254,12 @@ function valueFact(rhs: string, scope: (name: string) => Fact): Fact {
   if (cls && new RegExp(String.raw`^${CONST}\.new\b(?:\s*\([^()]*\))?\s*$`).test(t)) return { type: cls };
   const key = containerLookupKey(t);
   if (key) return { type: "", qualifier: key };
-  const tlet = /^T\.let\(\s*([\s\S]+)\)$/.exec(t);
-  if (tlet) {
-    const parts = splitBracketedArgs(tlet[1]!);
+  const asserted = /^T\.(let|cast|must)\(/.exec(t);
+  if (asserted && matchingParen(t, asserted[0].length - 1) === t.length - 1) {
+    const inner = t.slice(asserted[0].length, -1);
+    // `T.must(x)` is `x`, known not to be nil.
+    if (asserted[1] === "must") return valueFact(inner, scope);
+    const parts = splitBracketedArgs(inner);
     const type = parts.length === 2 ? rubyTypeText(parts[1]!) : null;
     return type ? { type } : UNKNOWN;
   }

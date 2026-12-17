@@ -1666,8 +1666,9 @@ export interface CallInfo {
   /**
    * The call is one the syntax makes without naming it: an attribute assignment (`club.name = x` calls `name=`), an
    * operator (`club + other`, `club == other`) or an index (`club[1]`, `club[1] = x`), written `recv.name=`, `recv.+`,
-   * `recv.[]` and `recv.[]=`. Whatever the receiver is — a number, a string, a hash — reads the same, so the linker keeps one
-   * only where the receiver's declared type (or the enclosing class) gives the member, never by its name alone.
+   * `recv.[]` and `recv.[]=`; or a member read without parentheses (Ruby `x = club.rank`), a call and an attribute alike.
+   * Whatever the receiver is — a number, a string, a hash — reads the same, so the linker keeps one only where the
+   * receiver's declared type (or the enclosing class) gives the member, never by its name alone.
    */
   syntax?: true;
   /**

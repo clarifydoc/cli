@@ -57,6 +57,7 @@ import { rubyModuleBindings } from "./module-bindings.js";
 import { stripHashComment } from "../shared/text-scan.js";
 import { extractRubyModuleValueFlow, extractRubyValueFlow } from "./value-flow.js";
 import { addRubySyntaxCalls } from "./syntax-calls.js";
+import { addTypedReads, statedReaders, typedFields, withoutMust } from "./typed-reads.js";
 
 /** The helper name of a `resources … as: :teams` route: `teams`, `team`, `new_team`, `edit_team`. */
 /**
@@ -589,7 +590,7 @@ function addTypedLocalCalls(lines: readonly string[], fn: FunctionInfo, elementH
   const fields = new Set(typed.filter((l) => l.field).map((l) => l.name));
   const plain = new Set(typed.filter((l) => !l.field).map((l) => l.name));
   const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
-  const re = new RegExp(`(?<![\\w.@$:])(@?)(${[...new Set(typed.map((l) => l.name))].join("|")})\\.([a-z_]\\w*[?!]?)(?![\\w(]|\\s*=[^=~>])`, "g");
+  const re = new RegExp(`(?<![\\w.@$:])(@?)(${[...new Set(typed.map((l) => l.name))].join("|")})&?\\.([a-z_]\\w*[?!]?)(?![\\w(]|\\s*=[^=~>])`, "g");
   for (const [i, text] of bodyLines(lines, fn)) {
     const code = text.replace(/\s#.*$/, "");
     for (const m of code.matchAll(re)) {
@@ -725,7 +726,7 @@ const SELF_READER = /^self\.[a-z_]\w*[?!]?\(\)$/;
 function addReaderHeads(lines: readonly string[], fn: FunctionInfo, readers: ReadonlySet<string>, bound: ReadonlySet<string>): void {
   for (const x of readers) {
     if (x === fn.name || bound.has(x) || fn.localTypes?.some((l) => l.name === x)) continue;
-    const head = new RegExp(`(?<![\\w@$:.])${escapeRegex(x)}\\.[a-z_]`);
+    const head = new RegExp(`(?<![\\w@$:.])(?:self\\.)?${escapeRegex(x)}&?\\.[a-z_]`);
     if (!fn.calls.some((d) => d.name.startsWith(`${x}.`)) && !bodyLines(lines, fn).some(([, t]) => head.test(t))) continue;
     (fn.localTypes ??= []).push({ name: x, type: "", from: `self.${x}()` });
   }
@@ -1602,7 +1603,8 @@ export const rubySpec: RegexLangSpec = {
       for (const m of cls.methods) {
         addParenlessParams(lines, m);
         applyDeclaredParamTypes(lines, m);
-        if (!m.returnType && !m.synthetic) m.returnType = declaredReturnType(lines, m.line - 1);
+        // A `sig` above `attr_reader :captain` types the reader; the writer an `attr_accessor` adds returns nothing a call reads.
+        if (!m.returnType && (!m.synthetic || (/^attr_(?:reader|accessor)$/.test(m.decorators[0] ?? "") && !m.name.endsWith("=")))) m.returnType = declaredReturnType(lines, m.line - 1);
         dropDetachedMemberCalls(lines, m);
       }
       // What the class holds: dry-auto_inject readers (by container key) and
@@ -1626,6 +1628,10 @@ export const rubySpec: RegexLangSpec = {
       // A controller's or a module's (a concern's) methods may be `before_action` filters.
       const mayFilter = /Controller$/.test(cls.name) || /^\s*module\b/.test(lines[cls.line - 1] ?? "");
       const names = classMethodNames(code, cls);
+      const stated = statedReaders(cls);
+      const held = typedFields(cls);
+      const typedMembers = { fields: held.fields, readers: new Set([...held.readers, ...stated]) };
+      const asserted = withoutMust(code);
       for (const m of cls.methods) {
         const bound = boundOf.get(m)!;
         addOwnClassCalls(code, cls, m, names);
@@ -1635,13 +1641,15 @@ export const rubySpec: RegexLangSpec = {
         if (mayFilter && haltsCaller(lines.slice(m.line, Math.max(m.line, m.endLine)))) (m.markers ??= []).push(HALTS_CALLER);
         const fields = assignedFieldTypes(lines, m, bound, mayFilter);
         if (fields.length > 0) (m.localTypes ??= []).push(...fields);
-        addReaderHeads(code, m, readers, bound);
+        addReaderHeads(asserted, m, m.classLevel || stated.size === 0 ? readers : new Set([...readers, ...stated]), bound);
         addAnonymousClassCalls(code, m);
+        // Before the block pass: it marks the calls on a parameter's name a block rebinds.
+        addTypedReads(bodyLines(code, m), m, bound, typedMembers);
         const elements = addBlockParamTypes(code, m, associations, bound);
-        addTypedLocalCalls(code, m, elements);
+        addTypedLocalCalls(asserted, m, elements);
         addLocalFromReaderChain(code, m);
         rewriteConstantLocals(lines, m);
-        addMemberChainCalls(code, m, associations, bound);
+        addMemberChainCalls(asserted, m, associations, bound);
         addJobDispatchCalls(lines, m);
         if (names.own.size > 0) addOwnMethodCalls(code, m, bound, names.own);
         addSymbolListDispatchCalls(lines, code, cls, m);
@@ -1742,6 +1750,7 @@ export const rubySpec: RegexLangSpec = {
     withRubyArgOrigins(lines, fns);
     const code = rubyCodeLinesOf(lines);
     for (const fn of fns) {
+      if (!fn.testCase) addTypedReads(bodyLines(code, fn), fn, new Set());
       const valueFlow = extractRubyValueFlow(code, fn, null, inlineBodyOf(code, fn));
       if (valueFlow) fn.valueFlow = valueFlow;
     }
