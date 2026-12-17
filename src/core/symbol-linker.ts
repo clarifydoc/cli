@@ -2976,13 +2976,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
     // A direct call through a path climbs only on the receiver naming the current object: `this.`, `self.` and what the
     // language adds (`selfReceivers`). Not `SELF_HEADS`, every language's words at once: `me` or `Self` is a field or
-    // variable of another class elsewhere. A parameter or local of the caller spelled so is another value too.
+    // variable of another class elsewhere. A parameter or local of the caller may be spelled so too (`Club self = this`,
+    // `Stadium self`): where its declared type is known, the climb below counts only if that type reaches the method.
     const head = link.callName.indexOf(".");
+    let declared: Array<{ name: string; file: string | null }> = [];
     if (link.strategy === "direct" && head >= 0) {
       const word = link.callName.slice(0, head);
       if (word !== "this" && word !== "self" && !manifestFor(analysisAt.get(link.sourceFile)?.language as Language)?.selfReceivers?.includes(word)) return false;
-      const bound = (fn: FunctionInfo): boolean => fn.params.some((p) => !p.isReceiver && p.name === word) || !!fn.localTypes?.some((l) => l.name === word);
-      if (sitesAt(link.sourceFile, link.sourceLine, link.callName).some((x) => bound(x.fn))) return false;
+      declared = sitesAt(link.sourceFile, link.sourceLine, link.callName).flatMap((x) => boundType(ctx, link, x, word) ?? []);
     }
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
@@ -3003,8 +3004,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     };
     // `pastOwn`: no method of the class's own group is in the call's reach (`within`), so the walk starts at its supertypes.
     const ownGroup = (f: string, sym: string): boolean => !!pastOwn && f === link.targetFile && sym === link.targetSymbol;
-    const hit = methodAlongAncestors(ctx, owner, link.targetFile, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => ownGroup(f, sym) || !takes(f, sym));
+    const climbFrom = (name: string, file: string) => methodAlongAncestors(ctx, name, file, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => ownGroup(f, sym) || !takes(f, sym));
+    const hit = climbFrom(owner, link.targetFile);
     if (!hit || (hit.file === link.targetFile && hit.symbol === link.targetSymbol) || !takes(hit.file, hit.symbol)) return false;
+    // A receiver declared as another class (`Stadium self`) calls that class's method, so the owner's supertype is no answer:
+    // only a type whose own lookup ends on the same method, or one the owner is (a contract its supertype implements), is.
+    const reaches = (type: { name: string; file: string | null }): boolean => {
+      if (!type.file) return false;
+      const own = climbFrom(type.name, type.file);
+      return (own?.file === hit.file && own.symbol === hit.symbol) || closedAncestors(ctx, owner, link.targetFile).has(memberKey(type.file, type.name));
+    };
+    if (!declared.every(reaches)) return false;
     climbed.add(link);
     // The class's own part in another file (an extension) is no supertype: the link keeps its strategy, as `partElsewhere` does.
     const ownPart = hit.symbol.slice(0, hit.symbol.lastIndexOf(".")) === owner;
@@ -3611,6 +3621,32 @@ function declaredTypeParameter(ctx: LinkContext, file: string, written: string):
     memo.set(file, (names = found));
   }
   return names.has(head);
+}
+
+/**
+ * The declared type of the parameter or local `name` of the calling function (`Stadium self`), read in the scope of the
+ * call; `file` null where it is no project class. Null where no parameter or local binds the name and where its type cannot
+ * be decided: none stated, a dynamic one, a type parameter, an unresolved alias, a name several classes share, several
+ * bindings of the name with other types.
+ */
+function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo }, name: string): { name: string; file: string | null } | null {
+  // Sibling blocks may bind the name to other types, and one call of a name stands for its repeats in the function.
+  const types = new Set([...(site.fn.localTypes ?? []).filter((l) => l.name === name), ...site.fn.params.filter((p) => !p.isReceiver && p.name === name)].map((b) => b.type ?? ""));
+  const analysis = ctx.analysisAt.get(link.sourceFile);
+  if (types.size !== 1 || !analysis) return null;
+  const outer = ctx.callAt;
+  ctx.callAt = { symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
+  let point: InjectionPoint | null;
+  try {
+    point = scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name);
+  } finally {
+    ctx.callAt = outer;
+  }
+  if (!point?.typeName || DYNAMIC_TYPES.has(point.typeName)) return null;
+  if (point.typeFile) return { name: declaredTypeName(ctx, point.typeFile, point.typeName), file: point.typeFile };
+  const shared = ctx.classFiles.has(point.typeName) && !importedExternally(ctx, link.sourceFile, point.typeName);
+  const undecided = shared || aliasNameSet(ctx).has(point.typeName) || declaredTypeParameter(ctx, link.sourceFile, point.typeName);
+  return undecided ? null : { name: point.typeName, file: null };
 }
 
 /**

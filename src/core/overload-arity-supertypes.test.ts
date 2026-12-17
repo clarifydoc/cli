@@ -452,6 +452,104 @@ describe("the receiver naming the current object and an approximate count climb 
     expect(cs).toContain("10 Coach.Handle@2 [inheritance]");
   });
 
+  it("a parameter or local `self` of the class's own hierarchy climbs, one of another class does not", async () => {
+    const java = await analyzeAll({
+      "league/Coach.java": [
+        "package league;",
+        "interface Drillable { int handle(int a); }",
+        "class Coach implements Drillable {",
+        "    public int handle(int a) { return a; }",
+        "}",
+        "class Stadium {",
+        "    int handle(int a) { return a; }",
+        "}",
+        "class YouthClub extends Club {",
+        "}",
+        "class Rival extends Coach {",
+        "}",
+      ].join("\n"),
+      "away/Club.java": [
+        "package away;",
+        "public class Club {",
+        "    public int handle(int a) { return a; }",
+        "}",
+      ].join("\n"),
+      "league/Club.java": [
+        "package league;",
+        "import java.util.concurrent.Future;",
+        "public class Club extends Coach {",
+        "    int handle(int a, int b, int c) { return a; }",
+        "    void train() {",
+        "        final Club self = this;",
+        "        new Thread() { public void run() { self.handle(1); } }.start();",
+        "    }",
+        "    static int own(Club self) { return self.handle(2); }",
+        "    static int above(Coach self) { return self.handle(3); }",
+        "    static int contract(Drillable self) { return self.handle(4); }",
+        "    static int below(YouthClub self) { return self.handle(5); }",
+        "    static <T extends Club> int generic(T self) { return self.handle(6); }",
+        "    static int other(Stadium self) { return self.handle(7); }",
+        "    int made() { Stadium self = new Stadium(); return self.handle(8); }",
+        "    static int namesake(away.Club self) { return self.handle(9); }",
+        "    static int library(Future self) { return self.handle(10); }",
+        "    int blocks(boolean b) {",
+        "        if (b) { Stadium self = new Stadium(); return self.handle(11); }",
+        "        else { Club self = this; return self.handle(12); }",
+        "    }",
+        "    static int sibling(Rival self) { return self.handle(13); }",
+        "}",
+      ].join("\n"),
+    }, "java");
+    const climbed = callsFrom(java, "league/Club.java", "self.handle");
+    for (const line of [7, 9, 10, 11, 12, 13, 22]) expect(climbed).toContain(`${line} Coach.handle@4 [inheritance]`);
+    for (const line of [14, 15, 16, 17]) expect(climbed.filter((c) => c.startsWith(`${line} `))).toEqual([]);
+    // One call stands for both blocks' and one of them is the class's own: the function keeps its link.
+    expect(climbed.some((c) => /^(?:19|20) Coach\.handle@4 /.test(c))).toBe(true);
+    const kotlin = await analyzeAll({
+      "league/Club.kt": [
+        "package league",
+        "typealias Boss = Club",
+        "typealias Ground = Stadium",
+        "open class Coach {",
+        "    fun handle(k: Int): Int = k",
+        "}",
+        "class Club : Coach() {",
+        "    fun handle(a: Int, b: Int, c: Int): Int = a",
+        "    fun handle(name: String, flag: Boolean): Int = 0",
+        "    fun train(): Int { val self: Club = this; return self.handle(1) }",
+        "    fun lead(self: Boss): Int = self.handle(2)",
+        "    fun wave(self: Any): Int = self.handle(3)",
+        "    fun park(self: Ground): Int = self.handle(4)",
+        "    fun open(): Int { val self = Stadium(); return self.handle(5) }",
+        "}",
+        "class Stadium {",
+        "    fun handle(k: Int): Int = k",
+        "}",
+      ].join("\n"),
+    }, "kotlin");
+    expect(callsFrom(kotlin, "league/Club.kt", "self.handle").filter((c) => c.includes("Coach."))).toEqual([
+      "10 Coach.handle@5 [inheritance]", "11 Coach.handle@5 [inheritance]", "12 Coach.handle@5 [inheritance]",
+    ]);
+    const csharp = await analyzeAll({
+      "League/Club.cs": [
+        "namespace League {",
+        "  class Coach { public int Handle(int a) => a; }",
+        "  class Club : Coach {",
+        "    public int Handle(int a, int b, int c) => a;",
+        "    public int Handle(string s, bool f) => 0;",
+        "    public int Train() { Club self = this; return self.Handle(1); }",
+        "    public int Drill() { dynamic self = this; return self.Handle(2); }",
+        "    public static int Park(Stadium self) => self.Handle(3);",
+        "  }",
+        "  class Stadium { public int Handle(int a) => a; }",
+        "}",
+      ].join("\n"),
+    }, "csharp");
+    expect(callsFrom(csharp, "League/Club.cs", "self.Handle").filter((c) => c.includes("Coach."))).toEqual([
+      "6 Coach.Handle@2 [inheritance]", "7 Coach.Handle@2 [inheritance]",
+    ]);
+  });
+
   it("Kotlin: a bare call in an inner class whose own overloads misfit links no namesake", async () => {
     const a = await analyzeAll({
       "league/Club.kt": [
