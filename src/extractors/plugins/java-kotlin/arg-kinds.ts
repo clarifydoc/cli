@@ -398,7 +398,9 @@ export function kotlinArgKinds(node: Node): string[] | null {
  * self-typed initializer (`String s = …`, `val n = 1L`, `var c = new Club()`) —
  * which, unlike `localTypes`, keeps primitives and strings. A lambda's untyped
  * parameter is unknown (`?`), so a field of that name never stands in for it.
- * What stays `@name` is left to the linker (fields, inherited state).
+ * What stays `@name` is left to the linker (fields, inherited state). In Kotlin a name declared again is typed by the
+ * declaration its call sees (`KotlinArgumentScopes`); where that one states no type the kind stays the outer variable's
+ * and the argument is listed in `CallInfo.unsureArgs`.
  */
 export function typeVariableArgs(
   calls: readonly import("../../../types/analysis.js").CallInfo[],
@@ -411,27 +413,17 @@ export function typeVariableArgs(
   const argKind = language === "java" ? javaArgKind : kotlinArgKind;
   const known = new Map<string, string>();
   for (const p of params) if (!p.isReceiver) known.set(p.name, p.type ? typeKey(p.type) : "?");
-  // Kotlin: a name declared again (a lambda's parameter, a `val` of another block) is another variable inside its own scope.
-  const again = new Map<string, Array<{ key: string; at: Node; scope: Node }>>();
-  const declare = (name: string | undefined, type: string | undefined | null, init?: Node | null, at?: Node): void => {
-    if (!name || (known.has(name) && !at)) return;
-    const k = type && type !== "var" ? typeKey(type) : init ? argKind(init) : "?";
-    const key = k.startsWith("@") ? "?" : k;
-    if (!known.has(name)) known.set(name, key);
-    if (at) (again.get(name) ?? again.set(name, []).get(name)!).push({ key, at, scope: kotlinScopeOf(at, body) });
-  };
-  const keyAt = (name: string, call: { line: number; column?: number }): string | undefined => {
-    // The innermost scope around the call that declares the name before it: the last one entered, its last declaration.
-    let found: { key: string; scope: Node } | undefined;
-    for (const d of again.get(name) ?? []) {
-      if (call.column === undefined || !precedes(d.at.startPosition, call) || !precedes(d.scope.startPosition, call) || precedes(d.scope.endPosition, call)) continue;
-      if (!found || d.scope.startIndex >= found.scope.startIndex) found = d;
+  const declare = (name: string | undefined, type: string | undefined | null, init?: Node | null): void => {
+    if (!name || known.has(name)) return;
+    if (type && type !== "var") known.set(name, typeKey(type));
+    else {
+      const k = init ? argKind(init) : "?";
+      known.set(name, k.startsWith("@") ? "?" : k);
     }
-    if (found) return found.key;
-    const param = params.find((p) => p.name === name && !p.isReceiver);
-    return param?.type ? typeKey(param.type) : known.get(name);
   };
+  const scopes = language === "kotlin" ? new KotlinArgumentScopes() : null;
   const visit = (n: Node): void => {
+    scopes?.read(n);
     switch (n.type) {
       case "local_variable_declaration": {
         const type = n.childForFieldName("type")?.text;
@@ -458,20 +450,20 @@ export function typeVariableArgs(
         const name = decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text;
         const type = decl?.namedChildren.find((c) => c.type !== "simple_identifier")?.text;
         const eq = n.children.findIndex((c) => c.type === "=");
-        declare(name, type, eq >= 0 ? n.children[eq + 1] : null, language === "kotlin" ? n : undefined);
+        declare(name, type, eq >= 0 ? n.children[eq + 1] : null);
         break;
       }
       case "lambda_parameters":
         for (const p of n.namedChildren) {
           const name = p.namedChildren.find((c) => c.type === "simple_identifier")?.text;
           const type = p.namedChildren.find((c) => c.type !== "simple_identifier")?.text;
-          declare(name, type, null, p);
+          declare(name, type);
         }
         break;
       case "for_statement":
         if (language === "kotlin") {
           const decl = n.namedChildren.find((c) => c.type === "variable_declaration");
-          declare(decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text, decl?.namedChildren.find((c) => c.type !== "simple_identifier")?.text, null, decl);
+          declare(decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text, decl?.namedChildren.find((c) => c.type !== "simple_identifier")?.text);
         }
         break;
     }
@@ -480,21 +472,113 @@ export function typeVariableArgs(
   visit(body);
   for (const c of calls) {
     if (!c.argKinds?.some((k) => k.startsWith("@"))) continue;
-    c.argKinds = c.argKinds.map((k) => (k.startsWith("@") ? keyAt(k.slice(1), c) ?? k : k));
+    const unsure: number[] = [];
+    c.argKinds = c.argKinds.map((k, i) => {
+      if (!k.startsWith("@")) return k;
+      const name = k.slice(1);
+      const again = scopes?.declaredAt(name, c);
+      if (again && again !== "?") return again;
+      const isParam = params.some((p) => p.name === name && !p.isReceiver);
+      const kind = known.get(name) ?? k;
+      // The name means a declaration of no stated type, one of a block the call is not in, or maybe a receiver's member.
+      if (scopes && kind !== "?" && (again || (!isParam && (known.has(name) || scopes.onReceiver(c))))) unsure.push(i);
+      return kind;
+    });
+    if (unsure.length > 0) c.unsureArgs = unsure;
   }
 }
 
+type Position = { row: number; column: number };
+
 /** Whether a tree position lies at or before a call (`line` 1-based). */
-function precedes(at: { row: number; column: number }, call: { line: number; column?: number }): boolean {
-  return at.row + 1 < call.line || (at.row + 1 === call.line && at.column <= (call.column ?? 0));
+function precedes(at: Position, call: { line: number; column: number }): boolean {
+  return at.row + 1 < call.line || (at.row + 1 === call.line && at.column <= call.column);
 }
 
-/** The Kotlin nodes a declaration inside is visible in. */
-const KOTLIN_SCOPES: ReadonlySet<string> = new Set(["lambda_literal", "for_statement", "control_structure_body", "function_body", "when_entry", "try_expression", "catch_block", "finally_block", "anonymous_function"]);
+/** The Kotlin nodes a `val` or `var` inside is visible in, innermost first met: a block's statements, or the one expression of a branch. */
+const KOTLIN_SCOPES: ReadonlySet<string> = new Set(["statements", "lambda_literal", "control_structure_body", "function_body", "when_expression"]);
 
-/** The nearest scope around a Kotlin declaration, the method's body at the latest. */
-function kotlinScopeOf(decl: Node, body: Node): Node {
-  let at = decl.parent;
-  while (at && at.id !== body.id && !KOTLIN_SCOPES.has(at.type)) at = at.parent;
-  return at ?? body;
+/**
+ * What a Kotlin function body declares and where it is visible, for a name declared more than once (`val v = shine(v)`, a
+ * lambda's `v`). A declaration counts from its END, so its own initializer still means the outer variable, and only to the
+ * end of its block. A property of an object literal or a local class is that body's alone.
+ */
+class KotlinArgumentScopes {
+  private readonly declared = new Map<string, Array<{ key: string; from: Position; scope: Node }>>();
+  private readonly receiverLambdas: Node[] = [];
+
+  /** Records what `n` declares. The key is `?` where no type is stated, or where the name may as well mean an outer variable. */
+  read(n: Node): void {
+    switch (n.type) {
+      case "variable_declaration": {
+        const holder = n.parent?.type === "multi_variable_declaration" ? n.parent.parent : n.parent;
+        if (!holder) return;
+        if (holder.parent?.type === "class_body") return this.add(n, "?", holder.parent.startPosition, holder.parent);
+        if (holder.type === "for_statement") {
+          const loop = holder.namedChildren.find((c) => c.type === "control_structure_body");
+          return this.add(n, this.keyOf(n, null), loop?.startPosition, loop);
+        }
+        let scope = holder.parent;
+        while (scope && !KOTLIN_SCOPES.has(scope.type)) scope = scope.parent;
+        const eq = holder === n.parent && holder.type === "property_declaration" ? holder.children.findIndex((c) => c.type === "=") : -1;
+        return this.add(n, this.keyOf(n, eq >= 0 ? holder.children[eq + 1] : null), holder.endPosition, scope);
+      }
+      case "parameter":
+        // Not a function type's (`(v: Int) -> Unit`), which declares nothing.
+        if (n.parent?.type === "function_value_parameters") this.add(n, "?", n.endPosition, n.parent.parent);
+        return;
+      case "class_parameter": {
+        const cls = n.parent?.parent;
+        return this.add(n, "?", cls?.startPosition, cls);
+      }
+      case "catch_block":
+        return this.add(n, "?", n.startPosition, n);
+      case "lambda_literal":
+        if (runsOnReceiver(n)) this.receiverLambdas.push(n);
+    }
+  }
+
+  /** The key of the innermost declaration of `name` a call sees, its last one there; undefined where the body declares none it sees. */
+  declaredAt(name: string, call: { line: number; column?: number }): string | undefined {
+    const { line, column } = call;
+    const all = this.declared.get(name);
+    if (!all) return undefined;
+    if (column === undefined) return "?";
+    let found: { key: string; scope: Node } | undefined;
+    for (const d of all) {
+      if (!precedes(d.from, { line, column }) || !holds(d.scope, { line, column })) continue;
+      if (!found || d.scope.startIndex >= found.scope.startIndex) found = d;
+    }
+    return found?.key;
+  }
+
+  /** Whether a call sits in a `with(x) { }`, `x.apply { }` or `x.run { }` lambda, where a bare name may be a member of `x`. */
+  onReceiver(call: { line: number; column?: number }): boolean {
+    const { line, column } = call;
+    return this.receiverLambdas.some((l) => column === undefined || holds(l, { line, column }));
+  }
+
+  private keyOf(decl: Node, init: Node | null | undefined): string {
+    const type = decl.namedChildren.find((c) => c.type !== "simple_identifier")?.text;
+    const key = type ? kotlinOverloadTypeKey(type) : init ? kotlinArgKind(init) : "?";
+    return key.startsWith("@") ? "?" : key;
+  }
+
+  private add(decl: Node, key: string, from: Position | undefined, scope: Node | null | undefined): void {
+    const name = decl.namedChildren.find((c) => c.type === "simple_identifier")?.text;
+    if (!name || !from || !scope) return;
+    (this.declared.get(name) ?? this.declared.set(name, []).get(name)!).push({ key, from, scope });
+  }
+}
+
+/** Whether a node spans a call's position. */
+function holds(node: Node, call: { line: number; column: number }): boolean {
+  return precedes(node.startPosition, call) && !precedes(node.endPosition, call);
+}
+
+/** Whether a lambda trails `with(x)`, `x.apply` or `x.run`. */
+function runsOnReceiver(lambda: Node): boolean {
+  const callee = lambda.parent?.type === "annotated_lambda" ? lambda.parent.parent?.parent?.child(0) : null;
+  if (callee?.type === "call_expression") return callee.child(0)?.text === "with";
+  return callee?.type === "navigation_expression" && /^\??\.\s*(?:apply|run)$/.test(callee.namedChildren[callee.namedChildCount - 1]?.text ?? "");
 }

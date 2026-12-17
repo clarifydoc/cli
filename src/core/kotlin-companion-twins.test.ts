@@ -394,6 +394,18 @@ fun workOn() {}
     ]);
   });
 
+  it("a variable that may be another one of the name refuses nothing: the import keeps the call", async () => {
+    const own = "fun polish(car: String): Int = 1\nclass Car(val label: Int)\n";
+    const imported = (line: string) => [`${line} -> Tools.kt: fun polish(coats: Int): Int EXTRACTED`];
+    const untyped = "listOf(1).forEach { item -> polish(item) }";
+    expect(await work(own, `fun work(item: String) {\n    ${untyped}\n}\n`)).toEqual(imported(untyped));
+    expect(await work(own, `fun work() {\n    val item = "red"\n    ${untyped}\n}\n`)).toEqual(imported(untyped));
+    for (const line of ["with(car) { polish(label) }", "car.apply { polish(label) }"]) {
+      expect(await work(own, `class Yard(val label: String) {\n    fun work(car: Car) {\n        ${line}\n    }\n}\n`)).toEqual(imported(line));
+    }
+    expect(await work(own, "class Yard(val label: String) {\n    fun Car.work() {\n        polish(label)\n    }\n}\n")).toEqual(imported("polish(label)"));
+  });
+
   it("two classes of one name in two packages are two types, unless one extends the other", async () => {
     expect(await work("class Car(val name: String)\nfun park(car: Car): Int = 1\n", "fun work(car: Car) {\n    park(car)\n}\n")).toEqual(["park(car) -> Garage.kt: fun park(car: Car): Int EXTRACTED"]);
     expect(await work("class Car(plate: String) : com.example.garage.Car(plate)\nfun tow(plate: String): Int = 1\n", "fun work(car: Car) {\n    tow(car)\n}\n")).toEqual(["tow(car) -> Tools.kt: fun tow(car: Car): Int EXTRACTED"]);

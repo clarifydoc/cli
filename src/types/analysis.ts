@@ -1848,6 +1848,11 @@ export interface CallInfo {
    */
   argKinds?: string[];
   /**
+   * The positions (0-based) of `argKinds` whose variable may be another one than the kind was read from (Kotlin: a lambda's
+   * untyped parameter of the name, a name a `with(x) { }` receiver may own): the kind ranks overloads, and refuses nothing.
+   */
+  unsureArgs?: number[];
+  /**
    * The argument labels the call writes, in order, unlabeled arguments left out (Swift `init(frame: f, style: 1)` →
    * `["frame", "style"]`): the linker keeps the overloads whose parameters carry them in that order
    * (`ParamInfo.argumentLabel ?? name`, `core/overload-fit.ts`). A function named by its labels (`award(for:minute:)`, a

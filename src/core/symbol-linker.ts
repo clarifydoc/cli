@@ -9399,8 +9399,11 @@ function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   const declared = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
   const isClass = (t: string): boolean => declared.ancestors(t) !== null;
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(file, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
-  const kinds = call.argKinds!.map((arg) => {
+  const kinds = call.argKinds!.map((arg, i) => {
+    if (call.unsureArgs?.includes(i)) return { kind: "?", own: true };
     if (!arg.startsWith("@")) return { kind: arg, own: true };
+    // In an extension the name may be the receiver's member, before the class's field.
+    if (callable.params.some((p) => p.isReceiver)) return { kind: "?", own: true };
     const kind = variableKind(arg.slice(1), at, typeKey, isClass);
     return kind !== "?" ? { kind, own: true } : { kind: variableKind(arg.slice(1), at, typeKey, isClass, inheritedFieldOf(ctx, file)), own: false };
   });
