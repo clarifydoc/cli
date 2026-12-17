@@ -262,3 +262,42 @@ describe("a comment inside a chain leaves the file's other facts as they are", (
     expect(await read("noted")).toEqual(plain);
   });
 });
+
+describe("a type written in a comment inside a PHP chain", () => {
+  it("makes no link to that type, and leaves the query on the model the chain starts from (real-repo FP)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "comment-type-"));
+    try {
+      const files: Record<string, string> = {
+        "app/Models/Club.php": "<?php\nnamespace App\\Models;\nuse Illuminate\\Database\\Eloquent\\Model;\nclass Club extends Model {}\n",
+        "app/Models/Player.php": "<?php\nnamespace App\\Models;\nuse Illuminate\\Database\\Eloquent\\Model;\nclass Player extends Model {}\n",
+        "app/Queries/ClubQuery.php": `<?php
+namespace App\\Queries;
+use App\\Models\\Club;
+use App\\Models\\Player;
+class ClubQuery {
+  public function withFitPlayers() {
+    return Club::query()
+      ->whereHas('players', function (Builder $q) {
+        /** @var Builder<Player> $q */
+        $q->fit();
+      })
+      ->orderBy('name')
+      ->get(['id', 'name']);
+  }
+}
+`,
+      };
+      for (const [name, text] of Object.entries(files)) {
+        await mkdir(dirname(join(dir, "src", name)), { recursive: true });
+        await writeFile(join(dir, "src", name), text);
+      }
+      await analyze({ projectRoot: join(dir, "src"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+      const project = await loadReportSummary(join(dir, "out"));
+      expect(project.symbolLinks!.filter((l) => l.targetFile.endsWith("Player.php"))).toEqual([]);
+      const entities = project.dataAccessGraph!.edges.filter((e) => e.source.endsWith("ClubQuery.php")).map((e) => e.target);
+      expect(entities).toEqual(["entity::Club::Club"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
