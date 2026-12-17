@@ -1472,13 +1472,18 @@ export type ValueFlowFact =
   /** `to` holds the function named `fn` as written (`save`, `this.save`, `Club::save`, a held pseudo-name). */
   | { kind: "seed"; to: ValueCell; fn: string; line: number; lambda?: string; within?: string[] }
   /** `to` is assigned what `from` holds. */
-  | { kind: "copy"; from: ValueCell; to: ValueCell; line: number; lambda?: string; ifFnType?: string }
+  /**
+   * `partial`: the facts do not state all `to` may hold (`ready ? tally : debounce(report)`, or a member a later spread
+   * may replace, `{ report: fallback, ...handlers }`), so the copy is no evidence that `to` holds nothing else.
+   */
+  | { kind: "copy"; from: ValueCell; to: ValueCell; line: number; lambda?: string; ifFnType?: string; partial?: true }
   /**
    * `from` is passed as written argument `index` (0-based) of the call; `name` instead says which formal a named
    * argument (`Btn(onPressed: save)`) binds, `index` then being unused (-1). `elements`: the argument is a list or map
-   * whose element cell (`from` + `[]`) the callee's formal receives too (PHP, Ruby).
+   * whose element cell (`from` + `[]`) the callee's formal receives too (PHP, Ruby). `partial`: the call, or
+   * another of its name on the line, also hands a value no fact states (a spread, a call, a function written in place).
    */
-  | { kind: "arg"; call: string; line: number; index: number; from: ValueCell; name?: string; elements?: true }
+  | { kind: "arg"; call: string; line: number; index: number; from: ValueCell; name?: string; elements?: true; partial?: true }
   /** `to` receives what the call returns. */
   | { kind: "result"; call: string; line: number; to: ValueCell }
   /** The function returns what `from` holds. */

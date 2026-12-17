@@ -254,6 +254,163 @@ describe("handed props (jsx)", () => {
     });
   });
 
+  describe("an object literal handed to a call keeps the last value written under a key", () => {
+    const helper = async (source: string, caller: string, callName: string) => from((await linksOf({ "src/club.js": source })).links, caller, callName);
+    const linked = (targetLine: number) => [expect.objectContaining({ targetLine, confidence: "INFERRED" })];
+
+    it("still links a helper spread from an object after a default of its key", async () => {
+      const source = [
+        "export function season({ fallback }) {",
+        "  function report() { return 1; }",
+        "  const handlers = { report };",
+        "  return board({ report: fallback, ...handlers });",
+        "}",
+        "function board({ report }) {",
+        "  return report();",
+        "}",
+        "",
+      ].join("\n");
+      const { analyses } = await linksOf({ "src/club.js": source });
+      // The default stays stated, as one value the member may hold.
+      expect(analyses[0]!.functions.find((f) => f.name === "season")!.valueFlow).toContainEqual(
+        expect.objectContaining({ kind: "copy", from: { name: "fallback" }, to: expect.objectContaining({ member: "report" }), partial: true }));
+      expect(await helper(source, "board", "report")).toEqual(linked(2));
+    });
+
+    it("still links a helper a later spread literal, or the rest of the parameter, hands on", async () => {
+      expect(await helper([
+        "export function coach(tally) {",
+        "  function train() { return 1; }",
+        "  return drill({ train: tally, ...{ train } });",
+        "}",
+        "function drill({ train }) {",
+        "  return train();",
+        "}",
+        "",
+      ].join("\n"), "drill", "train")).toEqual(linked(2));
+      expect(await helper([
+        "export function garage({ squad }) {",
+        "  function honk() { return 1; }",
+        "  return bay({ honk, squad });",
+        "}",
+        "function bay({ squad, ...rest }) {",
+        "  return lift({ honk: squad, ...rest });",
+        "}",
+        "function lift({ honk }) {",
+        "  return honk();",
+        "}",
+        "",
+      ].join("\n"), "lift", "honk")).toEqual(linked(2));
+    });
+
+    it("still links a helper written into an object held by a name", async () => {
+      expect(await helper([
+        "export function referee(fallback) {",
+        "  function tackle() { return 1; }",
+        "  const options = { tackle: fallback };",
+        "  Object.assign(options, { tackle });",
+        "  return foul(options);",
+        "}",
+        "function foul({ tackle }) {",
+        "  return tackle();",
+        "}",
+        "",
+      ].join("\n"), "foul", "tackle")).toEqual(linked(2));
+    });
+
+    it("does not link a namesake whose key a later member writes another value under", async () => {
+      expect(await helper([
+        "export function final({ tally, ...rest }) {",
+        "  function report() { return 1; }",
+        "  report();",
+        "  return board({ ...rest, ...{ report }, report: tally });",
+        "}",
+        "function board({ report }) {",
+        "  return report();",
+        "}",
+        "",
+      ].join("\n"), "board", "report")).toEqual([]);
+    });
+  });
+
+  describe("a value whose sources are not all known is no evidence of another value", () => {
+    const board = ["function Board({ report }) {", "  report();", "  return null;", "}", ""];
+    const season = async (body: string[], params = "{ tally, ready }") => {
+      const { links } = await linksOf({ "src/Season.jsx": [`export function Season(${params}) {`, "  function report() { return 1; }", ...body, "}", ...board].join("\n") });
+      return from(links, "Board", "report");
+    };
+    const linked = [expect.objectContaining({ targetLine: 2, confidence: "INFERRED" })];
+
+    it("links a helper read from an object's member into a local", async () => {
+      expect(await season(["  const actions = { go: report };", "  const { go } = actions;", "  return <Board report={go} ready={ready} />;"])).toEqual(linked);
+      expect(await season(["  const actions = { go: report };", "  const go = actions.go;", "  return <Board report={go} ready={ready} />;"])).toEqual(linked);
+      expect(await season(["  const actions = { go: report };", "  return <Board report={actions.go} ready={ready} />;"])).toEqual(linked);
+    });
+
+    it("links a helper a call wraps on one branch, in a local or in place", async () => {
+      expect(await season(["  let go = tally;", "  if (ready) go = debounce(report, 3);", "  return <Board report={go} />;"])).toEqual(linked);
+      expect(await season(["  return <Board report={ready ? tally : debounce(report, 3)} />;"])).toEqual(linked);
+    });
+
+    it("links a helper one of two tags on a line hands wrapped", async () => {
+      expect(await season(["  return <><Board report={tally} /><Board report={debounce(report, 3)} /></>;"])).toEqual(linked);
+    });
+
+    it("does not link a local copied from another parameter", async () => {
+      expect(await season(["  report();", "  const go = tally;", "  return <Board report={go} ready={ready} />;"], "tally, ready")).toEqual([]);
+    });
+
+    it("links a helper handed through a component another name runs (memo)", async () => {
+      const { links } = await linksOf({ "src/Garage.jsx": [
+        'import { memo } from "react";',
+        "export function Garage({ fallback }) {",
+        "  function steer() { return 1; }",
+        "  return <><Dash tally={fallback} /><DashOnce tally={steer} /></>;",
+        "}",
+        "function Dash({ tally }) {",
+        "  return <Wheel steer={tally} />;",
+        "}",
+        "const DashOnce = memo(Dash);",
+        "function Wheel({ steer }) {",
+        "  steer();",
+        "  return null;",
+        "}",
+        "",
+      ].join("\n") });
+      expect(from(links, "Wheel", "steer")).toEqual([expect.objectContaining({ targetLine: 3, confidence: "INFERRED" })]);
+    });
+
+    it("links a helper handed beside another value of its name, in a nested object", async () => {
+      const { links } = await linksOf({ "src/Bag.jsx": [
+        "export function Bag({ fallback }) {",
+        "  function report() { return 1; }",
+        "  return <Board report={fallback} helpers={{ report }} />;",
+        "}",
+        "function Board({ report, helpers }) {",
+        "  return <Row report={helpers.report} />;",
+        "}",
+        "function Row({ report }) {",
+        "  report();",
+        "  return null;",
+        "}",
+        "",
+      ].join("\n") });
+      expect(from(links, "Row", "report")).toEqual([expect.objectContaining({ targetLine: 2, confidence: "INFERRED" })]);
+    });
+  });
+
+  it("never reads a destructured name handed on as the module variable of its name", async () => {
+    const { links } = await linksOf({ "src/match.js": [
+      "let whistle;",
+      "export function setUp() { whistle = blow; }",
+      "function blow() { return 1; }",
+      "export function cup({ whistle }) { return kick(whistle); }",
+      "function kick(onGoal) { return onGoal(); }",
+      "",
+    ].join("\n") });
+    expect(from(links, "kick", "onGoal")).toEqual([]);
+  });
+
   it("leaves a local a destructured parameter is copied into unwritten: its typed member calls keep their links (real-repo FP)", async () => {
     const garage = [
       "export class PitCrew {",

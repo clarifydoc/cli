@@ -52,6 +52,7 @@ import { BLOCK_ARG, type ClassInfo, type FileAnalysis, type FunctionInfo, type P
 import { overloadsFitting, type FitDef } from "./overload-fit.js";
 import { resolveImportSource } from "./import-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { destructuredProps } from "../extractors/shared/destructuring.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
@@ -384,7 +385,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     return id;
   };
 
-  /** Names a scope binds itself: parameters, typed locals and the destination of its own facts. */
+  /** Names a scope binds itself: parameters (the locals a destructuring one binds included), typed locals and the destination of its own facts. */
   const boundCache = new Map<Scope, Set<string>>();
   const boundNames = (s: Scope): Set<string> => {
     let set = boundCache.get(s);
@@ -392,7 +393,11 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     set = new Set();
     // A file's `<setup>` binds module names, never locals: its facts feed `moduleBound` below.
     if (s.symbol !== "<setup>") {
-      for (const p of s.fn?.params ?? []) set.add(p.name);
+      for (const p of s.fn?.params ?? []) {
+        set.add(p.name);
+        // A destructuring formal binds its locals (`{ report, onSave: save }`): never an enclosing, module or imported namesake.
+        for (const local of destructuredProps(p.name).values()) if (local) set.add(local);
+      }
       // The implicit block cell a `yield` runs (a name no source spells).
       set.add(BLOCK_ARG);
       for (const l of s.fn?.localTypes ?? []) set.add(l.name);

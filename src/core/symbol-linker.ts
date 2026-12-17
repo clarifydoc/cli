@@ -6491,6 +6491,9 @@ interface NestedScopes {
   nodes: ScopeNode[];
   byFunction: Map<FunctionInfo, ScopeNode>;
   functionsByName: Map<string, ScopeNode[]>;
+  /** The file's module-level facts (`FileAnalysis.moduleValueFlow`), and the leaf names of the functions they hold as values. */
+  moduleFacts: readonly ValueFlowFact[];
+  heldAtTop?: Set<string>;
   /** The callables by the leaf of their name (`Club.play` under `play`); built on the first `handsDown` reach. */
   byLeaf?: Map<string, ScopeNode[]>;
   /** The calls of the file by the leaf of the function they run (`calledByLeaf`), built on first use. */
@@ -6569,7 +6572,7 @@ function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes 
       if (list) list.push(n);
       else functionsByName.set(n.name, [n]);
     }
-    out = { nodes: [...byFunction.values()], byFunction, functionsByName };
+    out = { nodes: [...byFunction.values()], byFunction, functionsByName, moduleFacts: analysis.moduleValueFlow ?? [] };
   }
   ctx.nestedScopes.set(analysis.filePath, out);
   return out;
@@ -6629,6 +6632,15 @@ interface HandedReach {
   holders: Map<FunctionInfo, Set<string>>;
   /** Per holder, whether every call of it states another value (`handedOther`). */
   other: Map<FunctionInfo, boolean>;
+  evidence: Evidence;
+}
+
+/** What `holdsOther` reads and has found for one helper: the file, the functions declaring the helper, its name. */
+interface Evidence {
+  scopes: NestedScopes;
+  declarers: ReadonlySet<FunctionInfo>;
+  helper: string;
+  known: Map<FunctionInfo, Map<string, boolean>>;
 }
 
 /** The leaf of a callable's name (`Browser.show`, `self:show`, `Club#show` → `show`). */
@@ -6684,26 +6696,50 @@ function statedArgument(fn: FunctionInfo, c: CallInfo, index: number): ValueCell
   return argumentFacts(fn, c).find((f) => f.index === index)?.from;
 }
 
-const memberCopiesOf = new WeakMap<FunctionInfo, Map<string, ValueCell[]>>();
+type CopyFact = Extract<ValueFlowFact, { kind: "copy" }>;
+
+const memberCopiesOf = new WeakMap<FunctionInfo, Map<string, Map<string, CopyFact[]>>>();
 
 /**
- * The cells `fn`'s facts copy into member `key` of the object `holder` (a literal handed as an argument, a tag's attributes:
- * `<Table report={report} />` copies `report` into `<arg@7#0>.report`), indexed once per function.
+ * What `fn`'s facts copy into the members of the object `holder` (a literal handed as an argument, a tag's attributes:
+ * `<Table report={report} />` copies `report` into `<arg@7#0>.report`), by member; indexed once per function.
  */
-function memberCopies(fn: FunctionInfo, holder: string, key: string): readonly ValueCell[] {
-  let byMember = memberCopiesOf.get(fn);
-  if (!byMember) {
-    byMember = new Map();
+function membersCopied(fn: FunctionInfo, holder: string): ReadonlyMap<string, readonly CopyFact[]> {
+  let byHolder = memberCopiesOf.get(fn);
+  if (!byHolder) {
+    byHolder = new Map();
     for (const f of fn.valueFlow ?? []) {
       if (f.kind !== "copy" || f.to.member === undefined || f.to.module) continue;
-      const at = `${f.to.name}\0${f.to.member}`;
-      const list = byMember.get(at);
-      if (list) list.push(f.from);
-      else byMember.set(at, [f.from]);
+      let byMember = byHolder.get(f.to.name);
+      if (!byMember) byHolder.set(f.to.name, (byMember = new Map()));
+      const list = byMember.get(f.to.member);
+      if (list) list.push(f);
+      else byMember.set(f.to.member, [f]);
     }
-    memberCopiesOf.set(fn, byMember);
+    memberCopiesOf.set(fn, byHolder);
   }
-  return byMember.get(`${holder}\0${key}`) ?? [];
+  return byHolder.get(holder) ?? NO_MEMBERS;
+}
+const NO_MEMBERS: ReadonlyMap<string, readonly CopyFact[]> = new Map();
+
+const localWritesOf = new WeakMap<FunctionInfo, Map<string, CopyFact[] | null>>();
+
+/** What `fn`'s facts copy into its local `name`: undefined where nothing writes it, null where a call's result or an unstated value does too. */
+function localWrites(fn: FunctionInfo, name: string): readonly CopyFact[] | null | undefined {
+  let byName = localWritesOf.get(fn);
+  if (!byName) {
+    byName = new Map();
+    for (const f of fn.valueFlow ?? []) {
+      if ((f.kind !== "copy" && f.kind !== "result") || f.to.member !== undefined || f.to.module) continue;
+      const list = byName.get(f.to.name);
+      if (list === null) continue;
+      if (f.kind === "result" || f.partial) byName.set(f.to.name, null);
+      else if (list) list.push(f);
+      else byName.set(f.to.name, [f]);
+    }
+    localWritesOf.set(fn, byName);
+  }
+  return byName.get(name);
 }
 
 /** The locals a destructuring formal binds by member key (`{ report, onSave: save }`), as `ParamInfo.name` writes the pattern; read once per formal. */
@@ -6744,32 +6780,111 @@ function callsOfLeaf(scopes: NestedScopes, leaf: string): readonly CallSite[] {
   return scopes.callsByLeaf.get(leaf) ?? [];
 }
 
-/**
- * The value a call states at formal `index` of the function it runs, or for a destructuring formal at the member `key` of the
- * object it hands there: undefined where nothing is stated, or the object holds several values under that key.
- */
-function givenAt(site: CallSite, index: number, key: string | undefined): ValueCell | undefined {
-  const given = statedArgument(site.fn, site.call, index + site.skip);
-  if (key === undefined) return given;
-  const values = given && given.member === undefined ? memberCopies(site.fn, given.name, key) : [];
-  return values.length === 1 ? values[0] : undefined;
+/** Whether module-level code holds the function of leaf name `leaf` as a value (`const Boxed = memo(Board)`): it may be called under another name. */
+function heldAtTop(scopes: NestedScopes, leaf: string): boolean {
+  scopes.heldAtTop ??= new Set(scopes.moduleFacts.flatMap((f) => (f.kind === "seed" ? [leafOfName(f.fn)] : [])));
+  return scopes.heldAtTop.has(leaf);
 }
 
 /**
- * Whether the value a call of `fn` states is evidence of a value other than the helper `helper` (`held`: the names holding it in
- * `fn`): a plain name, not the helper's, that `fn` holds as a parameter or a copy of another name. Nothing stated, a member, a
- * one-use cell: the call may hand the helper on. A local made by a call or a `bind` (no copy of another name, not a parameter) may
- * be the helper in another shape. A local a destructuring formal binds is evidence only where no call of `fn` in the file leaves
- * it unstated: one handed through a spread of an object (`<Cup {...props} />`) may be the helper.
+ * Every value a call may state at formal `index` of the function it runs, or for a destructuring formal at the member `key` of
+ * the object written there; null where the facts leave one out (nothing stated, a `partial` fact) or the object is no literal of
+ * the call's own: one held by a name (`board(options)`) may be written elsewhere.
  */
-function namesOther(scopes: NestedScopes, fn: FunctionInfo, given: ValueCell | undefined, helper: string, held: ReadonlySet<string> | undefined): boolean {
-  if (!given || given.member !== undefined || given.module || given.name.startsWith("<") || given.name === helper || held?.has(given.name)) return false;
-  if (fn.params.some((p) => p.name === given.name)) return true;
-  if ((fn.valueFlow ?? []).some((f) => f.kind === "copy" && f.to.name === given.name && f.to.member === undefined)) return true;
-  const formal = destructuredFormal(fn, given.name);
-  const node = formal && scopes.byFunction.get(fn);
-  if (!formal || !node) return false;
-  return callsOfLeaf(scopes, leafOfName(node.name)).every((s) => givenAt(s, formal.index, formal.key) !== undefined);
+function everyValueAt(site: CallSite, index: number, key: string | undefined): ValueCell[] | null {
+  const facts = argumentFacts(site.fn, site.call).filter((f) => f.index === index + site.skip);
+  if (facts.length === 0) return null;
+  const out: ValueCell[] = [];
+  for (const f of facts) {
+    if (key === undefined) {
+      if (f.partial) return null;
+      out.push(f.from);
+      continue;
+    }
+    const copies = f.from.name.startsWith("<") && f.from.member === undefined ? membersCopied(site.fn, f.from.name).get(key) : undefined;
+    if (!copies || copies.some((c) => c.partial)) return null;
+    for (const c of copies) out.push(c.from);
+  }
+  return out;
+}
+
+/**
+ * Whether the cell `from` of `fn` is known to hold another value than the helper: a plain name whose every source is known. A
+ * local's sources are the names copied into it; a parameter's, or a local's a destructuring formal binds, the values every call of
+ * `fn` in the file states there (none: the file hands it nothing). One source that is a member (`actions.go`), a call's result, a
+ * name the facts say nothing about or a value left out, and the name may hold the helper: no evidence.
+ */
+function holdsOther(evidence: Evidence, fn: FunctionInfo, from: ValueCell): boolean {
+  const { scopes, declarers, helper, known } = evidence;
+  const seen = new Map<FunctionInfo, Set<string>>();
+  const pending: Array<{ fn: FunctionInfo; cell: ValueCell }> = [{ fn, cell: from }];
+  const settle = (at: FunctionInfo, name: string, value: boolean): void => {
+    (known.get(at) ?? known.set(at, new Map()).get(at)!).set(name, value);
+  };
+  const sourcesKnown = (): boolean => {
+    for (let item = pending.pop(); item; item = pending.pop()) {
+      const { fn: at, cell } = item;
+      if (cell.member !== undefined || cell.module || cell.package || cell.name.startsWith("<")) return false;
+      if (cell.name === helper && declarers.has(at)) return false;
+      const names = seen.get(at) ?? seen.set(at, new Set()).get(at)!;
+      if (names.has(cell.name)) continue;
+      names.add(cell.name);
+      const settled = known.get(at)?.get(cell.name);
+      if (settled === false) return false;
+      if (settled) continue;
+      const writes = localWrites(at, cell.name);
+      if (writes === null) return false;
+      for (const w of writes ?? []) pending.push({ fn: at, cell: w.from });
+      const plain = at.params.findIndex((p) => p.name === cell.name);
+      const formal = plain >= 0 ? { index: plain, key: undefined } : destructuredFormal(at, cell.name);
+      if (!formal) {
+        if (!writes) return false;
+        continue;
+      }
+      const node = scopes.byFunction.get(at);
+      if (!node || at.params[formal.index]!.variadic || heldAtTop(scopes, leafOfName(node.name))) return false;
+      for (const site of callsOfLeaf(scopes, leafOfName(node.name))) {
+        const values = everyValueAt(site, formal.index, formal.key);
+        if (!values) return false;
+        for (const v of values) pending.push({ fn: site.fn, cell: v });
+      }
+    }
+    return true;
+  };
+  if (!sourcesKnown()) {
+    if (from.member === undefined) settle(fn, from.name, false);
+    return false;
+  }
+  for (const [at, names] of seen) for (const name of names) settle(at, name, true);
+  return true;
+}
+
+/**
+ * Whether a call hands its callee another value than the helper at formal `index` (`held`: the names holding the helper in the
+ * calling function), or for a destructuring formal at the member `key` of the object it states there. A plain argument is another
+ * value when it names a parameter or a local something is copied into; where a destructuring pattern stands on either side, the
+ * link stands unless every source of the value is known (`holdsOther`).
+ */
+function handsOther(evidence: Evidence, site: CallSite, index: number, key: string | undefined, held: ReadonlySet<string> | undefined): boolean {
+  if (key === undefined) {
+    const given = statedArgument(site.fn, site.call, index + site.skip);
+    if (!given || given.member !== undefined || given.module || given.name.startsWith("<") || given.name === evidence.helper || held?.has(given.name)) return false;
+    if (!destructuredFormal(site.fn, given.name)) {
+      return site.fn.params.some((p) => p.name === given.name) || (site.fn.valueFlow ?? []).some((f) => f.kind === "copy" && f.to.name === given.name && f.to.member === undefined);
+    }
+  }
+  const values = everyValueAt(site, index, key);
+  return values !== null && values.every((v) => !held?.has(v.name) && holdsOther(evidence, site.fn, v));
+}
+
+/** Whether everything a call hands its callee is known to be another value than the helper: no argument and no member of one may carry it. */
+function handsOnlyOthers(evidence: Evidence, site: CallSite): boolean {
+  const facts = argumentFacts(site.fn, site.call);
+  return facts.length > 0 && facts.every((f) => {
+    if (f.partial) return false;
+    if (!f.from.name.startsWith("<")) return holdsOther(evidence, site.fn, f.from);
+    return [...membersCopied(site.fn, f.from.name).values()].every((copies) => copies.every((c) => !c.partial && holdsOther(evidence, site.fn, c.from)));
+  });
 }
 
 /**
@@ -6779,7 +6894,8 @@ function namesOther(scopes: NestedScopes, fn: FunctionInfo, given: ValueCell | u
  * formal holds it there too; so does an object argument a member of which such a name is copied into, for the local a
  * destructuring formal binds from that member (`<Table report={report} />` to `function Table({ report })`); any other
  * call costs one hop, of `limit`, and so does the first such member a declarer writes (the hop the count was set for). A call
- * stating another value (`namesOther`) at a callee's destructuring formal of the helper's name stops the reach there.
+ * stating another value (`handsOther`) at a callee's destructuring formal of the helper's name, and nothing that may carry the
+ * helper beside it (`handsOnlyOthers`), stops the reach there.
  * `reached`: the leaf names a call within reach names.
  */
 function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper: string, limit: number): HandedReach {
@@ -6798,6 +6914,7 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
   // is walked again at its own count, in the bucket being walked.
   const buckets: Array<Array<{ fn: FunctionInfo; hops: number }>> = Array.from({ length: limit + 1 }, () => []);
   const declarers = new Set(from);
+  const evidence: Evidence = { scopes, declarers, helper, known: new Map() };
   for (const d of from) {
     holders.set(d, new Set([helper]));
     best.set(d, 0);
@@ -6831,7 +6948,7 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
               continue;
             }
             for (const [key, local] of formalBindings(formal)) {
-              if (local && memberCopies(fn, f.from.name, key).some((m) => m.member === undefined && !m.module && held.has(m.name))) formals.push({ fn: node.fn, name: local });
+              if (local && membersCopied(fn, f.from.name).get(key)?.some(({ from: m }) => m.member === undefined && !m.module && held.has(m.name))) formals.push({ fn: node.fn, name: local });
             }
           }
         }
@@ -6840,10 +6957,12 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
         const cost = hops + (formals.length === 0 || (!whole && declarers.has(fn)) ? 1 : 0);
         if (cost > limit) continue;
         // A callee whose destructuring formal of the helper's name this call states another value at (`<Pitch score={tally} />`)
-        // is handed none of it, nor are the calls it makes: the reach stops there.
+        // is handed none of it, nor are the calls it makes: the reach stops there, unless the call hands it something beside that
+        // may carry the helper (`helpers={{ score }}`, `{...rest}`).
+        const site: CallSite = { fn, call: c, skip: through.skip };
         const handed = formals.length > 0 ? candidates : candidates.filter((node: ScopeNode) => {
           const formal = destructuredFormal(node.fn, helper);
-          return !formal || !namesOther(scopes, fn, givenAt({ fn, call: c, skip: through.skip }, formal.index, formal.key), helper, held);
+          return !formal || !handsOther(evidence, site, formal.index, formal.key, held) || !handsOnlyOthers(evidence, site);
         });
         if (candidates.length > 0 && handed.length === 0) continue;
         reached.add(leaf);
@@ -6860,7 +6979,7 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
       }
     }
   }
-  return { reached, holders, other: new Map() };
+  return { reached, holders, other: new Map(), evidence };
 }
 
 /**
@@ -6975,7 +7094,7 @@ function nestedDefinition(
     };
     /**
      * Whether every call of the holder `n` in the file states, at the formal named like the call (or at the member a destructuring
-     * formal binds under that name), a plain name that is not the helper.
+     * formal binds under that name), another value than the helper (`handsOther`).
      */
     const handedOther = (n: ScopeNode, reach: HandedReach): boolean => {
       const known = reach.other.get(n.fn);
@@ -6986,7 +7105,8 @@ function nestedDefinition(
       if (index < 0) ({ index, key } = destructuredFormal(n.fn, call.name) ?? { index: -1, key: undefined });
       const fileScopes = nestedScopesOf(ctx, analysis)!;
       const sites = callsOfLeaf(fileScopes, leafOfName(n.name));
-      const result = index >= 0 && sites.length > 0 && sites.every((site) => namesOther(fileScopes, site.fn, givenAt(site, index, key), call.name, reach.holders.get(site.fn)));
+      const result = index >= 0 && sites.length > 0 && !(key !== undefined && heldAtTop(fileScopes, leafOfName(n.name))) &&
+        sites.every((site) => handsOther(reach.evidence, site, index, key, reach.holders.get(site.fn)));
       reach.other.set(n.fn, result);
       return result;
     };
