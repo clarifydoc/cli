@@ -27,6 +27,7 @@ import {
 import { addBodyLevelMembers, isDartInterface } from "./members.js";
 import { singularize } from "../shared/inflection.js";
 import { dartRequestBody } from "./request-body.js";
+import { dioClients } from "./dio-clients.js";
 import { autoRouteInitials, goRoutes, materialRoutes, screenOfTarget } from "./go-router.js";
 import { extractDartImports, extractDartReExports } from "./imports.js";
 import { applyDartExtensionReceivers } from "./extensions.js";
@@ -362,7 +363,11 @@ export function extractDartDataSources(lines: string[]): DataSourceInfo[] {
     if (split && splitReceiver) httpCalls.unshift({ receiver: splitReceiver, verb: split[2]!, index: split[1]!.length, text: split[0]!.slice(split[1]!.length) });
     for (const m of httpCalls) {
       const { receiver, verb } = m;
-      if (!isDartHttpReceiver(receiver) && !typedClients.has(receiver)) continue;
+      // `ApiService.dio.get(…)` goes through that class's member, whichever file declares it.
+      const owner = /^([A-Z]\w*)\.\w+\./.exec(m.text)?.[1];
+      const client = owner ? `${owner}.${receiver}` : dioClients(lines).clientAt(i, m.index, receiver);
+      // A name that says nothing (`leagueGate`) is a client when the file builds it as one.
+      if (!isDartHttpReceiver(receiver) && !typedClients.has(receiver) && (owner || !client)) continue;
       // `apiConnection.request(RequestType.GET, '/x')` is the project's own
       // wrapper, not a client: its call site is a `pathArgCalls` entry.
       const after = line.slice(m.index + m.text.length);
@@ -376,6 +381,7 @@ export function extractDartDataSources(lines: string[]): DataSourceInfo[] {
         calls: [],
         line: ln,
         column: m.index,
+        ...(client ? { client } : {}),
         ...(body ? { requestBody: body } : {}),
       });
     }
@@ -1420,7 +1426,8 @@ export const dartSpec: RegexLangSpec = {
   extractDataSources: (lines) => extractDartDataSources(lines),
   // Call sites of a project request wrapper (`ApiConnection().request(RequestType.GET, '/x')`).
   extractPathArgCalls: extractDartPathArgCalls,
-  extractHttpClientRegistrations: (lines) => generatedApiClients(lines),
+  extractHttpClientRegistrations: (lines) => [...generatedApiClients(lines), ...dioClients(lines).registrations],
+  extractHttpClientBases: (lines) => dioClients(lines).bases,
   extractRoutes: (lines, _classes, _file, _functions, facts) => extractDartRoutes(lines, facts),
   extractInteractiveElements: (lines) => extractFlutterInteractiveElements(lines),
   // Inline closure handlers as functions of their own (see `flutterClosureFunctions`).

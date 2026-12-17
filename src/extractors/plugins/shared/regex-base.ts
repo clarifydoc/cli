@@ -391,6 +391,8 @@ export interface RegexLangSpec {
   extractPackageName?: (lines: string[], filePath: string) => string | null;
   /** Entry points that are not routes (scheduled jobs, commands) → `FileAnalysis.entryPoints`. */
   extractEntryPoints?: (lines: string[], filePath: string) => EntryPointInfo[];
+  /** The path of the base URL each HTTP client of the file is built with, by client → `FileAnalysis.httpClientBases`. */
+  extractHttpClientBases?: (lines: string[]) => Record<string, string>;
   /** HTTP clients and client proxies the file configures → `FileAnalysis.httpClientRegistrations`. */
   extractHttpClientRegistrations?: (lines: string[], filePath: string) => HttpClientRegistration[];
   /** Calls handing a path to a project function (a request wrapper's call sites) → `FileAnalysis.pathArgCalls`. */

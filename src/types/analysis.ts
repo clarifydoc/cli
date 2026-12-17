@@ -4074,7 +4074,9 @@ export interface DataSourceInfo {
    * For `api-call`: the client INSTANCE the request goes through, when it is
    * a plain variable (`apiClient` in `apiClient.get("/users")`). A project
    * pass prepends that client's base URL (`FileAnalysis.httpClientBases`, in
-   * this file or the one it is imported from) before the route join.
+   * this file or the one it is imported from) before the route join. A class's
+   * member is written with its class (`ApiService.dio`), and its base is looked
+   * up in the file declaring that class.
    */
   client?: string;
   /**

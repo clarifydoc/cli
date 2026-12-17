@@ -136,7 +136,7 @@ Optional spec hooks used across languages:
 - `extractModuleBindings` — package-level values a later call reads (per language: [Go](go/AGENTS.md), [Dart](dart/AGENTS.md), [Ruby](ruby/AGENTS.md)); `ModuleBindingInfo.lexical` lets the bare name stand for a binding inside its module's body.
 - `extractChannelBindings` — a socket's `channel "topic:*", Module` → `FileAnalysis.channelBindings`.
 - `extractReExports` — a barrel's `export 'x'`.
-- `extractPathArgCalls`, `extractHttpClientRegistrations`, `extractDiBindings`, `extractRequestAccess`, `extractPathReferences`, `extractTestSuites`, `extractConfigKeyReads` — the regex counterparts of the `ast` hooks of the same purpose.
+- `extractPathArgCalls`, `extractHttpClientRegistrations`, `extractHttpClientBases`, `extractDiBindings`, `extractRequestAccess`, `extractPathReferences`, `extractTestSuites`, `extractConfigKeyReads` — the regex counterparts of the `ast` hooks of the same purpose.
 - `attributeLine` turns own-line attributes (`#[serde(rename = "x")]`, `<Required>`, `@Field(key: "x")`) into `decorators` on the function, class or property below them; inline tags (Go `json:"x"`) belong in the property pattern's `build`.
 - A route resolver with `afterMounts: true` runs after router mounts and base paths are composed.
 

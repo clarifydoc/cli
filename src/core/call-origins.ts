@@ -14,6 +14,7 @@ import type { ProjectConfigValue } from "./config-values.js";
 import { manifestFor, serviceConfigFor } from "../extractors/registry.js";
 import { isLoopbackHost, parseAddress, urlValue } from "./url-values.js";
 import { resolveHost } from "./service-addresses.js";
+import { qualifiedClientFiles } from "./http-client-bases.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 type Evidence = CallOrigin["evidence"][number];
@@ -96,6 +97,7 @@ export function resolveCallOrigins(input: {
     }
   }
 
+  const qualified = qualifiedClientFiles(analyses);
   /** The registration a call's client names — one base, or none. */
   const registrationOf = (call: ApiCall, project: string): { base: CallBaseRef; evidence: Evidence } | null => {
     if (call.baseRef?.kind === "client") {
@@ -110,7 +112,11 @@ export function resolveCallOrigins(input: {
     if (!call.client) return null;
     let file = call.filePath;
     let regs = (fileRegs.get(file) ?? []).filter((r) => r.client === call.client);
-    if (regs.length === 0) {
+    const declaring = regs.length === 0 ? qualified(file, call.client) : null;
+    if (declaring) {
+      regs = (fileRegs.get(declaring) ?? []).filter((r) => r.client === call.client);
+      file = declaring;
+    } else if (regs.length === 0) {
       const from = importIndex.localFor(call.filePath, call.client);
       if (!from) return null;
       const theirs = fileRegs.get(from) ?? [];
@@ -246,7 +252,8 @@ export function resolveCallOrigins(input: {
       const [project, hit] = [...projects][0]!;
       evidence.push({ step: "address", detail: `${hit.host} → ${project} (${hit.via.source})`, file: hit.via.file });
       const clean = outside.length === 0 && !unknownLoopback;
-      call.target = rebase(call.target!, hit.path);
+      // A URL nobody could read stays unread: where it goes is known, which path is not.
+      if (call.target) call.target = rebase(call.target, hit.path);
       if (call.targetAlternatives) call.targetAlternatives = call.targetAlternatives.map((t) => rebase(t, hit.path));
       delete call.baseExpr;
       return { baseRef: found.ref, host: hit.host, project, confidence: clean && !allFallback && !found.assumed ? "EXTRACTED" : "INFERRED", evidence };

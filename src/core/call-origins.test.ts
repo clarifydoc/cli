@@ -39,6 +39,13 @@ function run(calls: Array<DataSourceInfo & { filePath: string }>, analyses: File
 const typedClient = (base: HttpClientRegistration["base"]): HttpClientRegistration => ({ client: "FleetClient", scope: "project", base, line: 3 });
 
 describe("resolveCallOrigins", () => {
+  it("places a call whose URL could not be read by its client's base, and leaves the URL unread", () => {
+    const clients = analysis("src/carsApi.ts", "cars", "typescript", [{ client: "carsApi", scope: "file", base: { kind: "literal", key: "http://fleet:8080/api" }, line: 1 }]);
+    const [unread, read] = run([call("src/carsApi.ts", null as unknown as string, { client: "carsApi" }), call("src/carsApi.ts", "/cars", { client: "carsApi" })], [clients]);
+    expect(unread).toMatchObject({ target: null, origin: { project: "fleet" } });
+    expect(read).toMatchObject({ target: "/api/cars", origin: { project: "fleet" } });
+  });
+
   it("names nothing when the stated values name two services, and leaves the call as it was", () => {
     const [c] = run(
       [call("cars/FleetClient.cs", "/api/items", { baseExpr: "", baseRef: { kind: "client", key: "FleetClient" } })],

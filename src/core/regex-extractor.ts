@@ -128,6 +128,8 @@ export function extractWithRegex(
   if (entryPoints && entryPoints.length > 0) analysis.entryPoints = entryPoints;
   const clientRegistrations = spec.extractHttpClientRegistrations?.(lines, filePath);
   if (clientRegistrations && clientRegistrations.length > 0) analysis.httpClientRegistrations = clientRegistrations;
+  const clientBases = spec.extractHttpClientBases?.(lines);
+  if (clientBases && Object.keys(clientBases).length > 0) analysis.httpClientBases = clientBases;
   const pathArgCalls = spec.extractPathArgCalls?.(lines);
   if (pathArgCalls && pathArgCalls.length > 0) analysis.pathArgCalls = pathArgCalls;
   const configKeyReads = spec.extractConfigKeyReads?.(lines);
