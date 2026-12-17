@@ -230,7 +230,8 @@ describe("symbol-linker — a call through a path is typed from its head", () =>
   });
 
   it("Ruby: a paren-less call through a path (`club.league.promote 1`, `club.league.relegated?`) is the League's", () => {
-    expect(targetsOf("ruby", "Season.close")).toEqual(["League.promote", "League.relegated?"]);
+    // The typed `club` also reads its own `league` on the way.
+    expect(targetsOf("ruby", "Season.close")).toEqual(["Club.league", "League.promote", "League.relegated?"]);
     // Off a head the method does not type, the namesakes leave the linker nothing to choose.
     expect(targetsOf("ruby", "Season.close_untyped")).toEqual([]);
   });

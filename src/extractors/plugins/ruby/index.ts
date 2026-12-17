@@ -590,15 +590,16 @@ function addTypedLocalCalls(lines: readonly string[], fn: FunctionInfo, elementH
   const fields = new Set(typed.filter((l) => l.field).map((l) => l.name));
   const plain = new Set(typed.filter((l) => !l.field).map((l) => l.name));
   const have = new Set(fn.calls.map((c) => `${c.name}@${c.line}`));
-  const re = new RegExp(`(?<![\\w.@$:])(@?)(${[...new Set(typed.map((l) => l.name))].join("|")})&?\\.([a-z_]\\w*[?!]?)(?![\\w(]|\\s*=[^=~>])`, "g");
+  const re = new RegExp(`(?<![\\w.@$:])(@?)(${[...new Set(typed.map((l) => l.name))].join("|")})(&)?\\.([a-z_]\\w*[?!]?)(?![\\w(]|\\s*=[^=~>])`, "g");
   for (const [i, text] of bodyLines(lines, fn)) {
     const code = text.replace(/\s#.*$/, "");
     for (const m of code.matchAll(re)) {
       if (!(m[1] === "@" ? fields : plain).has(m[2]!)) continue;
-      const name = `${m[2]}.${m[3]}`;
+      const name = `${m[2]}.${m[4]}`;
       if (have.has(`${name}@${i + 1}`)) continue;
       have.add(`${name}@${i + 1}`);
-      fn.calls.push({ name, kind: "internal", target: null, line: i + 1 });
+      // `club&.name` may as well read a column: the linker answers it by the type alone.
+      fn.calls.push({ name, kind: "internal", target: null, line: i + 1, ...(m[3] ? { syntax: true as const } : {}) });
     }
   }
 }
@@ -1538,8 +1539,8 @@ export const rubySpec: RegexLangSpec = {
     },
     {
       // The same through a path of readers — `club.league.promote 1`, `@club.league.promote :top` — named by
-      // every name, as the parenthesized call is. An attribute read along the path (`club.league`) is no call:
-      // only the step an argument follows is recorded.
+      // every name, as the parenthesized call is. Of the path only the step an argument follows
+      // is recorded here; its first read (`club.league`) is a call where `club` is typed (typed-reads.ts).
       pattern: new RegExp(
         String.raw`(?<![\w.@$:])@?((?:self\.)?[a-z_]\w*(?:&?\.[a-z_]\w*){1,6})&?\.([a-z_]\w*[?!]?)[ \t]+(?=${RUBY_COMMAND_ARGUMENT})`,
       ),

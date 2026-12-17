@@ -103,6 +103,40 @@ const FILES: Record<string, string> = {
   end
 end
 `,
+  "app/models/transfer.rb": `class Transfer < ActiveRecord::Base\n  include Ranked\n\n  def fee\n    1\n  end\nend\n`,
+  "app/models/ranked.rb": `module Ranked\n  def rank\n    1\n  end\nend\n`,
+  "spec/pages/transfer.rb": `module Pages\n  class Transfer\n    def status\n      1\n    end\n  end\nend\n`,
+  "app/services/window.rb": `class Window
+  # @param transfer [Transfer]
+  def column(transfer)
+    state = transfer.status
+    state
+  end
+
+  def column_of_found
+    transfer = Transfer.find_by(id: 1)
+    state = transfer&.status
+    state
+  end
+
+  def column_of_cast(deal)
+    state = T.cast(deal, Transfer).status
+    state
+  end
+
+  # @param transfer [Transfer]
+  def members(transfer)
+    total = transfer.fee
+    total + transfer.rank
+  end
+
+  def guessed
+    transfer = Loan.find_by(id: 1)
+    transfer&.only_here
+  end
+end
+`,
+  "app/models/registry.rb": `class Registry\n  def only_here\n    1\n  end\nend\n`,
   "lib/training.rb": `class Training
   sig { params(player: Player).returns(Integer) }
   def assigned(player)
@@ -196,6 +230,12 @@ describe("Ruby: calls on receivers Sorbet and YARD type", () => {
     for (const m of ["assigned", "returned", "guarded", "safe"]) expect([m, reached("lib/training.rb", `Training.${m}`)]).toEqual([m, ["Player.sprint"]]);
     expect(reached("lib/match.rb", "Match.held_read")).toEqual(["Player.sprint"]);
     expect(reached("lib/training.rb", "warm_up")).toEqual(["Player.sprint"]);
+  });
+
+  it("reads a column of the typed class as no call of a namesake's method, nor of the one class that has the name (real-repo FP)", () => {
+    const from = (method: string) => (result.symbolLinks ?? []).filter((l) => l.sourceSymbol === `Window.${method}` && l.callName.includes(".") && !l.callName.startsWith("T.")).map((l) => `${l.targetFile} ${l.targetSymbol}`).sort();
+    for (const m of ["column", "column_of_found", "column_of_cast", "guessed"]) expect([m, from(m)]).toEqual([m, []]);
+    expect(from("members")).toEqual(["app/models/ranked.rb Ranked.rank", "app/models/transfer.rb Transfer.fee"]);
   });
 
   it("links nothing where the receiver is untyped, rebound or shadowed", () => {

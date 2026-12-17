@@ -9891,7 +9891,7 @@ function resolveCallToDefinitionBody(
   if (call.syntax) {
     const { syntax: _syntax, ...plain } = call;
     const link = resolveCallToDefinition(sourceFile, sourceSymbol, plain, analysis, ctx, reference);
-    if (link && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return link;
+    if (link && !(link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return readByItsType(sourceFile, sourceSymbol, call, analysis, ctx) ? link : null;
     if (!reference) recordAttributeWrite(sourceFile, sourceSymbol, call, analysis, ctx);
     return null;
   }
@@ -13737,6 +13737,43 @@ function recordAttributeWrite(sourceFile: string, sourceSymbol: string, call: Ca
   const typeName = declaredTypeName(ctx, point.typeFile, point.typeName);
   if (!ctx.classAt.has(memberKey(point.typeFile, typeName))) return;
   for (const line of [call.line, ...(call.siteLines ?? [])]) ctx.attributeWrites.push({ function: sourceSymbol, file: sourceFile, line, member, typeName, typeFile: point.typeFile });
+}
+
+/**
+ * A member read without parentheses (`transfer.name`, a `CallInfo.syntax` row with a plain name) may be an attribute no
+ * method backs, a column above all. Once the receiver is typed as a project class, only that class, an ancestor or a
+ * module it mixes in answers it: false when none has the member, and when the one found is a namesake declared at another
+ * constant path (`Pages::Transfer#name` for a `Transfer`) or an ancestor whose name several paths declare. True for every
+ * other syntax call, and where the receiver's class is not known here.
+ */
+function readByItsType(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): boolean {
+  const member = call.name.slice(call.name.lastIndexOf(".") + 1);
+  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
+  if (!lexical || !/^[A-Za-z_]\w*[?!]?$/.test(member)) return true;
+  const dot = sourceSymbol.indexOf(".");
+  const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
+  let point: InjectionPoint | null;
+  if (call.receiverType) point = instancePoint(ctx, call.receiverType, sourceFile, analysis.projectId, consumer);
+  else {
+    const receiver = receiverChainOf(call.name, analysis.language);
+    if (!receiver || receiver.length === 0 || receiver.length > MAX_RECEIVER_CHAIN + 1 || receiverCutName(analysis, call)) return true;
+    point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false);
+  }
+  if (!point?.typeName || !point.typeFile) return true;
+  const type = ctx.classAt.get(memberKey(point.typeFile, declaredTypeName(ctx, point.typeFile, point.typeName)));
+  if (!type) return true;
+  const hit = findMethodInClass(ctx, point.typeName, point.typeFile, member);
+  if (!hit) return false;
+  const owner = ctx.classAt.get(memberKey(hit.file, hit.symbol.slice(0, hit.symbol.lastIndexOf("."))));
+  if (!owner || owner === type) return true;
+  const pathIn = (file: string, cls: ClassInfo): string => lexical.pathOf(cls, ctx.analysisAt.get(file)?.classes ?? []);
+  const leafOf = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
+  if (leafOf(owner.name) === leafOf(type.name)) return pathIn(hit.file, owner) === pathIn(point.typeFile, type);
+  const paths = new Set((ctx.classFiles.get(owner.name) ?? []).flatMap((f) => {
+    const cls = ctx.classAt.get(memberKey(f, owner.name));
+    return cls ? [pathIn(f, cls)] : [];
+  }));
+  return paths.size <= 1;
 }
 
 /**
