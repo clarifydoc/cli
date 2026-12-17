@@ -26,7 +26,11 @@ export const pythonManifest: LanguagePluginManifest = {
   testSetupRuns: djangoTestSetupRuns,
   language: "python",
   lexicalClassRanges: true,
+  // `class Club:` … `class Kit:` — `self.Kit()`, `club.Kit()`, `Club().Kit()` construct the nested class.
+  nestedClassesAreMembers: true,
   directoryIndexStems: ["__init__"],
+  // `from league import cup` … `cup.draw.pick()`: `league/cup/draw.py`.
+  submodulesAreMembers: true,
   shebangInterpreter: /^python\d*(?:\.\d+)*$/,
   shebangInterpreterNames: ["python", "python3"],
   callPathsFromHead: true,

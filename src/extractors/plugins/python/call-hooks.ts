@@ -68,6 +68,8 @@ export const pythonCallHooks: CallExtractionHooks = {
     // Python `call` nodes resolve via the "function" field, falling back to
     // the first child (never the constructor/name fields other grammars use).
     if (node.type === "call") {
+      const named = memberNamedByGetattr(node.childForFieldName("function"));
+      if (named) return named;
       return genericResolveCallName(node, {
         calleeOverride: node.childForFieldName("function") ?? node.child(0),
       });
@@ -117,6 +119,15 @@ export const pythonCallHooks: CallExtractionHooks = {
   // Where each argument comes from: a parameter, a request value, a literal (keyword arguments by name).
   argOriginsOf: pythonArgOriginsOf,
 };
+
+/** `getattr(match, "kickoff")` as a callee: the member it names, spelled `match.kickoff`; null unless the object is a plain path and the name a literal. */
+function memberNamedByGetattr(callee: Node | null): string | null {
+  if (callee?.type !== "call" || callee.childForFieldName("function")?.text !== "getattr") return null;
+  const [object, name] = (callee.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type !== "comment");
+  if (!object || name?.type !== "string" || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(object.text)) return null;
+  const member = /^(['"])([A-Za-z_]\w*)\1$/.exec(name.text)?.[2];
+  return member ? `${object.text}.${member}` : null;
+}
 
 /** Builtins handed a class that is never a model to query (`isinstance(x, Club)`, `cast(Club, x)`). */
 const TYPE_TAKING_BUILTINS = new Set(["isinstance", "issubclass", "cast", "getattr", "hasattr", "setattr", "type", "super", "print", "repr", "str", "vars", "id"]);

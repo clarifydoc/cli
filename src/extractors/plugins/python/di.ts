@@ -385,8 +385,18 @@ function castType(call: Node): string | null {
   return first.type === "string" ? stringValue(first) : collapse(first.text);
 }
 
-/** What `node` evaluates to, as stated by the source. `scope` types a bare name. */
-function valueFact(node: Node, scope: (name: string) => Fact): Fact {
+/** Whether `call` constructs a class read off a value (`self.Kit()`, `club.Kit()` with `club` a name `isValue` says the function holds), not off a module or a class. */
+function constructsMember(call: Node, isValue: (name: string) => boolean): boolean {
+  const fn = call.childForFieldName("function");
+  const head = fn?.type === "attribute" ? /^([a-z_]\w*)\./.exec(fn.text)?.[1] : undefined;
+  return head !== undefined && (head === "self" || head === "cls" || isValue(head));
+}
+
+/**
+ * What `node` evaluates to, as stated by the source. `scope` types a bare name; with `isValue`, a class read off a
+ * value states nothing here (which class it is depends on the value's own type, which the linker reads).
+ */
+function valueFact(node: Node, scope: (name: string) => Fact, isValue?: (name: string) => boolean): Fact {
   switch (node.type) {
     case "none":
       return NONE;
@@ -394,11 +404,11 @@ function valueFact(node: Node, scope: (name: string) => Fact): Fact {
       return scope(node.text);
     case "parenthesized_expression": {
       const inner = node.namedChild(0);
-      return inner ? valueFact(inner, scope) : UNKNOWN;
+      return inner ? valueFact(inner, scope, isValue) : UNKNOWN;
     }
     case "call": {
       const cls = constructedType(node);
-      if (cls) return { type: collapse(cls) };
+      if (cls) return isValue && constructsMember(node, isValue) ? UNKNOWN : { type: collapse(cls) };
       const cast = castType(node);
       if (cast) return { type: cast };
       return lookupFact(node) ?? UNKNOWN;
@@ -547,6 +557,28 @@ function boundNames(node: Node | null, out: (name: string) => void): void {
   for (const c of node.namedChildren) boundNames(c, out);
 }
 
+/**
+ * The names an unpacking target binds and where each sits in the value: the position at every nesting level, counted
+ * from the end (-1 the last) after a starred name. `at` is null for the starred name, which holds a list of what is
+ * left. Null for a target that binds anything but names (`self.club, kit = …`).
+ */
+function unpackedPlaces(target: Node, outer: readonly number[] = []): Array<{ name: string; at: number[] | null }> | null {
+  const out: Array<{ name: string; at: number[] | null }> = [];
+  const parts = target.namedChildren.filter((c) => c.type !== "comment");
+  const star = parts.findIndex((c) => c.type === "list_splat_pattern");
+  for (const [i, part] of parts.entries()) {
+    const at = [...outer, star >= 0 && i > star ? i - parts.length : i];
+    if (part.type === "identifier") out.push({ name: part.text, at });
+    else if (i === star && part.namedChild(0)?.type === "identifier") out.push({ name: part.namedChild(0)!.text, at: null });
+    else if (part.type === "tuple_pattern" || part.type === "list_pattern") {
+      const inner = unpackedPlaces(part, at);
+      if (!inner) return null;
+      out.push(...inner);
+    } else return null;
+  }
+  return out;
+}
+
 /** The `as` targets of a `with` statement's items. */
 function withAliases(withStmt: Node, out: (name: string) => void, typed?: (item: Node) => boolean): void {
   for (const clause of withStmt.namedChildren) {
@@ -621,7 +653,7 @@ export function collectLocalTypes(
 ): LocalType[] {
   const table = new FactTable();
   const paramNames = new Set(params.map((p) => p.name));
-  const fromCalls = new Map<string, Map<string, { from: string; awaited: boolean; index?: number; element?: true; choice?: number }>>();
+  const fromCalls = new Map<string, Map<string, { from: string; awaited: boolean; index?: number; inner?: number[]; element?: true; choice?: number }>>();
   // Also assigned something other than a call (or `None`): hides its `from` calls.
   const untyped = new Set<string>();
   // `q = p` / `(q := p)`: names assigned from another plain name, which the linker types as that name.
@@ -653,7 +685,7 @@ export function collectLocalTypes(
           const left = n.childForFieldName("left");
           const right = n.childForFieldName("right");
           // Only a value that states its own type counts: a plain name's fact depends on where it is read.
-          const stated = n.type === "assignment" && right && right.type !== "identifier" ? valueFact(right, scope) : null;
+          const stated = n.type === "assignment" && right && right.type !== "identifier" ? valueFact(right, scope, isValue) : null;
           if (left?.type === "identifier") add(left.text, n.startIndex, stated);
           else boundNames(left, (b) => add(b, n.startIndex, null));
         } else if (n.type === "named_expression") {
@@ -682,7 +714,7 @@ export function collectLocalTypes(
   };
   /** An assignment's value as a fact: a plain name another binding of which follows in the same loop states nothing. */
   const flowFact = (value: Node, at: Node): Fact => {
-    const fact = valueFact(value, scope);
+    const fact = valueFact(value, scope, isValue);
     return value.type === "identifier" && fact !== UNKNOWN && fact !== NONE && reboundLater(value.text, at, fact) ? UNKNOWN : fact;
   };
   /**
@@ -718,6 +750,7 @@ export function collectLocalTypes(
     if (paramNames.has(name)) return paramFact(params.find((p) => p.name === name));
     return table.get(name) ?? UNKNOWN;
   };
+  const isValue = (name: string): boolean => paramNames.has(name) || table.bindCount(name) > 0;
   // Collections whose element type the source states (a parameter, an annotated local), by name: `collections`.
   /** A `for` target (a statement's or a comprehension's): typed by what it loops over, else true is not returned. */
   const bindLoop = (clause: Node): boolean => {
@@ -852,15 +885,22 @@ export function collectLocalTypes(
       if (!left) return;
       if (left.type !== "identifier") {
         if (left.type === "pattern_list" || left.type === "tuple_pattern" || left.type === "list_pattern") {
-          // `a, b = load()`: each name is the element of the call's tuple result (the linker reads the declared `-> tuple[X, Y]`).
+          // `a, b = load()`, `a, (b, c) = load()`, `head, *rest = load()`: each name is the element of the call's tuple
+          // result at its position (the linker reads the declared `-> tuple[X, Y]`).
           const right = a.childForFieldName("right");
-          const call = right && left.namedChildren.every((c) => c.type === "identifier") ? initializerCall(right) : null;
-          if (call && !call.awaited) {
-            left.namedChildren.forEach((n, index) => {
-              table.assign(n.text, UNKNOWN);
-              const calls = fromCalls.get(n.text) ?? fromCalls.set(n.text, new Map()).get(n.text)!;
-              calls.set(`${call.from}#${index}`, { ...call, index });
-            });
+          const places = right ? unpackedPlaces(left) : null;
+          const call = right && places ? initializerCall(right) : null;
+          if (call && places && !call.awaited) {
+            for (const { name, at } of places) {
+              table.assign(name, UNKNOWN);
+              if (!at) {
+                untyped.add(name);
+                continue;
+              }
+              const calls = fromCalls.get(name) ?? fromCalls.set(name, new Map()).get(name)!;
+              const [index, ...inner] = at;
+              calls.set(`${call.from}#${at.join(".")}`, { ...call, index: index!, ...(inner.length > 0 ? { inner } : {}) });
+            }
             return;
           }
           boundNames(left, (n) => { table.assign(n, UNKNOWN); untyped.add(n); });
@@ -944,7 +984,7 @@ export function collectLocalTypes(
       const expr = value?.namedChild(0);
       const alias = value?.childForFieldName("alias")?.namedChild(0);
       if (!expr || alias?.type !== "identifier") return false;
-      const fact = valueFact(expr, scope);
+      const fact = valueFact(expr, scope, isValue);
       // `async with` enters through `__aenter__`.
       const enter = item.parent?.parent?.children.some((c) => c.type === "async") ? "__aenter__" : "__enter__";
       table.assign(alias.text, UNKNOWN);
@@ -992,7 +1032,7 @@ export function collectLocalTypes(
       if (members && !calls && !heads && !untyped.has(name) && members.size === 1) out.push({ name, type: "", from: [...members][0]!, member: true });
       if (!calls || untyped.has(name) || heads || members) continue;
       for (const c of calls.values()) {
-        out.push({ name, type: "", from: c.from, ...(c.awaited ? { awaited: true as const } : {}), ...(c.index !== undefined ? { fromIndex: c.index } : {}), ...(c.element ? { element: true as const } : {}), ...(c.choice !== undefined ? { choice: c.choice } : {}) });
+        out.push({ name, type: "", from: c.from, ...(c.awaited ? { awaited: true as const } : {}), ...(c.index !== undefined ? { fromIndex: c.index } : {}), ...(c.inner ? { fromInner: c.inner } : {}), ...(c.element ? { element: true as const } : {}), ...(c.choice !== undefined ? { choice: c.choice } : {}) });
       }
       continue;
     }

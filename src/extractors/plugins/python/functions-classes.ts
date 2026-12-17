@@ -53,6 +53,9 @@ const MEMBER_GATE = /^[^\S\r\n\u2028\u2029]*[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*(?:\.
 /** An assignment expression binding a name to a name or a construction: `(q := p)`, `if (q := Club()):`. */
 const WALRUS_GATE = /:=\s*[A-Za-z_][\w.]*\s*[(:)]/;
 
+/** A call's result unpacked into a bracketed or starred target: `a, (b, c) = load()`, `(a, b) = load()`, `head, *rest = load()`. */
+const UNPACK_GATE = /^[^\S\r\n\u2028\u2029]*(?:[A-Za-z_]\w*[ \t]*,[ \t]*)*[([*][\w \t,*()[\]]*=[ \t]*[\w.]+[ \t]*\(/m;
+
 /** A body with a `for` loop or comprehension: over a typed collection parameter it types the target. */
 const LOOP_GATE = /\bfor\s+(?:[\w,()]+\s+)+?in\s/;
 
@@ -329,7 +332,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       if (access.length > 0) fn.requestAccess = access;
     }
     let collections: ReturnType<typeof collectionParams> | undefined;
-    if (body && (LOCAL_TYPE_GATE.test(bodyText) || (params.some((p) => p.type) && ALIAS_GATE.test(bodyText)) || MEMBER_GATE.test(bodyText) || WALRUS_GATE.test(bodyText) || ((collections = collectionParams(params)), LOOP_GATE.test(bodyText)))) {
+    if (body && (LOCAL_TYPE_GATE.test(bodyText) || (params.some((p) => p.type) && ALIAS_GATE.test(bodyText)) || MEMBER_GATE.test(bodyText) || WALRUS_GATE.test(bodyText) || UNPACK_GATE.test(bodyText) || ((collections = collectionParams(params)), LOOP_GATE.test(bodyText)))) {
       const locals = collectLocalTypes(body, params, typeComments, collections);
       if (locals.length > 0) fn.localTypes = locals;
     }

@@ -1932,6 +1932,13 @@ export interface LanguagePluginManifest {
    */
   lexicalClassRanges?: boolean;
   /**
+   * With `lexicalClassRanges`: a class written in another's body is an attribute of it, read through the class, an
+   * instance or `self` (Python `self.Kit()`, `club.Kit()`, `Club().Kit()`), inherited like a method and called to
+   * construct it. The linker then takes such a call to the owner's (or its nearest base's) own nested class and
+   * never to a namesake another class nests.
+   */
+  nestedClassesAreMembers?: boolean;
+  /**
    * The language declares several functions or methods of one name in one scope, told apart by their parameter lists
    * (overloading). Core then spells the id of each overload with its parameter types as written
    * (`Squad.Pick(int,string)`, `core/owner-paths.ts`); a name declared once keeps its name. Left off where a second
@@ -2745,6 +2752,12 @@ export interface LanguagePluginManifest {
    * then names the module itself.
    */
   directoryIndexStems?: readonly string[];
+  /**
+   * With `directoryIndexStems`: a module of a package is an attribute of it, so a call through an imported package
+   * (`from league import cup` … `cup.draw.pick()`) walks the modules inside it, as long as the package's index file
+   * binds the name to nothing else.
+   */
+  submodulesAreMembers?: boolean;
   /**
    * An import the file writes relative to itself is also searched on load
    * paths the build configures (Sass `includePaths` / `loadPaths`): when it
