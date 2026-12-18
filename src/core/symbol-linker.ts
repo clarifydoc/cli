@@ -3748,7 +3748,7 @@ function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo;
   const analysis = ctx.analysisAt.get(link.sourceFile);
   if (types.size !== 1 || !analysis) return null;
   const outer = ctx.callAt;
-  ctx.callAt = { symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
+  ctx.callAt = { file: link.sourceFile, symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
   let point: InjectionPoint | null;
   try {
     point = scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name);
