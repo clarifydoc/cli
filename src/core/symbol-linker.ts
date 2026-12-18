@@ -2766,6 +2766,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /** A getter whose result the call's first list may be handed to (`def guard: Guard`, called `guard { … }`): any count is its. */
   const handsOn = (o: Overload): boolean => o.lists === 0 && resultTakesList(o);
   /**
+   * Whether the call's first list may be handed to the getter's result: not where the language states the one list that
+   * result takes (`calls.resultApplication.takes`: a `String` or a `List` takes an `Int` index) and the arguments misfit it.
+   * A project class of that name states its own.
+   */
+  const resultTakesArguments = (o: Overload, site: Site, link: SymbolLink): boolean => {
+    const takes = o.result && o.typeKey ? callsOf(o.file)?.resultApplication?.takes?.(o.result) : undefined;
+    if (!takes || typesOf().ancestors(o.typeKey!(o.result!))) return true;
+    if (takes.length !== site.call.argCount) return false;
+    const types = typesWithLanguageHooks(o.file);
+    const kinds = kindsOf(site, link, o.typeKey!, o.ranked);
+    return takes.every((t, i) => argFit(kinds[i] ?? "?", o.typeKey!(t), types, o.ranked) !== 0);
+  };
+  /** Whether a function is passed where the overload takes a value (`tall { m => m.id }` on `tall(s: String)`). */
+  const functionForValue = (o: Overload, kinds: readonly string[]): boolean => kinds.some((k, i) => {
+    const p = o.params[i];
+    return k.startsWith("->") && !!p?.type && !p.variadic && !!o.typeKey && isValueKey(keyIn(o.typeKey, o.file, p.type, o.ranked));
+  });
+  /**
    * The labels a call writes, as the fit test reads them: where the group's language binds labels, a call writing none
    * writes `[]` and states whether it ends in a trailing closure. A link the value-flow solver made reaches a function
    * through a value that holds it (`kickoff(date, round)` on a closure property): the function's labels are not written.
@@ -2787,15 +2805,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const named = labelsOf(site, list, link);
     let fits = overloadsFitting(list, { count: n, ...named });
     // A getter whose result takes the list (`def wall: Guard` beside `wall(a, b)`, called `wall { … }`) is the call's where no
-    // overload of the count, one the arguments do not misfit and that needs no further list, can be.
-    const handing = n > 0 ? list.filter(handsOn) : [];
+    // overload of the count, one the arguments do not misfit and that needs no further list, can be. Not one whose result
+    // takes only other arguments (`calls.resultApplication.takes`: `def crest: String`, called `crest("late")`).
+    const handsOnAll = n > 0 ? list.filter(handsOn) : [];
+    const handing = handsOnAll.filter((o) => resultTakesArguments(o, site, link));
     if (handing.length > 0) {
-      const others = fits.filter((o) => o.lists !== 0 && !misfitBy(o, o.typeKey ? kindsOf(site, link, o.typeKey, o.ranked) : []));
+      const counted = fits.filter((o) => o.lists !== 0);
+      const kindsFor = (o: Overload): string[] => (o.typeKey ? kindsOf(site, link, o.typeKey, o.ranked) : []);
+      const others = counted.filter((o) => !misfitBy(o, kindsFor(o)));
       if (!others.some((o) => (o.lists ?? 1) <= (site.call.argLists ?? 1))) {
-        const family = [...handing, ...others];
+        // An argument a kind misfits may still be converted to the parameter (an implicit conversion, an alias, a compound
+        // type): such an overload stays in a tie with the getter, unless it also needs a list the call does not write. A
+        // function passed for a value is none a conversion explains.
+        const written = site.call.argLists ?? 1;
+        const converted = counted.filter((o) => !others.includes(o) && (o.lists ?? 1) <= written && !functionForValue(o, kindsFor(o)));
+        const family = [...handing, ...others, ...converted];
         return family.length === 1 ? { line: family[0]!.line } : tied(family, undefined);
       }
-    }
+    } else if (handsOnAll.length > 0 && !fits.some((o) => o.lists !== 0)) return { none: true };
     const binds = !!named.bound && list.every((o) => o.stated);
     if (binds) {
       // Labels bind: a call they fit to no definition is another's (a library's, a supertype's); the count, read off the

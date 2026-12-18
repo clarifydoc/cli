@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadScalaReader } from "./tree-sitter.js";
-import { scalaOverloadTypeKey, scalaResultNeverApplied } from "./arg-kinds.js";
+import { scalaOverloadTypeKey, scalaResultNeverApplied, scalaResultTakes } from "./arg-kinds.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { awaitedType } from "../../shared/awaited-type.js";
 import type { ParsedStructure } from "../../../types/language-plugin.js";
@@ -112,6 +112,11 @@ describe("Scala declared results", () => {
   it("knows the results no argument list can be handed to", () => {
     expect(["Unit", "scala.Int", "Option[Car]", "Future[Car => Int]", "(Car, Int)"].map(scalaResultNeverApplied)).toEqual([true, true, true, true, true]);
     expect(["Car => Unit", "() => Unit", "(Car, Int) => Unit", "List[Car]", "String", "Car"].map(scalaResultNeverApplied)).toEqual([false, false, false, false, false, false]);
+  });
+
+  it("knows the results that take only an index", () => {
+    expect(["String", "List[Car]", "scala.collection.Seq[Car]", "Vector[Int]"].map(scalaResultTakes)).toEqual([["Int"], ["Int"], ["Int"], ["Int"]]);
+    expect(["Map[String, Car]", "Set[Car]", "Car", "List[Car] => Int", "(List[Car], Int)"].map(scalaResultTakes)).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

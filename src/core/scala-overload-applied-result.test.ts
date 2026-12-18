@@ -140,9 +140,9 @@ describe("Scala overloads where a list is the result's or the context's", () => 
     expect(reached("own")).toEqual(["def twin: Guard = new Guard"]);
   });
 
-  it("links the getter over an overload the argument misfits", () => {
+  it("links the getter over an overload a function misfits, and ties it with one a conversion may reach", () => {
     expect(reached("tall")).toEqual(["def tall: Guard = new Guard"]);
-    expect(reached("act")).toEqual(["def act: Match => Unit = m => ()"]);
+    expect(links("act")).toEqual([expect.stringMatching(/^Desk\.act.* AMBIGUOUS of 2$/)]);
   });
 
   it("counts an overload with parameters by them, whatever its type parameters hold", () => {
@@ -173,3 +173,109 @@ describe("Scala overloads where a list is the result's or the context's", () => 
     expect(out.arity.map((a) => `${a.call} ${a.passed}`)).toEqual(["Desk.total 1"]);
   });
 });
+
+/**
+ * A kind that misfits an overload's parameter proves nothing in Scala: an implicit conversion takes `3` or `"late"` to a
+ * class, an alias names the class (`type Row = Match`), a compound type (`Match with Squad`) is each of its parts. Beside a
+ * getter whose result takes the list, such an overload stays in a tie; a function passed for a `String` stays the getter's.
+ * A result that takes only an `Int` index (`String`, a `Seq`) takes no other argument, so the overload is the call's.
+ */
+const BOARD = `package league
+
+import scala.language.implicitConversions
+
+case class Match(id: Int)
+class Length(val px: Int)
+class Note(val s: String)
+trait Squad { def players: Int }
+object Units { implicit def toLength(i: Int): Length = new Length(i) }
+object Note { implicit def fromString(s: String): Note = new Note(s) }
+class Guard { def apply(f: Match => Int): Int = 1 }
+
+class Board {
+  type Row = Match
+  def names: Seq[String] = Nil
+  def names(l: Length): Board = this
+  def row: Seq[Match] = Nil
+  def row(r: Row): Board = this
+  def mark: Seq[Match] = Nil
+  def mark(s: Squad): Board = this
+}
+
+object Pitch {
+  def title: Guard = new Guard
+  def title(n: Note): Int = 1
+  def crest: String = "a"
+  def crest(n: Note): Int = 1
+  def label: List[Match] = Nil
+  def label(n: Note): Int = 1
+  def wide: Guard = new Guard
+  def wide(a: Note, b: Note): Int = 1
+  def lean: Guard = new Guard
+  def lean(s: String): Int = 1
+  def seq: List[Match] = Nil
+  def seq(a: Int, b: Int): Int = 1
+  def pick: Seq[Match] = Nil
+  def pick(c: Note)(n: Int): Int = 1
+}
+`;
+
+const COACH = `package league
+
+import Units._
+
+class Coach(b: Board) {
+  def names() = b.names(3)
+  def row(m: Match) = b.row(m)
+  def mark(m: Match with Squad) = b.mark(m)
+  def title() = Pitch.title("late")
+  def titleBlock() = Pitch.title { "late" }
+  def crest() = Pitch.crest("late")
+  def label() = Pitch.label("late")
+  def wide() = Pitch.wide("a", "b")
+  def lean() = Pitch.lean { m => m.id }
+  def seq() = Pitch.seq(0)
+  def seqText() = Pitch.seq("late")
+  def pick() = Pitch.pick(0)
+}
+`;
+
+describe("Scala getter beside an overload a kind alone misfits", () => {
+  let scan: Scan;
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "build.sbt": `lazy val root = project.in(file("."))\n`,
+      "src/main/scala/league/Board.scala": BOARD,
+      "src/main/scala/league/Coach.scala": COACH,
+    });
+  });
+  afterAll(() => scan.done());
+
+  /** What a caller's links reach, as written, with the tie's size. */
+  const reached = (caller: string) =>
+    scan.summary.symbolLinks!
+      .filter((l) => l.sourceSymbol.replace(/\(.*$/, "") === `Coach.${caller}` && /^(?:b|Pitch)\./.test(l.callName))
+      .map((l) => `${BOARD.split("\n")[l.targetLine - 1]!.trim()}${l.overloadsFit ? ` ${l.confidence} of ${l.overloadsFit}` : ""}`);
+
+  it("ties the getter with an overload an implicit conversion may reach", () => {
+    expect(reached("names")).toEqual([expect.stringMatching(/^def names.* AMBIGUOUS of 2$/)]);
+    expect(reached("title")).toEqual([expect.stringMatching(/^def title.* AMBIGUOUS of 2$/)]);
+    expect(reached("titleBlock")).toEqual([expect.stringMatching(/^def title.* AMBIGUOUS of 2$/)]);
+    expect(reached("wide")).toEqual([expect.stringMatching(/^def wide.* AMBIGUOUS of 2$/)]);
+  });
+
+  it("links the overload where the getter's result takes only an index", () => {
+    expect(reached("row")).toEqual(["def row(r: Row): Board = this"]);
+    expect(reached("mark")).toEqual(["def mark(s: Squad): Board = this"]);
+    expect(reached("crest")).toEqual(["def crest(n: Note): Int = 1"]);
+    expect(reached("label")).toEqual(["def label(n: Note): Int = 1"]);
+  });
+
+  it("keeps the getter over a value parameter given a function or an overload short of a list, and for an index alone", () => {
+    expect(reached("lean")).toEqual(["def lean: Guard = new Guard"]);
+    expect(reached("seq")).toEqual(["def seq: List[Match] = Nil"]);
+    expect(reached("seqText")).toEqual([]);
+    expect(reached("pick")).toEqual(["def pick: Seq[Match] = Nil"]);
+  });
+});
+

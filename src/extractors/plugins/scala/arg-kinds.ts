@@ -206,3 +206,15 @@ function scopeOf(call: TSNode, kinds: readonly string[]): { scope?: string } {
   }
   return {};
 }
+
+/** The standard library's types whose `apply` takes one `Int` index and nothing else (`"late"(0)`, `rows(2)`). */
+const INDEXED: ReadonlySet<string> = new Set([
+  "String", "Seq", "IndexedSeq", "LinearSeq", "List", "Vector", "Array", "ArraySeq", "ArrayBuffer", "ListBuffer", "LazyList", "Stream", "Range",
+]);
+
+/** The one list a declared library result takes (`calls.resultApplication.takes`): a `String` or a sequence takes an `Int` index. */
+export function scalaResultTakes(type: string): readonly string[] | undefined {
+  const written = type.trim();
+  if (functionKey(written)) return undefined;
+  return INDEXED.has(written.replace(/\[.*$/s, "").trim().split(".").pop()!) ? ["Int"] : undefined;
+}
