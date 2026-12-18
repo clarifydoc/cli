@@ -2,6 +2,7 @@ import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { fnAt, readRustCode, rustClientRequests, type RustCode } from "./request-wrappers.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { escapeRegex } from "../shared/path-utils.js";
 
 /**
  * Rust data sources — sqlx/raw SQL, Diesel tables, reqwest HTTP calls, env
@@ -159,7 +160,7 @@ function chainedClientCall(lines: string[], i: number): RegExpMatchArray | null 
 function urlOfLocal(lines: string[], i: number, name: string | undefined, withinFn = false): string | null {
   if (!name) return null;
   for (let j = i; j >= Math.max(0, i - 80); j--) {
-    const m = new RegExp(`\\blet\\s+(?:mut\\s+)?${name}\\s*(?::[^=]+)?=\\s*(.*)$`).exec(lines[j]!);
+    const m = new RegExp(`\\blet\\s+(?:mut\\s+)?${escapeRegex(name)}\\s*(?::[^=]+)?=\\s*(.*)$`).exec(lines[j]!);
     if (!m) {
       // The head of the fn the call is in: a `let` above it is another fn's.
       if (withinFn && FN_HEAD_RE.test(lines[j]!)) return null;
@@ -341,7 +342,7 @@ export function renderFormat(template: string, args: string[]): string | null {
     const t = a.trim();
     const lit = /^"([^"]*)"$/.exec(t);
     if (lit) { literal = true; return lit[1]!; }
-    return `\${${t.replace(/\s+/g, "")}}`;
+    return "${" + t.replace(/\s+/g, "") + "}";
   };
   const out = template.replace(/\{\{|\}\}|\{([^{}]*)\}|[^{}]+/g, (m, spec: string | undefined) => {
     if (m === "{{") { literal = true; return "{"; }
@@ -359,8 +360,8 @@ export function renderFormat(template: string, args: string[]): string | null {
       return hole(given);
     }
     // `{name}`: the variable of that name, unless an argument `name = expr` binds it.
-    if (args.some((a) => new RegExp(`^\\s*${arg}\\s*=(?!=)`).test(a))) { ok = false; return m; }
-    return `\${${arg}}`;
+    if (args.some((a) => new RegExp(`^\\s*${escapeRegex(arg)}\\s*=(?!=)`).test(a))) { ok = false; return m; }
+    return "${" + arg + "}";
   });
   return ok && literal ? out : null;
 }

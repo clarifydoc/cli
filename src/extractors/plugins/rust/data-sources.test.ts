@@ -265,6 +265,16 @@ describe("Rust ureq and surf calls", () => {
       "null",
     ]);
   });
+  it("reads a placeholder name as text, never as a pattern", () => {
+    const src = `impl C {
+    async fn a(&self, id: u32) {
+        self.client.get(format!("/clubs/{(}", id)).send().await;
+        self.client.get(format!("/clubs/{a.b}", a = id)).send().await;
+    }
+}`;
+    const calls = extractRustDataSources(src.split("\n")).filter((d) => d.kind === "api-call");
+    expect(calls.map((c) => `${c.target}`)).toEqual(["/clubs/${(}", "/clubs/${a.b}"]);
+  });
 });
 
 describe("Rust HTTP calls whose format! starts at a local base", () => {
