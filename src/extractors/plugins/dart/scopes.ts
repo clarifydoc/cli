@@ -181,18 +181,31 @@ export function dartScopes(code: string): DartScopes {
     if (end === undefined) extents.set(paren, (end = readExtent(paren)));
     return end;
   };
+  /** From the `:` after a constructor's parameters: the token ending its initializer list (its body's `{`, a `;`, or a closer). */
+  const initializersEnd = (colon: number): number => {
+    let j = colon + 1;
+    // A `{` after an operator is a literal's.
+    for (; j < n && text[j] !== ";" && !PAIR[text[j]!]; j++) {
+      if (text[j] === "{" && !/^(?:=|,|:|\?|\?\?|>)$/.test(text[j - 1]!)) break;
+      if (text[j] === "(" || text[j] === "[" || text[j] === "{") j = close[j]!;
+    }
+    return j;
+  };
+  /** Constructor bodies that follow an initializer list: the `(` of its last call (`: _repo = Repo(dio) {`) takes no parameters. */
+  const initializedBodies = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    if (text[i] !== "(" || text[close[i]! + 1] !== ":" || !bodies.has(up[i]!)) continue;
+    const j = initializersEnd(close[i]! + 1);
+    if (text[j] === "{") initializedBodies.add(j);
+    i = j - 1;
+  }
   const readExtent = (paren: number): number => {
     const end = close[paren]!;
     let j = end + 1;
     if (STATEMENT_HEADS.has(text[paren - 1] ?? "")) return statementEnds[Math.min(j, n)]!;
     while (text[j] === "async" || text[j] === "sync" || text[j] === "*") j++;
-    if (text[j] === ":" && bodies.has(up[paren]!)) {
-      // The initializer list, up to the constructor's body; a `{` after an operator is a literal's.
-      for (j++; j < n && text[j] !== ";" && !PAIR[text[j]!]; j++) {
-        if (text[j] === "{" && !/^(?:=|,|:|\?|\?\?|>)$/.test(text[j - 1]!)) break;
-        if (text[j] === "(" || text[j] === "[" || text[j] === "{") j = close[j]!;
-      }
-    }
+    // The initializer list, up to the constructor's body.
+    if (text[j] === ":" && bodies.has(up[paren]!)) j = initializersEnd(j);
     if (text[j] === "{") return close[j]!;
     if (text[j] === "=>") return expressionEnd(j + 1);
     return text[j] === ";" ? j : end;
@@ -209,7 +222,7 @@ export function dartScopes(code: string): DartScopes {
   const takesParameters = (paren: number): boolean => {
     if (paren < 0 || NO_PARAMETERS.has(text[paren - 1] ?? "")) return false;
     const after = text[close[paren]! + 1];
-    return after === "=>" || after === "{" || after === "async" || after === "sync" || (after === ":" && bodies.has(up[paren]!));
+    return after === "=>" || (after === "{" && !initializedBodies.has(close[paren]! + 1)) || after === "async" || after === "sync" || (after === ":" && bodies.has(up[paren]!));
   };
   /** The outermost bracket of the pattern a token is in (`final (dio, _) = …`, `var Club(:dio) = …`), or -1. */
   const patternAround = (i: number): number => {

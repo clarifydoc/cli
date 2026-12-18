@@ -104,16 +104,23 @@ describe("resolveCallOrigins", () => {
     expect(c!.origin).not.toHaveProperty("external");
   });
 
-  it("reads a client's private address by its port, and keeps the routes here open when no port says", () => {
-    const at = (key: string) => run(
+  it("reads a client's private address by its port, and keeps it another system's when no server here listens there", () => {
+    const server = { filePath: "api/server.js", projectId: "api", language: "javascript", routes: [{ kind: "api" }], serverListens: [{ line: 9, port: 3000 }] } as unknown as FileAnalysis;
+    const at = (key: string, ...more: FileAnalysis[]) => run(
       [call("app/A.cs", "/items", { baseExpr: "", baseRef: { kind: "client", key: "A" } })],
-      [analysis("app/A.cs", "app", "csharp", [{ client: "A", scope: "project", base: { kind: "literal", key }, line: 1 }])],
+      [analysis("app/A.cs", "app", "csharp", [{ client: "A", scope: "project", base: { kind: "literal", key }, line: 1 }]), ...more],
     )[0]!;
     expect(at("http://192.168.1.20:5102/api")).toMatchObject({ target: "/api/items", origin: { project: "fleet", confidence: "INFERRED" } });
     expect(at("http://10.0.2.2:5102/api")).toMatchObject({ target: "/api/items", origin: { project: "fleet", confidence: "EXTRACTED" } });
-    const unnamed = at("http://192.168.1.20:5999/api");
-    expect(unnamed).toMatchObject({ target: "/api/items", origin: { host: "192.168.1.20:5999", confidence: "INFERRED" } });
+    // A server here listens on 3000, so the machine may be this repository's: the path is whole, no project named.
+    const unnamed = at("http://192.168.1.20:3000/api", server);
+    expect(unnamed).toMatchObject({ target: "/api/items", origin: { host: "192.168.1.20:3000", confidence: "INFERRED" } });
     expect(unnamed.origin).not.toHaveProperty("external");
+    // No server here listens on 8443, or no port is stated: the ticket office's own server, as for any other host.
+    expect(at("http://10.20.0.7:8443", server)).toMatchObject({ target: "http://10.20.0.7:8443/items", origin: { host: "10.20.0.7", external: true } });
+    expect(at("http://10.20.0.7/api", server).origin).toMatchObject({ external: true });
+    // The listen ports cannot be closed (no server file read): kept as any other host.
+    expect(at("http://192.168.1.20:5999/api").origin).toMatchObject({ host: "192.168.1.20", external: true });
     expect(at("https://api.garage.example/api").origin).toMatchObject({ external: true });
   });
 

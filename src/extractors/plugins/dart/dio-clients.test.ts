@@ -213,6 +213,9 @@ ${outside}`);
     // Outside the closure, and with `this.`, the field is meant again.
     expect(inClass("Future<void> a(Pool pool) async {\n    pool.use((dio) => dio.close());\n    await dio.get('/x');\n  }\n  Future<void> b(Dio dio) => this.dio.get('/x');")).toEqual(["ClubApi.dio", "ClubApi.dio"]);
     expect(inClass("Future<void> a() => leagueDio.get('/x');")).toEqual(["leagueDio"]);
+    // The last call of an initializer list takes arguments, not parameters: the body still means the field and the file's client.
+    expect(inClass("final ClubRepo _repo;\n  ClubApi() : _repo = ClubRepo(dio, leagueDio) {\n    dio.get('/x');\n    leagueDio.get('/y');\n  }"))
+      .toEqual(["ClubApi.dio", "leagueDio"]);
   });
 
   it("takes a client given to another object for nobody's of this class", () => {
@@ -259,6 +262,8 @@ class ApiService {
       "app/lib/main.dart": "import 'match_service.dart';\nFuture<void> main() async {\n  MatchService.dio.options.baseUrl = 'http://localhost:3000/api/v2';\n  await MatchService.dio.get('/matches');\n}\n",
       // The Android emulator's name for the developer's machine, and that machine's address on the local network.
       "app/lib/player_api.dart": "import 'package:dio/dio.dart';\nclass PlayerApi {\n  final Dio _dio = Dio(BaseOptions(baseUrl: 'http://10.0.2.2:3000/api/v2'));\n  Future<void> a() async { await _dio.get('/players'); }\n}\n",
+      // The ticket office's own server on the local network: no server here listens on its port.
+      "app/lib/ticket_api.dart": "import 'package:dio/dio.dart';\nclass TicketApi {\n  final Dio _dio = Dio(BaseOptions(baseUrl: 'http://10.20.0.7:8443'));\n  Future<void> a() async { await _dio.get('/referees'); }\n}\n",
       "app/lib/staff_api.dart": "import 'package:dio/dio.dart';\nclass StaffApi {\n  final Dio _dio = Dio(BaseOptions(baseUrl: 'http://192.168.1.20:3000/api/v2'));\n  Future<void> a() async { await _dio.get('/staff'); }\n}\n",
       "api/package.json": JSON.stringify({ name: "league-api", dependencies: { express: "4" } }),
       "api/server.js": `const express = require('express');
@@ -276,6 +281,7 @@ app.get('/api/v1/players', (req, res) => res.json([]));
 app.get('/api/v2/players', (req, res) => res.json([]));
 app.get('/api/v1/staff', (req, res) => res.json([]));
 app.get('/api/v2/staff', (req, res) => res.json([]));
+app.get('/referees', (req, res) => res.json([]));
 app.listen(3000);
 `,
     };
@@ -301,6 +307,10 @@ app.listen(3000);
   it("links a base on the emulator's host or a private address to the routes here", () => {
     expect(links.filter((l) => l.url.endsWith("/players")).map((l) => [l.url, l.routePath, l.matchedVia])).toEqual([["/api/v2/players", "/api/v2/players", "exact"]]);
     expect(links.filter((l) => l.url.endsWith("/staff")).map((l) => [l.url, l.routePath, l.matchedVia])).toEqual([["/api/v2/staff", "/api/v2/staff", "exact"]]);
+  });
+
+  it("links no call to a private address on a port no server here listens on", () => {
+    expect(links.filter((l) => l.url.endsWith("/referees"))).toEqual([]);
   });
 
   it("leaves a client whose class two files declare without a base", () => {

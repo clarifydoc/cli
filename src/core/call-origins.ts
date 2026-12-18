@@ -38,7 +38,8 @@ type Evidence = CallOrigin["evidence"][number];
  * A project is named only when every value that resolves names the same one;
  * values naming two projects decide nothing (AMBIGUOUS). A host no project
  * answers to is `external`; a private network address a client's base spells
- * out (`192.168.1.20`) is not: its port names the project, or it stays unnamed.
+ * out (`192.168.1.20`) is not when its port names a project, or is one a server
+ * here listens on (then it stays unnamed).
  *
  * Then forwarding: a request arriving at a project that declares a matching
  * rule — a frontend's dev proxy (for a call that states no base and so goes
@@ -231,9 +232,13 @@ export function resolveCallOrigins(input: {
       let r = resolveHost(addresses, addr.host, addr.port);
       if (r.kind === "unknown" && spelled && !isLoopbackHost(addr.host) && isPrivateNetworkHost(addr.host)) {
         // `http://192.168.1.20:3000`, a client's base while the server runs on a machine of the same network: the port says which.
-        nearby = { host: `${addr.host}:${addr.port ?? ""}`, path: addr.path };
-        r = resolveHost(addresses, "localhost", addr.port);
-        if (r.kind === "unknown") continue;
+        // A port no server here listens on, or listen ports this analysis cannot close, leave it another system's.
+        const local = resolveHost(addresses, "localhost", addr.port);
+        if (local.kind !== "unknown" || (addr.port !== undefined && listenPorts?.has(addr.port))) {
+          nearby = { host: `${addr.host}:${addr.port ?? ""}`, path: addr.path };
+          r = local;
+          if (r.kind === "unknown") continue;
+        }
       }
       if (r.kind === "project") {
         const prev = projects.get(r.project);
