@@ -343,8 +343,11 @@ export class FileScopeNodes {
    *   - `T x = …` / `T x;` / `T x = new()` — `T`;
    *   - `foreach (T x in …)`, `o is T x`, `out T x`, and the typed parameters of a
    *     lambda passed as an argument (`(IRepo r) => r.All()`).
-   * A name declared with two different types in one body (two sibling blocks)
-   * is left out — the call list cannot tell which one a call used.
+   * A name declared with different types in scopes that share no line (two
+   * sections of a `switch`, two sibling blocks) is one entry per declaration,
+   * each stating the lines it is visible on (`line`/`endLine`). Where the
+   * scopes overlap (a lambda's parameter over the local it shadows, two arms on
+   * one line) it is left out — the call list cannot tell which one a call used.
    */
   /** Declaration nodes of a member body that are its own code (not a local function's), in document order. */
   ownNodes(body: Node): Node[] {
@@ -365,7 +368,14 @@ function localTypesFrom(found: Node[], scopeIds: ReadonlySet<number>, intoLambda
   // Initializer calls by name, one per distinct call: a stated type beats
   // them all, and the linker types the local only when their returns agree.
   const fromCalls = new Map<string, Map<string, LocalType>>();
+  // Every declaration with the lines it is visible on: read where a name has several types.
+  const declarations = new Map<string, Array<{ entry: LocalType; line: number; endLine: number }>>();
+  let declaring: Node | null = null;
   const put = (name: string, entry: LocalType): void => {
+    if (declaring) {
+      const line = declaring.startPosition.row + 1;
+      (declarations.get(name) ?? declarations.set(name, []).get(name)!).push({ entry, line, endLine: scopeEndLine(declaring) });
+    }
     if (entry.from) {
       const calls = fromCalls.get(name) ?? new Map<string, LocalType>();
       const key = `${entry.awaited ? "await " : ""}${entry.fromIndex === undefined ? "" : `${entry.fromIndex}:`}${entry.from}`;
@@ -390,9 +400,10 @@ function localTypesFrom(found: Node[], scopeIds: ReadonlySet<number>, intoLambda
     put(name, entry);
   };
   // Declarations whose type depends on whether the name is reassigned.
-  const constructed: Array<{ name: string; declared: string; built: string }> = [];
+  const constructed: Array<{ name: string; declared: string; built: string; node: Node }> = [];
 
   for (const node of found) {
+    declaring = node;
     if (node.type === "assignment_expression") {
       // Any scope: a closure can reassign the local it captures.
       const left = node.childForFieldName("left");
@@ -452,7 +463,7 @@ function localTypesFrom(found: Node[], scopeIds: ReadonlySet<number>, intoLambda
               else for (const arm of init ? conditionalArmCalls(init) ?? [] : []) put(name, { name, type: "", choice: decl.startIndex, ...arm });
             }
           } else if (stated && init && unwrapExpression(init).type === "object_creation_expression") {
-            constructed.push({ name, declared: typeNode.text, built: stated.type });
+            constructed.push({ name, declared: typeNode.text, built: stated.type, node });
           } else {
             add(name, typeNode.text, stated?.qualifier);
           }
@@ -486,12 +497,41 @@ function localTypesFrom(found: Node[], scopeIds: ReadonlySet<number>, intoLambda
       }
     }
   }
-  for (const c of constructed) add(c.name, reassigned.has(c.name) ? c.declared : c.built);
+  for (const c of constructed) {
+    declaring = c.node;
+    add(c.name, reassigned.has(c.name) ? c.declared : c.built);
+  }
 
   const out: LocalType[] = [];
-  for (const entry of byName.values()) if (entry) out.push(entry.type ? { ...entry, type: unanchoredType(entry.type) } : entry);
+  for (const [name, entry] of byName) {
+    if (entry) out.push(entry.type ? { ...entry, type: unanchoredType(entry.type) } : entry);
+    else {
+      const spans = declarations.get(name)!.sort((a, b) => a.line - b.line);
+      if (spans.some((d, i) => i > 0 && d.line <= spans[i - 1]!.endLine)) continue;
+      for (const { entry: own, line, endLine } of spans) out.push({ ...own, ...(own.type ? { type: unanchoredType(own.type) } : {}), line, endLine });
+    }
+  }
   for (const [name, calls] of fromCalls) if (!byName.has(name)) out.push(...calls.values());
   return out.length > 0 ? out : undefined;
+}
+
+/** The constructs a C# local or pattern variable is visible in to the end of. */
+const SCOPES: ReadonlySet<string> = new Set([
+  "block", "switch_section", "switch_expression_arm", "for_statement", "foreach_statement", "while_statement", "using_statement",
+  "catch_clause", "lambda_expression", "anonymous_method_expression", "arrow_expression_clause",
+]);
+
+/**
+ * The 1-based last line a local declared at `node` is visible on. An `if`'s condition declares into the block around the
+ * `if` (`if (o is not Club c) return; c.Sign();`), save where the `if` is itself the body of an `else` or a loop.
+ */
+function scopeEndLine(node: Node): number {
+  let at = node;
+  for (let p = node.type === "lambda_expression" || node.type === "foreach_statement" ? node : node.parent; p; p = p.parent) {
+    at = p;
+    if (SCOPES.has(p.type) || (p.type === "if_statement" && p.parent && p.parent.type !== "block" && p.parent.type !== "switch_section" && p.parent.type !== "global_statement")) break;
+  }
+  return at.endPosition.row + 1;
 }
 
 /**

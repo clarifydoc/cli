@@ -39,6 +39,15 @@ describe("clientProxyCalls", () => {
     ]);
   });
 
+  it("types a name declared in two blocks by the block of each call", () => {
+    const blocks = { ...caller, classes: [{ name: "Lookup", properties: [], methods: [{
+      name: "find", params: [],
+      localTypes: [{ name: "api", type: "PlayerApi", line: 9, endLine: 12 }, { name: "api", type: "Garage", line: 14, endLine: 16 }],
+      calls: [call("api.getPlayer", 10), call("api.openDoor", 15)],
+    }] }] } as unknown as FileAnalysis;
+    expect(clientProxyCalls([registry, blocks]).map((c) => [c.line, c.name])).toEqual([[10, "PlayerApi.getPlayer"]]);
+  });
+
   it("finds nothing when no proxy is registered, or the type imported is another one", () => {
     expect(clientProxyCalls([caller])).toEqual([]);
     const other = { ...caller, imports: [{ source: "com.other.PlayerApi", specifiers: ["PlayerApi"] }] } as unknown as FileAnalysis;

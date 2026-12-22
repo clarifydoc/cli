@@ -1,5 +1,6 @@
 import type { ClassInfo, DataSourceInfo, FileAnalysis, FunctionInfo, RouteInfo } from "../types/analysis.js";
 import { pluginFor } from "../extractors/registry.js";
+import { blockReadings } from "./block-locals.js";
 import { SELF_HEADS, isConstructor } from "./typed-receivers.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
@@ -110,11 +111,11 @@ export function grpcClientCalls(analyses: readonly FileAnalysis[], routes: reado
       return hits.length === 1 ? hits[0]![0] : null;
     };
 
-    const emit = (fn: FunctionInfo, scope: ReadonlyMap<string, string>) => {
+    const emit = (fn: FunctionInfo, calls: FunctionInfo["calls"], scope: ReadonlyMap<string, string>) => {
       if (scope.size === 0 && built.size === 0) return;
       // Names this function declares with a type of their own (`AdServiceClient client = new …`): never an untyped stub.
       const typed = new Set([...fn.params.filter((p) => p.type).map((p) => p.name), ...(fn.localTypes ?? []).filter((l) => l.type || l.from).map((l) => l.name)]);
-      for (const call of fn.calls) {
+      for (const call of calls) {
         // `OrderServiceGrpc.newBlockingStub(channel).getOrder`, `pb.NewOrderServiceClient().GetOrder`: an rpc on the stub just built.
         const chained = /^(.+)\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)$/.exec(call.name);
         const parts = chained ? [chained[2]!] : call.name.split(".");
@@ -195,10 +196,10 @@ export function grpcClientCalls(analyses: readonly FileAnalysis[], routes: reado
     };
 
     const none = new Map<string, string>();
-    for (const fn of a.functions) emit(fn, scopeOf(fn, none));
+    for (const f of a.functions) for (const { fn, calls } of blockReadings(f)) emit(fn, calls, scopeOf(fn, none));
     for (const cls of a.classes) {
       const members = membersOf(cls);
-      for (const m of cls.methods) emit(m, scopeOf(m, members, cls.name));
+      for (const m of cls.methods) for (const { fn, calls } of blockReadings(m)) emit(fn, calls, scopeOf(fn, members, cls.name));
     }
   }
   return out;

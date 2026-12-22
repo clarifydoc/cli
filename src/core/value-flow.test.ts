@@ -9,7 +9,7 @@ import type { CallInfo, FileAnalysis, ValueFlowFact } from "../types/analysis.js
 
 type Param = { name: string; type: string | null; defaultValue: string | null };
 const param = (name: string, type: string | null = null): Param => ({ name, type, defaultValue: null });
-const fn = (name: string, line: number, o: { params?: Param[]; calls?: CallInfo[]; valueFlow?: ValueFlowFact[]; localTypes?: Array<{ name: string; type: string }> } = {}) =>
+const fn = (name: string, line: number, o: { params?: Param[]; calls?: CallInfo[]; valueFlow?: ValueFlowFact[]; localTypes?: Array<{ name: string; type: string; line?: number; endLine?: number }> } = {}) =>
   ({ name, line, endLine: line + 8, params: o.params ?? [], calls: o.calls ?? [], returnType: null, isAsync: false, isExported: true, decorators: [], ...(o.valueFlow ? { valueFlow: o.valueFlow } : {}), ...(o.localTypes ? { localTypes: o.localTypes } : {}) });
 const cls = (name: string, line: number, methods: unknown[], properties: unknown[] = []) =>
   ({ name, kind: "class", extends: null, implements: [], decorators: [], methods, properties, line, endLine: line + 30 });
@@ -92,6 +92,19 @@ describe("value-flow: fields", () => {
     });
     const clubs = file("src/api/clubs.ts", { functions: [fn("saveClub", 1)], exports: exp("saveClub") });
     expect(flowLinks([club, wiring, clubs, onSaveDecoy])).toEqual(["src/wiring.ts::fire@11 club.onSave -> src/api/clubs.ts::saveClub"]);
+  });
+
+  it("a local two blocks declare with different types owns no member of either", () => {
+    const club = file("src/club.ts", { classes: [cls("Club", 1, [])], exports: exp("Club") });
+    const wiring = file("src/wiring.ts", {
+      imports: [imp("./club", ["Club"]), imp("./api/clubs", ["saveClub"])],
+      functions: [
+        fn("make", 1, { localTypes: [{ name: "c", type: "Club", line: 2, endLine: 4 }, { name: "c", type: "Garage", line: 5, endLine: 7 }], valueFlow: [{ kind: "seed", to: { name: "c", member: "onSave" }, fn: "saveClub", line: 6 }] }),
+        fn("fire", 10, { params: [param("club", "Club")], valueFlow: [{ kind: "invoke", cell: { name: "club", member: "onSave" }, call: "club.onSave", line: 11 }], calls: [call("club.onSave", 11)] }),
+      ],
+    });
+    const clubs = file("src/api/clubs.ts", { functions: [fn("saveClub", 1)], exports: exp("saveClub") });
+    expect(flowLinks([club, wiring, clubs, onSaveDecoy])).toEqual([]);
   });
 
   it("finds a field a base class declares through the extends chain", () => {

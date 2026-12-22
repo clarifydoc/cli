@@ -423,9 +423,11 @@ export class CSharpExtractor extends FunctionClassExtractor {
     if (elements) {
       for (const l of elements.locals) {
         const same = fn.localTypes?.filter((t) => t.name === l.name) ?? [];
-        // A stated type replaces the initializer calls a name was waiting on.
-        if (same.length > 0 && !(l.type && same.every((t) => !t.type))) continue;
-        if (same.length > 0) fn.localTypes = fn.localTypes!.filter((t) => t.name !== l.name);
+        // A stated type replaces the initializer calls a name was waiting on; beside declarations that state their
+        // lines it types the calls outside those (a `catch` after a `switch` of the same name).
+        const scoped = same.length > 0 && same.every((t) => t.line !== undefined);
+        if (same.length > 0 && !scoped && !(l.type && same.every((t) => !t.type))) continue;
+        if (same.length > 0 && !scoped) fn.localTypes = fn.localTypes!.filter((t) => t.name !== l.name);
         (fn.localTypes ??= []).push(l);
       }
       for (const call of fn.calls) elements.typeReceiver(call);

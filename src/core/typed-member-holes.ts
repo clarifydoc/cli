@@ -1,3 +1,4 @@
+import { visibleLocals } from "./block-locals.js";
 import type { ClassInfo, DataSourceInfo, FileAnalysis, FunctionInfo, Language } from "../types/analysis.js";
 import type { ClassRef, ProjectContext } from "../types/project.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
@@ -274,7 +275,7 @@ function declaredTypeOf(file: FileAnalysis, line: number, name: string): string 
   for (const cls of file.classes) visit(cls.methods);
   around.sort((a, b) => a.endLine - a.line - (b.endLine - b.line));
   for (const fn of around) {
-    const named = fn.localTypes?.filter((t) => t.name === name) ?? [];
+    const named = visibleLocals(fn.localTypes ?? [], line).filter((t) => t.name === name);
     const local = named.find((t) => !t.from && !t.element && !t.destructured);
     if (local) return local.type || null;
     if (named.length > 0) {

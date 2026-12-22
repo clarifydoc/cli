@@ -254,11 +254,82 @@ Func<IRepo, int> named = (IRepo hidden) => hidden.Count();`)).toEqual([
     ]);
   });
 
-  it("leaves out a name declared with two types, and locals of a local function", async () => {
+  it("states a name declared with two types once per declaration, with the lines it is visible on", async () => {
+    // The body starts on line 2 of the source.
     expect(await localsOf(`{ var x = new A(); x.Run(); }
 { var x = new B(); x.Run(); }
 var y = new C();
-void Local() { var z = new D(); }`)).toEqual([{ name: "y", type: "C" }]);
+void Local() { var z = new D(); }`)).toEqual([
+      { name: "x", type: "A", line: 2, endLine: 2 },
+      { name: "x", type: "B", line: 3, endLine: 3 },
+      { name: "y", type: "C" },
+    ]);
+    expect(await localsOf(`switch (o) {
+  case Club found:
+    found.Sign();
+    break;
+  case Player found when found.Fit:
+    found.Sign();
+    break;
+}
+var s = o switch {
+  Club it => it.Name,
+  Player it => it.Name,
+  _ => ""
+};`)).toEqual([
+      { name: "found", type: "Club", line: 3, endLine: 5 },
+      { name: "found", type: "Player", line: 6, endLine: 8 },
+      { name: "it", type: "Club", line: 11, endLine: 11 },
+      { name: "it", type: "Player", line: 12, endLine: 12 },
+    ]);
+  });
+
+  it("scopes an `is` variable to the block around its `if`, and to the `else if` it belongs to", async () => {
+    expect(await localsOf(`{
+  if (o is not Club found) return;
+  found.Sign();
+}
+{
+  if (o is Player found)
+    found.Sign();
+}
+if (o is Car it) it.Start();
+else if (o is Garage it2) it2.Open();
+else if (o is Bus it2)
+  it2.Start();`)).toEqual([
+      { name: "found", type: "Club", line: 3, endLine: 5 },
+      { name: "found", type: "Player", line: 7, endLine: 9 },
+      { name: "it", type: "Car" },
+    ]);
+    // Two `if`s of one block declare into that block: the compiler refuses the second, so nothing is chosen.
+    expect(await localsOf(`foreach (var x in xs) {
+  if (o is Club found) found.Sign();
+  if (o is Player found) found.Sign();
+}`)).toBeUndefined();
+  });
+
+  it("leaves out a name whose two declarations share a line", async () => {
+    expect(await localsOf(`var s = o switch { Club it => it.Name, Player it => it.Name, _ => "" };
+Club found = Load();
+squads.ForEach((Player found) => found.Sign());
+var y = new C();`)).toEqual([{ name: "y", type: "C" }]);
+  });
+
+  it("types a catch variable outside the sections that bind its name", async () => {
+    expect(await localsOf(`try { Run(); }
+catch (ClubFault ex) { ex.Report(); }
+switch (o) {
+  case PlayerFault ex:
+    ex.Report();
+    break;
+  case CarFault ex:
+    ex.Report();
+    break;
+}`)).toEqual([
+      { name: "ex", type: "PlayerFault", line: 5, endLine: 7 },
+      { name: "ex", type: "CarFault", line: 8, endLine: 10 },
+      { name: "ex", type: "ClubFault" },
+    ]);
   });
 
   it("has no localTypes when the body declares none", async () => {

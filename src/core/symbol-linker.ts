@@ -58,6 +58,7 @@ import { lambdaTargets } from "./lambda-targets.js";
 import { argFit, BRACED_LIST, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
+import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -2407,7 +2408,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   /** `classOnly`: a construction whose one constructor of the count an argument misfits reaches the class, no constructor read here. */
   type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | { classOnly: true; ctorLine: number } | undefined;
-  type Site = { call: CallInfo; fn: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
+  type Site = { call: CallInfo; /** The caller, with the locals the call sees. */ fn: FunctionInfo; /** With every local of its own, where a block hides some from the call. */ whole?: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
   const sitesAt = (file: string, line: number, callName: string): Site[] => {
@@ -2419,6 +2420,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const a = analysisAt.get(file);
       const record = (declared: FunctionInfo, cls: ClassInfo | null): void => {
         let fn: FunctionInfo | undefined;
+        let inBlocks: boolean | undefined;
         for (const call of declared.calls) {
           const key = `${call.line}\u0000${call.name}`;
           if (call.argCount === undefined) {
@@ -2430,7 +2432,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const same = (h: Site) => h.call.argCount === call.argCount && h.call.argLists === call.argLists && h.call.passesContext === call.passesContext && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join()
             && h.call.argLabels?.join() === call.argLabels?.join() && h.call.trailingClosure === call.trailingClosure;
           fn ??= ctx && a ? calledTemplateView(ctx, a, cls ? `${cls.name}.${declared.name}` : declared.name, declared) : declared;
-          if (!had.some(same)) had.push({ call, fn, cls, file });
+          if (had.some(same)) continue;
+          inBlocks ??= statesBlocks(fn);
+          const seen = inBlocks ? readAtLine(fn, call.line) : fn;
+          had.push({ call, fn: seen, ...(seen !== fn ? { whole: fn } : {}), cls, file });
         }
       };
       if (a) {
@@ -2493,7 +2498,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!analysis || !route || !scope) return site;
     const own = route.localTypes ?? [];
     const names = new Set(own.map((l) => l.name));
-    return { ...site, typing: scope, routeNames: names, fn: { ...site.fn, localTypes: [...own, ...(site.fn.localTypes ?? []).filter((l) => !names.has(l.name))] } };
+    const bound = (fn: FunctionInfo): FunctionInfo => ({ ...fn, localTypes: [...own, ...(fn.localTypes ?? []).filter((l) => !names.has(l.name))] });
+    return { ...site, typing: scope, routeNames: names, fn: bound(site.fn), ...(site.whole ? { whole: bound(site.whole) } : {}) };
   };
   const routesBySymbol = new Map<string, Map<string, RouteInfo[]>>();
   let hierarchy: TypeHierarchy | null = null;
@@ -3742,9 +3748,9 @@ function declaredTypeParameter(ctx: LinkContext, file: string, written: string):
  * alias, a name several classes share, a path such as `this.type` or `Club.Kit`). A name the project seems not to declare is
  * no proof either: a type member or an object folded into its class is stated nowhere.
  */
-function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo }, name: string): { name: string; file: string | null } | null {
+function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo; whole?: FunctionInfo; cls: ClassInfo | null; call: CallInfo }, name: string): { name: string; file: string | null } | null {
   // Sibling blocks may bind the name to other types, and one call of a name stands for its repeats in the function.
-  const types = new Set([...(site.fn.localTypes ?? []).filter((l) => l.name === name), ...site.fn.params.filter((p) => !p.isReceiver && p.name === name)].map((b) => b.type ?? ""));
+  const types = new Set([...((site.whole ?? site.fn).localTypes ?? []).filter((l) => l.name === name), ...site.fn.params.filter((p) => !p.isReceiver && p.name === name)].map((b) => b.type ?? ""));
   const analysis = ctx.analysisAt.get(link.sourceFile);
   if (types.size !== 1 || !analysis) return null;
   const outer = ctx.callAt;
@@ -4896,8 +4902,6 @@ interface LinkMemos {
   methodNames?: Map<FileAnalysis, Set<string>>;
   /** Per callable, whether one of its locals states the block it is declared in (`localsVisibleAt`). */
   scopedSpans?: Map<FunctionRow, boolean>;
-  /** Per callable, the name keys of its locals that state their block (`blockScopedLocals`). */
-  blockScopedLocals?: Map<FunctionRow, Set<string>>;
   /** `bareNameVisible` per source file, holder file and type name. */
   bareNameVisible?: Map<string, boolean>;
   /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
@@ -11988,14 +11992,16 @@ function findEnclosingCallable(
  * is one binding per call. A callable whose locals state no block is returned as it is.
  */
 function localsVisibleAt(ctx: LinkContext, fn: FunctionRow, line: number): FunctionRow {
-  const types = fn.localTypes;
-  if (!types) return fn;
-  const scoped = (ctx.memos.scopedSpans ??= new Map());
-  let spans = scoped.get(fn);
-  if (spans === undefined) scoped.set(fn, (spans = types.some((l) => l.line !== undefined || l.endLine !== undefined)));
-  if (!spans) return fn;
-  const visible = types.filter((l) => (l.line === undefined || l.line <= line) && (l.endLine === undefined || line <= l.endLine));
-  return visible.length === types.length ? fn : { ...fn, localTypes: visible };
+  return hasBlockLocals(ctx, fn) ? readAtLine(fn, line) : fn;
+}
+
+/** Whether a local of `fn` states the block it is declared in, remembered per callable. */
+function hasBlockLocals(ctx: LinkContext, fn: FunctionRow): boolean {
+  if (!fn.localTypes) return false;
+  const memo = (ctx.memos.scopedSpans ??= new Map());
+  let spans = memo.get(fn);
+  if (spans === undefined) memo.set(fn, (spans = statesBlocks(fn)));
+  return spans;
 }
 
 function overloadHolding(
@@ -16378,21 +16384,6 @@ function globalMember(ctx: LinkContext, sourceFile: string, name: string): Injec
   return scopedName(ctx, holder, holder.filePath, "<setup>", "", local);
 }
 
-/** The name keys (`nameKey`) of the locals of `sourceSymbol`'s callable (`overloadHolding`) that state the block they are declared in. */
-function blockScopedLocals(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string): ReadonlySet<string> {
-  const fn = overloadHolding(ctx, analysis, sourceSymbol);
-  if (!fn?.localTypes) return EMPTY_NAMES;
-  const memo = (ctx.memos.blockScopedLocals ??= new Map());
-  let keys = memo.get(fn);
-  if (!keys) {
-    keys = new Set();
-    for (const l of fn.localTypes) if (l.line !== undefined || l.endLine !== undefined) keys.add(nameKey(analysis.language, l.name));
-    memo.set(fn, keys);
-  }
-  return keys;
-}
-const EMPTY_NAMES: ReadonlySet<string> = new Set();
-
 /** A bare name as the enclosing callable sees it: local, then parameter, then field. */
 /** `scopedNameUncached`, once per (file, symbol, consumer, name, depth): every call of a function on one local asks again. Callers get copies. */
 function scopedName(
@@ -16406,10 +16397,12 @@ function scopedName(
   branches?: InjectionPoint[],
 ): InjectionPoint | null {
   const memo = (ctx.memos.scopedName ??= new Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>());
-  // The caller's overloads and a local that states its block make a name resolve per call line; of several free
+  // The caller's overloads and a local that states its block make a name resolve per call line — any name of the caller,
+  // as one drawn from such a local (`var kit = club.Main` in each of two blocks) is another value too; of several free
   // functions spelling the caller's name (C++ overloads, a test macro's cases), the one holding the call types it.
   const at = ctx.callAt;
-  const perLine = at !== undefined && ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) || blockScopedLocals(ctx, analysis, sourceSymbol).has(nameKey(analysis.language, name)) || hasScopedImports(analysis));
+  const caller = at !== undefined ? overloadHolding(ctx, analysis, sourceSymbol) : null;
+  const perLine = at !== undefined && ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) || (caller !== null && hasBlockLocals(ctx, caller)) || hasScopedImports(analysis));
   const holder = at?.symbol === sourceSymbol && (functionsNamed(ctx, analysis).get(sourceSymbol)?.length ?? 0) > 1 ? overloadHolding(ctx, analysis, sourceSymbol) : null;
   const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}${perLine ? `\0${at.line}` : ""}${holder ? `\0@${holder.line}:${holder.column ?? ""}` : ""}`;
   let hit = memo.get(key);
@@ -20982,7 +20975,7 @@ function annotateTypeArguments(links: SymbolLink[], ctx: LinkContext): void {
           }
         }
         const fn = fnAt.get(memberKey(link.sourceFile, link.sourceSymbol));
-        written = fn?.params.find((p) => p.name === member)?.type ?? fn?.localTypes?.find((l) => l.name === member)?.type;
+        written = fn?.params.find((p) => p.name === member)?.type ?? (fn?.localTypes ? visibleLocals(fn.localTypes, link.sourceLine) : []).find((l) => l.name === member)?.type;
       }
     } else if (/^(?:(?:this|base|self)\.)?\w+$/.test(link.callName)) {
       if (sourceClass && !(link.sourceFile === link.targetFile && sourceClassName === link.targetSymbol.slice(0, dot))) {

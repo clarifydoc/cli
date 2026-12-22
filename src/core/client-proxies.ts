@@ -6,6 +6,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import type { SpecClients } from "./spec-client-calls.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { blockReadings } from "./block-locals.js";
 import { importBinding } from "./import-scope.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
@@ -214,8 +215,8 @@ export function clientProxyCalls(
       if (type) out.push({ ...contractCall(type, method, line, a.filePath, column), baseRef: undefined });
     };
 
-    const emit = (fn: FunctionInfo, scope: ReadonlyMap<string, Proxy>, returns?: ReadonlyMap<string, Proxy>) => {
-      for (const call of fn.calls) {
+    const emit = (calls: FunctionInfo["calls"], scope: ReadonlyMap<string, Proxy>, returns?: ReadonlyMap<string, Proxy>) => {
+      for (const call of calls) {
         // `getClubService(id).getClub(id)`: a method of the same class declared to return the proxy; `clubsApi().listClubs()`,
         // `LeagueApi.players().listPlayers()`: a function or static method that returns a new one.
         const helper = helperCall(call.name);
@@ -310,7 +311,7 @@ export function clientProxyCalls(
         }
       }
     }
-    for (const fn of a.functions) emit(fn, scopeOf(fn, moduleScope));
+    for (const f of a.functions) for (const { fn, calls } of blockReadings(f)) emit(calls, scopeOf(fn, moduleScope));
     for (const cls of a.classes) {
       const members = new Map([...moduleScope, ...membersOf(cls)]);
       const returns = new Map<string, Proxy>();
@@ -318,7 +319,7 @@ export function clientProxyCalls(
         const t = proxyOf(m.returnType) ?? factoryResult(a, m);
         if (t) returns.set(m.name, t);
       }
-      for (const m of cls.methods) emit(m, scopeOf(m, members), returns);
+      for (const m of cls.methods) for (const { fn, calls } of blockReadings(m)) emit(calls, scopeOf(fn, members), returns);
     }
   }
   return out;

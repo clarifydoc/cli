@@ -481,8 +481,10 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const typeOfName = (s: Scope, name: string): string | null => {
     const p = s.fn?.params.find((x) => x.name === name);
     if (p?.type) return p.type;
-    const l = s.fn?.localTypes?.find((x) => x.name === name && x.type && !x.aliasOf);
-    return l?.type ?? null;
+    const typed = s.fn?.localTypes?.filter((x) => x.name === name && x.type && !x.aliasOf) ?? [];
+    // Declared again in a sibling block with another type: one cell stands for both, so neither class owns its members.
+    if (typed.some((x) => x.type !== typed[0]!.type) && typed.some((x) => x.line !== undefined)) return null;
+    return typed[0]?.type ?? null;
   };
 
   // The types a file's module-level code declares its names with, indexed on first use (`ownerOf` asks per fact).
