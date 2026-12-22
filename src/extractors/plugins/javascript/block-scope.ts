@@ -24,12 +24,12 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; published?: Set<string>; declared?: Set<string> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
   let m = memos.get(node.tree);
-  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), loadedVars: new Map(), loadedAnywhere: new Map(), wrapperExports: new Map() });
+  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), loadedVars: new Map(), loadedAnywhere: new Map(), wrapperExports: new Map(), declarations: new Map() });
   return m;
 };
 
@@ -424,13 +424,31 @@ function shorthandParameter(fn: Node, name: string): boolean {
 }
 
 /**
+ * True where `name` at `site` is the name a class expression around it gives itself (`var Club = class e { static make() { return
+ * new e(); } }`): visible in that class alone, and the class is listed under the name it is bound to, so no function or class of
+ * the file is meant. A class bound under its own name (`const Club = class Club {}`) is the one listed.
+ */
+function ownClassNameAt(site: Node, name: string): boolean {
+  for (let p = site.parent; p && p.type !== "program"; p = p.parent) {
+    if (p.type === "class") {
+      if (p.childForFieldName("name")?.text !== name) continue;
+      return p.parent?.type !== "variable_declarator" || p.parent.childForFieldName("name")?.text !== name;
+    }
+    if (p.type === "statement_block" || p.type === "switch_body") {
+      if (everyNameIn(p).has(name)) return false;
+    } else if (FUNCTION_BOUNDARIES.has(p.type) && (parametersOnce(p).has(name) || varsOf(p, true).has(name))) return false;
+  }
+  return false;
+}
+
+/**
  * The hook: a bare name by the function's own bindings at the site (and, for a call through `.call` / `.apply`, the
  * parameters of every enclosing function: `handler.apply(me, arguments)` in a closure runs the value handed in); a
  * dotted one by its head, a parameter shadowed.
  */
 export function boundAtSite(site: Node, name: string): boolean {
   const dot = name.indexOf(".");
-  if (dot < 0) return (boundInFunctionAt(site, name) && !loadedAt(site, name)) || (verbCallee(site) !== null && parameterAround(site, name));
+  if (dot < 0) return (boundInFunctionAt(site, name) && !loadedAt(site, name)) || (verbCallee(site) !== null && parameterAround(site, name)) || ownClassNameAt(site, name);
   const head = name.slice(0, dot).replace(/[?!]$/, "");
   return /^[A-Za-z_$][\w$]*$/.test(head) && parameterShadowedAt(site, head);
 }
@@ -602,6 +620,56 @@ export function boundBelowModuleAt(site: Node, name: string): boolean {
     }
   }
   return false;
+}
+
+/** Every name the statements (or, for a function, its hoisted `var`s) of `scope` declare, with the declaration; null for a name two of them do. */
+function declarationsOf(scope: Node, hoisted: boolean): Map<string, Node | null> {
+  const m = memo(scope);
+  const hit = m.declarations.get(scope.id);
+  if (hit) return hit;
+  const out = new Map<string, Node | null>();
+  const add = (name: string, decl: Node): void => void out.set(name, out.has(name) ? null : decl);
+  const bind = (d: Node): void => {
+    // An alias of the file's own function stands for a declaration elsewhere.
+    const alias = publishedAlias(d);
+    if (alias) return void out.set(alias, null);
+    const names = new Set<string>();
+    patternNames(d.childForFieldName("name"), names);
+    for (const name of names) add(name, d);
+  };
+  const read = (stmt: Node): void => {
+    if (stmt.type === "export_statement" || stmt.type === "switch_case" || stmt.type === "switch_default") for (const s of stmt.namedChildren) read(s);
+    else if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") {
+      for (const d of stmt.namedChildren) if (d.type === "variable_declarator") bind(d);
+    } else if (stmt.type.endsWith("_declaration")) {
+      const name = stmt.childForFieldName("name");
+      if (name) add(name.text, stmt);
+    }
+  };
+  if (hoisted) for (const d of declaratorsOf(scope, true)) bind(d);
+  else for (const stmt of scope.namedChildren) read(stmt);
+  m.declarations.set(scope.id, out);
+  return out;
+}
+
+/**
+ * The one declaration `name` is bound to at `site`: of the nearest scope that binds it, a block's, a function's or the file's.
+ * Null where that is a parameter, a loop or catch binding, or a name the scope declares twice.
+ */
+export function declarationAt(site: Node, name: string): Node | null {
+  for (let p = site.parent; p; p = p.parent) {
+    if (p.type === "statement_block" || p.type === "switch_body" || p.type === "program") {
+      const found = declarationsOf(p, false).get(name);
+      if (found !== undefined) return found;
+    } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
+      if (headBinds(p, name)) return null;
+    } else if (FUNCTION_BOUNDARIES.has(p.type)) {
+      if (parametersOnce(p).has(name)) return null;
+      const found = declarationsOf(p, true).get(name);
+      if (found !== undefined) return found;
+    }
+  }
+  return null;
 }
 
 /** Whether an object literal (through `as`/`satisfies`) holds `key`: a pair, a method or a shorthand member. */

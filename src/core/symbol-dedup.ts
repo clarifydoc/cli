@@ -204,7 +204,7 @@ function remembered({ result, seen }: { result: SymbolLink[]; seen: Map<string, 
 
 /**
  * The dedupe key of a link: caller, target, normalized call name, and the marks that keep two calls apart (the
- * overload reached, the twin caller, the inherited class). The one key every dedupe of finished links uses.
+ * overload or the twin of a line reached, the twin caller, the inherited class). The one key every dedupe of finished links uses.
  */
 export function symbolLinkKey(link: SymbolLink): string {
   return [
@@ -214,6 +214,7 @@ export function symbolLinkKey(link: SymbolLink): string {
     link.targetSymbol,
     normalize(link.callName),
     link.overload ? link.targetLine : "",
+    link.targetColumn ?? "",
     link.twin ?? "",
     // An inherited method reached on two classes is two calls, each moved onto its class's member later.
     link.viaType ? `${link.viaTypeFile ?? ""}:${link.viaType}` : "",

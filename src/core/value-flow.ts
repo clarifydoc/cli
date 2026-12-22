@@ -20,7 +20,8 @@
  * (`ValueCell.module`; a global written from a function is `{ name: X, module: true }`) or the exporting file's
  * when imported; a member is the class's field (own, then bases) for `this` or a typed local, the module
  * holder's otherwise. A project class name names its own members; a dotted name walks property types first;
- * sibling scopes of one member declaring one local are two cells (`h@<first line of the scope>`). Seeds resolve
+ * sibling scopes of one member declaring one local are two cells (`h@<first line of the scope>`), and same-named
+ * functions of one line keep the cells and invoke sites of their own (`LineTwins`, `e#9:120`). Seeds resolve
  * through `resolvePassedName` (never a name guess); one held lambda's seeds and copies share a `lambda` id
  * standing for at most four project functions (over four, a seed whose `within` call resolves to a project function is
  * left to that call and the rest counted again). Arguments bind to formals by written index (a leading
@@ -31,8 +32,8 @@
  * written in place to itself (real recursion keeps its link). Name tiers: a call with an `invoke` fact skips them
  * (`LinkContext.invokeSites`, `valueFlowInvokeSites`) when its cell is a parameter or a seed or copy writes it. A
  * name only a call's result writes (`const reload = debounce(load)`, `useCallback(…)`) keeps a link into its own
- * file only; a member nothing writes (`this.model.apply()`) and a dotted path rooted at an imported name
- * (`kit.Bench.label()`) keep ordinary resolution; `boundLocally` counts as an invoke of its cell; `CallInfo.via`
+ * file only, and where the fact names the declaration (`declared`) only onto what is written there; a member nothing
+ * writes (`this.model.apply()`) and a dotted path rooted at an imported name (`kit.Bench.label()`) keep ordinary resolution; `boundLocally` counts as an invoke of its cell; `CallInfo.via`
  * still runs the tiers.
  *
  * `ifFnType`: an `invoke` (or a C `copy` of a parameter into a field) may carry a type name the file cannot
@@ -48,12 +49,13 @@
  * says yes: the receiver typed by `receiverDeclaredType`, the class by `locateClass` from the caller's file, then
  * its bases (`parentClassOf`, three hops).
  */
-import { BLOCK_ARG, type ClassInfo, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
+import { BLOCK_ARG, type ClassInfo, type DeclarationSpan, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
 import { overloadsFitting, type FitDef } from "./overload-fit.js";
 import { resolveImportSource } from "./import-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { importBinding } from "./import-scope.js";
+import { LineTwins } from "./line-twins.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
@@ -94,8 +96,11 @@ export interface ValueFlowHost {
   analyses: readonly FileAnalysis[];
   /** The links the name tiers produced; their call sites say what each call reaches. */
   links: readonly SymbolLink[];
-  /** A function named as written, resolved from `symbol`'s scope without guessing: null when it is none. */
-  resolveSeed(file: string, symbol: string, name: string, line: number): { file: string; symbol: string; line: number } | null;
+  /**
+   * A function named as written, resolved from `symbol`'s scope without guessing: null when it is none. `within`: the
+   * function of that symbol the name is written in, where it states its columns.
+   */
+  resolveSeed(file: string, symbol: string, name: string, line: number, within?: FunctionInfo): { file: string; symbol: string; line: number; column?: number } | null;
   /** The project class a declared type names (as seen from `file`), or null. */
   classOfType(file: string, type: string): { file: string; name: string } | null;
   /** The class `name` of `file` extends, located in the project. */
@@ -131,7 +136,10 @@ interface Scope {
   fn: FunctionInfo | null;
   cls: ClassInfo | null;
   facts: readonly ValueFlowFact[];
-  /** `symbol#line` when the file holds more than one function of this symbol (overloads): their formals, locals and returns are each their own. */
+  /**
+   * `symbol#line` when the file holds more than one function of this symbol (overloads): their formals, locals and returns are each their own.
+   * `symbol#line:column` for two that share lines (`LineTwins`).
+   */
   cellSym?: string;
 }
 
@@ -201,15 +209,27 @@ function* scopesOf(analysis: FileAnalysis, ask: CallableQuestions): Generator<Sc
   if (!setup && moduleFacts.length > 0) yield { file: analysis.filePath, symbol: "<setup>", analysis, fn: null, cls: null, facts: gated(moduleFacts, { file: analysis.filePath, symbol: "<setup>" }, ask) };
 }
 
+/** How far the name tiers may resolve one call site (`valueFlowInvokeSites`). */
+export type InvokeVerdict = "suppress" | "same-file" | readonly DeclarationSpan[];
+
+/** Two facts of one site: `suppress` wins, a declaration bounds the call only where both name one (then either's), else the file does. */
+export function mergedVerdict(a: InvokeVerdict | undefined, b: InvokeVerdict | undefined): InvokeVerdict | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  if (a === "suppress" || b === "suppress") return "suppress";
+  return a === "same-file" || b === "same-file" ? "same-file" : [...a, ...b];
+}
+
 /**
  * The call sites plugins marked as invoking a held value (`invoke` facts), and how far the name tiers may still
  * resolve each: `suppress` — never, so a global namesake cannot claim a call that runs whatever a cell holds (the
  * cell is a parameter, or a seed or copy writes it); `same-file` — a plain name only a call's result writes, or
  * nothing (`const f = debounce(g)`, `useCallback(…)`: a value the facts do not follow), keeps a link into its own
- * file only. A member no seed or copy writes anywhere (`this.model.apply()` on an object field) is left to the name tiers entirely.
+ * file only, and where the plugin states the declaration the name is bound to, only onto what is written there (the spans). A member no seed or copy writes anywhere (`this.model.apply()` on an object field) is left to the name tiers entirely.
+ * A site is keyed by the function that holds it (`LineTwins.idOf`): what one `e` of a minified line states says nothing of another's calls.
  */
-export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: CallableQuestions = NOTHING_CALLABLE): Map<string, "suppress" | "same-file"> {
-  const out = new Map<string, "suppress" | "same-file">();
+export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: CallableQuestions = NOTHING_CALLABLE, twins = new LineTwins(analyses)): Map<string, InvokeVerdict> {
+  const out = new Map<string, InvokeVerdict>();
+  const say = (key: string, verdict: InvokeVerdict): void => void out.set(key, mergedVerdict(out.get(key), verdict)!);
   const writtenMembers = new Set<string>();
   // Only a seed or a copy says what a cell holds; a call's result (`debounce(load)`) is a value the facts do not follow.
   const writes = (f: ValueFlowFact): ValueCell | null => (f.kind === "seed" || f.kind === "copy" ? f.to : null);
@@ -255,22 +275,24 @@ export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: Cal
       for (const f of s.facts) {
         // A name a sibling file's package variable may be: a function of that name keeps the name tiers.
         if (f.kind !== "invoke" || f.cell.package) continue;
-        const key = callSiteKey(s.file, s.symbol, f.line, f.call);
-        if (f.unresolved) { out.set(key, "suppress"); continue; }
+        const key = callSiteKey(s.file, twins.idOf(s.symbol, s.fn), f.line, f.call);
+        if (f.unresolved) { say(key, "suppress"); continue; }
         const { name, member } = f.cell;
         if (member !== undefined) {
           const dot = name.indexOf(".");
           if (dot > 0 && imported.has(name.slice(0, dot))) continue;
           const written = f.held === "module" ? heldWritten(a, name, member) : writtenMembers.has(member);
-          if (written) out.set(key, "suppress");
+          if (written) say(key, "suppress");
           continue;
         }
+        // A nearer declaration is what the call runs, whatever the module's cell holds.
+        if (f.nearer && f.declared) { say(key, [f.declared]); continue; }
         if (!local) {
           local = new Set();
           for (const g of s.facts) { const to = writes(g); if (to && to.member === undefined) local.add(to.name); }
         }
         const isParam = s.fn?.params.some((p) => p.name === name) ?? false;
-        out.set(key, isParam || local.has(name) || moduleWritten.has(name) ? "suppress" : "same-file");
+        say(key, isParam || local.has(name) || moduleWritten.has(name) ? "suppress" : f.declared ? [f.declared] : "same-file");
       }
     }
   }
@@ -287,9 +309,10 @@ export function hasValueFlowFacts(analyses: readonly FileAnalysis[]): boolean {
   return false;
 }
 
-interface Target { file: string; symbol: string; line: number }
+/** `column`: where the function starts, stated when another of its name starts on the line. */
+interface Target { file: string; symbol: string; line: number; column?: number }
 /** `nearer`: the call runs a nearer binding of the name, never what the cell holds (`ValueFlowFact` "invoke"): it gets no link. */
-interface InvokeSite { scope: Scope; call: string; line: number; key: string; nearer?: true }
+interface InvokeSite { scope: Scope; call: string; line: number; key: string; column?: number; nearer?: true }
 interface ArgUse { index: number; cell: number; name?: string; elements?: boolean }
 
 /**
@@ -307,7 +330,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
 
 /** One link of a solve: its invoke site and its target; what the two solves are merged by. */
 function linkKey(l: SymbolLink): string {
-  return `${callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName)}\0${l.targetFile}\0${l.targetSymbol}`;
+  return `${callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName)}\0${l.sourceColumn ?? ""}\0${l.targetFile}\0${l.targetSymbol}\0${l.targetColumn ?? ""}`;
 }
 
 /** `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. */
@@ -322,6 +345,9 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const budget = BASE_BUDGET + factCount * BUDGET_PER_FACT;
 
   const analysisAt = new Map(analyses.map((a) => [a.filePath, a]));
+  const twins = new LineTwins(analyses);
+  /** The key of a call site inside a scope's function. */
+  const siteOf = (s: Scope, line: number, call: string): string => callSiteKey(s.file, twins.idOf(s.symbol, s.fn), line, call);
   /** `file\0symbol` → its scope, for formals and returns. */
   const scopeAt = new Map<string, Scope>();
   for (const s of scopes) scopeAt.set(`${s.file}\0${s.symbol}`, s);
@@ -358,16 +384,22 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   }
   for (const [key, group] of overloadGroups) {
     if (group.length < 2) { overloadGroups.delete(key); continue; }
-    for (const s of group) s.cellSym = `${s.symbol}#${s.fn!.line}`;
+    for (const s of group) {
+      const id = twins.idOf(s.symbol, s.fn);
+      s.cellSym = id === s.symbol ? `${s.symbol}#${s.fn!.line}` : id;
+    }
   }
-  /** A callee: `file\0symbol`, with the `line` of the overload the linker chose; one object per pair, so a Set holds each once. */
-  interface Callee { key: string; line?: number }
-  const calleeObjects = new Map<string, Map<number | undefined, Callee>>();
-  const calleeOf = (key: string, line?: number): Callee => {
+  /**
+   * A callee: `file\0symbol`, with the `line` of the overload the linker chose, or the `scope` of the one function meant where
+   * twins share a line; one object each, so a Set holds each once.
+   */
+  interface Callee { key: string; line?: number; scope?: Scope }
+  const calleeObjects = new Map<string, Map<number | Scope | undefined, Callee>>();
+  const calleeOf = (key: string, line?: number, scope?: Scope): Callee => {
     let byLine = calleeObjects.get(key);
     if (!byLine) calleeObjects.set(key, (byLine = new Map()));
-    let callee = byLine.get(line);
-    if (!callee) byLine.set(line, (callee = line === undefined ? { key } : { key, line }));
+    let callee = byLine.get(scope ?? line);
+    if (!callee) byLine.set(scope ?? line, (callee = scope ? { key, scope } : line === undefined ? { key } : { key, line }));
     return callee;
   };
   /**
@@ -376,6 +408,12 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
    * `addCallee` binds the definitions that fit the call's arguments (`overloadsFitting`), the pick among them.
    */
   const calleeAt = (key: string, line: number | undefined): Callee => (line !== undefined && overloadGroups.get(key)?.some((g) => g.fn!.line === line) ? calleeOf(key, line) : calleeOf(key));
+  /** The one function starting at `line` and `column` that a scope chose among twins (never an overload's pick), or null. */
+  const twinAt = (key: string, line: number, column: number | undefined): Callee | null => {
+    if (column === undefined) return null;
+    const scope = overloadGroups.get(key)?.find((g) => g.fn!.line === line && g.fn!.column === column);
+    return scope && twins.idOf(scope.symbol, scope.fn) !== scope.symbol ? calleeOf(key, undefined, scope) : null;
+  };
   const fitDef = (s: Scope): FitDef & { scope: Scope } => ({ scope: s, line: s.fn!.line, params: s.fn!.params.filter((p) => !p.isReceiver), variadic: s.fn!.variadic, requirement: s.cls?.kind === "interface" });
 
   // ── Cells ────────────────────────────────────────────────────────────────
@@ -684,17 +722,20 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   for (const l of host.links) {
     if (l.relation !== "calls" && l.relation !== "instantiates" && l.relation !== "dispatch") continue;
     if (l.navigational) continue;
-    const key = callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName);
-    let set = staticCallees.get(key);
-    if (!set) staticCallees.set(key, (set = new Set()));
     // A call whose overload the linker told carries that overload's line, so its arguments bind that overload's formals only.
-    const callee = calleeAt(`${l.targetFile}\0${l.targetSymbol}`, l.overload === true && l.overloadsFit === undefined ? l.targetLine : undefined);
-    set.add(callee);
-    // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
-    const byName = `${l.sourceFile}\0${l.sourceSymbol}\0${l.callName}`;
-    let named = staticCalleesByName.get(byName);
-    if (!named) staticCalleesByName.set(byName, (named = new Set()));
-    named.add(callee);
+    const target = `${l.targetFile}\0${l.targetSymbol}`;
+    const callee = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overload === true && l.overloadsFit === undefined ? l.targetLine : undefined);
+    for (const caller of twins.idsAt(l.sourceFile, l.sourceSymbol, l.sourceLine, l.sourceColumn, l.callName)) {
+      const key = callSiteKey(l.sourceFile, caller, l.sourceLine, l.callName);
+      let set = staticCallees.get(key);
+      if (!set) staticCallees.set(key, (set = new Set()));
+      set.add(callee);
+      // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
+      const byName = `${l.sourceFile}\0${caller}\0${l.callName}`;
+      let named = staticCalleesByName.get(byName);
+      if (!named) staticCalleesByName.set(byName, (named = new Set()));
+      named.add(callee);
+    }
   }
 
   // ── Graph state ──────────────────────────────────────────────────────────
@@ -768,11 +809,12 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   };
 
   /** The function a callee symbol means (a class symbol stands for its constructor). */
-  const calleeScope = (key: string, lines?: readonly number[]): Array<{ scope: Scope; offset: number }> => {
+  const calleeScope = (key: string, lines?: readonly number[], one?: Scope): Array<{ scope: Scope; offset: number }> => {
     const offsetOf = (s: Scope): number => {
       const first = s.fn!.params[0];
       return s.cls && first && (RECEIVER_NAMES.has(first.name) || first.name === "cls" || first.isReceiver) ? 1 : 0;
     };
+    if (one) return [{ scope: one, offset: offsetOf(one) }];
     // Overloads: the ones that fit the call, or — when none is told — each of them, the reading that merges their formals.
     const group = overloadGroups.get(key);
     if (group) {
@@ -815,7 +857,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       // Every definition fits: the call reaches the group as a whole, the one callee a call that told no overload has.
       else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), argumentsOnly); return; }
     }
-    const targets = calleeScope(bare, fitting);
+    const targets = calleeScope(bare, fitting, callee.scope);
     if (targets.length === 0) {
       // A class with no initializer of its own (a Swift struct's memberwise one): a labelled argument is the property of that name.
       const at = bare.indexOf("\0");
@@ -846,9 +888,10 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     }
   };
 
+  // Keyed by line (and column, for twins of a line) too: two nested functions of one name in a file (`_handler` in two factories) are two targets.
+  const targetKey = (t: Target): string => `${t.file}\0${t.symbol}\0${t.line}${t.column === undefined ? "" : `:${t.column}`}`;
   const targetId = (t: Target): number => {
-    // Keyed by line too: two nested functions of one name in a file (`_handler` in two factories) are two targets.
-    const key = `${t.file}\0${t.symbol}\0${t.line}`;
+    const key = targetKey(t);
     let id = targetIds.get(key);
     if (id === undefined) { id = targets.length; targetIds.set(key, id); targets.push(t); }
     return id;
@@ -868,6 +911,13 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   // runs are more than LAMBDA_TARGETS. Over that, a seed written inside a lambda the body hands to a project function
   // (`within`) is that function's to run: it leaves the group, and the rest are counted again.
   const seedTargets = new Map<ValueFlowFact, Target | null>();
+  /** The function a name written in a scope means; its column only where another of its name shares its lines. A scope's columns place the name. */
+  const seedOf = (s: Scope, name: string, line: number): Target | null => {
+    const t = host.resolveSeed(s.file, s.symbol, name, line, s.fn?.column !== undefined && s.fn.endColumn !== undefined ? s.fn : undefined);
+    if (!t) return null;
+    const { column, ...plain } = t;
+    return twinAt(`${t.file}\0${t.symbol}`, t.line, column) ? { ...plain, column } : plain;
+  };
   const droppedLambdas = new Set<string>();
   const handedOn = new Set<ValueFlowFact>();
   for (const s of scopes) {
@@ -878,11 +928,11 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       const g = groups.get(f.lambda) ?? groups.set(f.lambda, { targets: new Set(), own: new Set(), copies: new Set(), within: [] }).get(f.lambda)!;
       // A held value counts once, however many facts copy it (a cell and its elements, a lambda read twice).
       if (f.kind === "copy") { g.copies.add(JSON.stringify(f.from)); continue; }
-      const t = host.resolveSeed(s.file, s.symbol, f.fn, f.line);
+      const t = seedOf(s, f.fn, f.line);
       seedTargets.set(f, t);
       if (!t) continue;
       // A target the body calls itself (`own`) never leaves the group.
-      const key = `${t.file}\0${t.symbol}\0${t.line}`;
+      const key = targetKey(t);
       g.targets.add(key);
       if (f.within) g.within.push(f);
       else g.own.add(key);
@@ -892,13 +942,18 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       const left = new Set(g.own);
       const leaving: SeedFact[] = [];
       for (const f of g.within) {
-        if (f.within!.some((name) => host.resolveSeed(s.file, s.symbol, name, f.line) !== null)) leaving.push(f);
-        else { const t = seedTargets.get(f)!; left.add(`${t.file}\0${t.symbol}\0${t.line}`); }
+        if (f.within!.some((name) => seedOf(s, name, f.line) !== null)) leaving.push(f);
+        else { const t = seedTargets.get(f)!; left.add(targetKey(t)); }
       }
       if (leaving.length > 0 && left.size + g.copies.size <= LAMBDA_TARGETS) for (const f of leaving) handedOn.add(f);
       else droppedLambdas.add(`${s.file}\0${s.symbol}\0${id}`);
     }
   }
+  /** A place on `line` inside a twin's own columns, for the link of a call it makes: the call's, else where the function begins there. */
+  const columnOf = (s: Scope, line: number, call: string): { column?: number } => {
+    if (!s.fn || twins.idOf(s.symbol, s.fn) === s.symbol) return {};
+    return { column: s.fn.calls.find((c) => c.line === line && c.name === call)?.column ?? (line === s.fn.line ? s.fn.column! : 0) };
+  };
   const dropped = (s: Scope, f: ValueFlowFact): boolean =>
     handedOn.has(f) || ((f.kind === "seed" || f.kind === "copy") && f.lambda !== undefined && droppedLambdas.has(`${s.file}\0${s.symbol}\0${f.lambda}`));
   for (const s of scopes) {
@@ -908,7 +963,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         case "seed": {
           const to = cellOf(s, f.to);
           if (to === null) break;
-          const t = seedTargets.has(f) ? seedTargets.get(f)! : host.resolveSeed(s.file, s.symbol, f.fn, f.line);
+          const t = seedTargets.has(f) ? seedTargets.get(f)! : seedOf(s, f.fn, f.line);
           if (t) addTarget(to, targetId(t));
           break;
         }
@@ -921,7 +976,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         case "arg": {
           const from = cellOf(s, f.from);
           if (from === null) break;
-          const site = callSiteKey(s.file, s.symbol, f.line, f.call);
+          const site = siteOf(s, f.line, f.call);
           (argsOfSite.get(site) ?? argsOfSite.set(site, []).get(site)!).push({ index: f.index, cell: from, ...(f.name !== undefined ? { name: f.name } : {}), ...(f.elements ? { elements: true } : {}) });
           sitesWithFacts.add(site);
           break;
@@ -929,7 +984,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         case "result": {
           const to = cellOf(s, f.to);
           if (to === null) break;
-          const site = callSiteKey(s.file, s.symbol, f.line, f.call);
+          const site = siteOf(s, f.line, f.call);
           (resultsOfSite.get(site) ?? resultsOfSite.set(site, []).get(site)!).push(to);
           sitesWithFacts.add(site);
           break;
@@ -942,7 +997,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         case "invoke": {
           if (f.unresolved) break;
           const cell = cellOf(s, f.cell);
-          if (cell !== null) addInvoke(cell, { scope: s, call: f.call, line: f.line, key: callSiteKey(s.file, s.symbol, f.line, f.call), ...(f.nearer ? { nearer: true as const } : {}) });
+          if (cell !== null) addInvoke(cell, { scope: s, call: f.call, line: f.line, key: siteOf(s, f.line, f.call), ...columnOf(s, f.line, f.call), ...(f.nearer ? { nearer: true as const } : {}) });
           break;
         }
       }
@@ -954,7 +1009,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
       const parts = call.name.split(".");
       if (parts.length > 2) continue;
       const cell = cellOf(s, parts.length === 1 ? { name: call.name } : { name: parts[0]!, member: parts[1]! });
-      if (cell !== null) addInvoke(cell, { scope: s, call: call.name, line: call.line, key: callSiteKey(s.file, s.symbol, call.line, call.name) });
+      if (cell !== null) addInvoke(cell, { scope: s, call: call.name, line: call.line, key: siteOf(s, call.line, call.name), ...columnOf(s, call.line, call.name) });
     }
   }
   // The callees the name tiers found bind their formals and result cells.
@@ -1017,7 +1072,8 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
     for (const inv of invokesAt.get(c) ?? []) {
       for (const t of held) {
         const target = targets[t]!;
-        addCallee(inv.key, calleeAt(`${target.file}\0${target.symbol}`, target.line));
+        const callee = `${target.file}\0${target.symbol}`;
+        addCallee(inv.key, twinAt(callee, target.line, target.column) ?? calleeAt(callee, target.line));
       }
     }
     if (head > 4096 && head * 2 > queue.length) { queue.splice(0, head); head = 0; }
@@ -1051,13 +1107,14 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
         // (`const old = x.f; x.f = () => old()`) would call itself. A named function handing itself on
         // (`array_map($this->walk(...), $nodes)` inside `walk`) is real recursion and keeps its link.
         if (target.file === inv.scope.file && target.symbol === inv.scope.symbol && target.symbol.startsWith("<")) continue;
-        const key = `${inv.key}\0${target.file}\0${target.symbol}`; // the `linkKey` of the link below
+        const key = `${inv.key}\0${target.file}\0${target.symbol}\0${target.column ?? ""}`;
         if (emitted.has(key)) continue;
         emitted.add(key);
         out.push({
           sourceFile: inv.scope.file, sourceSymbol: inv.scope.symbol, sourceLine: inv.line, callName: inv.call,
           targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
           confidence, strategy: "value-flow", relation: "calls", resolvedBy: "text",
+          ...(inv.column !== undefined ? { sourceColumn: inv.column } : {}), ...(target.column !== undefined ? { targetColumn: target.column } : {}),
         });
       }
     }

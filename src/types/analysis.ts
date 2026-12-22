@@ -1504,12 +1504,24 @@ export type ValueFlowFact =
    * it takes as a rest parameter): the call never runs what the cell holds, so it gets no link from it. The name tiers are asked as
    * for any invoke, and the cell still takes part in the solve.
    *
+   * `declared`: where the declaration the name is bound to at the call stands (1-based lines, 0-based columns, the end exclusive), for a
+   * name one declaration of its scope binds: a link by name into the file is right only onto a function written there, never onto a
+   * namesake another scope of the file holds (a minified bundle gives every scope the same few letters).
+   *
    * `ifFnType`: the cell is declared with a type this file neither declares nor reads as a function type (a name that may be
    * a class or a function-type alias another file declares); the call runs it only when a file of the same language lists
    * that name in `FileAnalysis.functionTypeAliases`. A `copy` states it the same way: a C parameter typed by a typedef another
    * header may declare as a function type, stored into a field.
    */
-  | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true; nearer?: true };
+  | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true; nearer?: true; declared?: DeclarationSpan };
+
+/** Where a declaration stands: 1-based lines, 0-based columns, the end exclusive. */
+export interface DeclarationSpan {
+  line: number;
+  endLine: number;
+  column: number;
+  endColumn: number;
+}
 
 /** One part of an entry call's target name: a literal as written, or a data item holding the name (`CallInfo.entry`). */
 export interface EntryPart {

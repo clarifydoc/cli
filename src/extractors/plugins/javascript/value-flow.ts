@@ -47,10 +47,10 @@
 
 import { receivedArguments } from "./call-verb.js";
 import type { Node, Tree } from "web-tree-sitter";
-import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import type { CallInfo, DeclarationSpan, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
-import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
+import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, declarationAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
 import { heldFunction } from "./held-functions.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 
@@ -299,6 +299,11 @@ function shadowed(node: Node, name: string): boolean {
     for (const d of p.descendantsOfType("variable_declarator")) if (d?.childForFieldName("name")?.text === name) return true;
   }
   return false;
+}
+
+/** Where a declaration stands, 1-based lines (`ValueFlowFact` invoke, `declared`). */
+function spanOf(node: Node): DeclarationSpan {
+  return { line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, column: node.startPosition.column, endColumn: node.endPosition.column };
 }
 
 function dedupe(facts: ValueFlowFact[]): ValueFlowFact[] {
@@ -748,9 +753,10 @@ class Flow {
     if (op !== "=" && op !== "||=" && op !== "??=") return;
     const left = unwrap(node.childForFieldName("left"));
     if (!left) return;
-    // A module-level name the function does not declare is the file's own cell (`ValueCell.module`).
+    // A module-level name the function does not declare is the file's own cell (`ValueCell.module`), unless a function around it
+    // declares the name: a bundle's wrappers reuse one letter each, and what one writes to its own is not the module's.
     if (left.type === "identifier" && !this.names.has(left.text) && !this.atModule) {
-      if (!this.moduleView?.names.has(left.text)) return;
+      if (!this.moduleView?.names.has(left.text) || boundBelowModuleAt(node, left.text)) return;
       this.assignTo({ name: left.text, module: true }, node.childForFieldName("right"), node.startPosition.row + 1);
       return;
     }
@@ -886,15 +892,7 @@ class Flow {
     // The invoke: a call that runs a held value.
     if (node.type !== "call_expression" || !callee) return;
     if (callee.type === "identifier") {
-      // Only where the name is bound at the site: a sibling block's `const save` does not hide the module's `save`.
-      const here = this.names.has(callee.text) && (this.formals.has(callee.text) || this.iterNames.has(callee.text) || boundAtSite(node, callee.text));
-      // A name some function of the file assigns at the top level is that module cell only where no parameter (a destructured prop
-      // included) or local of the walked scopes binds it at the site; there the call runs a value no cell holds (`unresolved`).
-      const writtenAtTop = !this.names.has(callee.text) && this.moduleView?.written.has(callee.text) === true;
-      const unresolved = writtenAtTop && !here && (parameterAround(node, callee.text) || boundInFunctionAt(node, callee.text));
-      // A function a scope between the site and the top level declares by that name is what the call runs, not what the module's holds.
-      const nearer = writtenAtTop && !here && !unresolved && boundBelowModuleAt(node, callee.text);
-      if (here || writtenAtTop) this.facts.push({ kind: "invoke", cell: { name: callee.text }, call: callee.text, line, ...(unresolved ? { unresolved: true as const } : {}), ...(nearer ? { nearer: true as const } : {}) });
+      this.invokeName(node, callee.text, callee.text, line);
       return;
     }
     if (callee.type === "subscript_expression") {
@@ -918,6 +916,9 @@ class Flow {
       if (held && (this.names.has(held.name) || held.name === "this" || held.member !== undefined)) {
         const callName = this.callName(node);
         if (callName) this.facts.push({ kind: "invoke", cell: held, call: callName, line });
+      } else if (held && this.moduleView?.names.has(held.name)) {
+        // `garage.apply()` on a module's object is its own method, no call of what the name holds.
+        if (this.callName(node) === held.name) this.invokeName(node, held.name, held.name, line);
       }
       return;
     }
@@ -958,6 +959,21 @@ class Flow {
       const nested = written && /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+$/.test(written) && written.length <= 100 ? this.nestedPlace(callee) : null;
       if (nested) this.facts.push({ kind: "invoke", cell: nested, call: written!, line });
     }
+  }
+
+  /** The invoke of a plain name (`run()`, `run.call(club)`): what the name is bound to where the call `node` stands. */
+  private invokeName(node: Node, name: string, call: string, line: number): void {
+    // Only where the name is bound at the site: a sibling block's `const save` does not hide the module's `save`.
+    const here = this.names.has(name) && (this.formals.has(name) || this.iterNames.has(name) || boundAtSite(node, name));
+    // A name some function of the file assigns at the top level is that module cell only where no parameter (a destructured prop
+    // included) or local of the walked scopes binds it at the site; there the call runs a value no cell holds (`unresolved`).
+    const writtenAtTop = !this.names.has(name) && this.moduleView?.written.has(name) === true;
+    if (!here && !writtenAtTop) return;
+    const unresolved = writtenAtTop && (parameterAround(node, name) || boundInFunctionAt(node, name));
+    // A function a scope between the site and the top level declares by that name is what the call runs, not what the module's holds.
+    const nearer = writtenAtTop && !unresolved && boundBelowModuleAt(node, name);
+    const declared = unresolved ? null : declarationAt(node, name);
+    this.facts.push({ kind: "invoke", cell: { name }, call, line, ...(unresolved ? { unresolved: true as const } : {}), ...(nearer ? { nearer: true as const } : {}), ...(declared ? { declared: spanOf(declared) } : {}) });
   }
 
   /** `a.b(…)` on a local object the function itself stores `b` into: that call runs the stored value. */

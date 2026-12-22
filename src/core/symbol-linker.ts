@@ -32,6 +32,7 @@ import {
   type NamespaceAliasInfo,
   type ValueCell,
   type ValueFlowFact,
+  type DeclarationSpan,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
@@ -45,8 +46,9 @@ import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTyp
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
-import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion } from "./value-flow.js";
-import { callSiteKey, hasValueFlowFacts, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
+import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion, InvokeVerdict } from "./value-flow.js";
+import { LineTwins } from "./line-twins.js";
+import { callSiteKey, hasValueFlowFacts, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
@@ -342,7 +344,10 @@ export function buildSymbolLinks(
   };
   if (memberLookupSink) memberLookupSink.lookup = memberLookupOf(ctx);
   // After the context exists: the function-type question reads its import and scope resolution.
-  if (hasValueFlowFacts(analyses)) ctx.invokeSites = valueFlowInvokeSites(analyses, callableQuestions(ctx));
+  if (hasValueFlowFacts(analyses)) {
+    ctx.lineTwins = new LineTwins(analyses);
+    ctx.invokeSites = valueFlowInvokeSites(analyses, callableQuestions(ctx), ctx.lineTwins);
+  }
   const interfaceImplMap = ctx.interfaceImplMap;
   const links: SymbolLink[] = [];
 
@@ -966,9 +971,11 @@ export function buildSymbolLinks(
     // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
     const pinned = overloaded.has(link) || twinTarget(link);
+    // A column says which function of the name on the line; it is no part of the key where the line starts only one.
+    if (link.targetColumn !== undefined && link.targetFile === link.sourceFile && !(twinCallers.get(link.targetFile)?.functionsAt(link.targetSymbol, link.targetLine).length! > 1)) delete link.targetColumn;
     const twin = callerTwin(link) || (overloaded.has(link) && !link.overloadsFit ? overloadCaller(link) : "");
     if (pinned && !link.overload) markOverloadLink(link);
-    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${via}${twin && `^${twin}`}`;
+    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}${twin && `^${twin}`}`;
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);
@@ -2354,6 +2361,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     localClasses = twinClasses ? heldTwinClasses(a, twinClasses) : undefined;
     for (const fn of a.functions) {
       if (fn.localTo) scopeBound.add(`${a.filePath}\u0000${fn.name}\u0000${fn.line}`);
+      // On a line it shares the column says which function is meant; there one another function holds is a scope's too.
+      if (fn.column !== undefined && (fn.localTo || nesting?.get(fn)?.parent)) {
+        scopeBound.add(`${a.filePath}\u0000${fn.name}\u0000${fn.line}:${fn.column}`).add(`${a.filePath}\u0000${fn.name}\u0000${fn.line}:`);
+      }
       if (!nesting?.get(fn)?.parent) {
         add(a.filePath, fn.name, fn, typeKey, strict, flags, undefined, false, undefined, undefined, labelled);
         addDeclared(a.filePath, fn.name, fn, typeKey, strict, flags, undefined, labelled);
@@ -3311,9 +3322,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   const visit = (link: SymbolLink): void => {
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
-    const scoped = scopeBound.size > 0 && scopeBound.has(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
+    const bound = scopeBound.size > 0 ? `${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}` : null;
+    // The nesting's own link names the column where the function states one: a link without it onto such a function came by name.
+    const exact = bound !== null && (link.targetColumn !== undefined ? scopeBound.has(`${bound}:${link.targetColumn}`) : scopeBound.has(bound) && !scopeBound.has(`${bound}:`));
+    const scoped = exact || (bound !== null && scopeBound.has(bound));
     const callLeaf = leafOf(link.callName);
     let list = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
+    // A bare call the nesting answered for certain (`nestedDefinition`): the namesakes of other scopes tie with nothing.
+    if (exact && link.strategy === "direct" && link.confidence === "EXTRACTED" && link.sourceFile === link.targetFile && link.callName === link.targetSymbol) {
+      if (list) touched.add(link);
+      return;
+    }
     // A call through an owner path (`Right.Builder.build`) onto one of two nested namesakes of one file: only the
     // overloads inside the class the link reaches (a link written otherwise may have named the wrong twin: the
     // overloads of both stay candidates, as ever).
@@ -4216,6 +4235,20 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): S
   const ctor = ownConstructor(cls, ctx.languageOf.get(link.targetFile), spelledNew);
   if (!ctor) return link;
   return { ...link, targetSymbol: `${cls.name}.${ctor.name}`, targetLine: ctor.line, strategy: "constructor", relation: relationForStrategy("constructor") };
+}
+
+/**
+ * Whether the function a scope chose for a bare call is a declaration of its own beside a class of its name in the file (a
+ * bundle wrapper's `function n()` and a top-level `class n`): the call runs the function and builds nothing. A function that is
+ * the class (an ES5 `function Club()` with a prototype) starts where the class or its constructor does.
+ */
+function namesakeOfClass(ctx: LinkContext, file: string, fn: FunctionInfo): boolean {
+  const cls = ctx.classAt.get(memberKey(file, fn.name));
+  if (!cls) return false;
+  const ctor = ownConstructor(cls, ctx.languageOf.get(file), true);
+  if (cls.line !== fn.line) return ctor?.line !== fn.line;
+  // Both on one line (a minified file): the columns of the constructor and the function say so.
+  return ctor?.line === fn.line && ctor.column !== undefined && fn.column !== undefined && ctor.column !== fn.column;
 }
 
 /** Test-class basename conventions some language plugins don't declare
@@ -5319,8 +5352,11 @@ interface LinkContext {
   /**
    * Call sites a plugin states run a held function value (`ValueFlowFact` invoke, `callSiteKey`): the name tiers
    * never resolve them, so a namesake of the callee's name cannot take the call. Absent when no file states facts.
+   * Keyed by the id `lineTwins` gives the caller.
    */
-  invokeSites?: Map<string, "suppress" | "same-file">;
+  invokeSites?: Map<string, InvokeVerdict>;
+  /** The same-named functions that share lines, told apart by the column of a call; built with `invokeSites`. */
+  lineTwins?: LineTwins;
   /**
    * The names a class declares a `PropertyInfo.callable` member under (`callableQuestions`) — fields holding a
    * function, unlike `callableNames`, the names functions and methods bear.
@@ -7006,6 +7042,19 @@ function spanHolds(span: NonNullable<FunctionInfo["localTo"]>, call: CallInfo): 
 }
 
 /**
+ * Of two namesakes with one holder whose scopes both hold a call, which is the nearer (above 0: `b`): the one of the anonymous
+ * function that starts later (`FunctionInfo.localTo`), then of the later block (`FunctionInfo.blockScope`). 0: nothing says.
+ */
+function nearerScope(a: ScopeNode, b: ScopeNode): number {
+  return (b.fn.localTo?.line ?? 0) - (a.fn.localTo?.line ?? 0)
+    || (b.fn.localTo?.column ?? 0) - (a.fn.localTo?.column ?? 0)
+    || (b.fn.blockScope?.line ?? 0) - (a.fn.blockScope?.line ?? 0);
+}
+
+/** Of two namesakes whose scopes both hold a call, the one of the inner scope: the deeper holder, then `nearerScope`. Two of one scope: the later, `b`. */
+const innermost = (a: ScopeNode, b: ScopeNode): ScopeNode => ((b.depth - a.depth || nearerScope(a, b)) < 0 ? a : b);
+
+/**
  * How many calls from a function declaring an inner helper may lead to the function whose parameter holds it
  * (`nestedDefinition`) where the calls state nothing about their arguments: two, or three when a declarer hands the
  * helper's name on as an argument or attribute. A call whose stated arguments (`ValueFlowFact` `arg`) hand the helper
@@ -7246,7 +7295,7 @@ function nestedDefinition(
     // One an anonymous function's body holds the call in (`FunctionInfo.localTo`) is the nearer binding of the name.
     const near = free.filter((c) => c.fn.localTo);
     const pick = near.length > 0 ? near : candidates && named && candidates.length < named.length ? free : [];
-    return pick.length > 0 ? { node: pick[pick.length - 1]!, confidence: "EXTRACTED" } : undefined;
+    return pick.length > 0 ? { node: pick.reduce(innermost), confidence: "EXTRACTED" } : undefined;
   }
   // The caller: the callable of that symbol whose span holds the call, innermost first — or, for
   // a callback that is no symbol of its own (`useEffect(() => …)`), the innermost callable holding it.
@@ -7269,22 +7318,37 @@ function nestedDefinition(
     for (let p = c.parent; p; p = p.parent) if (p === scope) return true;
     return false;
   };
-  const inside = caller ? candidates.filter((c) => within(c, caller)) : [];
-  if (inside.length > 0) return { node: inside.reduce((a, b) => (b.depth < a.depth ? b : a)), confidence: "EXTRACTED" };
+  // One declared in an anonymous function inside the holder (a callback's own helper) is seen from that function alone.
+  const placed = (c: ScopeNode): boolean => !c.fn.localTo || spanHolds(c.fn.localTo, call);
+  const inside = caller ? candidates.filter((c) => within(c, caller) && placed(c)) : [];
+  if (inside.length > 0) return { node: inside.reduce((a, b) => ((a.depth - b.depth || nearerScope(a, b)) > 0 ? b : a)), confidence: "EXTRACTED" };
   const imported = call.kind === "cross-file";
   // A name the caller binds itself (`CallInfo.boundLocally`) is never the top-level function of that name.
-  const visible = candidates.filter((c) => (c.parent === null ? !imported && !call.boundLocally : ancestors.has(c.parent)));
+  const visible = candidates.filter((c) => placed(c) && (c.parent === null ? !imported && !call.boundLocally : ancestors.has(c.parent)));
   if (visible.length > 0) {
     // A call inside one of them is that one's own name (a recursion, or a function handing itself on): where scopes the
     // plugin does not place give several namesakes, the callable holding the call is the one it names.
     const own = visible.length > 1 ? visible.filter((c) => c.line <= call.line && call.line <= c.endLine && holds(c)) : [];
-    if (own.length > 0) return { node: own.reduce((a, b) => (b.depth >= a.depth ? b : a)), confidence: "EXTRACTED" };
     // Two of one scope (a redeclaration): the later, as the symbol index keeps it.
-    return { node: visible.reduce((a, b) => (b.depth >= a.depth ? b : a)), confidence: "EXTRACTED" };
+    const nearest = visible.reduce(innermost);
+    if (own.length > 0) {
+      const holder = own.reduce((a, b) => (b.depth >= a.depth ? b : a));
+      // A callback inside the holder that declares the name again is the nearer scope.
+      return { node: nearest.fn.localTo && nearest.depth > holder.depth ? nearest : holder, confidence: "EXTRACTED" };
+    }
+    return { node: nearest, confidence: "EXTRACTED" };
   }
   if (imported) return undefined;
   // One function listed twice (a Vue SFC's script read for both the component and its setup) is still one.
   const one = candidates.every((c) => c.line === candidates[0]!.line && c.endLine === candidates[0]!.endLine);
+  // A variable of the caller's own, named like the one helper a callback inside the same function hands on, holds that helper
+  // (`for (const release of waiting) release()` beside `waiting.add(release)`): likely, no scope's reading.
+  if (one && caller && call.boundLocally) {
+    const [helper] = candidates as [ScopeNode];
+    const shared = within(helper, caller) || (helper.parent !== null && ancestors.has(helper.parent));
+    const handsOn = (fn: FunctionInfo | undefined): boolean => fn?.calls.some((c) => c.name === call.name && c.passed) === true;
+    if (shared && !placed(helper) && (handsOn(helper.parent?.fn) || handsOn(helper.fn))) return { node: helper, confidence: "INFERRED" };
+  }
   // The ONE inner helper of that name, when the caller can hold it: a parameter of its name is handed
   // it (`def _identify(doc, issue)` called with the `issue` its caller declares, a `{ toggle }` prop),
   // or the caller calls the function declaring it, which hands it back (`const { fetchPage } = useClubPages()`).
@@ -8807,7 +8871,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
   return solveValueFlow({
     analyses: ctx.analyses,
     links: picked,
-    resolveSeed(file, symbol, name, line) {
+    resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
       if (!analysis) return null;
       // A held in-place function (`<toast.action@17>`) is the file's own function of that name.
@@ -8815,18 +8879,19 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       if (own && name.startsWith("<")) return { file, symbol: own.name, line: own.line };
       // A function nested in the seeding one (`def make(): def _handler(): …; return _handler`) is that one, never a
       // namesake nested in another function of the file.
-      const host = NAME.test(name) ? findEnclosingCallable(ctx, analysis, symbol) : null;
+      // (A twin's nested functions start on its own line: its columns say which are its, `callableNesting`.)
+      const host = NAME.test(name) ? within ?? findEnclosingCallable(ctx, analysis, symbol) : null;
       if (host) {
-        const nested = analysis.functions.filter((f) => f.name === name && f.line > host.line && f.endLine <= host.endLine);
-        if (nested.length === 1) return { file, symbol: nested[0]!.name, line: nested[0]!.line };
+        const nested = analysis.functions.filter((f) => f.name === name && (within ? holdsByColumn(within, f) : f.line > host.line && f.endLine <= host.endLine));
+        if (nested.length === 1) return { file, symbol: nested[0]!.name, line: nested[0]!.line, ...(within ? { column: nested[0]!.column } : {}) };
       }
       const head = name.split(/[.:]/)[0]!;
-      let call: CallInfo = { name, kind: "internal", target: null, line, passed: "argument" };
+      let call: CallInfo = { name, kind: "internal", target: null, line, passed: "argument", ...(within ? { column: line === within.line ? within.column : 0 } : {}) };
       const imported = NAME.test(head) ? importsAtLine(analysis, line).find((i) => !i.isType && !i.executes && (i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined)) : undefined;
       if (imported) call = { ...call, kind: "cross-file", target: imported.source };
       const link = resolvePassedName(file, symbol, call, analysis, ctx);
       if (!link) return null;
-      return { file: link.targetFile, symbol: link.targetSymbol, line: visibleSeedOverload(analysisAt, file, symbol, link) };
+      return { file: link.targetFile, symbol: link.targetSymbol, line: visibleSeedOverload(analysisAt, file, symbol, link), column: link.targetColumn };
     },
     classOfType(file, type) {
       // Asked for every cell and invoke a type holds: one answer per (file, type) a run.
@@ -8861,6 +8926,12 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     ...callableQuestions(ctx),
     isTest: (file) => testFileAt(ctx, file),
   });
+}
+
+/** Whether `inner` is written inside `outer`, by the columns both state where they share a line. */
+function holdsByColumn(outer: FunctionInfo, inner: FunctionInfo): boolean {
+  if (inner === outer || inner.line < outer.line || inner.endLine > outer.endLine) return false;
+  return (inner.line > outer.line || (inner.column ?? -1) > outer.column!) && (inner.endLine < outer.endLine || (inner.endColumn ?? Infinity) <= outer.endColumn!);
 }
 
 /** Both host questions behind a conditional `invoke`, for the invoke-site pass. */
@@ -9786,6 +9857,23 @@ function holdsFieldNamed(ctx: LinkContext, link: SymbolLink, field: string): boo
   return ctx.classAt.get(memberKey(link.targetFile, symbol.slice(0, dot)))?.properties.some((p) => p.name === field) ?? false;
 }
 
+/** What the plugins' facts say of the call site (`LinkContext.invokeSites`); one no column places among twins takes what they say together (`mergedVerdict`). */
+function invokeVerdict(ctx: LinkContext, file: string, symbol: string, call: CallInfo): InvokeVerdict | undefined {
+  if (!ctx.invokeSites) return undefined;
+  let verdict: InvokeVerdict | undefined;
+  for (const id of ctx.lineTwins?.idsAt(file, symbol, call.line, call.column, call.name) ?? [symbol]) {
+    verdict = mergedVerdict(verdict, ctx.invokeSites.get(callSiteKey(file, id, call.line, call.name)));
+  }
+  return verdict;
+}
+
+/** Whether a link lands on a function written inside one of the declarations a call's name is bound to (`ValueFlowFact` invoke, `declared`). */
+function onDeclaration(spans: readonly DeclarationSpan[], link: SymbolLink): boolean {
+  const { targetLine: line, targetColumn: column } = link;
+  return spans.some((s) => s.line <= line && line <= s.endLine
+    && (column === undefined || ((line > s.line || column >= s.column) && (line < s.endLine || column < s.endColumn))));
+}
+
 function resolveCallAt(
   sourceFile: string,
   sourceSymbol: string,
@@ -9795,7 +9883,7 @@ function resolveCallAt(
   reference = false,
 ): SymbolLink | null {
   // A call on a local a project factory made (`CallInfo.via`) keeps its factory link beside the value-flow one.
-  const invoke = !call.passed && !call.via ? ctx.invokeSites?.get(callSiteKey(sourceFile, sourceSymbol, call.line, call.name)) : undefined;
+  const invoke = !call.passed && !call.via ? invokeVerdict(ctx, sourceFile, sourceSymbol, call) : undefined;
   if (invoke === "suppress") return null;
   let link = resolveCallUnscoped(sourceFile, sourceSymbol, call, analysis, ctx, reference);
   // A path named from a local whose type nothing states (`input.ColorOrder.Valid` off `input := m.meta.Input`) is
@@ -9829,7 +9917,8 @@ function resolveCallAt(
   if (!link && call.fallbackTrait) link = traitImplOnCallerType(sourceFile, sourceSymbol, call, analysis, ctx);
   // A binding of a factory's result keeps its factory link: the function values its literal holds (`warmup.run`) are what
   // the factory runs, not what a call of the binding invokes.
-  if (invoke === "same-file" && link && link.targetFile !== sourceFile && link.strategy !== "factory-via") return null;
+  // The one function of the name its declarer hands on (`INFERRED`) is no scope's reading: a declaration elsewhere may hold it.
+  if (invoke && link && link.strategy !== "factory-via" && (link.targetFile !== sourceFile || (invoke !== "same-file" && link.confidence !== "INFERRED" && !onDeclaration(invoke, link)))) return null;
   if (!link || link.targetFile !== sourceFile || !call.line || !pluginFor(analysis.language)?.lexicalCallScope) return link;
   const dot = link.targetSymbol.indexOf(".");
   if (dot <= 0) return link;
@@ -10336,12 +10425,13 @@ function resolveCallToDefinitionBody(
   // helper, never the controller's own `redirect` method.
   const bareIsFunction = !isQualified && !reference && pluginFor(analysis.language)?.explicitSelfMembers === true;
 
-  const mkLink: MkLink = (
+  const mkLink = (
     linkTargetFile: string,
     targetSymbol: string,
     targetLine: number,
     confidence: Confidence,
     strategy: SymbolLinkStrategy,
+    nested?: FunctionInfo,
   ): SymbolLink => {
     const link: SymbolLink = {
       sourceFile,
@@ -10358,7 +10448,7 @@ function resolveCallToDefinitionBody(
     };
     // A name a route refers to (a class-based view) is the class, not a construction. The construction reads the
     // target as the class's key; the link then spells the class (a twin's key `Table@L12.build` is `Table.build`, its line says which).
-    const made = reference ? link : constructionLink(link, call, ctx);
+    const made = reference || (nested && namesakeOfClass(ctx, linkTargetFile, nested)) ? link : constructionLink(link, call, ctx);
     return made.targetSymbol.includes("@L") ? { ...made, targetSymbol: plainSymbol(made.targetSymbol) } : made;
   };
   if (call.ownExport) {
@@ -10403,7 +10493,7 @@ function resolveCallToDefinitionBody(
   const bareName = !isQualified && !reference && (call.kind === "internal" || call.kind === "cross-file");
   /** The link to a function nested in the file; its column says which of two namesakes of one line (a minified file). */
   const nestedLink = (node: ScopeNode, confidence: Confidence): SymbolLink => {
-    const link = mkLink(sourceFile, node.name, node.line, confidence, "direct");
+    const link = mkLink(sourceFile, node.name, node.line, confidence, "direct", node.fn);
     return node.fn.column === undefined ? link : { ...link, targetColumn: node.fn.column };
   };
   const nested = bareName ? nestedDefinition(ctx, analysis, sourceSymbol, call) : undefined;
