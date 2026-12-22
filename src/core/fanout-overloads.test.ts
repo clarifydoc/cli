@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildSymbolLinks } from "./symbol-linker.js";
-import { implementingOverloads } from "./fanout-overloads.js";
+import { implementingOverloads, statesParametersOf } from "./fanout-overloads.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo } from "../types/analysis.js";
 
 /**
@@ -208,8 +208,36 @@ describe("an overloaded requirement keeps the overloads that answer it", () => {
     const impl = file("league/referee.ts", [cls("Referee", { implements: ["Whistle"], methods: [
       { ...method("blow", 8), params: [param("string", "kind"), { ...param("number", "times"), optional: true }] },
     ] })], "typescript");
-    // Neither requirement rules the body out; the two links to one body fold into the row of the first.
-    expect(fanout([iface, impl])).toEqual(["Whistle.blow:2 -> Referee.blow:8"]);
+    // The class has one body for both signatures: each requirement keeps its own row to it.
+    expect(fanout([iface, impl])).toEqual(["Whistle.blow:2 -> Referee.blow:8", "Whistle.blow:3 -> Referee.blow:8"]);
+  });
+});
+
+describe("a body states the parameters of a requirement (statesParametersOf)", () => {
+  it("a body states a requirement's parameters by count, labels and the type written at each position", () => {
+    expect(statesParametersOf(method("save", 1, ["List<Goal>"]), method("save", 5, ["List<Goal>"]), undefined)).toBe(true);
+    expect(statesParametersOf(method("save", 1), method("save", 5), undefined)).toBe(true);
+    expect(statesParametersOf(method("save", 1, ["Goal"]), method("save", 5, ["Card"]), undefined)).toBe(false);
+    expect(statesParametersOf(method("save", 1, ["Goal", "int"]), method("save", 5, ["Goal"]), undefined)).toBe(false);
+    // A type parameter says nothing against another type, and is itself against the same letter.
+    expect(statesParametersOf(method("get", 1, ["K"]), method("get", 5, ["List<K>"]), undefined)).toBe(false);
+    expect(statesParametersOf(method("send", 1, ["R"]), { ...method("send", 5), params: [{ ...param("R"), typeParameter: "R" }] }, undefined)).toBe(true);
+    const to = { ...method("pass", 1, ["Player"]), params: [{ ...param("Player"), argumentLabel: "to" }] };
+    const from = { ...method("pass", 5, ["Player"]), params: [{ ...param("Player"), argumentLabel: "from" }] };
+    expect(statesParametersOf(to, from, undefined, true)).toBe(false);
+    expect(statesParametersOf(to, from, undefined)).toBe(true);
+  });
+
+  it("a requirement taking the body only through a type parameter leaves it to the one that writes its type (real-repo FP)", () => {
+    const iface = file("league/Archive.java", [cls("Archive", { kind: "interface", typeParameterNames: ["K"], methods: [method("find", 3, ["K"]), method("find", 4, ["List<K>"])] })]);
+    const impl = file("league/ClubArchive.java", [cls("ClubArchive", { implements: ["Archive"], typeParameterNames: ["K"], methods: [method("find", 10, ["List<K>"])] })]);
+    expect(fanout([iface, impl])).toEqual(["Archive.find:4 -> ClubArchive.find:10"]);
+  });
+
+  it("a lone body answering neither of two requirements is linked once, from the first", () => {
+    const iface = file("league/Store.java", [cls("Store", { kind: "interface", methods: [method("save", 3, ["Goal"]), method("save", 4, ["Card"])] })]);
+    const impl = file("league/SeatStore.java", [cls("SeatStore", { implements: ["Store"], methods: [method("save", 10, ["Seat"])] })]);
+    expect(fanout([iface, impl])).toEqual(["Store.save:3 -> SeatStore.save:10"]);
   });
 });
 

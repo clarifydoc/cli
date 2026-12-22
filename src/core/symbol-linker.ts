@@ -1,5 +1,5 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
-import { implementingOverloads } from "./fanout-overloads.js";
+import { bodyAnswering, implementingOverloads, statesParametersOf } from "./fanout-overloads.js";
 import { arityOf, overloadsFitting, overloadsLabelsFit, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
@@ -906,37 +906,61 @@ export function buildSymbolLinks(
     const ix = twinCallers.get(link.targetFile);
     return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine, link.targetColumn) !== link.targetSymbol;
   };
+  /** A caller (`Class.member`) its file declares several times: its declarations, each with the class part holding it. */
+  type OverloadedCaller = { keywordConstructor: boolean; constructs: boolean; declarations: Array<{ fn: FunctionInfo; cls: ClassInfo }> };
+  /** Per file of a language that overloads members (`overloadedMembers`): its overloaded callers. Null: none. */
+  const overloadCallers = new Map<string, { callers: ReadonlyMap<string, OverloadedCaller>; lexical: boolean; ix: OwnerIndex } | null>();
+  /** What the dedupe knows of a link one of several namesake callers makes: that caller's id, and how its rows fold. */
+  type HeldLink = { id: string; row: "own" | "shared" | "guess" | "repeat" };
   /**
-   * Per file, the callers (`Class.member`) that name several overloads of one class written inside it (`lexicalClassRanges`
-   * with `overloadedMembers`), with the file's owner index; constructors and members written apart from their class stay
-   * one caller. Null: none.
+   * The overload of the caller that holds a link: two overloads of one caller reaching one callee are two calls, each an
+   * `own` row, never one folded into the earlier one's. Undefined: the caller has one declaration.
+   *
+   * The overloads stay one caller for a `guess`, a tie (`overloadsFit`), which stands beside a sibling's settled row and
+   * never beside its own overload's; and for a link that would only `repeat` a settled row to its callee, whichever
+   * overload holds that one: an `AMBIGUOUS` link, a fan-out from a requirement whose parameters the body does not state
+   * (`answersRequirement`), and a constructor's tie resting on a variable-arity callee, which a language takes last of the
+   * overloads that fit (`base(message)` fits `(string)` and `(string, params object[])` alike; the sibling's
+   * `base(message, args)` is the second's caller). They `share` a row where the overload pass chose among the callee's overloads, for a constructor
+   * written by a keyword (Kotlin's `constructor`) and where class lines are no block (`lexicalClassRanges` unset); there,
+   * members written apart from their class's lines share it too.
    */
-  const overloadCallers = new Map<string, { names: ReadonlySet<string>; ix: OwnerIndex } | null>();
-  /**
-   * The id of the overload of the caller that holds a link the overload pass chose one body for (no tie): two overloads of
-   * one caller reaching one callee overload are two calls, never one folded into the earlier one's row. "" for any other caller.
-   */
-  const overloadCaller = (link: SymbolLink): string => {
+  const overloadCaller = (link: SymbolLink): HeldLink | undefined => {
     let entry = overloadCallers.get(link.sourceFile);
     if (entry === undefined) {
       const a = ctx.analysisAt.get(link.sourceFile);
       const manifest = a ? manifestFor(a.language as Language) : undefined;
-      const names = new Set<string>();
-      if (a && manifest?.overloadedMembers && manifest.lexicalClassRanges) {
-        for (const c of a.classes) {
-          const seen = new Set<string>();
-          for (const m of c.methods) {
-            if (m.isConstructor || isConstructor(m, c)) continue;
-            if (seen.size === seen.add(m.name).size) names.add(`${c.name}.${m.name}`);
+      const callers = new Map<string, OverloadedCaller>();
+      for (const cls of a && manifest?.overloadedMembers ? a.classes : []) {
+        for (const fn of cls.methods) {
+          const symbol = `${cls.name}.${fn.name}`;
+          const known = callers.get(symbol);
+          if (known) known.declarations.push({ fn, cls });
+          else {
+            const constructs = !!fn.isConstructor || isConstructor(fn, cls);
+            const classNamed = fn.name === cls.name || cls.name.endsWith(`::${fn.name}`);
+            callers.set(symbol, { constructs, keywordConstructor: constructs && !classNamed, declarations: [{ fn, cls }] });
           }
         }
       }
-      entry = a && names.size > 0 ? { names, ix: ownerIndex(a) } : null;
+      for (const [symbol, c] of callers) if (c.declarations.length < 2) callers.delete(symbol);
+      entry = a && callers.size > 0 ? { callers, lexical: !!manifest?.lexicalClassRanges, ix: ownerIndex(a) } : null;
       overloadCallers.set(link.sourceFile, entry);
     }
-    if (!entry?.names.has(link.sourceSymbol)) return "";
-    const q = entry.ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
-    return q === link.sourceSymbol ? "" : q;
+    const caller = entry?.callers.get(link.sourceSymbol);
+    if (!entry || !caller) return undefined;
+    const id = entry.ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
+    // Overloads the ids do not tell apart are one caller.
+    if (id === link.sourceSymbol) return undefined;
+    if (link.overloadsFit) return { id, row: caller.constructs && landsOnVariadic(ctx, link) ? "repeat" : "guess" };
+    const chosen = overloaded.has(link);
+    if (chosen && entry.lexical && !caller.constructs) return { id, row: "own" };
+    if (link.strategy === "interface-fanout") return { id, row: answersRequirement(ctx, link) ? "own" : "repeat" };
+    if (link.confidence === "AMBIGUOUS") return { id, row: "repeat" };
+    if (chosen && (!entry.lexical || caller.keywordConstructor)) return { id, row: "shared" };
+    const holds = (o: { line: number; endLine: number }, line: number): boolean => o.line <= line && line <= o.endLine;
+    const inClass = entry.lexical || caller.declarations.some(({ fn, cls }) => holds(fn, link.sourceLine) && holds(cls, fn.line));
+    return { id, row: inClass ? "own" : "shared" };
   };
   /**
    * `self.init(…)` written in the very initializer it would reach, where the language reads such a call as handing the
@@ -966,16 +990,35 @@ export function buildSymbolLinks(
     const labels = call.argLabels.join(":");
     return written(own) !== labels || cls.methods.some((m) => m !== own && m.name === name && written(m) === labels);
   };
+  /** A call's key without its caller's overload. An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member. */
+  const callKeyOf = (link: SymbolLink, pinned: boolean): string => {
+    const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
+    return `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}`;
+  };
+  // Which overload holds each link is known before the rows are folded: an own row stands for the links that repeat it.
+  const heldLinks = new Map<SymbolLink, HeldLink>();
+  const ownRows = new Set<string>();
   for (const link of links) {
     if (delegatesToItself(link)) continue;
-    // An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member.
-    const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
-    const pinned = overloaded.has(link) || twinTarget(link);
     // A column says which function of the name on the line; it is no part of the key where the line starts only one.
     if (link.targetColumn !== undefined && link.targetFile === link.sourceFile && !(twinCallers.get(link.targetFile)?.functionsAt(link.targetSymbol, link.targetLine).length! > 1)) delete link.targetColumn;
-    const twin = callerTwin(link) || (overloaded.has(link) && !link.overloadsFit ? overloadCaller(link) : "");
+    const fileTwin = callerTwin(link);
+    const held = fileTwin ? { id: fileTwin, row: "own" as const } : overloadCaller(link);
+    if (held) heldLinks.set(link, held);
+    if (fileTwin || held?.row !== "own") continue;
+    const callKey = callKeyOf(link, overloaded.has(link) || twinTarget(link));
+    ownRows.add(callKey).add(`${callKey}^${held.id}`);
+  }
+  for (const link of links) {
+    if (delegatesToItself(link)) continue;
+    const pinned = overloaded.has(link) || twinTarget(link);
+    const held = heldLinks.get(link);
+    const twin = held?.row === "own" ? held.id : "";
+    const callKey = callKeyOf(link, pinned);
+    if (held?.row === "repeat" && ownRows.has(callKey)) continue;
+    if (held?.row === "guess" && ownRows.has(`${callKey}^${held.id}`)) continue;
     if (pinned && !link.overload) markOverloadLink(link);
-    const key = `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}${twin && `^${twin}`}`;
+    const key = `${callKey}${twin && `^${twin}`}`;
     const existingIdx = seen.get(key);
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);
@@ -19875,7 +19918,8 @@ function interfaceDeclaration(ctx: LinkContext, info: InterfaceImplInfo): ClassI
 
 /**
  * The overloads of `target`'s class an interface method fans out to (`implementingOverloads`): each with its own line, the
- * target alone where nothing tells them apart, none where no overload of the class takes the method's parameters.
+ * target alone where nothing tells them apart, none where no overload of the class takes the method's parameters. In a
+ * language with no overloads (`calls.noOverloads`) the one body that answers it (`bodyAnswering`).
  */
 function fanoutOverloads(
   ctx: LinkContext,
@@ -19898,10 +19942,47 @@ function fanoutOverloads(
   // overloads too (a `private extension Club` after the one that declares `kick`).
   const parts = (classPartsNamed(ctx, target.file).get(cls.name) ?? []).filter((c) => c === cls || c.extension || cls.extension);
   const candidates = (parts.length > 1 ? parts : [cls]).flatMap((c) => c.methods.filter((m) => m.name === name));
+  if (calls?.noOverloads) {
+    // A target outside these declarations is another class of the name (two of one file).
+    const body = candidates.some((m) => m.line === target.line) ? bodyAnswering(ifaceFn, candidates) : undefined;
+    return [body ? { ...target, line: body.line } : target];
+  }
   const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, candidates,
     cls.typeParameterNames ?? cls.typeParameters, typeKey,
     { labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: cls.memberTypeAliases });
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
+}
+
+/** The member `Class.name` a file declares at a line, in any part of the class it holds. */
+function memberDeclaredAt(ctx: LinkContext, file: string, symbol: string, line: number): FunctionInfo | undefined {
+  const dot = symbol.lastIndexOf(".");
+  for (const cls of classPartsNamed(ctx, file).get(symbol.slice(0, dot)) ?? []) {
+    const fn = cls.methods.find((m) => m.line === line && m.name === symbol.slice(dot + 1));
+    if (fn) return fn;
+  }
+  return undefined;
+}
+
+/** Whether a link lands on a member that takes any number of arguments. */
+function landsOnVariadic(ctx: LinkContext, link: SymbolLink): boolean {
+  const callee = memberDeclaredAt(ctx, link.targetFile, link.targetSymbol, link.targetLine);
+  return !!callee && (!!callee.variadic || callee.params.some((p) => p.variadic));
+}
+
+/**
+ * Whether the body an `interface-fanout` link lands on says it implements the very requirement the link starts at, so a
+ * second requirement of the name reaching it is a row of its own: in a language with no overloads (`calls.noOverloads`) a
+ * class has one body for all of them (TypeScript's overload signatures); elsewhere the body's parameters state it
+ * (`statesParametersOf`).
+ */
+function answersRequirement(ctx: LinkContext, link: SymbolLink): boolean {
+  const language = ctx.languageOf.get(link.targetFile) as Language;
+  const calls = pluginFor(language)?.calls;
+  if (calls?.noOverloads) return true;
+  const requirement = memberDeclaredAt(ctx, link.sourceFile, link.sourceSymbol, link.sourceLine);
+  const body = memberDeclaredAt(ctx, link.targetFile, link.targetSymbol, link.targetLine);
+  if (!requirement || !body) return false;
+  return statesParametersOf(requirement, body, calls?.overloadTypeKey ? (t) => calls.overloadTypeKey!(t) : undefined, !!manifestFor(language)?.bindingLabels);
 }
 
 /** `${file}\0${class}` → the classes that extend it, each base located as `findMethodInClass` locates it. */

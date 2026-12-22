@@ -142,6 +142,42 @@ export function implementingOverloads(
   return binds && fit.length === 0 ? rank(false) : fit;
 }
 
+/**
+ * Of a class's declarations of one name in a language with no overloads, the body that answers an interface (or abstract)
+ * method: every signature the interface writes has that one body, whatever parameters it lists. The name alone may still
+ * declare two members, a static beside an instance method or the two accessors of a property, so the ones of the method's
+ * own kind are read, and of them the last one its argument count fits (a later definition replaces an earlier one, and a
+ * typing stub stands above its body; a property's getter and setter that state no `accessor` differ by count), else the last.
+ */
+export function bodyAnswering(iface: FunctionInfo, declarations: readonly FunctionInfo[]): FunctionInfo | undefined {
+  const sameKind = declarations.filter((d) => !!d.isStatic === !!iface.isStatic && d.accessor === iface.accessor);
+  const pool = sameKind.length > 0 ? sameKind : declarations;
+  const n = ownParams(iface.params).length;
+  const taking = pool.filter((d) => {
+    const { min, max } = arityOf(ownParams(d.params), d.variadic);
+    return n >= min && n <= max;
+  });
+  return (taking.length > 0 ? taking : pool).at(-1);
+}
+
+/**
+ * Whether an implementation's parameters say it is this interface method's: as many of them, under the same labels where
+ * labels bind, and at each position the type the method writes (one spelling or one key). A type parameter answered by any
+ * other type (`Archive<K>.find(K)` against `find(List<K>)`) says nothing.
+ */
+export function statesParametersOf(
+  requirement: Requirement,
+  body: Requirement,
+  typeKey: ((t: string) => string) | undefined,
+  labelsBind = false,
+): boolean {
+  const want = ownParams(requirement.params);
+  const have = ownParams(body.params);
+  if (want.length !== have.length || (labelsBind && labelsOf(want) !== labelsOf(have))) return false;
+  const none: ReadonlySet<string> = new Set();
+  return pairScores(want, have, none, none, typeKey ?? bareType).every((v, i) => v > 0 || (!!want[i]!.type && !!have[i]!.type && spelled(want[i]!.type!) === spelled(have[i]!.type!)));
+}
+
 /** The type parameters in scope of a method: its type's, with its own where it declares any. */
 function withOwn(outer: ReadonlySet<string>, own: readonly string[] | undefined): ReadonlySet<string> {
   return own && own.length > 0 ? new Set([...outer, ...own]) : outer;
