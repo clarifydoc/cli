@@ -134,6 +134,49 @@ function collectLocalsOf(fn: Node, into: Set<string>, nested: ReadonlySet<string
   visit(body);
 }
 
+/** What an enclosing scope makes of a name a closure inside it calls. */
+interface EnclosingNames {
+  /** The names its own body binds. */
+  own: ReadonlySet<string>;
+  /** The functions it holds under a name (`var run = function () {…}`). */
+  functionValues: ReadonlySet<string>;
+  /** The functions it declares (`CallExtractionHooks.declaredFunctionNames`). */
+  declared: ReadonlySet<string>;
+}
+
+/**
+ * One reading per scope and tree, dropped with the tree: every function in a bundle's wrapper asks for the names of the
+ * same thousands of statements around it.
+ */
+const ENCLOSING_NAMES = new WeakMap<object, Map<Language, Map<number, EnclosingNames>>>();
+
+function enclosingNames(scope: Node, language: Language, nested: ReadonlySet<string>, anonymous: ReadonlySet<string>, bindings: BindingTables, hooks: CallExtractionHooks): EnclosingNames {
+  const byLanguage = ENCLOSING_NAMES.get(scope.tree) ?? new Map<Language, Map<number, EnclosingNames>>();
+  ENCLOSING_NAMES.set(scope.tree, byLanguage);
+  const read = byLanguage.get(language) ?? new Map<number, EnclosingNames>();
+  byLanguage.set(language, read);
+  let names = read.get(scope.id);
+  if (!names) {
+    const own = new Set<string>();
+    const functionValues = new Set<string>();
+    if (isFunctionLike(scope.type, bindings)) collectLocalsOf(scope, own, nested, anonymous, bindings, hooks.callNodeTypes, functionValues);
+    read.set(scope.id, (names = { own, functionValues, declared: new Set(hooks.declaredFunctionNames?.(scope)) }));
+  }
+  return names;
+}
+
+/** Whether the nearest enclosing scope that knows `name` (nearest first) binds it as a value, not as a function of its own. */
+function boundByEnclosing(scopes: readonly EnclosingNames[], name: string): boolean {
+  for (const { own, functionValues, declared } of scopes) {
+    // A name the scope itself declares as a function is that function there, not a local value.
+    if (declared.has(name)) return false;
+    if (own.has(name)) return true;
+    // A function the scope holds under a name is what that name is there, whatever a scope outside it binds.
+    if (functionValues.has(name)) return false;
+  }
+  return false;
+}
+
 function collectPatternNames(pattern: Node, into: Set<string>, patterns: FieldTable): void {
   if (BOUND_IDENTIFIER_TYPES.has(pattern.type)) {
     into.add(pattern.text);
@@ -449,22 +492,11 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   // Its locals too: a name an enclosing function binds in its body is that value where a closure calls it
   // (`def run(): return kickoff()` inside the function holding `kickoff = compute()`), never a module function's.
   // A nearer scope that declares a function of the name hides the locals of the scopes outside it.
-  const ancestorLocals = new Set<string>();
-  const declaredNearer = new Set<string>();
+  const ancestors: EnclosingNames[] = [];
   for (let p = bodyNode.parent?.parent ?? null; p; p = p.parent) {
     if (!nested.has(p.type)) continue;
     collectBoundNames(p, boundHere, nested, bindings);
-    if (isFunctionLike(p.type, bindings)) {
-      const own = new Set<string>();
-      const functionValues = new Set<string>();
-      collectLocalsOf(p, own, nested, anonymous, bindings, hooks.callNodeTypes, functionValues);
-      // A name the scope itself declares as a function is that function there, not a local value.
-      const declaredHere = new Set(hooks.declaredFunctionNames?.(p) ?? []);
-      for (const name of own) if (!declaredNearer.has(name) && !declaredHere.has(name)) ancestorLocals.add(name);
-      // A function the scope holds under a name (`var run = function () {…}`) is what that name is there, whatever a scope outside it binds.
-      for (const name of functionValues) declaredNearer.add(name);
-    }
-    if (hooks.declaredFunctionNames) for (const name of hooks.declaredFunctionNames(p)) declaredNearer.add(name);
+    ancestors.push(enclosingNames(p, language, nested, anonymous, bindings, hooks));
   }
   for (const name of hooks.bodyBoundNames?.(bodyNode) ?? []) localHere.add(name);
   walk(bodyNode, true);
@@ -512,7 +544,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.rebound) call.receiverRebound = true;
     if (c.ownExport) call.ownExport = c.ownExport;
     if (c.verb) call.throughVerb = c.verb;
-    if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || (ancestorLocals.size > 0 && ancestorLocals.has(c.name)))) call.boundLocally = true;
+    if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;
     if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
     if (c.args) call.args = c.args;
     if (c.argCount != null) call.argCount = c.argCount;

@@ -257,7 +257,7 @@ function loadedAt(site: Node, name: string): boolean {
  * scope binds to another value is left out: which of the two a closure sees is not told apart here.
  */
 export function closureFunctionNames(fn: Node): Set<string> {
-  const out = declaredFunctionNames(fn);
+  const out = new Set(declaredFunctionsOnce(fn));
   for (const name of loadedOnce("loadedAnywhere", fn)) out.add(name);
   return out;
 }
@@ -297,7 +297,7 @@ export function boundInFunctionAt(site: Node, name: string): boolean {
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
       if (varsOf(p).has(name)) return true;
       // A function this scope declares is that name here, though a scope outside it binds a `var` of it.
-      if (declaredFunctionNames(p).has(name)) return false;
+      if (declaredFunctionsOnce(p).has(name)) return false;
       if (SYMBOL_BOUNDARIES.has(p.type) || p.parent?.type === "variable_declarator") return false;
     }
   }
@@ -536,7 +536,7 @@ function wrapperExports(fn: Node): Set<string> {
   store.set(fn.id, out);
   const inPlace = (fn.type === "function_expression" || fn.type === "arrow_function") && !enclosingFunctionNode(fn);
   if (!inPlace) return out;
-  const declared = declaredFunctionNames(fn);
+  const declared = declaredFunctionsOnce(fn);
   for (const stmt of fn.childForFieldName("body")?.namedChildren ?? []) {
     const set = stmt.type === "expression_statement" ? stmt.namedChildren[0] : null;
     if (set?.type !== "assignment_expression") continue;

@@ -46,3 +46,13 @@ export function innermost(functions: ReadonlyArray<{ name: string; line: number;
   }
   return best?.name ?? null;
 }
+
+/** `innermost` for a caller that asks about most lines of a file: the functions painted over a table of its lines, widest first. */
+export function innermostByLine(functions: ReadonlyArray<{ name: string; line: number; endLine: number }>): (line: number) => string | null {
+  const order = functions.map((f, i) => ({ f, i, span: f.endLine - f.line }));
+  // The last one painted is the answer: the narrowest, of two as narrow the later one, of two on the same lines the first listed.
+  order.sort((a, b) => b.span - a.span || a.f.line - b.f.line || b.i - a.i);
+  const names: string[] = [];
+  for (const { f } of order) for (let line = f.line; line <= f.endLine; line++) names[line] = f.name;
+  return (line) => names[line] ?? null;
+}

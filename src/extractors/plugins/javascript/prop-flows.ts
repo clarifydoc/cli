@@ -4,6 +4,7 @@ import type { DispatchResolver } from "../../dispatch/base.js";
 import { buildFilePathMap, resolveTarget } from "../../shared/link-scoring.js";
 import { attributesAfter } from "./prop-bindings.js";
 import { innermost, reactiveCellsOf } from "./reactive-cells.js";
+import { innermostByLine } from "./node-utils.js";
 import { enclosingFunctionNode } from "../../shared/node-helpers.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 import { autoImportedComponents, globalComponentFiles, spansOf, tagKey, type SymbolSpan } from "./dispatch.js";
@@ -169,6 +170,7 @@ function useStateOf(ident: Node): { type?: string; factory?: string } | null {
 function typedLocalArguments(tree: Tree, functions: ReadonlyArray<{ name: string; line: number; endLine: number }>, known: ReadonlySet<string>): NonNullable<PropFlows["argLocals"]> {
   const out: NonNullable<PropFlows["argLocals"]> = [];
   const seen = new Set<string>();
+  const around = innermostByLine(functions);
   for (const call of tree.rootNode.descendantsOfType("call_expression")) {
     const callee = call?.childForFieldName("function");
     if (!call || callee?.type !== "identifier" || !known.has(callee.text)) continue;
@@ -176,7 +178,7 @@ function typedLocalArguments(tree: Tree, functions: ReadonlyArray<{ name: string
     if (!list) continue;
     const args = list.namedChildren.filter((a): a is Node => !!a).map((a) => (a.type === "identifier" && a.text !== "undefined" ? a.text : null));
     const line = call.startPosition.row + 1;
-    const fn = innermost(functions, line) ?? "<setup>";
+    const fn = around(line) ?? "<setup>";
     // A function states its own call once per callee and arguments: the same site twice adds no fact.
     const id = `${fn}\0${callee.text}\0${args.join(",")}`;
     if (seen.has(id)) continue;
@@ -188,7 +190,7 @@ function typedLocalArguments(tree: Tree, functions: ReadonlyArray<{ name: string
   const byReference = (n: Node | null | undefined) => {
     if (!n || (n.type !== "identifier" && n.type !== "shorthand_property_identifier") || !known.has(n.text)) return;
     const line = n.startPosition.row + 1;
-    const fn = innermost(functions, line) ?? "<setup>";
+    const fn = around(line) ?? "<setup>";
     const id = `${fn}\0${n.text}\0ref`;
     if (seen.has(id)) return;
     seen.add(id);

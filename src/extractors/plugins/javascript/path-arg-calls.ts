@@ -168,6 +168,31 @@ function urlParamsOf(call: Node): Set<string> {
   return new Set(fn ? paramNames(fn).filter((name) => URL_PARAM.test(name)) : []);
 }
 
+/** Per tree, by function node id: a bundle's wrapper is asked for by every call in it. */
+const OWN_CONSTS = new WeakMap<Tree, Map<number, Map<string, Node[]>>>();
+
+/** The `const` declarators of `fn` itself (not of a function inside it) by name, in source order. */
+function ownConsts(fn: Node): Map<string, Node[]> {
+  const read = OWN_CONSTS.get(fn.tree) ?? new Map<number, Map<string, Node[]>>();
+  OWN_CONSTS.set(fn.tree, read);
+  const hit = read.get(fn.id);
+  if (hit) return hit;
+  const out = new Map<string, Node[]>();
+  for (const d of fn.descendantsOfType("variable_declarator")) {
+    if (d?.parent?.firstChild?.type !== "const") continue;
+    const name = d.childForFieldName("name")?.text;
+    if (name === undefined) continue;
+    let owner: Node | null = d.parent;
+    while (owner && !FUNCTION_NODE.test(owner.type)) owner = owner.parent;
+    if (owner?.id !== fn.id) continue;
+    const list = out.get(name);
+    if (list) list.push(d);
+    else out.set(name, [d]);
+  }
+  read.set(fn.id, out);
+  return out;
+}
+
 /**
  * The URL a `const` of the enclosing function holds, as written: a template, or a `+` chain of
  * strings and templates (any other piece a `${…}` hole). Null when the function reassigns the
@@ -177,13 +202,7 @@ function localUrl(call: Node, name: string): string | null {
   let fn: Node | null = call.parent;
   while (fn && !FUNCTION_NODE.test(fn.type)) fn = fn.parent;
   if (!fn) return null;
-  let value: Node | null = null;
-  for (const d of fn.descendantsOfType("variable_declarator")) {
-    if (!d || d.startIndex > call.startIndex || d.childForFieldName("name")?.text !== name || d.parent?.firstChild?.type !== "const") continue;
-    let owner: Node | null = d.parent;
-    while (owner && !FUNCTION_NODE.test(owner.type)) owner = owner.parent;
-    if (owner?.id === fn.id) value = d.childForFieldName("value");
-  }
+  const value = ownConsts(fn).get(name)?.filter((d) => d.startIndex <= call.startIndex).at(-1)?.childForFieldName("value");
   if (!value) return null;
   const pieces: Node[] = [];
   const flatten = (n: Node): void => {

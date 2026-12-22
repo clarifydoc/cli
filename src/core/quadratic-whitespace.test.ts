@@ -252,6 +252,30 @@ describe("Scala binding readers read a whitespace run once", () => {
   });
 });
 
+/** A blanked string literal is a run of spaces: a component's inline SVG path (`d="M7 3…"`) blanks to thousands of them. */
+describe("Rust local types read a long blanked string once", () => {
+  it.each([
+    ["an attribute", (s: string) => `d="${s}"`],
+    ["a write", (s: string) => `{ crest = "${s}".into() }`],
+    ["a let", (s: string) => `let crest = "${s}";`],
+    ["a let left open", (s: string) => `let crest = draw("${s}"`],
+    ["an unwrapped let", (s: string) => `let crest = Crest::new("${s}").expect("${s}");`],
+    ["a call's result", (s: string) => `let crest = draw("${s}", "${s}")?;`],
+  ])("in %s", async (_name, line) => {
+    const { extractRustLocalTypes } = await import("../extractors/plugins/rust/locals.js");
+    const t = Date.now();
+    extractRustLocalTypes([line("M7 3".repeat(5_000))], []);
+    expect(Date.now() - t).toBeLessThan(500);
+  }, 60_000);
+
+  it("still reads what the initializer constructs, a trailing `;` or spaces after it", async () => {
+    const { extractRustLocalTypes } = await import("../extractors/plugins/rust/locals.js");
+    expect(extractRustLocalTypes(["{ club = Club::new(\"home\")  }", "let garage = Garage::new(1).unwrap() ;  "], [])).toEqual([
+      { name: "garage", type: "Garage" },
+    ]);
+  });
+});
+
 /** The C++ declared-defaults scanner reads whitespace, parentheses that never close and a long default once. */
 describe("C++ declared-defaults scanner is linear", () => {
   it("reads long runs, unclosed parentheses and a 100,000-character default in under a second", async () => {

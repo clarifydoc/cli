@@ -4,6 +4,7 @@ import "../registry.js"; // side effect: registers grammars and every plugin's c
 import { ensureLanguagesLoaded } from "../registry.js";
 import { parseSource, type TreeSitterLanguage } from "../../parsers/parser-manager.js";
 import { classifyCalls, extractCalls } from "./call-graph.js";
+import { extractFunctions } from "../functions-classes/index.js";
 
 /** Calls extracted from the first node of `type` — the way a plugin passes a function body. */
 async function callsIn(src: string, language: TreeSitterLanguage, type: string, field = "body"): Promise<string[]> {
@@ -350,4 +351,20 @@ describe("extractCalls — member chains written across lines", () => {
     expect(compactCallName("garage\n  ->open")).toBe("garage->open");
     expect(compactCallName(null)).toBe(null);
   });
+});
+
+/** A bundle's wrapper holds thousands of functions, and each one's calls ask what the wrapper binds. */
+describe("the names of an enclosing scope are read once", () => {
+  it("a wrapper holding thousands of functions and locals is read in seconds, each call answered as before", async () => {
+    await ensureLanguagesLoaded(["javascript"]);
+    const count = 4_000;
+    const body = Array.from({ length: count }, (_, i) => `var gear${i} = make(${i});\nfunction drive${i}() { gear${i}(); drive${(i + 1) % count}(); held(); }`).join("\n");
+    const source = `var garage = function () {\nvar held = function () { return 1; };\n${body}\n};`;
+    const tree = await parseSource(source, "javascript", "garage.js");
+    const started = Date.now();
+    const functions = extractFunctions(tree, source, "javascript");
+    expect(Date.now() - started).toBeLessThan(6_000);
+    const calls = functions.find((f) => f.name === "drive7")!.calls;
+    expect(calls.map((c) => [c.name, c.boundLocally ?? false])).toEqual([["gear7", true], ["drive8", false], ["held", false]]);
+  }, 120_000);
 });

@@ -140,9 +140,15 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
   return out;
 }
 
+/** An initializer without the `;` that ends it. A blanked string is a run of spaces, so no pattern may retry inside one. */
+function statementText(rhs: string): string {
+  const text = rhs.trim();
+  return text.endsWith(";") ? text.slice(0, -1).trimEnd() : text;
+}
+
 /** The type a `let` initializer constructs, or null when it does not plainly construct one. */
 function initializerType(rhs: string): string | null {
-  let text = rhs.trim().replace(/\s*;?\s*$/, "");
+  let text = statementText(rhs);
   // Unwrapping a constructor's Result/Option keeps the constructed type.
   text = text.replace(/(?:\?|\.unwrap\(\)|\.expect\([^()]*\))$/, "").trim();
   const wrapped = DEREF_WRAPPERS.exec(text);
@@ -179,7 +185,7 @@ function closesAtEndOrNever(text: string, open: string, close: string): boolean 
  * `.unwrap()` or `.expect(…)` takes the `Ok`/`Some` value out.
  */
 function initializerCall(rhs: string): { from: string; awaited: boolean } | null {
-  let text = rhs.trim().replace(/\s*;?\s*$/, "");
+  let text = statementText(rhs);
   const unwrap = /(?:\?|\.unwrap\(\)|\.expect\([^()]*\))$/.exec(text);
   if (unwrap) text = text.slice(0, unwrap.index).trim();
   text = text.replace(/\.await$/, "").trim();

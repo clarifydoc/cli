@@ -858,7 +858,9 @@ function scanBody(
           const annotation = children.find((c) => c.type === "type_annotation");
           const stated = annotation ? collectionElement(annotation.text.replace(/^:\s*/, "")) : null;
           const written = !annotation && !stated ? declaratorValue(children) : null;
-          const literal = written && node.parent?.children[0]?.type === "const" && !mutatesCollection(body.text, name.text) ? literalElementType(written) : null;
+          // Asked of the body's text last: few values are such a literal, and a bundle's wrapper is megabytes long.
+          const elements = written && node.parent?.children[0]?.type === "const" ? literalElementType(written) : null;
+          const literal = elements && !mutatesCollection(body.text, name.text) ? elements : null;
           // A local of the name hides the module's collection; a literal one is typed by what it writes.
           if (stated) collections.set(name.text, stated);
           else if (literal) collections.set(name.text, { element: literal, map: false });
@@ -2236,6 +2238,10 @@ function withoutPrototypeMembers(functions: FunctionInfo[], classes: readonly Pr
   });
 }
 
+interface EnclosingTypes { params: readonly ParamInfo[]; locals: readonly LocalType[]; injected: ReturnType<typeof injectedTypes> }
+/** Per file (its scan context), by function node: dropped with the context. */
+const ENCLOSING_TYPES = new WeakMap<ScanContext, Map<number, EnclosingTypes>>();
+
 /** The function type a property signature is typed by (`kick: (p: string) => void`, parentheses allowed). */
 function functionTypeOf(member: Node): Node | null {
   let t = member.childForFieldName("type")?.namedChild(0) ?? null;
@@ -2359,11 +2365,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const out: LocalType[] = [];
     for (let p = node.parent; p && p.type !== "class_body" && p.type !== "program"; p = p.parent) {
       if (!/^(?:method_definition|function_declaration|generator_function_declaration|arrow_function|function_expression|generator_function)$/.test(p.type)) continue;
-      const params = this.extractJsParams(p.childForFieldName("parameters") ?? p.childForFieldName("parameter"));
-      const body = p.childForFieldName("body");
-      const locals = body?.type === "statement_block" ? scanBody(body, paramNameSet(params), this.ctx, params).localTypes : [];
-      // An AngularJS function the injector calls: its parameters are typed by the names they are injected by.
-      const injected = injectedTypes(p, params.map((x) => x.name));
+      const { params, locals, injected } = this.enclosingTypes(p);
       for (const param of params) {
         if (own.has(param.name)) continue;
         own.add(param.name);
@@ -2373,10 +2375,25 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       for (const local of locals) {
         if (own.has(local.name)) continue;
         own.add(local.name);
-        out.push(local);
+        out.push({ ...local });
       }
     }
     return out;
+  }
+
+  /** What the enclosing function `fn` types, read once per file: every function written in a bundle's wrapper asks it. */
+  private enclosingTypes(fn: Node): EnclosingTypes {
+    const read = ENCLOSING_TYPES.get(this.ctx) ?? new Map<number, EnclosingTypes>();
+    ENCLOSING_TYPES.set(this.ctx, read);
+    const hit = read.get(fn.id);
+    if (hit) return hit;
+    const params = this.extractJsParams(fn.childForFieldName("parameters") ?? fn.childForFieldName("parameter"));
+    const body = fn.childForFieldName("body");
+    const locals = body?.type === "statement_block" ? scanBody(body, paramNameSet(params), this.ctx, params).localTypes : [];
+    // An AngularJS function the injector calls: its parameters are typed by the names they are injected by.
+    const types = { params, locals, injected: injectedTypes(fn, params.map((x) => x.name)) };
+    read.set(fn.id, types);
+    return types;
   }
 
   /**

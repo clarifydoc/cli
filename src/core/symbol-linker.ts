@@ -4902,6 +4902,8 @@ interface LinkMemos {
   methodNames?: Map<FileAnalysis, Set<string>>;
   /** Per callable, whether one of its locals states the block it is declared in (`localsVisibleAt`). */
   scopedSpans?: Map<FunctionRow, boolean>;
+  /** Per file, the locals `recordCall` can follow to a record (`recordHeldNames`). */
+  recordHeld?: Map<FileAnalysis, ReadonlySet<string>>;
   /** `bareNameVisible` per source file, holder file and type name. */
   bareNameVisible?: Map<string, boolean>;
   /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
@@ -9212,6 +9214,18 @@ const RECORD_ENTRY_CALLS = new WeakSet<CallInfo>();
 /** The callee of a call chain as `localTypes[].from` spells one (`useClubStore()`, `league.useClubs(slug)`): its name. */
 const FACTORY_CALL = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(/;
 
+/** The locals of a file that hold a member read off a record of call results (`from` = `stores[].actions`), by name: few files have one, and every member call of a file asks. */
+function recordHeldNames(ctx: LinkContext, analysis: FileAnalysis): ReadonlySet<string> {
+  const memo = (ctx.memos.recordHeld ??= new Map());
+  let names = memo.get(analysis);
+  if (!names) {
+    const callables = [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)];
+    names = new Set(callables.flatMap((f) => (f.localTypes ?? []).filter((l) => !l.type && l.from && RECORD_CALL.test(l.from)).map((l) => l.name)));
+    memo.set(analysis, names);
+  }
+  return names;
+}
+
 /**
  * A call on a record of call results the plugin states (`localTypes` `stores[]`, one entry per call:
  * `const stores = { [Kind.Club]: useClubStore(), [Kind.Player]: usePlayerStore() }`), at a key known only at
@@ -9231,6 +9245,7 @@ function recordCall(
   ctx: LinkContext,
 ): SymbolLink | null | undefined {
   if (RECORD_ENTRY_CALLS.has(call)) return undefined;
+  if (!RECORD_CALL.test(call.name) && !recordHeldNames(ctx, analysis).has(call.name.slice(0, Math.max(0, call.name.indexOf("."))))) return undefined;
   const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
   // The scopes the caller sees, innermost first: its own, those of the functions around it, the module's.
   let scopesMemo: Array<NonNullable<typeof caller>> | undefined;
