@@ -153,6 +153,7 @@ export function registrarValues(
   for (const route of wanted) {
     const holes = new Map<string, Set<string>>();
     for (const { hole, param, method } of route.registrarHoles!) {
+      if (param === undefined) continue;
       const values = handed(route.filePath, route.registrar!, param, method, 0);
       if (values) holes.set(hole, new Set(values));
     }

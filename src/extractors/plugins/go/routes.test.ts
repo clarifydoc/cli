@@ -694,6 +694,32 @@ func (w *LeagueWeb) Register(g *echo.Group) {
       "GET /standings",
     ]);
   });
+
+  it("states a value read from a method call as fixed by the registering function, and no other name", () => {
+    const routes = extractGoRoutes(lines(`
+const clubIDPath = ":id"
+
+func (w *LeagueWeb) Register(r chi.Router) {
+	r.Get("/import/"+w.Name()+"/state", w.State)
+	r.Get("/leagues/{Name}", w.League)
+	r.Get("/clubs/"+clubIDPath, w.Club)
+	r.Get("/clubs/"+params.ClubID+"/squad", w.Squad)
+	r.Get("/clubs/"+kind+"/table", w.Table)
+}
+
+var setup = func(r chi.Router) {
+	r.Get("/export/"+web.Name()+"/state", exportState)
+}
+`));
+    expect(routes.map((r) => [r.path, r.registrar, r.registrarHoles?.map((h) => h.hole).join()])).toEqual([
+      ["/import/{Name}/state", "LeagueWeb.Register", "{Name}"],
+      ["/leagues/{Name}", undefined, undefined],
+      ["/clubs/{clubIDPath}", undefined, undefined],
+      ["/clubs/{ClubID}/squad", undefined, undefined],
+      ["/clubs/{kind}/table", undefined, undefined],
+      ["/export/{Name}/state", undefined, undefined],
+    ]);
+  });
 });
 
 describe("Go routes: the handler's place is the router's (real-repo FP)", () => {

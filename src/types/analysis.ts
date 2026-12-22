@@ -3126,9 +3126,10 @@ export interface RouteInfo {
    * On an API-contract row (OpenAPI, WSDL, …): the code route implementing the
    * operation (`pairContractTwins` — same method and path, or the handler the
    * spec join bound). The two rows are one endpoint; its handler, callers and
-   * data are the code row's.
+   * data are the code row's. `INFERRED` where the code registers its row once per
+   * value and the contract names one (`pairRegisteredValues`); unset, the pairing is a fact.
    */
-  implementedBy?: { filePath: string; line: number };
+  implementedBy?: { filePath: string; line: number; confidence?: Confidence };
   /**
    * The path as written when it names constants the file does not define
    * (`@GetMapping(ApiPaths.CLUB)`, `[HttpGet(ApiRoutes.Club)]`,
@@ -3268,7 +3269,7 @@ export interface RouteInfo {
   mountedFrom?: Array<{ file: string; fn: string }>;
   /**
    * The function whose body declares the route, when a registrar function declares it on an API it is handed
-   * (Huma operations). Two registrars in one project declaring the same method and path keep two rows
+   * (Huma operations; a Go function registering a path it concatenates, `"/"+m.Name()+"/state"`). Two registrars in one project declaring the same method and path keep two rows
    * (`routeIdentityKey`), each with its own calls: one's call never joins the other's row.
    */
   registrar?: string;
@@ -3276,11 +3277,12 @@ export interface RouteInfo {
    * The `{name}` holes of `path` that are parameters of the registrar function (`Path: "/club/" + name + "/migrate"` in
    * `func registerClub(api huma.API, name string)`): the hole as written and the parameter's position, so a project pass
    * can read the literal each call of the registrar hands there (`registrarValues`), or a local read off one (`method`).
-   * Absent when no hole is a parameter.
+   * Without `param`, the hole is another value the registrar reads (`m.Name()`): fixed when the route is registered, as
+   * no parameter of the request is, but stated by no call. Absent when the path has no such hole.
    */
   registrarHoles?: Array<{
     hole: string;
-    param: number;
+    param?: number;
     /**
      * The hole is not the parameter's value but the string this method returns on what calling the parameter (a
      * function) hands back: a local the registrar assigns once, `name := factory().Name()`.

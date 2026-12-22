@@ -5,6 +5,7 @@ import {
   normalizeRoutePath,
   dedupeRoutes,
   pairContractTwins,
+  pairRegisteredValues,
   implementedContracts,
   isJoinableRoute,
   isRootCatchAll,
@@ -759,6 +760,83 @@ describe("linkApiCallsToRoutes — code rows and their API-contract twins", () =
     const b = route("svcB/x.ts", "GET", "/api/x", "x");
     const spec = route("spec.json", "GET", "/api/x", "x");
     expect(pairContractTwins([a, b, spec], [], isContract).size).toBe(0);
+  });
+
+  describe("a contract row naming a value a registrar serves", () => {
+    type Row = ReturnType<typeof route>;
+    const registered = (row: Row, ...holes: string[]): Row => Object.assign({}, row, { registrar: "Web.Register", registrarHoles: holes.map((hole) => ({ hole })) });
+    const spec = route("spec.json", "GET", "/api/v1/transfers/loan/status", "", 10);
+    const code = registered(route("srv/transfers.go", "GET", "/api/v1/transfers/{Kind}/status", "w.Status", 5), "{Kind}");
+    const paired = (rows: Row[], joins: Parameters<typeof pairRegisteredValues>[1] = [], values?: Parameters<typeof pairRegisteredValues>[4]) =>
+      pairRegisteredValues(rows, joins, isContract, pairContractTwins(rows, joins, isContract), values);
+
+    it("is served by the registrar's row, each value the document lists", () => {
+      const sale = route("spec.json", "GET", "/api/v1/transfers/sale/status", "", 20);
+      const found = paired([code, spec, sale]);
+      expect(found.get(spec)).toBe(code);
+      expect(found.get(sale)).toBe(code);
+    });
+
+    it("never by a parameter of the request: the literal row is another endpoint", () => {
+      const byId = route("srv/clubs.go", "GET", "/api/clubs/{id}", "ReadClub", 4);
+      const active = route("spec.json", "GET", "/api/clubs/active", "", 41);
+      expect(paired([byId, active]).size).toBe(0);
+      // Beside a registered value, a request parameter still takes no literal.
+      const both = registered(route("srv/kinds.go", "GET", "/api/transfers/{Kind}/{id}", "One", 6), "{Kind}");
+      expect(paired([both, route("spec.json", "GET", "/api/transfers/loan/latest", "", 42)]).size).toBe(0);
+      expect(paired([both, route("spec.json", "GET", "/api/transfers/loan/{transferId}", "", 43)]).size).toBe(1);
+    });
+
+    it("is not where the method, the segment count, the API version or the sub-project differs", () => {
+      expect(paired([{ ...code, httpMethod: "POST" }, spec]).size).toBe(0);
+      expect(paired([{ ...code, path: "/api/v1/transfers/{Kind}/status/now" }, spec]).size).toBe(0);
+      expect(paired([{ ...code, path: "/api/v2/transfers/{Kind}/status" }, spec]).size).toBe(0);
+      expect(paired([Object.assign({}, code, { projectId: "server" }), Object.assign({}, spec, { projectId: "client" })]).size).toBe(0);
+    });
+
+    it("goes to the exact code row, and to none where a row spells the value under any prefix or method", () => {
+      const exact = route("srv/loan.go", "GET", "/api/v1/transfers/loan/status", "LoanStatus", 7);
+      expect(pairContractTwins([code, exact, spec], [], isContract).get(spec)).toBe(exact);
+      expect(paired([code, exact, spec]).size).toBe(0);
+      expect(paired([code, exact, { ...exact, filePath: "srv/loan2.go" }, spec]).size).toBe(0);
+      expect(paired([code, { ...exact, httpMethod: null }, spec]).size).toBe(0);
+      expect(paired([code, { ...exact, path: "/loan/status" }, spec]).size).toBe(0);
+      expect(paired([code, { ...exact, path: "/loan/status", httpMethod: "DELETE" }, spec]).size).toBe(1);
+      expect(paired([code, { ...exact, path: "/status" }, spec]).size).toBe(1);
+    });
+
+    it("of two registrars takes the one with more literals, and neither when they tie", () => {
+      const wide = registered(route("srv/any.go", "GET", "/api/v1/transfers/{kind}/{part}", "Any", 9), "{kind}", "{part}");
+      expect(paired([wide, code, spec]).get(spec)).toBe(code);
+      expect(paired([code, { ...code, filePath: "srv/other.go" }, spec]).size).toBe(0);
+    });
+
+    it("is not a hole the path also writes for a parameter of the request", () => {
+      const mounted = registered(route("srv/kinds.go", "GET", "/leagues/{name}/{name}/state", "w.State", 6), "{name}");
+      expect(paired([mounted, route("spec.json", "GET", "/leagues/active/fixtures/state", "", 44)]).size).toBe(0);
+    });
+
+    it("needs a literal in common past the base path", () => {
+      const generic = registered(route("srv/crud.go", "GET", "/api/v1/{Name}", "List", 3), "{Name}");
+      expect(paired([generic, route("spec.json", "GET", "/api/v1/clubs", "", 30)]).size).toBe(0);
+    });
+
+    it("is none of the values the registrar's calls state, or the operation of another function", () => {
+      expect(paired([code, spec], [], new Map([[code, new Map([["{Kind}", new Set(["sale"])]])]])).size).toBe(0);
+      expect(paired([code, spec], [], new Map([[code, new Map([["{Kind}", new Set(["loan"])]])]])).size).toBe(1);
+      const join = (targetSymbol: string) => ({ sourceFile: "spec.json", sourceLine: 10, targetFile: "srv/transfers.go", targetSymbol, targetLine: 90, strategy: "spec-join" });
+      expect(paired([code, spec], [join("Web.LoanStatus")]).size).toBe(0);
+    });
+
+    it("makes a client's call an inference, by path and by operation", () => {
+      const op = { ...spec, contract: { type: "TransfersApi", method: "loanStatus" } };
+      const found = paired([code, op]);
+      const opts = { isContract, contractTwins: found, inferredTwins: new Set(found.keys()) };
+      const [byPath] = linkApiCallsToRoutes([apiCall("web/loans.ts", "get", "/api/v1/transfers/loan/status")], [op, code], opts);
+      expect(byPath).toMatchObject({ target: code.filePath, confidence: "INFERRED" });
+      const [byOperation] = linkApiCallsToRoutes([{ ...apiCall("web/loans.ts", "loanStatus", null as never), contract: { type: "TransfersApi", method: "loanStatus" } }], [op, code], opts);
+      expect(byOperation).toMatchObject({ target: code.filePath, confidence: "INFERRED", matchedVia: "contract" });
+    });
   });
 
   it("leaves a client's vendored copy of a contract for the copy its service implements", () => {

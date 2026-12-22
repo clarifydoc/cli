@@ -123,9 +123,11 @@ const PATH_PLUS_VAR_RE = /^["'`](\/[^"'`]*\/)["'`]\s*\+\s*([A-Za-z_]\w*)$/;
 /**
  * A path written as a `+` chain that starts with a literal (`"/"+m.Name()+"/auth"`, `"/x/"+id+"/y"`): each value
  * is a segment the caller fills, kept as `{name}` (a call's own name, parentheses dropped). Null for a chain that
- * begins with a value (a configured base) or holds anything but literals, names and argument-less calls.
+ * begins with a value (a configured base) or holds anything but literals, names and argument-less calls. The `{name}`s
+ * read from a method call (`m.Name()`) are added to `holes`: a plain name may be a constant holding a request parameter
+ * (`const clubIDPath = ":id"`).
  */
-function concatenatedPath(arg: string | undefined): string | null {
+function concatenatedPath(arg: string | undefined, holes: Set<string>): string | null {
   if (!arg || !arg.includes("+")) return null;
   const parts: string[] = [];
   let quote = "";
@@ -142,13 +144,17 @@ function concatenatedPath(arg: string | undefined): string | null {
   parts.push(current.trim());
   if (parts.length < 2 || !/^["'`]\//.test(parts[0]!)) return null;
   let path = "";
+  const read: string[] = [];
   for (const part of parts) {
     const lit = part.match(STRING_RE);
     if (lit) { path += lit[1]!; continue; }
     const value = /^[A-Za-z_][\w.]*?(?:\.([A-Za-z_]\w*))?(?:\(\))?$/.exec(part);
     if (!value) return null;
-    path += `{${value[1] ?? part.replace(/\(\)$/, "")}}`;
+    const hole = `{${value[1] ?? part.replace(/\(\)$/, "")}}`;
+    path += hole;
+    if (value[1] && part.endsWith("()")) read.push(hole);
   }
+  for (const hole of read) holes.add(hole);
   return path;
 }
 
@@ -579,6 +585,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     own: GuardAttr[],
     recv?: string,
   ): void => {
+    const holes = registrarFn ? [...pathHoles].filter((h) => path.split("/").includes(h)) : [];
     const route: RouteInfo = {
       path,
       httpMethod: method,
@@ -590,6 +597,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       line,
       // Registered on the function's router parameter: the path is relative to wherever it is passed.
       ...(recv && routerVars.get(recv) && currentFn ? { owner: `fn:${currentFn}` } : {}),
+      ...(holes.length > 0 ? { registrar: registrarFn!, registrarHoles: holes.map((hole) => ({ hole })) } : {}),
     };
     const built = handler ? builtTypes.get(/^(\w+)\.\w+$/.exec(handler)?.[1] ?? "") : undefined;
     if (built) route.handlerTypes = built;
@@ -620,6 +628,10 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
   };
   /** The top-level function the current line is in (`func GetAlbum(router *gin.RouterGroup) {`). */
   let currentFn: string | null = null;
+  /** `currentFn` until its closing brace or the next top-level `var`: a closure below it is not its body. */
+  let registrarFn: string | null = null;
+  /** The `{name}`s the line being read writes into a path from a method call: fixed at registration, no request parameter. */
+  const pathHoles = new Set<string>();
   /**
    * Locals built as a composite literal whose function fields return a concrete
    * type: `h := &handler.WebHandler{EmptyStruct: func() handler.CObject { return &models.Club{} }}`
@@ -746,7 +758,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     if (m) return m[1]!;
     // `"/folders/" + root`: the variable is a segment the caller fills.
     const tail = arg?.match(PATH_PLUS_VAR_RE);
-    return tail ? `${tail[1]}{${tail[2]}}` : concatenatedPath(arg);
+    return tail ? `${tail[1]}{${tail[2]}}` : concatenatedPath(arg, pathHoles);
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -755,6 +767,8 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     lastInline = false;
     lastHandlerFirst = false;
     curRow = i;
+    pathHoles.clear();
+    if (/^(?:\}|var\b)/.test(line)) registrarFn = null;
     if (lineBlock) {
       routeStack.splice(routeStack.indexOf(lineBlock), 1);
       lineBlock = null;
@@ -765,6 +779,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     if (fnDecl) {
       // A method is its receiver type's: `func (h *FileMigratorWeb) RegisterRoutes(g *echo.Group)` → FileMigratorWeb.RegisterRoutes.
       currentFn = fnDecl[1] ? `${fnDecl[1]}.${fnDecl[2]!}` : fnDecl[2]!;
+      registrarFn = currentFn;
       routerVars.clear();
       builtTypes.clear();
       // `func Routes() *web.Router {`: the router it builds is mounted wherever a caller mounts the result.

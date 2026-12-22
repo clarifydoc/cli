@@ -165,7 +165,7 @@ import { buildEntityGraph, reconcileEntityInheritance, propagateStiRelations, li
 import { reconcileProjectEntities } from "../extractors/entities/index.js";
 import { detectMigrations } from "./migration-detector.js";
 import { registrarValues } from "./registrar-values.js";
-import { linkApiCallsToRoutesDetailed, dedupeRoutes, isJoinableRoute, isRootCatchAll, pairContractTwins, implementedContracts } from "./route-linker.js";
+import { linkApiCallsToRoutesDetailed, dedupeRoutes, isJoinableRoute, isRootCatchAll, pairContractTwins, pairRegisteredValues, implementedContracts } from "./route-linker.js";
 import { buildProjectDependencies, projectServesClosure } from "./project-dependencies.js";
 import { readProjectConfig, readProjectProxies, readRouteBases } from "./config-values.js";
 import { applyRouteBases, dropUnchangedLocalPaths, stateLocalPaths } from "./route-bases.js";
@@ -1843,6 +1843,13 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     isApiContractLanguage(analysisByPath.get(r.filePath)?.language ?? "");
   const contractTwins = pairContractTwins(allRoutes, symbolLinks, isContractRoute);
   for (const [contract, code] of contractTwins) contract.implementedBy = { filePath: code.filePath, line: code.line };
+  // A registrar serving one route per name its calls hand it: the call, or the contract row, that names one reaches only its own.
+  const handedValues = registrarValues(allRoutes, symbolLinks, analysisByPath);
+  const inferredTwins = pairRegisteredValues(allRoutes, symbolLinks, isContractRoute, contractTwins, handedValues);
+  for (const [contract, code] of inferredTwins) {
+    contract.implementedBy = { filePath: code.filePath, line: code.line, confidence: "INFERRED" };
+    contractTwins.set(contract, code);
+  }
   const implementedContractRows = implementedContracts(allRoutes, symbolLinks, isContractRoute, (f) => analysisByPath.get(f)?.projectId);
   // A contract document the project only calls through a client proxy (a bundled WSDL behind
   // `getPort`) keeps its rows for those calls to join, marked as no route it serves.
@@ -1855,8 +1862,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     projectOf: (f) => analysisByPath.get(f)?.projectId,
     servedBy: projectServesClosure(componentGraph, (f) => analysisByPath.get(f)?.projectId),
     contractTwins,
-    // A registrar serving one route per name its calls hand it: the call that names one reaches only its own.
-    registrarValues: registrarValues(allRoutes, symbolLinks, analysisByPath),
+    inferredTwins: new Set(inferredTwins.keys()),
+    registrarValues: handedValues,
     // A vendored copy of a contract (a client's own `.proto`) yields to the copy its service implements.
     implementedContracts: implementedContractRows,
   });
