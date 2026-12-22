@@ -614,97 +614,75 @@ async function corpusSources(corpus: Corpus): Promise<{ file: string; source: st
  */
 const CORPUS_TIMEOUT_MS = 120_000;
 
-describe.each(CORPORA)("buildControlFlow — $label corpus", { timeout: CORPUS_TIMEOUT_MS }, (corpus) => {
-  it("covers the constructs it claims to", async () => {
-    const present = new Set<string>();
-    for (const { file, source } of await corpusSources(corpus)) {
-      let tree;
-      try {
-        tree = await parseSource(source, corpus.language, file);
-      } catch {
-        continue;
+/** What one pass over a corpus finds: each file is parsed and each graph built once, for every gate below. */
+interface CorpusFindings {
+  present: Set<string>;
+  checked: number;
+  mismatches: string[];
+  undrawn: string[];
+  orphans: string[];
+}
+
+async function readCorpus(corpus: Corpus): Promise<CorpusFindings> {
+  const found: CorpusFindings = { present: new Set(), checked: 0, mismatches: [], undrawn: [], orphans: [] };
+  for (const { file, source } of await corpusSources(corpus)) {
+    const tree = await parseSource(source, corpus.language, file);
+    const walk = (n: TSNode): void => {
+      found.present.add(n.type);
+      for (const c of n.children) walk(c);
+    };
+    walk(tree.rootNode);
+
+    for (const { row, cfg } of await cfgsFor(source, corpus.language, file)) {
+      if (!cfg) continue;
+      found.checked++;
+      const at = `${file}:${row.line} ${row.functionName}`;
+
+      const fromGraph = cyclomaticFromCfg(cfg, corpus.language as Language);
+      if (fromGraph !== row.complexity) found.mismatches.push(`${at} — metric ${row.complexity}, graph ${fromGraph}`);
+
+      const missing = undrawnStructure(
+        tree,
+        corpus.language as Language,
+        { name: row.functionName, line: row.line, endLine: row.endLine },
+        cfg,
+      );
+      if (missing.length > 0) {
+        found.undrawn.push(`${at} — ${missing.map((m) => `${m.type}@${m.line}`).slice(0, 4).join(", ")}`);
       }
-      const walk = (n: TSNode): void => {
-        present.add(n.type);
-        for (const c of n.children) walk(c);
-      };
-      walk(tree.rootNode);
-    }
-    expect([...corpus.required].filter((t) => !present.has(t))).toEqual([]);
-  });
 
-  it("cyclomatic read off the graph matches the metric", async () => {
-    const mismatches: string[] = [];
-    let checked = 0;
-
-    for (const { file, source } of await corpusSources(corpus)) {
-      for (const { row, cfg } of await cfgsFor(source, corpus.language, file)) {
-        if (!cfg) continue;
-        checked++;
-        const fromGraph = cyclomaticFromCfg(cfg, corpus.language as Language);
-        if (fromGraph !== row.complexity) {
-          mismatches.push(
-            `${file}:${row.line} ${row.functionName} — metric ${row.complexity}, graph ${fromGraph}`,
-          );
-        }
-      }
-    }
-
-    expect(checked).toBeGreaterThanOrEqual(corpus.minGraphs);
-    expect(mismatches.slice(0, 20)).toEqual([]);
-  });
-
-  it("draws every control-flow construct in the body", async () => {
-    const undrawn: string[] = [];
-
-    for (const { file, source } of await corpusSources(corpus)) {
-      let tree;
-      try {
-        tree = await parseSource(source, corpus.language, file);
-      } catch {
-        continue;
-      }
-      for (const { row, cfg } of await cfgsFor(source, corpus.language, file)) {
-        if (!cfg) continue;
-        const missing = undrawnStructure(
-          tree,
-          corpus.language as Language,
-          { name: row.functionName, line: row.line, endLine: row.endLine },
-          cfg,
+      const seen = reachable(cfg);
+      const lost = cfg.nodes.filter((n) => !seen.has(n.id));
+      if (lost.length > 0) {
+        found.orphans.push(
+          `${at} — ${lost.length} unreachable: ${lost.map((n) => `${n.kind} "${n.label}"`).slice(0, 3).join(", ")}`,
         );
-        if (missing.length > 0) {
-          undrawn.push(
-            `${file}:${row.line} ${row.functionName} — ${missing
-              .map((m) => `${m.type}@${m.line}`)
-              .slice(0, 4)
-              .join(", ")}`,
-          );
-        }
       }
     }
+  }
+  return found;
+}
 
-    expect(undrawn.slice(0, 20)).toEqual([]);
+describe.each(CORPORA)("buildControlFlow — $label corpus", { timeout: CORPUS_TIMEOUT_MS }, (corpus) => {
+  let found: CorpusFindings;
+  beforeAll(async () => {
+    found = await readCorpus(corpus);
+  }, CORPUS_TIMEOUT_MS);
+
+  it("covers the constructs it claims to", () => {
+    expect([...corpus.required].filter((t) => !found.present.has(t))).toEqual([]);
   });
 
-  it("leaves no node unreachable from the entry", async () => {
-    const orphans: string[] = [];
+  it("cyclomatic read off the graph matches the metric", () => {
+    expect(found.checked).toBeGreaterThanOrEqual(corpus.minGraphs);
+    expect(found.mismatches.slice(0, 20)).toEqual([]);
+  });
 
-    for (const { file, source } of await corpusSources(corpus)) {
-      for (const { row, cfg } of await cfgsFor(source, corpus.language, file)) {
-        if (!cfg) continue;
-        const seen = reachable(cfg);
-        const lost = cfg.nodes.filter((n) => !seen.has(n.id));
-        if (lost.length > 0) {
-          orphans.push(
-            `${file}:${row.line} ${row.functionName} — ${lost.length} unreachable: ${lost
-              .map((n) => `${n.kind} "${n.label}"`)
-              .slice(0, 3)
-              .join(", ")}`,
-          );
-        }
-      }
-    }
+  it("draws every control-flow construct in the body", () => {
+    expect(found.undrawn.slice(0, 20)).toEqual([]);
+  });
 
-    expect(orphans.slice(0, 20)).toEqual([]);
+  it("leaves no node unreachable from the entry", () => {
+    expect(found.orphans.slice(0, 20)).toEqual([]);
   });
 });

@@ -145,42 +145,72 @@ const MEASURED: Measured[] = [
  */
 const CORPUS_TIMEOUT_MS = 120_000;
 
-describe.each(MEASURED)("regex tier agrees with the parser — $language", { timeout: CORPUS_TIMEOUT_MS }, (target) => {
-  it("reads the same shape as the parse tree", async () => {
-    const files = await glob(target.globs, {
-      ...GLOB,
-      ignore: ["**/node_modules/**", "**/*.test.ts", "**/*.d.ts", "**/obj/**", "**/bin/**"],
-    });
+/** How often the two tiers agree over a language's files, each file parsed once for both gates below. */
+interface Agreement {
+  shapes: { compared: number; exact: number };
+  metrics: { compared: number; nesting: number; cognitive: number };
+}
 
-    let compared = 0;
-    let exact = 0;
-
-    for (const file of files) {
-      const source = await readFile(file, "utf8");
-      let tree;
-      try {
-        tree = await parseSource(source, target.language, file);
-      } catch {
-        continue;
-      }
-      const language = target.language as Language;
-      const functions = extractFunctions(tree, source, language);
-      const classes = extractClasses(tree, source, language);
-
-      for (const row of computeComplexity(tree, language, functions, classes)) {
-        const ref = { name: row.functionName, line: row.line, endLine: row.endLine };
-        const parsed = buildControlFlow(tree, language, ref, file);
-        const scanned = buildRegexControlFlow(source, language, ref, file);
-        if (!parsed || !scanned) continue;
-        compared++;
-        const a = shape(parsed);
-        const b = shape(scanned);
-        if (JSON.stringify(a) === JSON.stringify(b)) exact++;
-      }
+async function measureAgreement(target: Measured): Promise<Agreement> {
+  const files = await glob(target.globs, {
+    ...GLOB,
+    ignore: ["**/node_modules/**", "**/*.test.ts", "**/*.d.ts", "**/obj/**", "**/bin/**"],
+  });
+  const shapes = { compared: 0, exact: 0 };
+  const metrics = { compared: 0, nesting: 0, cognitive: 0 };
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    let tree;
+    try {
+      tree = await parseSource(source, target.language, file);
+    } catch {
+      continue;
     }
+    const language = target.language as Language;
+    const functions = extractFunctions(tree, source, language);
+    const classes = extractClasses(tree, source, language);
+    const sourceLines = source.split("\n");
+    for (const row of computeComplexity(tree, language, functions, classes)) {
+      const ref = { name: row.functionName, line: row.line, endLine: row.endLine };
+      const parsed = buildControlFlow(tree, language, ref, file);
+      const scanned = buildRegexControlFlow(source, language, ref, file);
+      if (parsed && scanned) {
+        shapes.compared++;
+        if (JSON.stringify(shape(parsed)) === JSON.stringify(shape(scanned))) shapes.exact++;
+      }
+      if (row.cognitive === undefined || row.nestingDepth === undefined) continue;
+      const read = regexStructureMetrics(sourceLines, language, ref);
+      if (!read) continue;
+      metrics.compared++;
+      if (read.nestingDepth === row.nestingDepth) metrics.nesting++;
+      if (read.cognitive === row.cognitive) metrics.cognitive++;
+    }
+  }
+  return { shapes, metrics };
+}
 
+/**
+ * Cognitive complexity and nesting depth for the regex path come from the same
+ * synthesized structure as the graph's shape, so they are gated the same way: on
+ * the languages with a parser, the regex numbers are compared with the parsed tier's.
+ */
+describe.each(MEASURED)("regex tier agrees with the parser — $language", { timeout: CORPUS_TIMEOUT_MS }, (target) => {
+  let agreement: Agreement;
+  beforeAll(async () => {
+    agreement = await measureAgreement(target);
+  }, CORPUS_TIMEOUT_MS);
+
+  it("reads the same shape as the parse tree", () => {
+    const { compared, exact } = agreement.shapes;
     expect(compared).toBeGreaterThanOrEqual(target.minFunctions);
     expect(exact / compared).toBeGreaterThanOrEqual(target.minExact);
+  });
+
+  it("gives the same nesting depth and cognitive complexity", () => {
+    const { compared, nesting, cognitive } = agreement.metrics;
+    expect(compared).toBeGreaterThanOrEqual(target.minFunctions);
+    expect(nesting / compared).toBeGreaterThanOrEqual(target.minNesting);
+    expect(cognitive / compared).toBeGreaterThanOrEqual(target.minCognitive);
   });
 });
 
@@ -395,47 +425,6 @@ end`)).toMatchObject({ decisions: 4, throws: 2, catches: 1 });
     End Try
     Return x
 End Function`)).toMatchObject({ decisions: 6, loops: 1, returns: 4, throws: 1, jumps: 1, catches: 1 });
-  });
-});
-
-/**
- * Cognitive complexity and nesting depth for the regex path come from the same
- * synthesized structure, so they are gated the same way: on the languages with a
- * parser, the regex numbers are compared with the parsed tier's.
- */
-describe.each(MEASURED)("regex structure metrics agree with the parser — $language", { timeout: CORPUS_TIMEOUT_MS }, (target) => {
-  it("gives the same nesting depth and cognitive complexity", async () => {
-    const files = await glob(target.globs, {
-      ...GLOB,
-      ignore: ["**/node_modules/**", "**/*.test.ts", "**/*.d.ts", "**/obj/**", "**/bin/**"],
-    });
-    let compared = 0;
-    let nesting = 0;
-    let cognitive = 0;
-    for (const file of files) {
-      const source = await readFile(file, "utf8");
-      let tree;
-      try {
-        tree = await parseSource(source, target.language, file);
-      } catch {
-        continue;
-      }
-      const language = target.language as Language;
-      const functions = extractFunctions(tree, source, language);
-      const classes = extractClasses(tree, source, language);
-      const sourceLines = source.split("\n");
-      for (const row of computeComplexity(tree, language, functions, classes)) {
-        if (row.cognitive === undefined || row.nestingDepth === undefined) continue;
-        const scanned = regexStructureMetrics(sourceLines, language, { name: row.functionName, line: row.line, endLine: row.endLine });
-        if (!scanned) continue;
-        compared++;
-        if (scanned.nestingDepth === row.nestingDepth) nesting++;
-        if (scanned.cognitive === row.cognitive) cognitive++;
-      }
-    }
-    expect(compared).toBeGreaterThanOrEqual(target.minFunctions);
-    expect(nesting / compared).toBeGreaterThanOrEqual(target.minNesting);
-    expect(cognitive / compared).toBeGreaterThanOrEqual(target.minCognitive);
   });
 });
 
