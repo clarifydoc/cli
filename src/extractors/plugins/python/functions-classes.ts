@@ -440,12 +440,13 @@ export class PythonExtractor extends FunctionClassExtractor {
     // keyword arguments are not bases; `*bases` names none statically.
     const baseTexts: string[] = [];
     let metaclass = "";
+    let spread = false;
     for (const c of bases?.namedChildren ?? []) {
       if (c.type === "keyword_argument") {
         if (c.childForFieldName("name")?.text === "metaclass") metaclass = c.childForFieldName("value")?.text ?? "";
       } else if (c.type !== "comment" && c.type !== "list_splat" && c.type !== "dictionary_splat") {
         baseTexts.push(c.text.replace(/\s+/g, " "));
-      }
+      } else if (c.type !== "comment") spread = true;
     }
 
     const body = node.childForFieldName("body");
@@ -510,6 +511,13 @@ export class PythonExtractor extends FunctionClassExtractor {
       }
     }
 
+    // What an instance answers beyond the classes named here (`ClassInfo.openMembers`).
+    const openMembers = spread
+      || baseTexts.some((t) => this.moduleNames.has(t.trim()) || t.replace(/\[.*$/s, "").includes("("))
+      || (metaclass !== "" && !/^(?:abc\.)?ABCMeta$/.test(metaclass.trim()))
+      || (baseTexts.some((t) => MANAGER_BASE.test(t)) && methods.some((m) => m.name === "get_queryset"))
+      || (body?.namedChildren ?? []).some((c) => TYPED_SELF.test((c.type === "decorated_definition" ? c.childForFieldName("definition") : c)?.childForFieldName("parameters")?.text ?? ""));
+
     const cls: ClassInfo = {
       name,
       extends: baseTexts[0] ?? null,
@@ -521,6 +529,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
       ...typeParameterNamesField(node),
+      ...(openMembers ? { openMembers: true as const } : {}),
     };
     // `@abstractmethod`: a member its subclasses supply, and a class that has one is never instantiated.
     for (const m of methods) if (m.decorators.some((d) => ABSTRACT_DECORATOR.test(d))) m.abstract = true;
@@ -544,6 +553,12 @@ export class PythonExtractor extends FunctionClassExtractor {
     return cls;
   }
 }
+
+/** `(self: HasScore, …)`: the instance is what the annotation names. */
+const TYPED_SELF = /^\(\s*(?:self|cls)\s*:/;
+
+/** A Django manager: a method it lacks runs on what its `get_queryset` returns (`self.create()` in a `ClubManager`). */
+const MANAGER_BASE = /(?:^|\.)\w*Manager(?:\[.*)?$/s;
 
 /** `@property`, `@cached_property`, `@functools.cached_property`. */
 const PROPERTY_DECORATOR = /^(?:functools\.)?(?:cached_)?property$/;

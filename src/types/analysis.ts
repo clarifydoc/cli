@@ -2959,6 +2959,12 @@ export interface ClassInfo {
    */
   includerExtends?: string[];
   /**
+   * The declaration does not say everything an instance answers, so a member no class of its family declares may still be
+   * one of the project's (Python: a base the module binds by a statement, a metaclass of the project's, a method whose
+   * `self` is annotated, a manager handing its calls on to the queryset it builds). Absent otherwise.
+   */
+  openMembers?: true;
+  /**
    * What the module's `__using__` quote hands every module that `use`s it besides functions (Elixir): the names its
    * `alias` lines give, each to the module it stands for (`{ Repo: "League.Repo" }`), a name the user's own `alias`
    * overrides, and the modules its `use` lines name whole (the user is a transitive user of each). Absent otherwise.

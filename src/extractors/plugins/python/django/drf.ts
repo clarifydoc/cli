@@ -43,6 +43,36 @@ export const VIEW_CALLS: Record<string, readonly string[]> = {
   perform_update: ["serializer.save:update"],
 };
 
+/** The generic bases supplying each action a project's own method may call (`self.list(request)` in a `get`). */
+const ACTION_BASES: Record<string, RegExp> = {
+  list: /^(?:ListModelMixin|(?:List|ListCreate)APIView|(?:ReadOnly)?ModelViewSet)$/,
+  retrieve: /^(?:RetrieveModelMixin|Retrieve(?:Update|Destroy|UpdateDestroy)?APIView|(?:ReadOnly)?ModelViewSet)$/,
+  create: /^(?:CreateModelMixin|(?:List)?CreateAPIView|ModelViewSet)$/,
+  update: /^(?:UpdateModelMixin|(?:Retrieve)?Update(?:Destroy)?APIView|ModelViewSet)$/,
+  partial_update: /^(?:UpdateModelMixin|(?:Retrieve)?Update(?:Destroy)?APIView|ModelViewSet)$/,
+  destroy: /^(?:DestroyModelMixin|(?:Retrieve|RetrieveUpdate)?DestroyAPIView|ModelViewSet)$/,
+};
+
+const ACTION_CALL = /^(self|super\s*\([^)]*\))\s*\.\s*(\w+)$/;
+
+/**
+ * The library's actions a view's own method runs by name (`def get(self, request): return self.list(request)`), each
+ * with the place in the chain its lookup starts at: the start for `self`, past the class holding the method for
+ * `super()`. Only an action one of the chain's bases outside the project supplies counts; the method's own
+ * `super().<itself>()` is no other action's (`follow` reads that one).
+ */
+export function actionsCalled(chain: readonly ClassAt[], external: readonly string[], method: string): Array<{ action: string; from: number; line: number }> {
+  const at = declaredAlong(chain, method);
+  const out: Array<{ action: string; from: number; line: number }> = [];
+  for (const c of at?.fn.calls ?? []) {
+    const m = ACTION_CALL.exec(c.name);
+    const bases = m && m[2] !== method ? ownValue(ACTION_BASES, m[2]!) : undefined;
+    if (!bases || !external.some((b) => bases.test(b)) || out.some((o) => o.action === m![2])) continue;
+    out.push({ action: m![2]!, from: m![1] === "self" ? 0 : at!.at + 1, line: c.line });
+  }
+  return out;
+}
+
 /**
  * What a serializer's library methods call on it: `is_valid` runs `run_validation`, which turns the data into values
  * (`to_internal_value`: each field's `validate_<field>` and the field's `validators=[…]`) and then calls `validate`;
@@ -214,7 +244,8 @@ export class PythonClassIndex {
         const name = bareName(written);
         const base = name === c.cls.name ? null : this.classNamed(written, c.file);
         if (base) visit(base, depth + 1);
-        else external.push(name);
+        // `from rest_framework.mixins import ListModelMixin as Lister`: the library's own name.
+        else external.push(c.file.imports.map((i) => ownValue(i.aliases, name)).find((n) => n !== undefined) ?? name);
       }
     };
     visit(start, 0);

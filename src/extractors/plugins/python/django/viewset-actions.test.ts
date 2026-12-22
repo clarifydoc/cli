@@ -147,3 +147,130 @@ describe("a DRF ViewSet's routes run its action and the hooks DRF calls", () => 
     expect(bad).toEqual([]);
   });
 });
+
+/**
+ * A view whose own method calls a library action by name (real-repo gap: an archive page's route listing its `queryset`
+ * through `self.list(request)` reached no table).
+ */
+const NAMED: Record<string, string> = {
+  "requirements.txt": "django==5.0\ndjangorestframework==3.15\n",
+  "config/settings.py": `ROOT_URLCONF = "config.urls"\n`,
+  "config/urls.py": `from django.urls import path
+from league.views import ArchiveView, IdleView, RefereeView, SquadView, StaffView, TransferView
+
+urlpatterns = [
+    path("archive/", ArchiveView.as_view()),
+    path("idle/", IdleView.as_view()),
+    path("referees/", RefereeView.as_view()),
+    path("squad/", SquadView.as_view()),
+    path("staff/", StaffView.as_view()),
+    path("transfers/<int:pk>/", TransferView.as_view()),
+]
+`,
+  "league/models.py": FILES["league/models.py"]!,
+  "league/views.py": `from rest_framework.generics import GenericAPIView, ListAPIView
+from rest_framework.mixins import CreateModelMixin, DestroyModelMixin as Remover, ListModelMixin
+from rest_framework.viewsets import ModelViewSet
+from league.models import Club, Injury, Player, Transfer
+
+
+class UserMixin(GenericAPIView):
+    pass
+
+
+class ArchiveView(ListModelMixin, UserMixin):
+    queryset = Club.objects.exclude(name="")
+
+    def get(self, request):
+        return self.list(request)
+
+
+class IdleView(ListModelMixin, GenericAPIView):
+    queryset = Club.objects.all()
+
+    def get(self, request):
+        return None
+
+
+class RefereeView(GenericAPIView):
+    queryset = Club.objects.all()
+
+    def get(self, request):
+        return self.list(request)
+
+
+class OtherViewSet(ModelViewSet):
+    queryset = Player.objects.all()
+
+    def list(self, request):
+        return super().list(request)
+
+
+class SquadView(CreateModelMixin, ListAPIView):
+    def get_queryset(self):
+        return Player.objects.filter(active=True)
+
+    def get(self, request):
+        return super().list(request)
+
+    def post(self, request):
+        return self.create(request)
+
+
+class StaffView(ListModelMixin, GenericAPIView):
+    queryset = Club.objects.all()
+
+    def list(self, request):
+        return None
+
+    def get(self, request):
+        return self.list(request)
+
+
+class TransferView(Remover, GenericAPIView):
+    queryset = Transfer.objects.all()
+
+    def delete(self, request, pk):
+        return self.destroy(request, pk)
+`,
+};
+
+describe("a view's own method that calls a library action by name", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-drf-named-actions-"));
+    for (const [rel, text] of Object.entries(NAMED)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 120_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const data = (route: string) =>
+    [...new Set((summary.dataFlows ?? []).filter((f) => f.entryKind === "route" && f.entryLabel === route).map((f) => `${f.effect} ${f.resource}`))].sort();
+
+  it("reads the queryset the action lists, and links no other class's method", () => {
+    expect(data("GET /archive/")).toEqual(["db-read Club"]);
+    expect((summary.symbolLinks ?? []).filter((l) => l.callName === "self.list" && l.targetSymbol === "OtherViewSet.list")).toEqual([]);
+  });
+
+  it("reads nothing where the action is never called, no base supplies it, or the project's own answers it", () => {
+    expect(data("GET /idle/")).toEqual([]);
+    expect(data("GET /referees/")).toEqual([]);
+    expect(data("GET /staff/")).toEqual([]);
+  });
+
+  it("follows super().<action>() and a get_queryset the view writes", () => {
+    expect(data("GET /squad/")).toEqual(["db-read Player"]);
+  });
+
+  it("writes the model a create or destroy called by name saves", () => {
+    expect(data("POST /squad/")).toContain("db-write Player");
+    expect(data("DELETE /transfers/{pk}/")).toContain("db-write Transfer");
+  });
+});

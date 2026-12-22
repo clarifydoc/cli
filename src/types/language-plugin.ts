@@ -1954,6 +1954,15 @@ export interface LanguagePluginManifest {
    */
   nestedClassesAreMembers?: boolean;
   /**
+   * Every class a class inherits from is written on its declaration (Python `class Desk(ListMixin, GenericView)`), and
+   * `self` is an instance of the class it is read in. A call on it that the class, its bases, its subclasses and what those
+   * mix in do not answer is a member the project does not declare, never one of another class of the file; a class of which
+   * that does not hold says so (`ClassInfo.openMembers`). Left off where
+   * inheritance is also set up by statements the class facts do not hold (JavaScript prototypes, Lua tables), or a call on
+   * the instance reaches a type standing beside it (a Rust `this`, a trait object).
+   */
+  basesStatedOnClass?: boolean;
+  /**
    * The language declares several functions or methods of one name in one scope, told apart by their parameter lists
    * (overloading). Core then spells the id of each overload with its parameter types as written
    * (`Squad.Pick(int,string)`, `core/owner-paths.ts`); a name declared once keeps its name. Left off where a second

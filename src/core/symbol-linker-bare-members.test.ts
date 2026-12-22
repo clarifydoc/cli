@@ -196,3 +196,119 @@ describe("a name several classes declare, called on the caller's own class or an
     expect(await linksFrom(files, "app/main.go")).toContain("git.RefName -> RefName");
   });
 });
+
+describe("a call on the caller's own instance whose class inherits from a library (real-repo FP)", () => {
+  const selfLinks = async (files: Record<string, string>, file: string) => (await linksFrom(files, file)).filter((l) => /^(?:self|this)\./.test(l)).sort();
+
+  it("is no member of another class of the file, and keeps a mixin's and a base's calls into the class they make up (Python)", async () => {
+    const views = [
+      "from courts.views import ListMixin, GenericView",
+      "",
+      "class ClubArchive(ListMixin, GenericView):",
+      "    def get(self, request):",
+      "        return self.list(request)",
+      "",
+      "class RefereeDesk(GenericView):",
+      "    def list(self, request):",
+      "        return []",
+      "",
+      "class DumpMixin:",
+      "    def index(self):",
+      "        return self.dump()",
+      "",
+      "class LeagueDesk(GenericView):",
+      "    def dump(self):",
+      "        return []",
+      "",
+      "class ReportBase(GenericView):",
+      "    def run(self):",
+      "        return self.render_report()",
+      "",
+      "class MatchReport(ReportBase):",
+      "    def render_report(self):",
+      "        return []",
+      "",
+    ].join("\n");
+    // The class mixing the two together is another file's.
+    const stadium = "from views import DumpMixin, LeagueDesk\n\nclass Stadium(DumpMixin, LeagueDesk):\n    pass\n";
+    expect(await selfLinks({ "views.py": views, "stadium.py": stadium }, "views.py")).toEqual(["self.dump -> LeagueDesk.dump", "self.render_report -> MatchReport.render_report"]);
+  });
+
+  it("keeps the file's member where the class does not state all its instances answer (Python)", async () => {
+    const desk = [
+      "from typing import TYPE_CHECKING, Protocol",
+      "from django.db import models",
+      "",
+      "class Local:",
+      "    def kick(self): ...",
+      "",
+      "Alias = Local",
+      "",
+      "class Winger(Alias):",
+      "    def go(self):",
+      "        self.kick()",
+      "",
+      "class Stats:",
+      "    def tally(self): ...",
+      "",
+      "if TYPE_CHECKING:",
+      "    MixBase = Stats",
+      "else:",
+      "    MixBase = object",
+      "",
+      "class Tallier(MixBase):",
+      "    def run(self):",
+      "        self.tally()",
+      "",
+      "class HasScore(Protocol):",
+      "    def score(self): ...",
+      "",
+      "class Shower:",
+      "    def show(self: HasScore):",
+      "        self.score()",
+      "",
+      "class SquadQuerySet(models.QuerySet):",
+      "    def create(self): ...",
+      "",
+      "class SquadManager(models.Manager):",
+      "    def get_queryset(self):",
+      "        return SquadQuerySet(self.model, using=self._db)",
+      "    def top(self):",
+      "        return self.create()",
+      "",
+      "class Registry(type):",
+      "    def enlist(cls): ...",
+      "",
+      "class Listed(metaclass=Registry):",
+      "    @classmethod",
+      "    def join(cls):",
+      "        cls.enlist()",
+      "",
+    ].join("\n");
+    const got = (await linksFrom({ "desk.py": desk }, "desk.py")).filter((l) => /^(?:self|cls)\./.test(l)).sort();
+    expect(got).toEqual(["cls.enlist -> Registry.enlist", "self.create -> SquadQuerySet.create", "self.kick -> Local.kick", "self.score -> HasScore.score", "self.tally -> Stats.tally"]);
+  });
+
+  it("follows a mixin imported under an alias, and reads no type argument as a base (Python)", async () => {
+    const rows = "class RowMixin:\n    def index(self):\n        return self.dump_rows()\n\nclass PageView:\n    def dump_rows(self): ...\n";
+    const both = "from rows import RowMixin as Rows, PageView as Page\n\nclass Both(Rows, Page):\n    pass\n";
+    expect(await selfLinks({ "rows.py": rows, "both.py": both }, "rows.py")).toEqual(["self.dump_rows -> PageView.dump_rows"]);
+    // A base read off a value the module builds (`db.Model`) is the library's.
+    const car = "from courts import Database\n\ndb = Database()\n\nclass Car(db.Model):\n    def run(self):\n        self.refuel()\n\nclass Garage(db.Model):\n    def refuel(self): ...\n";
+    expect(await selfLinks({ "car.py": car }, "car.py")).toEqual([]);
+    const repo = "from courts import Repo, Model\n\nclass Player(Model):\n    def run(self):\n        self.fetch_all()\n\nclass PlayerRepo(Repo[Player]):\n    def fetch_all(self): ...\n";
+    expect(await selfLinks({ "repo.py": repo }, "repo.py")).toEqual([]);
+  });
+
+  it("keeps the file's member where a base may be set by a statement (JavaScript prototypes)", async () => {
+    const js = [
+      "function Banner() {}",
+      "Banner.prototype.tip = function () {};",
+      "function Scoreboard() {}",
+      "Scoreboard.prototype = Object.create(Banner.prototype);",
+      "Scoreboard.prototype.show = function () { this.tip(); };",
+      "",
+    ].join("\n");
+    expect(await selfLinks({ "board.js": js }, "board.js")).toEqual(["this.tip -> Banner.tip"]);
+  });
+});

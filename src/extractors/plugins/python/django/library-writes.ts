@@ -1,7 +1,7 @@
 import type { DataSourceInfo, FileAnalysis } from "../../../../types/analysis.js";
 import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
-import { type ClassAt, declaredAlong, DRF_GENERIC_VIEW, PythonClassIndex } from "./drf.js";
+import { actionsCalled, type ClassAt, declaredAlong, DRF_GENERIC_VIEW, PythonClassIndex } from "./drf.js";
 import type { UrlEntry } from "./facts.js";
 import { serializerSites } from "./serializer-dispatch.js";
 import { routeSymbolName } from "../../../../core/route-symbol.js";
@@ -14,7 +14,8 @@ import { ownValue } from "../../../shared/own-value.js";
  * with the library's `create`, which saves through the view's serializer into the model its `queryset`
  * names: the route writes that table, though no project line says so. The same goes for `update`,
  * `partial_update` and `destroy`, for a generic view's `POST`/`PUT`/`PATCH`/`DELETE`
- * (`CreateAPIView`), and for a project override that hands on with `super().create(…)`.
+ * (`CreateAPIView`), for a project override that hands on with `super().create(…)`, and for a view's own method
+ * that calls the action by name (`def post(self, request): return self.create(request)` over `CreateModelMixin`).
  *
  * Likewise a `ModelSerializer` whose `create` / `update` the project does not override: `serializer.save()` in
  * a function writes the `Meta.model` table (`serializerSites` says which calls are such saves).
@@ -137,8 +138,7 @@ const MODEL_SERIALIZER = /^(?:ModelSerializer|HyperlinkedModelSerializer)$/;
 const SUPER_CALL = /^super\s*\([^)]*\)\s*\.\s*(\w+)$/;
 
 /** Whether the library's code for `name` runs for this class chain: no project method, or one handing on with `super()`. */
-function libraryRuns(chain: readonly ClassAt[], name: string): boolean {
-  let from = 0;
+function libraryRuns(chain: readonly ClassAt[], name: string, from = 0): boolean {
   for (let depth = 0; depth < 8; depth++) {
     const decl = declaredAlong(chain, name, from);
     if (!decl) return true;
@@ -187,23 +187,26 @@ export const drfLibraryWrites: RouteResolver = {
         const method = r.httpMethod.toUpperCase();
         const dot = r.handler.indexOf(".");
         // A registered viewset's action (`owner` + `Class.action`), or a generic view named by its class.
-        const action = dot >= 0 ? r.handler.slice(dot + 1) : VERB_ACTION[method] ?? null;
-        const className = r.owner ?? (dot < 0 ? r.handler : null);
-        if (!className || !action || !WRITE_ACTIONS.has(action) || (dot < 0 && !WRITE_VERBS.has(method))) continue;
+        const className = r.owner ?? (dot < 0 ? r.handler : r.handler.slice(0, dot));
+        const served = dot < 0 ? method.toLowerCase() : r.handler.slice(dot + 1);
         const cls = index.classNamed(className, a);
         if (!cls) continue;
         const { chain, external } = index.chainOf(cls);
         if (!external.some((b) => DRF_GENERIC_VIEW.test(b))) continue;
-        // Every step down to the save is the library's (a project one handing on with `super()` still is).
-        const steps = [...(dot < 0 ? [method.toLowerCase()] : []), action, ...(action === "partial_update" ? ["update"] : []), PERFORM[action === "partial_update" ? "update" : action]!];
-        if (!steps.every((step) => libraryRuns(chain, step))) continue;
-        const model = modelOf(chain);
-        if (!model) continue;
-        const entity = model.split(".").pop()!;
-        addRow(a, {
-          kind: "database", name: `${className}: ${action ?? method.toLowerCase()}`, target: entity, entity, access: "write",
-          line: r.line, handler: `route:${r.httpMethod} ${r.path}`, calls: [],
-        });
+        /** The library saves for `action` when every step down to the save is its own (a project one handing on with `super()` still is); `from`: where the action's lookup starts. */
+        const write = (action: string, entry: readonly string[] = [], from = 0): void => {
+          const steps = [...entry, ...(action === "partial_update" ? ["update"] : []), PERFORM[action === "partial_update" ? "update" : action]!];
+          if (!libraryRuns(chain, action, from) || !steps.every((step) => libraryRuns(chain, step))) return;
+          const entity = modelOf(chain)?.split(".").pop();
+          if (!entity) return;
+          addRow(a, {
+            kind: "database", name: `${className}: ${action}`, target: entity, entity, access: "write",
+            line: r.line, handler: `route:${r.httpMethod} ${r.path}`, calls: [],
+          });
+        };
+        if (dot < 0 && WRITE_VERBS.has(method)) write(VERB_ACTION[method]!, [served]);
+        else if (dot >= 0 && r.owner && WRITE_ACTIONS.has(served)) write(served);
+        for (const c of actionsCalled(chain, external, served)) if (WRITE_ACTIONS.has(c.action)) write(c.action, [], c.from);
       }
     }
 

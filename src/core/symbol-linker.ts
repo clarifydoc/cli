@@ -4947,6 +4947,10 @@ interface LinkMemos {
   fieldTypesByName?: Map<string, Set<string>>;
   /** `classNamedBySuffix` per (file, name). */
   classBySuffix?: Map<string, ClassInfo | undefined>;
+  /** Class name → the names of its written supertypes, and of the classes that write it as one, over the whole project (`classFamily`), and those stating `openMembers`. */
+  supertypeNames?: { up: Map<string, Set<string>>; down: Map<string, Set<string>>; open: Set<string> };
+  /** Class name → every class name an instance of it may also be (`classFamily`). */
+  classFamilies?: Map<string, ReadonlySet<string>>;
   /** Per file that declares a class name twice, its owner index (each twin's id path; `twinUnderWrittenPath`). */
   twinOwnerIndex?: Map<string, OwnerIndex>;
   /** `visibleImports` per file (only for `importsShareScope` languages); callers only read the lists. */
@@ -7242,6 +7246,71 @@ function memberClassOf(ctx: LinkContext, file: string, def: SymbolDef): string |
     if (cls && cls.methods.some((m) => m.line === def.line)) return cls.name;
   }
   return null;
+}
+
+/** The names a written supertype ends a path with: `Desk` in `views.Desk`, `Trained` and `Club` in `Trained(Club)`. */
+const NAMED_IN_BASE = /[\p{L}_$][\p{L}\p{N}_$]*(?![\p{L}\p{N}_$]|\s*(?:\.|::))/gu;
+
+/** `League::Club` / `league.Club` → `Club`. */
+const lastNameOf = (name: string): string => name.split(/::|[.\\]/).pop()!;
+
+/**
+ * Every class name an object a method of `className` runs on may also be: the class, the classes below it, and all that
+ * stands above any of those (a mixin's method calls what the class mixing it in, or another base of that class, declares).
+ * Read by last name over the supertypes as written, so a base the project cannot place still counts by its name.
+ */
+function classFamily(ctx: LinkContext, name: string): ReadonlySet<string> {
+  const className = lastNameOf(name);
+  const memo = (ctx.memos.classFamilies ??= new Map());
+  const known = memo.get(className);
+  if (known) return known;
+  let names = ctx.memos.supertypeNames;
+  if (!names) {
+    names = ctx.memos.supertypeNames = { up: new Map(), down: new Map(), open: new Set() };
+    const add = (m: Map<string, Set<string>>, k: string, v: string) => (m.get(k) ?? m.set(k, new Set()).get(k)!).add(v);
+    for (const a of ctx.analyses) {
+      if (a.classes.length === 0) continue;
+      // `from desk import RowMixin as Rows` … `class Both(Rows)`: the class is `RowMixin`.
+      const aliases = new Map(a.imports.flatMap((i) => Object.entries(i.aliases ?? {})));
+      for (const c of a.classes) {
+        const own = lastNameOf(c.name);
+        if (c.openMembers) names.open.add(own);
+        for (const written of [...declaredSupertypes(c, a), ...(c.mixins ?? []).map((m) => m.name), ...(c.includerExtends ?? [])]) {
+          // Every class the text names but the type arguments' (`Repo[Player]`): a base may be computed (`Trained(Club)`).
+          for (const local of written?.replace(/\[.*$/s, "").match(NAMED_IN_BASE) ?? []) {
+            const name = aliases.get(local) ?? local;
+            add(names.up, own, name);
+            add(names.down, name, own);
+          }
+        }
+      }
+    }
+  }
+  const closure = (edges: Map<string, Set<string>>, from: Iterable<string>) => {
+    const seen = new Set(from);
+    for (const at of seen) for (const next of edges.get(at) ?? []) seen.add(next);
+    return seen;
+  };
+  const family = closure(names.up, closure(names.down, [className]));
+  memo.set(className, family);
+  return family;
+}
+
+/**
+ * Whether `def`, found in the caller's file by its bare name for a call on the caller's own instance, is a member of a
+ * class that instance cannot be: neither the caller's class (or one around the call) nor in the family of either. Only
+ * where the class facts hold every base (`basesStatedOnClass`) and no class of the family answers more than they say
+ * (`ClassInfo.openMembers`).
+ */
+function unrelatedMember(ctx: LinkContext, analysis: FileAnalysis, className: string, line: number, def: SymbolDef): boolean {
+  if (!manifestFor(analysis.language as Language)?.basesStatedOnClass) return false;
+  const owner = memberClassOf(ctx, analysis.filePath, def);
+  if (owner === null || !className || !ctx.classAt.has(memberKey(analysis.filePath, className))) return false;
+  const target = lastNameOf(owner);
+  return [className, ...classesOpenAt(analysis.classes, line).map((c) => c.name)].every((c) => {
+    const family = classFamily(ctx, c);
+    return !family.has(target) && ![...family].some((n) => ctx.memos.supertypeNames!.open.has(n));
+  });
 }
 
 /** Whether `def` is a method of one of several same-named classes of its file (`memberClassOf` knows the one the class map holds). */
@@ -10488,6 +10557,9 @@ function resolveCallToDefinitionBody(
       if (inner) return nestedConstruction(ctx, inner, callFit(call), mkLink, inner.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
       def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : memberSymbolIn(ctx, targetFile, leafName);
       if (def && owner && nestedElsewhere(ctx, sourceFile, def)) def = undefined;
+      // The bare entry is a member of a class of the file that no instance of the caller's class can also be: the member
+      // comes from an ancestor the project does not declare (`self.list()` over a library mixin), never from that class.
+      if (def && !hit && unrelatedMember(ctx, analysis, consumer || callerClass(ctx, analysis, sourceSymbol, call.line) || "", call.line, def)) def = undefined;
       // Several classes of the file declare the name, so no bare entry holds it: the caller's own class (the one around
       // the call, or the one a constructor function names) and its bases are the receiver's.
       if (!def && !(consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) && severalDeclared(symbolIndex, targetFile, leafName)) {

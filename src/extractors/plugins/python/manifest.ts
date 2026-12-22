@@ -28,6 +28,7 @@ export const pythonManifest: LanguagePluginManifest = {
   lexicalClassRanges: true,
   // `class Club:` … `class Kit:` — `self.Kit()`, `club.Kit()`, `Club().Kit()` construct the nested class.
   nestedClassesAreMembers: true,
+  basesStatedOnClass: true,
   directoryIndexStems: ["__init__"],
   // `from league import cup` … `cup.draw.pick()`: `league/cup/draw.py`.
   submodulesAreMembers: true,

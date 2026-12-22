@@ -1,6 +1,7 @@
 import type { FileAnalysis, Language, SymbolLink } from "../../../../types/analysis.js";
 import type { DispatchResolver } from "../../../dispatch/base.js";
-import { DRF_GENERIC_VIEW, follow, type FollowVisitor, PythonClassIndex, serializerRuns, VIEW_CALLS } from "./drf.js";
+import { ownValue } from "../../../shared/own-value.js";
+import { actionsCalled, DRF_GENERIC_VIEW, follow, type FollowVisitor, PythonClassIndex, serializerRuns, VIEW_CALLS } from "./drf.js";
 
 /**
  * What DRF's own code runs for a router-registered ViewSet's action, and which of
@@ -25,6 +26,10 @@ import { DRF_GENERIC_VIEW, follow, type FollowVisitor, PythonClassIndex, seriali
  * `serializer_class`, whose `is_valid()` and `save()` run its project methods
  * (`drf.ts`). Only a chain that ends on one of DRF's generic bases is followed,
  * through bases the class's file declares or imports from the project.
+ *
+ * A view whose own method hands the request to one of those actions by name
+ * (`def get(self, request): return self.list(request)` over `ListModelMixin`)
+ * is followed the same way, from the route that method serves.
  */
 
 export class DrfViewSetActionResolver implements DispatchResolver {
@@ -33,20 +38,22 @@ export class DrfViewSetActionResolver implements DispatchResolver {
   readonly priority = 61;
 
   resolve(analyses: FileAnalysis[]): SymbolLink[] {
-    const routed = analyses.filter((a) => a.routes.some((r) => r.owner && r.kind === "api" && r.handler && VIEW_CALLS[r.handler.split(".").pop()!]));
+    const routed = analyses.filter((a) => a.routes.some((r) => r.kind === "api" && r.handler?.includes(".")));
     if (routed.length === 0) return [];
     const index = new PythonClassIndex(analyses);
 
     const links: SymbolLink[] = [];
     for (const a of routed) {
       for (const r of a.routes) {
-        if (!r.owner || r.kind !== "api" || !r.handler) continue;
+        if (r.kind !== "api" || !r.handler?.includes(".")) continue;
         const action = r.handler.split(".").pop()!;
-        if (!VIEW_CALLS[action]) continue;
-        const owner = index.classNamed(r.owner, a);
+        const registered = !!r.owner && !!ownValue(VIEW_CALLS, action);
+        const owner = index.classNamed(r.owner ?? r.handler.split(".")[0]!, a);
         if (!owner) continue;
         const { chain, external } = index.chainOf(owner);
         if (!external.some((b) => DRF_GENERIC_VIEW.test(b))) continue;
+        const called = actionsCalled(chain, external, action);
+        if (!registered && called.length === 0) continue;
         const sourceSymbol = `route:${r.httpMethod ?? "USE"} ${r.path}`;
         const seen = new Set<string>();
         const link = (file: FileAnalysis, symbol: string, line: number, callName: string) => {
@@ -76,7 +83,9 @@ export class DrfViewSetActionResolver implements DispatchResolver {
         // The action itself is the route's handler: only what runs past it is new. (A framework-supplied
         // action's link to the viewset's own body is core's; this one, the same, is deduplicated away.)
         const start = Math.max(0, chain.findIndex((c) => c.cls.name === r.handler!.split(".")[0]));
-        follow(chain, action, VIEW_CALLS, visitor, start, false);
+        if (registered) follow(chain, action, VIEW_CALLS, visitor, start, false);
+        // (A project method such a call reaches is the linker's own link, from the calling method.)
+        for (const c of called) follow(chain, c.action, VIEW_CALLS, visitor, c.from, false);
       }
     }
     return links;
