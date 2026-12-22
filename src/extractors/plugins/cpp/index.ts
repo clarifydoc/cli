@@ -157,9 +157,9 @@ export function tagQmlElementClasses(lines: string[], classes: ClassInfo[]): Cla
 /**
  * A call through a namespace the file itself opens (`detail::rank(` beside `namespace detail {`) is the file's own
  * function as much as a bare `rank(` is: it goes back to the bare name the linker finds in the file or its includes. Not
- * where the file declares a function of that name only outside the namespace (`detail::print(f, …)` in a file whose
- * `print` sits in the enclosing namespace): the bare name would find that namesake, so the call keeps its qualifier and the
- * linker looks the namespace up. Nor from code nested deeper than the namespace written (`league::FlushScores()` inside
+ * where the file declares a function of that name outside the namespace, beside the namespace's own or alone
+ * (`detail::print(f, …)` in a file whose `print` sits in the enclosing namespace, `league::Flush()` beside a global
+ * `Flush`): the bare name would find that namesake, so the call keeps its qualifier and the linker looks the namespace up. Nor from code nested deeper than the namespace written (`league::FlushScores()` inside
  * `league::match_internal`): the bare name would be looked up from the inner namespace first and find its namesake there,
  * which may sit in another file. Nor inside a member where a class of the file declares a member of the name
  * (`league::Kick(x)` in `Club::Play` beside `Coach::Kick`): the bare name would be that member. `std` stays: a
@@ -202,10 +202,10 @@ export function unqualifyOwnNamespaces(lines: readonly string[], fns: readonly F
       if (callerNs && namesEnclosingNamespace(callerNs, path)) continue;
       if (member && memberNames.has(bare)) continue;
       const where = [...(declaredIn.get(bare) ?? [])];
-      if (where.length > 0 && !where.some((d) => d === path || d.endsWith(`::${path}`))) continue;
+      if (where.length > 0 && !where.every((d) => d === path || d.endsWith(`::${path}`))) continue;
       if (fn.calls.some((c) => c.name === bare && sameArguments(c, call))) { fn.calls.splice(i, 1); continue; }
       call.name = bare;
-      call.namespaceQualified = true;
+      call.namespaceQualified = path;
       delete call.receiverType;
     }
   }

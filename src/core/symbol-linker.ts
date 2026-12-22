@@ -2265,7 +2265,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
+  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2277,6 +2277,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
     const generics = typeParametersOf(fn, owner, flags?.ranked, outerNames);
+    const declaredIn = owner ? undefined : fn.namespace ?? fn.scopeNamespace;
+    const namespace = declaredIn && ctx ? withoutInlineNamespaces(ctx, analysisAt.get(file)?.language ?? "", declaredIn) : declaredIn;
     const key = `${file}\u0000${name}`;
     let list = overloads.get(key);
     if (!list) overloads.set(key, (list = []));
@@ -2291,6 +2293,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(labelled ? { labelled: true as const } : {}),
       ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
       ...(owner && fn.classLevel ? { classLevel: true as const } : {}),
+      ...(namespace ? { namespace } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
       ...(fn.deducingArgCount ? { deducingArgCount: fn.deducingArgCount } : {}),
@@ -2417,12 +2420,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       sites = new Map();
       const uncounted = new Set<string>();
       uncountedOf.set(file, uncounted);
+      const scopes = new Map<string, CallInfo | null>();
+      writtenScopesOf.set(file, scopes);
       const a = analysisAt.get(file);
       const record = (declared: FunctionInfo, cls: ClassInfo | null): void => {
         let fn: FunctionInfo | undefined;
         let inBlocks: boolean | undefined;
         for (const call of declared.calls) {
           const key = `${call.line}\u0000${call.name}`;
+          const scope = call.read ? undefined : scopes.get(key);
+          if (scope === undefined && !call.read) scopes.set(key, call);
+          else if (scope && (scope.receiverType !== call.receiverType || scope.globalScope !== call.globalScope || scope.namespaceQualified !== call.namespaceQualified)) scopes.set(key, null);
           if (call.argCount === undefined) {
             // A member read that runs a getter passes nothing to count: it is no call the reading could not read.
             if (!call.read) uncounted.add(key);
@@ -2467,6 +2475,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** Per file, `${line}\0${callName}` of the calls stating no argument count (filled with `sitesOf`). */
   const uncountedOf = new Map<string, Set<string>>();
+  /** Per file, a call by `${line}\0${callName}` for the scope every call of that name on the line writes, null where they write different ones (`rank(x) + ::rank(x)`); filled with `sitesOf`. */
+  const writtenScopesOf = new Map<string, Map<string, CallInfo | null>>();
   /**
    * The tie of every overload in `list`, for a call of the link's name on its line whose arguments the reading could not
    * count (a pack expansion, a macro's arguments) and that no counted call of the name shares, where the caller's language
@@ -3268,6 +3278,27 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (choice && "line" in choice) return at(choice.line);
     return !!choice && "tie" in choice && choice.lines.every(at);
   };
+  /**
+   * The overloads a call written through a namespace (`league::rank(x)`) can mean, where the file declares namesakes in
+   * several namespaces: those of the namespace the link rests in, unless only others fit the path as written; of a call
+   * naming the global scope (`::rank(x)`), those in no namespace. Undefined where the call names no scope, calls of the
+   * name on its line write different ones, or the group holds one namespace.
+   */
+  const throughWrittenNamespace = (link: SymbolLink, list: Overload[]): Overload[] | undefined => {
+    if (link.targetSymbol.includes(".") || !list.some((o) => o.namespace !== list[0]!.namespace)) return undefined;
+    sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const call = writtenScopesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`);
+    if (!call) return undefined;
+    const path = call.namespaceQualified ?? (writtenThroughNamespace(call, link.targetSymbol) ? call.receiverType!.replace(/^::/, "") : undefined);
+    let kept: Overload[];
+    if (call.globalScope) kept = list.filter((o) => !o.namespace);
+    else if (path) {
+      const fits = (o: Overload): boolean => o.namespace === path || !!o.namespace?.endsWith(`::${path}`);
+      const reached = list.find((o) => o.line === link.targetLine);
+      kept = reached && (fits(reached) || !list.some(fits)) ? list.filter((o) => o.namespace === reached.namespace) : list.filter(fits);
+    } else return undefined;
+    return kept.length > 0 && kept.length < list.length ? kept : undefined;
+  };
   const visit = (link: SymbolLink): void => {
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
     const scoped = scopeBound.size > 0 && scopeBound.has(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
@@ -3296,6 +3327,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return ix;
       }) : null;
       if (twin && reached && twin.line === reached[0] && twin.endLine === reached[1]) list = list.filter((o) => !o.span || (o.span[0] === reached[0] && o.span[1] === reached[1]));
+    }
+    // Functions of two namespaces are no overloads of each other for a call that writes the scope it means.
+    if (list && list.length > 1) {
+      const named = throughWrittenNamespace(link, list);
+      if (named) {
+        list = named;
+        if (!scoped && !list.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...list.map((o) => o.line));
+        touched.add(link);
+      }
     }
     // A class-level member and an instance one of its name (a Kotlin companion's `create` beside the class's own) are no
     // overloads of each other: the call's side chooses among its own side's alone (`callSide`). The link names a line of a
@@ -4912,6 +4952,8 @@ interface LinkMemos {
   globalFunctionNames?: Map<string, Set<string>>;
   /** `usingTarget` per using-declaration (null: it names nothing). */
   usingTargets?: Map<ImportInfo, { file: string; def: SymbolDef } | null>;
+  /** The functions a file keeps to itself (`static`, an anonymous namespace's) by `${file}\0${namespaceKey}` (`namespacedFunction`). */
+  fileLocalFunctions?: Map<string, Array<{ file: string; def: SymbolDef }>>;
   /** `qualifiedTypeRef`: per declaring file and package, each directory's matching depth with the file's imports of that package. */
   qualifiedTails?: Map<string, Map<string, number>>;
   /** Classes named by their namespace path (`club::Player`), by last name: built on first use. */
@@ -9730,13 +9772,13 @@ function namesMethod(link: SymbolLink): boolean {
   return path.length > 1 && path.at(-1) !== path.at(-2);
 }
 
-/** Whether a link's target is a function declared at global scope: in no class and in no namespace. */
+/** Whether a link's target is a function declared at global scope: in no class and in no namespace, an anonymous one inside a named one included. */
 function declaredGlobally(ctx: LinkContext, link: SymbolLink): boolean {
   if (link.targetSymbol.includes(".") || link.targetSymbol.includes("::")) return false;
   const target = ctx.analysisAt.get(link.targetFile);
   const fn = target?.functions.find((f) => f.line === link.targetLine && !f.name.includes("."));
   if (!fn) return false;
-  return !(fn.namespace ?? target!.declaredNamespace);
+  return !(fn.namespace ?? fn.scopeNamespace ?? target!.declaredNamespace);
 }
 
 /**
@@ -10016,9 +10058,16 @@ function resolveCallUnscoped(
     link = asNew && asNew.strategy === "constructor" ? { ...asNew, callName: call.name } : null;
   }
   // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
-  if (link && call.globalScope && !declaredGlobally(ctx, link)) link = null;
-  // `detail::rank(…)` read back to `rank` (`CallInfo.namespaceQualified`): a namespace lookup finds no class member.
+  // The symbol index holds one definition per name: where that is a namespace's, the global one of the same file is meant.
+  if (link && call.globalScope && !declaredGlobally(ctx, link)) {
+    const at: SymbolLink = link;
+    const global = at.targetSymbol === call.name ? ctx.analysisAt.get(at.targetFile)?.functions.find((f) => f.name === call.name && declaredGlobally(ctx, { ...at, targetLine: f.line })) : undefined;
+    link = global ? { ...at, targetLine: global.line } : null;
+  }
+  // `detail::rank(…)` read back to `rank` (`CallInfo.namespaceQualified`): a namespace lookup finds no class member, and
+  // no global function where the namespace has its own.
   if (link && call.namespaceQualified && namesMethod(link)) link = null;
+  if (link && call.namespaceQualified && declaredGlobally(ctx, link)) link = namespacesOwnFunction(ctx, analysis, link, call, call.namespaceQualified);
   if (link && call.jump) link = { ...link, jump: true };
   // A member chain run through `.call` / `.apply` (`CallInfo.throughVerb`) names a value whose owner the site does not
   // state: no namesake by leaf alone, and, below the factory's own member (`result.value`), no factory that merely built
@@ -11242,8 +11291,9 @@ function resolveCallToDefinitionBody(
   // ── Strategy 6a′: a function named through its namespace (C++ `league::util::to_hex(x)`) ──
   if (!def && call.kind === "internal" && hasFunctionNamespaces(ctx, analysis.language)) {
     const fn = functionThroughNamespace(ctx, analysis, sourceSymbol, call, leafName, isQualified);
-    if (fn && !(fn.file === sourceFile && fn.def.name === sourceSymbol)) {
-      return mkLink(fn.file, fn.def.name, fn.def.line, fn.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
+    // A wrapper calling its namesake of another namespace (`league::rank` in `rank`) is no call of itself.
+    if (fn && !(fn.file === sourceFile && fn.def.name === sourceSymbol && !(isQualified && inAnotherNamespace(ctx, analysis, sourceSymbol, fn)))) {
+      return mkLink(fn.file, fn.def.name, fn.def.line, fn.file === sourceFile && !fn.contested ? "EXTRACTED" : "INFERRED", "direct");
     }
   }
   // …else a class of that namespace constructed (`league::Club(3)`), also where no function of the language has a namespace.
@@ -12405,11 +12455,14 @@ function defaultBinding(imp: { isDefault: boolean; specifiers: readonly string[]
   return (imp.isDefault && imp.specifiers[0] === local) || ownValue(imp.aliases, local) === "default";
 }
 
+/** A function a namespace lookup names; `contested` where definitions of other files take the call as well (`acceptingOverload`). */
+type NamespacedHit = { file: string; def: SymbolDef; contested?: true };
+
 /**
  * The one free function a namespace-qualified name (`App\Support\money`)
  * names, among files of the caller's language that declare namespaces —
  * candidates tried in order, the first that names any decides; two
- * definitions of one name decide nothing.
+ * definitions of one name decide nothing, unless they are overloads `call` tells apart.
  */
 function namespacedFunction(
   ctx: LinkContext,
@@ -12417,19 +12470,31 @@ function namespacedFunction(
   candidates: readonly string[],
   /** Where a candidate has no definition, a using-declaration introducing it counts (nearest candidate first, as the compiler looks up). */
   withReexports = false,
-): { file: string; def: SymbolDef } | null {
+  /** The call naming it: its argument count tells overloads defined in several files apart, and its own file's `static` functions count. */
+  call?: CallInfo,
+): NamespacedHit | null {
   if (!ctx.namespacedFunctions) {
     const index = new Map<string, Array<{ file: string; def: SymbolDef }>>();
+    const fileLocal = (ctx.memos.fileLocalFunctions = new Map<string, Array<{ file: string; def: SymbolDef }>>());
     const languages = new Set(ctx.analyses.filter((a) => a.declaredNamespace || a.functions.some((f) => f.namespace)).map((a) => a.language));
     for (const a of ctx.analyses) {
       if (!languages.has(a.language)) continue;
       const symbols = ctx.symbolIndex.get(a.filePath);
       for (const fn of a.functions) {
         if (fn.name === "<setup>" || fn.name.includes(".")) continue;
-        // A function the language keeps to its file (C `static`) is not reached from another by its name.
-        if (fn.namespace && fn.isExported === false) continue;
         const def = symbols?.get(fn.name);
         if (!def) continue;
+        // A function the language keeps to its file (C `static`, an anonymous namespace's) is not reached from another by
+        // its name: only a call of its own file finds it.
+        const local = fn.namespace ? fn.isExported === false : !!fn.scopeNamespace;
+        if (local) {
+          const at = `${a.filePath}\0${namespaceKey(`${fn.namespace ?? fn.scopeNamespace}\\${fn.name}`, a.language)}`;
+          const list = fileLocal.get(at);
+          const hit = { file: a.filePath, def: def.line !== fn.line ? { ...def, line: fn.line, endLine: fn.endLine } : def };
+          if (list) list.push(hit);
+          else fileLocal.set(at, [hit]);
+        }
+        if (local && fn.namespace) continue;
         const ns = fn.namespace ?? a.declaredNamespace;
         const key = `${a.language}\0${namespaceKey(ns ? `${ns}\\${fn.name}` : fn.name, a.language)}`;
         // The symbol index holds one definition per name: a namesake in another namespace of the same file is this one's own lines.
@@ -12448,8 +12513,10 @@ function namespacedFunction(
   }
   for (const c of candidates) {
     const key = `${analysis.language}\0${namespaceKey(c, analysis.language)}`;
-    const hits = ctx.namespacedFunctions.get(key);
-    if (hits) return hits.length === 1 ? hits[0]! : oneFileOverloads(ctx, hits);
+    const shared = ctx.namespacedFunctions.get(key);
+    const local = call ? ctx.memos.fileLocalFunctions?.get(`${analysis.filePath}\0${namespaceKey(c, analysis.language)}`) : undefined;
+    const hits = local && shared ? [...shared, ...local] : local ?? shared;
+    if (hits) return hits.length === 1 ? hits[0]! : oneFileOverloads(ctx, hits) ?? (call ? acceptingOverload(ctx, analysis, hits, call) : null);
     if (withReexports) {
       const through = reexportedFunction(ctx, analysis, key);
       if (through !== undefined) return through;
@@ -12487,6 +12554,38 @@ function oneFileOverloads(ctx: LinkContext, hits: ReadonlyArray<{ file: string; 
   if (hits.some((h) => h.file !== file)) return null;
   const indexed = ctx.symbolIndex.get(file)?.get(hits[0]!.def.name);
   return hits.find((h) => h.def === indexed) ?? hits[0]!;
+}
+
+/**
+ * The one of several files' definitions of a namespace-qualified name that takes the call's exact argument count
+ * (`league::rank(x)` with `rank(int)` in one header and `rank(int, int)` in another; several of one file are its
+ * overloads). Where definitions of several files take it, the caller's own file's is taken, as for a bare name, but not
+ * as a certainty (`contested`). Null where no own one does, where the count is unknown or read off a macro's tokens, or
+ * where the language has no overloads.
+ */
+function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: ReadonlyArray<{ file: string; def: SymbolDef }>, call: CallInfo): NamespacedHit | null {
+  if (call.argCount === undefined || call.argCountApproximate || pluginFor(analysis.language)?.calls?.noOverloads) return null;
+  const accepting = hits.filter((h) => {
+    const fn = functionAt(ctx, h);
+    return !!fn && acceptsCount(fn, call.argCount);
+  });
+  if (accepting.length === 0) return null;
+  const one = oneFileOverloads(ctx, accepting);
+  if (one) return one;
+  const own = accepting.filter((h) => h.file === analysis.filePath);
+  return own.length > 0 ? { ...oneFileOverloads(ctx, own)!, contested: true } : null;
+}
+
+/** The free function a definition names, by its line. */
+function functionAt(ctx: LinkContext, hit: { file: string; def: SymbolDef }): FunctionInfo | undefined {
+  return ctx.analysisAt.get(hit.file)?.functions.find((f) => f.name === hit.def.name && f.line === hit.def.line);
+}
+
+/** Whether a function sits in a namespace other than its namesake `sourceSymbol`'s, the caller. */
+function inAnotherNamespace(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, hit: { file: string; def: SymbolDef }): boolean {
+  const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  const target = functionAt(ctx, hit);
+  return !!caller && !!target && (caller.namespace ?? caller.scopeNamespace) !== (target.namespace ?? target.scopeNamespace);
 }
 
 /**
@@ -12775,7 +12874,7 @@ function functionThroughNamespace(
   call: CallInfo,
   leafName: string,
   isQualified: boolean,
-): { file: string; def: SymbolDef } | null {
+): NamespacedHit | null {
   const callerNs = callerNamespace(ctx, analysis, sourceSymbol);
   const outward = (path: string): string[] => outwardNames(callerNs, path);
   if (isQualified) {
@@ -12792,14 +12891,14 @@ function functionThroughNamespace(
       if (inLibraryNamespace(analysis.language, aliased.path)) return null;
       // `qualified` runs from the caller's namespace (depth length − 1) out to the global one (depth 0).
       const hiding = qualified.slice(0, Math.max(0, qualified.length - 1 - aliased.depth));
-      return namespacedFunction(ctx, analysis, [...hiding, `${aliased.path}::${leafName}`], true);
+      return namespacedFunction(ctx, analysis, [...hiding, `${aliased.path}::${leafName}`], true, call);
     }
     // `using league::club;` then `club::dup(fd)`: the head names what the declaration introduces, so the path also
     // runs from the declaration's own path (last, as the nearer scopes look first).
     const [head, ...rest] = path.split("::");
     const headDeclared = namespaceImports(ctx, analysis).declared.get(head!);
     if (headDeclared && !headDeclared.declaredIn) qualified.push([headDeclared.source.replace(/^::/, ""), ...rest, leafName].join("::"));
-    return namespacedFunction(ctx, analysis, qualified, true);
+    return namespacedFunction(ctx, analysis, qualified, true, call);
   }
   // `using namespace league::util;`: an import naming a namespace, not a file.
   const { directives, declared } = namespaceImports(ctx, analysis);
@@ -12808,6 +12907,21 @@ function functionThroughNamespace(
   if (declaredImport) return declaredImport.declaredIn ? usingTarget(ctx, analysis, declaredImport) : namespacedFunction(ctx, analysis, [declaredImport.source.replace(/^::/, "")]);
   const candidates = [...(callerNs ? outward(leafName).slice(0, -1) : []), ...directives.map((d) => `${d.source}::${leafName}`)];
   return candidates.length > 0 ? namespacedFunction(ctx, analysis, candidates, true) : null;
+}
+
+/**
+ * What a call read back to its bare name (`league::rank(x)`, `path` the `league` it wrote) links where that name found
+ * the global function `link`: the function the project declares in the namespace, nothing where it declares several no
+ * argument count tells apart, and `link` itself where it declares none. The global one may then be the namespace's
+ * after all: a `using ::rank;`, an include inside the namespace, a C definition of its prototype or a macro opening it
+ * all read as global.
+ */
+function namespacesOwnFunction(ctx: LinkContext, analysis: FileAnalysis, link: SymbolLink, call: CallInfo, path: string): SymbolLink | null {
+  const written = { ...call, name: `${path.split("::").at(-1)}.${call.name}`, receiverType: path };
+  const own = functionThroughNamespace(ctx, analysis, link.sourceSymbol, written, call.name, true);
+  if (own) return own.file === link.targetFile && own.def.line === link.targetLine ? link : { ...link, targetFile: own.file, targetSymbol: own.def.name, targetLine: own.def.line, confidence: "INFERRED", strategy: "direct", relation: relationForStrategy("direct") };
+  const names = outwardNames(callerNamespace(ctx, analysis, link.sourceSymbol), `${path}::${call.name}`);
+  return names.some((n) => ctx.namespacedFunctions?.has(`${analysis.language}\0${namespaceKey(n, analysis.language)}`)) ? null : link;
 }
 
 /**

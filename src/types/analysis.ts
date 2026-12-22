@@ -1522,10 +1522,11 @@ export interface CallInfo {
   /** C/C++ `::bind(…)`: the call names the global namespace's function; a class or namespace member of the name is never its target. */
   globalScope?: true;
   /**
-   * C/C++ `detail::rank(…)` read back to its bare name because the file opens `detail`: a name looked up through a
-   * namespace finds no class member, so a method of that name is never its target (a construction still is).
+   * C/C++ `detail::rank(…)` read back to its bare name because the file opens `detail`: the path written (`detail`). A
+   * name looked up through a namespace finds no class member (a construction still is its target), and no global
+   * function where the project declares one of that name in the namespace.
    */
-  namespaceQualified?: true;
+  namespaceQualified?: string;
   /**
    * The front end states this bare call can only be a member of the enclosing type (a language that writes a member call
    * without a receiver: Swift, Dart, Scala, Ruby). Set on a bare call named like stdlib noise (`delete(…)`, `format(…)`),
