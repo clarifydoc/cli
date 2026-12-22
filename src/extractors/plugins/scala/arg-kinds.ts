@@ -1,10 +1,14 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { CallArguments } from "../shared/regex-base.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
+import { codeOf } from "../shared/code-lines.js";
+import { escapeRegex } from "../shared/path-utils.js";
+import { argumentChain, generatorChain } from "./value-chains.js";
 
 /**
  * What a Scala call passes (`CallInfo.argCount` / `argKinds` / `argLists`) and how a declared type folds to the key the overload
- * chooser compares it with (`calls.overloadTypeKey`). One look at each argument's node type, never a walk.
+ * chooser compares it with (`calls.overloadTypeKey`). One look at each argument's node type, never a walk into it; what binds
+ * a variable is looked for among the nodes around the call.
  */
 
 /** A spread argument (`xs: _*`, Scala 3 `xs*`): the kind only a repeated parameter takes (`SPREAD_KIND` in core's overload-args.ts). */
@@ -61,15 +65,26 @@ export function scalaResultNeverApplied(type: string): boolean {
 
 /**
  * An argument written as a member access or a call chain (`c.id`, `club.name()`, `league.find(id).club`), as `.` and its text:
- * the linker types it by the field's or the method's declared result. Null where the text is no plain chain from a name
- * (a block, a lambda, an operator, a chain on a literal), or too long to be one.
+ * the linker types it by the field's or the method's declared result. A chain that hands on a block or a lambda, or is too
+ * long to keep as written, states its calls with empty lists (`emptiedChain`). Null where the text is no chain from a name
+ * (an operator, a chain on a literal).
  */
 function chainKind(arg: TSNode): string | null {
   let root: TSNode | null = arg;
   while (root && (root.type === "field_expression" || root.type === "call_expression")) root = root.childForFieldName(root.type === "field_expression" ? "value" : "function");
   if (!root || (root.type !== "identifier" && root.type !== "this")) return null;
   const text = arg.text.replace(/\s+/g, " ");
-  return text.length > 160 || /[{}]|=>/.test(text) ? null : `.${text}`;
+  return text.length > 160 || /[{}]|=>/.test(text) ? emptiedChain(arg) : `.${text}`;
+}
+
+/** The longest argument read as a chain with empty lists (characters). */
+const MAX_ARGUMENT_TEXT = 4000;
+
+/** `RClub.find(id).map(c => c.name)` or a for-comprehension as `.RClub.find().map()`, `argumentChain`'s reading; null for anything else. */
+function emptiedChain(arg: TSNode): string | null {
+  const text = arg.text;
+  const chain = text.length > MAX_ARGUMENT_TEXT ? null : argumentChain(text.split("\n").map(codeOf).join("\n"));
+  return chain && `.${chain}`;
 }
 
 /** The standard collections whose `Name(…)` is a `Name`: the kind is that type's own, so it fits a parameter `keys: List[K]` exactly. */
@@ -98,6 +113,7 @@ function argKind(arg: TSNode): string {
     case "null_literal": return "null";
     case "identifier": return arg.text === "None" ? "Option" : `@${arg.text}`;
     case "field_expression": return chainKind(arg) ?? "?";
+    case "for_expression": return emptiedChain(arg) ?? "?";
     case "call_expression": {
       const fn = arg.childForFieldName("function");
       if (!fn) return "?";
@@ -125,10 +141,10 @@ function argKind(arg: TSNode): string {
   }
 }
 
-/** What a block may hold alone and hand over as it is: a lambda, a literal, a variable. */
+/** What a block may hold alone and hand over as it is: a lambda, a literal, a variable, a for-comprehension. */
 const BLOCK_VALUES: ReadonlySet<string> = new Set([
   "lambda_expression", "identifier", "string", "interpolated_string_expression", "integer_literal", "floating_point_literal",
-  "boolean_literal", "character_literal", "null_literal",
+  "boolean_literal", "character_literal", "null_literal", "for_expression",
 ]);
 
 /**
@@ -194,7 +210,88 @@ export function scalaCallArguments(call: TSNode): CallArguments | undefined {
       last = list;
     }
   }
-  return { argCount: kinds.length, ...(lists > 1 || context ? { lists } : {}), ...(last && mayBeContext(last) ? { passesContext: true as const } : {}), ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...scopeOf(call, kinds) };
+  const rebound = reboundArguments(call, kinds);
+  return { argCount: kinds.length, ...(lists > 1 || context ? { lists } : {}), ...(last && mayBeContext(last) ? { passesContext: true as const } : {}), ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(rebound.length > 0 ? { rebound } : {}), ...scopeOf(call, kinds) };
+}
+
+/**
+ * The name a variable or chain kind reads its value from: its head, or the head of the chain a lambda in it returns
+ * (`rest.traverse(=>RClub.remove())`: what `rest` is does not matter to a library's `traverse`).
+ */
+function valueNames(kind: string): string[] {
+  if (!/^[@.]/.test(kind)) return [];
+  const names = [...kind.matchAll(kind.includes("=>") ? /=>([a-z_]\w*)/g : /^[@.]([a-z_]\w*)/g)].map((m) => m[1]!);
+  return names.filter((n) => n !== "this");
+}
+
+/** How much of a binder's body is looked through for a `val` that binds the name again (characters). */
+const MAX_REBOUND_TEXT = 4000;
+
+/**
+ * The arguments whose variable something between the call and its `def` binds, other than a `val` or a generator the def's
+ * `localTypes` state (`CallInfo.reboundArgs`): a lambda's parameter, a `case` pattern, a generator over a value. The innermost
+ * binder decides.
+ */
+function reboundArguments(call: TSNode, kinds: readonly string[]): number[] {
+  const open = new Set(kinds.flatMap(valueNames));
+  if (open.size === 0) return [];
+  const rebound = new Set<string>();
+  const generated = new Set<string>();
+  for (let inner = call, node = call.parent; node && open.size > 0; inner = node, node = node.parent) {
+    if (node.type === "function_definition") {
+      // A parameter is read before the locals, so it would answer for a generator of its name.
+      const params = node.childForFieldName("parameters")?.text ?? "";
+      for (const name of generated) if (binds(params, name)) rebound.add(name);
+      break;
+    }
+    if (node.type === "template_body") break;
+    if (node.type === "for_expression") {
+      // The field also holds the brackets around them.
+      const list = node.namedChildren.find((c) => c?.type === "enumerators") ?? null;
+      for (let i = (list?.namedChildCount ?? 0) - 1; i >= 0; i--) {
+        const one = list!.namedChild(i)!;
+        // Those written after the call, and the one it stands in, bind nothing it sees.
+        if (one.endIndex > call.startIndex) continue;
+        const pattern = one.namedChild(0)?.text ?? "";
+        for (const name of open) {
+          if (!binds(pattern, name)) continue;
+          open.delete(name);
+          (statedGenerator(node, list!, i) ? generated : rebound).add(name);
+        }
+      }
+      continue;
+    }
+    const pattern = node.type === "lambda_expression" ? node.childForFieldName("parameters") : node.type === "case_clause" ? node.childForFieldName("pattern") : null;
+    if (!pattern || pattern.id === inner.id) continue;
+    for (const name of open) {
+      if (!binds(pattern.text, name)) continue;
+      open.delete(name);
+      const length = call.startIndex - node.startIndex;
+      const again = length <= MAX_REBOUND_TEXT && new RegExp(`\\b(?:val|var)\\s+${escapeRegex(name)}\\b`).test(node.text.slice(0, length));
+      if (!again) rebound.add(name);
+    }
+  }
+  return kinds.flatMap((k, i) => (valueNames(k).some((n) => rebound.has(n)) ? [i] : []));
+}
+
+/** Whether a pattern or a parameter list binds `name`: written in it as a name of its own, no member, named type or stable identifier. */
+function binds(pattern: string, name: string): boolean {
+  return pattern.includes(name) && new RegExp(`(?<![\\w$.\`])${escapeRegex(name)}(?![\\w$.\`(])`).test(pattern);
+}
+
+/** Whether `extractScalaLocalTypes` states the local the comprehension's generator `at` binds: first on its line, over one call. */
+function statedGenerator(comprehension: TSNode, list: TSNode, at: number): boolean {
+  const one = list.namedChild(at)!;
+  const head = /^[a-z]\w*\s*<-/.exec(one.text);
+  if (!head) return false;
+  const row = one.startPosition.row;
+  if (at > 0 && list.namedChild(at - 1)!.endPosition.row === row) return false;
+  if (comprehension.startPosition.row === row) {
+    let around = comprehension.parent;
+    while (around && around.startIndex === comprehension.startIndex) around = around.parent;
+    if (around?.startPosition.row === row) return false;
+  }
+  return generatorChain(one.text.slice(head[0].length).split("\n").map(codeOf).join("\n")) !== null;
 }
 
 /** The `case` clause a call with a variable or member-access argument sits in, as a scope: each clause of a handler binds its own `res`. */

@@ -107,6 +107,8 @@ interface SymbolDef {
   reexport?: boolean;
   /** A method of the class object (`FunctionInfo.classLevel`), every definition of the name being one. */
   classLevel?: true;
+  /** Every definition of the name is written in the type's companion (`ClassInfo.companionObject`): no value of the type reaches it. */
+  companionOnly?: true;
   /** `FunctionInfo.returnsInstance`: its `self` return is an instance of the receiver's class. */
   returnsInstance?: true;
   /** Every definition of the name is an explicit interface implementation (`FunctionInfo.explicitInterface`): no class-typed receiver reaches it. */
@@ -1587,6 +1589,8 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     ...(!prev ? { first: overloadEntry(method) } : {}),
     ...(prev ? { overloads: addOverload(prev, method) } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
+    // A member of an instance the companion builds (Scala's implicit `new Monad[Task] { def flatMap … }`) does serve a value of the type.
+    ...(cls.companionObject && !method.localTo && (!prev || prev.companionOnly) ? { companionOnly: true as const } : {}),
     ...(method.returnsInstance && (!prev || prev.returnsInstance) ? { returnsInstance: true as const } : {}),
   };
   defs.set(key, def);
@@ -2437,7 +2441,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             continue;
           }
           const had = sites!.get(key) ?? sites!.set(key, []).get(key)!;
-          const same = (h: Site) => h.call.argCount === call.argCount && h.call.argLists === call.argLists && h.call.passesContext === call.passesContext && h.call.argKinds?.join() === call.argKinds?.join() && h.call.templateArgs?.join() === call.templateArgs?.join()
+          const same = (h: Site) => h.call.argCount === call.argCount && h.call.argLists === call.argLists && h.call.passesContext === call.passesContext && h.call.argKinds?.join() === call.argKinds?.join() && h.call.reboundArgs?.join() === call.reboundArgs?.join() && h.call.templateArgs?.join() === call.templateArgs?.join()
             && h.call.argLabels?.join() === call.argLabels?.join() && h.call.trailingClosure === call.trailingClosure;
           fn ??= ctx && a ? calledTemplateView(ctx, a, cls ? `${cls.name}.${declared.name}` : declared.name, declared) : declared;
           if (had.some(same)) continue;
@@ -2614,13 +2618,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const keyOf = (t: string): string => keyIn(typeKey, site.file, t, ranked, site.fn);
     // A route's body is typed in the scope of the callable around it.
     const typed = site.typing ? { ...link, sourceSymbol: site.typing } : link;
-    return (site.call.argKinds ?? []).map((k) => {
-      // A chain headed by a name the route itself binds is typed by the callable's flat list, which may be another case's: unknown.
-      if (k.startsWith(".")) return ctx && !site.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
+    return (site.call.argKinds ?? []).map((k, i) => {
+      if (site.call.reboundArgs?.includes(i)) return "?";
+      // A chain headed by a name the route itself binds would be typed by the callable's flat list, which may be another
+      // case's: `argumentChainKind` alone reads it, from the site's own locals.
+      if (k.startsWith(".")) {
+        const known = ctx && !site.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
+        return known === "?" && ctx ? argumentChainKind(k.slice(1), site, typed, ctx, keyOf) : known;
+      }
       if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
       if (!k.startsWith("@")) return k;
       const declared = variableKind(k.slice(1), site, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file), true);
-      const initialized = declared === "?" && ctx ? initializedKind(k.slice(1), site, typed, ctx, keyOf, !!site.typing) : declared;
+      let initialized = declared === "?" && ctx ? initializedKind(k.slice(1), site, typed, ctx, keyOf, !!site.typing) : declared;
+      if (initialized === "?" && ctx && site.fn.localTypes?.some((l) => l.name === k.slice(1) && l.from)) initialized = argumentChainKind(k.slice(1), site, typed, ctx, keyOf);
       // A name nothing in the function declares that the file states as a string constant (`constexpr char kAnthem[] = "…"`,
       // `#define ANTHEM "…"`): a string, as its literal would be.
       return initialized === "?" && fileStringConstant(site.file, k.slice(1)) ? "string" : initialized;
@@ -3743,19 +3753,140 @@ function memberKindAt(chain: ChainSegment[], consumer: string, analysis: FileAna
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
 }
 
+/** What `argumentChainKind` reads a call site by; `routeNames` are the names a route's own body binds. */
+type ArgumentSite = { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo; routeNames?: ReadonlySet<string> };
+
+/** A type argument that names no type: a wildcard (`_`, `_ <: Club`, `? extends Club`). */
+const WILDCARD_TYPE = /^[_?](?!\w)/;
+
+/** How many locals and hops an argument's type is followed through. */
+const MAX_ARGUMENT_HOPS = 12;
+
+/**
+ * The key of an argument, a variable or a chain, the other readings leave unknown: typed hop by hop as declared, so it may
+ * end in a library type (`ConnectionIO[Club]`), pass a library member the plugin states the result of
+ * (`calls.libraryMemberResult`), read a parameterless getter, and bind a class's type parameter by the type arguments its
+ * receiver is declared with (`Attached[Update].value`, declared `R`, is an `Update`). `?` where a hop states nothing or the
+ * type is a placeholder.
+ */
+function argumentChainKind(text: string, site: ArgumentSite, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+  const analysis = ctx.analysisAt.get(link.sourceFile);
+  const chain = analysis ? receiverChainOf(`${text}.x`, analysis.language) : null;
+  if (!analysis || !chain) return "?";
+  const outer = ctx.callAt;
+  ctx.callAt = { file: link.sourceFile, symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
+  try {
+    const declared = argumentType(chain, site, analysis, link, ctx, 0);
+    return declared && !DYNAMIC_TYPES.has(declared.type) ? typeKey(declared.type) : "?";
+  } finally {
+    ctx.callAt = outer;
+  }
+}
+
+/** The declared type of an argument chain, as written, with the file it is written in; never a type parameter (`argumentChainKind`). */
+function argumentType(chain: readonly ChainSegment[], site: ArgumentSite, analysis: FileAnalysis, link: SymbolLink, ctx: LinkContext, depth: number): DeclaredType | null {
+  if (chain.length === 0 || depth > MAX_ARGUMENT_HOPS || chain.some((s) => s.ctor || s.index)) return null;
+  const last = chain[chain.length - 1]!;
+  const head = chain[0]!;
+  if (chain.length === 1 && !last.call) return variableType(last.name, site, analysis, link, ctx, depth);
+  // A name the route binds is another case's in the callable's flat list, which the shared readings go by.
+  const known = !head.call && site.routeNames?.has(head.name) ? null
+    : chainDeclaredType(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", [...chain], 0) ?? classCallDeclaredType(ctx, analysis, link.sourceFile, chain);
+  if (known?.typeParameters?.includes(typeHeadName(known.type))) return null;
+  if (known && !declaredTypeParameter(ctx, known.file, known.type)) return known;
+  if (chain.length === 1) return null;
+  const owner = argumentType(chain.slice(0, -1), site, analysis, link, ctx, depth + 1);
+  // What a lambda handed to the member returns, where the plugin states it (`ids.traverse(=>RClub.remove())`).
+  const lambda = last.call && last.args?.startsWith("=>") ? receiverChainOf(`${last.args.slice(2)}.x`, analysis.language) : null;
+  if (!lambda) return owner ? memberDeclaredType(owner, last, ctx) : null;
+  if (owner ? projectPoint(owner, ctx) : projectDeclaresMethod(ctx, last.name)) return owner ? memberDeclaredType(owner, last, ctx) : null;
+  const handed = argumentType(lambda, site, analysis, link, ctx, depth + 1);
+  const type = handed ? pluginFor(analysis.language)?.calls?.libraryMemberResult?.(owner?.type ?? "", last.name, handed.type) : null;
+  return type ? { type, file: handed!.file } : null;
+}
+
+/** Whether a class of the project declares a method of the name, one of an instance built in place (`FunctionInfo.localTo`) aside. */
+function projectDeclaresMethod(ctx: LinkContext, name: string): boolean {
+  const memo = (ctx.memos.declaredMethodName ??= new Map());
+  let declared = memo.get(name);
+  if (declared === undefined) memo.set(name, (declared = ctx.analyses.some((a) => methodNamesOf(ctx, a).has(name) && a.classes.some((c) => c.methods.some((m) => m.name === name && !m.localTo)))));
+  return declared;
+}
+
+/** The project class a value declared as `owner` is, null for a library's type. */
+function projectPoint(owner: DeclaredType, ctx: LinkContext): (InjectionPoint & { typeFile: string }) | null {
+  const head = typeHeadName(owner.type);
+  const point = ctx.classFiles.has(head) ? returnedPoint(ctx, owner.type, owner.file, { typeName: "", typeFile: null, consumer: "" }) : null;
+  return point?.typeFile && point.typeName === head ? { ...point, typeFile: point.typeFile } : null;
+}
+
+/** The declared type of a parameter or local of the call's function, or a field of its class: a local stated by a call (`from`), by what that call declares. */
+function variableType(name: string, site: ArgumentSite, analysis: FileAnalysis, link: SymbolLink, ctx: LinkContext, depth: number): DeclaredType | null {
+  const stated = (type: string | null | undefined): DeclaredType | null =>
+    type && !declaredTypeParameter(ctx, link.sourceFile, type) ? { type, file: link.sourceFile } : null;
+  const param = site.fn.params.find((p) => p.name === name && !p.isReceiver);
+  if (param) return stated(param.type);
+  const locals = (site.fn.localTypes ?? []).filter((l) => l.name === name);
+  if (locals.length === 0) return stated(declaredVariableType(name, site, (t) => ctx.classFiles.has(t), inheritedFieldOf(ctx, link.sourceFile)));
+  const first = locals[0]!;
+  if (locals.some((l) => l.type !== first.type || l.from !== first.from || !!l.awaited !== !!first.awaited)) return null;
+  if (first.type) return stated(first.type);
+  if (!first.from || first.element || first.iterator || first.destructured || first.fromIndex !== undefined || first.fromInner || first.calledAs || first.soft) return null;
+  const chain = receiverChainOf(`${first.from}.x`, analysis.language);
+  const declared = chain ? argumentType(chain, site, analysis, link, ctx, depth + 1) : null;
+  if (!declared || !first.awaited) return declared;
+  const { held } = awaitedHeld(ctx, analysis, declared, true);
+  return held && !WILDCARD_TYPE.test(held) && !declaredTypeParameter(ctx, declared.file, held) ? { type: held, file: declared.file } : null;
+}
+
+/** What a member of a value declared as `owner` is declared to be: a project class's field, getter or method, else what the plugin states of a library type's. */
+function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: LinkContext): DeclaredType | null {
+  if (/\[\]\??$|\.\.\.$/.test(owner.type.trim())) return null;
+  const point = projectPoint(owner, ctx);
+  if (!point) {
+    const type = pluginFor((ctx.languageOf.get(owner.file) ?? "") as Language)?.calls?.libraryMemberResult?.(owner.type, member.name);
+    return type ? { type, file: owner.file } : null;
+  }
+  const declared: DeclaredType | null = member.call ? methodDeclaredReturn(ctx, point, member.name) : fieldDeclaredType(ctx, point, member.name) ?? getterDeclaredReturn(ctx, point, member.name);
+  if (!declared || declared.typeParameters?.includes(typeHeadName(declared.type))) return null;
+  if (!declaredTypeParameter(ctx, declared.file, declared.type)) return declared;
+  // A type parameter of the class itself is what the receiver's type argument at its place says; an ancestor's is not bound here.
+  const cls = ctx.analysisAt.get(point.typeFile)?.classes.find((c) => c.name === point.typeName && (c.properties.some((p) => p.name === member.name) || c.methods.some((m) => m.name === member.name)));
+  const at = (cls?.typeParameterNames ?? cls?.typeParameters ?? []).indexOf(declared.type.trim());
+  const bound = at < 0 ? undefined : typeArgumentsOf(owner.type)[at];
+  return bound && /^[A-Za-z_][\w.:]*\s*(?:$|[<[])/.test(bound) && !WILDCARD_TYPE.test(bound) && !declaredTypeParameter(ctx, owner.file, bound) ? { type: bound, file: owner.file } : null;
+}
+
+/** The result a parameterless getter of the point's class declares (`FunctionInfo.getter`), read without a call. */
+function getterDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): DeclaredType | null {
+  const hit = point.typeFile ? findMethodInClass(ctx, point.typeName, point.typeFile, name) : null;
+  const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
+  return hit && owner && routinesAt(owner, hit.symbol).some((r) => r.fn.getter) ? methodDeclaredReturn(ctx, point, name) : null;
+}
+
+/** The type arguments a written type states (`Attached[Update]`, `Box<Club>`), empty for none. */
+function typeArgumentsOf(written: string): string[] {
+  const t = written.trim().replace(/[?!]$/, "");
+  const open = t.search(/[<[]/);
+  return open > 0 && t.endsWith(t[open] === "<" ? ">" : "]") ? splitTopLevel(t.slice(open + 1, -1), { brackets: "()[]<>", quotes: "", trim: true, tail: "keep" }) : [];
+}
+
 /**
  * A call on a project class itself (`Fixtures.find(id)`, a static method or an `object`'s): the result its method
  * declares, as written, with the file of the declaration — also a library type (`Query[Club]`), which the walk from
  * a receiver leaves out. Only where the scope names no value so (the chain walk typed none) and the head is a class
- * name; a member read without parentheses is no call here, and an overloaded name says nothing (`methodDeclaredReturn`).
+ * name; a member read without parentheses is one only where it runs a getter (`RClub.signNew`, `FunctionInfo.getter`),
+ * and an overloaded name says nothing (`methodDeclaredReturn`).
  */
 function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, chain: readonly ChainSegment[]): DeclaredType | null {
   if (chain.length !== 2) return null;
   const [head, last] = chain as [ChainSegment, ChainSegment];
-  if (head.call || head.ctor || !last.call || !/^[A-Z]/.test(head.name)) return null;
+  if (head.call || head.ctor || !/^[A-Z]/.test(head.name)) return null;
   const imported = importedTypeRef(ctx, head.name, sourceFile, analysis.projectId);
   const typeFile = imported ? imported.typeFile : typeFileFor(ctx, head.name, sourceFile, analysis.projectId);
-  return typeFile ? methodDeclaredReturn(ctx, { typeName: imported?.typeName ?? head.name, typeFile }, last.name) : null;
+  if (!typeFile) return null;
+  const point = { typeName: imported?.typeName ?? head.name, typeFile };
+  return last.call ? methodDeclaredReturn(ctx, point, last.name) : getterDeclaredReturn(ctx, point, last.name);
 }
 
 /**
@@ -3868,11 +3999,8 @@ function awaitedHeld(ctx: LinkContext, analysis: FileAnalysis, declared: { type:
  * arguments (which of them a generator binds is the wrapper's own).
  */
 function soleTypeArgument(written: string, isProjectClass: (name: string) => boolean): string | null {
-  const t = written.trim();
-  const open = t.search(/[<[]/);
-  if (open <= 0 || !t.endsWith(t[open] === "<" ? ">" : "]")) return null;
-  if (!isProjectClass(typeHeadName(t))) return null;
-  const args = splitTopLevel(t.slice(open + 1, -1), { brackets: "()[]<>", quotes: "", trim: true, tail: "keep" });
+  if (!isProjectClass(typeHeadName(written))) return null;
+  const args = typeArgumentsOf(written);
   return args.length === 1 ? args[0]! || null : null;
 }
 
@@ -4982,6 +5110,8 @@ interface LinkMemos {
   libraryTypeParts?: Map<string, Array<{ file: string; cls: ClassInfo; methods: FunctionInfo[] }>>;
   /** `companionClasses` results by file and name. */
   companionClasses?: Map<string, ClassInfo[]>;
+  /** `projectDeclaresMethod` answers by method name. */
+  declaredMethodName?: Map<string, boolean>;
   /** Per class (`memberKey`), its properties marked `embedded` (a Go struct's promoted members): built on first ask. */
   embeddedProps?: Map<string, NonNullable<ClassInfo["properties"]>>;
   projectStatic: Map<string, string[]>;
@@ -9435,16 +9565,25 @@ function resolveReadName(
   if (link.relation === "instantiates" && !getter) return link;
   if (link.relation !== "calls") return null;
   const target = ctx.analysisAt.get(link.targetFile);
-  const routine = target && routineAt(target, link.targetSymbol);
+  const declared = target ? routinesAt(target, link.targetSymbol) : [];
+  // `club.label` on a value reaches the class's own member, `Club.label` the companion object's.
+  const path = call.name.split(".");
+  const onObject = path.length > 1 && path[path.length - 2] === link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
+  const sided = path.length > 1 && declared.some((r) => !!r.ofCompanion === onObject) ? declared.filter((r) => !!r.ofCompanion === onObject) : declared;
+  const needsArguments = (r: FunctionInfo): boolean => r.params.some((p) => p.defaultValue === null && !p.optional && !p.variadic && !p.isReceiver);
+  // Of several overloads the read runs the one that needs no argument, whichever the name was indexed under.
+  const runs = sided.map((r) => r.fn).filter((fn) => !needsArguments(fn) && (getter ? !!fn.getter : !!fn.returnType));
+  const run = runs.find((fn) => fn.line === link.targetLine) ?? runs[0];
+  const routine = run ?? declared[0]?.fn;
   // A declared getter runs on the read; a method, a field or a class of that name is a value.
-  if (getter) return routine?.getter ? link : null;
-  if (!routine) return null;
+  if (!routine || (getter && !routine.getter)) return null;
+  if (run) link.targetLine = run.line;
+  if (getter) return link;
   // A property's accessor runs on the read, an indexed one (`property FrontRow index 1 read GetRow`) with its index.
   const leaf = (s: string) => s.slice(s.lastIndexOf(".") + 1).toLowerCase();
   if (leaf(call.name) !== leaf(link.targetSymbol)) return link;
   // Read without its arguments a routine cannot run: one that needs some is handed on (`List.Sort(CompareClubs)`).
-  const needsArguments = routine.params.some((p) => p.defaultValue === null && !p.optional && !p.variadic && !p.isReceiver);
-  return routine.returnType && !needsArguments ? link : { ...link, relation: "passes" };
+  return run ? link : { ...link, relation: "passes" };
 }
 
 /**
@@ -9469,14 +9608,17 @@ function resolveWithSubjectMember(
   return null;
 }
 
-/** The function or method (`Class.method`) `symbol` names in the file; null for a class or anything else. */
-function routineAt(analysis: FileAnalysis, symbol: string): FunctionInfo | null {
-  const fn = analysis.functions.find((f) => f.name === symbol);
-  if (fn) return fn;
+/**
+ * The functions or methods (`Class.method`) `symbol` names in the file: overloads, and those of every class row of the name
+ * (a class and its companion object, a forward declaration and the full class). Empty for a class or anything else.
+ */
+function routinesAt(analysis: FileAnalysis, symbol: string): Array<{ fn: FunctionInfo; /** The companion object's own (`ClassInfo.companionObject`), no member of an instance it builds. */ ofCompanion?: true }> {
+  const functions = analysis.functions.filter((f) => f.name === symbol);
+  if (functions.length > 0) return functions.map((fn) => ({ fn }));
   const dot = symbol.indexOf(".");
-  if (dot <= 0) return null;
-  const cls = analysis.classes.find((c) => c.name === symbol.slice(0, dot));
-  return cls?.methods.find((m) => m.name === symbol.slice(dot + 1)) ?? null;
+  if (dot <= 0) return [];
+  const [owner, name] = [symbol.slice(0, dot), symbol.slice(dot + 1)];
+  return analysis.classes.flatMap((c) => (c.name === owner ? c.methods.filter((m) => m.name === name).map((fn) => ({ fn, ...(c.companionObject && !fn.localTo ? { ofCompanion: true as const } : {}) })) : []));
 }
 
 /**
@@ -9891,7 +10033,7 @@ function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   const isClass = (t: string): boolean => declared.ancestors(t) !== null;
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(file, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
   const kinds = call.argKinds!.map((arg, i) => {
-    if (call.unsureArgs?.includes(i)) return { kind: "?", own: true };
+    if (call.unsureArgs?.includes(i) || call.reboundArgs?.includes(i)) return { kind: "?", own: true };
     if (!arg.startsWith("@")) return { kind: arg, own: true };
     // In an extension the name may be the receiver's member, before the class's field.
     if (callable.params.some((p) => p.isReceiver)) return { kind: "?", own: true };
@@ -14954,7 +15096,7 @@ function getterResult(ctx: LinkContext, point: InjectionPoint, name: string): In
   if (!hit) return null;
   // Only a def the plugin marked a parameterless getter is read without a call; a method or a field of the name is a value.
   const owner = ctx.analysisAt.get(hit.file);
-  if (!owner || !routineAt(owner, hit.symbol)?.getter) return null;
+  if (!owner || !routinesAt(owner, hit.symbol).some((r) => r.fn.getter)) return null;
   return methodResult(ctx, point, name);
 }
 
@@ -14967,7 +15109,7 @@ function beanGetterHit(ctx: LinkContext, language: string | undefined, point: Pi
   for (const getter of getters ?? []) {
     const hit = findMethodInClass(ctx, point.typeName, point.typeFile!, getter);
     const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
-    if (hit && owner && routineAt(owner, hit.symbol)?.params.length === 0) return getter;
+    if (hit && owner && routinesAt(owner, hit.symbol)[0]?.fn.params.length === 0) return getter;
   }
   return null;
 }
@@ -15065,7 +15207,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   const own = atLine.length > 0 ? atLine : written;
   return own.some((call) => call.argKinds!.some((arg, i) => {
     const param = params[i];
-    if (!param?.type || param.variadic) return false;
+    if (!param?.type || param.variadic || call.reboundArgs?.includes(i)) return false;
     const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile)) : arg;
     return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
   }));
@@ -15114,7 +15256,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
   return call.argKinds.some((arg, i) => {
     const param = params[i]!;
-    if (!arg.startsWith("@") || !param.type || !param.typeAsWritten || !calls.misfitCheckedParam!(param.typeAsWritten)) return false;
+    if (!arg.startsWith("@") || call.reboundArgs?.includes(i) || !param.type || !param.typeAsWritten || !calls.misfitCheckedParam!(param.typeAsWritten)) return false;
     const want = typeKey(param.type);
     if (!types.ancestors(want)) return false;
     const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile));
@@ -19992,8 +20134,8 @@ function methodAlongAncestors(
     if (prepended) return prepended;
     const def = symbolIn(ctx, file, `${name}.${method}`);
     // Strictly on one side: an instance never reaches a class-level member (Ruby `def self.x`, a Kotlin
-    // companion's) — look further up —, a class object reaches only those.
-    if (def && (!classLevelOnly || (side === "class" ? !!def.classLevel : !def.classLevel)) && !unusable?.(file, def.name)) {
+    // companion's, a Scala companion object's) — look further up —, a class object reaches only those.
+    if (def && (!classLevelOnly || (side === "class" ? !!def.classLevel : !def.classLevel && !def.companionOnly)) && !unusable?.(file, def.name)) {
       // A base's property read through its accessor (`Count` → `GetCount`) runs the accessor as the
       // class the lookup started from overrides it, as a virtual getter dispatches.
       const accessor = depth > 0 ? accessorOverride(ctx, def.name, method, className, classFile, nearFile) : null;

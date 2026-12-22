@@ -157,8 +157,12 @@ describe("Scala overloads that differ by a generic wrapper", () => {
     expect(links("OClub.byLeague")).toEqual(["Archive.transact(Stream[ConnectionIO,A]) INFERRED", "ArchiveImpl.transact(fs2.Stream[ConnectionIO,A]) INFERRED"]);
   });
 
+  it("types a parameterless method read without parentheses, one of a class and its companion object, by its declared result", () => {
+    expect(links("OClub.count")).toEqual(["Archive.transact(ConnectionIO[A]) INFERRED", "ArchiveImpl.transact(ConnectionIO[A]) INFERRED"]);
+  });
+
   it("leaves a tie where no one declared result of a project class's method types the argument", () => {
-    for (const caller of ["OClub.count", "OClub.picked", "OClub.unknown", "OClub.emitted"]) {
+    for (const caller of ["OClub.picked", "OClub.unknown", "OClub.emitted"]) {
       expect(links(caller).every((l) => l.endsWith(" AMBIGUOUS 2"))).toBe(true);
       expect(links(caller)).toHaveLength(2);
     }

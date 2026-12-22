@@ -27,6 +27,7 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
   const instances = anonymousInstances(code, starts);
   if (instances.length > 0) scopeInstanceMembers(analysis, code, starts, instances);
   const valued = instances.filter((x) => x.values.size > 0);
+  const boundAround = bindersAround(code, starts, owned.map((o) => o.fn));
   for (const { fn, fields: classFields } of owned) {
     const fields = valued.length > 0 ? withInstanceFields(code, starts, valued, fn, classFields) : classFields;
     if (fn.name === "<setup>" || fn.line < 1 || fn.synthetic) continue;
@@ -67,7 +68,7 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
     }
     for (const m of text.matchAll(BARE_READ)) {
       const name = m[1]!;
-      if (KEYWORDS.has(name) || own.has(name) || fields.has(name)) continue;
+      if (KEYWORDS.has(name) || own.has(name) || fields.has(name) || boundAround(fn, name)) continue;
       const before = text.slice(0, m.index!);
       if (!isRead(text, m.index! + name.length, before)) continue;
       // `xs map f`, `repo.find(1) foreach g`: an infix call, the name sits between two operands.
@@ -84,6 +85,112 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
       fn.calls.push(call);
     }
   }
+}
+
+/**
+ * Whether a function written around `fn` binds `name` where `fn` stands, as a parameter, a value, a lambda's parameter, a
+ * pattern or a generator (`.map(squad => new Bench { def size = squad.count })`): inside `fn` the bare name is that value,
+ * no getter of the class. A binder whose scope closed above `fn` (`rows.map(name => name.trim)`) binds nothing there.
+ * Each enclosing function's binders are read once, and each one's scope once.
+ */
+function bindersAround(code: CodeView, starts: readonly number[], fns: readonly FunctionInfo[]): (fn: FunctionInfo, name: string) => boolean {
+  const around = new Map<FunctionInfo, FunctionInfo>();
+  const open: FunctionInfo[] = [];
+  for (const fn of fns.filter((f) => f.line > 0 && f.name !== "<setup>" && !f.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine)) {
+    while (open.length > 0 && open[open.length - 1]!.endLine < fn.endLine) open.pop();
+    const outer = open[open.length - 1];
+    if (outer && outer.line < fn.line) around.set(fn, outer);
+    open.push(fn);
+  }
+  let text: string | undefined;
+  const binders = new Map<FunctionInfo, Map<string, Binder[]>>();
+  const bindersOf = (fn: FunctionInfo): Map<string, Binder[]> => {
+    let byName = binders.get(fn);
+    if (byName) return byName;
+    binders.set(fn, (byName = new Map()));
+    for (let line = fn.line; line <= Math.min(fn.endLine, code.lines.length); line++) {
+      for (const m of code.lines[line - 1]!.matchAll(BINDING_MARK)) {
+        const at = starts[line - 1]! + m.index!;
+        const kind = m[1] ? "value" : m[0] === "<-" ? "generator" : "lambda";
+        for (const name of m[1] ? [m[1]] : boundNames(code.lines[line - 1]!.slice(Math.max(0, m.index! - MAX_PATTERN), m.index!))) {
+          const same = byName.get(name);
+          if (same) same.push({ at, kind });
+          else byName.set(name, [{ at, kind }]);
+        }
+      }
+    }
+    return byName;
+  };
+  return (fn, name) => {
+    const at = starts[fn.line - 1]!;
+    for (let outer = around.get(fn); outer; outer = around.get(outer)) {
+      if (outer.params.some((p) => p.name === name)) return true;
+      for (const binder of bindersOf(outer).get(name) ?? []) {
+        if (binder.at >= at) break;
+        const limit = starts[outer.endLine] ?? Infinity;
+        if ((binder.end ??= scopeEnd((text ??= code.lines.join("\n")), binder, limit)) > at) return true;
+      }
+    }
+    return false;
+  };
+}
+
+/** One place a name is bound: the offset of its `val`, `=>` or `<-`, and where its scope ends once asked for. */
+interface Binder {
+  at: number;
+  kind: "value" | "lambda" | "generator";
+  end?: number;
+}
+
+/** What binds names on a line: `val squad`, `… =>`, `… <-`. */
+const BINDING_MARK = /\b(?:val|var)\s+([A-Za-z_]\w*)|=>|<-/g;
+
+/** How far before its arrow a pattern or a parameter list is read (characters). */
+const MAX_PATTERN = 300;
+
+/** The names the pattern or the parameters ending `before` an arrow bind: `squad`, `(a, b: Int)`, `case Some(squad) if …`. */
+function boundNames(before: string): string[] {
+  const clause = before.lastIndexOf("case ");
+  const list = /\(([^()]*)\)\s*$/.exec(before);
+  const written = clause >= 0 && !before.includes("=>", clause) ? before.slice(clause + 5).split(/\sif\s/, 1)[0]!
+    : list ? list[1]!
+    : /[A-Za-z_]\w*\s*$/.exec(before)?.[0] ?? "";
+  return [...written.matchAll(/(?<![\w$.])([a-z_]\w*)(?![\w$.(])/g)].map((m) => m[1]!);
+}
+
+/**
+ * The offset a binder's scope ends at, at most `limit`: a value's and a block's or argument's lambda with the bracket around
+ * it, a `case` clause's with the next clause, a generator's with the body of its comprehension.
+ */
+function scopeEnd(text: string, binder: Binder, limit: number): number {
+  if (binder.kind !== "generator") return closingFrom(text, binder.at, limit, binder.kind === "lambda");
+  // Past the generators' own bracket, `yield`, then the body: one expression.
+  let k = closingFrom(text, binder.at, limit, false) + 1;
+  while (k < limit && /\s/.test(text[k] ?? "x")) k++;
+  if (text.startsWith("yield", k)) k += 5;
+  while (k < limit && /\s/.test(text[k] ?? "x")) k++;
+  let depth = 0;
+  for (; k < limit && k < text.length; k++) {
+    const c = text[k]!;
+    if (c === "{" || c === "(" || c === "[") depth++;
+    else if (c === "}" || c === ")" || c === "]") {
+      if (--depth < 0) return k;
+    } else if (c === "\n" && depth === 0 && !/^\s*\./.test(text.slice(k, k + 200))) return k;
+  }
+  return Math.min(k, limit);
+}
+
+/** The offset of the bracket closing around `at`, or with `clauses` of the next `case` beside it, at most `limit`. */
+function closingFrom(text: string, at: number, limit: number, clauses: boolean): number {
+  let depth = 0;
+  for (let k = at; k < limit && k < text.length; k++) {
+    const c = text[k]!;
+    if (c === "{" || c === "(" || c === "[") depth++;
+    else if (c === "}" || c === ")" || c === "]") {
+      if (--depth < 0) return k;
+    } else if (clauses && depth === 0 && c === "c" && text.startsWith("case ", k) && /\s/.test(text[k - 1] ?? "")) return k;
+  }
+  return Math.min(limit, text.length);
 }
 
 /**

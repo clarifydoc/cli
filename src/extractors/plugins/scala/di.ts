@@ -1,6 +1,7 @@
 import type { DiBinding, FunctionInfo } from "../../../types/analysis.js";
 import type { CallPattern } from "../shared/regex-base.js";
 import { codeOf, closeOf, window, continuedBelow, statementsWithLine } from "../shared/code-lines.js";
+import { generatorChain, initializerChain } from "./value-chains.js";
 export { codeOf, closeOf, window, continuedBelow };
 
 /**
@@ -151,7 +152,7 @@ export function uniqueLocals(entries: NonNullable<FunctionInfo["localTypes"]>): 
   return [...byName.values()].filter((e): e is NonNullable<FunctionInfo["localTypes"]>[number] => e !== null);
 }
 
-const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*)\s*(?::\s*([^=\s](?:[^=]*[^=\s])?))?\s*(?:=\s*(.+))?$/;
+const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*)\s*(?::\s*([^=\s](?:[^=]*[^=\s])?))?\s*(?:=\s*(.*))?$/;
 
 /**
  * Locals whose type the body states — `val r: Repo = …`, `val r = new
@@ -160,10 +161,18 @@ const LOCAL_RE = /^\s*(?:(?:lazy|implicit|final)\s+)*(?:val|var)\s+([a-zA-Z_]\w*
 export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string }): NonNullable<FunctionInfo["localTypes"]> {
   const out: NonNullable<FunctionInfo["localTypes"]> = [];
   let called: Set<string> | undefined;
+  let code: string[] | undefined;
   for (const [i, statement, last] of statementsWithLine(bodyLines, ["val", "var"])) {
     const m = statement.trimEnd().match(LOCAL_RE);
     if (!m) continue;
-    if (last && m[3] && continuedBelow(bodyLines, i)) continue;
+    const chained = last && !m[2] && initializerMayChain(m[3])
+      ? initializerChain([codeOf(m[3]!), ...(code ??= bodyLines.map(codeOf)).slice(i + 1, i + INITIALIZER_LINES)].join("\n"))
+      : null;
+    if (chained) {
+      if (!(called ??= bareCalled(bodyLines)).has(m[1]!)) out.push({ name: m[1]!, type: "", from: chained });
+      continue;
+    }
+    if (m[3] === "" || (last && m[3] && continuedBelow(bodyLines, i))) continue;
     const declared = m[2]?.trim();
     if (declared) {
       const entry: { name: string; type: string; qualifier?: string } = { name: m[1]!, type: declared };
@@ -186,10 +195,19 @@ export function extractScalaLocalTypes(bodyLines: string[], _fn: { name: string 
     }
   }
   for (let i = 0; i < bodyLines.length; i++) {
-    const generated = generatorLocal(bodyLines, i);
+    if (!bodyLines[i]!.includes("<-")) continue;
+    const generated = generatorLocal(code ??= bodyLines.map(codeOf), i);
     if (generated) out.push(generated);
   }
   return uniqueLocals(out);
+}
+
+/** How many lines a local's initializer is read over (`initializerChain`). */
+const INITIALIZER_LINES = 60;
+
+/** Whether an initializer's first line (empty: it starts on the next) may open a chain of calls or a for-comprehension. */
+function initializerMayChain(first: string | undefined): boolean {
+  return first === "" || (!!first && /^(?!(?:new|if|try|throw|while|do)\b)[A-Za-z_]/.test(first));
 }
 
 /**
@@ -250,26 +268,21 @@ function initializerRead(rhs: string): string | null {
 /** Heads a member-read initializer never starts with: `super` and the literals are no value the project declares. */
 const LITERAL_HEADS: ReadonlySet<string> = new Set(["super", "null", "true", "false"]);
 
-const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-[^\S\r\n]*([A-Za-z_][\w.]*)\(/;
+const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-/;
 
 /** How many lines a generator's call may run over: its arguments wrap, a body does not. */
 const GENERATOR_LINES = 12;
 
 /**
- * A local a for-comprehension generator over one call binds (`res <- league.update(club)`, the call's arguments on
+ * A local a for-comprehension generator over one call binds (`res <- league.update(club)`, the call or its arguments on
  * following lines too): the name is bound to what the call's effect holds, so the local is stated as that call,
  * awaited (`F[TransferResult]` → `TransferResult`, per `asyncResultTypes`). A generator over anything else (a collection,
- * a chain of calls, a pattern) states nothing.
+ * a chain of calls no `attempt` ends, a pattern) states nothing (`generatorChain`).
  */
-function generatorLocal(lines: readonly string[], at: number): NonNullable<FunctionInfo["localTypes"]>[number] | null {
-  const m = GENERATOR_RE.exec(lines[at]!);
-  if (!m) return null;
-  const text = lines.slice(at, at + GENERATOR_LINES).join("\n");
-  const end = closeOf(codeOf(text), m[0].length - 1);
-  if (end < 0) return null;
-  // Nothing but the closing of the comprehension, a guard or its `yield` may follow the call on its last line.
-  if (!/^\s*(?:[})]|;|yield\b|if\b|$)/.test(text.slice(end).split("\n", 1)[0]!)) return null;
-  return { name: m[1]!, type: "", from: `${m[2]}()`, awaited: true };
+function generatorLocal(code: readonly string[], at: number): NonNullable<FunctionInfo["localTypes"]>[number] | null {
+  const m = GENERATOR_RE.exec(code[at]!);
+  const from = m && generatorChain(code.slice(at, at + GENERATOR_LINES).join("\n").slice(m[0].length));
+  return from ? { name: m[1]!, type: "", from, awaited: true } : null;
 }
 
 // ─── Registrations ─────────────────────────────────────────────────────────

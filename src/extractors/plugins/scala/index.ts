@@ -468,6 +468,27 @@ function routeLocals(body: string[]): NonNullable<RouteInfo["localTypes"]> {
   return out;
 }
 
+/** Marks each `object` written beside a class, trait or enum of its name under the same owner (`ClassInfo.companionObject`). */
+function markCompanionObjects(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  const byName = new Map<string, ClassInfo[]>();
+  for (const cls of classes) {
+    const same = byName.get(cls.name);
+    if (same) same.push(cls);
+    else byName.set(cls.name, [cls]);
+  }
+  const isObject = (cls: ClassInfo): boolean => /(?:^|\s)object\s/.test((lines[cls.line - 1] ?? "").split(cls.name, 1)[0]!);
+  // The innermost type around a declaration, by its line; 0 at the top level.
+  const ownerLine = (cls: ClassInfo): number =>
+    classes.reduce((at, c) => (c !== cls && c.line < cls.line && c.endLine >= cls.endLine && c.line > at ? c.line : at), 0);
+  for (const same of byName.values()) {
+    if (same.length < 2) continue;
+    const objects = same.filter(isObject);
+    if (objects.length === 0 || objects.length === same.length) continue;
+    const types = new Set(same.filter((c) => !objects.includes(c)).map(ownerLine));
+    for (const cls of objects) if (types.has(ownerLine(cls))) cls.companionObject = true;
+  }
+}
+
 /** Inline annotations and member modifiers before `val` / `var`. */
 const MEMBER_PREFIX = String.raw`^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)((?:(?:private|protected)(?:\s*\[[^\]]*\])?\s+|(?:override|final|lazy|implicit)\s+)*)`;
 /** An unannotated `val` / `var` with an initializer: `private val repo = new PgRepo(db)`. */
@@ -747,6 +768,7 @@ export const scalaSpec: RegexLangSpec = {
     const methods = classes.flatMap((c) => c.methods);
     dropLibraryLocals(lines, methods);
     countParameterLists(lines, methods);
+    markCompanionObjects(lines, classes);
     for (const cls of classes) {
       readWrappedReturnTypes(lines, cls.methods);
       markScalaClassTypeParameters(lines, cls);

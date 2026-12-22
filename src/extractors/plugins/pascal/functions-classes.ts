@@ -47,6 +47,8 @@ function nestedTypeSections(decl: Node): Node[] {
  */
 const ASSIGNED_LOCAL_RE = /:=\s*[\w.]*\b(?:Resolve|GetService)\s*<|\bvar\s+\w+\s*:=/i;
 
+const NO_NAMES: ReadonlySet<string> = new Set();
+
 /** One routine implementation (`defProc`): its calls, span and stated locals. */
 interface RoutineBody {
   calls: CallInfo[];
@@ -55,14 +57,40 @@ interface RoutineBody {
   localTypes: NonNullable<FunctionInfo["localTypes"]>;
 }
 
+/** A method as its class declares it: `key` names it as its implementation does (`TClub.Create`). */
+interface DeclaredMethod {
+  fn: FunctionInfo;
+  key: string;
+  signature: string;
+}
+
+/** A declared method takes its implementation's calls, span and locals. */
+function adoptBody(fn: FunctionInfo, body: RoutineBody): void {
+  fn.calls = body.calls;
+  fn.line = body.line;
+  fn.endLine = body.endLine;
+  if (body.localTypes.length > 0) fn.localTypes = body.localTypes;
+}
+
+/** Marks the bare calls and reads of a local procedure among `local` (lower-cased names). */
+function markLocalCalls(calls: readonly CallInfo[], local: ReadonlySet<string>): void {
+  if (local.size > 0) for (const c of calls) if (local.has(c.name.toLowerCase())) c.boundLocally = true;
+}
+
+/** A method's implementation, with what tells it from the other overloads of its name. */
+interface MethodImplementation {
+  signature: string;
+  body: RoutineBody;
+}
+
 export class PascalExtractor extends FunctionClassExtractor {
   readonly languages: Language[] = ["pascal"];
 
   /** "Owner.MethodName" (nested owners included: "TOuter.TInner.Go") →
-   *  calls + line span of the IMPLEMENTATION block. The interface
-   *  declaration is a single line; symbol attribution (and click-through)
+   *  calls + line span of the IMPLEMENTATION blocks, one per overload in source order. The
+   *  interface declaration is a single line; symbol attribution (and click-through)
    *  need the body span, like every other language. */
-  private methodCallsMap = new Map<string, RoutineBody>();
+  private implementations = new Map<string, MethodImplementation[]>();
 
   /** Set per file: whether routine bodies' assignments can state a local's type. */
   private readAssignments = false;
@@ -83,7 +111,7 @@ export class PascalExtractor extends FunctionClassExtractor {
     // First pass: collect calls from all method implementations. Reset per
     // file — `TForm1.FormCreate` exists in half the units of a VCL app, and a
     // stale entry would attach another file's calls and line span.
-    this.methodCallsMap.clear();
+    this.implementations.clear();
     this.buildMethodCallsMap(node);
     this.extractPascalFunctions(node, functions, this.declaredOwners(node));
   }
@@ -99,7 +127,12 @@ export class PascalExtractor extends FunctionClassExtractor {
         const declProc = this.findChildByType(child, "declProc");
         if (declProc && this.isPascalMethodDef(declProc)) {
           const key = this.getMethodKey(declProc);
-          if (key && this.findChildByType(child, "block")) this.methodCallsMap.set(key, this.routineBody(child));
+          if (key && this.findChildByType(child, "block")) {
+            const implementation = { signature: this.signatureOf(declProc), body: this.routineBody(child) };
+            const overloads = this.implementations.get(key);
+            if (overloads) overloads.push(implementation);
+            else this.implementations.set(key, [implementation]);
+          }
         }
       }
       if (UNIT_CONTAINERS.has(child.type)) this.buildMethodCallsMap(child);
@@ -110,12 +143,16 @@ export class PascalExtractor extends FunctionClassExtractor {
    * Calls, span and locals of one routine. Its body is a nested scope of its
    * own (see call-hooks.ts), so the calls made by its LOCAL procedures — which
    * are not extracted as symbols, and only run on its behalf — are attributed
-   * to it here.
+   * to it here. A bare call or read of a local procedure's name runs that
+   * procedure, never the class's method or the unit's routine of the name
+   * (`CallInfo.boundLocally`).
    */
   private routineBody(defProc: Node): RoutineBody {
     const block = this.findChildByType(defProc, "block");
+    const local = this.localProcNames(defProc, NO_NAMES);
     const calls = extractCalls(block, "pascal");
-    this.adoptLocalProcCalls(defProc, calls);
+    markLocalCalls(calls, local);
+    this.adoptLocalProcCalls(defProc, calls, local);
     return {
       calls,
       line: defProc.startPosition.row + 1,
@@ -124,16 +161,29 @@ export class PascalExtractor extends FunctionClassExtractor {
     };
   }
 
+  /** The lower-cased names of `defProc`'s own local procedures, with those `around` it sees. */
+  private localProcNames(defProc: Node, around: ReadonlySet<string>): ReadonlySet<string> {
+    let names: Set<string> | null = null;
+    for (const child of defProc.children) {
+      const header = child.type === "defProc" ? this.findChildByType(child, "declProc") : null;
+      if (header) (names ??= new Set(around)).add(this.declaredName(header).toLowerCase());
+    }
+    return names ?? around;
+  }
+
   /**
    * Append the calls of `defProc`'s local procedures (recursively) to
-   * `calls` in place, skipping names already recorded. Calls those bodies
+   * `calls` in place, skipping names already recorded; `local` holds the local
+   * procedures' names in scope in `defProc`'s own body. Calls those bodies
    * held back as noise (`repo.find`) move with them, so they are restored
    * against the enclosing routine's scope like its own.
    */
-  private adoptLocalProcCalls(defProc: Node, calls: CallInfo[]): void {
+  private adoptLocalProcCalls(defProc: Node, calls: CallInfo[], local: ReadonlySet<string>): void {
     for (const child of defProc.children) {
       if (child.type !== "defProc") continue;
+      const visible = this.localProcNames(child, local);
       const nested = extractCalls(this.findChildByType(child, "block"), "pascal");
+      markLocalCalls(nested, visible);
       const seen = new Set(calls.map((c) => c.name));
       for (const c of nested) {
         if (seen.has(c.name)) continue;
@@ -144,7 +194,7 @@ export class PascalExtractor extends FunctionClassExtractor {
         if (!seen.has(held.name)) holdNoiseCall(calls, held);
         return false;
       });
-      this.adoptLocalProcCalls(child, calls);
+      this.adoptLocalProcCalls(child, calls, visible);
     }
   }
 
@@ -269,32 +319,17 @@ export class PascalExtractor extends FunctionClassExtractor {
   private parsePascalProc(declProc: Node, parentNode?: Node): FunctionInfo {
     let isConstructor = false;
     let isDestructor = false;
-    let isFunction = false;
 
     for (const child of declProc.children) {
       if (child.type === "kConstructor") {
         isConstructor = true;
       } else if (child.type === "kDestructor") {
         isDestructor = true;
-      } else if (child.type === "kFunction") {
-        isFunction = true;
       }
     }
     const name = this.declaredName(declProc);
 
-    const params = this.extractPascalParams(declProc);
-
-    let returnType: string | null = null;
-    if (isFunction) {
-      const kids = declProc.children;
-      for (let i = 0; i < kids.length; i++) {
-        const child = kids[i]!;
-        if (child.type === "typeref" || (child.type === "type" && kids[i - 1]?.type !== "declArg")) {
-          returnType = child.text;
-          break;
-        }
-      }
-    }
+    const { params, returnType } = this.headerOf(declProc);
 
     const refNode = parentNode ?? declProc;
     // Pascal function body is the block child of defProc (the parent)
@@ -312,6 +347,15 @@ export class PascalExtractor extends FunctionClassExtractor {
     };
     if (body && body.localTypes.length > 0) fn.localTypes = body.localTypes;
     return fn;
+  }
+
+  /** The parameters a routine header declares and, for a function, its result type. */
+  private headerOf(declProc: Node): { params: ParamInfo[]; returnType: string | null } {
+    const kids = declProc.children;
+    const result = kids.some((c) => c.type === "kFunction")
+      ? kids.find((c, i) => c.type === "typeref" || (c.type === "type" && kids[i - 1]?.type !== "declArg"))
+      : undefined;
+    return { params: this.extractPascalParams(declProc), returnType: result?.text ?? null };
   }
 
   private extractPascalParams(declProc: Node): ParamInfo[] {
@@ -397,14 +441,45 @@ export class PascalExtractor extends FunctionClassExtractor {
     return "anonymous";
   }
 
-  /** A declared method adopts its implementation's calls, span and locals. */
-  private adoptImplementation(fn: FunctionInfo, key: string): void {
-    const impl = this.methodCallsMap.get(key);
-    if (!impl) return;
-    fn.calls = impl.calls;
-    fn.line = impl.line;
-    fn.endLine = impl.endLine;
-    if (impl.localTypes.length > 0) fn.localTypes = impl.localTypes;
+  /**
+   * Each declared method adopts its implementation's calls, span and locals.
+   * Overloads of one name take the implementation whose header repeats their
+   * parameter and result types; those none repeats (a type spelled through its
+   * unit) take what is left in source order, and one with nothing left
+   * (`abstract`, `external`) keeps its declaration.
+   */
+  private adoptImplementations(declared: readonly DeclaredMethod[]): void {
+    const byKey = new Map<string, DeclaredMethod[]>();
+    for (const d of declared) {
+      const same = byKey.get(d.key);
+      if (same) same.push(d);
+      else byKey.set(d.key, [d]);
+    }
+    for (const [key, overloads] of byKey) {
+      const written = this.implementations.get(key);
+      if (!written) continue;
+      if (overloads.length === 1) {
+        adoptBody(overloads[0]!.fn, written.at(-1)!.body);
+        continue;
+      }
+      const left = [...written];
+      const unmatched = overloads.filter(({ fn, signature }) => {
+        const at = left.findIndex((w) => w.signature === signature);
+        if (at < 0) return true;
+        adoptBody(fn, left.splice(at, 1)[0]!.body);
+        return false;
+      });
+      for (const { fn } of unmatched) {
+        const next = left.shift();
+        if (next) adoptBody(fn, next.body);
+      }
+    }
+  }
+
+  /** The parameter and result types of a routine header, by which an implementation is told from the other overloads'. */
+  private signatureOf(declProc: Node): string {
+    const { params, returnType } = this.headerOf(declProc);
+    return `${params.map((p) => p.type ?? "").join(";")}:${returnType ?? ""}`.replace(/\s+/g, "").toLowerCase();
   }
 
   private parsePascalClass(
@@ -430,6 +505,7 @@ export class PascalExtractor extends FunctionClassExtractor {
       else implementsList.push(parent);
     });
 
+    const declared: DeclaredMethod[] = [];
     const addMethod = (member: Node, visibility: "public" | "private" | "protected" | null | undefined): void => {
       const fn = this.parsePascalProc(member);
       if (visibility !== undefined) fn.isExported = visibility === "public" || visibility === null;
@@ -437,7 +513,7 @@ export class PascalExtractor extends FunctionClassExtractor {
       // declaration is one line — useless for attribution/navigation). The
       // key is the name as declared: a constructor is `TFoo.Create` in the
       // implementation even though it is reported as `constructor`.
-      this.adoptImplementation(fn, `${path}.${this.declaredName(member)}`);
+      declared.push({ fn, key: `${path}.${this.declaredName(member)}`, signature: this.signatureOf(member) });
       methods.push(fn);
     };
 
@@ -464,6 +540,7 @@ export class PascalExtractor extends FunctionClassExtractor {
       }
     }
 
+    this.adoptImplementations(declared);
     linkReadAccessors(properties, methods);
     const fields = new Set(properties.map((p) => p.name));
     for (const m of methods) {

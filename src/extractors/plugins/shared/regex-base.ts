@@ -1423,6 +1423,8 @@ export interface CallArguments {
   /** `CallInfo.passesContext`. */
   passesContext?: true;
   argKinds?: string[];
+  /** `CallInfo.reboundArgs`. */
+  rebound?: number[];
   /** `CallInfo.argLabels`. */
   argLabels?: string[];
   /** `CallInfo.trailingClosure`. */
@@ -1469,13 +1471,14 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
-    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
+    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.rebound ? `^${args.rebound.join(",")}` : ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
       if (args) {
         call.argCount = args.argCount;
         if (args.lists) call.argLists = args.lists;
         if (args.passesContext) call.passesContext = true;
         if (args.argKinds) call.argKinds = args.argKinds;
+        if (args.rebound) call.reboundArgs = args.rebound;
         if (args.argLabels?.length) call.argLabels = args.argLabels;
         if (args.trailing) call.trailingClosure = true;
         if (args.templateArgs) call.templateArgs = args.templateArgs;

@@ -1900,6 +1900,12 @@ export interface CallInfo {
    */
   unsureArgs?: number[];
   /**
+   * The positions (0-based) of `argKinds` whose variable (`@name`, or the head of a `.chain`) a lambda parameter, a pattern
+   * or a generator around the call binds, which the function's flat parameters and locals do not hold (Scala
+   * `kits.map(prg => archive.transact(prg))` beside an outer `val prg`): nothing the function declares under that name types it.
+   */
+  reboundArgs?: number[];
+  /**
    * The argument labels the call writes, in order, unlabeled arguments left out (Swift `init(frame: f, style: 1)` →
    * `["frame", "style"]`): the linker keeps the overloads whose parameters carry them in that order
    * (`ParamInfo.argumentLabel ?? name`, `core/overload-fit.ts`). A function named by its labels (`award(for:minute:)`, a
@@ -2895,6 +2901,12 @@ export interface ClassInfo {
    * or named type (`type Status int`): a class that holds the methods declared on it.
    */
   kind?: "class" | "interface" | "enum" | "type";
+  /**
+   * The object of a type and its companion written as two same-named declarations (Scala `object Club` beside
+   * `class Club`): a value of the type never reaches a member only the object declares, `Club.of(…)` does. Omitted for the
+   * type itself and for an object with no such type.
+   */
+  companionObject?: true;
   /**
    * A class declared abstract (Java/Kotlin/C#/TS/PHP `abstract`, Kotlin `sealed`) that keeps `kind: "class"`
    * because it has behaviour of its own: never instantiated itself, so a value of its type is one of the

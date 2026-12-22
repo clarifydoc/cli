@@ -99,6 +99,10 @@ describe("Scala overloads in http4s route bodies", () => {
     expect(link!.confidence).toBe("AMBIGUOUS");
   });
 
+  it("types a member access on a name the case binds by what that case's own call holds", () => {
+    expect(target("route:GET /holds")).toEqual(["Results.outcome(Update,String)"]);
+  });
+
   it("types a binding by the case that makes it, not by the first case of the handler", () => {
     expect(target("route:POST /clubs")).toEqual(["Results.outcome(AddResult,String)"]);
     expect(target("route:POST /transfers")).toEqual(["Results.outcome(TransferResult,String)"]);

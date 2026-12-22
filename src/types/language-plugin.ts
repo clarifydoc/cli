@@ -1380,6 +1380,15 @@ export interface CallExtractionHooks {
    */
   generatorBindsElement?: boolean;
   /**
+   * What a member of a library type returns, as a declared type, where the language's libraries keep the wrapper
+   * (`ConnectionIO[Club]` mapped is `ConnectionIO[_]`, `OptionT[F, Club].value` is `F[_]`): `type` as declared, `member` the
+   * bare name. The overload pass asks it for an argument whose chain ends in the library, never for a type of the project.
+   * `handed` is what the lambda the member is handed returns, where the chain states it (`ids.traverse(=>RClub.remove())`);
+   * `type` is then empty when the receiver's is unknown and no class of the project declares the member.
+   * Null (or unset) where the result is not known: the argument then stays unknown.
+   */
+  libraryMemberResult?(type: string, member: string, handed?: string): string | null;
+  /**
    * An argument list may be handed to what a call or a getter read returns (Scala `rows(m)(0)`, `guard { … }` on
    * `def guard: Guard`): `member` is the method a class declares for it (`apply`), `never(type)` whether a declared type no
    * project class answers to takes none (`Unit`, `Int`). An overload that declares fewer lists than a call writes then stays

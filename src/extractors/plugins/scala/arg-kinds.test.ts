@@ -58,8 +58,10 @@ describe("Scala call arguments", () => {
       argCount: 4,
       argKinds: ["Option", "Option", "Club", ".count(c.id)"],
     });
-    // A chain on a literal, a lambda in the chain and an operator are no chain from a name.
-    expect(argsOf("Referee.go(\"a\".length, xs.map(x => x.id), a + b)")).toEqual({ argCount: 3 });
+    // A chain that hands on a lambda, and a for-comprehension, state their calls with empty lists.
+    expect(argsOf("Referee.go(xs.map(x => x.id), for { c <- league.find(1) } yield c)")).toEqual({ argCount: 2, argKinds: [".xs.map()", ".league.find().map()"] });
+    // A chain on a literal, a second list handed to the result and an operator are no chain from a name.
+    expect(argsOf("Referee.go(\"a\".length, xs.map(x => x.id)(k), a + b)")).toEqual({ argCount: 3 });
   });
 
   it("scopes a call with a variable argument by the case clause it sits in", () => {

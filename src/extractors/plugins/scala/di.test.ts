@@ -272,8 +272,14 @@ describe("scala for-comprehension generators", () => {
     expect(generated("  for {", "    res <- backend.item.update(club, 3)", "    _ <- audit.log(res)", "  } yield res")).toEqual([{ name: "res", type: "", from: "backend.item.update()", awaited: true }]);
   });
 
+  it("states a generator whose call starts on the next line, and one whose chain ends in `attempt`", () => {
+    expect(generated("    res <-", "      league", "        .clubs", "        .update(club)", "    _ <- audit.log(res)")).toEqual([{ name: "res", type: "", from: "league.clubs.update()", awaited: true }]);
+    expect(generated("    res <- league.clubs.delete(token, id).attempt")).toEqual([{ name: "res", type: "", from: "league.clubs.delete().attempt", awaited: true }]);
+  });
+
   it("states nothing for a generator over a chain, a collection or a pattern", () => {
-    expect(generated("    res <- backend.bookmarks.delete(token, id).attempt")).toEqual([]);
+    expect(generated("    res <- league.clubs.delete(token, id).map(_.size)")).toEqual([]);
+    expect(generated("    res <- league.delete(id)", "      ++ league.archive(id)")).toEqual([]);
     expect(generated("    club <- clubs")).toEqual([]);
     expect(generated("    (a, b) <- league.pairs()")).toEqual([]);
   });

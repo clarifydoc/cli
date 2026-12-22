@@ -62,6 +62,7 @@ class Match {
   void byOwnMethod(Scorer s) { s.tally(minutes()); }
   void byFactory(Scorer s) { s.tally(Player.of("Keeper")); }
   void byArithmetic(Scorer s, PlayerBuilder q) { s.tally(q.build().goals() * 2); }
+  void byRawType(Stand st, Box box) { st.cheer(box.get()); }
   void byTypeParameter(Stand st, Box<Player> box) { st.cheer(box.get()); }
 }
 `;
@@ -92,8 +93,10 @@ describe("Java overloads chosen by a call's result", () => {
       `Match.byFactory -> ${playerLine}`,
       `Match.byLocal -> ${playerLine}`,
       `Match.byOwnMethod -> ${longLine}`,
-      // A result written as the class's type parameter says nothing here (never a class `T` only `Object` takes): the tie stands.
-      "Match.byTypeParameter -> 22 ambiguous",
+      // A result written as the class's type parameter is what the receiver's type argument says; a raw type says nothing
+      // (never a class `T` only `Object` takes): the tie stands.
+      "Match.byRawType -> 22 ambiguous",
+      "Match.byTypeParameter -> 22",
     ]);
   });
 
