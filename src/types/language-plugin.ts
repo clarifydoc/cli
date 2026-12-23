@@ -1540,9 +1540,9 @@ export interface CallExtractionHooks {
   superStartClass?(head: string): string | null;
   /**
    * The reading states the argument count of every call it can count (`CallInfo.argCount`), so a call it states none for
-   * (a pack expansion, a macro's arguments, a file read by the regex fallback) may mean any overload of the name: the
-   * overload pass rests its link on one as a tie of them all (`SymbolLink.overloadsFit`, AMBIGUOUS). Unset: a call without
-   * a count keeps the link where the linker put it.
+   * (a pack expansion, a macro's arguments, a text the regex fallback could not count) may mean any overload of the name,
+   * and so may one whose approximate count (`argCountApproximate`) fits none: the overload pass rests its link on one as a
+   * tie of them all (`SymbolLink.overloadsFit`, AMBIGUOUS). Unset: such a call keeps the link where the linker put it.
    */
   uncountedCallsTie?: boolean;
   /**

@@ -916,6 +916,8 @@ export function buildSymbolLinks(
   const overloadCallers = new Map<string, { callers: ReadonlyMap<string, FunctionInfo[]>; lexical: boolean; ix: OwnerIndex } | null>();
   /** What the dedupe knows of a link one of several namesake callers makes: that caller's id, and how its rows fold. */
   type HeldLink = { id: string; row: "own" | "guess" | "repeat" };
+  /** Whether a tie among constructors rests on their class, which the call names for certain, not on one of them. */
+  const restsOnClass = (link: SymbolLink): boolean => link.confidence !== "AMBIGUOUS" && ctx.classAt.has(memberKey(link.targetFile, link.targetSymbol));
   /**
    * The overload of the caller that holds a link: two overloads of one caller reaching one callee are two calls, each an
    * `own` row, never one folded into the earlier one's. Undefined: the caller has one declaration, or its overloads share the
@@ -923,8 +925,8 @@ export function buildSymbolLinks(
    * `constructor`) and where class lines are no block (`lexicalClassRanges` unset); there, members written apart from their
    * class's lines share it too.
    *
-   * The overloads stay one caller for a `guess`, a tie (`overloadsFit`), which stands beside a sibling's settled row and
-   * never beside its own overload's; and for a link that would only `repeat` a settled row to its callee, whichever
+   * The overloads stay one caller for a `guess`, a tie (`overloadsFit`) that rests on one overload and not on the class
+   * itself, which stands beside a sibling's settled row and never beside its own overload's; and for a link that would only `repeat` a settled row to its callee, whichever
    * overload holds that one: an `AMBIGUOUS` link, a fan-out from a requirement whose parameters the body does not state
    * (`answersRequirement`), and a constructor's tie resting on a variable-arity callee, which a language takes last of the
    * overloads that fit (`base(message)` fits `(string)` and `(string, params object[])` alike; the sibling's
@@ -950,7 +952,7 @@ export function buildSymbolLinks(
     const parts = classPartsNamed(ctx, link.sourceFile).get(link.sourceSymbol.slice(0, -first.name.length - 1)) ?? [];
     const owner = parts.find((c) => c.methods.includes(first));
     const constructs = !!first.isConstructor || (!!owner && isConstructor(first, owner));
-    if (link.overloadsFit) return { id, row: constructs && landsOnVariadic(ctx, link) ? "repeat" : "guess" };
+    if (link.overloadsFit && !restsOnClass(link)) return { id, row: constructs && landsOnVariadic(ctx, link) ? "repeat" : "guess" };
     const chosen = overloaded.has(link);
     if (chosen && entry.lexical && !constructs) return { id, row: "own" };
     if (link.strategy === "interface-fanout") return { id, row: answersRequirement(ctx, link) ? "own" : "repeat" };
@@ -2618,8 +2620,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const ownCall = (link: SymbolLink): CallInfo | undefined => ctx && callMadeFor(ctx, link);
   /**
    * The calls a link stands for: its own call where it knows it, so two calls of one name on a line each choose, else every
-   * distinct call of its name on its line. A row stating no count is another function's reading of the counted call at its
-   * column (a macro's block read as a function of its own), else it stands with the counted ones beside it, unless the
+   * distinct call of its name on its line. A row whose count is only approximate is another function's reading of the call
+   * counted exactly at its column, where there is one (a macro's block read as a function of its own). So is a row stating
+   * no count, of the counted call there; else it stands with the counted ones beside it, unless the
    * language says such a call may mean any overload (`calls.uncountedCallsTie`): then nothing is counted for it.
    */
   const sitesOfLink = (link: SymbolLink): readonly Site[] => {
@@ -2635,6 +2638,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (counted) return [counted];
       return !call.read && callsOf(link.sourceFile)?.uncountedCallsTie ? [] : all;
     }
+    const exact = call.argCountApproximate && call.column !== undefined ? all.find((s) => !s.call.argCountApproximate && s.columns.includes(call.column)) : undefined;
+    if (exact) return [exact];
     const own = second ? (atColumn(call) ?? all.find((s) => passesAlike(s.call, call))) : siteOfCall.get(call);
     return own ? [own] : all;
   };
@@ -2723,11 +2728,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /**
    * The tie of every overload in `list`, for a call of the link's name on its line whose arguments the reading could not
    * count (a pack expansion, a macro's arguments) and that no counted call of the name shares, where the caller's language
-   * says such a call may mean any of them (`calls.uncountedCallsTie`). Undefined otherwise.
+   * says such a call may mean any of them (`calls.uncountedCallsTie`); so too for one whose count, read off its text or a
+   * macro's tokens (`argCountApproximate`), no overload takes: the count is wrong, or the overload meant is not in the
+   * list. Undefined otherwise.
    */
   const uncountedTie = (list: Overload[], link: SymbolLink): Choice => {
-    if (!callsOf(link.sourceFile)?.uncountedCallsTie || sitesOfLink(link).length > 0) return undefined;
-    if (!uncountedOf.get(link.sourceFile)?.has(`${link.sourceLine}\u0000${link.callName}`)) return undefined;
+    if (!callsOf(link.sourceFile)?.uncountedCallsTie) return undefined;
+    const sites = sitesOfLink(link);
+    if (sites.length > 0) {
+      if (sites.some(({ call }) => !call.argCountApproximate || list.some((o) => o.min <= call.argCount! && call.argCount! <= o.max))) return undefined;
+    } else if (!uncountedOf.get(link.sourceFile)?.has(`${link.sourceLine}\u0000${link.callName}`)) return undefined;
     const lines = [...new Set(list.filter((o) => !o.bodyless).map((o) => o.line))];
     return lines.length > 1 ? { tie: lines.length, lines } : undefined;
   };
@@ -3217,15 +3227,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /**
    * Whether a construction from one value of the class itself runs the copy the language gives every class
-   * (`calls.implicitCopies`): none of its constructors takes a value of the class, or of a type nobody states.
+   * (`calls.implicitCopies`): none of its constructors takes a value of the class, or of a type nobody states. `maybe`: so
+   * may one whose value the text of the call does not tell ({@link mayPassOwnClass}).
    */
-  const copiesImplicitly = (list: Overload[], site: Site, link: SymbolLink): boolean => {
+  const copiesImplicitly = (list: Overload[], site: Site, link: SymbolLink, maybe = false): boolean => {
     const { file, typeKey, ranked } = list[0]!;
-    const owner = link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
+    // The link names the class itself, or its constructor.
+    const onClass = ctorsOf.has(`${link.targetFile}\u0000${link.targetSymbol}`);
+    const owner = onClass ? link.targetSymbol : link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
     if (site.call.argCount !== 1 || !site.call.argKinds || !typeKey || !owner || !callsOf(file)?.implicitCopies) return false;
     const headOf = (key: string): string => (pointerParts(key)?.element ?? key).replace(/<.*$/s, "");
     const own = headOf(typeKey(owner));
-    if (kindsOf(site, link, typeKey, ranked)[0]!.replace(/<.*>$/s, "") !== own) return false;
+    if (!(maybe && mayPassOwnClass(site.call)) && kindsOf(site, link, typeKey, ranked)[0]!.replace(/<.*>$/s, "") !== own) return false;
     return !list.some((o) => {
       const p = o.params[0];
       if (o.min > 1 || o.max < 1) return false;
@@ -3249,7 +3262,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let fits = overloadsFitting(list, { count: n, ...named });
     // A copy constructor the reading holds no body of (a defaulted one) is a candidate only for a value of the class.
     if (fits.some((o) => o.copies)) fits = fits.filter((o) => !o.copies || !!site.call.argKinds && !!o.typeKey && kindsOf(site, link, o.typeKey, o.ranked)[0] === o.typeKey(o.params[0]!.type!));
-    if (classLink && copiesImplicitly(list, site, link)) return { classOnly: true, ctorLine: list[0]!.line };
+    if (classLink && copiesImplicitly(list, site, link, true)) return { classOnly: true, ctorLine: list[0]!.line };
     // A getter whose result takes the list (`def wall: Guard` beside `wall(a, b)`, called `wall { … }`) is the call's where no
     // overload of the count, one the arguments do not misfit and that needs no further list, can be. Not one whose result
     // takes only other arguments (`calls.resultApplication.takes`: `def crest: String`, called `crest("late")`).
@@ -4253,7 +4266,46 @@ function calledTemplateFunction(ctx: LinkContext, analysis: FileAnalysis, source
   if (!m) return null;
   const path = m[1]!.replace(/\s+/g, "").slice(0, -2);
   const leaf = m[2]!;
-  return functionThroughNamespace(ctx, analysis, sourceSymbol, { line: ctx.callAt?.line ?? 0 }, leaf, path || null);
+  const argCount = writtenArgCount(ctx, analysis, sourceSymbol, leaf, calledAsArguments(text));
+  return functionThroughNamespace(ctx, analysis, sourceSymbol, { line: ctx.callAt?.line ?? 0, argCount }, leaf, path || null);
+}
+
+/** What a `localTypes[].calledAs` writes between the parentheses of its call. */
+function calledAsArguments(text: string): string | undefined {
+  const open = text.indexOf("(");
+  return open >= 0 && text.endsWith(")") ? text.slice(open + 1, -1) : undefined;
+}
+
+/**
+ * How many arguments the caller passes a function it calls by `name` (bare, or through a namespace path): the count its
+ * calls of the name share, or, where they pass different counts, the one of them the call's own text shows (`args`, the
+ * text between its parentheses, which some readings leave out). Undefined where a call states no exact count, or where
+ * the text shows a count none of them passes.
+ */
+function writtenArgCount(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string, args: string | undefined): number | undefined {
+  const written = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.filter((c) => c.name === name || receiverNamespace(c, name) !== undefined);
+  if (!written?.length || written.some((c) => c.argCount === undefined || c.argCountApproximate)) return undefined;
+  const counts = new Set(written.map((c) => c.argCount!));
+  const shown = args?.trim() && !/[<>]/.test(args) ? splitTopLevel(args, { escapes: "\"'" }).length : undefined;
+  if (shown !== undefined) return counts.has(shown) ? shown : undefined;
+  return counts.size === 1 ? written[0]!.argCount : undefined;
+}
+
+/**
+ * `def`, or, where the file's free functions of the name return different types (the entry then states none,
+ * {@link overloadReturn}), the entry of those that take the count the caller passes ({@link writtenArgCount}): `pick(1)`
+ * beside `Club pick(int)` and `Garage pick(int, int)` returns a `Club`. Overloads of one count that disagree still state none.
+ */
+function overloadsTakingCount(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, hit: { file: string; def: SymbolDef }, args: string | undefined): SymbolDef {
+  if (hit.def.returnType !== undefined || pluginFor(analysis.language)?.calls?.noOverloads) return hit.def;
+  const target = ctx.analysisAt.get(hit.file);
+  const overloads = target ? functionsNamed(ctx, target).get(hit.def.name) : undefined;
+  if (!target || !overloads || overloads.length < 2) return hit.def;
+  const count = writtenArgCount(ctx, analysis, sourceSymbol, hit.def.name, args);
+  if (count === undefined) return hit.def;
+  let taking: SymbolDef | undefined;
+  for (const fn of overloads) if (acceptsCount(fn, count)) taking = functionDef(target, fn, taking);
+  return taking ?? hit.def;
 }
 
 /** Names the free functions of `language` bear that declare no namespace (`LinkMemos.globalFunctionNames`). */
@@ -13839,14 +13891,14 @@ function oneFileOverloads(ctx: LinkContext, hits: ReadonlyArray<{ file: string; 
 }
 
 /**
- * The one of several files' definitions of a namespace-qualified name that takes the call's exact argument count
+ * The one of several files' definitions of a namespace-qualified name that takes the call's argument count
  * (`league::rank(x)` with `rank(int)` in one header and `rank(int, int)` in another; several of one file are its
  * overloads). Where definitions of several files take it, the caller's own file's is taken, as for a bare name, but not
- * as a certainty (`contested`). Null where no own one does, where the count is unknown or read off a macro's tokens, or
- * where the language has no overloads.
+ * as a certainty (`contested`). Null where no own one does, where the count is unknown, or where the language has no
+ * overloads.
  */
 function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: ReadonlyArray<{ file: string; def: SymbolDef }>, call: NamespaceCall): NamespacedHit | null {
-  if (call.argCount === undefined || call.argCountApproximate || pluginFor(analysis.language)?.calls?.noOverloads) return null;
+  if (call.argCount === undefined || pluginFor(analysis.language)?.calls?.noOverloads) return null;
   const accepting = hits.filter((h) => {
     const fn = functionAt(ctx, h);
     return !!fn && acceptsCount(fn, call.argCount);
@@ -14258,13 +14310,17 @@ function constructionThroughNamespace(
   return ctor ? fittingConstructor(ctx, ref, leafName, { file: ref.typeFile, symbol: `${ref.typeName}.${ctor.name}`, line: ctor.line }, call) : { file: ref.typeFile, symbol: ref.typeName, line: cls.line };
 }
 
+/** Whether a call read off its text passes one value the text does not tell the type of (`argKinds` `?`): it may be a copy. */
+const mayPassOwnClass = (call: CallInfo): boolean => !!call.argCountApproximate && call.argCount === 1 && call.argKinds?.[0] === "?";
+
 /**
  * The constructor a call through a namespace reaches, by its argument count: `found` (the first a member lookup met)
  * where it accepts the count, else the first constructor of the class — in the declaring file or a part that defines
  * members out of line (`ClassInfo.extension`, same namespace, its includes reaching the declaration) — that does (the
- * overload pass tells the ones of one file apart). None accepting it: no link for an exact count, `found` for an
- * approximate one (a macro's tokens never say that no definition accepts the call). Where the count is unknown, the class
- * when it has several constructors, else `found`.
+ * overload pass tells the ones of one file apart). None accepting it: no link for an exact count. Where the count is
+ * unknown, or approximate and accepted by none (a macro's tokens never say that no definition accepts the call), or where
+ * the one value passed may be of the class itself ({@link mayPassOwnClass}), the class when it has several constructors,
+ * else `found`.
  */
 function fittingConstructor(
   ctx: LinkContext,
@@ -14286,12 +14342,13 @@ function fittingConstructor(
   }
   // A call the reading could not count (a macro's arguments, the regex fallback) of a class with several constructors:
   // nothing tells which one, so the construction reaches the class rather than whichever constructor the lookup met.
-  if (call.argCount === undefined) return overloads.length > 1 && cls ? { file: ref.typeFile, symbol: ref.typeName, line: cls.line } : found;
+  const unsaid = overloads.length > 1 && cls ? { file: ref.typeFile, symbol: ref.typeName, line: cls.line } : found;
+  if (call.argCount === undefined || (mayPassOwnClass(call) && pluginFor(ctx.languageOf.get(ref.typeFile) as Language)?.calls?.implicitCopies)) return unsaid;
   if (!overloads.some((o) => o.file === found.file && o.line === found.line)) return found;
   const fits = overloads.filter((o) => acceptsCount(o.fn, call.argCount));
   if (fits.some((o) => o.file === found.file && o.line === found.line)) return found;
   if (fits.length > 0) return { file: fits[0]!.file, symbol: fits[0]!.symbol, line: fits[0]!.line };
-  return call.argCountApproximate ? found : null;
+  return call.argCountApproximate ? unsaid : null;
 }
 
 /**
@@ -15735,8 +15792,8 @@ function chainPoint(
     const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
     point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1, literalsFor(literals, head), { analysis, symbol: sourceSymbol }))
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
-      ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1)
-      ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, awaited && receiver.length === 1) : null)
+      ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, awaited && receiver.length === 1)
+      ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, awaited && receiver.length === 1) : null)
       ?? passThroughResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, depth);
     rest = receiver.slice(entered ? 2 : 1);
     // `useLeague().clubs.getAll()`: a member of the object literal the function returns, typed by what it holds.
@@ -16290,12 +16347,13 @@ function importedFunctionResult(
   sourceFile: string,
   sourceSymbol: string,
   consumer: string,
-  name: string,
+  head: Pick<ChainSegment, "name" | "args">,
   awaited: boolean,
 ): InjectionPoint | null {
-  const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, name);
+  const link = importedFunctionLink(ctx, analysis, sourceFile, sourceSymbol, head.name);
   if (!link) return null;
-  const def = linkedDef(ctx, link);
+  const linked = linkedDef(ctx, link);
+  const def = linked && overloadsTakingCount(ctx, analysis, sourceSymbol, { file: link.targetFile, def: linked }, head.args);
   return returnedPoint(ctx, instanceReturn(def), link.targetFile, { typeName: "", typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, link.targetFile, def, consumer, awaited);
 }
@@ -16305,13 +16363,15 @@ function importedFunctionResult(
  * `final w = topClub();` beside `Club topClub() => …`), and for a call heading a chain in a method whose class lacks a
  * member of the name ({@link ownClassLacks}).
  */
-function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, name: string, awaited: boolean): InjectionPoint | null {
-  const def = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, name) ?? symbolIn(ctx, sourceFile, name);
-  if (!def || def.name !== name) return null;
+function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, head: Pick<ChainSegment, "name" | "args">, awaited: boolean): InjectionPoint | null {
+  const { name } = head;
+  const entry = linkedHeadDef(ctx, analysis, sourceFile, sourceSymbol, name) ?? symbolIn(ctx, sourceFile, name);
+  if (!entry || entry.name !== name) return null;
   // The enclosing class's own member of that name is the call's target, however little its return type says; a parameter or local of the name is no function of the file.
   if (consumer && symbolIn(ctx, sourceFile, `${consumer}.${name}`)) return null;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (callable?.params.some((p) => p.name === name) || callable?.localTypes?.some((l) => l.name === name)) return null;
+  const def = overloadsTakingCount(ctx, analysis, sourceSymbol, { file: sourceFile, def: entry }, head.args);
   return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: "", typeFile: null, consumer }, awaited)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
 }
@@ -17897,7 +17957,8 @@ function scopedNameUncached(
   // where that types nothing, the type as written (a value of no project class).
   if (local?.calledAs && !local.qualifier && calledTemplateLocal(ctx, analysis, sourceSymbol, local) && callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).length === 1) {
     const fn = calledTemplateFunction(ctx, analysis, sourceSymbol, local.calledAs);
-    const result = (fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }) : null)
+    const returned = fn && overloadsTakingCount(ctx, analysis, sourceSymbol, fn, calledAsArguments(local.calledAs));
+    const result = (fn && returned ? returnedPoint(ctx, instanceReturn(returned), fn.file, { typeName: "", typeFile: null, consumer }) : null)
       ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.calledAs }, depth);
     if (result) return result;
   }

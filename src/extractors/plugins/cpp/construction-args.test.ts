@@ -130,8 +130,10 @@ ShirtKit::ShirtKit(const HslKit& colour) {
     expect(links).toEqual(["6 -> neo/kit.h:2 RgbKit"]);
   });
 
-  it("a construction through a namespace the reading could not count reaches the class of several constructors", () => {
-    // Read by the regex fallback alone (a file the grammar cannot parse): no call states its argument count.
+  it.each([
+    ["counted reaches the constructor of the count", "", "whistle_base.whistle_base:7"],
+    ["could not count reaches the class of several constructors", "blows...", "whistle_base:4"],
+  ])("a construction through a namespace the regex fallback %s", (_, passed, target) => {
     const whistle = `namespace league {
 namespace detail {
 
@@ -158,7 +160,7 @@ class whistle : public detail::whistle_base
 {
 public:
   whistle() noexcept
-    : detail::whistle_base()
+    : detail::whistle_base(${passed})
   {
   }
 };
@@ -169,7 +171,7 @@ public:
     const links = buildSymbolLinks([regexOnly])
       .filter((l) => l.callName.endsWith("whistle_base") && l.sourceLine === 27)
       .map((l) => `${l.targetSymbol}:${l.targetLine}`);
-    expect(links).toEqual(["whistle_base:4"]);
+    expect(links).toEqual([target]);
   });
 
   it("a construction through a namespace passing nothing reaches the class", () => {

@@ -33,6 +33,6 @@ describe("CUDA (.cu through the C++ plugin)", () => {
   });
 
   it("reads a <<<grid, block>>> launch as a call of the kernel", () => {
-    expect(fn("launch")?.calls.map((c) => c.name)).toEqual(["vectorAdd", "scale", "dim3", "cudaDeviceSynchronize"]);
+    expect([...new Set(fn("launch")?.calls.map((c) => c.name))]).toEqual(["vectorAdd", "scale", "dim3", "cudaDeviceSynchronize"]);
   });
 });

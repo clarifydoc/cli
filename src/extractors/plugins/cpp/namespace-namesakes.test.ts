@@ -251,8 +251,10 @@ describe("C++ overloads of one namespace defined in several files", () => {
     expect(linksOf("antlr", RANKS)).toEqual(["table.cpp:11 -> table.cpp:5", "table.cpp:16 -> rank_two.h:3", "table.cpp:7 -> rank_one.h:3", "table.cpp:8 -> rank_two.h:3"]);
   });
 
-  it("decides nothing where the reading counts no arguments", () => {
-    expect(linksOf("regex", RANKS)).toEqual(["table.cpp:11 -> table.cpp:5"]);
+  it("takes it by the count read off the text of an unparsed file too, and decides nothing where there is none", () => {
+    expect(linksOf("regex", RANKS)).toEqual(linksOf("antlr", RANKS));
+    const unsaid = Object.fromEntries(Object.entries(RANKS).map(([file, text]) => [file, text.replace(/(league::)?rank\((?=[^()]*\);)/g, "$1rank(clubs..., ")]));
+    expect(linksOf("regex", unsaid)).toEqual(["table.cpp:11 -> table.cpp:5"]);
   });
 
   it("takes the caller's own file where several accept the count, without certainty, and nothing from a third file", () => {
@@ -266,11 +268,13 @@ int enter(int gate) {
 }
 }
 `;
-    expect(linksOf("antlr", {
+    const files = {
       "pitch.h": "#pragma once\nnamespace league {\nint open(int gate);\n}\n",
       "pitch_grass.cpp": open(1),
       "pitch_turf.cpp": open(2),
       "main.cpp": '#include "pitch.h"\nint main() {\n  return league::open(3);\n}\n',
-    })).toEqual(["pitch_grass.cpp:6 -> pitch_grass.cpp:3 ~", "pitch_turf.cpp:6 -> pitch_turf.cpp:3 ~"]);
+    };
+    expect(linksOf("antlr", files)).toEqual(["pitch_grass.cpp:6 -> pitch_grass.cpp:3 ~", "pitch_turf.cpp:6 -> pitch_turf.cpp:3 ~"]);
+    expect(linksOf("regex", files)).toEqual(linksOf("antlr", files));
   });
 });

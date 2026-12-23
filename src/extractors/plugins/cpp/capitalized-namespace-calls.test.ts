@@ -175,9 +175,8 @@ int Check() { return league::Fault() + league::Fault("offside"); }
 }  // namespace
 }  // namespace league
 `;
-    // The patterns count no arguments: one row stands for both there, as for any bare call.
     const rows = read(test, "src/status.cc").functions.find((f) => f.name === "Check")!.calls.map((c) => `${c.name}/${c.argCount}`);
-    expect(rows).toEqual(reader === "antlr" ? ["Fault/0", "Fault/1"] : ["Fault/undefined"]);
+    expect(rows).toEqual(["Fault/0", "Fault/1"]);
   });
 
   it("links `league::PositionName(x)` inside a member to the namespace's function, not a namesake member (real-repo FP)", () => {

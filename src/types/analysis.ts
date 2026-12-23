@@ -1934,8 +1934,8 @@ export interface CallInfo {
    */
   passesContext?: true;
   /**
-   * The count was read off the tokens of an unexpanded macro's arguments (C++), not parsed: it may choose among overloads,
-   * but never says that no definition accepts the call (an earlier declaration may give a parameter the default the
+   * The count was read off the tokens of an unexpanded macro's arguments or the text of a call no grammar read (C++), not
+   * parsed: it may choose among overloads, but never says that no definition accepts the call (an earlier declaration may give a parameter the default the
    * definition lacks), so the arity refusals (`unfit`, the patch check's arity finding, the constructor arity rule) skip it.
    */
   argCountApproximate?: true;
@@ -1955,7 +1955,8 @@ export interface CallInfo {
    * when the count is open), `:void` when its body returns no value, `:value`
    * when it must; `*` for a collection spread over a variadic parameter
    * (Scala `xs: _*`); `?` when nothing is known. Present only when some argument
-   * is known.
+   * is known, but for a lone argument beside an approximate count (`argCountApproximate`): `?` there says the text was read
+   * and does not tell, so a construction may be the copy of a value of its own class.
    */
   argKinds?: string[];
   /**

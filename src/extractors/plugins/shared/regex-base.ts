@@ -122,6 +122,13 @@ export interface CallPattern {
    * baseline call, so it reads a bounded span.
    */
   baselineArguments?: (rawLine: string, from: number, following?: FollowingText) => CallArguments | null;
+  /**
+   * What any call the scan reads passes, where the pattern or `baselineArguments` states nothing: `lines` are the scan's own,
+   * the call's `(` ends at column `from` of line `row`, and its list may close on a later line. Null states nothing. Not
+   * asked for a bare name behind a receiver the scan could not read (`.kick(` opening a line, `rows[i]->kick(`): what it
+   * passes would pick, for certain, an overload of a namesake.
+   */
+  argumentsAt?: (lines: readonly string[], row: number, from: number) => CallArguments | null;
 }
 
 /** Additional property detector for class bodies. */
@@ -1641,6 +1648,7 @@ export function extractCallsFromBody(
   const noBaseline = extraCallPatterns.some((cp) => cp.replacesBaseline);
   const leafClaims = extraCallPatterns.flatMap((cp) => (cp.claimsLeafAt ? [cp.claimsLeafAt] : []));
   const baselineArguments = extraCallPatterns.find((cp) => cp.baselineArguments)?.baselineArguments;
+  const argumentsAt = extraCallPatterns.find((cp) => cp.argumentsAt)?.argumentsAt;
   // Each pattern as a global one, made once per pattern and not once a body or a line: a search that runs to its
   // end leaves the pattern where the next line starts, so `lastIndex` is reset at every use. A pattern's
   // `buildName` that re-enters this scan (the global one is busy) gets a private copy.
@@ -1677,7 +1685,8 @@ export function extractCallsFromBody(
         let pm: RegExpExecArray | null;
         while ((pm = re.exec(line)) !== null) {
           const built = cp.buildName(pm, raw, following);
-          add(built.name, built.leafName, i + 1, pm.index + (built.nameAt ?? 0) + offset, built);
+          const args = built.args ?? (built.name && pm[0].endsWith("(") ? argumentsAt?.(lines, i, pm.index + pm[0].length + offset) : undefined);
+          add(built.name, built.leafName, i + 1, pm.index + (built.nameAt ?? 0) + offset, args ? { ...built, args } : built);
           if (built.name) matched.push([pm.index, pm.index + pm[0].length]);
           if (pm[0].length === 0) re.lastIndex++;
         }
@@ -1711,7 +1720,8 @@ export function extractCallsFromBody(
       // parsers name it: no cut.
       const ownHead = /(?:^|[^\w$.])(?:self|this|Self)\s*\.$/.test(line.slice(0, m.index));
       const cut = name.includes(".") && m.index > 0 && line[m.index - 1] === "." && !ownHead;
-      const args = baselineArguments?.(raw, m.index + m[0].length, following);
+      const receiverUnread = !name.includes(".") && /(?:\.|->|>::)\s*$/.test(line.slice(Math.max(0, m.index - 8), m.index));
+      const args = baselineArguments?.(raw, m.index + m[0].length, following) ?? (receiverUnread ? undefined : argumentsAt?.(lines, i, m.index + m[0].length + offset));
       add(name, shortName, i + 1, m.index + offset, cut || args ? { ...(cut ? { receiverCut: true } : {}), ...(args ? { args } : {}) } : undefined);
     }
   };

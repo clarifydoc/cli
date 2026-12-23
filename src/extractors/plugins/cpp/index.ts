@@ -21,6 +21,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
+import { countedArguments } from "./arg-count.js";
 import { cppOverloadTypeKey, numericLiteralKind, owningPointerReadonly, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
 
 /**
@@ -464,7 +465,27 @@ function parseCppParam(paramText: string): ParamInfo | null {
   };
 }
 
+/** `line` past the `template <…>` heads it opens with: `Garage pick(…)` of `template <class T> Garage pick(…)`. */
+function pastTemplateHeads(line: string): string {
+  for (let m; (m = /^\s*template\s*</.exec(line)); ) {
+    let angles = 1;
+    let parens = 0;
+    let i = m[0].length;
+    for (; i < line.length && angles > 0; i++) {
+      const ch = line[i];
+      if (ch === "(") parens++;
+      else if (ch === ")") parens--;
+      else if (parens === 0 && ch === "<") angles++;
+      else if (parens === 0 && ch === ">") angles--;
+    }
+    if (angles > 0) return line;
+    line = line.slice(i);
+  }
+  return line;
+}
+
 function parseCppReturnType(line: string): string | null {
+  line = pastTemplateHeads(line);
   // Skip constructors/destructors (`MyClass::MyClass(...)`, `~MyClass()`).
   if (/^\s*~/.test(line)) return null;
   // `Car* operator->()` (or `Car* CarHolder::operator->()`): the type the member-access operator hands a holder's members on to.
@@ -478,7 +499,7 @@ function parseCppReturnType(line: string): string | null {
   } else head = line.match(/^\s*((?:[\w:<>,*&\s]+?))\s+([a-zA-Z_]\w*(?:::~?[a-zA-Z_]\w*)?)\s*\(/)?.[1];
   if (head === undefined) return null;
   const raw = head.trim()
-    .replace(/^(static|inline|extern|virtual|constexpr|explicit|friend|const|volatile)\b\s*/g, "")
+    .replace(/^(?:(?:static|inline|extern|virtual|constexpr|explicit|friend|const|volatile)\b\s*)+/, "")
     .trim();
   if (!raw || raw === "void") return null;
   return stripCppType(raw);
@@ -507,6 +528,8 @@ export const cppSpec: RegexLangSpec = {
       pattern: /(?!)/,
       buildName: () => ({ name: "", leafName: "" }),
       claimsLeafAt: (line, at) => at >= 2 && line[at - 1] === ":" && line[at - 2] === ":" && CALL_NOISE.has(/^\w+/.exec(line.slice(at, at + 40))?.[0] ?? ""),
+      // What these patterns scan the grammar did not read (a file it refused, a macro's block), so no other count is stated.
+      argumentsAt: countedArguments,
     },
     {
       pattern: /\b([A-Za-z_]\w*)\s*(?:<[^<>]*>)?\s*<<<[^;]*?>>>\s*\(/,
