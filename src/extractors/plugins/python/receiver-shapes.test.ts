@@ -575,16 +575,18 @@ describe("Python receiver shapes", () => {
       "Club.entered: self.Kit -> club.py:Club.Kit",
       "Club.on_class: cls.Kit -> club.py:Club.Kit",
       "Club.own: self.Kit -> club.py:Club.Kit",
+      "Outfitter.replaced: self.Kit -> garage.py:Kit",
       "Rival.built: self.Bag -> club.py:Rival.Bag.__init__",
       "Youth.inherited: self.Kit -> club.py:Club.Kit",
+      "through_class: Club.Kit -> club.py:Club.Kit",
       "through_instance: Club().Kit -> club.py:Club.Kit",
       "through_local: club.Kit -> club.py:Club.Kit",
       "through_param: club.Kit -> club.py:Club.Kit",
     ]);
   });
 
-  it("leaves a class held by another method, and one the class's own attribute replaces, unlinked", () => {
-    expect(summary.symbolLinks.filter((l) => /^(?:Laundry\.other|Outfitter\.replaced|Sponsor\.none|untyped)$/.test(l.sourceSymbol)).map((l) => `${l.sourceSymbol}: ${l.callName}`)).toEqual([]);
+  it("leaves a class held by another method, and a class without the name, unlinked", () => {
+    expect(summary.symbolLinks.filter((l) => /^(?:Laundry\.other|Sponsor\.none|untyped)$/.test(l.sourceSymbol)).map((l) => `${l.sourceSymbol}: ${l.callName}`)).toEqual([]);
   });
 
   it("types what that construction makes", () => {
@@ -594,6 +596,7 @@ describe("Python receiver shapes", () => {
       "Club.entered: kit.wash -> club.py:Club.Kit.wash",
       "Club.on_class: kit.wash -> club.py:Club.Kit.wash",
       "Club.own: kit.wash -> club.py:Club.Kit.wash",
+      "Outfitter.replaced: kit.wash -> garage.py:Kit.wash",
       "Youth.inherited: kit.wash -> club.py:Club.Kit.wash",
       "through_class: Club.Kit().wash -> club.py:Club.Kit.wash",
       "through_instance: Club().Kit().wash -> club.py:Club.Kit.wash",
@@ -625,6 +628,7 @@ describe("Python receiver shapes", () => {
       "Juniors.wrap: scarf.fold -> academy.py:Academy.Kit.fold",
       "inherited: juniors.Kit -> academy.py:Juniors.Kit",
       "inherited: juniors.Kit().fold -> academy.py:Academy.Kit.fold",
+      "off_class: Academy.Kit -> academy.py:Academy.Kit",
       "off_class: kit.fold -> academy.py:Academy.Kit.fold",
     ]);
   });

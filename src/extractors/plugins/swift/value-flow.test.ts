@@ -476,3 +476,39 @@ func wire() {
     expect(links).toContain("sparePlay: spare.onKick -> Sources/Clock.swift::stopClock");
   });
 });
+
+describe("Swift closures stored in a property", () => {
+  it("runs the property a constructor is handed: its code is the closure itself (real-repo miss)", async () => {
+    const analyses = await analyzeAll({
+      "Sources/Whistle.swift": `typealias FoulRule = (String) -> Bool
+
+func isRough(_ text: String) -> Bool { return text.isEmpty }
+
+enum FoulRules {
+    static var strict: FoulRule = { text in
+        return isRough(text)
+    }
+}
+
+final class Whistle {
+    var rule: FoulRule
+
+    init(rule: @escaping FoulRule) {
+        self.rule = rule
+    }
+
+    func blow(_ text: String) -> Bool {
+        return rule(text)
+    }
+}
+
+final class Referee {
+    func start() {
+        _ = Whistle(rule: FoulRules.strict)
+    }
+}
+`,
+    });
+    expect(flow(analyses)).toContain("Whistle.blow: rule -> Sources/Whistle.swift::FoulRules.strict");
+  });
+});

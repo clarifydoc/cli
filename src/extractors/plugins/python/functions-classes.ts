@@ -7,6 +7,8 @@ import { extractCalls } from "../../shared/call-graph.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { scanRequestAccess } from "./request-access.js";
 import { importedModuleLocals, returnedModule } from "./returned-modules.js";
+import { boundMembersField } from "./module-names.js";
+import { NestedTypeNames } from "./nested-type-names.js";
 import { pyStringValue } from "./data-sources.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
@@ -54,8 +56,8 @@ const MEMBER_GATE = /^[^\S\r\n\u2028\u2029]*[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*(?:\.
 /** An assignment expression binding a name to a name or a construction: `(q := p)`, `if (q := Club()):`. */
 const WALRUS_GATE = /:=\s*[A-Za-z_][\w.]*\s*[(:)]/;
 
-/** A call's result unpacked into a bracketed or starred target, on one line or (in brackets) several: `a, (b, c) = load()`, `(a, b) = load()`, `head, *rest = load()`. */
-const UNPACK_GATE = /^[^\S\r\n\u2028\u2029]*(?:[A-Za-z_]\w*[ \t]*,[ \t]*)*[([*][\w\s,*()[\]]{0,300}=[ \t]*[\w.]+[ \t]*\(/m;
+/** A call's result unpacked into a bracketed or starred target, on one line or (in brackets) several: `a, (b, c) = load()`, `(a, b) = load()`, `head, *rest = load()`, awaited or not. */
+const UNPACK_GATE = /^[^\S\r\n\u2028\u2029]*(?:[A-Za-z_]\w*[ \t]*,[ \t]*)*[([*][\w\s,*()[\]]{0,300}=[ \t]*(?:await[ \t]+)?[\w.]+[ \t]*\(/m;
 
 /** A body with a `for` loop or comprehension: over a typed collection parameter it types the target. */
 const LOOP_GATE = /\bfor\s+(?:[\w,()]+\s+)+?in\s/;
@@ -93,6 +95,8 @@ export class PythonExtractor extends FunctionClassExtractor {
   private moduleNames: ReadonlySet<string> = new Set();
   /** Names the file's `from … import` statements bind, any of which may be a package (`FunctionInfo.boundNames`). */
   private importedNames: ReadonlySet<string> = new Set();
+  /** How a header or a class body of the file spells a class its body nests beside a namesake. */
+  private nestedTypes: NestedTypeNames | null = null;
   /** The file being extracted mentions `lambda` (the only gate a named lambda needs). */
   private hasLambda = false;
 
@@ -111,12 +115,14 @@ export class PythonExtractor extends FunctionClassExtractor {
     this.moduleExternal = flow.external;
     this.moduleNames = moduleAssignedNames(tree.rootNode);
     this.importedNames = fromImportedNames(tree.rootNode, sourceText);
+    this.nestedTypes = new NestedTypeNames(tree.rootNode, sourceText, { has: (n) => this.moduleNames.has(n) || this.importedNames.has(n) });
     this.hasLambda = sourceText.includes("lambda");
     try {
       return super.extractFunctions(tree, sourceText);
     } finally {
       this.moduleNames = new Set();
       this.importedNames = new Set();
+      this.nestedTypes = null;
       this.hasLambda = false;
       this.aliases = new Map();
       this.moduleHeld = new Set();
@@ -129,6 +135,7 @@ export class PythonExtractor extends FunctionClassExtractor {
     this.moduleHeld = moduleFlowOf(tree.rootNode, sourceText).held;
     this.moduleNames = moduleAssignedNames(tree.rootNode);
     this.importedNames = fromImportedNames(tree.rootNode, sourceText);
+    this.nestedTypes = new NestedTypeNames(tree.rootNode, sourceText, { has: (n) => this.moduleNames.has(n) || this.importedNames.has(n) });
     try {
       const classes = super.extractClasses(tree, sourceText);
       if (sourceText.includes(".register(")) applyVirtualSubclasses(tree.rootNode, classes);
@@ -136,6 +143,7 @@ export class PythonExtractor extends FunctionClassExtractor {
     } finally {
       this.moduleNames = new Set();
       this.importedNames = new Set();
+      this.nestedTypes = null;
       this.aliases = new Map();
       this.moduleHeld = new Set();
     }
@@ -223,7 +231,7 @@ export class PythonExtractor extends FunctionClassExtractor {
         if (inFunction) {
           const local: ClassInfo[] = [];
           this.extractPythonClass(child, local);
-          for (const cls of local) if (cls.methods.length > 0) classes.push(cls);
+          classes.push(...keptClasses(local, (cls) => cls.methods.length > 0));
         }
         // Methods of any class hold function bodies again.
         const body = inner.childForFieldName("body");
@@ -271,6 +279,11 @@ export class PythonExtractor extends FunctionClassExtractor {
     return out;
   }
 
+  /** A type as a header or a class body writes it at `node` (`NestedTypeNames`). */
+  private typeHere<T extends string | null | undefined>(type: T, node: Node): T {
+    return this.nestedTypes && type ? this.nestedTypes.spelled(type, node) as T : type;
+  }
+
   private parsePythonFunction(node: Node): ParsedFunction {
     const name = node.childForFieldName("name")?.text ?? "anonymous";
     const paramsNode = node.childForFieldName("parameters");
@@ -279,7 +292,7 @@ export class PythonExtractor extends FunctionClassExtractor {
 
     const body0 = node.childForFieldName("body");
     // Unannotated: the one class every `return` constructs (`return AllRepositories(session)`).
-    const annotated = node.childForFieldName("return_type")?.text;
+    const annotated = this.typeHere(node.childForFieldName("return_type")?.text, node);
     const returnType = annotated ?? (body0 ? producedClass(body0, false) : null);
     const isAsync = node.previousSibling?.type === "async" || node.text.startsWith("async ");
     const body = node.childForFieldName("body");
@@ -289,6 +302,7 @@ export class PythonExtractor extends FunctionClassExtractor {
     // `# type: (UserRepo) -> None` / a docstring's `:type repo: UserRepo` —
     // the types of parameters the signature leaves unannotated.
     fillParamTypesFromComments(node, body, params);
+    for (const p of params) if (p.type) p.type = this.typeHere(p.type, node);
 
     const fn: FunctionInfo = {
       name,
@@ -404,11 +418,12 @@ export class PythonExtractor extends FunctionClassExtractor {
             if (m && !cls.implements.includes(m[1]!)) cls.implements.push(m[1]!);
           }
           classes.push(cls);
-          this.extractNestedPythonClasses(classDef, classes);
+          this.extractNestedPythonClasses(classDef, cls, classes);
         }
       } else if (child.type === "class_definition") {
-        classes.push(this.parsePythonClass(child));
-        this.extractNestedPythonClasses(child, classes);
+        const cls = this.parsePythonClass(child);
+        classes.push(cls);
+        this.extractNestedPythonClasses(child, cls, classes);
       }
     }
   }
@@ -418,7 +433,7 @@ export class PythonExtractor extends FunctionClassExtractor {
    * (`Outer.Inner().go()`). One with no methods — Django's `class Meta`,
    * pydantic's `class Config` — is configuration, not a type anyone calls.
    */
-  private extractNestedPythonClasses(owner: Node, classes: ClassInfo[]): void {
+  private extractNestedPythonClasses(owner: Node, around: ClassInfo, classes: ClassInfo[]): void {
     const body = owner.childForFieldName("body");
     if (!body) return;
     const nested: ClassInfo[] = [];
@@ -426,12 +441,9 @@ export class PythonExtractor extends FunctionClassExtractor {
     // A nested class with methods is a type callers reach; one with bases or attributes (a nested
     // ORM entity) still needs a ClassInfo so entity extraction can own its relations. Django's
     // `class Meta` / pydantic's `class Config` are configuration, never a type anyone calls.
-    for (const cls of nested) {
-      if (cls.name === "Meta" || cls.name === "Config") continue;
-      if (cls.methods.length > 0 || (cls.properties?.length ?? 0) > 0 || cls.extends || (cls.implements?.length ?? 0) > 0) {
-        classes.push(cls);
-      }
-    }
+    const kept = keptClasses([around, ...nested], (cls) => cls === around ||
+      (!CONFIGURATION_CLASS.test(cls.name) && (cls.methods.length > 0 || cls.properties.length > 0 || !!cls.extends || cls.implements.length > 0)));
+    classes.push(...kept.slice(1));
   }
 
   private parsePythonClass(node: Node): ClassInfo {
@@ -473,10 +485,10 @@ export class PythonExtractor extends FunctionClassExtractor {
       for (const { p, selfName } of receivers) this.attachValueFlow(p, selfName, held);
       if (isEnum) collectEnumMembers(body, name, properties);
       else {
-        collectAnnotatedAttributes(body, properties);
+        collectAnnotatedAttributes(body, properties, (type, at) => this.typeHere(type, at));
         // Only a class variable a method calls through (`self.car.sign()`): a pydantic `model_config = ConfigDict(…)` is no field; one a method assigns on the instance (`self.car = …`) may hold another type.
         const calledThrough = new Set(methods.flatMap((m) => m.calls.map((c) => /^(?:self|cls)\.(\w+)\./.exec(c.name)?.[1] ?? "")));
-        properties.push(...collectClassVariableTypes(body, new Set(properties.map((p) => p.name)), (call) => isOrmFieldCall(call) || isFieldCall(call)).filter((p) => calledThrough.has(p.name) && !held.has(p.name)));
+        properties.push(...collectClassVariableTypes(body, new Set(properties.map((p) => p.name)), (call) => isOrmFieldCall(call) || isFieldCall(call), (type, at) => this.typeHere(type, at)).filter((p) => calledThrough.has(p.name) && !held.has(p.name)));
         // `self.repo = repo` in `__init__` (or any method): the instance
         // attributes a class-level annotation did not already declare.
         const assigning = parsed.filter((p) => p.assignsSelf);
@@ -485,6 +497,7 @@ export class PythonExtractor extends FunctionClassExtractor {
           const sources: MethodSource[] = assigning.map((p) => ({ node: p.node, fn: p.fn, selfName: instanceParam(p) }));
           properties.push(...collectInstanceAttributes(sources, declared, assigning.some((p) => p.typeComments)));
         }
+        for (const p of parsed) if (isPropertyMember(p)) p.fn.property = true;
         properties.push(...propertyMembers(parsed, properties));
         // A method that is no property but returns a construction of its declared class: what it is built with.
         for (const p of parsed) {
@@ -533,6 +546,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       endLine: node.endPosition.row + 1,
       ...typeParameterNamesField(node),
       ...(openMembers ? { openMembers: true as const } : {}),
+      ...boundMembersField(body, properties),
     };
     // `@abstractmethod`: a member its subclasses supply, and a class that has one is never instantiated.
     for (const m of methods) if (m.decorators.some((d) => ABSTRACT_DECORATOR.test(d))) m.abstract = true;
@@ -562,6 +576,32 @@ const TYPED_SELF = /^\(\s*(?:self|cls)\s*:/;
 
 /** A Django manager: a method it lacks runs on what its `get_queryset` returns (`self.create()` in a `ClubManager`). */
 const MANAGER_BASE = /(?:^|\.)\w*Manager(?:\[.*)?$/s;
+
+/** Django's `class Meta`, pydantic's `class Config`: configuration, never a type anyone calls. */
+const CONFIGURATION_CLASS = /^(?:Meta|Config)$/;
+
+/**
+ * The classes of `all` that `reported` keeps. One left out still binds its name in the class around it: that class states
+ * it (`ClassInfo.boundMembers`), or `self.Kit` would read the `Kit` a base nests.
+ */
+function keptClasses(all: readonly ClassInfo[], reported: (cls: ClassInfo) => boolean): ClassInfo[] {
+  const kept = new Set(all.filter(reported));
+  // The classes around the one at hand, the innermost last.
+  const open: ClassInfo[] = [];
+  const bound = new Map<ClassInfo, Set<string>>();
+  for (const cls of [...all].sort((a, b) => a.line - b.line)) {
+    while (open.length > 0 && open.at(-1)!.endLine < cls.endLine) open.pop();
+    const owner = open.at(-1);
+    open.push(cls);
+    if (!owner || kept.has(cls) || !kept.has(owner) || CONFIGURATION_CLASS.test(cls.name)) continue;
+    let names = bound.get(owner);
+    if (!names) bound.set(owner, (names = new Set(owner.boundMembers?.map((b) => b.name))));
+    if (names.has(cls.name)) continue;
+    names.add(cls.name);
+    (owner.boundMembers ??= []).push({ name: cls.name });
+  }
+  return [...kept];
+}
 
 /** `@property`, `@cached_property`, `@functools.cached_property`. */
 const PROPERTY_DECORATOR = /^(?:functools\.)?(?:cached_)?property$/;
@@ -784,7 +824,7 @@ function signatureDependencyCalls(paramsNode: Node): CallInfo[] {
  * ORM column) stays out. A `Field(...)` value is kept verbatim in `decorators`
  * so the request-schema hooks can read `alias=` from it.
  */
-function collectAnnotatedAttributes(body: Node, properties: PropertyInfo[]): void {
+function collectAnnotatedAttributes(body: Node, properties: PropertyInfo[], spelled: (type: string, at: Node) => string): void {
   const seen = new Set(properties.map((p) => p.name));
   for (const stmt of body.namedChildren) {
     if (stmt.type !== "expression_statement") continue;
@@ -800,7 +840,7 @@ function collectAnnotatedAttributes(body: Node, properties: PropertyInfo[]): voi
 
     const name = left.text;
     seen.add(name);
-    const typeText = type ? type.text.replace(/\s+/g, " ") : null;
+    const typeText = type ? spelled(type.text.replace(/\s+/g, " "), stmt) : null;
     const prop: PropertyInfo = {
       name,
       type: typeText,

@@ -120,8 +120,8 @@ export const pythonCallHooks: CallExtractionHooks = {
   argOriginsOf: pythonArgOriginsOf,
 };
 
-/** `getattr(match, "kickoff")` as a callee: the member it names, spelled `match.kickoff`; null unless the object is a plain path and the name a literal. */
-function memberNamedByGetattr(callee: Node | null): string | null {
+/** `getattr(match, "kickoff")`: the member it names, spelled `match.kickoff`; null unless the object is a plain path and the name a literal. */
+export function memberNamedByGetattr(callee: Node | null): string | null {
   if (callee?.type !== "call" || callee.childForFieldName("function")?.text !== "getattr") return null;
   const [object, name] = (callee.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type !== "comment");
   if (!object || name?.type !== "string" || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(object.text)) return null;

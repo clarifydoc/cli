@@ -843,6 +843,12 @@ export interface FileAnalysis {
    * impact pass charges the files that import it, not every importer. Omitted when the file binds none.
    */
   moduleNames?: ModuleNameSpan[];
+  /**
+   * The names a package's index file binds inside its module-level blocks (Python `__init__.py`: `if fast: draw = make()`,
+   * `for cup in cups:`, `with load() as pit:`), which `moduleNames` leaves out since a block's lines are no one name's. An
+   * attribute of the package of that name is this value, never the submodule called so. Omitted when it binds none.
+   */
+  blockNames?: string[];
   /** Variables the file declares at its package's top level, typed or not, by name and line (Go `var`); what a function's `fieldWrites` marked `package` joins. */
   packageVariables?: Array<{ name: string; line: number }>;
   /**
@@ -2279,8 +2285,9 @@ export interface FunctionInfo {
    */
   overrides?: true;
   /**
-   * The code a property runs on access, named for the property (Swift `var blow: Whistle { … }`, a `didSet`): `params` is
-   * empty, and a call of the name hands its arguments to the property's value. Stated where labels bind (`bindingLabels`).
+   * The code a property runs on access, named for the property (Swift `var blow: Whistle { … }`, a `didSet`, a Python
+   * `@property`): a call of the name hands its arguments to the property's value. Where the code is always a getter
+   * (`propertyIsGetter`), a name holding what the property gave (`run = match.kickoff`) runs that value, never this.
    */
   property?: true;
   /** Declared as a getter (Dart `int get squadSize`): a read of its name runs it (`CallInfo.read: "getter"`). */
@@ -2582,7 +2589,7 @@ export interface FunctionInfo {
    * `soft`: the type comes from a parameter list of a function nested in this one (Go function literal): it types
    * the calls on the name, but where a chain off it cannot be followed it does not rule out a unique-name match.
    */
-  localTypes?: Array<{ name: string; type: string; /** The 1-based line the binding is declared on, with `endLine` the last line of the block it is visible in (unset: to the function's end): a call outside that span is not typed by it. */ line?: number; endLine?: number; /** The name is declared as a pointer to `type` (C/C++ `Word* w`, whose `type` drops the pointer): the overload pass keys it as a pointer, never as the value. */ pointer?: true; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; /** With `type` read off an initializer `Name<args>(…)` (C++), which constructs a class template or calls a function template: that call as `from` spells one (`read(buf)`). The linker types the local by the call's declared result where `Name` is a project function and no project class. */ calledAs?: string; awaited?: boolean; fromIndex?: number; fromInner?: number[]; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; /** With `elementOfType`: the name is the one variable of a `range`, an index or a key over a slice, a map or an array and the payload over a channel; the declaration says which, and only a channel types it. */ received?: true; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
+  localTypes?: Array<{ name: string; type: string; /** The 1-based line the binding is declared on, with `endLine` the last line of the block it is visible in (unset: to the function's end): a call outside that span is not typed by it. */ line?: number; endLine?: number; /** The name is declared as a pointer to `type` (C/C++ `Word* w`, whose `type` drops the pointer): the overload pass keys it as a pointer, never as the value. */ pointer?: true; /** The type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */ typePath?: string; choice?: number; inferred?: true; qualifier?: string; from?: string; /** With `type` read off an initializer `Name<args>(…)` (C++), which constructs a class template or calls a function template: that call as `from` spells one (`read(buf)`). The linker types the local by the call's declared result where `Name` is a project function and no project class. */ calledAs?: string; awaited?: boolean; fromIndex?: number; fromInner?: number[]; /** `from` constructs a class named by a path and enters it (`with client.Session() as visit`: `client.Session.__enter__()`). */ entered?: true; element?: true; iterator?: "iterated" | "dereferenced"; destructured?: true; member?: true; field?: true; soft?: true; aliasOf?: string; /** The name is an element of a value of this named type (`range`, an index or a receive over a Go `type Clubs []*Club`): what the declared collection holds. */ elementOfType?: string; /** With `elementOfType`: the name is the one variable of a `range`, an index or a key over a slice, a map or an array and the payload over a channel; the declaration says which, and only a channel types it. */ received?: true; key?: string; indexOrigin?: CallArgOrigin["origin"]; module?: string; /** Explicit type arguments of the generic call `from` names (`Pick[*Club](xs)`), as written. */ typeArgs?: string[]; /** The type of each argument of the generic call `from` names, as written, null where unread (`Pick(xs)`). */ argTypes?: Array<string | null> }>;
   /**
    * Locals the plugin saw bound to a value whose type the source never states (a Ruby block parameter,
    * `clubs.each { |club| … }`). A call on one is on an unknown type: the linker's last-resort
@@ -2898,6 +2905,13 @@ export interface PropertyInfo {
   boundFrom?: { kind: "route-param" | "query-param"; name: string };
 }
 
+/** One name a class body binds (`ClassInfo.boundMembers`). */
+export interface BoundMember {
+  name: string;
+  /** The name or dotted path it is assigned from, where that is all the body binds it to. */
+  of?: string;
+}
+
 export interface ClassInfo {
   name: string;
   /**
@@ -3176,6 +3190,12 @@ export interface ClassInfo {
    * `self` is annotated, a manager handing its calls on to the queryset it builds; Rust: `impl Deref`). Absent otherwise.
    */
   openMembers?: true;
+  /**
+   * The names spelled like a class that the class body binds by a statement (Python `Kit, Bay = make()`, `for Kit in …`,
+   * `from away import Kit`), where a nested class is an attribute of its owner: `self.Kit()` runs this value, never the
+   * class of that name a base nests. A nested class with nothing to report is named here too. `of` is the class path a lone `Kit = Club.Kit` gives it. Absent when it binds none.
+   */
+  boundMembers?: BoundMember[];
   /**
    * What the module's `__using__` quote hands every module that `use`s it besides functions (Elixir): the names its
    * `alias` lines give, each to the module it stands for (`{ Repo: "League.Repo" }`), a name the user's own `alias`

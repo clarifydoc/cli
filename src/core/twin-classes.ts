@@ -34,6 +34,15 @@ export function twinClassNames(classes: readonly ClassInfo[]): Set<string> | nul
   return twins;
 }
 
+/**
+ * Whether `language` tells two classes of one name in a file apart by the class around each: one spelled by its owner
+ * (`twinClassesByOwner`), or one that is an attribute of it (`nestedClassesAreMembers`).
+ */
+export function twinsKnownByOwner(language: string | undefined): boolean {
+  const manifest = manifestFor(language as Language);
+  return !!manifest?.twinClassesByOwner || !!manifest?.nestedClassesAreMembers;
+}
+
 /** A twin's key: the name and the line it is declared on. */
 export function classKey(cls: ClassInfo): string {
   return `${cls.name}@L${cls.line}`;
@@ -56,6 +65,10 @@ interface Twins {
 
 interface Nesting {
   holders: Map<ClassInfo, FunctionInfo>;
+  /** `membersOfClasses`' answer. */
+  members?: ReadonlyMap<ClassInfo, ClassInfo>;
+  /** `classesNamed`' answer, of every name. */
+  named?: ReadonlyMap<string, readonly ClassInfo[]>;
   paths: Map<ClassInfo, readonly string[]>;
   twins: Map<string, Twins | null>;
   importBlocks: Map<ImportInfo, Block | null>;
@@ -63,8 +76,10 @@ interface Nesting {
   byName?: readonly ClassInfo[];
   /** `holdsFunctionTwins`' answer. */
   heldTwins?: boolean;
-  /** `heldTwinAround`'s answer by line. */
-  around: Map<number, ClassInfo | null>;
+  /** `narrowestByLine` of the file's classes. */
+  around?: ReadonlyMap<number, ClassInfo>;
+  /** `narrowestByLine` of the classes `heldTwinAt` tells apart, by their name. */
+  heldAt: Map<string, ReadonlyMap<number, ClassInfo>>;
 }
 type Block = { line: number; endLine: number };
 
@@ -72,8 +87,35 @@ const nestingMemo = new WeakMap<readonly ClassInfo[], Nesting>();
 
 function nestingOf(analysis: FileAnalysis): Nesting {
   let n = nestingMemo.get(analysis.classes);
-  if (!n) nestingMemo.set(analysis.classes, (n = { holders: classHolders(analysis), paths: new Map(), twins: new Map(), importBlocks: new Map(), around: new Map() }));
+  if (!n) nestingMemo.set(analysis.classes, (n = { holders: classHolders(analysis), paths: new Map(), twins: new Map(), importBlocks: new Map(), heldAt: new Map() }));
   return n;
+}
+
+/** The classes another class of the file holds, each with the innermost one around it, where a nested class is an attribute of its owner (`nestedClassesAreMembers`); none elsewhere. */
+function membersOfClasses(analysis: FileAnalysis): ReadonlyMap<ClassInfo, ClassInfo> {
+  const n = nestingOf(analysis);
+  if (n.members) return n.members;
+  const out = new Map<ClassInfo, ClassInfo>();
+  if (manifestFor(analysis.language as Language)?.nestedClassesAreMembers) {
+    // In line order a class is nested exactly where one that started before it is still open.
+    const open: ClassInfo[] = [];
+    for (const c of analysis.classes.filter((c) => !c.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine)) {
+      while (open.length > 0 && open[open.length - 1]!.endLine < c.endLine) open.pop();
+      if (open.length > 0) out.set(c, open[open.length - 1]!);
+      open.push(c);
+    }
+  }
+  return (n.members = out);
+}
+
+/** The classes of the file called `name`, in its order. */
+function classesNamed(analysis: FileAnalysis, name: string): readonly ClassInfo[] {
+  const n = nestingOf(analysis);
+  if (!n.named) {
+    const named = (n.named = new Map<string, ClassInfo[]>());
+    for (const c of analysis.classes) (named.get(c.name) ?? named.set(c.name, []).get(c.name)!).push(c);
+  }
+  return n.named.get(name) ?? [];
 }
 
 const holds = (outer: Block, inner: Block): boolean => outer.line <= inner.line && inner.endLine <= outer.endLine;
@@ -106,8 +148,9 @@ export function writtenOwnerPath(analysis: FileAnalysis, cls: ClassInfo): readon
 /**
  * The classes the file's own names mean from outside a function: of a class some function holds and a namesake at the top of
  * the file (`function setup() { class Club {} }` beside `class Club {}`), the second alone, since no import and no other
- * function reaches the first by name. Every class where the file has no such pair: a namesake nested in a class is reached
- * through its owner, and one whose function the reader cut short looks the same.
+ * function reaches the first by name. A namesake nested in a class is left out the same way only where it is an attribute
+ * of its owner (`nestedClassesAreMembers`: `Club.Kit`, never a bare `Kit`). Every class where the file has no such pair,
+ * and where one whose function the reader cut short looks the same.
  */
 export function classesByName(analysis: FileAnalysis): readonly ClassInfo[] {
   const names = twinClassNames(analysis.classes);
@@ -115,9 +158,11 @@ export function classesByName(analysis: FileAnalysis): readonly ClassInfo[] {
   const nesting = nestingOf(analysis);
   if (nesting.byName) return nesting.byName;
   const { holders } = nesting;
+  const members = membersOfClasses(analysis);
   const open = new Set<string>();
   for (const c of analysis.classes) if (!c.synthetic && names.has(c.name) && !holders.has(c) && !analysis.classes.some((o) => !o.synthetic && classEncloses(o, c))) open.add(c.name);
-  return (nesting.byName = holders.size === 0 || open.size === 0 ? analysis.classes : analysis.classes.filter((c) => !holders.has(c) || !open.has(c.name)));
+  const hidden = (c: ClassInfo): boolean => open.has(c.name) && (holders.has(c) || members.has(c));
+  return (nesting.byName = (holders.size === 0 && members.size === 0) || open.size === 0 ? analysis.classes : analysis.classes.filter((c) => !hidden(c)));
 }
 
 /** Whether a function of the file holds a class whose name the file declares again. */
@@ -150,15 +195,21 @@ export function functionTwin(analysis: FileAnalysis, line: number, name: string,
 /**
  * The class named `name`, held by a function, whose own code `line` stands in, where the file declares the name twice
  * (`home() { class Club { run() { this.kick() } } }` beside `away()`'s own `Club`): its body, or a method written apart from
- * it (a Rust `impl`). The narrowest such; undefined where none is.
+ * it (a Rust `impl`). One held by a class counts too where it is an attribute of that class (`nestedClassesAreMembers`).
+ * The narrowest such; undefined where none is.
  */
 export function heldTwinAt(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
   if (!twinClassNames(analysis.classes)?.has(name)) return undefined;
-  const { holders } = nestingOf(analysis);
-  return narrowest(analysis.classes, (c) => (c.name === name && holders.has(c) ? codeAt(c, line) : undefined));
+  const { holders, heldAt } = nestingOf(analysis);
+  let byLine = heldAt.get(name);
+  if (!byLine) {
+    const members = membersOfClasses(analysis);
+    heldAt.set(name, (byLine = narrowestByLine(classesNamed(analysis, name).filter((c) => holders.has(c) || members.has(c)))));
+  }
+  return byLine.get(line);
 }
 
-/** Whether a function holds `cls` beside a namesake of the file, and no narrower one of the name has the code at `line`. */
+/** Whether `heldTwinAt` tells `cls` from a namesake of the file, and no narrower one of the name has the code at `line`. */
 export function isHeldTwin(analysis: FileAnalysis, cls: ClassInfo, line = cls.line): boolean {
   return heldTwinAt(analysis, cls.name, line) === cls;
 }
@@ -176,26 +227,34 @@ function narrowest<T>(items: Iterable<T>, blockOf: (item: T) => Block | undefine
   return out;
 }
 
-/** The lines of `cls` that hold `line`: its own, or those of a method written outside them. */
-function codeAt(cls: ClassInfo, line: number): Block | undefined {
-  return cls.line <= line && line <= cls.endLine ? cls : cls.methods.find((m) => (m.line < cls.line || m.endLine > cls.endLine) && m.line <= line && line <= m.endLine);
+/**
+ * By line, the class of `classes` whose code there is the narrowest, the first of two as narrow. A class's code is its
+ * own lines and, outside them, those of a method written apart from it.
+ */
+function narrowestByLine(classes: readonly ClassInfo[]): ReadonlyMap<number, ClassInfo> {
+  const code: Array<{ cls: ClassInfo; block: Block; own?: Block }> = [];
+  for (const cls of classes) {
+    code.push({ cls, block: cls });
+    for (const m of cls.methods) if (m.line < cls.line || m.endLine > cls.endLine) code.push({ cls, block: m, own: cls });
+  }
+  const out = new Map<number, ClassInfo>();
+  // The widest first, so that a narrower one writes over it.
+  for (const { cls, block, own } of code.reverse().sort((a, b) => size(b.block) - size(a.block))) {
+    for (let line = block.line; line <= block.endLine; line++) if (!own || line < own.line || line > own.endLine) out.set(line, cls);
+  }
+  return out;
 }
 
-/** The narrowest class whose code `line` stands in, where a function holds it beside a namesake: what `this` is there. */
+/** The narrowest class whose code `line` stands in, where `heldTwinAt` tells it from a namesake: what `this` is there. */
 export function heldTwinAround(analysis: FileAnalysis, line: number): ClassInfo | undefined {
-  if (!holdsFunctionTwins(analysis)) return undefined;
-  const { around } = nestingOf(analysis);
-  let hit = around.get(line);
-  if (hit === undefined) {
-    const cls = narrowest(analysis.classes, (c) => (c.synthetic ? undefined : codeAt(c, line)));
-    around.set(line, (hit = cls && isHeldTwin(analysis, cls, line) ? cls : null));
-  }
-  return hit ?? undefined;
+  if (!holdsFunctionTwins(analysis) && !(twinClassNames(analysis.classes) && membersOfClasses(analysis).size > 0)) return undefined;
+  const cls = (nestingOf(analysis).around ??= narrowestByLine(analysis.classes.filter((c) => !c.synthetic))).get(line);
+  return cls && isHeldTwin(analysis, cls, line) ? cls : undefined;
 }
 
 /** The classes of `target` named `name` where it declares them in two scopes or more; a class and its companion alone are one type under one name (null). */
 function twinsOf(target: FileAnalysis, name: string): Twins | null {
-  if (!manifestFor(target.language as Language)?.twinClassesByOwner || !twinClassNames(target.classes)?.has(name)) return null;
+  if (!twinsKnownByOwner(target.language) || !twinClassNames(target.classes)?.has(name)) return null;
   const { twins } = nestingOf(target);
   let entry = twins.get(name);
   if (entry === undefined) {
@@ -252,6 +311,42 @@ function importBlock(from: FileAnalysis, imp: ImportInfo): Block | null {
 }
 
 /**
+ * Whether an import of the file binds `name`, or may (a star import), while the file's own classes of it are each an attribute
+ * of another (`from library import Kit` beside `class Club: class Kit(Kit)`): a type written as the bare `name` is the
+ * imported one. A class a method declares is none: that method's code names it.
+ */
+export function nestedBesideImport(analysis: FileAnalysis | undefined, name: string): analysis is FileAnalysis {
+  if (!analysis || !manifestFor(analysis.language as Language)?.nestedClassesAreMembers || !analysis.imports.some((i) => !i.isType && !i.scope && (i.specifiers.includes(name) || isWildcardImport(i)))) return false;
+  const members = membersOfClasses(analysis);
+  const { holders } = nestingOf(analysis);
+  const named = classesNamed(analysis, name);
+  return named.length > 0 && named.every((c) => members.has(c) && !holders.has(c));
+}
+
+/** Whether every class `name` of `analysis` is held by a function whose lines do not hold `line` of `file`: no code there can name one. */
+export function heldAwayFrom(analysis: FileAnalysis, name: string, file: string, line: number): boolean {
+  const { holders } = nestingOf(analysis);
+  if (holders.size === 0) return false;
+  const named = classesNamed(analysis, name);
+  return named.length > 0 && named.every((c) => {
+    const holder = holders.get(c);
+    return !!holder && !(file === analysis.filePath && holder.line <= line && line <= holder.endLine);
+  });
+}
+
+/** Whether a function `cls` declares holds `line` below its header: a name written there sees nothing the class body binds. */
+export function insideFunctionOf(analysis: FileAnalysis, cls: ClassInfo, line: number): boolean {
+  const below = (f: Block): boolean => f.line >= cls.line && f.line < line && line <= f.endLine;
+  return cls.methods.some(below) || analysis.functions.some(below);
+}
+
+/** Whether `name` is what an import calls the module `file` is: its own stem, or the directory it is the index file of. */
+function namesModule(file: string, name: string): boolean {
+  const segments = file.split("/");
+  return segments.at(-1)!.replace(/\.[^.]+$/, "") === name || segments.at(-2) === name;
+}
+
+/**
  * The names of a type's path in `written` whose last one is `name` (`List[HomeTable.Entry]` and `Entry` → `["HomeTable",
  * "Entry"]`); the bare name where nothing in it does.
  */
@@ -266,7 +361,9 @@ export function pathTo(written: string | null | undefined, name: string): string
  * around the line are asked from the inside out, each for what it declares (a function's own class, a class nested
  * in it), what its class inherits, and what an import written in it binds; then the file's imports and its package. Null
  * where the file declares the name in one scope, nothing names a twin, or two are named equally well: the lookup's own
- * answer stands then, as the guess it is.
+ * answer stands then, as the guess it is. Where a nested class is an attribute of its owner (`nestedClassesAreMembers`), a
+ * bare name sees the class body it is written in alone: not from a method in it, not from a class nested in it, not
+ * what the class inherits. A path (`Junior.Kit`) does reach what its owner inherits.
  */
 export function namedTwin(
   from: FileAnalysis,
@@ -278,8 +375,9 @@ export function namedTwin(
 ): ClassInfo | null {
   const twins = twinsOf(target, name);
   // A function's own class is that function's in every language that has them.
-  if (!twins && from === target && line && written.length === 1 && !manifestFor(target.language as Language)?.twinClassesByOwner) return functionTwin(target, line, name);
+  if (!twins && from === target && line && written.length === 1 && !twinsKnownByOwner(target.language)) return functionTwin(target, line, name);
   if (!twins || written.length === 0) return null;
+  const members = !!manifestFor(target.language as Language)?.nestedClassesAreMembers;
   const side = opts.side ?? "class";
   const inherited = opts.inherited ?? inheritedInFile;
   const [head, ...rest] = written as readonly [string, ...string[]];
@@ -290,14 +388,18 @@ export function namedTwin(
   };
 
   const pkg = target.packageName ?? "";
-  /** The twins whose own path one of `paths` ends with, by the longest such; null for two. What is left before it is the package, which an import may write from its last names on. */
-  const spelled = (paths: readonly (readonly string[])[]): readonly ClassInfo[] | null => {
+  /**
+   * The twins whose own path one of `paths` ends with, by the longest such; null for two. What is left before it is the
+   * package, which an import may write from its last names on; or, where files are modules (`members`), the import's module
+   * (its first `modules[i]` names) or a path to the file's own.
+   */
+  const spelled = (paths: readonly (readonly string[])[], modules: readonly number[] = []): readonly ClassInfo[] | null => {
     let best: { key: string; length: number } | null = null;
     let tied = false;
-    for (const path of paths) {
+    for (const [i, path] of paths.entries()) {
       for (let cut = 0; cut < path.length; cut++) {
         const key = path.slice(cut).join(".");
-        if (!twins.byPath.has(key) || (cut > 0 && !`.${pkg}`.endsWith(`.${path.slice(0, cut).join(".")}`))) continue;
+        if (!twins.byPath.has(key) || (cut > 0 && !(members ? cut === modules[i] || (cut > (modules[i] ?? 0) && namesModule(target.filePath, path[cut - 1]!)) : `.${pkg}`.endsWith(`.${path.slice(0, cut).join(".")}`)))) continue;
         const length = path.length - cut;
         if (!best || length > best.length) {
           best = { key, length };
@@ -311,14 +413,22 @@ export function namedTwin(
   /** What `imports` say of the name: undefined where they say nothing. */
   const throughImports = (imports: readonly ImportInfo[]): ClassInfo | null | undefined => {
     const bound: string[][] = [];
+    const modules: number[] = [];
     for (const imp of imports) {
       const exported = ownValue(imp.aliases, head) ?? (imp.specifiers.includes(head) ? head : undefined);
       if (exported === undefined) continue;
       const source = imp.source.split(".");
+      // `import cup.table as t`: `t` is the module, where files are modules.
+      if (members && imp.isNamespace && !source.includes(head)) {
+        bound.push([...source, ...rest]);
+        modules.push(source.length);
+        continue;
+      }
       // `import league.HomeTable.Entry` states the name in its path, `import league.HomeTable.{Entry, Row}` beside it.
       bound.push(source.at(-1) !== exported || imp.specifiers.length > 1 ? [...source, exported, ...rest] : [...source, ...rest]);
+      modules.push(source.length);
     }
-    if (bound.length > 0) return sided(spelled(bound) ?? []);
+    if (bound.length > 0) return sided(spelled(bound, modules) ?? []);
     const wild = imports.flatMap((i) => {
       if (i.inScope) return i.inScope.names || i.inScope.except?.includes(head) ? [] : [[...i.inScope.module.split("."), ...written]];
       return isWildcardImport(i) ? [[...i.source.split("."), ...written]] : [];
@@ -336,7 +446,8 @@ export function namedTwin(
   const own = from === target;
   const imports = importsAtLine(from, line).map((imp) => ({ imp, block: importBlock(from, imp) })).filter(({ block }) => !block || !line || holds(block, { line, endLine: line }));
   const held = own && line ? twins.held.filter((h) => holds(h.holder, { line, endLine: line })) : [];
-  const open = line ? classesOpenAt(from.classes, line, true).filter((c) => c !== opts.header) : [];
+  let open = line ? classesOpenAt(from.classes, line, true).filter((c) => c !== opts.header) : [];
+  if (members) open = open.slice(0, 1).filter((c) => !insideFunctionOf(from, c, line!));
   /** What the functions around the line and the imports in them say, of those inside `scope` (null: the file). */
   const inside = (scope: ClassInfo | null): ClassInfo | null | undefined => {
     const near = held.filter((h) => !scope || holds(scope, h.holder)).sort((a, b) => size(a.holder) - size(b.holder));
@@ -359,7 +470,7 @@ export function namedTwin(
     if (local !== undefined) return local;
     const nested = nestedAt(writtenOwnerPath(from, scope));
     if (nested) return sided(nested);
-    const base = throughBases(scope);
+    const base = members ? undefined : throughBases(scope);
     if (base !== undefined) return base;
     const here = imports.filter((i) => i.block === scope);
     const bound = here.length > 0 ? throughImports(here.map((i) => i.imp)) : undefined;
@@ -378,9 +489,19 @@ export function namedTwin(
   const bound = throughImports(imports.filter((i) => !i.block).map((i) => i.imp));
   if (bound !== undefined) return bound;
   // No line says which class of the file writes the name: what any of them inherits.
-  if (!line) {
+  if (!line && !members) {
     const bases = new Set(from.classes.map(throughBases).filter((base) => base !== undefined));
     if (bases.size > 0) return bases.size === 1 ? [...bases][0]! : null;
+  }
+  // `Junior.Kit`: the class the nearest base of `Junior` nests, unless a nearer body binds the name to something else.
+  if (members && rest.length > 0) {
+    for (const a of own ? [target] : [target, from]) {
+      const owners = a.classes.filter((c) => c.name === written.at(-2) && !c.synthetic);
+      if (owners.length !== 1) continue;
+      const binds = (owner: string): boolean => a.classes.some((c) => c.name === owner && !!c.boundMembers?.some((b) => b.name === name));
+      const heir = [owners[0]!.name, ...inherited(owners[0]!, a)].find((n) => twins.byOwner.has(n) || binds(n));
+      if (heir) return twins.byOwner.has(heir) ? sided(twins.byOwner.get(heir)!) : null;
+    }
   }
   // As written in full, or a top-level name in scope in its own package and in those inside it.
   if (rest.length === 0 && !`${from.packageName ?? ""}.`.startsWith(`${pkg}.`)) return null;

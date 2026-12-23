@@ -9,6 +9,7 @@ import { distributionNamesOfImport, pypiPackageManager } from "./package-manifes
 import { pythonStandardImport } from "./standard-library.js";
 import { resolvePythonImport, resolvePythonImportByFiles } from "./module-resolver.js";
 import { azureHostJson, azureRouteBase } from "../shared/azure-functions.js";
+import { pythonTupleElements } from "./tuple-elements.js";
 import { PYTHON_DOCS } from "../../shared/doc-comment-specs.js";
 
 /**
@@ -28,6 +29,7 @@ export const pythonManifest: LanguagePluginManifest = {
   lexicalClassRanges: true,
   // `class Club:` … `class Kit:` — `self.Kit()`, `club.Kit()`, `Club().Kit()` construct the nested class.
   nestedClassesAreMembers: true,
+  propertyIsGetter: true,
   basesStatedOnClass: true,
   directoryIndexStems: ["__init__"],
   // `from league import cup` … `cup.draw.pick()`: `league/cup/draw.py`.
@@ -38,24 +40,7 @@ export const pythonManifest: LanguagePluginManifest = {
   // A function sees the module's typed names unless it rebinds them (`FunctionInfo.boundNames`).
   moduleLocalsInScope: true,
   collectionElementOf: collectionElementText,
-  tupleElementsOf(returnType) {
-    const m = /^(?:typing\.)?(?:tuple|Tuple)\[([\s\S]+)\]$/.exec(returnType.trim());
-    if (!m) return null;
-    const out: string[] = [];
-    let depth = 0;
-    let start = 0;
-    const body = m[1]!;
-    for (let i = 0; i <= body.length; i++) {
-      const ch = body[i];
-      if (ch === "[" || ch === "(") depth++;
-      else if (ch === "]" || ch === ")") depth--;
-      else if ((ch === "," && depth === 0) || i === body.length) {
-        out.push(body.slice(start, i).trim().replace(/^(['"])(.*)\1$/, "$2"));
-        start = i + 1;
-      }
-    }
-    return out.length > 0 && !out.includes("...") ? out : null;
-  },
+  tupleElementsOf: pythonTupleElements,
   // An Azure Functions app serves its HTTP triggers under host.json's route prefix.
   serviceConfig: { sources: [azureHostJson], routeBaseOf: azureRouteBase },
   family: "python",

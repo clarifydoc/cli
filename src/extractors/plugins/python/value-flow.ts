@@ -25,6 +25,7 @@
  */
 import type { Node } from "web-tree-sitter";
 import type { ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import { memberNamedByGetattr } from "./call-hooks.js";
 import { PY_BUILTIN_CALLS } from "./di.js";
 import { isStandardModule } from "./standard-library.js";
 import { pythonManifest } from "./manifest.js";
@@ -38,6 +39,8 @@ export interface FlowScope {
   locals: ReadonlySet<string>;
   /** The parameters alone (an argument that is a plain local is stated only when something can have put a function there). */
   params: ReadonlySet<string>;
+  /** The parameters written with a type, never bound again and never asked for their class: a member read of one is a member of that type. */
+  typedParams?: ReadonlySet<string>;
   /** Names the enclosing functions of a nested `def` bind (a closure reads them). */
   enclosing: ReadonlySet<string>;
   /** Names a nested `def` of the body mentions: what a closure reads is a sink of this body's facts. */
@@ -389,6 +392,19 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
     for (const from of copies.values()) copy(from, to, line, id);
   };
 
+  /** The member `member` of what the plain name `object` holds flows into `to`. */
+  const memberInto = (object: string, member: string, to: ValueCell, line: number): void => {
+    if (isReceiver(object)) {
+      seed(to, `self.${member}`, line);
+      copy({ name: "self", member }, to, line);
+      return;
+    }
+    const local = isLocal(object);
+    if (!local && !maybeFunctionName(object)) return;
+    if (!local || scope.typedParams?.has(object)) seed(to, `${object}.${member}`, line);
+    copy({ name: object, member }, to, line);
+  };
+
   /** Everything `expr` may hold flows into `to`. */
   const valueInto = (expr: Node | null, to: ValueCell, line: number): void => {
     const n = unwrap(expr);
@@ -407,16 +423,7 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
         const obj = n.childForFieldName("object");
         const attr = n.childForFieldName("attribute");
         if (obj?.type !== "identifier" || !attr || isShadowed(obj.text)) return;
-        const objName = obj.text;
-        if (isReceiver(objName)) {
-          seed(to, `self.${attr.text}`, line);
-          copy({ name: "self", member: attr.text }, to, line);
-        } else if (isLocal(objName)) {
-          copy({ name: objName, member: attr.text }, to, line);
-        } else if (maybeFunctionName(objName)) {
-          seed(to, n.text, line);
-          copy({ name: objName, member: attr.text }, to, line);
-        }
+        memberInto(obj.text, attr.text, to, line);
         return;
       }
       case "subscript": {
@@ -464,6 +471,13 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
         if (callee?.type === "attribute" && READERS.has(callee.childForFieldName("attribute")!.text)) {
           const container = cellOf(callee.childForFieldName("object"));
           if (container) copy(container, to, line);
+        }
+        // `getattr(match, "kickoff", None)`: the member it names, and the default handed in its place.
+        const named = memberNamedByGetattr(n)?.split(".");
+        if (named) {
+          if (named.length === 2 && !isShadowed(named[0]!)) memberInto(named[0]!, named[1]!, to, line);
+          valueInto(n.childForFieldName("arguments")!.namedChildren.filter((a) => a.type !== "comment")[2] ?? null, to, line);
+          return;
         }
         // A builtin, or a construction (`Club()`, `models.Club()`): the instance is no function value.
         if (PY_BUILTIN_CALLS.has(name) || /^[A-Z]/.test(head)) return;
@@ -754,6 +768,33 @@ export function moduleFlowOf(root: Node, sourceText: string): { facts: Fact[]; h
   return moduleCache;
 }
 
+/** The builtins that ask what class a value has. */
+const NARROWING_CALLS = new Set(["isinstance", "issubclass", "type"]);
+
+/** `FlowScope.typedParams` of a function, where it has any. */
+function typedParamsField(params: readonly ParamInfo[], body: Node): Pick<FlowScope, "typedParams"> {
+  const typed = params.filter((p) => p.type && !p.name.startsWith("*"));
+  if (typed.length === 0) return {};
+  const rebound = rebindingNamesOf(body);
+  const narrowed = narrowedNamesOf(body);
+  return { typedParams: new Set(typed.map((p) => p.name).filter((name) => !rebound.has(name) && !narrowed.has(name))) };
+}
+
+/**
+ * The names whose class a body asks for (`isinstance(match, CupMatch)`, `type(match)`, the subject of a `match`) or that
+ * a `case … as match` captures: their written type is not what a read under the test sees.
+ */
+function narrowedNamesOf(body: Node): Set<string> {
+  const names = new Set<string>();
+  const add = (n: Node | null | undefined): void => { if (n?.type === "identifier") names.add(n.text); };
+  eachNode(body, (n) => {
+    if (n.type === "call" && NARROWING_CALLS.has(n.childForFieldName("function")?.text ?? "")) add(n.childForFieldName("arguments")?.namedChild(0));
+    else if (n.type === "match_statement") for (const subject of n.childrenForFieldName("subject")) add(subject);
+    else if (n.type === "as_pattern" && n.parent?.type === "case_pattern") add(n.namedChildren.at(-1));
+  });
+  return names;
+}
+
 /** A function's facts: its own body read against what it, its class and its module bind. */
 export function functionValueFlow(
   fnNode: Node,
@@ -775,6 +816,7 @@ export function functionValueFlow(
   const scope: FlowScope = {
     locals: own.locals,
     params: new Set(params.map((p) => p.name.replace(/^\*+/, ""))),
+    ...typedParamsField(params, body),
     enclosing,
     captured: capturedNames(body),
     selfName: opts.selfName,

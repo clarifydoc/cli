@@ -643,7 +643,7 @@ export function collectLocalTypes(
 ): LocalType[] {
   const table = new FactTable();
   const paramNames = new Set(params.map((p) => p.name));
-  const fromCalls = new Map<string, Map<string, { from: string; awaited: boolean; index?: number; inner?: number[]; element?: true; choice?: number }>>();
+  const fromCalls = new Map<string, Map<string, { from: string; awaited: boolean; index?: number; inner?: number[]; element?: true; entered?: true; choice?: number }>>();
   // Also assigned something other than a call (or `None`): hides its `from` calls.
   const untyped = new Set<string>();
   // `q = p` / `(q := p)`: names assigned from another plain name, which the linker types as that name.
@@ -879,7 +879,7 @@ export function collectLocalTypes(
           const right = a.childForFieldName("right");
           const places = right ? unpackedPlaces(left) : null;
           const call = right && places ? initializerCall(right) : null;
-          if (call && places && !call.awaited) {
+          if (call && places) {
             for (const { name, at } of places) {
               table.assign(name, UNKNOWN);
               if (!at) {
@@ -888,7 +888,7 @@ export function collectLocalTypes(
               }
               const calls = fromCalls.get(name) ?? fromCalls.set(name, new Map()).get(name)!;
               const [index, ...inner] = at;
-              calls.set(`${call.from}#${at.join(".")}`, { ...call, index: index!, ...(inner.length > 0 ? { inner } : {}) });
+              calls.set(`${call.awaited ? "await " : ""}${call.from}#${at.join(".")}`, { ...call, index: index!, ...(inner.length > 0 ? { inner } : {}) });
             }
             return;
           }
@@ -980,7 +980,8 @@ export function collectLocalTypes(
       if (typeof fact === "object" && fact.type) {
         const calls = fromCalls.get(alias.text) ?? fromCalls.set(alias.text, new Map()).get(alias.text)!;
         const from = `${fact.type}.${enter}()`;
-        calls.set(from, { from, awaited: false });
+        // `client.Session()`: the class is named through a value or a module, which only the linker can tell.
+        calls.set(from, { from, awaited: false, ...(fact.type.includes(".") ? { entered: true as const } : {}) });
       } else {
         // `with open_report(league) as r:` — the factory's declared result is the manager, so `r` is what that
         // result's `__enter__()` returns; the linker types the chain and leaves it untyped where nothing is declared.
@@ -1021,7 +1022,7 @@ export function collectLocalTypes(
       if (members && !calls && !heads && !untyped.has(name) && members.size === 1) out.push({ name, type: "", from: [...members][0]!, member: true });
       if (!calls || untyped.has(name) || heads || members) continue;
       for (const c of calls.values()) {
-        out.push({ name, type: "", from: c.from, ...(c.awaited ? { awaited: true as const } : {}), ...(c.index !== undefined ? { fromIndex: c.index } : {}), ...(c.inner ? { fromInner: c.inner } : {}), ...(c.element ? { element: true as const } : {}), ...(c.choice !== undefined ? { choice: c.choice } : {}) });
+        out.push({ name, type: "", from: c.from, ...(c.awaited ? { awaited: true as const } : {}), ...(c.index !== undefined ? { fromIndex: c.index } : {}), ...(c.inner ? { fromInner: c.inner } : {}), ...(c.entered ? { entered: true as const } : {}), ...(c.element ? { element: true as const } : {}), ...(c.choice !== undefined ? { choice: c.choice } : {}) });
       }
       continue;
     }
@@ -1306,7 +1307,7 @@ export function collectInstanceAttributes(
  * `self.car = Car()` is; read through `self.car`. A name assigned twice, annotated, or in
  * `skip`, and a call `ignored` says is no construction (an ORM column, a pydantic `Field`), is left out.
  */
-export function collectClassVariableTypes(body: Node, skip: ReadonlySet<string>, ignored: (call: Node) => boolean): PropertyInfo[] {
+export function collectClassVariableTypes(body: Node, skip: ReadonlySet<string>, ignored: (call: Node) => boolean, spelled: (type: string, at: Node) => string): PropertyInfo[] {
   const seen = new Map<string, number>();
   const facts = new Map<string, ValueFact>();
   for (const stmt of body.namedChildren) {
@@ -1319,7 +1320,7 @@ export function collectClassVariableTypes(body: Node, skip: ReadonlySet<string>,
     const right = a.childForFieldName("right");
     if (a.childForFieldName("type") || right?.type !== "call" || ignored(right)) continue;
     const fact = valueFact(right, () => UNKNOWN);
-    if (typeof fact === "object" && fact.type) facts.set(left.text, fact);
+    if (typeof fact === "object" && fact.type) facts.set(left.text, { ...fact, type: spelled(fact.type, stmt) });
   }
   const out: PropertyInfo[] = [];
   for (const [name, fact] of facts) {

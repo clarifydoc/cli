@@ -43,7 +43,7 @@ import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguageP
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classHolder, classHolders, classesOpenAt } from "./class-nesting.js";
-import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, namedTwin, pathTo, twinClassNames, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
+import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -328,7 +328,8 @@ export function buildSymbolLinks(
     writtenByPath: oncePerFile(namesWrittenByPath),
   };
   const supertypes = createWrittenSupertypes(analyses, { libraryImport: nameScope.libraryImport, ...(thirdPartyImport ? { thirdParty: thirdPartyImport } : {}) });
-  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, nameScope, supertypes, projectImports, declaredReferences);
+  const ownNested: OwnNestedMember[] = [];
+  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, nameScope, supertypes, projectImports, declaredReferences, ownNested);
   const ctx: LinkContext = {
     filePathMap,
     analysisAt,
@@ -375,6 +376,7 @@ export function buildSymbolLinks(
   };
   // What a written name binds to is read from the context, so after it exists.
   typeMembersInScope(ctx);
+  typeOwnNestedMembers(ctx, ownNested);
   if (memberLookupSink) memberLookupSink.lookup = memberLookupOf(ctx);
   // After the context exists: the function-type question reads its import and scope resolution.
   if (hasValueFlowFacts(analyses)) {
@@ -6034,6 +6036,8 @@ interface LinkMemos {
   classNesting?: Map<string, ClassNesting>;
   /** `nestedClassMember` results by file, owner and class name (null: none). */
   nestedClassMember?: Map<string, NestedClassHit | null>;
+  /** `namesakeBases` by file. */
+  namesakeBases?: Map<string, NamesakeBases | null>;
   /** `classByPath` results by file, declaring class and written path. */
   classByPath?: Map<string, { typeName: string; typeFile: string } | null | undefined>;
   /** `packageSubmodule` results by file and path (null: none). */
@@ -7266,7 +7270,7 @@ function simpleClassName(analysis: FileAnalysis, written: string): string {
 function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, filePath: string, className: string, side: TwinSide = "class"): string | null {
   const manifest = manifestFor(analysis.language as Language);
   const lexical = manifest?.lexicalConstants;
-  if (manifest?.twinClassesByOwner) {
+  if (twinsKnownByOwner(analysis.language)) {
     const twin = line && written === className ? twinAsWritten(ctx, analysis.filePath, line, [written], filePath, className, side) : null;
     return twin && classKey(twin);
   }
@@ -7585,6 +7589,10 @@ function classNameMember(
     // A name many files declare (a namespace module reopened in each) makes this loop long: the keys are built once.
     const classSymbolKey = classLevelKey(declaredClass, methodName);
     const memberSymbolKey = `${declaredClass}.${methodName}`;
+    // `Junior.Kit()`: the class `Junior` or its nearest base nests or binds under the name (`nestedClassesAreMembers`).
+    const holder = !nestedRange && path === undefined && nestedClassNames(ctx).has(methodName) ? eligible.find((f) => ctx.classAt.has(memberKey(f, declaredClass))) : undefined;
+    const member = holder && !heldAwayFrom(ctx.analysisAt.get(holder)!, declaredClass, sourceFile, line) ? nestedClassMember(ctx, declaredClass, holder, methodName) : null;
+    if (member) return nestedConstruction(ctx, member, undefined, mkLink, "INFERRED", "class-name");
     for (const filePath of eligible) {
       const syms = symbolIndex.get(filePath)!;
       // A bare constant (`Table` inside `module Garage`) in a file that declares the name twice: the declaration the
@@ -8526,6 +8534,7 @@ function unrelatedMember(ctx: LinkContext, analysis: FileAnalysis, className: st
   if (owner === null || !className || !ctx.classAt.has(memberKey(analysis.filePath, className))) return false;
   const target = lastNameOf(owner);
   return [className, ...classesOpenAt(analysis.classes, line).map((c) => c.name)].every((c) => {
+    if (onlyNamesakeBase(ctx, analysis, c, target)) return true;
     const family = classFamily(ctx, c);
     return !family.has(target) && ![...family].some((n) => ctx.memos.supertypeNames!.open.has(n));
   });
@@ -8570,6 +8579,50 @@ function declaresOwnType(ctx: LinkContext, analysis: FileAnalysis, name: string)
   if (aliasNameSet(ctx).has(name) || analysis.imports.some((i) => i.aliases && Object.hasOwn(i.aliases, name))) return false;
   const file = typeFileFor(ctx, name, analysis.filePath, analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "");
   return !!file && declared(file).some((c) => c.kind !== "interface");
+}
+
+/** The bases the classes of one file write, by class name: those that are the file's own classes, both ways, and the names of its own classes that a base of another file or library also bears. */
+interface NamesakeBases {
+  up: Map<string, Set<string>>;
+  down: Map<string, Set<string>>;
+  foreign: Map<string, Set<string>>;
+}
+
+/**
+ * Whether the classes an object of `className` may be made of (it, the file's classes below it, and what stands above
+ * those) write `name` as a base and none means the file's own class of that name: a library's, or a module's
+ * (`class Junior(library.Base)` beside `class Base`). False where none writes it.
+ */
+function onlyNamesakeBase(ctx: LinkContext, analysis: FileAnalysis, className: string, name: string): boolean {
+  const bases = namesakeBases(ctx, analysis);
+  if (!bases) return false;
+  const family = new Set([className]);
+  for (const c of family) for (const below of bases.down.get(c) ?? []) family.add(below);
+  for (const c of family) for (const above of bases.up.get(c) ?? []) family.add(above);
+  return !family.has(name) && [...family].some((c) => bases.foreign.get(c)?.has(name));
+}
+
+/** The bases of the file's classes (`NamesakeBases`); null for the usual file, where no class writes a base that bears the name of another class of the file. */
+function namesakeBases(ctx: LinkContext, analysis: FileAnalysis): NamesakeBases | null {
+  const memo = (ctx.memos.namesakeBases ??= new Map<string, NamesakeBases | null>());
+  let bases = memo.get(analysis.filePath);
+  if (bases === undefined) {
+    const { up, down, foreign }: NamesakeBases = { up: new Map(), down: new Map(), foreign: new Map() };
+    const add = (m: Map<string, Set<string>>, k: string, v: string): void => void (m.get(k) ?? m.set(k, new Set()).get(k)!).add(v);
+    for (const cls of analysis.classes) {
+      for (const written of [cls.extends, ...cls.implements]) {
+        const name = written ? bareClassName(written) : null;
+        if (!name || !ctx.classAt.has(memberKey(analysis.filePath, name))) continue;
+        const base = classByPath(ctx, written!, analysis.filePath, cls.name);
+        if (base === undefined || base?.typeFile === analysis.filePath) {
+          add(up, cls.name, name);
+          add(down, name, cls.name);
+        } else add(foreign, cls.name, name);
+      }
+    }
+    memo.set(analysis.filePath, (bases = foreign.size > 0 ? { up, down, foreign } : null));
+  }
+  return bases;
 }
 
 /** Whether `def` is a method of one of several same-named classes of its file (`memberClassOf` knows the one the class map holds). */
@@ -8847,6 +8900,31 @@ interface InjectionPoint {
   choice?: true;
 }
 
+/** A type written as a member of the object itself (`self.Kit`). */
+const OWN_MEMBER_TYPE = /^(?:self|cls)\.(\w+)$/;
+
+/** A member of `owner` (`classKey`) made from the class its own object holds under `name`. */
+interface OwnNestedMember {
+  point: InjectionPoint;
+  file: string;
+  owner: string;
+  name: string;
+}
+
+/**
+ * Types the members built from a class of their own object (`self.kit = self.Kit()`) by the class that has the member:
+ * a subclass nesting its own `Kit` gets that one, one that nests none its base's. Where the name is a nested class
+ * somewhere and none of this class, the member stays without a type: a bare namesake is not what `self.Kit` reads.
+ */
+function typeOwnNestedMembers(ctx: LinkContext, members: readonly OwnNestedMember[]): void {
+  for (const { point, file, owner, name } of members) {
+    if (!nestedClassNames(ctx).has(name)) continue;
+    const inner = nestedClassMember(ctx, owner, file, name);
+    if (inner) point.typeName = inner.key;
+    point.typeFile = inner?.file ?? null;
+  }
+}
+
 /**
  * Per-class member types: `${file}\0${class}` → member name → injection
  * point. A class's own constructor params and properties win; fields of base
@@ -8866,6 +8944,8 @@ function buildMemberTypes(
   projectImports?: (projectId: string) => readonly string[],
   /** Per sub-project id: the sub-projects its build references, transitively (`declaredReferenceClosure`). */
   declaredReferences?: ReadonlyMap<string, ReadonlySet<string>>,
+  /** Takes the members typed by a class of their own object (`self.kit = self.Kit()`): what that is needs the bases (`typeOwnNestedMembers`). */
+  ownNested?: OwnNestedMember[],
 ): Map<string, Map<string, InjectionPoint>> {
   // Every definition of a class name (a name can recur across services/features).
   const classToFiles = new Map<string, string[]>();
@@ -8989,6 +9069,7 @@ function buildMemberTypes(
   const renamedType = (a: FileAnalysis, typeName: string | null): string | null => {
     if (!typeName) return typeName;
     for (const imp of a.imports) {
+      if (guardsName(imp, typeName) && resolveTarget(imp.source, a.filePath, (pathMap ??= buildFilePathMap(analyses)))) break;
       if (!defaultBinding(imp, typeName)) {
         const exported = ownValue(imp.aliases, typeName);
         if (exported) return exported;
@@ -9191,6 +9272,8 @@ function buildMemberTypes(
             point.typeFile = reached[0]!;
           }
         }
+        // `kit: Kit` beside `class Club: class Kit(Kit)`, `Kit` imported: the import's, never the one `Club` nests.
+        if (typeName && point.typeFile === importer.filePath && nestedBesideImport(importer, typeName) && pathTo(type, typeName).length === 1) point.typeFile = null;
         // `other::Valve` beside the file's own anonymous-namespace `Valve`: not that class.
         if (point.typeFile && type && declaredInOtherNamespace({ typeName: point.typeName, typeFile: point.typeFile }, type, point.typeName, a.language, (n) => classToFiles.has(n), (f, n) => declAt.get(memberKey(f, n)))) {
           const other = fileOf(point.typeName, a.filePath, true);
@@ -9228,7 +9311,9 @@ function buildMemberTypes(
         // around the class declares: the one the name means.
         const typeAt = point.typeFile && typeName && point.typeName === typeName ? analysisOf.get(point.typeFile) : undefined;
         if (typeAt && typeName) {
-          const twin = namedTwin(importer, typeAt, within?.line, pathTo(type, local ?? typeName), typeName);
+          // Where a nested class is an attribute of its owner, the plugin spells the one a class body means by its path.
+          const line = manifestFor(importer.language)?.nestedClassesAreMembers ? undefined : within?.line;
+          const twin = namedTwin(importer, typeAt, line, pathTo(type, local ?? typeName), typeName);
           if (twin) point.typeName = classKey(twin);
         }
         if (qualifier) point.qualifier = qualifier;
@@ -9237,6 +9322,8 @@ function buildMemberTypes(
           point.writtenIn = importer.filePath;
         }
         members.set(name, point);
+        const ofOwn = ownNested && type && manifestFor(a.language)?.nestedClassesAreMembers ? OWN_MEMBER_TYPE.exec(type) : null;
+        if (ofOwn) ownNested!.push({ point, file: a.filePath, owner: classKeyIn(a.classes, cls), name: ofOwn[1]! });
       };
       for (const m of cls.methods) {
         if (!isConstructor(m, cls)) continue;
@@ -10096,6 +10183,8 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       if (imported) call = { ...call, kind: "cross-file", target: imported.source };
       const link = resolvePassedName(file, symbol, call, analysis, ctx);
       if (!link) return null;
+      // Reading a property runs it: what the name then holds is the property's value.
+      if (manifestFor(analysis.language as Language)?.propertyIsGetter && memberDeclaredAt(ctx, link.targetFile, link.targetSymbol, link.targetLine)?.property) return null;
       return { file: link.targetFile, symbol: link.targetSymbol, line: visibleSeedOverload(analysisAt, file, symbol, link), column: link.targetColumn };
     },
     classOfType(file, type) {
@@ -11062,7 +11151,7 @@ function resolveCallToDefinition(
  */
 function ontoWrittenTwin(ctx: LinkContext, sourceFile: string, call: CallInfo, link: SymbolLink): SymbolLink {
   const target = ctx.analysisAt.get(link.targetFile);
-  if (!target || !manifestFor(target.language as Language)?.twinClassesByOwner) return link;
+  if (!target || !twinsKnownByOwner(target.language)) return link;
   const [className, member, ...deeper] = plainSymbol(link.targetSymbol).split(".");
   if (!className || deeper.length > 0 || !twinClassNames(target.classes)?.has(className)) return link;
   if (!target.classes.some((c) => c.name === className && (member ? c.line <= link.targetLine && link.targetLine <= c.endLine : c.line === link.targetLine))) return link;
@@ -11096,7 +11185,7 @@ function ontoWrittenTwin(ctx: LinkContext, sourceFile: string, call: CallInfo, l
 
 /** Notes that the call being resolved reaches, on `line` of `file`, the twin it means (`twinAsWritten`): the other twin's members are no overloads of its target. */
 function settleTwin(ctx: LinkContext, file: string, line: number): void {
-  if (ctx.callAt && manifestFor(ctx.languageOf.get(file) as Language)?.twinClassesByOwner) (ctx.settledTwins ??= new Set()).add(settledTwinKey(ctx.callAt.file, ctx.callAt.line, file, line));
+  if (ctx.callAt && twinsKnownByOwner(ctx.languageOf.get(file))) (ctx.settledTwins ??= new Set()).add(settledTwinKey(ctx.callAt.file, ctx.callAt.line, file, line));
 }
 
 function settledTwinKey(sourceFile: string, sourceLine: number, targetFile: string, targetLine: number): string {
@@ -12092,12 +12181,15 @@ function resolveCallToDefinitionBody(
     const moduleImport = parts.length === 2 && !call.target.includes("/") && !(targetFile && symbolIndex.get(targetFile)?.has(call.name))
       ? importsHere.find((i) => i.source === call.target && !i.isType && i.specifiers.includes(parts[0]!))
       : undefined;
+    const memberModules = manifestFor(analysis.language as Language)?.submodulesAreMembers ? manifestFor(analysis.language as Language)?.directoryIndexStems : undefined;
     if (moduleImport && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const moduleName = ownValue(moduleImport.aliases, parts[0]!) ?? parts[0]!;
       const subSource = `${call.target}${call.target.endsWith(".") ? "" : "."}${moduleName}`;
       const sub = ownResolver ? ownResolver(sourceFile, subSource, leafName, importResolveContext(ctx)) : resolveTarget(subSource, sourceFile, filePathMap);
       // Only a file that IS that module — named so, or the entry of a directory named so — never one a re-export leads to.
-      const isModule = !!sub && (sub.slice(sub.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") === moduleName || sub.split("/").at(-2) === moduleName);
+      // Nor where the package's index file binds the name to something else (`from league import draw`, `draw = make()` in it).
+      const isModule = !!sub && (sub.slice(sub.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") === moduleName || sub.split("/").at(-2) === moduleName)
+        && !(memberModules && packageBindsOther(ctx, memberModules, moduleName, sub));
       const subDef = isModule && sub !== sourceFile && sub !== targetFile ? symbolIndex.get(sub!)?.get(leafName) : undefined;
       // The module's own top-level name — a method of a class in it is no `module.name`.
       if (subDef && subDef.name === leafName) return mkLink(sub!, subDef.name, subDef.line, "INFERRED", "import-file");
@@ -12252,6 +12344,10 @@ function resolveCallToDefinitionBody(
       if (named.length === 1) def = symbolIn(ctx, sourceFile, `${named[0]!.name}.${leafName}`);
     }
   }
+  // `Kit()` in a method where the file's only `Kit` is nested in a class: reached through its owner alone, unless the file
+  // itself binds the name (`Kit = Club.Kit`).
+  if (def && !isQualified && targetFile === sourceFile && onlyNestedIn(ctx, sourceFile, leafName) && nestedElsewhere(ctx, sourceFile, def)
+    && !moduleAssigns(analysis, leafName) && !nestedInBody(ctx, sourceFile, leafName, call.line)) return null;
   // Every function of that name is another function's inner helper, out of the caller's reach.
   if (nested === null && def && memberClassOf(ctx, targetFile, def) === null) def = undefined;
   // A bare name where members need no `this.` is the caller's own class's
@@ -12409,7 +12505,9 @@ function resolveCallToDefinitionBody(
       const inner = owner ? nestedClassMember(ctx, classKeyIn(analysis.classes, owner), sourceFile, leafName) : null;
       if (inner) return nestedConstruction(ctx, inner, callFit(call), mkLink, inner.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
       def = hit ? definitionOf(ctx, hit) : memberSymbolIn(ctx, targetFile, leafName);
-      if (def && owner && nestedElsewhere(ctx, sourceFile, def)) def = undefined;
+      if (def && owner && nestedElsewhere(ctx, sourceFile, def, true)) def = undefined;
+      // What the caller's own twin and its bases lack is no member of its namesake.
+      if (def && !hit && ownTwin && plainSymbol(memberClassOf(ctx, sourceFile, def) ?? "") === ownTwin.name) def = undefined;
       // The bare entry is a member of a class of the file that no instance of the caller's class can also be: the member
       // comes from an ancestor the project does not declare (`self.list()` over a library mixin), never from that class.
       const own = consumer || callerClass(ctx, analysis, sourceSymbol, call.line) || "";
@@ -12511,7 +12609,7 @@ function resolveCallToDefinitionBody(
           const bare = beside && apart && classPartsNamed(ctx, parentInfo.parentFile).get(beside.name)?.some((c) => c.line === beside.line) ? undefined : beside;
           const bareOwner = bare ? memberPartOf(ctx, parentInfo.parentFile, bare) : null;
           chain.push(ctx.classAt.get(memberKey(parentInfo.parentFile, parentInfo.parentClass)));
-          const foreign = bare && (bareOwner !== null ? bareOwner !== parentInfo.parentClass && !named(bareOwner) : nestedElsewhere(ctx, parentInfo.parentFile, bare));
+          const foreign = bare && (bareOwner !== null ? bareOwner !== parentInfo.parentClass && !named(bareOwner) : nestedElsewhere(ctx, parentInfo.parentFile, bare, true));
           // The class's own lookup starts at the class: what it declares itself is no answer to a call on `super`.
           const reached = foreign && !(onSuper && bareOwner === cls.name) ? resolvedHere() : null;
           const parentDef = (bare && (!foreign || (reached?.file === parentInfo.parentFile && reached.symbol === bare.name)) ? bare : undefined)
@@ -12605,10 +12703,18 @@ function resolveCallToDefinitionBody(
       const headGuessed = parts.length > 2 && !importsHere.some((imp) => imp.specifiers.includes(parts[0]!) || defaultBinding(imp, parts[0]!));
       // The class path's own member (see below), looked up once: it does not depend on the suffix.
       let ownedMember: SymbolDef | null | undefined;
+      // `from cup import bay` where the package re-exports the function `bay` of `cup/bay.py`: another function of that file
+      // is no attribute of it, as it would be of the module, which the name is where the package binds nothing else to it.
+      const memberModules = parts.length === 2 && manifestFor(analysis.language as Language)?.submodulesAreMembers ? manifestFor(analysis.language as Language)?.directoryIndexStems : undefined;
+      const headImport = memberModules && importsHere.find((i) => i.specifiers.includes(parts[0]!));
+      const headName = headImport ? ownValue(headImport.aliases, parts[0]!) ?? parts[0]! : "";
+      const headDef = targetSymbols.get(headName);
+      const headIsFunction = !!memberModules && !!headDef && !!functionAt(ctx, { file: targetFile, def: headDef }) && packageBindsOther(ctx, memberModules, headName, targetFile);
       for (let i = 1; i < parts.length; i++) {
         const suffix = parts.slice(i).join(".");
         const bySuffix = targetSymbols.get(suffix);
         const suffixDef = bySuffix ?? targetSymbols.get(leafName);
+        if (headIsFunction && suffixDef && !suffixDef.name.includes(".")) break;
         // The call writes a class path whose last class owns the member (`League.Club.Kit.builder()`, Lombok's
         // `Kit.builder`): that member is the answer, never the bare entry of a namesake (`Club.builder`) another
         // class of the file, even one around it, owns.
@@ -14078,12 +14184,7 @@ function packageSubmoduleUncached(ctx: LinkContext, analysis: FileAnalysis, sour
   if (bound.length === 0 || bound.some((b) => !b.module || b.module !== bound[0]!.module)) return null;
   let { name, dotted, module } = bound[0]!;
   // The index file of the package the head is read from (`league/__init__.py` of `from league import cup`).
-  const outer = module!.split("/").slice(0, -2).join("/");
-  const extension = module!.slice(module!.lastIndexOf("."));
-  for (const stem of stems) {
-    const index = `${outer ? `${outer}/` : ""}${stem}${extension}`;
-    if (ctx.analysisAt.has(index) && bindsOtherThanModule(ctx, index, name, module!)) return null;
-  }
+  if (packageBindsOther(ctx, stems, name, module!)) return null;
   for (const next of path.slice(1)) {
     // The module so far is the index file of the directory its name gives.
     const segments = module?.split("/") ?? [];
@@ -14100,9 +14201,26 @@ function packageSubmoduleUncached(ctx: LinkContext, analysis: FileAnalysis, sour
   return module === sourceFile ? null : module;
 }
 
-/** Whether the file's own module-level statements assign `name`: one of the top level, or a typed one in a block (`if fast: draw = make()`). */
+/** Whether the index file of the package that holds `module` (`league/__init__.py` of `league/draw.py`) binds `name` to anything else. */
+function packageBindsOther(ctx: LinkContext, stems: readonly string[], name: string, module: string): boolean {
+  const segments = module.split("/");
+  const stem = segments.pop()!.replace(/\.[^.]+$/, "");
+  if (stems.includes(stem)) segments.pop();
+  const extension = module.slice(module.lastIndexOf("."));
+  return stems.some((s) => {
+    const index = [...segments, `${s}${extension}`].join("/");
+    return index !== module && ctx.analysisAt.has(index) && bindsOtherThanModule(ctx, index, name, module);
+  });
+}
+
+/**
+ * Whether the file's own module-level statements assign `name`: one of the top level, one in a block of an index file
+ * (`blockNames`), or a typed one in a block (`if fast: draw = make()`). A block's beside an import of the name is the
+ * import's fallback (`try: from league import cup`, `except ImportError: cup = None`).
+ */
 function moduleAssigns(analysis: FileAnalysis, name: string): boolean {
   return !!analysis.moduleNames?.some((m) => m.name === name)
+    || (!!analysis.blockNames?.includes(name) && !analysis.imports.some((i) => !i.isType && !i.scope && i.specifiers.includes(name)))
     || !!analysis.functions.find((f) => f.name === "<setup>")?.localTypes?.some((l) => l.name === name);
 }
 
@@ -14113,10 +14231,14 @@ function bindsOtherThanModule(ctx: LinkContext, file: string, name: string, modu
   const forwarded = forwardedDefinition(ctx, file, name, 0, new Set());
   if (forwarded && !forwarded.namespace) return true;
   const index = ctx.analysisAt.get(file);
-  if (index && moduleAssigns(index, name)) return true;
   const resolve = index ? pluginFor(index.language)?.resolveImport : undefined;
-  return !!index?.imports.some((i) => !i.isType && !i.scope && i.specifiers.includes(name)
-    && resolve?.(file, i.source, ownValue(i.aliases, name) ?? name, importResolveContext(ctx)) !== module);
+  const imported = (index?.imports ?? []).filter((i) => !i.isType && !i.scope && i.specifiers.includes(name) && !listsOriginal(i, name))
+    // `from .draw import draw` binds what the module declares, not the module.
+    .map((i) => resolve?.(file, i.source, ownValue(i.aliases, name) ?? name, importResolveContext(ctx)) === module
+      && (!!i.isNamespace || resolve(file, i.source, undefined, importResolveContext(ctx)) !== module));
+  // `try: from . import draw` with `draw = None` for its failure: the module, where there is one.
+  if (imported.length > 0) return !imported.every(Boolean) || !!index!.moduleNames?.some((m) => m.name === name);
+  return !!index && moduleAssigns(index, name);
 }
 
 /**
@@ -15859,6 +15981,10 @@ function resolveThroughDeclaredType(
     // A type another file writes for the call (`ctx.receiverWrittenIn`) means what it means there.
     const writtenIn = ctx.receiverWrittenIn ?? sourceFile;
     const writtenProject = ctx.projectOf.get(writtenIn) ?? analysis.projectId;
+    // `if isinstance(x, self.Kit): x.wash()`: the class the owner nests, before a namesake of its last name.
+    const held = call.receiverType && !call.receiverQualifier && writtenIn === sourceFile
+      ? memberConstructionPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, call.receiverType, 0) : undefined;
+    if (held?.typeFile) return linkThroughPoint(ctx, analysis, sourceFile, held, leafName, mkLink, callFit(call));
     let typeName = scopedTypeName(call.receiverType, analysis.language);
     if (!typeName && !call.receiverQualifier) return null;
     if (typeName) typeName = unownedPathLeaf(ctx, typeName, writtenIn, writtenProject);
@@ -16300,6 +16426,28 @@ function receiverFromLibrary(ctx: LinkContext, analysis: FileAnalysis, sourceFil
 }
 
 /**
+ * Whether `name` is known to hold nothing of the project where `callable` reads it: a parameter without a type, a local
+ * made by a call on such a name, or an import no project file answers to. Any other name (a typed value, a module of the
+ * project, a name bound out of sight) is undecided, which is false.
+ */
+function foreignOrUntyped(ctx: LinkContext, analysis: FileAnalysis, callable: FunctionInfo, name: string, depth = 0): boolean {
+  const locals = callable.localTypes?.filter((l) => l.name === name) ?? [];
+  if (locals.length > 0) {
+    return depth < MAX_INITIALIZER_DEPTH && locals.every((l) => {
+      const maker = l.type ? undefined : /^(\w+)[.(]/.exec(l.from ?? "")?.[1];
+      return !!maker && maker !== name && foreignOrUntyped(ctx, analysis, callable, maker, depth + 1);
+    });
+  }
+  const param = callable.params.find((p) => p.name === name);
+  if (param) return !param.type;
+  if (callable.boundNames?.includes(name)) return false;
+  const resolve = pluginFor(analysis.language)?.resolveImport;
+  const binding = analysis.imports.filter((i) => (i.specifiers.includes(name) && !listsOriginal(i, name)) || Object.values(i.aliases ?? {}).includes(name));
+  return !!resolve && binding.length > 0 && binding.every((i) =>
+    !resolve(analysis.filePath, i.source, ownValue(i.aliases, name) ?? name, importResolveContext(ctx)));
+}
+
+/**
  * Whether the receiver's type, where the linker can type it, refuses a member a name guess picked
  * (`unique-global`, `deep-qualified`). The type is what Strategy 2 reads — a stated type, a local typed by
  * the call initializing it (`localTypes[].from`), each hop of a chain through declared field and return
@@ -16340,6 +16488,14 @@ function receiverTypeRefuses(
       (!!pluginFor(analysis.language)?.callPathsFromHead && !call.receiverCut && !callable?.untypedLocals?.includes(head.name) &&
         !!scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, head.name, 0));
   if (!bound) return false;
+  // `with client.Session() as visit:`: `visit` is what a method of the class made there returns. Where `client` is a
+  // library's module or an untyped parameter, that is no class of the project, whatever project class has the member.
+  const locals = receiver.length === 1 ? callable?.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [] : [];
+  if (locals.length > 0 && locals.every((l) => {
+    const made = l.type || !l.entered ? undefined : /^(\w+(?:\.\w+)+)\.\w+\(\)$/.exec(l.from ?? "")?.[1];
+    return !!made && !initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: `${made}()` }, 0)?.typeFile &&
+      foreignOrUntyped(ctx, analysis, callable!, made.slice(0, made.indexOf(".")));
+  })) return true;
   if (call.receiverUntyped || (call.boundLocally && callable?.params.some((p) => p.name === head.name))) return false;
   // A name cut from a longer path (`CallInfo.receiverCut`): the binding of its head's name is the receiver's owner only
   // where its class declares a field of that very name (`squad.squad.get_mut(` named `squad.get_mut`), and the receiver
@@ -16437,7 +16593,9 @@ function chainPoint(
     // `open_tally().__enter__()`: the function states what entering its result gives.
     const called = receiver[1]?.call && runHasResultHops(ctx) ? calledFunction(ctx, analysis, sourceFile, sourceSymbol, head.name) : null;
     const entered = called ? resultHopPoint(ctx, called.file, called.def, receiver[1], consumer) : null;
-    point = entered ?? (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1, literalsFor(literals, head), { analysis, symbol: sourceSymbol }))
+    // A bare `Kit()` in a method is not the `Kit` its class nests, which `self` or the class gives.
+    const nestedOnly = !!consumer && !!nestedClassMember(ctx, consumer, sourceFile, head.name);
+    point = entered ?? (nestedOnly || (!ownClass(ctx, sourceFile, consumer) && argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? null : ownMethodResult(ctx, sourceFile, consumer, head.name, awaited && receiver.length === 1, literalsFor(literals, head), { analysis, symbol: sourceSymbol }))
       ?? instancePoint(ctx, head.name, sourceFile, analysis.projectId, consumer, true)
       ?? importedFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, awaited && receiver.length === 1)
       ?? (depth > 0 || (ownClassLacks(ctx, sourceFile, consumer, head.name) && !argumentsMisfit(ctx, analysis, sourceFile, sourceSymbol, consumer, head)) ? sameFileFunctionResult(ctx, analysis, sourceFile, sourceSymbol, consumer, head, awaited && receiver.length === 1) : null)
@@ -17438,7 +17596,10 @@ const MAX_INITIALIZER_DEPTH = 3;
 /** The element at `path` of the tuple type `written`, one position per nesting level; a negative one counts from the end. */
 function tupleElementAt(plugin: LanguagePluginManifest | undefined, written: string, path: readonly number[]): string | undefined {
   let type: string | undefined = written;
-  for (const at of path) type = type === undefined ? undefined : plugin?.tupleElementsOf?.(type)?.at(at);
+  for (const at of path) {
+    const held: string[] | { each: string } | null | undefined = type === undefined ? undefined : plugin?.tupleElementsOf?.(type);
+    type = held && "each" in held ? held.each : held?.at(at);
+  }
   return type;
 }
 
@@ -18222,11 +18383,24 @@ function nestedClassMemberUncached(ctx: LinkContext, className: string, classFil
     const classes = ctx.analysisAt.get(c.file)?.classes ?? [];
     const owner = ctx.classAt.get(memberKey(c.file, c.name));
     if (!owner || (!c.name.includes("@L") && twinClassNames(classes)?.has(c.name))) return null;
-    if (owner.methods.some((m) => m.name === name) || owner.properties.some((p) => p.name === name)) return null;
+    const bound = owner.boundMembers?.find((b) => b.name === name);
+    if (owner.methods.some((m) => m.name === name) || (!bound?.of && owner.properties.some((p) => p.name === name))) return null;
     const held = (classNesting(ctx, c.file).inside.get(owner)?.get(name) ?? []).filter((k) => !owner.methods.some((m) => m.line < k.line && k.endLine <= m.endLine));
     if (held.length > 0) return held.length === 1 ? { key: classKeyIn(classes, held[0]!), file: c.file, cls: held[0]! } : null;
+    if (bound) return bound.of ? boundClass(ctx, bound.of, owner, c.file) : null;
   }
   return null;
+}
+
+/** The class a class body names by a path (`Kit = Club.Kit`, `Kit = Rim` beside a nested `Rim`), read where `owner` of `file` stands. */
+function boundClass(ctx: LinkContext, path: string, owner: ClassInfo, file: string): NestedClassHit | null {
+  const analysis = ctx.analysisAt.get(file);
+  const beside = path.includes(".") ? undefined : classNesting(ctx, file).inside.get(owner)?.get(path);
+  if (beside?.length === 1) return { key: classKeyIn(analysis!.classes, beside[0]!), file, cls: beside[0]! };
+  const named = classByPath(ctx, path, file);
+  const ref = named === undefined && analysis ? typeRefFor(ctx, bareClassName(path), file, analysis.projectId, undefined, path) : named;
+  const cls = ref && ctx.classAt.get(memberKey(ref.typeFile, ref.typeName));
+  return cls ? { key: ref.typeName, file: ref.typeFile, cls } : null;
 }
 
 /** The class `nestedClassMember` finds, as a receiver: what `self.Kit` is and what `club.Kit()` makes. */
@@ -18306,13 +18480,14 @@ function classAround(ctx: LinkContext, analysis: FileAnalysis, name: string, lin
 
 /**
  * Whether `def` is a class some class of `file` nests, where a nested class is an attribute of its owner: no member
- * of any other class, so a `self.Kit()` whose own class and bases nest no `Kit` does not reach it.
+ * of any other class, so a `self.Kit()` whose own class and bases nest no `Kit` does not reach it. `orTopLevel` for a
+ * name read as a member: the file's top-level class is none either.
  */
-function nestedElsewhere(ctx: LinkContext, file: string, def: Pick<SymbolDef, "name" | "line">): boolean {
+function nestedElsewhere(ctx: LinkContext, file: string, def: Pick<SymbolDef, "name" | "line">, orTopLevel = false): boolean {
   if (!manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers || !nestedClassNames(ctx).has(def.name)) return false;
   const { named, around } = classNesting(ctx, file);
   const cls = named.get(def.name)?.find((c) => c.line === def.line);
-  return !!cls && around.has(cls);
+  return !!cls && (orTopLevel || around.has(cls));
 }
 
 /**
@@ -18328,8 +18503,11 @@ function classByPath(ctx: LinkContext, written: string, file: string, within?: s
   if (manifest?.lexicalConstants) return within === undefined ? undefined : lexicalBase(ctx, manifest.lexicalConstants, written, file, within);
   const pinned = within === undefined ? undefined : writtenSupertype(ctx, written, file, ctx.classAt.get(memberKey(file, within)));
   if (pinned !== undefined) return pinned;
-  if (!manifest?.nestedClassesAreMembers || !nestedClassNames(ctx).has(bareClassName(written))) return undefined;
+  if (!manifest?.nestedClassesAreMembers) return undefined;
   const path = written.replace(/[<[(].*$/s, "").trim().split(".");
+  const imported = throughImportedModule(ctx, path, file);
+  if (imported !== undefined) return imported;
+  if (!nestedClassNames(ctx).has(bareClassName(written))) return undefined;
   const memo = (ctx.memos.classByPath ??= new Map());
   const key = `${file}\0${within ?? ""}\0${path.join(".")}`;
   if (memo.has(key)) return memo.get(key);
@@ -18392,8 +18570,34 @@ function supertypeFile(ctx: LinkContext, written: string, file: string, cls: Cla
   return pinned === undefined ? locateClass(ctx, name, file, ctx.projectOf.get(file) ?? "root") : pinned?.typeFile ?? null;
 }
 
+/**
+ * The class a base written through an imported module (`away.Base` after `import away`) names, in a file that declares a
+ * class of the last name itself: the module's, null where the module is a library's or holds none — never the file's
+ * own namesake. Undefined for any other path.
+ */
+function throughImportedModule(ctx: LinkContext, path: readonly string[], file: string): { typeName: string; typeFile: string } | null | undefined {
+  const leaf = path[path.length - 1]!;
+  if (path.length < 2 || !ctx.classAt.has(memberKey(file, leaf))) return undefined;
+  const qualifier = path.slice(0, -1).join(".");
+  const analysis = ctx.analysisAt.get(file)!;
+  if (ctx.classAt.has(memberKey(file, path[0]!)) || moduleAssigns(analysis, path[0]!)) return undefined;
+  if (!analysis.imports.some((i) => !i.isType && (i.specifiers.includes(path[0]!) || i.specifiers.includes(qualifier)))) return undefined;
+  const ref = moduleQualifiedType(ctx, path.join("."), leaf, file);
+  if (ref) return ref;
+  // `Club.Kit` after `from league import Club`: a class's, which the class's own walk finds.
+  return locateClass(ctx, path[path.length - 2]!, file, analysis.projectId) ? undefined : null;
+}
+
+/** Whether `file` declares classes of the name, and each one inside another class: none a bare `name` reaches outside their owners' bodies. */
+function onlyNestedIn(ctx: LinkContext, file: string, name: string): boolean {
+  if (!manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers || !nestedClassNames(ctx).has(name)) return false;
+  const { named, around } = classNesting(ctx, file);
+  return !!named.get(name)?.every((c) => around.has(c));
+}
+
 /** Whether the bare `name` would lead `file` to a class another one nests, which only its owner reaches. */
 function nameReachesNested(ctx: LinkContext, name: string, file: string): boolean {
+  if (onlyNestedIn(ctx, file, name) && !moduleAssigns(ctx.analysisAt.get(file)!, name)) return true;
   const at = locateClass(ctx, name, file, ctx.projectOf.get(file) ?? "root");
   const cls = at ? ctx.classAt.get(memberKey(at, name)) : undefined;
   return !!cls && classNesting(ctx, at!).around.has(cls);
@@ -18494,7 +18698,11 @@ function returnedPoint(
   if (at !== undefined) return at && { ...at, member: "", consumer: receiver.consumer, container: false };
   const byPath = pathTypeRef(ctx, written, typeName, declFile, by?.line);
   if (byPath !== undefined) return byPath && { ...byPath, member: "", consumer: receiver.consumer, container: false };
-  const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? (writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root"));
+  // `Club.Kit` where a nested class is an attribute of its owner: the one that owner has, not a namesake.
+  const path = manifestFor(ctx.languageOf.get(declFile) as Language)?.nestedClassesAreMembers ? pathTo(written, typeName) : [];
+  const nested = path.length > 1 ? classByPath(ctx, path.join("."), declFile) : undefined;
+  if (nested) return { ...nested, member: "", consumer: receiver.consumer, container: false };
+  const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? (writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root", undefined, path.length > 1 ? written : undefined));
   if (ref && writtenThroughOtherPackage(ctx, written, ref)) return null;
   return ref ? { ...ref, member: "", consumer: receiver.consumer, container: false } : null;
 }
@@ -19120,6 +19328,12 @@ function typeRefFor(
   if (scoped) return scoped.typeFile ? { typeName: scoped.typeName, typeFile: scoped.typeFile } : null;
   const constant = constantRefAt(ctx, typeName, sourceFile, ctx.callAt?.file === sourceFile ? ctx.callAt.line : undefined);
   if (constant) return constant;
+  const aliased = nestedClassAlias(ctx, typeName, sourceFile, written);
+  if (aliased) return aliased;
+  if (nestedBesideImport(ctx.analysisAt.get(sourceFile), typeName)) {
+    const nested = besideImported(ctx, typeName, sourceFile, written);
+    if (nested !== undefined) return nested;
+  }
   // The same type is named again and again by the calls of one file; the answer reads the namespace scope (which
   // depends on the naming symbol) only where `scope` is called, so an answer that never called it holds for any caller.
   const memo = (ctx.memos.typeRef ??= new Map());
@@ -19140,6 +19354,32 @@ function typeRefFor(
   if (!scopeAsked) memo.set(memoKey, answer ? { ...answer } : null);
   // By the line the name is written on, so after the memo.
   return answer && ontoWrittenTwinRef(ctx, answer, typeName, sourceFile, written);
+}
+
+/** The class `file` itself names `name` by a path (`Kit = Club.Kit`), where one nested in another is an attribute of it: what the bare name means there, not a top-level namesake. */
+function nestedClassAlias(ctx: LinkContext, name: string, file: string, written: string | null | undefined): { typeName: string; typeFile: string } | null | undefined {
+  if (pathTo(written, name).length > 1 || !manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers) return undefined;
+  const type = ctx.analysisAt.get(file)?.typeAliases?.find((a) => a.name === name)?.type;
+  return type && /^\w+(?:\.\w+)+$/.test(type) ? classByPath(ctx, type, file) : undefined;
+}
+
+/**
+ * The nested class a type named as an import of its file (`nestedBesideImport`) still means, by its path (`Club.Kit`). Null for the class of an import
+ * that names no project file, undefined where it names one: the import's own rules find that class.
+ */
+function besideImported(ctx: LinkContext, typeName: string, sourceFile: string, written: string | null | undefined): { typeName: string; typeFile: string } | null | undefined {
+  const path = pathTo(written, typeName);
+  if (path.length > 1) return classAtPath(ctx, path, sourceFile, undefined) ?? undefined;
+  return ctx.analysisAt.get(sourceFile)!.imports.some((i) => !i.scope && (i.specifiers.includes(typeName) || isWildcardImport(i)) && importPath(ctx, i.source, sourceFile)) ? undefined : null;
+}
+
+/** The class `name` whose owner's own body holds `line`, outside a function's: where the bare name of a nested class is read. */
+function nestedInBody(ctx: LinkContext, file: string, name: string, line: number): ClassInfo | undefined {
+  const { named, around } = classNesting(ctx, file);
+  const analysis = ctx.analysisAt.get(file)!;
+  const owner = classesOpenAt(analysis.classes, line, true)[0];
+  if (!owner || insideFunctionOf(analysis, owner, line)) return undefined;
+  return named.get(name)?.filter((c) => around.get(c) === owner && c.line < line).at(-1);
 }
 
 /** `ref` by the key of the twin the written type means (`twinAsWritten`): two objects of its file each declare the class. */
@@ -19415,6 +19655,14 @@ function packageQualifiedType(
 }
 
 /**
+ * Whether `imp` binds `local` by its own name under a guard (`try: from club import Boot`): what a later import renames
+ * to it (`except ImportError: from spare import Kit as Boot`) is only its fallback, where the project has the module.
+ */
+function guardsName(imp: ImportInfo, local: string): boolean {
+  return !!imp.loadSafe && !imp.scope && !imp.isType && imp.specifiers.includes(local) && ownValue(imp.aliases, local) === undefined;
+}
+
+/**
  * The import that binds `local` under a name other than the module's own
  * (`import { Engine as Motor }`, `import Machine from "./lathe"`, PHP `use
  * App\Models\Player as Footballer`, Kotlin `import garage.Mechanic as Fixer`,
@@ -19423,6 +19671,7 @@ function packageQualifiedType(
  */
 function importRename(ctx: LinkContext, local: string, sourceFile: string): { imp: ImportInfo; exported: string } | null {
   for (const imp of ctx.analysisAt.get(sourceFile)?.imports ?? []) {
+    if (guardsName(imp, local) && importPath(ctx, imp.source, sourceFile)) return null;
     // A default binding names the module's default, whatever the module calls it.
     if (defaultBinding(imp, local)) {
       const target = importPath(ctx, imp.source, sourceFile);
@@ -20038,7 +20287,7 @@ function classesAtOwnerPath(classes: readonly ClassInfo[], owner: string, rest: 
 function classNestedIn(ctx: LinkContext, file: string, key: string, name: string): ClassInfo | undefined {
   const owner = ctx.classAt.get(memberKey(file, key));
   const target = ctx.analysisAt.get(file);
-  if (!owner || !target || !manifestFor(target.language as Language)?.twinClassesByOwner) return undefined;
+  if (!owner || !target || !twinsKnownByOwner(target.language)) return undefined;
   const path = [...writtenOwnerPath(target, owner), name].join(".");
   const hits = target.classes.filter((c) => c.name === name && !c.synthetic && writtenOwnerPath(target, c).join(".") === path);
   return hits.find((c) => !c.companionObject) ?? hits[0];
@@ -20946,7 +21195,10 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // Not where one type spans files (partial classes): there the richest
   // declaration below stands for the type — unless the file keeps its own class
   // private, which no other file adds to.
-  if (declOf(sourceFile, typeName) && (!typesSpanFiles(languageOf(sourceFile)) || privateClassIn(ctx, sourceFile, typeName))) return sourceFile;
+  if (declOf(sourceFile, typeName) && (!typesSpanFiles(languageOf(sourceFile)) || privateClassIn(ctx, sourceFile, typeName))) {
+    if (!nestedBesideImport(ctx.analysisAt.get(sourceFile), typeName)) return sourceFile;
+    return null;
+  }
   // A class the file declares inside a function body or lambda (`localTypes`) is what its bare name means there: no project
   // class, and never a namesake another file declares.
   if (source?.localTypes?.includes(typeName) && !declOf(sourceFile, typeName)) return null;

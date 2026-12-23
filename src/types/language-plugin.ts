@@ -984,6 +984,8 @@ export interface AstExtractorHooks {
   testCases?(functions: import("./analysis.js").FunctionInfo[], classes: import("./analysis.js").ClassInfo[], isTestFile: boolean): void;
   /** The names the module binds at its top level, with the lines each owns → `FileAnalysis.moduleNames` (what an edit there changes). */
   moduleNames?(tree: Tree, sourceText: string): import("./analysis.js").ModuleNameSpan[];
+  /** The names the module-level blocks of a package's index file bind → `FileAnalysis.blockNames`. */
+  blockNames?(tree: Tree, sourceText: string, filePath: string): string[];
   /** Typed variables declared at module level (`var dmLeague: TdmLeague;`) → `FileAnalysis.moduleBindings` (types as written). */
   moduleBindings?(tree: Tree, sourceText: string): import("./analysis.js").ModuleBindingInfo[];
   /** The namespace the file's free functions live in → `FileAnalysis.declaredNamespace` (PHP `namespace X;`). */
@@ -2086,9 +2088,16 @@ export interface LanguagePluginManifest {
    * With `lexicalClassRanges`: a class written in another's body is an attribute of it, read through the class, an
    * instance or `self` (Python `self.Kit()`, `club.Kit()`, `Club().Kit()`), inherited like a method and called to
    * construct it. The linker then takes such a call to the owner's (or its nearest base's) own nested class and
-   * never to a namesake another class nests.
+   * never to a namesake another class nests; a bare `Kit` means it only in the owner's own body. A language that sets
+   * this tells two nested classes of one name apart by their owners (`namedTwin`), and states in `ClassInfo.boundMembers`
+   * what else a class body binds to such a name.
    */
   nestedClassesAreMembers?: boolean;
+  /**
+   * The code of a `FunctionInfo.property` is always a getter (Python `@property`): a name holding what the property gave
+   * runs that value, never the getter. Not set where it may be the value itself (a Swift stored closure).
+   */
+  propertyIsGetter?: boolean;
   /**
    * Every class a class inherits from is written on its declaration (Python `class Desk(ListMixin, GenericView)`), and
    * `self` is an instance of the class it is read in. A call on it that the class, its bases, its subclasses and what those
@@ -2421,10 +2430,10 @@ export interface LanguagePluginManifest {
   valueOut?: ValueOutHook;
   /**
    * The element types of a declared tuple return type as the language writes it (`tuple[Club, Car]` →
-   * `["Club", "Car"]`), or null for any other type. Reads `FunctionInfo.returnType` for a local bound by
-   * tuple unpacking (`localTypes[].fromIndex`).
+   * `["Club", "Car"]`), `each` where every position holds one type (`tuple[Club, ...]`), or null for any other type.
+   * Reads `FunctionInfo.returnType` for a local bound by tuple unpacking (`localTypes[].fromIndex`).
    */
-  tupleElementsOf?(returnType: string): string[] | null;
+  tupleElementsOf?(returnType: string): string[] | { each: string } | null;
   /**
    * A structured binding over a class the project declares (`auto [club, rank] = standing()`, C++17) takes the
    * class's own data members in declaration order: with no `tupleElementsOf` reading, a local bound by position
