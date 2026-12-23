@@ -36,6 +36,44 @@ func GetSquad(ctx context.Context, clubID, season int64) {
 }
 `, "GetSquad")).toEqual([["loadPlayers", [{ index: 1, origin: { kind: "param", name: "clubID", index: 1 } }]]]);
   });
+
+  describe("reads a value changed in place as another one", () => {
+    const param = (name: string, index: number) => ({ kind: "param", name, index });
+    const origins = (body: string, params = "season int64, club string") =>
+      callsOf(`package league\n\nfunc GetSquad(${params}) {\n${body}\n}\n`, "GetSquad");
+
+    it.each(["season += 1", "season <<= 1", "season &^= 1", "season %= 4", "season ^= 1", "season++", "season--"])("a parameter: %s", (write) => {
+      expect(origins(`\t${write}\n\tloadPlayers(season, club)`)).toEqual([["loadPlayers", [{ index: 1, origin: param("club", 1) }]]]);
+    });
+
+    it("a local read off the request, and a field by every compound operator", () => {
+      expect(origins(`\tid := c.Param("id")\n\tid += "-v2"\n\tloadClub(id)`)).toEqual([]);
+      expect(origins(`\tp.Pitch <<= 1\n\tp.Shift &^= 1\n\tloadClub(p.Pitch, p.Shift, p.ID)`, "p Club")).toEqual([
+        ["loadClub", [{ index: 2, origin: { kind: "param-field", name: "p", index: 0, member: "ID" } }]],
+      ]);
+    });
+
+    it("a loop's counter, and one a loop changes after the call", () => {
+      expect(origins(`\tfor i := season; i < 9; i++ {\n\t\tloadPlayers(i)\n\t}`)).toEqual([]);
+      expect(origins(`\tfor _, n := range []int64{1, 2} {\n\t\tloadPlayers(season)\n\t\tseason += n\n\t}`)).toEqual([]);
+    });
+
+    it("not one changed after the call, compared, or changed under another name", () => {
+      const kept = [["loadPlayers", [{ index: 0, origin: param("season", 0) }]]];
+      expect(origins(`\tloadPlayers(season)\n\tseason += 1`)).toEqual(kept);
+      expect(origins(`\tfor i := 0; i < 3; i++ {\n\t}\n\tloadPlayers(season)\n\tseason++`)).toEqual(kept);
+      expect(origins(`\tif season <= 1 || season >= 9 || season == 3 {\n\t}\n\tpreseason += 1\n\tt.season += 1\n\tloadPlayers(season)`)).toEqual(kept);
+      expect(origins(`\tnext := season\n\tseason += 1\n\tloadPlayers(next)`)).toEqual(kept);
+      expect(origins(`\tfor {\n\t\tnext := season\n\t\tloadPlayers(next)\n\t\tnext += 1\n\t}`)).toEqual(kept);
+      // A loop a brace in a rune stands in ends at its own brace, and a function literal's parameter is another variable.
+      expect(origins(`\tfor _, r := range club {\n\t\tif r == '{' || r == '\\'' || r == '"' {\n\t\t}\n\t\tloadPlayers(season)\n\t}\n\tseason++`)).toEqual(kept);
+      expect(origins(`\tnext := func(club string, season int) { season += 1 }\n\tloadPlayers(season)`)).toEqual(kept);
+    });
+
+    it("one a function literal changes in the function around it", () => {
+      expect(origins(`\tnext := func(club string) { season += 1 }\n\tloadPlayers(season)`)).toEqual([]);
+    });
+  });
 });
 
 describe("Go receiver and parameter fields", () => {

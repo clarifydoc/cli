@@ -3,6 +3,7 @@ import type { ClosureCalls } from "./routes.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { lineIndex } from "../shared/text-scan.js";
+import { ASSIGN_OP } from "./assign-op.js";
 
 /**
  * Huma (github.com/danielgtaylor/huma) operations as routes.
@@ -46,8 +47,6 @@ const OPERATION_RE = /&?huma\.Operation\s*\{/g;
 // optionally through one helper that adjusts the operation (`Register(api, withUploadLimits(`).
 const CALL_HEAD_RE = /([\w.]+)\s*(?:\[[^\]\n]*\]\s*)?\(\s*[\w.]+\s*,\s*(?:[\w.]+\s*\(\s*)?$/;
 const VERB_RE = /\bhuma\.(Get|Post|Put|Patch|Delete|Head|Options)\s*(?:\[[^\]\n]*\]\s*)?\(/g;
-/** An assignment's operator after the name it writes, plain or compound (`=`, `:=`, `+=`, `<<=`), never `==`. */
-const ASSIGN_OP = String.raw`(?:<<|>>|&\^|[-+*/%&|^])?:?=(?!=)`;
 const SERVER_RE =/huma\.Server\s*\{[^}]*?\bURL\s*:\s*([^,}\n]+)/g;
 
 export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureCalls?: ClosureCalls): RouteInfo[] {

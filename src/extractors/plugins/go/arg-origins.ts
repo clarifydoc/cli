@@ -1,7 +1,9 @@
 import type { CallArgOrigin, ClassInfo, DataSourceInfo, FunctionInfo } from "../../../types/analysis.js";
+import { ASSIGN_OP, COMPOUND_OP } from "./assign-op.js";
 import { boundFromTags, goTags } from "./bound-tags.js";
 import { goFunctions } from "./path-arg-calls.js";
 import { escapeRegex } from "../shared/path-utils.js";
+import { lineIndex } from "../shared/text-scan.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 type Origin = CallArgOrigin["origin"];
@@ -89,7 +91,27 @@ interface Scope {
   /** `body` with string contents blanked, offsets unchanged. */
   code: string;
   /** What the body's scans answered, by name: every call of a function asks about the same few names again. */
-  memo?: { assigned: Map<string, readonly string[]>; written: Map<string, number>; targets?: AssignmentTargets };
+  memo?: ScopeMemo;
+}
+
+interface ScopeMemo {
+  assigned: Map<string, readonly Assigned[]>;
+  written: Map<string, number>;
+  targets?: AssignmentTargets;
+  /** The file lines (0-based) where the body changes a name in place (`name += "-v2"`, `page++`), by name. */
+  changed?: ReadonlyMap<string, readonly number[]>;
+  /** The first and last file line (0-based) of each `for` block of the body. */
+  loops?: ReadonlyArray<readonly [number, number]>;
+  /** The 1-based line of an offset in `code`. */
+  lineAt?: (offset: number) => number;
+}
+
+const memoOf = (scope: Scope): ScopeMemo => (scope.memo ??= { assigned: new Map(), written: new Map() });
+
+/** One value a name is given: its text ("" when it is not known here) and its file line (0-based). */
+interface Assigned {
+  value: string;
+  line: number;
 }
 
 /** The index of the bracket closing the one at `open` (strings skipped), or -1. */
@@ -133,8 +155,8 @@ function unwrap(expr: string): { expr: string; transform?: string } {
 }
 
 /** The values `name` is assigned in the body (`x := v`, `x, err := v`, `x = v`, `var x = v`, an `if x, err := v;` header). */
-function assignmentsOf(scope: Scope, name: string): readonly string[] {
-  const memo = (scope.memo ??= { assigned: new Map(), written: new Map() }).assigned;
+function assignmentsOf(scope: Scope, name: string): readonly Assigned[] {
+  const memo = memoOf(scope).assigned;
   let out = memo.get(name);
   if (!out) memo.set(name, (out = scanAssignments(scope, name, assignmentTargets(scope))));
   return out;
@@ -147,7 +169,7 @@ function assignmentsOf(scope: Scope, name: string): readonly string[] {
  * a comma list (and each name of such a list), the second every identifier a comma precedes and an operator follows.
  */
 function assignmentTargets(scope: Scope): AssignmentTargets {
-  const memo: NonNullable<Scope["memo"]> = (scope.memo ??= { assigned: new Map(), written: new Map() });
+  const memo = memoOf(scope);
   if (memo.targets) return memo.targets;
   const first = new Set<string>();
   for (const m of scope.code.matchAll(/\b[A-Za-z_]\w*\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))/g)) for (const id of m[0].match(/[A-Za-z_]\w*/g)!) first.add(id);
@@ -156,50 +178,127 @@ function assignmentTargets(scope: Scope): AssignmentTargets {
   return (memo.targets = { first, later });
 }
 
-function scanAssignments(scope: Scope, name: string, targets: AssignmentTargets): string[] {
-  const out: string[] = [];
+function scanAssignments(scope: Scope, name: string, targets: AssignmentTargets): Assigned[] {
+  const out: Assigned[] = [];
   if (targets.first.has(name)) {
     const re = new RegExp(String.raw`(?:^|[;{(\s])(?:var\s+)?${name}\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))\s*([^\n;]+)`, "g");
     for (const m of scope.code.matchAll(re)) {
       const start = m.index! + m[0].length - m[1]!.length;
-      out.push(scope.body.slice(start, start + m[1]!.length).trim().replace(/\s*\{\s*$/, ""));
+      out.push({ value: scope.body.slice(start, start + m[1]!.length).trim().replace(/\s*\{\s*$/, ""), line: lineOf(scope, start) });
     }
   }
   // `_, x := v` / `a, x = v`: assigned, value unknown here.
   if (targets.later.has(name)) {
     const later = new RegExp(String.raw`[\w_]+\s*,\s*${name}\s*(?::=|=(?!=))`, "g");
-    for (const _ of scope.code.matchAll(later)) out.push("");
+    for (const m of scope.code.matchAll(later)) out.push({ value: "", line: lineOf(scope, m.index!) });
   }
   return out;
 }
 
+/** The file line (0-based) of `offset` in the body. */
+function lineOf(scope: Scope, offset: number): number {
+  const memo = memoOf(scope);
+  return scope.start + (memo.lineAt ??= lineIndex(scope.code))(offset);
+}
+
+/** Every name the body changes in place, with the lines it does so on: one pass over the body, whatever the number of names asked. */
+function changedNames(scope: Scope): ReadonlyMap<string, readonly number[]> {
+  const memo = memoOf(scope);
+  if (memo.changed) return memo.changed;
+  const out = new Map<string, number[]>();
+  let literals: ReturnType<typeof literalsWithParams> | undefined;
+  for (const m of scope.code.matchAll(CHANGED_IN_PLACE)) {
+    // A function literal's own parameter: another variable of the name.
+    if ((literals ??= literalsWithParams(scope.code)).some((f) => m.index! > f.open && m.index! < f.close && f.names.has(m[1]!))) continue;
+    const line = lineOf(scope, m.index!);
+    const at = out.get(m[1]!);
+    if (at) at.push(line);
+    else out.set(m[1]!, [line]);
+  }
+  return (memo.changed = out);
+}
+
+/** The body (offsets of its braces) and the parameter names of each function literal in the code. */
+function literalsWithParams(code: string): Array<{ open: number; close: number; names: Set<string> }> {
+  const out: Array<{ open: number; close: number; names: Set<string> }> = [];
+  for (const m of code.matchAll(/\bfunc\s*\(([^(){}]+)\)[^{}\n]*\{/g)) {
+    const open = m.index! + m[0].length - 1;
+    const close = closeAt(code, open);
+    if (close >= 0) out.push({ open, close, names: new Set(m[1]!.split(",").map((p) => p.trim().split(/\s/)[0]!)) });
+  }
+  return out;
+}
+
+/** A name on its own (no field, no index) a compound assignment or an increment follows: `name += "-v2"`, `*n <<= 1`, `page++`. */
+const CHANGED_IN_PLACE = new RegExp(String.raw`(?<![\w.])([A-Za-z_]\w*)\s*(?:${COMPOUND_OP}|\+\+|--)`, "g");
+
+/** The first and last line (0-based, in the file) of each `for` block of the body, its header included. */
+function loopsOf(scope: Scope): ReadonlyArray<readonly [number, number]> {
+  const memo = memoOf(scope);
+  if (memo.loops) return memo.loops;
+  const out: Array<readonly [number, number]> = [];
+  const code = scope.code;
+  for (const m of code.matchAll(/(?<![\w.])for\b/g)) {
+    // The block's brace closes the header: one of a composite literal (`range []int64{1, 2} {`) is followed by more of it.
+    let close = -1;
+    for (let i = m.index! + 3; i < code.length; i++) {
+      if (code[i] !== "{" && code[i] !== "(") continue;
+      const end = closeAt(code, i);
+      if (end < 0) break;
+      if (code[i] === "{" && /^[^\S\n]*(?:\n|$|[;})])/.test(code.slice(end + 1, end + 80))) {
+        close = end;
+        break;
+      }
+      i = end;
+    }
+    if (close >= 0) out.push([lineOf(scope, m.index!), lineOf(scope, close)]);
+  }
+  return (memo.loops = out);
+}
+
+/**
+ * The body changes `name` in place (`name += "-v2"`, `page++`) where a read on line `line0` (0-based, in the file) sees
+ * the changed value: before that line, or anywhere in a loop holding both. Without a line: anywhere in the body. A loop
+ * that gives the name its one value anew on each turn (on line `given`, inside its block) brings no change back.
+ */
+function changedInPlace(scope: Scope, name: string, line0?: number, given = -1): boolean {
+  const lines = changedNames(scope).get(name);
+  if (!lines) return false;
+  if (line0 === undefined || lines[0]! < line0) return true;
+  return loopsOf(scope).some(([first, last]) => line0 >= first && line0 <= last && !(given > first && given <= last) && lines.some((at) => at <= last));
+}
+
 /**
  * `name` (or its field `field`) is written in the body before line `line0` (0-based, in the file) —
- * `p.ID = x`, `p.ID++`, `*p = x`, `*p, err = load(…)`, `p := …` — so a read there may see another value.
+ * `p.ID = x`, `p.ID++`, `*p = x`, `*p, err = load(…)`, `p := …`, `n += 1` — so a read there may see another value.
  * Without a line: anywhere in the body.
  */
 function writes(scope: Scope, name: string, field?: string, line0?: number): boolean {
   // The first write's line decides: it is before `line0` or none is.
   const before = (first: number) => first >= 0 && (line0 === undefined || first < line0);
   if (before(firstWrite(scope, name, () => new RegExp(String.raw`(?:^|[^\w.])(?:[\w_]+\s*,\s*)*\*?${name}\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))`)))) return true;
+  if (changedInPlace(scope, name, line0)) return true;
   if (field === undefined) return false;
-  return before(firstWrite(scope, `${name}.${field}`, () => new RegExp(String.raw`(?:^|[^\w.])${name}\.${field}\s*(?:,\s*[\w_.]+\s*)*(?:[-+*/|&]?=(?!=)|\+\+|--)`)));
+  return before(firstWrite(scope, `${name}.${field}`, () => new RegExp(String.raw`(?:^|[^\w.])${name}\.${field}\s*(?:,\s*[\w_.]+\s*)*(?:${ASSIGN_OP}|\+\+|--)`)));
 }
 
 /** The file line (0-based) of the first match of `pattern` in the body, -1 when it has none; remembered under `key`. */
 function firstWrite(scope: Scope, key: string, pattern: () => RegExp): number {
-  const memo = (scope.memo ??= { assigned: new Map(), written: new Map() }).written;
+  const memo = memoOf(scope).written;
   let line = memo.get(key);
   if (line === undefined) {
     const m = pattern().exec(scope.code);
-    line = m ? scope.start + 1 + (scope.code.slice(0, m.index).match(/\n/g)?.length ?? 0) : -1;
+    line = m ? lineOf(scope, m.index) : -1;
     memo.set(key, line);
   }
   return line;
 }
 
-/** The origin of one value written in `scope`; null when unknown. */
-export function goValueOrigin(raw: string, scope: Scope, depth = 0, line0?: number): { origin: Origin; transform?: string } | null {
+/**
+ * The origin of one value written in `scope` and used on line `line0` (0-based, in the file); null when unknown.
+ * `read` is the line that reads it, an earlier one for what a local was given (`id := clubID`).
+ */
+export function goValueOrigin(raw: string, scope: Scope, depth = 0, line0?: number, read = line0): { origin: Origin; transform?: string } | null {
   const { expr, transform } = unwrap(raw.trim().replace(/^&/, ""));
   const lit = STRING_LIT.exec(expr);
   if (lit) return { origin: { kind: "literal", value: lit[1] ?? lit[2] ?? "" } };
@@ -227,19 +326,20 @@ export function goValueOrigin(raw: string, scope: Scope, depth = 0, line0?: numb
   if (!IDENT.test(expr)) return null;
   if (expr === scope.receiver) return writes(scope, expr, undefined, line0) || transform ? null : { origin: { kind: "receiver" } };
   const assigned = assignmentsOf(scope, expr);
+  if (changedInPlace(scope, expr, read, assigned[0]?.line)) return null;
   const index = scope.params.indexOf(expr);
   if (index >= 0) return assigned.length === 0 ? { origin: { kind: "param", name: expr, index }, ...(transform ? { transform } : {}) } : null;
   // A local assigned once from a parameter, a request read or another such local.
-  if (depth >= 2 || assigned.length !== 1 || !assigned[0]) return null;
-  const inner = goValueOrigin(assigned[0], scope, depth + 1, line0);
+  if (depth >= 2 || assigned.length !== 1 || !assigned[0]!.value) return null;
+  const inner = goValueOrigin(assigned[0]!.value, scope, depth + 1, line0, assigned[0]!.line);
   if (!inner || inner.origin.kind === "literal") return null;
   const t = inner.transform ?? transform;
   return { origin: inner.origin, ...(t ? { transform: t } : {}) };
 }
 
 function scopesOf(lines: readonly string[]): Scope[] {
-  // The code with string contents blanked to the same length: `"season = ?"` assigns nothing.
-  const blank = (text: string) => text.replace(/"(?:[^"\\\n]|\\.)*"|`[^`]*`/g, (m) => m[0] + m.slice(1, -1).replace(/[^\n]/g, " ") + m[0]);
+  // The code with string and rune contents blanked to the same length: `"season = ?"` assigns nothing, `'{'` opens nothing.
+  const blank = (text: string) => text.replace(/"(?:[^"\\\n]|\\.)*"|`[^`]*`|'(?:[^'\\\n]|\\[^\n][^'\n]{0,9})'/g, (m) => m[0] + m.slice(1, -1).replace(/[^\n]/g, " ") + m[0]);
   return goFunctions(lines).map((f) => {
     const body = lines.slice(f.start + 1, f.end + 1).map(stripComment).join("\n");
     const receiver = f.method ? /^func\s*\(\s*([A-Za-z_]\w*)\s+/.exec(lines[f.start]!)?.[1] : undefined;
@@ -419,7 +519,7 @@ function registrarArgSource(
   line0: number,
 ): { param?: number; method?: string; builds?: string } | undefined {
   if (IDENT.test(arg)) {
-    if (compoundWrite(scope, arg)) return undefined;
+    if (changedInPlace(scope, arg, line0)) return undefined;
     const param = fn.params.findIndex((p) => p.name === arg);
     if (param >= 0) return writes(scope, arg, undefined, line0) ? undefined : { param };
     const values = valuesBefore(scope, arg, line0);
@@ -429,11 +529,6 @@ function registrarArgSource(
   }
   const built = FUNC_BUILDS.exec(arg);
   return built ? { builds: built[1]! } : undefined;
-}
-
-/** Whether the body changes `name` by a compound assignment anywhere (`name += "-v2"`), which `writes` does not count. */
-function compoundWrite(scope: Scope, name: string): boolean {
-  return new RegExp(String.raw`(?:^|[^\w.])${escapeRegex(name)}\s*(?:<<|>>|&\^|[-+*/%&|^])=`).test(scope.code);
 }
 
 /** The 0-based lines after the call's own where the function calls the same name again, for a call of one name per line. */
@@ -485,7 +580,7 @@ function valuesBefore(scope: Scope, name: string, line0: number | undefined): st
   const re = new RegExp(String.raw`(?:^|[;{(\s])(?:var\s+${name}\s+[^=\n;]*?|${name}\s*)(?::=|=(?!=))\s*`, "g");
   for (const m of scope.code.matchAll(re)) {
     const at = m.index! + m[0].length;
-    if (line0 !== undefined && scope.start + 1 + (scope.code.slice(0, at).match(/\n/g)?.length ?? 0) >= line0) continue;
+    if (line0 !== undefined && lineOf(scope, at) >= line0) continue;
     out.push(exprAt(scope.body, at));
   }
   return out;
@@ -546,7 +641,7 @@ function conditionPairs(expr: string, scope: Scope, line0: number | undefined, d
 /** The fields of `name` the body writes before line `line0` (`c.Title = …`, `c.Pos++`). */
 function fieldWrites(scope: Scope, name: string, line0: number): string[] {
   const out = new Set<string>();
-  const re = new RegExp(String.raw`(?:^|[^\w.])${name}\.([A-Z]\w*)\s*(?:,\s*[\w_.]+\s*)*(?:[-+*/|&]?=(?!=)|\+\+|--)`, "g");
+  const re = new RegExp(String.raw`(?:^|[^\w.])${name}\.([A-Z]\w*)\s*(?:,\s*[\w_.]+\s*)*(?:${ASSIGN_OP}|\+\+|--)`, "g");
   for (const m of scope.code.matchAll(re)) if (scope.start + 1 + (scope.code.slice(0, m.index).match(/\n/g)?.length ?? 0) < line0) out.add(m[1]!);
   return [...out];
 }
@@ -570,7 +665,7 @@ function objectOrigin(arg: string, scope: Scope, line0: number): NonNullable<Dat
   if (name === scope.receiver || scope.params.includes(name)) return own(name);
   // A copy of one (`club = *c`), assigned once.
   const assigned = assignmentsOf(scope, name);
-  const copy = assigned.length === 1 ? /^\*?([A-Za-z_]\w*)$/.exec(assigned[0]!)?.[1] : undefined;
+  const copy = assigned.length === 1 ? /^\*?([A-Za-z_]\w*)$/.exec(assigned[0]!.value)?.[1] : undefined;
   return copy && (copy === scope.receiver || scope.params.includes(copy)) ? own(copy, fieldWrites(scope, name, line0)) : null;
 }
 
