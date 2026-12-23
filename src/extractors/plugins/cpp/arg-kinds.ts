@@ -1,7 +1,7 @@
 /**
  * How a declared C++ parameter or variable type folds to the key the overload chooser compares an argument kind with
  * (`calls.overloadTypeKey`; the arguments' own kinds are read by `antlr.ts`): qualifiers and references
- * left off, a pointer keeping its stars after the type (`int*`, `char**`; `const char*` is a C string and `void*` is `object`), the arithmetic types and their fixed-width spellings folded to `int`, `uint`, `long`, `ulong`, `float`, … (width and signedness kept; `size_t` is `ulong`), a C string
+ * left off, a pointer keeping its stars after the type (`int*`, `char**`; `const char*` is a C string and `void*` is `object`), the arithmetic types and their fixed-width spellings folded to `int`, `uint`, `long`, `ulong`, `float`, `double`, `ldouble`, … (width and signedness kept; `size_t` is `ulong`), a C string
  * (`const char*`) to `string` — what a string literal is — and the string classes (`std::string`, `QString`) to
  * `basic_string` (`wstring` and `u8string` keep their own keys: a wide string is no `string_view`), which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
@@ -18,10 +18,42 @@ const KEYS: Readonly<Record<string, string>> = {
   void: "object", object: "object",
 };
 
+/** `42` is `int`, `42u` `uint`, `42L`/`42ll` `long`, `42UL`/`42ull` `ulong`: the suffix is the trailing `u`/`l` run (no digit of any base spells either). */
+export function integerLiteralKind(lower: string): string {
+  let unsigned = false;
+  let long = false;
+  for (let i = lower.length - 1; i >= 0 && (lower[i] === "u" || lower[i] === "l"); i--) {
+    if (lower[i] === "u") unsigned = true;
+    else long = true;
+  }
+  return unsigned ? (long ? "ulong" : "uint") : long ? "long" : "int";
+}
+
+/** `2.5` is `double`, `2.5f` `float`, `2.5L` `ldouble` (a hexadecimal one's `f` may be a digit: `double`). */
+export function floatingLiteralKind(lower: string): string {
+  if (lower.endsWith("l")) return "ldouble";
+  return lower.endsWith("f") && !lower.startsWith("0x") ? "float" : "double";
+}
+
+const INTEGER_LITERAL = /^(?:0x[\da-f][\da-f']*|0b[01][01']*|\d[\d']*)(?:u(?:ll?)?|ll?u?)?$/;
+const FLOATING_LITERAL = /^(?:0x[\da-f']*(?:\.[\da-f']*)?p[-+]?\d+|(?:\d[\d']*(?:\.[\d']*)?|\.\d[\d']*)(?:e[-+]?\d+)?)[fl]?$/;
+
+/** The kind of an unsigned numeric literal read from its text (`7ull` `ulong`, `1e-3` `double`); null for any other text, a user-defined literal (`10ms`, `1.5_span`: what its operator returns) included. */
+export function numericLiteralKind(text: string): string | null {
+  const lower = text.toLowerCase();
+  if (INTEGER_LITERAL.test(lower)) return integerLiteralKind(lower);
+  return FLOATING_LITERAL.test(lower) ? floatingLiteralKind(lower) : null;
+}
+
+/** The template parameter a parameter written `T&&` forwards (a class of the name keeps its type, so only an untyped one is it), else null. */
+export function cppForwardedParameter(written: string): string | null {
+  return /^([A-Za-z_]\w*)\s*&&$/.exec(written.trim())?.[1] ?? null;
+}
+
 /** The key of a spelling made only of arithmetic keywords in any order (`long unsigned int`, `long long`), else null. */
 function arithmeticKey(words: readonly string[]): string | null {
   if (words.length === 0 || !words.every((w) => /^(?:int|signed|unsigned|short|long|char|float|double)$/.test(w))) return null;
-  if (words.includes("double")) return "double";
+  if (words.includes("double")) return words.includes("long") ? "ldouble" : "double";
   if (words.includes("float")) return "float";
   const base = words.includes("char") ? "char" : words.includes("short") ? "short" : words.includes("long") ? "long" : "int";
   // Signedness is part of the key (`unsigned long` is `ulong`, `uint8_t` is `uchar`): a plain `char` stays one with the signed.

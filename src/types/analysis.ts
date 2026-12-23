@@ -1400,6 +1400,12 @@ export interface ParamInfo {
    */
   isReceiver?: boolean;
   /**
+   * The operand on the left of the operator, on an operator its class defines as a friend (C++ `friend Slot operator-(Slot a,
+   * long k)`): `slot - 3` calls it with the right operand alone, as it calls a member operator. A parameter like any other
+   * inside the body. Omitted otherwise.
+   */
+  isOperand?: true;
+  /**
    * The DI container supplies this parameter although it is not a
    * constructor's: a Laravel/Symfony controller action, ASP.NET
    * `[FromServices]`, FastAPI `Depends()`, a Spring `@Bean` method's
@@ -2854,6 +2860,13 @@ export interface ClassInfo {
    * move constructor): a temporary of the class still binds to a `const&` parameter. Omitted otherwise.
    */
   refusesTemporaryOf?: string[];
+  /**
+   * The overloads the class declares whose bodies the reading does not hold (a C++ prototype defined in no analyzed file, a
+   * defaulted constructor), of names some body of the class bears: a call may mean one, so core's overload pass takes each as
+   * a candidate and never links to it. No methods of the class anywhere else. Set in memory each run, as
+   * `FunctionInfo.pairedWith` is, never written to per-file JSON.
+   */
+  declaredMembers?: FunctionInfo[];
   /**
    * Static calls on this class run on an instance the container yields (a Laravel facade): for the
    * `token` a registration binds (`bind('ledger', …)`), or the `type` it names — which the container

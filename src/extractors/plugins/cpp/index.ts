@@ -21,7 +21,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
-import { cppOverloadTypeKey, POINTER_QUALIFIER } from "./arg-kinds.js";
+import { cppOverloadTypeKey, numericLiteralKind, POINTER_QUALIFIER } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -57,7 +57,8 @@ const DIRECT_INIT_CALL: CallPattern = {
 /**
  * How many arguments a direct initialization passes, the top-level pieces between its declarator's brackets, and what each
  * is where its text alone says (`CallInfo.argKinds`): a plain name `@name` (typed by the linker from the function's
- * parameters, locals and fields, as a call's), a decimal integer `int`, a string literal `string`, `true`/`false`
+ * parameters, locals and fields, as a call's), a numeric literal the type its suffix says (`7ull` `ulong`, `2.5L` `ldouble`; a user-defined `10ms` none),
+ * a character `char`, a string literal `string`, `true`/`false`
  * `boolean`, `nullptr` `null`; `?` otherwise.
  */
 function declaredArguments(statement: string): { argCount: number; argKinds?: string[] } | undefined {
@@ -73,12 +74,33 @@ function declaredArguments(statement: string): { argCount: number; argKinds?: st
   return { argCount: pieces.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}) };
 }
 
+/**
+ * An operator defined as a friend in its class (`friend Slot operator-(Slot a, long k) { … }`) takes the operand on its left as
+ * its first parameter (`ParamInfo.isOperand`); `long + Slot`, whose second alone is of the class, is no call on a `Slot` and keeps its two.
+ */
+function markFriendOperands(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  for (const cls of classes) {
+    const own = cls.name.split("::").pop()!;
+    const isOwn = (p: ParamInfo): boolean => !!p.type && cppOverloadTypeKey(p.type).replace(/<.*$/s, "") === own;
+    for (const m of cls.methods) {
+      const [left, right] = m.params;
+      if (!left || m.line > cls.endLine || !/^operator[^\w\s([]/.test(m.name)) continue;
+      // A member operator takes one operand at most: one of two parameters is a friend, whatever its head's line says.
+      const head = lines[m.line - 1] ?? "";
+      if (right ? !isOwn(left) && isOwn(right) : !/\bfriend\b/.test(head.slice(0, Math.max(head.indexOf("operator"), 0)))) continue;
+      left.isOperand = true;
+    }
+  }
+}
+
 /** One direct-initialization argument's kind, read from its text (see `declaredArguments`). */
 function directArgumentKind(text: string): string {
   if (text === "true" || text === "false") return "boolean";
   if (text === "nullptr") return "null";
   if (/^[A-Za-z_]\w*$/.test(text)) return `@${text}`;
-  if (/^-?(?:0|[1-9]\d*)$/.test(text)) return "int";
+  const number = numericLiteralKind(text.replace(/^[-+]/, ""));
+  if (number) return number;
+  if (/^'(?:[^'\\]|\\.[^']*)'$/.test(text)) return "char";
   if (/^"(?:[^"\\]|\\.)*"$/.test(text)) return "string";
   return "?";
 }
@@ -665,6 +687,7 @@ export const cppSpec: RegexLangSpec = {
       for (const m of cls.methods) applyEffects(m, cppMemberEffects(lines, m, true, m.name === cls.name.split("::").pop()));
     }
     markTemplatedFunctions(lines, classes.flatMap((c) => c.methods));
+    markFriendOperands(lines, classes);
     return classes;
   },
   // Writes through typed parameters and locals, and the types a free function throws.

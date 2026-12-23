@@ -1492,6 +1492,12 @@ export interface CallExtractionHooks {
    */
   pointeeConst?(typeAsWritten: string): boolean | null;
   /**
+   * The template parameter a parameter written so forwards (C++ `T&&` → `T`), else null: where nothing types the parameter it
+   * takes a temporary (`std::string(x)`) as it is, before any overload that converts one. The overload pass then ties the two:
+   * whether a constraint of the template refuses the argument is not stated. Unset: such a parameter is unknown to every argument.
+   */
+  forwardedParameter?(typeAsWritten: string): string | null;
+  /**
    * The class a super call's head names as where the member lookup starts (`super(Club, self)` → `Club`), or null where it names
    * none (`super()`): the walk starts at the bases of that class, not the caller's. Unset: a super call starts at the caller's class.
    */

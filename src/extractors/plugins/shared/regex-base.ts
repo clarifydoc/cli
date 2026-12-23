@@ -1127,8 +1127,9 @@ export function extractParamsFromDeclaration(
   if (name) {
     // `name(`, `name (`, VB `[name](`, Perl `name :Path(...)` (attributes carry
     // parens too — take the paren right after the name only).
-    const idx = first.search(new RegExp(`(?:^|[^\\w])\\[?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]?\\s*\\(`));
-    if (idx >= 0) start = first.indexOf("(", idx + 1);
+    // It ends the match: a name may hold parentheses of its own (C++ `operator()(int a)`).
+    const named = new RegExp(`(?:^|[^\\w])\\[?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]?\\s*\\(`).exec(first);
+    if (named) start = named.index + named[0].length - 1;
   }
   if (start < 0) {
     start = first.indexOf("(");

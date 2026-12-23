@@ -4,8 +4,9 @@
  * is two-way navigational `header-pair` symbol links (never written into per-file JSON — the join
  * depends on the header's text, so a cached `.cpp` would go stale when only the header moves).
  * Header prototypes are not ClassInfo methods (they would steal links from the .cpp definition),
- * so the pass re-reads the header text for the prototype line. Refuse `..` / absolute includes
- * when resolving import paths.
+ * so the pass re-reads the header text for the prototype line; those no analyzed body defines are
+ * stated apart, as overloads a call may mean (`ClassInfo.declaredMembers`). Refuse `..` / absolute
+ * includes when resolving import paths.
  */
 
 import { posix } from "node:path";
@@ -13,12 +14,11 @@ import { readTextFile } from "../../../core/read-text-file.js";
 import { insideRoot } from "../../../core/inside-root.js";
 import { markOverloadLink } from "../../../core/symbol-dedup.js";
 import { ownerIndex, parameterTypes } from "../../../core/owner-paths.js";
-import type { FileAnalysis, FunctionInfo, SymbolLink } from "../../../types/analysis.js";
+import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo, SymbolLink } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
 import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
-import { extractParamsFromDeclaration } from "../shared/regex-base.js";
-import { escapeRegex } from "../shared/path-utils.js";
-import { cppSpec } from "./index.js";
+import { namesTemplateParameter } from "./classes.js";
+import { bodylessDeclarations, type BodylessDeclaration } from "./declared-defaults.js";
 
 /** Parameter list folded the same way for a header declaration and a `.cpp` definition: each type as written where it holds a pointer, so a pointer (`wchar_t*`) is no `wchar_t`. */
 function paramKey(fn: FunctionInfo): string {
@@ -42,25 +42,66 @@ export function resolveImport(source: string, fromFile: string, byPath: Map<stri
   return ends.length === 1 ? ends[0] : undefined;
 }
 
-/** Prototype lines inside a class body: name, line, param key. */
-function prototypesInClass(lines: readonly string[], clsLine: number, clsEnd: number, method: string): Array<{ line: number; key: string }> {
-  const out: Array<{ line: number; key: string }> = [];
-  let depth = 0;
-  let opened = false;
-  const nameRe = new RegExp(String.raw`(?:^|[\s*&~>])${escapeRegex(method)}\s*\(`);
-  for (let i = clsLine - 1; i < Math.min(clsEnd, lines.length); i++) {
-    const line = lines[i]!;
-    for (const ch of line) {
-      if (ch === "{") { depth++; opened = true; }
-      else if (ch === "}") depth--;
+/** A declaration without a body standing in a class's own block. */
+interface MemberPrototype extends BodylessDeclaration {
+  /** The folded parameter key a definition pairs by. */
+  key: string;
+  /** The parameter types as written: what tells `const Kit&` from `Kit&&`, whose keys are one. */
+  written: string;
+}
+
+/** Parameter types as written, blanks left out. */
+function writtenTypes(params: readonly ParamInfo[]): string {
+  return params.map((p) => (p.typeAsWritten ?? p.type ?? "_").replace(/\s+/g, "")).join(",");
+}
+
+/**
+ * The prototypes of `names` each class of a header declares, by class and name. A class's own block is the first brace opened
+ * from its line on; a friend, a pure virtual member (a method of its own) and what stands in any deeper block are none.
+ */
+function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet<string>): Map<ClassInfo, Map<string, MemberPrototype[]>> {
+  const braces: number[] = [];
+  const byBlock = new Map<number, MemberPrototype[]>();
+  const heads = header.templateParameterNames ?? [];
+  for (const d of bodylessDeclarations(text, (name) => names.has(name), braces)) {
+    if (d.block < 0 || d.friend || /= 0$/.test(d.tail)) continue;
+    // A parameter its own template head types (`T&& kit`) has no type, as in the definition it pairs with.
+    if (d.templated) {
+      for (const p of d.params) {
+        if (!p.type || p.type.endsWith("[]") || !namesTemplateParameter(p.type, heads)) continue;
+        p.typeAsWritten ??= p.type;
+        p.type = null;
+      }
     }
-    if (!opened || depth !== 1) continue;
-    if (!nameRe.test(line) || !/;\s*(?:\/\/.*)?$/.test(line) || /\bvirtual\b.*=\s*0\s*;/.test(line)) continue;
-    if (/\b(?:if|for|while|switch|return)\b/.test(line)) continue;
-    const params = extractParamsFromDeclaration(lines as string[], i, method, cppSpec.parseParam, false, cppSpec.paramComments);
-    out.push({ line: i + 1, key: paramKeyFromTypes(params.map(keyedParamType)) });
+    (byBlock.get(d.block) ?? byBlock.set(d.block, []).get(d.block)!).push({ ...d, key: paramKeyFromTypes(d.params.map(keyedParamType)), written: writtenTypes(d.params) });
+  }
+  const out = new Map<ClassInfo, Map<string, MemberPrototype[]>>();
+  if (byBlock.size === 0) return out;
+  // `braces` is in line order: each class takes the first block not opened before its line.
+  let at = 0;
+  for (const cls of [...header.classes].sort((a, b) => a.line - b.line)) {
+    if (cls.extension) continue;
+    while (at < braces.length && braces[at]! < cls.line) at++;
+    const byName = new Map<string, MemberPrototype[]>();
+    for (const p of byBlock.get(at) ?? []) if (p.line <= cls.endLine) (byName.get(p.name) ?? byName.set(p.name, []).get(p.name)!).push(p);
+    if (byName.size > 0) out.set(cls, byName);
   }
   return out;
+}
+
+/**
+ * The prototype a definition's parameters name: the one of its folded key, of several (`const Kit&` beside `Kit&&`) the one of
+ * its types as written. Prototypes written alike (one per `#if` branch) are the first; none where only a qualifier after the
+ * list tells them apart (`at(int)` beside `at(int) const`).
+ */
+function prototypeOf<T extends MemberPrototype>(fn: FunctionInfo, candidates: readonly T[]): T | null {
+  const key = paramKey(fn);
+  let hits = candidates.filter((p) => p.key === key);
+  if (hits.length > 1) {
+    const written = writtenTypes(fn.params);
+    hits = hits.filter((p) => p.written === written);
+  }
+  return hits.length > 0 && hits.every((p) => p.tail === hits[0]!.tail) ? hits[0]! : null;
 }
 
 /** One declaration ↔ definition join the pass recorded (for symbol links and tests). */
@@ -94,51 +135,62 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
   const cpp = analyses.filter((a) => a.language === "cpp" || a.language === "c");
   if (cpp.length === 0) return [];
   const byPath = new Map(cpp.map((a) => [a.filePath, a]));
-  const textOf = new Map<string, string[]>();
-  const readLines = async (rel: string): Promise<string[] | undefined> => {
-    if (textOf.has(rel)) return textOf.get(rel);
-    const abs = insideRoot(ctx.projectRoot, rel);
-    if (!abs) return undefined;
-    try {
-      const text = await readTextFile(abs);
-      const lines = text.split(/\r?\n/);
-      textOf.set(rel, lines);
-      return lines;
-    } catch {
-      return undefined;
+  const names = new Set<string>();
+  for (const a of cpp) for (const c of a.classes) for (const m of c.methods) names.add(m.name);
+  const prototypesIn = new Map<string, Map<ClassInfo, Map<string, MemberPrototype[]>>>();
+  const prototypesOf = async (header: FileAnalysis): Promise<Map<ClassInfo, Map<string, MemberPrototype[]>>> => {
+    let found = prototypesIn.get(header.filePath);
+    if (found) return found;
+    found = new Map();
+    const abs = insideRoot(ctx.projectRoot, header.filePath);
+    if (abs) {
+      try { found = memberPrototypes(header, await readTextFile(abs), names); } catch { /* an unreadable header declares nothing here */ }
     }
+    prototypesIn.set(header.filePath, found);
+    return found;
   };
   // Stale `pairedWith` from an older written JSON must not skip recompute or pin a moved prototype line.
   for (const a of cpp) {
-    for (const c of a.classes) for (const m of c.methods) delete m.pairedWith;
+    for (const c of a.classes) {
+      delete c.declaredMembers;
+      for (const m of c.methods) delete m.pairedWith;
+    }
+  }
+  const includes = new Map<string, Set<string>>();
+  const includers = new Map<string, Set<string>>();
+  for (const a of cpp) {
+    const own = new Set<string>();
+    for (const imp of a.imports ?? []) {
+      const hit = resolveImport(imp.source, a.filePath, byPath);
+      if (!hit || hit === a.filePath) continue;
+      own.add(hit);
+      (includers.get(hit) ?? includers.set(hit, new Set()).get(hit)!).add(a.filePath);
+    }
+    includes.set(a.filePath, own);
   }
   const pairs: HeaderPair[] = [];
   for (const a of cpp) {
-    const included = new Set<string>();
-    for (const imp of a.imports ?? []) {
-      const hit = resolveImport(imp.source, a.filePath, byPath);
-      if (hit) included.add(hit);
-    }
-    if (included.size === 0) continue;
+    const stubs = a.classes.filter((c) => c.extension);
+    if (stubs.length === 0) continue;
     const ix = ownerIndex(a);
-    for (const stub of a.classes.filter((c) => c.extension)) {
+    for (const stub of stubs) {
       for (const def of stub.methods) {
-        const key = paramKey(def);
-        const hits: Array<{ file: string; line: number }> = [];
-        for (const header of included) {
-          const h = byPath.get(header);
-          if (!h) continue;
-          const cls = h.classes.find((c) => c.name === stub.name && !c.extension);
-          if (!cls) continue;
-          const lines = await readLines(header);
-          if (!lines) continue;
-          for (const proto of prototypesInClass(lines, cls.line, cls.endLine, def.name)) {
-            if (proto.key === key) hits.push({ file: header, line: proto.line });
+        // A header the file includes declares the class; for a fragment (`club_impl.inc`) it is the header including it.
+        let hit: { file: string; line: number } | null = null;
+        for (const headers of [includes.get(a.filePath)!, includers.get(a.filePath)]) {
+          const hits: Array<{ file: string; line: number }> = [];
+          for (const file of headers ?? []) {
+            const header = byPath.get(file)!;
+            const cls = header.classes.find((c) => c.name === stub.name && !c.extension);
+            if (!cls) continue;
+            const proto = prototypeOf(def, (await prototypesOf(header)).get(cls)?.get(def.name) ?? []);
+            if (proto) hits.push({ file, line: proto.line });
           }
+          if (hits.length === 1) hit = hits[0]!;
+          if (hits.length > 0) break;
         }
-        if (hits.length !== 1) continue;
-        const hit = hits[0]!;
-        def.pairedWith = { file: hit.file, line: hit.line };
+        if (!hit) continue;
+        def.pairedWith = hit;
         const bare = `${stub.name}.${def.name}`;
         // Same id the definition will carry after qualify (overload params when they split the name).
         const symbol = ix.functionSymbol(bare, def.line)
@@ -152,7 +204,78 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
       }
     }
   }
+  await declareMembers(cpp, prototypesOf);
   return pairs;
+}
+
+/**
+ * `ClassInfo.declaredMembers` of every class: its prototypes no body the reading holds pairs with, of a name some body of the
+ * class bears. A body whose prototype is not known (a macro in its list, an unusual spelling) may be any prototype's of its name
+ * and parameter count, so those declare no member of their own; nor does a deleted function (no call means it) or a template.
+ */
+async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (header: FileAnalysis) => Promise<Map<ClassInfo, Map<string, MemberPrototype[]>>>): Promise<void> {
+  const leaf = (path: string): string => path.split("::").pop()!;
+  /** `file\0class\0name\0line` of each prototype a body in another file pairs with. */
+  const paired = new Set<string>();
+  /** `file\0class` of each class with such a body. */
+  const definedElsewhere = new Set<string>();
+  /** `class\0name\0count` (the class by its last name) of each body in another file whose prototype is not known. */
+  const unpaired = new Set<string>();
+  for (const a of cpp) {
+    for (const c of a.classes) {
+      if (!c.extension) continue;
+      for (const m of c.methods) {
+        if (!m.pairedWith) {
+          unpaired.add(`${leaf(c.name)}\0${m.name}\0${m.params.length}`);
+          continue;
+        }
+        definedElsewhere.add(`${m.pairedWith.file}\0${c.name}`);
+        paired.add(`${m.pairedWith.file}\0${c.name}\0${m.name}\0${m.pairedWith.line}`);
+      }
+    }
+    // `league::zone::lookup` of a lowercase class the reading took for a namespace is a free function of it: a body as well.
+    for (const fn of a.functions) if (fn.namespace) unpaired.add(`${leaf(fn.namespace)}\0${fn.name}\0${fn.params.length}`);
+  }
+  for (const a of cpp) {
+    const named = new Map<string, number>();
+    for (const c of a.classes) if (!c.extension) named.set(c.name, (named.get(c.name) ?? 0) + 1);
+    for (const cls of a.classes) {
+      if (cls.extension || named.get(cls.name)! > 1) continue;
+      if (cls.methods.length === 0 && !definedElsewhere.has(`${a.filePath}\0${cls.name}`)) continue;
+      const members: FunctionInfo[] = [];
+      for (const [name, prototypes] of (await prototypesOf(a)).get(cls) ?? []) {
+        const claimed = prototypes.filter((p) => paired.has(`${a.filePath}\0${cls.name}\0${name}\0${p.line}`));
+        const own = cls.methods.filter((m) => m.name === name);
+        if (own.length === 0 && claimed.length === 0) continue;
+        const open = new Set<number>();
+        for (const m of own) {
+          // A body among the class's braces has no prototype; one after them has (`inline void Bus::Paint(int) {`).
+          if (m.line <= cls.endLine) continue;
+          const proto = prototypeOf(m, prototypes);
+          if (!proto) {
+            open.add(m.params.length);
+            continue;
+          }
+          claimed.push(proto);
+          m.pairedWith = { file: a.filePath, line: proto.line };
+        }
+        for (const p of prototypes) {
+          const count = p.params.length;
+          if (p.templated || /= delete$/.test(p.tail) || open.has(count) || unpaired.has(`${leaf(cls.name)}\0${name}\0${count}`)) continue;
+          // One written alike (an `#if` branch's) is the same overload.
+          if (claimed.some((c) => c.key === p.key && c.written === p.written)) continue;
+          claimed.push(p);
+          members.push(prototypeFunction(p));
+        }
+      }
+      if (members.length > 0) cls.declaredMembers = members;
+    }
+  }
+}
+
+/** A prototype as a function of no body. */
+function prototypeFunction(p: MemberPrototype): FunctionInfo {
+  return { name: p.name, params: p.params, returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line: p.line, endLine: p.line };
 }
 
 /** Two-way symbol links for every header ↔ definition pair (traces and explain can follow them). */

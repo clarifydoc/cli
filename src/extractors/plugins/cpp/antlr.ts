@@ -49,7 +49,7 @@ import { defineCalls, leftOutCalls, tokenCalls, type CallOwner, type TokenKinds 
 import { readC } from "../c/antlr.js";
 import { cppSpec } from "./index.js";
 import { namesTemplateParameter } from "./classes.js";
-import { cppOverloadTypeKey } from "./arg-kinds.js";
+import { cppOverloadTypeKey, floatingLiteralKind, integerLiteralKind } from "./arg-kinds.js";
 import { ITERATOR_INIT } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppCollectionElementOf, cppMapTypes } from "./collection-element.js";
 import { escapeRegex, inStandardNamespace, isNamespacePath, stripTypeArguments } from "../shared/path-utils.js";
@@ -220,7 +220,7 @@ export function unwrapMinMaxNames(text: string): string {
 }
 
 /** An operator expression read as a call on its left operand, whose class may have no such member. */
-interface OperatorSite { calls: PatternCallName[]; type: string; name: string; line: number; column: number; rightKey: string }
+interface OperatorSite { calls: PatternCallName[]; /** The call of the class's own member of the name. */ member: PatternCallName; type: string; name: string; line: number; column: number; rightKey: string }
 
 /** A declared parameter, local or field: the class it is a value of (false for a pointer, a primitive, `auto`), its overload key, its type as written. */
 interface Declared { cls: string | false; key: string; text: string; pointer: boolean; iterOf?: string; /** `for (auto& p : clubs)`: the container name `p` is an element of. */ rangeOf?: string }
@@ -418,6 +418,8 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
   for (const site of operatorSites) {
     const own = (freeOperators.get(site.name) ?? []).filter((d) => d.left === site.type);
     if (own.length === 0) continue;
+    // The free definitions are overloads too, which the linker does not see beside the class's own: nothing chooses among those alone.
+    delete site.member.args;
     const at = { name: site.name, leafName: site.name, line: site.line, column: site.column };
     if (freeOperatorCount.get(site.name) === 1) site.calls.push(at);
     else if (site.rightKey !== "?" && own.every((d) => d.right !== null && d.right !== "?") && own.filter((d) => d.right === site.rightKey).length === 1) {
@@ -499,22 +501,27 @@ function operatorCall(ctx: BinaryExpressionContext, calls: PatternCallName[], sc
   if (!spelling) return;
   const leaf = `operator${spelling}`;
   const at = { line: first.line, column: first.column };
-  // A member a header's class declares: named as the member is (`kit.operator+`), so the linker takes the field's own class; no free overload is chosen for it.
-  if (!left.cls) {
-    calls.push({ name: `${left.member}.${leaf}`, leafName: leaf, ...at });
-    return;
-  }
-  if (left.receiver) calls.push({ name: `${left.receiver}.${leaf}`, leafName: leaf, ...at });
-  else calls.push({ name: `${left.cls}.${leaf}`, leafName: leaf, receiverType: left.cls, ...at });
   // A chain's second operand is the first's right side only when it is a single operator.
   const right = ops.length === 1 ? operandOf(operands[1]!, scope, stream) : UNKNOWN;
-  sites?.push({ calls, type: left.cls, name: leaf, ...at, rightKey: right.key });
+  // The member is called with the right operand alone; one defined as a friend takes the left one first (`ParamInfo.isOperand`).
+  // A plain name is `@name`, as any argument is: the linker follows its type's alias (`using Day = Date<1>; day - other`).
+  const written = ops.length === 1 ? argumentKind(operands[1]!, stream) : "?";
+  const kind = written === "?" || written.startsWith("@*") ? right.key : written;
+  const args = { argCount: 1, ...(kind !== "?" ? { argKinds: [kind] } : {}) };
+  // A member a header's class declares: named as the member is (`kit.operator+`), so the linker takes the field's own class; no free overload is chosen for it.
+  if (!left.cls) {
+    calls.push({ name: `${left.member}.${leaf}`, leafName: leaf, ...at, args });
+    return;
+  }
+  const member: PatternCallName = left.receiver ? { name: `${left.receiver}.${leaf}`, leafName: leaf, ...at, args } : { name: `${left.cls}.${leaf}`, leafName: leaf, receiverType: left.cls, ...at, args };
+  calls.push(member);
+  sites?.push({ calls, member, type: left.cls, name: leaf, ...at, rightKey: right.key });
 }
 
 // A `_t` name is a C typedef of a number (`uint16_t`, `size_t`, `int64_t`, `time_t`): `n * 10` on one is arithmetic.
 const NOT_A_CLASS = /^(?:void|char|char8_t|char16_t|char32_t|wchar_t|bool|short|int|long|float|double|signed|unsigned|auto|decltype|iterator|const_iterator|reverse_iterator|vector|list|deque|array|map|set|multimap|multiset|unordered_map|unordered_set|string|wstring|string_view|pair|tuple|optional|variant|function|[A-Za-z_]\w*_t)$/;
 /** The overload keys of the arithmetic types, as `cppOverloadTypeKey` spells them. */
-const ARITHMETIC_KEY = String.raw`u?(?:int|long|short|char)|float|double|boolean`;
+const ARITHMETIC_KEY = String.raw`u?(?:int|long|short|char)|float|l?double|boolean`;
 const IS_ARITHMETIC_KEY = new RegExp(`^(?:${ARITHMETIC_KEY})$`);
 /** A pointer to an arithmetic type (`int*`), or a C string `string`. */
 const BUILTIN_POINTER_KEY = new RegExp(String.raw`^(?:${ARITHMETIC_KEY})\*+$|^string$`);
@@ -782,6 +789,12 @@ function specifierText(seq: DeclSpecifierSeqContext, drop = 0): string {
   return all.slice(0, all.length - drop).map((d) => d.getText()).join(" ");
 }
 
+/** A parameter's type words: the grammar reads the name of one passed by value (`Club a`) as the last of them. */
+function parameterSpecifiers(param: ParameterDeclarationContext): string {
+  const seq = param.declSpecifierSeq()!;
+  return specifierText(seq, !param.declarator() && specifierName(seq) ? 1 : 0);
+}
+
 /**
  * `Club operator+(const Club& a, const Club& b) {…}` outside any class and with no `Class::` in front: the key
  * `Club|operator+` of its first parameter's type, the left operand it is called on. Null for a member, a friend defined in
@@ -800,13 +813,13 @@ function freeOperatorOf(def: FunctionDefinitionContext): FreeOperator | null {
   if (!top || !id || id.qualifiedId()) return null;
   const params = top.parametersAndQualifiers()?.parameterDeclarationClause()?.parameterDeclarationList()?.parameterDeclaration() ?? [];
   const first = params[0];
-  if (!first || !first.declSpecifierSeq()) return null;
+  // A unary one is no overload of an expression of two operands.
+  if (!first || params.length !== 2 || !first.declSpecifierSeq()) return null;
   const decl = first.declarator();
   if (decl && /[*\[]/.test(decl.getText())) return null;
-  const type = valueTypeName(specifierText(first.declSpecifierSeq()!));
+  const type = valueTypeName(parameterSpecifiers(first));
   if (!type || NOT_A_CLASS.test(type) || templateTypes(def)?.includes(type)) return null;
-  // Only a binary operator is chosen by its second parameter's type; a unary one never matches an expression of two operands.
-  const second = params.length === 2 && params[1]!.declSpecifierSeq() ? describe(specifierText(params[1]!.declSpecifierSeq()!), params[1]!.declarator()) : null;
+  const second = params[1]!.declSpecifierSeq() ? describe(parameterSpecifiers(params[1]!), params[1]!.declarator()) : null;
   return { left: type, right: second ? second.key : null };
 }
 
@@ -1263,7 +1276,7 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
 const LIBC_STREAMS: ReadonlySet<string> = new Set(["stdin", "stdout", "stderr"]);
 
 /** One argument's kind: a literal's canonical type, `@name` for a plain name, `?` for any other expression. */
-function argumentKind(clause: InitializerClauseContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean, otherView?: (qualifier: string) => boolean): string {
+function argumentKind(clause: ParserRuleContext, stream: readonly Token[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, declared?: (name: string) => boolean, otherView?: (qualifier: string) => boolean): string {
   if (!clause.start || !clause.stop) return "?";
   const tokens = stream.slice(clause.start.tokenIndex, clause.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL);
   const kind = tokenKind(tokens, deref);
@@ -1300,17 +1313,6 @@ function builtinKind(scope: Scope, name: string): string | null {
   return BUILTIN_KEY.test(d.key) ? d.key : null;
 }
 
-/** `42` is `int`, `42u` `uint`, `42L`/`42ll` `long`, `42UL`/`42ull` `ulong`: the suffix is the trailing `u`/`l` run (no digit of any base spells either). */
-function integerLiteralKind(lower: string): string {
-  let unsigned = false;
-  let long = false;
-  for (let i = lower.length - 1; i >= 0 && (lower[i] === "u" || lower[i] === "l"); i--) {
-    if (lower[i] === "u") unsigned = true;
-    else long = true;
-  }
-  return unsigned ? (long ? "ulong" : "uint") : long ? "long" : "int";
-}
-
 /** The kind the tokens of one expression state; `deref` types `*name` for a smart pointer or an iterator. */
 function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | null): string {
   // `-5` is an int too.
@@ -1325,7 +1327,7 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
   const t = (token.text ?? "").toLowerCase();
   switch (token.type) {
     case CPP14Lexer.IntegerLiteral: return integerLiteralKind(t);
-    case CPP14Lexer.FloatingLiteral: return /f$/.test(t) && !t.startsWith("0x") ? "float" : "double";
+    case CPP14Lexer.FloatingLiteral: return floatingLiteralKind(t);
     case CPP14Lexer.CharacterLiteral: return t.startsWith("'") ? "char" : "?";
     case CPP14Lexer.BooleanLiteral: return "boolean";
     case CPP14Lexer.PointerLiteral: return "null";

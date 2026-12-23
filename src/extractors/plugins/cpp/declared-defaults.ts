@@ -43,21 +43,29 @@ function skipLiteral(text: string, at: number): number {
   return at;
 }
 
-/** Whether the text after a parameter list ends a declaration (`;`, `= 0;`, `= default;`) and not a definition. */
-function endsDeclaration(text: string, from: number): boolean {
+/**
+ * The text after a parameter list up to where the declaration ends (`const`, `= 0`, `= default`, `= delete`, empty for a plain
+ * `;`); null for a definition or anything else.
+ */
+function declarationTail(text: string, from: number): string | null {
+  const next = /\S/.exec(text.slice(from, from + MAX_TAIL))?.[0];
+  if (!next || !/[\w;=&[-]/.test(next)) return null;
   const stop = Math.min(text.length, from + MAX_TAIL);
   for (let i = from; i < stop; i++) {
     const c = text[i]!;
-    if (c === ";") return true;
-    if (c === "{" || c === "}" || c === ")" || c === ",") return false;
-    if (c === ":") { if (text[i + 1] === ":") { i++; continue; } return false; }
-    if (c === "=") return /^=\s*(?:0|default|delete)\b/.test(text.slice(i, i + 24));
+    if (c === ";") return text.slice(from, i).trim();
+    if (c === "{" || c === "}" || c === ")" || c === ",") return null;
+    if (c === ":") { if (text[i + 1] === ":") { i++; continue; } return null; }
+    if (c === "=") {
+      const value = /^=\s*(?:0|default|delete)\b/.exec(text.slice(i, i + 24));
+      return value ? `${text.slice(from, i).trim()} ${value[0].replace(/\s+/g, " ")}`.trim() : null;
+    }
     if (c === "(") { // `noexcept(true)`, an attribute: skip the balanced group
       let depth = 0;
       for (; i < stop; i++) { if (text[i] === "(") depth++; else if (text[i] === ")" && --depth === 0) break; }
     }
   }
-  return false;
+  return null;
 }
 
 /**
@@ -70,16 +78,64 @@ export function declarationsWithDefaults(text: string): DefaultedDeclaration[] {
     .map(({ name, line, params }) => ({ name, line, params }));
 }
 
+/** What `bodylessDeclarations` reads of a declaration beside its name and parameters. */
+export interface BodylessDeclaration extends DefaultedDeclaration {
+  /** The parameter list as written. */
+  inner: string;
+  /** What follows the list: `const`, `= 0`, `= default`, `= delete`, … */
+  tail: string;
+  /** The innermost brace open around it, by its place in the `braces` the caller passed; -1 at file level. */
+  block: number;
+  /** Written after `friend`: no member of the class around it. */
+  friend: boolean;
+  /** Written under a template head of its own. */
+  templated: boolean;
+}
+
+/**
+ * Whether a name stands in an expression (`club.sign(`, `!sign(`, `return sign(`, `make<sign()>`), so it declares nothing:
+ * `i` is the last character of the code in front of it, comments and directives left out (-1 for none).
+ */
+function inExpression(text: string, i: number): boolean {
+  const c = text[i];
+  if (c === undefined) return false;
+  if (c === ">") return text[i - 1] === "-";
+  if (isIdPart(c)) return /\b(?:return|throw|new|else|goto|case|co_return|co_yield|co_await)$/.test(text.slice(Math.max(0, i - 12), i + 1));
+  return !/[;{}:&*)\]~/"]/.test(c);
+}
+
+/** The name an `operator` keyword at `from` (just past the word) opens (`operator+`, `operator()`, `operator bool`), and the index of its parameter list. */
+function operatorName(text: string, from: number): { name: string; at: number } | null {
+  let i = from;
+  while (text[i] === " ") i++;
+  if (text[i] === "(") {
+    const close = /^\(\s*\)\s*/.exec(text.slice(i, i + 16));
+    return close ? { name: "operator()", at: i + close[0].length } : null;
+  }
+  const head = text.slice(i, i + 80);
+  const open = head.indexOf("(");
+  const written = head.slice(0, open).trim();
+  if (open < 0 || /[;{}\n]/.test(written)) return null;
+  return { name: /^\W/.test(written) ? `operator${written.replace(/\s+/g, "")}` : `operator ${written.replace(/\s+/g, " ")}`, at: i + open };
+}
+
 /**
  * Every bodyless declaration of `text` whose name and parameter text `wanted` accepts (one linear scan, as
  * `declarationsWithDefaults`). A statement calling a function (`play(n);` in a body) reads the same: a caller keeps only those
- * outside every function and class it knows of.
+ * outside every function and class it knows of, or those standing in a class's own block (`block`, with the lines of every
+ * opening brace the scan met in `braces`). A destructor is `~Club`, an operator `operator+`.
  */
-export function bodylessDeclarations(text: string, wanted: (name: string, inner: string) => boolean): Array<DefaultedDeclaration & { inner: string }> {
-  const out: Array<DefaultedDeclaration & { inner: string }> = [];
+export function bodylessDeclarations(text: string, wanted: (name: string, inner: string) => boolean, braces: number[] = []): BodylessDeclaration[] {
+  const out: BodylessDeclaration[] = [];
+  const open: number[] = [];
+  let friend = false;
+  let templated = false;
   const n = text.length;
   let line = 1;
   let name = "";
+  /** The last character of code read, and of the code in front of `name`. */
+  let last = -1;
+  let before = -1;
   let lineStart = true;
   for (let i = 0; i < n;) {
     const c = text[i]!;
@@ -87,25 +143,38 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     if (c === " " || c === "\t" || c === "\r") { i++; continue; }
     if (c === "#" && lineStart) { // a directive, with its backslash continuations
       for (; i < n && text[i] !== "\n"; i++) if (text[i] === "\\" && text[i + 1] === "\n") { i++; line++; }
+      last = -1;
       continue;
     }
     lineStart = false;
     const lit = skipLiteral(text, i);
-    if (lit !== i) { for (let k = i; k < lit; k++) if (text[k] === "\n") line++; i = lit; continue; }
+    if (lit !== i) { for (let k = i; k < lit; k++) if (text[k] === "\n") line++; if (c !== "/") last = lit - 1; i = lit; continue; }
     if (isIdStart(c)) {
       let e = i + 1;
       while (e < n && isIdPart(text[e]!)) e++;
       name = text.slice(i, e);
+      before = last;
+      if (name === "friend") friend = true;
+      else if (name === "template") templated = true;
+      else if (name === "operator") {
+        const op = operatorName(text, e);
+        if (op) { name = op.name; e = op.at; }
+      } else if (text[i - 1] === "~") name = `~${name}`;
       i = e;
+      last = e - 1;
       continue;
     }
+    last = i;
+    if (c === "{") { open.push(braces.length); braces.push(line); }
+    else if (c === "}") open.pop();
+    if (c === ";" || c === "{" || c === "}") friend = templated = false;
     if (c !== "(" || !name || NOT_A_NAME.has(name)) { name = ""; i++; continue; }
     // The balanced parameter list, read once.
-    const open = i;
+    const list = i;
     const startLine = line;
     let depth = 0;
-    let k = open;
-    for (; k < n && k - open < MAX_PARAMS_TEXT; k++) {
+    let k = list;
+    for (; k < n && k - list < MAX_PARAMS_TEXT; k++) {
       const ch = text[k]!;
       if (ch === "\n") line++;
       else if (ch === "(") depth++;
@@ -117,12 +186,15 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     }
     if (depth !== 0) { i = k; name = ""; continue; }
     i = k + 1;
-    const inner = text.slice(open + 1, k);
+    last = k;
+    const inner = text.slice(list + 1, k);
     const declared = name;
     name = "";
-    if (!wanted(declared, inner) || !endsDeclaration(text, i)) continue;
+    if (!wanted(declared, inner)) continue;
+    const tail = declarationTail(text, i);
+    if (tail === null || inExpression(text, before)) continue;
     const params = splitBracketedArgs(inner).map((p) => cppSpec.parseParam!(p)).filter((p): p is ParamInfo => !!p);
-    out.push({ name: declared, line: startLine, params, inner });
+    out.push({ name: declared, line: startLine, params, inner, tail, block: open[open.length - 1] ?? -1, friend, templated });
   }
   return out;
 }

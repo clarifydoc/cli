@@ -279,7 +279,7 @@ describe("Rust local types read a long blanked string once", () => {
 /** The C++ declared-defaults scanner reads whitespace, parentheses that never close and a long default once. */
 describe("C++ declared-defaults scanner is linear", () => {
   it("reads long runs, unclosed parentheses and a 100,000-character default in under a second", async () => {
-    const { declarationsWithDefaults } = await import("../extractors/plugins/cpp/declared-defaults.js");
+    const { bodylessDeclarations, declarationsWithDefaults } = await import("../extractors/plugins/cpp/declared-defaults.js");
     const run = " ".repeat(100_000);
     const probes = [
       `int sign(int a,${run}int b = 3);`,
@@ -288,9 +288,13 @@ describe("C++ declared-defaults scanner is linear", () => {
       `int sign(int a = ${"(".repeat(50_000)}1);`,
       `int sign(int a${run}= 1)${run};`,
       `${"a = (b,\n".repeat(20_000)}`,
+      "operator ".repeat(20_000),
+      `int${run}sign();`.repeat(5),
+      "{ sign(); ".repeat(20_000),
     ];
     const t = Date.now();
     for (const p of probes) declarationsWithDefaults(p);
+    for (const p of probes) bodylessDeclarations(p, () => true);
     expect(Date.now() - t).toBeLessThan(1000);
   });
 });

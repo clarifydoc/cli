@@ -1,7 +1,7 @@
 /**
  * E-593: C++ overload keys keep integer width and signedness: a literal's suffix, a local's declared type and a `size_t` pick
  * the overload of their own signedness, and an integer cast is known by its spelling (`~uint64_t`): the overload of that key
- * takes it exactly where it has a body, and none is picked where it is only declared (a prototype is no candidate).
+ * takes it exactly where it has a body, and the call links nothing where it is only declared (no other overload's body is its).
  */
 import { describe, expect, it } from "vitest";
 import { scanFiles } from "../../../core/scan-testkit.js";
@@ -47,8 +47,8 @@ describe("C++ overload keys keep width and signedness (E-593)", () => {
       expect(by("Writer.wrapSigned")).toEqual(["void put(int32_t v) {}"]);
       // A cast to a class states nothing (the name may be a template parameter).
       expect(by("Writer.wrapCar")[0]).toMatch(/^ambiguous: /);
-      // The overload the cast names is only declared: no pick among the others.
-      expect(by("Declared.wrapDeclared")[0]).toMatch(/^ambiguous: /);
+      // The overload the cast names is only declared: the call reaches no other's body.
+      expect(by("Declared.wrapDeclared")).toEqual([]);
       expect(by("literals")).toEqual(["void put(int32_t v) {}"]);
       expect(by("suffixed")).toEqual(["void put(uint32_t v) {}"]);
       expect(by("longSuffix")).toEqual(["void put(uint64_t v) {}"]);

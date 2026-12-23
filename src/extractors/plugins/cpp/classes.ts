@@ -137,7 +137,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     const owner = segments.join("::");
     const last = segments.at(-1)!;
     // The namespace the class is a member of: the one the definition sits in, then the ones its name is written through.
-    const namespace = [nsAt[fn.line - 1], ...scopes].filter(Boolean).join("::") || undefined;
+    const namespace = writtenFrom(nsAt[fn.line - 1], scopes);
     const named = declared.get(owner);
     // The file's own class of that name, unless it is plainly another namespace's (one inside an anonymous
     // namespace has none to compare).
@@ -146,7 +146,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
       (/^[A-Z]/.test(last) && !namespaces.has(last)) || (!namespaces.has(last) && constructed.has(`${nsAt[fn.line - 1] ?? ""}\0${path}`));
     if (!isClass) {
       // `std::string league::util::to_hex(int x) {`: a free function of that namespace.
-      if (path.split("::").every((seg) => /^[a-z_]/.test(seg) && !declared.has(seg))) fn.namespace = [fn.namespace, path].filter(Boolean).join("::");
+      if (path.split("::").every((seg) => /^[a-z_]/.test(seg) && !declared.has(seg))) fn.namespace = writtenFrom(fn.namespace, path.split("::"));
       continue;
     }
     // A body inside the class's own braces is already one of its methods.
@@ -699,6 +699,17 @@ function scopedType(type: string | null, owner: string, known: ReadonlySet<strin
   return type;
 }
 
+/**
+ * The namespace a definition written through `scopes` inside namespace `ns` belongs to: `ns` with the scopes under it, or, where
+ * the first scope names a namespace around the definition (`void league::Club::sign() {` inside `namespace league {`), the path
+ * read from there: it names that namespace again, never a `league::league`.
+ */
+function writtenFrom(ns: string | undefined, scopes: readonly string[]): string | undefined {
+  const around = ns ? ns.split("::") : [];
+  const at = scopes.length > 0 ? around.lastIndexOf(scopes[0]!) : -1;
+  return [...(at < 0 ? around : around.slice(0, at)), ...scopes].join("::") || undefined;
+}
+
 function newStub(name: string, namespace: string | undefined, first: FunctionInfo, stubs: Map<string, ClassInfo>): ClassInfo {
   const stub: ClassInfo = {
     name,
@@ -883,7 +894,7 @@ function qualifyNestedClasses(
       const outer = head[1]!.split("::").map((s) => s.replace(/<.*$/s, "").trim()).filter(Boolean);
       const scopes: string[] = [];
       while (outer.length > 0 && (namespaces.has(outer[0]!) || /^[a-z_]/.test(outer[0]!))) scopes.push(outer.shift()!);
-      if (scopes.length > 0) cls.namespace = [ns, ...scopes].filter(Boolean).join("::");
+      if (scopes.length > 0) cls.namespace = writtenFrom(ns, scopes);
       cls.name = [...outer, head[2]!].join("::");
       continue;
     }
