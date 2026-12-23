@@ -5,7 +5,7 @@
  */
 
 import type { CallInfo } from "../../../types/analysis.js";
-import { callRecorder, type CallArguments } from "./regex-base.js";
+import { callRecorder, type ReceiverFacts } from "./regex-base.js";
 
 /** One step of a callee expression, left to right. */
 export type CalleeSegment =
@@ -16,45 +16,15 @@ export type CalleeSegment =
   /** Anything a pattern cannot name: an index, a parenthesized or literal receiver, a type assertion. */
   | { kind: "other" };
 
-export interface PatternCallName {
+export interface PatternCallName extends ReceiverFacts {
   name: string;
   leafName: string;
   line: number;
   column: number;
-  /** The type a path names the call on (`Club::new` → `Club`), as a language's call pattern states it. */
-  receiverType?: string;
-  /** The registration a container lookup names (`Container.shared.repo()` → `repo`), as a call pattern states it. */
-  receiverQualifier?: string;
-  /** The name spells only the receiver's last names (`CallInfo.receiverCut`): `league.relegate` for `items[0].league.relegate(`. */
-  receiverCut?: true;
-  /** The receiver chain passes through an element read (`CallInfo.receiverIsElement`). */
-  receiverIsElement?: true;
-  /** The first name of the path was written after `self.` (`CallInfo.selfMember`). */
-  selfMember?: true;
-  /** `CallInfo.constructedReceiver`. */
-  constructedReceiver?: true;
-  /** The scan's name for a path named from an untyped head (`CallInfo.fallbackName`). */
-  fallbackName?: string;
-  /** The receiver type the fallback name is resolved with (`CallInfo.fallbackReceiverType`). */
-  fallbackReceiverType?: string;
-  /** The trait whose impl on the caller's own type is the fallback (`CallInfo.fallbackTrait`). */
-  fallbackTrait?: string;
   /** A bare name the function binds itself — a parameter or a local it calls (`CallInfo.boundLocally`). */
   boundLocally?: true;
-  /** A path call into a project module (`util::format()`): its leaf is no stdlib noise (`callRecorder`'s `keepNoise`). */
-  keepNoise?: true;
   /** The name is handed on, not called here (`CallInfo.passed`): Qt's `&ClubWindow::saveClub` slot argument. */
   passed?: "argument";
-  /** A bare name written through a namespace or template-id qualifier the name drops (`ns::format(…)`): never a bare call of the project's own function (`callRecorder` leaves a noise name of it out). */
-  qualified?: true;
-  /** A call written with a leading `::` (`CallInfo.globalScope`). */
-  globalScope?: true;
-  /** What the object the member is called on is as a value (`CallInfo.objectValue`). */
-  objectValue?: string;
-  /** The call hands the caller's construction on (`CallInfo.delegates`). */
-  delegates?: true;
-  /** The arguments the call passes, as the parse reads them; calls of one name differing in them are separate rows. */
-  args?: CallArguments;
 }
 
 /**
@@ -163,25 +133,7 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.selfMember || c.constructedReceiver || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope || c.qualified || c.objectValue || c.delegates
-      ? {
-        ...(c.receiverType ? { receiverType: c.receiverType } : {}),
-        ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
-        ...(c.receiverCut ? { receiverCut: true } : {}),
-        ...(c.receiverIsElement ? { receiverIsElement: true } : {}),
-        ...(c.selfMember ? { selfMember: true } : {}),
-        ...(c.constructedReceiver ? { constructedReceiver: true } : {}),
-        ...(c.fallbackName ? { fallbackName: c.fallbackName } : {}),
-        ...(c.fallbackReceiverType ? { fallbackReceiverType: c.fallbackReceiverType } : {}),
-        ...(c.fallbackTrait ? { fallbackTrait: c.fallbackTrait } : {}),
-        ...(c.keepNoise ? { keepNoise: true } : {}),
-        ...(c.globalScope ? { globalScope: true } : {}),
-        ...(c.qualified ? { qualified: true } : {}),
-        ...(c.objectValue ? { objectValue: c.objectValue } : {}),
-        ...(c.delegates ? { delegates: true as const } : {}),
-      }
-      : undefined;
-    add(c.name, c.leafName, c.line, c.column, c.args ? { ...receiver, args: c.args } : receiver);
+    add(c.name, c.leafName, c.line, c.column, c);
   }
   // A name handed on is a reference of its own; a name the function also calls is a call already.
   const invoked = new Set(calls.map((c) => c.name));

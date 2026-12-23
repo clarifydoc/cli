@@ -3,7 +3,7 @@ import type { CallArguments } from "../shared/regex-base.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { codeOf } from "../shared/code-lines.js";
 import { escapeRegex } from "../shared/path-utils.js";
-import { argumentChain, generatorBinding } from "./value-chains.js";
+import { appliedType, argumentChain, generatorBinding } from "./value-chains.js";
 
 /**
  * What a Scala call passes (`CallInfo.argCount` / `argKinds` / `argLists`) and how a declared type folds to the key the overload
@@ -300,10 +300,9 @@ function boundValue(binder: TSNode, pattern: TSNode, name: string): Omit<Argumen
   const call = list?.type === "arguments" || list?.type === "block" ? list.parent : null;
   const fn = call?.type === "call_expression" && list!.namedChildCount === 1 ? call.childForFieldName("function") : null;
   const over = fn?.type === "field_expression" && ELEMENT_OPERATORS.has(fn.childForFieldName("field")?.text ?? "") ? fn.childForFieldName("value") : null;
-  const text = over && over.text.length <= MAX_ARGUMENT_TEXT ? over.text : null;
-  const chain = text ? argumentChain(text.split("\n").map(codeOf).join("\n")) : null;
+  const chain = over && emptiedChain(over);
   // A receiver headed by a name another binder around it gives is typed by none of the function's declarations.
-  return chain && reboundArguments(call!, [`.${chain}`]).rebound.length === 0 ? { from: chain, element: true } : null;
+  return chain && reboundArguments(call!, [chain]).rebound.length === 0 ? { from: chain.slice(1), element: true } : null;
 }
 
 /** Operators of the library's collections, options and effects that run their function with each element. */
@@ -320,14 +319,10 @@ const ELEMENT_HOLDERS: ReadonlySet<string> = new Set([
 
 /** What a library type's operators hand their function, as written (`calls.handedArguments`): `Option[Club]` → `Club`, `Either[Error, Club]` → `Club`; null for a map or any other type. */
 export function scalaHandedArguments(type: string): string[] | null {
-  const written = type.trim();
-  const open = written.indexOf("[");
-  if (open <= 0 || !written.endsWith("]")) return null;
-  const name = written.slice(0, open).trim().split(".").pop()!;
+  const applied = appliedType(type);
   // One letter is an effect passed in (`F[Club]`).
-  if (!ELEMENT_HOLDERS.has(name) && !/^[A-Z]$/.test(name)) return null;
-  const args = splitTopLevel(written.slice(open + 1, -1), { brackets: "()[]", quotes: "", trim: true });
-  return args.length > 0 ? [args[args.length - 1]!] : null;
+  if (!applied || (!ELEMENT_HOLDERS.has(applied.name) && !/^[A-Z]$/.test(applied.name))) return null;
+  return applied.args.length > 0 ? [applied.args.at(-1)!] : null;
 }
 
 /** Whether a pattern or a parameter list binds `name`: written in it as a name of its own, no member, named type or stable identifier. */

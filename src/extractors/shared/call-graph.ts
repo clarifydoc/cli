@@ -647,16 +647,21 @@ const REPEATED_CALLS = new WeakMap<CallInfo[], RepeatedReference[]>();
  * lambda), so each is linked to its own overload. One row per different thing passed.
  */
 export function splitRepeatedCalls(calls: CallInfo[], passes: (call: CallInfo) => string): void {
-  const stated = new Map<CallInfo, Set<string>>();
-  for (const { first, line, column } of REPEATED_CALLS.get(calls) ?? []) {
-    const known = stated.get(first) ?? stated.set(first, new Set([passes(first)])).get(first)!;
+  splitRows(calls, REPEATED_CALLS.get(calls) ?? [], passes);
+  REPEATED_CALLS.delete(calls);
+}
+
+/** Give each of `repeated` its own row among `calls` where `stateOf`, which may write on the row, says something new of it; null says nothing. */
+function splitRows(calls: CallInfo[], repeated: readonly RepeatedReference[], stateOf: (call: CallInfo) => string | null): void {
+  const stated = new Map<CallInfo, Set<string | null>>();
+  for (const { first, line, column } of repeated) {
+    const known = stated.get(first) ?? stated.set(first, new Set([stateOf(first)])).get(first)!;
     const call: CallInfo = { ...first, line, column };
-    const key = passes(call);
-    if (known.has(key)) continue;
-    known.add(key);
+    const state = stateOf(call);
+    if (state === null || known.has(state)) continue;
+    known.add(state);
     insertRepeated(calls, first, call);
   }
-  REPEATED_CALLS.delete(calls);
 }
 
 /** Put `call`, a later use of what `first` states, at its place among `calls`. */
@@ -680,23 +685,17 @@ export function repeatedReferencesOf(calls: CallInfo[]): ReadonlyArray<{ line: n
  * else may run another overload and gets a row of its own, at its place among the calls.
  */
 export function stateHanded(calls: CallInfo[], handedOf: (call: CallInfo) => CallInfo["handed"] | null): void {
-  for (const call of [...calls, ...heldCallsOf(calls)]) {
+  const state = (call: CallInfo): CallInfo["handed"] | null => {
     const handed = handedOf(call);
     if (handed) call.handed = handed;
-  }
-  const stated = new Map<CallInfo, Set<string>>();
-  for (const { first, line, column } of REPEATED_REFERENCES.get(calls) ?? []) {
-    if (!first.handed) continue;
-    const call: CallInfo = { ...first, line, column };
-    const handed = handedOf(call);
-    if (!handed) continue;
-    const known = stated.get(first) ?? stated.set(first, new Set([JSON.stringify(first.handed)])).get(first)!;
-    const key = JSON.stringify(handed);
-    if (known.has(key)) continue;
-    known.add(key);
-    call.handed = handed;
-    insertRepeated(calls, first, call);
-  }
+    return handed;
+  };
+  for (const call of [...calls, ...heldCallsOf(calls)]) state(call);
+  const repeated = (REPEATED_REFERENCES.get(calls) ?? []).filter((r) => r.first.handed);
+  splitRows(calls, repeated, (call) => {
+    const handed = state(call);
+    return handed ? JSON.stringify(handed) : null;
+  });
   REPEATED_REFERENCES.delete(calls);
 }
 

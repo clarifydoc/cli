@@ -57,6 +57,12 @@ export function boundCall(call: { argCount?: number; argLabels?: readonly string
   };
 }
 
+/** A parameter a call may leave without an argument. */
+const mayBeLeft = (p: FitParam): boolean => !!p.variadic || !!p.optional || p.defaultValue != null;
+
+/** The parameters an argument may fill: no receiver, no phantom. */
+const fillable = <P extends FitParam>(params: readonly P[]): P[] => params.filter((p) => !p.phantom && !p.isReceiver);
+
 /** The fewest and most arguments a definition accepts (any number past a variadic parameter; a `phantom` parameter counts for neither). */
 export function arityOf(params: readonly FitParam[], variadic: boolean | undefined): { min: number; max: number } {
   let rest = !!variadic;
@@ -67,7 +73,7 @@ export function arityOf(params: readonly FitParam[], variadic: boolean | undefin
     // A phantom parameter (a constraint a call never passes) is no part of the arity.
     if (p.phantom) continue;
     real++;
-    if (!p.variadic && !p.optional && p.defaultValue == null) min++;
+    if (!mayBeLeft(p)) min++;
   }
   return { min, max: rest ? Number.POSITIVE_INFINITY : real };
 }
@@ -104,21 +110,17 @@ function labelsFit(def: FitDef, labels: readonly string[], call: FitCall): boole
 function labelsInOrder(def: FitDef, labels: readonly string[], call: FitCall): boolean {
   const trailing = call.trailing ?? (call.count === undefined || call.count > labels.length);
   let next = 0;
-  for (const p of def.params) {
-    if (p.phantom || p.isReceiver) continue;
+  for (const p of fillable(def.params)) {
     const label = p.argumentLabel ?? p.name;
     if (next < labels.length && label === labels[next]) {
       next++;
       continue;
     }
-    if (label === "_" || p.variadic || p.optional || p.defaultValue != null) continue;
+    if (label === "_" || mayBeLeft(p)) continue;
     if (next < labels.length || !trailing) return false;
   }
   return next === labels.length;
 }
-
-/** A parameter a call may leave without an argument. */
-const mayBeLeft = (p: FitParam): boolean => !!p.variadic || !!p.optional || p.defaultValue != null;
 
 /**
  * The parameter each argument of a call fills, in the arguments' order, where the labels bind and every argument is known
@@ -128,9 +130,10 @@ const mayBeLeft = (p: FitParam): boolean => !!p.variadic || !!p.optional || p.de
  * (`load(id) { } failed: { }`). What is left takes a default; a parameter that has none refuses the call.
  * The call does not say where its unlabeled arguments stand among the labelled ones, so more than one filling is tried;
  * a state that led nowhere is not tried again, which keeps a long list of defaults or variadic parameters cheap.
+ * `isFunctionType` (`calls.isFunctionType`) decides which parameter a trailing closure fills, never whether the call fits.
  */
-export function filledParams<P extends FitParam>(def: { params: readonly P[]; variadic?: boolean }, call: FitCall): P[] | null {
-  const params = def.params.filter((p) => !p.phantom && !p.isReceiver);
+export function filledParams<P extends FitParam>(def: { params: readonly P[]; variadic?: boolean }, call: FitCall, isFunctionType?: (type: string) => boolean): P[] | null {
+  const params = fillable(def.params);
   const labels = call.labels ?? [];
   const later = call.trailingLabels ?? [];
   const label = (p: P): string => p.argumentLabel ?? p.name;
@@ -153,7 +156,7 @@ export function filledParams<P extends FitParam>(def: { params: readonly P[]; va
     if (k >= 0) return k < later.length && label(p) === later[k] ? filled(k + 1) : mayBeLeft(p) ? closures(i + 1, k) : null;
     // A parameter written as a function is the closure's before one after it; another with a default gives way.
     if (!mayBeLeft(p)) return filled(0);
-    return p.type?.includes("->") ? filled(0) ?? closures(i + 1, -1) : closures(i + 1, -1) ?? filled(0);
+    return p.type && isFunctionType?.(p.type) ? filled(0) ?? closures(i + 1, -1) : closures(i + 1, -1) ?? filled(0);
   });
   const written = (i: number, named: number, unnamed: number): P[] | null => once(`${i},${named},${unnamed}`, () => {
     if (named === labels.length && unnamed === 0) return closures(i, call.trailing ? -1 : later.length);
@@ -177,7 +180,7 @@ export function filledParams<P extends FitParam>(def: { params: readonly P[]; va
 /** Whether a call from another language passes as many arguments as the definition has parameters, or one more (`FitCall.exported`). */
 function passesEveryParameter(def: FitDef, labels: readonly string[], call: FitCall): boolean {
   const passed = (call.positional ?? 0) + labels.length;
-  const taken = def.params.filter((p) => !p.phantom && !p.isReceiver).length;
+  const taken = fillable(def.params).length;
   return passed === taken || (passed === taken + 1 && passed > 1);
 }
 

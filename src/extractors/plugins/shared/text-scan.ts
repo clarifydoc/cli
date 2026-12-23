@@ -266,6 +266,20 @@ export function stripHashComment(text: string): string {
   return text.slice(0, start);
 }
 
+/** The offset of the first `->` of a written type outside `()`, `[]` and `<>` (a nested function type's arrow closes no `<`), or -1. */
+export function typeArrowAt(type: string): number {
+  let depth = 0;
+  for (let i = 0; i < type.length; i++) {
+    const ch = type[i]!;
+    if (ch === "-" && type[i + 1] === ">") {
+      if (depth === 0) return i;
+      i++;
+    } else if (ch === "(" || ch === "[" || ch === "<") depth++;
+    else if (ch === ")" || ch === "]" || ch === ">") depth--;
+  }
+  return -1;
+}
+
 /** The offset of the first `=>` outside quotes and brackets in an array element's or hash pair's text, or -1. */
 export function arrowAt(part: string): number {
   let depth = 0;

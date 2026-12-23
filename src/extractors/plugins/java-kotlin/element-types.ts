@@ -1233,7 +1233,7 @@ export function jvmElementFacts(
         const region = regionOf(n);
         if (subject?.type === "simple_identifier" && cls && region) {
           const list = narrowed.get(subject.text) ?? [];
-          list.push({ type: cls, region, from: [region.startPosition.row, region.startPosition.column], to: [region.endPosition.row, region.endPosition.column] });
+          list.push({ type: cls, region, from: startOf(region), to: endOf(region) });
           narrowed.set(subject.text, list);
         }
         break;
@@ -1261,8 +1261,8 @@ export function jvmElementFacts(
           list.push({
             type: cls,
             region: { startIndex: n.endIndex, endIndex: parent.endIndex },
-            from: [n.endPosition.row, n.endPosition.column],
-            to: [parent.endPosition.row, parent.endPosition.column],
+            from: endOf(n),
+            to: endOf(parent),
           });
           narrowed.set(subject.text, list);
         }
@@ -1283,7 +1283,7 @@ export function jvmElementFacts(
         const region = n.namedChildren.find((c) => c.type === "control_structure_body");
         if (test && !test.children.some((c) => c.type === "!is") && subject?.type === "simple_identifier" && cls && region) {
           const list = narrowed.get(subject.text) ?? [];
-          list.push({ type: cls, region, from: [region.startPosition.row, region.startPosition.column], to: [region.endPosition.row, region.endPosition.column] });
+          list.push({ type: cls, region, from: startOf(region), to: endOf(region) });
           narrowed.set(subject.text, list);
         }
         break;
@@ -1335,12 +1335,11 @@ export function jvmElementFacts(
   const narrowedAt = (name: string, call: CallInfo): string | null => {
     const regions = narrowed.get(name);
     if (!regions || binders.has(name) || call.column === undefined) return null;
-    const at: [number, number] = [call.line - 1, call.column];
-    const before = (a: [number, number], b: [number, number]) => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+    const at: Place = [call.line - 1, call.column];
     let best: (typeof regions)[number] | undefined;
     for (const r of regions) {
-      if (!before(r.from, at) || !before(at, r.to)) continue;
-      if (!best || (before(best.from, r.from) && before(r.to, best.to))) best = r;
+      if (!notAfter(r.from, at) || !notAfter(at, r.to)) continue;
+      if (!best || (notAfter(best.from, r.from) && notAfter(r.to, best.to))) best = r;
     }
     return best?.type ?? null;
   };

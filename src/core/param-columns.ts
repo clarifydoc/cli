@@ -142,7 +142,7 @@ export function computeParamColumns(input: {
    * rules, so it is followed only for an argument handed by name.
    */
   const linksOfCall = (file: string, symbol: string, call: CallInfo, byName: boolean): SymbolLink[] =>
-    (linksFrom.get(`${file}::${symbol}`) ?? []).filter((l) => l.sourceLine === call.line && leaf(l.callName) === leaf(call.name) && linkStandsFor(l, call) && (byName || !l.strategy?.startsWith("dispatch:")));
+    (linksFrom.get(`${file}::${symbol}`) ?? []).filter((l) => linkStandsFor(l, call) && leaf(l.callName) === leaf(call.name) && (byName || !l.strategy?.startsWith("dispatch:")));
 
   /**
    * The fields of class `name` a binder writes the request value `slot` into. Of several classes of

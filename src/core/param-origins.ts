@@ -144,7 +144,7 @@ export function computeParamOrigins(input: {
   const callOf = (link: SymbolLink): CallInfo | undefined => {
     const src = fnNamed(link.sourceFile, link.sourceSymbol);
     const leaf = (link.callName ?? "").split(".").pop();
-    return src?.fn.calls.find((c) => c.line === link.sourceLine && (!leaf || c.name.split(".").pop() === leaf) && linkStandsFor(link, c))
+    return src?.fn.calls.find((c) => linkStandsFor(link, c) && (!leaf || c.name.split(".").pop() === leaf))
       ?? src?.fn.calls.find((c) => c.line === link.sourceLine);
   };
 

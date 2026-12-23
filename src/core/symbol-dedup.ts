@@ -51,8 +51,9 @@ export function readsLikeValue(c: CallInfo): boolean {
   return !!c.read || (!!c.syntax && /[A-Za-z_]\w*[?!]?$/.test(c.name));
 }
 
-/** Whether `link`, a link of the call's caller, line and name, is that very call's (`SymbolLink.callColumns`). */
-export function linkStandsFor(link: Pick<SymbolLink, "callColumns">, call: Pick<CallInfo, "column">): boolean {
+/** Whether `link`, a link of the call's caller and name, is that very call's: on its line, at its column where it states them (`SymbolLink.callColumns`). */
+export function linkStandsFor(link: Pick<SymbolLink, "sourceLine" | "callColumns">, call: Pick<CallInfo, "line" | "column">): boolean {
+  if (link.sourceLine !== call.line) return false;
   return !link.callColumns || call.column === undefined || link.callColumns.includes(call.column);
 }
 

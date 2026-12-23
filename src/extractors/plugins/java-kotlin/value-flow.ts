@@ -50,7 +50,7 @@ import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../typ
 import { chainedConstructorName, javaMethodRefName, kotlinReferenceName } from "./call-hooks.js";
 import { javaManifest } from "./manifest.js";
 import { FN_DEFAULT_IMPORTED, FN_INTERFACES } from "./function-types.js";
-import { wrapsWhole } from "../shared/text-scan.js";
+import { typeArrowAt, wrapsWhole } from "../shared/text-scan.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { codeChildren } from "../shared/ts-nodes.js";
 
@@ -100,24 +100,13 @@ export function functionTypeVerdict(text: string | null | undefined): boolean | 
   let t = text.trim().replace(/\s+/g, " ").replace(/^(?:@\w+\s+)+/, "").replace(/^final\s+/, "").replace(/\?$/, "");
   if (t.startsWith("suspend ")) t = t.slice(8).trim();
   while (t.startsWith("(") && t.endsWith(")") && wrapsWhole(t)) t = t.slice(1, -1).trim().replace(/\?$/, "");
-  if (hasTopLevelArrow(t)) return true;
+  if (typeArrowAt(t) >= 0) return true;
   const path = t.replace(/<[\s\S]*$/, "").split(".");
   const simple = path.pop()!;
   if (!FN_INTERFACES.has(simple)) return false;
   // Written with its package (`java.util.function.Consumer`): the platform's, whatever the project declares.
   if (path.length > 0 || FN_DEFAULT_IMPORTED.has(simple)) return true;
   return simple;
-}
-
-function hasTopLevelArrow(t: string): boolean {
-  let depth = 0;
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i]!;
-    if (ch === "-" && t[i + 1] === ">") { if (depth === 0) return true; i++; continue; }
-    if (ch === "<" || ch === "(" || ch === "[") depth++;
-    else if (ch === ">" || ch === ")" || ch === "]") depth--;
-  }
-  return false;
 }
 
 /** Top-level comma-separated type arguments of `Name<A, B>`. */

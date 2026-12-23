@@ -1,6 +1,7 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { PatternCallName } from "../shared/antlr-calls.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
+import { typeArrowAt } from "../shared/text-scan.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 
 /**
@@ -29,19 +30,8 @@ export const SWIFT_VALUE_CONFORMANCES: Readonly<Record<string, { type: string; l
 /** `@escaping`, `inout`, `any`, … ahead of a type. */
 const TYPE_PREFIX = /^(?:@\w+(?:\([^()]*\))?|inout|borrowing|consuming|sending|isolated|__owned|__shared|any|some|repeat|each)\s+/;
 
-/** The position of `text`'s first `->` outside every bracket, or -1. */
-function arrowAt(text: string): number {
-  let depth = 0;
-  for (let i = 0; i < text.length - 1; i++) {
-    const ch = text[i]!;
-    if (ch === "-" && text[i + 1] === ">") {
-      if (depth === 0) return i;
-      i++;
-    } else if ("([<".includes(ch)) depth++;
-    else if (")]>".includes(ch)) depth--;
-  }
-  return -1;
-}
+/** Whether a type is written with a function type (`() -> Void`, an optional or a list of one): a closure may fill it (`calls.isFunctionType`). */
+export const swiftFunctionType = (type: string): boolean => type.includes("->");
 
 /**
  * `String?` → `string`, `[Club]` → `Club[]`, `any League.Scoring` → `Scoring`, `@escaping (Club, Int) -> Void` → `->2`, a
@@ -55,7 +45,7 @@ export function swiftOverloadTypeKey(type: string): string {
     if (prefix[0].startsWith("@autoclosure")) evaluated = true;
     t = t.slice(prefix[0].length);
   }
-  const arrow = arrowAt(t);
+  const arrow = typeArrowAt(t);
   if (arrow >= 0) {
     if (evaluated) return swiftOverloadTypeKey(t.slice(arrow + 2));
     const params = t.slice(0, arrow).replace(/\)[^)]*$/, "").replace(/^\s*\(/, "").trim();

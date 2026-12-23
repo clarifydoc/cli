@@ -3,7 +3,7 @@ import { extendRegexControlFlow } from "../../shared/control-flow-defaults.js";
 import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
 import { swiftSpec } from "./index.js";
 import { swiftPackages } from "./packages.js";
-import { SWIFT_VALUE_CONFORMANCES, swiftOverloadTypeKey, swiftRefusesArgument } from "./arg-kinds.js";
+import { SWIFT_VALUE_CONFORMANCES, swiftFunctionType, swiftOverloadTypeKey, swiftRefusesArgument } from "./arg-kinds.js";
 import { swiftTupleElements } from "./tuple-elements.js";
 import { swiftLibrarySupertypes } from "./library-types.js";
 import { swiftManifest } from "./manifest.js";
@@ -55,6 +55,7 @@ export const swiftMeta: LanguagePluginMeta = {
     callNodeTypes: new Set<string>(),
     overloadTypeKey: swiftOverloadTypeKey,
     refusesArgument: swiftRefusesArgument,
+    isFunctionType: swiftFunctionType,
     valueConformances: SWIFT_VALUE_CONFORMANCES,
     undeclaredTypesUnknown: true,
   },

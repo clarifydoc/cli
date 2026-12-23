@@ -54,7 +54,7 @@ import { readC } from "../c/antlr.js";
 import { cppSpec } from "./index.js";
 import { namesTemplateParameter } from "./classes.js";
 import { runsInFixture } from "./test-macros.js";
-import { cppAliasedValue, cppOverloadTypeKey, floatingLiteralKind, integerLiteralKind, owningPointerReadonly } from "./arg-kinds.js";
+import { cppAliasedValue, cppOverloadTypeKey, floatingLiteralKind, integerLiteralKind, owningPointerReadonly, referenceBinding } from "./arg-kinds.js";
 import { ITERATOR_INIT } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppCollectionElementOf, cppMapTypes } from "./collection-element.js";
 import { escapeRegex, inStandardNamespace, isNamespacePath, stripTypeArguments } from "../shared/path-utils.js";
@@ -410,7 +410,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const decl = ctx.declarator();
       const id = decl && declaredIdentifier(decl);
       const type = ctx instanceof ConditionContext ? ctx.declSpecifierSeq() : ctx.typeSpecifierSeq();
-      if (decl && id && type) bindValue(scopeOf(calls), id.text ?? "", valueOf(describe(ctx instanceof ConditionContext ? specifierText(ctx.declSpecifierSeq()!) : ctx.typeSpecifierSeq()!.typeSpecifier().map((t) => t.getText()).join(" "), decl)), ctx);
+      if (decl && id && type) bindValue(scopeOf(calls), id.text ?? "", valueOf(describe(type instanceof DeclSpecifierSeqContext ? specifierText(type) : type.typeSpecifier().map((t) => t.getText()).join(" "), decl)), ctx);
     } else if (calls && ctx instanceof StructuredBindingContext) {
       for (const id of ctx.Identifier()) bindValue(scopeOf(calls), id.getText(), NAMED_ONLY, ctx);
     } else if (calls && ctx instanceof InitCaptureContext) {
@@ -436,7 +436,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const scope = scopeOf(calls);
         // `: Club(id, "")` in a constructor of `Club` hands the construction to another one of the class.
         const delegates = !!named && !!scope.owner && named.name === stripTypeArguments(scope.owner).split("::").at(-1);
-        if (named) calls.push(withArguments(delegates ? { ...named, delegates: true } : named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), otherViewIn(scope), scope)));
+        if (named) calls.push(withArguments(delegates ? { ...named, delegates: true } : named, argumentsOf(ctx.expressionList(), stream, scope)));
       }
     } else if (calls && ctx instanceof SelectionStatementContext && ctx.If() && ctx.If()!.symbol.text !== "if") {
       // `IF_CONSTEXPR(c) { … } else { … }`: a macro standing for `if`, called by its name, its arguments an `if`'s.
@@ -635,9 +635,8 @@ function objectBindingOf(def: FunctionDefinitionContext, member: boolean): Value
   const top = declarator.pointerDeclarator()?.noPointerDeclarator() ?? declarator.noPointerDeclarator();
   const after = declarator.parametersAndQualifiers() ?? top?.parametersAndQualifiers();
   const readonly = /\bconst\b/.test(after?.cvQualifierSeq()?.cvQualifier().map((q) => q.getText()).join(" ") ?? "");
-  if (after?.refQualifier()?.AndAnd()) return readonly ? "temporary-readonly" : "temporary";
-  if (readonly || after?.refQualifier()) return readonly ? "readonly" : "named";
-  if (!member) return undefined;
+  const binding = referenceBinding(readonly, after?.refQualifier()?.getText());
+  if (binding || !member) return binding;
   const around = def.parent;
   if (!(around instanceof MemberDeclarationContext || around instanceof DeclarationContext) || !insideClassBeforeBlock(def)) return "unqualified";
   return around.declSpecifierSeq()?.declSpecifier().some((s) => /^(?:static|friend)$/.test(s.getText())) ? "any" : "changeable";
@@ -649,7 +648,7 @@ function objectBindingOf(def: FunctionDefinitionContext, member: boolean): Value
  * Through `->` a raw pointer and an owning one say it by their pointee; an iterator, or a class's own `->`, is `l`.
  */
 function valueOf(d: Declared): NamedValue {
-  if (!d.text) return { itself: "l", reached: "l" };
+  if (!d.text) return NAMED_ONLY;
   const open = /\b(?:auto|decltype)\b/.test(d.text);
   const outer = stripTypeArguments(d.text);
   const readonly = /\b(?:const|constexpr)\b/.test(outer);
@@ -1184,7 +1183,6 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
   const deref = scope ? (name: string): string | null => wrappedPointee(lookupIn(scope, name), scope) : undefined;
   const builtin = scope ? (name: string): string | null => builtinKind(scope, name) : undefined;
   const pointee = scope ? (name: string): string | null => pointeeKind(scope, name) : undefined;
-  const declared = declaredIn(scope);
   // The class the head of the chain is known to be (`it->`, `(*it).`, `std::next(it)->`): the head step then reads as that class.
   let typed: { cls: string; deref: boolean; pointer?: boolean; orig?: CalleeStep } | null = null;
   // The element class of `std::next(it)`'s iterator, until the arrow that takes it.
@@ -1260,7 +1258,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       // `::bind(…)`: the global namespace's function.
       if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
       const object = named && objectValue();
-      if (named) calls.push(withArguments(object ? { ...named, objectValue: object } : named, argumentsOf(link.expressionList(), stream, calleeTemplateArgs(first, text), deref, builtin, pointee, declared, otherViewIn(scope), scope)));
+      if (named) calls.push(withArguments(object ? { ...named, objectValue: object } : named, argumentsOf(link.expressionList(), stream, scope, calleeTemplateArgs(first, text), deref, builtin, pointee)));
       if (accesses === 0) moved = first.getText() === "std::move" ? /^std::move\(([A-Za-z_]\w*)\)$/.exec(link.getText())?.[1] ?? null : null;
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {
@@ -1427,7 +1425,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
   const written = text.slice(type.start.start, name.stop + 1).replace(/\s+/g, "").replace(/^::/, "");
   const qualified = isNamespacePath(written) && !inStandardNamespace(written) && named.name === name.text && named.receiverType === undefined;
-  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), otherViewIn(scope), scope)));
+  calls.push(withArguments(qualified ? { ...named, receiverType: written } : named, argumentsOf(init.expressionList(), stream, scope)));
 }
 
 /** The call with the arguments it passes, when they are all told. */
@@ -1449,9 +1447,10 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
  * type, `@name` for a variable the linker types from the function's parameters and fields, also written `std::move(name)`, `?` otherwise). Undefined
  * where a pack expansion hides the count.
  */
-function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean, otherView?: (qualifier: string) => boolean, scope?: Scope): CallArguments | undefined {
+function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], scope?: Scope, templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null): CallArguments | undefined {
   const clauses = list?.initializerList().initializerClause() ?? [];
   if (list && list.initializerList().Ellipsis().length > 0) return undefined;
+  const [declared, otherView] = [declaredIn(scope), otherViewIn(scope)];
   const kinds = clauses.map((c) => {
     const kind = argumentKind(c, stream, deref, builtin, declared, otherView);
     return scope && kind.startsWith("@*") && derefsByOperator(scope, kind.slice(2)) ? "?" : kind;

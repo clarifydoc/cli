@@ -78,7 +78,7 @@ describe("labels in order", () => {
 describe("the parameter each argument fills, where labels bind and every argument is known", () => {
   type P = { name: string; type: string; argumentLabel?: string; defaultValue: string | null; variadic?: boolean };
   const p = (name: string, type: string, rest: Partial<P> = {}): P => ({ name, type, defaultValue: null, ...rest });
-  const fills = (params: P[], call: Parameters<typeof boundCall>[0]): string[] | null => filledParams({ params }, boundCall(call))?.map((x) => x.name) ?? null;
+  const fills = (params: P[], call: Parameters<typeof boundCall>[0]): string[] | null => filledParams({ params }, boundCall(call), (t) => t.includes("->"))?.map((x) => x.name) ?? null;
 
   it("an argument in the parentheses fills the parameter of its label or a `_` one, and one too many refuses the call", () => {
     const sign = [p("player", "Player", { argumentLabel: "_" }), p("fee", "Int", { defaultValue: "0" }), p("club", "Club")];

@@ -16,7 +16,7 @@ import { markOverloadLink } from "../../../core/symbol-dedup.js";
 import { ownerIndex, parameterTypes } from "../../../core/owner-paths.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo, SymbolLink, ValueBinding } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
-import { paramKey } from "./arg-kinds.js";
+import { paramKey, referenceBinding } from "./arg-kinds.js";
 import { namesTemplateParameter } from "./classes.js";
 import { bodylessDeclarations, type BodylessDeclaration } from "./declared-defaults.js";
 
@@ -63,8 +63,7 @@ interface MemberPrototype extends BodylessDeclaration {
 function prototypeBinding({ tail, isStatic }: BodylessDeclaration): ValueBinding {
   if (isStatic) return "any";
   const [, readonly, reference] = /^(const\b)?(?:\s*volatile\b)?\s*(&&?)?/.exec(tail)!;
-  if (reference === "&&") return readonly ? "temporary-readonly" : "temporary";
-  return readonly ? "readonly" : reference ? "named" : "changeable";
+  return referenceBinding(!!readonly, reference) ?? "changeable";
 }
 
 /** The prototypes of a header's classes, by class and name. */

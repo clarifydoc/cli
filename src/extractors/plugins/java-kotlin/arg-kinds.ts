@@ -553,7 +553,10 @@ class KotlinArgumentScopes {
         }
         let scope = holder.parent;
         while (scope && !KOTLIN_SCOPES.has(scope.type)) scope = scope.parent;
-        if (holder.type === "lambda_parameters" && holder === n.parent) return this.add(n, this.keyOf(n, null) === "?" ? LAMBDA_PARAMETER : this.keyOf(n, null), holder.endPosition, scope);
+        if (holder.type === "lambda_parameters" && holder === n.parent) {
+          const key = this.keyOf(n, null);
+          return this.add(n, key === "?" ? LAMBDA_PARAMETER : key, holder.endPosition, scope);
+        }
         const eq = holder === n.parent && holder.type === "property_declaration" ? holder.children.findIndex((c) => c.type === "=") : -1;
         return this.add(n, this.keyOf(n, eq >= 0 ? holder.children[eq + 1] : null), holder.endPosition, scope);
       }

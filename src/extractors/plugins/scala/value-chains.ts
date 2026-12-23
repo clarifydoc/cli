@@ -175,6 +175,15 @@ function keepsWrapper(member: string): boolean {
   return MAPPED.has(member) || CHAINED.has(member) || SLICED.has(member) || STREAMED.has(member);
 }
 
+/** A type written with its arguments (`cats.data.OptionT[F, Club]`): the head as written, its last name and the arguments; null for any other. */
+export function appliedType(type: string): { head: string; name: string; args: string[] } | null {
+  const written = type.trim();
+  const open = written.indexOf("[");
+  if (open <= 0 || !written.endsWith("]")) return null;
+  const head = written.slice(0, open).trim();
+  return { head, name: head.split(".").pop()!, args: splitTopLevel(written.slice(open + 1, -1), { brackets: "()[]", quotes: "", trim: true }) };
+}
+
 /**
  * What a member of a library wrapper returns (`calls.libraryMemberResult`): `ConnectionIO[Club]` mapped is `ConnectionIO[_]`,
  * `OptionT[ConnectionIO, Club].value` is `ConnectionIO[_]`, `F[Club].attempt` is `F[Either[Throwable, Club]]`. Only the wrappers
@@ -183,12 +192,9 @@ function keepsWrapper(member: string): boolean {
  */
 export function scalaLibraryMemberResult(type: string, member: string, handed?: string): string | null {
   if (handed) return member === "traverse" ? scalaLibraryMemberResult(handed, "map") : null;
-  const written = type.trim();
-  const open = written.indexOf("[");
-  if (open <= 0 || !written.endsWith("]")) return null;
-  const head = written.slice(0, open).trim();
-  const name = head.split(".").pop()!;
-  const args = splitTopLevel(written.slice(open + 1, -1), { brackets: "()[]", quotes: "", trim: true });
+  const applied = appliedType(type);
+  if (!applied) return null;
+  const { head, name, args } = applied;
   const inFirst = /^[A-Za-z][\w.]*$/.test(args[0]!) && args[0] !== "Pure" ? `${args[0]}[_]` : null;
   const kept = `${head}[_]`;
   if (TRANSFORMERS.has(name)) return OPENED.has(member) ? inFirst : MAPPED.has(member) || CHAINED.has(member) ? `${head}[${args[0]}, _]` : null;

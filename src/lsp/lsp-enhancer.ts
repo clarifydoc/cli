@@ -380,7 +380,7 @@ async function recordImplementations(
     const client = a ? source.clientFor(a.language) : null;
     if (!a || !client?.getImplementation || client.supportsImplementation === false) continue;
     const fn = a.functions.find((f) => f.name === l.sourceSymbol) ?? a.classes.flatMap((c) => c.methods).find((m) => m.name === l.sourceSymbol.split(".").pop());
-    const call = fn?.calls.find((c) => c.line === l.sourceLine && c.name === l.callName && linkStandsFor(l, c)) ?? { name: l.callName, line: l.sourceLine } as CallInfo;
+    const call = fn?.calls.find((c) => c.name === l.callName && linkStandsFor(l, c)) ?? { name: l.callName, line: l.sourceLine } as CallInfo;
     const pos = await findQueryPosition(sourceLines, l.sourceFile, call);
     try {
       const found = await client.getImplementation(l.sourceFile, pos.line - 1, pos.column);

@@ -4,7 +4,7 @@
  * what a call's object and arguments are as values (`CallInfo.objectValue`, `argValues`) and what a declaration binds
  * (`FunctionInfo.objectBinding`, `calls.parameterBinding`); this module only compares the two.
  */
-import type { ValueBinding } from "../types/analysis.js";
+import type { PropertyInfo, ValueBinding } from "../types/analysis.js";
 import type { AliasedValue } from "../types/language-plugin.js";
 
 /**
@@ -16,18 +16,35 @@ export function aliasedThrough(steps: ReadonlyArray<AliasedValue | null>): Alias
   let inner: AliasedValue = { held: "value", readonly: false };
   for (const step of [...steps].reverse()) {
     if (!step) return null;
-    if (inner.held === "pointer") {
-      if (step.held === "pointer") return null;
-      continue;
-    }
-    // A `const` written on a reference changes nothing: what it refers to stays as it was.
-    if (inner.held === "reference") {
+    // A `const` written on a pointer or a reference changes nothing: what it reaches stays as it was.
+    if (inner.held !== "value") {
       if (step.held === "pointer") return null;
       continue;
     }
     inner = { held: step.held, readonly: step.readonly || inner.readonly };
   }
   return inner;
+}
+
+/**
+ * A plugin's mark of a named value (`CallInfo.argValues`, `objectValue`) settled by the declarations only the project holds:
+ * `field`, the one of the field the name is (another file's for `M` and `C`, the class's own for a value given away, `r`), and
+ * `alias`, what the alias the name is declared with holds (undefined where it is none, null where nobody says). `asObject`:
+ * the value a member is called on, reached through a pointer or not.
+ */
+export function settleValue(mark: string, field: Pick<PropertyInfo, "isReadonly" | "pointer" | "reaches"> | undefined, alias: AliasedValue | null | undefined, asObject: boolean): string | null {
+  // A named value given away (`std::move(kit)`) is none where its declaration says it is only read.
+  if (mark === "r") return (alias?.readonly && alias.held !== "pointer") || (field?.isReadonly && !field.pointer) ? null : "r";
+  if (mark === "l" || alias === null) return "l";
+  if (alias?.held === "pointer") return !field ? (asObject ? null : mark) : asObject ? (alias.readonly ? "c" : "m") : null;
+  if (alias?.held === "reference") return alias.readonly ? "c" : "m";
+  if (alias?.readonly && (asObject || !field?.pointer)) return "c";
+  if (!field) return mark;
+  if (asObject && field.reaches) return field.reaches === "readonly" ? "c" : "m";
+  if (field.isReadonly && !field.pointer) return "c";
+  // The field itself is what is passed: a pointer's own constness is not stated, nor whether a read-only object holds it so.
+  if (field.pointer || (mark === "C" && field.reaches)) return null;
+  return mark === "C" ? "c" : "m";
 }
 
 /** One place an overload binds a value at: the object it is called on, or an argument. */

@@ -1098,6 +1098,9 @@ export function extractParamsFromLine(line: string, parseParam: ParamParser = de
   return extractParamsFromDeclaration([line], 0, null, parseParam);
 }
 
+/** The lines a parameter list may span where the language states no other limit. */
+const PARAM_LINES = 12;
+
 /**
  * The parameter list of the declaration starting at `lines[i]`: the balanced
  * `(…)` that follows the function NAME (so a Go receiver `func (h *H) Get(`
@@ -1115,19 +1118,27 @@ export function extractParamsFromDeclaration(
   /** The list may hold `//` and block comments (C family): they are blanked, column for column, before it is read. */
   comments = false,
   /** The most lines the list may span (`RegexLangSpec.paramLines`); a longer one reads as none. */
-  maxLines = 12,
+  maxLines = PARAM_LINES,
 ): ParamInfo[] {
-  if (comments) {
-    // Same line count and lengths, so the columns read below still hold; with no `/` there is no comment to blank.
-    const window = lines.slice(i, i + maxLines);
-    lines = window.some((l) => l.includes("/"))
+  // Both ways of finding the list start at a `(` of this line.
+  if (!lines[i]?.includes("(")) return [];
+  if (!comments) return readParamList(lines, i, name, parseParam, groups, maxLines) ?? [];
+  // Nearly every list closes within a few lines, so a longer window is blanked only for one that does not.
+  for (const span of maxLines > PARAM_LINES ? [PARAM_LINES, maxLines] : [maxLines]) {
+    // Same line count and lengths, so the columns read still hold; with no `/` there is no comment to blank.
+    const window = lines.slice(i, i + span);
+    const code = window.some((l) => l.includes("/"))
       ? blankStringAwareComments(window.join("\n"), { quotes: '"', stringsEndAtLine: true }).split("\n")
       : window;
-    i = 0;
+    const params = readParamList(code, 0, name, parseParam, groups, span);
+    if (params) return params;
   }
-  const first = lines[i] ?? "";
-  // Both ways of finding the list start at a `(` of this line.
-  if (!first.includes("(")) return [];
+  return [];
+}
+
+/** The parameters of the list `extractParamsFromDeclaration` finds at `lines[i]`; null for one still open after `maxLines` lines. */
+function readParamList(lines: string[], i: number, name: string | null, parseParam: ParamParser, groups: boolean, maxLines: number): ParamInfo[] | null {
+  const first = lines[i]!;
   let start = -1;
   if (name) {
     // `name(`, `name (`, VB `[name](`, Perl `name :Path(...)` (attributes carry
@@ -1169,9 +1180,10 @@ export function extractParamsFromDeclaration(
     }
     if (!closed) text += " ";
   }
-  if (!closed || !text.trim()) return [];
+  if (!closed) return null;
 
   const result: ParamInfo[] = [];
+  if (!text.trim()) return result;
   const pieces = splitBracketedArgs(text);
   for (const p of groups ? pieces.flatMap(ungroupParams) : pieces) {
     const param = parseParam(p);
@@ -1409,13 +1421,47 @@ function requiredLiteralsOf(re: RegExp): readonly string[] {
   return runs;
 }
 
+/** What the reading of a call says beside its name, mostly of its receiver. A fact added here is copied to the row by `callRecorder` alone. */
+export interface ReceiverFacts {
+  /** The type a path names the call on (`Club::new` → `Club`), as a language's call pattern states it. */
+  receiverType?: string;
+  /** The registration a container lookup names (`Container.shared.repo()` → `repo`), as a call pattern states it. */
+  receiverQualifier?: string;
+  /** The name spells only the receiver's last names (`CallInfo.receiverCut`): `league.relegate` for `items[0].league.relegate(`. */
+  receiverCut?: true;
+  /** The receiver chain passes through an element read (`CallInfo.receiverIsElement`). */
+  receiverIsElement?: true;
+  /** The first name of the path was written after `self.` (`CallInfo.selfMember`). */
+  selfMember?: true;
+  /** `CallInfo.constructedReceiver`. */
+  constructedReceiver?: true;
+  /** The scan's name for a path named from an untyped head (`CallInfo.fallbackName`). */
+  fallbackName?: string;
+  /** The receiver type the fallback name is resolved with (`CallInfo.fallbackReceiverType`). */
+  fallbackReceiverType?: string;
+  /** The trait whose impl on the caller's own type is the fallback (`CallInfo.fallbackTrait`). */
+  fallbackTrait?: string;
+  /** A path call into a project module (`util::format()`): its leaf is no stdlib noise. */
+  keepNoise?: true;
+  /** A bare name written through a namespace or template-id qualifier the name drops (`ns::format(…)`): never a bare call of the project's own function (`callRecorder` leaves a noise name of it out). */
+  qualified?: true;
+  /** A call written with a leading `::` (`CallInfo.globalScope`). */
+  globalScope?: true;
+  /** What the object the member is called on is as a value (`CallInfo.objectValue`). */
+  objectValue?: string;
+  /** The call hands the caller's construction on (`CallInfo.delegates`). */
+  delegates?: true;
+  /** The arguments the call passes, as the parse reads them; calls of one name differing in them are separate rows. */
+  args?: CallArguments;
+}
+
 /** A call as a scan found it: its name, the name's last segment, where it starts, and what a pattern says of its receiver. */
 export type CallRecorder = (
   name: string,
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; constructedReceiver?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean; objectValue?: string; delegates?: true },
+  receiver?: ReceiverFacts & { key?: string },
 ) => void;
 
 /**

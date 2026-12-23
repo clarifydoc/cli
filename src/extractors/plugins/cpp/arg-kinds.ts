@@ -6,10 +6,8 @@
  * `basic_string` (`wstring` and `u8string` keep their own keys: a wide string is no `string_view`), which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
  */
-import type { ValueBinding } from "../../../types/analysis.js";
+import type { ParamInfo, ValueBinding } from "../../../types/analysis.js";
 import type { AliasedValue } from "../../../types/language-plugin.js";
-
-import type { ParamInfo } from "../../../types/analysis.js";
 
 const KEYS: Readonly<Record<string, string>> = {
   int32_t: "int", uint32_t: "uint", wchar_t: "int", char16_t: "int", char32_t: "int",
@@ -124,6 +122,12 @@ export function cppPointeeConst(written: string): boolean | null {
   return /\bconst\b/.test(stars[0]!);
 }
 
+/** What a `&` or `&&` takes, of a parameter or after a member's parameters, with or without `const`; undefined where neither is written. */
+export function referenceBinding(readonly: boolean, reference: string | undefined): ValueBinding | undefined {
+  if (reference === "&&") return readonly ? "temporary-readonly" : "temporary";
+  return readonly ? "readonly" : reference ? "named" : undefined;
+}
+
 /**
  * What a parameter written `const Kit&`, `Kit&` or `Kit&&` takes by reference, and the type under the reference (its `const` a
  * space away, blanks left out: a pointer's own `const` stands after its last star); null for one taken by value.
@@ -135,7 +139,7 @@ export function cppParameterBinding(written: string): { binding: ValueBinding; r
   const bare = withoutTypeArguments(type);
   const readonly = /\bconst\b/.test(bare.slice(bare.lastIndexOf("*") + 1));
   return {
-    binding: reference[1] === "&&" ? (readonly ? "temporary-readonly" : "temporary") : readonly ? "readonly" : "named",
+    binding: referenceBinding(readonly, reference[1])!,
     referent: (bare.includes("*") ? type : type.replace(/^\s*(?:const\s+)?/, "").replace(/(?:\s|\b)const\s*$/, "")).replace(/\s+/g, ""),
   };
 }

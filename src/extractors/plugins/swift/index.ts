@@ -1,6 +1,7 @@
 import { applySwiftTypeParameters } from "./type-parameters.js";
 import { markSwiftTests } from "./test-cases.js";
 import { isSwiftExtension, swiftDeclaredMembers, swiftMemberEffects } from "./member-effects.js";
+import { swiftFunctionType } from "./arg-kinds.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { statePathIds } from "../shared/path-utils.js";
 import { extractUIKitNavigation } from "./uikit-navigation.js";
@@ -394,7 +395,7 @@ export const swiftSpec: RegexLangSpec = {
     for (const cls of classes) for (const m of cls.methods) addMemberFlowLocals(lines, cls.properties, m);
     // A property declared with a function type written out (`let action: () -> Void`, `(Int) -> Void`, an optional of
     // one) is a callable member: a call through it, from any file, runs what the project stored in it.
-    for (const cls of classes) for (const p of cls.properties) if (p.type?.includes("->")) p.callable = true;
+    for (const cls of classes) for (const p of cls.properties) if (p.type && swiftFunctionType(p.type)) p.callable = true;
     // Writes and throws of a method, with the members its type's body declares (an extension's are the type's, elsewhere).
     for (const cls of classes) {
       const members = cls.extension ? null : swiftDeclaredMembers(lines, cls, classes);

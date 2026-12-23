@@ -1529,6 +1529,11 @@ export interface CallExtractionHooks {
    */
   forwardedParameter?(typeAsWritten: string): string | null;
   /**
+   * Whether a parameter type, as written, takes a function (Swift `() -> Void`): where labels bind, a trailing closure fills such
+   * a parameter before a later one. Unset: a parameter with a default always gives way to the one after it.
+   */
+  isFunctionType?(type: string): boolean;
+  /**
    * The class a super call's head names as where the member lookup starts (`super(Club, self)` → `Club`), or null where it names
    * none (`super()`): the walk starts at the bases of that class, not the caller's. Unset: a super call starts at the caller's class.
    */
