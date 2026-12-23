@@ -8,7 +8,7 @@ import type { Confidence, FileAnalysis, ImportInfo, ProjectAnalysis, SymbolLink 
 import { GIT_SAFE_DIFF, execGit } from "./git-safe.js";
 import { dependentsOf, importersOf } from "./importers.js";
 import { manifestFor } from "../extractors/registry.js";
-import { functionIds } from "./owner-paths.js";
+import { bareSymbol, functionIds } from "./owner-paths.js";
 import { stateNode, usageGate } from "./symbol-graph.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
@@ -867,7 +867,11 @@ export function signatureChanges(
           const now = after_.get(o.file);
           if (!now) return true;
           const theirs = now.get(o.symbol);
-          return !!theirs && shape(theirs) === shape(sig);
+          if (theirs) return shape(theirs) === shape(sig);
+          // An overload's id follows its siblings (`Referee.blow(int)` is `Referee.blow` once it is alone): the method may
+          // stand under an id the change made.
+          const was = before_.get(o.file);
+          return [...now].some(([id, s2]) => !was?.has(id) && bareSymbol(id) === bareSymbol(o.symbol) && shape(s2) === shape(sig));
         });
         return rows.length ? { staleOverrides: rows.map((o) => ({ file: o.file, symbol: o.symbol, line: o.line })) } : {};
       };

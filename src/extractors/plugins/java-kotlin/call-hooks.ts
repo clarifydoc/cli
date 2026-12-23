@@ -207,6 +207,7 @@ function narrowedReceiver(node: Node): { type: string } | null {
 export const javaCallHooks: CallExtractionHooks = {
   // No default parameters: a call's argument count must fit a declared method.
   strictArity: true,
+  noTypeAliases: true,
   callNodeTypes: new Set(["method_invocation", "object_creation_expression", "explicit_constructor_invocation"]),
   nestedScopeTypes: JAVA_NESTED_SCOPE_TYPES,
   // A lambda passed as an argument (`orders.forEach(o -> repo.save(o))`,

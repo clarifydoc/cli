@@ -85,9 +85,7 @@ export function implementingOverloads(
   };
   const pairsOf = (r: Requirement, c: FunctionInfo, bound: Bindings = {}): number[] => pairScores(sideOf(r, ifaceNames), sideOf(c, implNames), implNames, bound);
   const scoreOf = (r: Requirement, c: FunctionInfo, bound: Bindings): number => typeScore(pairsOf(r, c, bound));
-  const readBindings = (types: Readonly<Record<string, string>>): Bindings =>
-    Object.fromEntries(Object.entries(types).map(([name, type]) => [name, { spelled: spelled(type), key: keyOf(type) }]));
-  const closed = req.typeArguments?.length ? req.typeArguments.map((args) => readBindings({ ...req.bindings, ...args })) : [readBindings(req.bindings ?? {})];
+  const closed = req.typeArguments?.length ? req.typeArguments.map((args) => readBindings({ ...req.bindings, ...args }, keyOf)) : [readBindings(req.bindings ?? {}, keyOf)];
   const sameArity = (c: FunctionInfo): boolean => typeParameterCount(c) === typeParameterCount(iface);
   // A class declaring one overload of the name keeps it unless the labels or another method rule it out; of several, the
   // ones left are compared below.
@@ -213,6 +211,23 @@ export function statesParametersOf(
 }
 
 /**
+ * Whether an implementation's method takes a requirement's arguments as far as the types tell: its labels where labels
+ * bind, its number of arguments, and no pair of stated types keyed apart. A type parameter on either side takes any.
+ */
+export function fitsRequirement(
+  requirement: Requirement,
+  requirementTypeParams: readonly string[],
+  body: FunctionInfo,
+  bodyTypeParams: readonly string[],
+  typeKey: ((t: string) => string) | undefined,
+  { labelsBind, bindings }: Pick<RequirementContext, "labelsBind" | "bindings"> = {},
+): boolean {
+  if (!mayBeDefaultOf(requirement, body, undefined, labelsBind)) return false;
+  const keyOf = typeKey ?? bareType;
+  return !pairScores(readParams(requirement, requirementTypeParams, keyOf), readParams(body, bodyTypeParams, keyOf), bodyTypeParams, readBindings(bindings ?? {}, keyOf)).includes(-1);
+}
+
+/**
  * Whether a body in another part of the requirement's type (a protocol extension) may be the default a call of the
  * requirement runs: it takes the requirement's arguments, under its labels where labels bind, no function type at a
  * position takes another number of parameters (`((T) -> Void)?` is no default for `(() -> Void)?`), and no value type stands
@@ -263,6 +278,9 @@ function readParams(r: Requirement, outer: readonly string[], keyOf: (t: string)
 
 /** Placeholder → the type it is bound to. */
 type Bindings = Readonly<Record<string, { spelled: string; key: string }>>;
+
+const readBindings = (types: Readonly<Record<string, string>>, keyOf: (t: string) => string): Bindings =>
+  Object.fromEntries(Object.entries(types).map(([name, type]) => [name, { spelled: spelled(type), key: keyOf(type) }]));
 
 const typeParameterCount = (r: Requirement): number => r.typeParameterNames?.length ?? 0;
 

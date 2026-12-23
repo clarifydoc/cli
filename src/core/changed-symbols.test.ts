@@ -285,6 +285,20 @@ describe("what a signature change leaves broken besides its callers", () => {
     expect(signatureChanges(before, half, [], { overrides })[0]!.staleOverrides?.map((o) => o.symbol)).toEqual(["SportsCar.start", "Truck.start"]);
   });
 
+  it("finds an override whose id the change respelled by removing its other overload", async () => {
+    const { signatureChanges } = await import("./changed-symbols.js");
+    const cls = (name: string, methods: unknown[]) => ({ language: "java", functions: [], classes: [{ name, line: 1, endLine: 20, methods }] }) as never;
+    const [seconds, reason]: [Array<[string, string]>, Array<[string, string]>] = [[["seconds", "int"]], [["reason", "String"]]];
+    const overrides = new Map([["Whistle.java::Whistle.blow", [{ file: "Referee.java", symbol: "Referee.blow(int)", line: 3 }]]]);
+    const before = new Map([["Whistle.java", cls("Whistle", [typed("blow", 2, seconds)])], ["Referee.java", cls("Referee", [typed("blow", 3, seconds), typed("blow", 8, reason)])]]);
+    const change = (left: Array<[string, string]>) => signatureChanges(before, new Map([
+      ["Whistle.java", cls("Whistle", [typed("blow", 2, [["seconds", "long"]])])], ["Referee.java", cls("Referee", [typed("blow", 3, left)])],
+    ]), [], { overrides })[0];
+    expect(change(seconds)).toMatchObject({ symbol: "Whistle.blow", breaking: true, staleOverrides: [{ symbol: "Referee.blow(int)" }] });
+    // The other overload is what is left: the override is gone.
+    expect(change(reason)!.staleOverrides).toBeUndefined();
+  });
+
   it("parses an extension-less script by its #! line, where discovery would read one", async () => {
     const { mkdtemp, mkdir, writeFile, rm } = await import("fs/promises");
     const { tmpdir } = await import("os");

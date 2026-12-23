@@ -26,6 +26,8 @@ describe("overrides", () => {
     await file("src/car.ts", 'import { Vehicle } from "./vehicle";\nexport class Car implements Vehicle {\n  start(gear: number): void {}\n  honk(): void {}\n}\n');
     await file("src/sports-car.ts", 'import { Car } from "./car";\nexport class SportsCar extends Car {\n  start(gear: number): void {}\n}\n');
     await file("src/truck.ts", 'import { Car } from "./car";\nexport class Truck extends Car {\n  start(gear: number): void {}\n}\n');
+    await file("src/whistle.java", "public interface Whistle {\n  void blow(int seconds);\n  void blow(String reason);\n}\n");
+    await file("src/referee.java", "public class Referee implements Whistle {\n  public void blow(String reason) {}\n  public void blow(int seconds) {}\n}\n");
     git("init", "-q");
     git("add", ".");
     git("commit", "-q", "-m", "garage");
@@ -45,6 +47,12 @@ describe("overrides", () => {
     expect(text).toContain("# Overrides — Car.start() src/car.ts:3");
     expect(text).toMatch(/## Overrides or implements \(1\)\n- Vehicle\.start\(\) src\/vehicle\.ts:2 \(abstract\)/);
     expect(text).toMatch(/## Overridden below by \(2\)\n- SportsCar\.start\(\) src\/sports-car\.ts:3\n- Truck\.start\(\) src\/truck\.ts:3/);
+  });
+
+  it("names the overload that answers the asked one, by its parameter types and line", async () => {
+    const text = await call("clarifydoc_trace", { symbol: "Whistle.blow(int)", direction: "overrides" });
+    expect(text).toContain("# Overrides — Whistle.blow(int) src/whistle.java:2");
+    expect(text).toMatch(/## Overridden below by \(1\)\n- Referee\.blow\(int\) src\/referee\.java:3/);
   });
 
   it("lists a class's bases and subclasses", async () => {

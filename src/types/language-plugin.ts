@@ -1621,6 +1621,11 @@ export interface CallExtractionHooks {
    */
   noOverloads?: boolean;
   /**
+   * The language gives no type a second name (Java: no alias, no renaming import): two types keyed apart
+   * (`overloadTypeKey`) are two types, never one spelled in two ways.
+   */
+  noTypeAliases?: boolean;
+  /**
    * A call must match a declared arity — no default parameters, varargs as written (Java): a call fitting
    * no definition of the name (`format()` beside `format(int level, String... args)`) is linked to none.
    */
