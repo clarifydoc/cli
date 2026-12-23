@@ -295,3 +295,19 @@ export function arrowAt(part: string): number {
   }
   return -1;
 }
+
+/** One replacement in a text: `del` characters from offset `at` give way to `text`. */
+export interface TextEdit { at: number; del: number; text: string }
+
+/** `text` with `edits` made, sorted by offset; one that starts inside the edit before it is left out. */
+export function applyTextEdits(text: string, edits: readonly TextEdit[]): string {
+  const out: string[] = [];
+  let from = 0;
+  for (const edit of edits) {
+    if (edit.at < from) continue;
+    out.push(text.slice(from, edit.at), edit.text);
+    from = edit.at + edit.del;
+  }
+  out.push(text.slice(from));
+  return out.join("");
+}

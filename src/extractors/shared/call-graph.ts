@@ -513,11 +513,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   const rows = new Map<string, CallInfo>();
   const folded = new Map<string, CallInfo>();
   const held: HeldCall[] = [];
-  /** By dedupe key, the row of a reference written without arguments, where the plugin says what references are handed. */
-  const references = hooks.handedArguments ? new Map<string, CallInfo>() : null;
+  /** Where the plugin says what references are handed: the later uses of a reference written without arguments, and the later calls handing on a variable, whose type may differ from call to call. */
   const repeated: RepeatedReference[] = [];
-  /** By dedupe key, the row of a call handing on a variable, whose type may differ from call to call. */
-  const variableCalls = references ? new Map<string, CallInfo>() : null;
   const repeatedCalls: RepeatedReference[] = [];
   for (const c of candidates) {
     // A name handed on that the scope binds (a parameter, a local, `props` in `props.onSave`)
@@ -549,12 +546,12 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
     if (seen.has(seenKey) || seen.has(site)) {
-      const row = seen.has(site) ? undefined : rows.get(seenKey);
-      if (row) folded.set(`${c.line}:${c.column}`, row);
-      const first = seen.has(site) ? undefined : references?.get(seenKey);
-      if (first) repeated.push({ first, line: c.line, column: c.column });
-      const call = seen.has(site) ? undefined : variableCalls?.get(seenKey);
-      if (call) repeatedCalls.push({ first: call, line: c.line, column: c.column });
+      const first = seen.has(site) ? undefined : rows.get(seenKey);
+      if (!first) continue;
+      folded.set(`${c.line}:${c.column}`, first);
+      if (!hooks.handedArguments) continue;
+      if (first.argCount === undefined && (!first.passed || first.passed === "argument")) repeated.push({ first, line: c.line, column: c.column });
+      if (first.argKinds?.some((k) => k.startsWith("@"))) repeatedCalls.push({ first, line: c.line, column: c.column });
       continue;
     }
     seen.add(site);
@@ -597,8 +594,6 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     seen.add(seenKey);
     rows.set(seenKey, call);
     results.push(call);
-    if (variableCalls && c.argKinds?.some((k) => k.startsWith("@"))) variableCalls.set(seenKey, call);
-    if (references && call.argCount === undefined && (!c.passed || c.passed === "argument")) references.set(seenKey, call);
   }
   if (held.length > 0) HELD_NOISE_CALLS.set(results, held);
   // A name the body also invokes is a call; handing it on (or reading it) as well adds nothing — except as a

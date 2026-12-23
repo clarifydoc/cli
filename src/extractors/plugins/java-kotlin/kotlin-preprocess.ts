@@ -1,3 +1,5 @@
+import { applyTextEdits, type TextEdit } from "../shared/text-scan.js";
+
 /**
  * Work around a tree-sitter-kotlin (0.3.8) misparse before the file is
  * parsed (`meta.preprocess`).
@@ -50,14 +52,6 @@ function continues(last: string, beforeLast: string): boolean {
   return CONTINUES.has(last) || (last === ">" && beforeLast === "-");
 }
 
-interface Edit {
-  /** Offset in the original source. */
-  at: number;
-  /** Characters of the original replaced. */
-  del: number;
-  text: string;
-}
-
 /**
  * The patched source, or null when nothing needed patching.
  */
@@ -65,7 +59,7 @@ export function terminateAnnotatedDeclarations(src: string): string | null {
   // Cheap gate: a column-0 (top-level) annotation.
   if (!/^@(?!file:)/m.test(src)) return null;
 
-  const edits: Edit[] = [];
+  const edits: TextEdit[] = [];
   const n = src.length;
   let depth = 0;
   let i = 0;
@@ -111,13 +105,7 @@ export function terminateAnnotatedDeclarations(src: string): string | null {
     i++;
   }
   if (edits.length === 0) return null;
-  let out = "";
-  let from = 0;
-  for (const e of edits) {
-    out += src.slice(from, e.at) + e.text;
-    from = e.at + e.del;
-  }
-  out += src.slice(from);
+  const out = applyTextEdits(src, edits);
   return out === src ? null : out;
 }
 
@@ -156,7 +144,7 @@ const CONSTRUCTOR_MODIFIERS: ReadonlySet<string> = new Set(["public", "private",
 export function joinWrappedConstructors(src: string): string | null {
   // Cheap gate: a `constructor(` that starts its line (after annotations / modifiers at most).
   if (!src.includes("constructor") || !/^[ \t]*(?:[@\w][^\n]*[ \t])?constructor[ \t]*\(/m.test(src)) return null;
-  const edits: Edit[] = [];
+  const edits: TextEdit[] = [];
   const n = src.length;
   let i = 0;
   while (i < n) {
@@ -174,18 +162,12 @@ export function joinWrappedConstructors(src: string): string | null {
     i++;
   }
   if (edits.length === 0) return null;
-  let out = "";
-  let from = 0;
-  for (const e of edits) {
-    out += src.slice(from, e.at) + e.text;
-    from = e.at + e.del;
-  }
-  out += src.slice(from);
+  const out = applyTextEdits(src, edits);
   return out === src ? null : out;
 }
 
 /** The edit joining a wrapped primary constructor onto the `class` keyword's line at `keyword`; null when there is none. */
-function wrappedConstructorAt(src: string, keyword: number): Edit | null {
+function wrappedConstructorAt(src: string, keyword: number): TextEdit | null {
   let j = skipTrivia(src, keyword + 5);
   if (j < 0) return null;
   const name = wordAt(src, j);
@@ -270,8 +252,8 @@ function declarationAt(src: string, at: number): { keyword: number; annotated: b
  * declaration right before the run. A run with a line break inside a string
  * literal keeps its layout (only the `;` is added).
  */
-function joinRun(src: string, start: number, keyword: number, terminate: boolean): Edit {
-  const keepLayout: Edit = { at: start, del: 0, text: terminate ? ";" : "" };
+function joinRun(src: string, start: number, keyword: number, terminate: boolean): TextEdit {
+  const keepLayout: TextEdit = { at: start, del: 0, text: terminate ? ";" : "" };
   let breaks = 0;
   let joined = "";
   let gap = false;

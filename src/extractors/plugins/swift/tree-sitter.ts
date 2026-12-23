@@ -219,16 +219,23 @@ function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trai
 
 /**
  * What a callee or its receiver is applied to: the grammar binds `+`, `-`, `*`, `/` and `%` before the call after them, so
- * `total + bay.width()` reads as a call of `total + bay.width`; the call is the last operand's.
+ * `total + bay.width()` reads as a call of `total + bay.width`; the call is the last operand's. Null for an implicit member
+ * behind an operator (`offset + .init(x: 1)`): its type is stated nowhere here.
  */
-function lastOperand(node: TSNode): TSNode {
+function lastOperand(node: TSNode): TSNode | null {
   let at = node;
   while (at.type === "additive_expression" || at.type === "multiplicative_expression") {
     const operand = at.childForFieldName("rhs");
     if (!operand) break;
     at = operand;
   }
-  return at;
+  return at !== node && isImplicitMember(at) ? null : at;
+}
+
+/** What a call calls ({@link lastOperand}). */
+function calleeOf(call: TSNode): TSNode | null {
+  const written = call.namedChild(0);
+  return written && lastOperand(written);
 }
 
 /** `.init`, `.large`: a member of the type the context expects. */
@@ -286,9 +293,8 @@ function stepsOf(node: TSNode): CalleeStep[] {
     }
     case "additive_expression":
     case "multiplicative_expression": {
-      // The type of `offset + .init(x: 1)` is stated nowhere here.
       const operand = lastOperand(node);
-      return isImplicitMember(operand) || operand === node ? [{ kind: "other", bare: false }] : stepsOf(operand);
+      return operand && operand !== node ? stepsOf(operand) : [{ kind: "other", bare: false }];
     }
     default:
       // `Self.registry.remove(` reads the class's own static member, as `self.` reads an instance one.
@@ -419,8 +425,8 @@ function trailsAfterEffects(node: TSNode): Trailing {
 
 function calleeName(node: TSNode, text: string): PatternCallName | null {
   const suffix = suffixOf(node);
-  const callee = node.namedChild(0) && lastOperand(node.namedChild(0)!);
-  if (!suffix || !callee || suffix.subscript || (callee.id !== node.namedChild(0)!.id && isImplicitMember(callee))) return null;
+  const callee = calleeOf(node);
+  if (!suffix || !callee || suffix.subscript) return null;
   // A container lookup a DI pattern names, read off the callee's own text.
   const source = `${text.slice(callee.startIndex, suffix.args?.startIndex ?? callee.endIndex)}(`;
   const container = patternNamedCall(source, swiftDiCallPatterns, callee.startPosition.row + 1, callee.startPosition.column);
@@ -445,8 +451,8 @@ function onConstruction(callee: TSNode): boolean {
   const made = target && lastOperand(target);
   if (made?.type === "constructor_expression") return true;
   if (made?.type !== "call_expression" || suffixOf(made)?.subscript) return false;
-  const type = lastOperand(made.namedChild(0)!);
-  return (type.type === "simple_identifier" || type.type === "navigation_expression") && /^(?:[A-Z]\w*\.)*[A-Z]\w*$/.test(type.text);
+  const type = calleeOf(made);
+  return (type?.type === "simple_identifier" || type?.type === "navigation_expression") && /^(?:[A-Z]\w*\.)*[A-Z]\w*$/.test(type.text);
 }
 
 /**

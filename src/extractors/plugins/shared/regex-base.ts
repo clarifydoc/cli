@@ -95,7 +95,7 @@ export interface CallPattern {
    * written as a string (`resolve(Repo.self, name: "mem")`), and `following` the text after it, for an argument list
    * that goes on past the line.
    */
-  buildName: (m: RegExpExecArray, rawLine?: string, following?: FollowingText) => { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; args?: CallArguments; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; selfMember?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
+  buildName: (m: RegExpExecArray, rawLine?: string, following?: FollowingText) => ReceiverFacts & { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; key?: string };
   /**
    * Skip a line that continues the statement above it: the previous line
    * (strings blanked, comment dropped) matches this. For a pattern anchored
@@ -124,11 +124,12 @@ export interface CallPattern {
   baselineArguments?: (rawLine: string, from: number, following?: FollowingText) => CallArguments | null;
   /**
    * What any call the scan reads passes, where the pattern or `baselineArguments` states nothing: `lines` are the scan's own,
-   * the call's `(` ends at column `from` of line `row`, and its list may close on a later line. Null states nothing. Not
-   * asked for a bare name behind a receiver the scan could not read (`.kick(` opening a line, `rows[i]->kick(`): what it
-   * passes would pick, for certain, an overload of a namesake.
+   * the call's `(` ends at column `from` of line `row`, and its list may close on a later line. Null states nothing.
+   * `before`, given for a bare name the baseline read, is the end of the text before the name: behind a receiver the scan
+   * could not read (`.kick(` opening a line, `rows[i]->kick(`), what the call passes would pick, for certain, an overload of
+   * a namesake, so the language states nothing there.
    */
-  argumentsAt?: (lines: readonly string[], row: number, from: number) => CallArguments | null;
+  argumentsAt?: (lines: readonly string[], row: number, from: number, before?: string) => CallArguments | null;
 }
 
 /** Additional property detector for class bodies. */
@@ -1148,6 +1149,9 @@ export function extractParamsFromDeclaration(
   return [];
 }
 
+/** What stands between a declared name and its parameters, up to the `(`: the `]` of VB's `[name](`, blanks. */
+const LIST_AFTER_NAME = /\]?\s*\(/y;
+
 /** The parameters of the list `extractParamsFromDeclaration` finds at `lines[i]`; null for one still open after `maxLines` lines. */
 function readParamList(lines: string[], i: number, name: string | null, parseParam: ParamParser, groups: boolean, maxLines: number): ParamInfo[] | null {
   const first = lines[i]!;
@@ -1156,8 +1160,11 @@ function readParamList(lines: string[], i: number, name: string | null, parsePar
     // `name(`, `name (`, VB `[name](`, Perl `name :Path(...)` (attributes carry
     // parens too — take the paren right after the name only).
     // It ends the match: a name may hold parentheses of its own (C++ `operator()(int a)`).
-    const named = new RegExp(`(?:^|[^\\w])\\[?${escapeRegex(name)}\\]?\\s*\\(`).exec(first);
-    if (named) start = named.index + named[0].length - 1;
+    for (let at = first.indexOf(name); at >= 0 && start < 0; at = first.indexOf(name, at + 1)) {
+      if (at > 0 && /\w/.test(first[at - 1]!)) continue;
+      LIST_AFTER_NAME.lastIndex = at + name.length;
+      if (LIST_AFTER_NAME.test(first)) start = LIST_AFTER_NAME.lastIndex - 1;
+    }
   }
   if (start < 0) {
     start = first.indexOf("(");
@@ -1720,8 +1727,8 @@ export function extractCallsFromBody(
       // parsers name it: no cut.
       const ownHead = /(?:^|[^\w$.])(?:self|this|Self)\s*\.$/.test(line.slice(0, m.index));
       const cut = name.includes(".") && m.index > 0 && line[m.index - 1] === "." && !ownHead;
-      const receiverUnread = !name.includes(".") && /(?:\.|->|>::)\s*$/.test(line.slice(Math.max(0, m.index - 8), m.index));
-      const args = baselineArguments?.(raw, m.index + m[0].length, following) ?? (receiverUnread ? undefined : argumentsAt?.(lines, i, m.index + m[0].length + offset));
+      const args = baselineArguments?.(raw, m.index + m[0].length, following)
+        ?? argumentsAt?.(lines, i, m.index + m[0].length + offset, name.includes(".") ? undefined : line.slice(Math.max(0, m.index - 8), m.index));
       add(name, shortName, i + 1, m.index + offset, cut || args ? { ...(cut ? { receiverCut: true } : {}), ...(args ? { args } : {}) } : undefined);
     }
   };

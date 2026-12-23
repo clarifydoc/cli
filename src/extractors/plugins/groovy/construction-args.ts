@@ -20,8 +20,8 @@ const CONSTRUCTION = /^new\s+(?:[A-Za-z_]\w*\.)*([A-Z]\w*)\s*\(/;
 /** How much text after a construction's `)` is read for the chain that goes on from it. */
 const TAIL_SPAN = 400;
 
-/** What a text says after the construction it opens with; `cut` when more follows than was read. */
-interface ConstructionTail { name: string; head: string; rest: string; cut: boolean }
+/** What a text says after the construction it opens with: `rest` null when its list has no readable end, `cut` when more follows than was read. */
+interface ConstructionTail { name: string; head: string; rest: string | null; cut: boolean }
 
 /** A text without its `//` comments and the lines that hold only a comment: a chain goes on past them. */
 function withoutComments(text: string): string {
@@ -29,12 +29,12 @@ function withoutComments(text: string): string {
   return text.split("\n").filter((line, i) => i === 0 || !/^\s*(?:\/\/|\/\*[^*]*\*\/\s*$)/.test(line)).map((line) => line.replace(/(?:^|\s)\/\/.*$/, "")).join("\n");
 }
 
-/** The construction a text opens with and the text after its `)`, comments left out; null when it opens with none, `"unread"` when its list has no readable end. */
-function constructionTail(init: string, following?: FollowingText): ConstructionTail | "unread" | null {
+/** The construction a text opens with and the text after its `)`, comments left out; null when it opens with none. */
+function constructionTail(init: string, following?: FollowingText): ConstructionTail | null {
   const m = CONSTRUCTION.exec(init);
   if (!m) return null;
   const list = argumentList(init, m[0].length, following);
-  if (!list) return "unread";
+  if (!list) return { name: m[1]!, head: m[0], rest: null, cut: false };
   const rest = (init.slice(m[0].length) + (following?.(list.end + TAIL_SPAN) ?? "")).slice(list.end);
   return { name: m[1]!, head: m[0], rest: withoutComments(rest), cut: !!following && rest.length >= TAIL_SPAN };
 }
@@ -46,8 +46,9 @@ function constructionTail(init: string, following?: FollowingText): Construction
  */
 export function constructedClass(init: string, following?: FollowingText): string | null {
   const made = constructionTail(init, following);
-  if (made === "unread") return following ? CONSTRUCTION.exec(init)![1]! : null;
-  return made && /^[ \t]*(?:\{|;|\/\/|\/\*|\n|$)/.test(made.rest) && !/^\s*\??\./.test(made.rest) ? made.name : null;
+  if (!made) return null;
+  if (made.rest === null) return following ? made.name : null;
+  return /^[ \t]*(?:\{|;|\/\/|\/\*|\n|$)/.test(made.rest) && !/^\s*\??\./.test(made.rest) ? made.name : null;
 }
 
 /** A text over several lines as one: a line that opens with `.` or `?.` goes on from the one before it, any other after a space. */
@@ -103,7 +104,7 @@ function closureKind(from: string): string {
  */
 export function constructedChain(init: string, following?: FollowingText): string | null {
   const made = constructionTail(init, following);
-  if (!made || made === "unread") return null;
+  if (!made || made.rest === null) return null;
   const lines = made.rest.split("\n");
   // The statement goes on over the lines that open with `.`; a blank line or any other ends it.
   let end = 1;

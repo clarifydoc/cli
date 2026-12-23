@@ -4,6 +4,7 @@ import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit,
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
 import { buildDecoratorLinks } from "./decorator-links.js";
+import { functionsOf } from "./route-liveness.js";
 import { routeSymbolName } from "./route-symbol.js";
 import { codeTwinsIndex, isJoinableRoute, normalizeRoutePath, type TwinRoute } from "./route-linker.js";
 import {
@@ -2630,17 +2631,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const call = all.length > 0 ? ownCall(link) : undefined;
     if (!call) return all;
     const second = secondReading(link, call);
-    const atColumn = (c: CallInfo): Site | undefined => (c.column === undefined ? undefined : all.find((s) => s.columns.includes(c.column)));
+    const atColumn = (sites: readonly Site[]): Site | undefined => (call.column === undefined ? undefined : sites.find((s) => s.columns.includes(call.column)));
     if (call.argCount === undefined) {
       if (second) return all;
       if (call.handed) return [];
-      const counted = atColumn(call);
+      const counted = atColumn(all);
       if (counted) return [counted];
       return !call.read && callsOf(link.sourceFile)?.uncountedCallsTie ? [] : all;
     }
-    const exact = call.argCountApproximate && call.column !== undefined ? all.find((s) => !s.call.argCountApproximate && s.columns.includes(call.column)) : undefined;
+    const exact = call.argCountApproximate ? atColumn(all.filter((s) => !s.call.argCountApproximate)) : undefined;
     if (exact) return [exact];
-    const own = second ? (atColumn(call) ?? all.find((s) => passesAlike(s.call, call))) : siteOfCall.get(call);
+    const own = second ? (atColumn(all) ?? all.find((s) => passesAlike(s.call, call))) : siteOfCall.get(call);
     return own ? [own] : all;
   };
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
@@ -4258,29 +4259,26 @@ const TEMPLATE_CALL_HEAD = /^((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*\(/;
 /**
  * The project free function a call `Name<args>(…)` (a `localTypes[].calledAs`) names, looked up as the compiler does from
  * the caller ({@link functionThroughNamespace}): a qualified name from the caller's namespace outwards, a bare one in the
- * caller's namespaces, its using-directives or the one using-declaration of the name. Null where no function of the
- * caller's language answers it.
+ * caller's namespaces, its using-directives or the one using-declaration of the name, as the overloads that take the
+ * call's count declare it ({@link overloadsTakingCount}). Null where no function of the caller's language answers it.
  */
 function calledTemplateFunction(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, text: string): { file: string; def: SymbolDef } | null {
   const m = TEMPLATE_CALL_HEAD.exec(text);
   if (!m) return null;
   const path = m[1]!.replace(/\s+/g, "").slice(0, -2);
   const leaf = m[2]!;
-  const argCount = writtenArgCount(ctx, analysis, sourceSymbol, leaf, calledAsArguments(text));
-  return functionThroughNamespace(ctx, analysis, sourceSymbol, { line: ctx.callAt?.line ?? 0, argCount }, leaf, path || null);
-}
-
-/** What a `localTypes[].calledAs` writes between the parentheses of its call. */
-function calledAsArguments(text: string): string | undefined {
-  const open = text.indexOf("(");
-  return open >= 0 && text.endsWith(")") ? text.slice(open + 1, -1) : undefined;
+  const args = text.endsWith(")") ? text.slice(m[0].length, -1) : undefined;
+  const argCount = writtenArgCount(ctx, analysis, sourceSymbol, leaf, args);
+  const hit = functionThroughNamespace(ctx, analysis, sourceSymbol, { line: ctx.callAt?.line ?? 0, argCount }, leaf, path || null);
+  return hit && { file: hit.file, def: overloadsTakingCount(ctx, analysis, sourceSymbol, hit, args) };
 }
 
 /**
  * How many arguments the caller passes a function it calls by `name` (bare, or through a namespace path): the count its
  * calls of the name share, or, where they pass different counts, the one of them the call's own text shows (`args`, the
  * text between its parentheses, which some readings leave out). Undefined where a call states no exact count, or where
- * the text shows a count none of them passes.
+ * the text shows a count none of them passes. It reads the calls by name and text alone, not by the line of the chain being
+ * linked ({@link callsOnChainLine}).
  */
 function writtenArgCount(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string, args: string | undefined): number | undefined {
   const written = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.filter((c) => c.name === name || receiverNamespace(c, name) !== undefined);
@@ -9750,14 +9748,14 @@ function rowOfHeldCall(rows: ReadonlyMap<string, readonly CallInfo[]>, name: str
 
 /**
  * The links of the calls the lambdas in the value-flow facts make (`HeldCallSite`), for the solver to take the overload each
- * reaches: `copies` go through the overload pick with their call rows known, `settle` is told which ones it kept, and
- * `targetsOf` then answers for a seed. A call whose every link the pick refused reaches nothing; one with no link says nothing.
+ * reaches: `copies` go through the overload pick with their call rows known, and `targetsOf` then answers for a seed, by the
+ * copies the pick kept and those it chose an overload for. A call whose every link the pick refused reaches nothing; one with no link says nothing.
  */
 function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
   const rowsOf = new Map<ValueFlowFact, CallInfo[]>();
   const linksOf = new Map<CallInfo, SymbolLink[]>();
   for (const a of ctx.analyses) {
-    for (const fn of [...a.functions, ...a.classes.flatMap((c) => c.methods)]) {
+    for (const fn of functionsOf(a)) {
       const seeds = fn.valueFlow?.flatMap((f) => (f.kind === "seed" && f.calls ? [f] : [])) ?? [];
       if (seeds.length === 0) continue;
       const placed = new Map<string, CallInfo[]>();
@@ -9785,12 +9783,9 @@ function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
       copies.push(copy);
     }
   }
-  let kept: ReadonlySet<SymbolLink> | null = null;
-  let overloaded: ReadonlySet<SymbolLink> = new Set();
   return {
     copies,
-    settle(left: ReadonlySet<SymbolLink>, chosen: ReadonlySet<SymbolLink>): void { kept = left; overloaded = chosen; },
-    targetsOf(seed: SeedFact, target: { file: string; symbol: string; line: number }): HeldTarget[] | undefined {
+    targetsOf(seed: SeedFact, target: { file: string; symbol: string; line: number }, kept: ReadonlySet<SymbolLink>, overloaded: ReadonlySet<SymbolLink>): HeldTarget[] | undefined {
       const out = new Map<string, HeldTarget>();
       let known = false;
       for (const row of rowsOf.get(seed) ?? []) {
@@ -9800,7 +9795,7 @@ function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
         if (own.length === 0) continue;
         known = true;
         // A call left with several overloads rests on one of them.
-        const reached = own.filter((l) => !kept || kept.has(l));
+        const reached = own.filter((l) => kept.has(l));
         const l = reached.find((x) => x.targetFile === target.file && x.targetLine === target.line) ?? reached[0];
         if (!l) continue;
         const tied = l.overloadsFit !== undefined || reached.some((x) => x.targetFile !== l.targetFile || x.targetLine !== l.targetLine);
@@ -9848,6 +9843,8 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
   }
   let picked: readonly SymbolLink[] = links;
   const heldCalls = heldCallLinks(links, ctx);
+  let kept: ReadonlySet<SymbolLink> = new Set();
+  let overloaded: ReadonlySet<SymbolLink> = new Set();
   if (overloadedTargets.size > 0 || heldCalls.copies.length > 0) {
     const copies: SymbolLink[] = [];
     picked = links.map((l) => {
@@ -9857,15 +9854,15 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       return copy;
     });
     for (const l of heldCalls.copies) copies.push(l);
-    const chosen = pickOverloads(copies, ctx.analyses, analysisAt, ctx);
-    for (const l of chosen) markOverloadLink(l);
-    heldCalls.settle(new Set(copies), chosen);
+    overloaded = pickOverloads(copies, ctx.analyses, analysisAt, ctx);
+    for (const l of overloaded) markOverloadLink(l);
+    kept = new Set(copies);
   }
   return solveValueFlow({
     analyses: ctx.analyses,
     twins: ctx.lineTwins,
     links: picked,
-    heldCallTargets: heldCalls.targetsOf,
+    heldCallTargets: (seed, target) => heldCalls.targetsOf(seed, target, kept, overloaded),
     resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
       if (!analysis) return null;
@@ -12342,12 +12339,11 @@ function resolveCallToDefinitionBody(
   if (!def && isQualified && !call.name.includes("(") && pluginFor(analysis.language as Language)?.nestedTypePaths) {
     // `new Table::Iterator(3)`, read as `Table.Iterator`: the class nested in `Table`, constructed.
     let path = dealias(ctx, parts.join("::"), sourceFile);
+    // `Sizes.Badge(…)` in a class that nests `Sizes`: read from there first.
+    const nested = nestedHeadPath(ctx, sourceFile, sourceSymbol, parts);
+    if (nested && ctx.classFiles.has(nested.path)) path = nested.path;
     // Where the path is written with a dot a module may lead it (`Club.League.Table`): the longest tail some class is declared at.
     if (pluginFor(analysis.language as Language)?.nestedTypeSeparator === ".") {
-      // `Sizes.Badge(…)` in a class that nests `Sizes`: read from there first.
-      const head = nestedTypeRef(ctx, sourceSymbol.split(".")[0]!, parts[0]!, sourceFile, false);
-      const fromHead = head ? [head.typeName, ...parts.slice(1)].join("::") : "";
-      if (ctx.classFiles.has(fromHead)) path = fromHead;
       while (!ctx.classFiles.has(path) && path.includes("::")) path = path.slice(path.indexOf("::") + 2);
     }
     const ref = ctx.classFiles.has(path) ? typeRefFor(ctx, path, sourceFile, analysis.projectId) : null;
@@ -16411,8 +16407,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, consumer)) ?? null };
   // Only the call this head writes: the one on the line of the chain being linked (a plain `next(it)` beside it is another call).
-  const site = ctx.chainSite;
-  const atLine = site && site.file === sourceFile && site.symbol === sourceSymbol ? written.filter((c) => c.line === site.line) : [];
+  const atLine = callsOnChainLine(ctx, sourceFile, sourceSymbol, written);
   const own = atLine.length > 0 ? atLine : written;
   return own.some((call) => call.argKinds!.some((arg, i) => {
     const param = params[i];
@@ -16420,6 +16415,12 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
     const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile)) : arg;
     return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
   }));
+}
+
+/** Of the calls `written` in the caller, those on the line of the chain being linked (`LinkContext.chainSite`); empty where the chain is another caller's. */
+function callsOnChainLine(ctx: LinkContext, sourceFile: string, sourceSymbol: string, written: readonly CallInfo[]): readonly CallInfo[] {
+  const site = ctx.chainSite;
+  return site && site.file === sourceFile && site.symbol === sourceSymbol ? written.filter((c) => c.line === site.line) : [];
 }
 
 /** How many of a file's functions carry the name, counted once per file. */
@@ -16595,8 +16596,7 @@ function linkedHeadDef(ctx: LinkContext, analysis: FileAnalysis, sourceFile: str
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const written = callable?.calls.filter((c) => c.name === name && (c.kind === "internal" || c.kind === "cross-file"));
   if (!callable || !written?.length) return undefined;
-  const site = ctx.chainSite;
-  const atLine = site && site.file === sourceFile && site.symbol === sourceSymbol ? written.filter((c) => c.line === site.line) : [];
+  const atLine = callsOnChainLine(ctx, sourceFile, sourceSymbol, written);
   const guard = `${sourceFile}\0${sourceSymbol}\0${name}()`;
   if (resolvingPackageCalls.has(guard)) return undefined;
   const memoKey = `${guard}\0${atLine.length > 0 ? atLine[0].line : ""}`;
@@ -17957,8 +17957,7 @@ function scopedNameUncached(
   // where that types nothing, the type as written (a value of no project class).
   if (local?.calledAs && !local.qualifier && calledTemplateLocal(ctx, analysis, sourceSymbol, local) && callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).length === 1) {
     const fn = calledTemplateFunction(ctx, analysis, sourceSymbol, local.calledAs);
-    const returned = fn && overloadsTakingCount(ctx, analysis, sourceSymbol, fn, calledAsArguments(local.calledAs));
-    const result = (fn && returned ? returnedPoint(ctx, instanceReturn(returned), fn.file, { typeName: "", typeFile: null, consumer }) : null)
+    const result = (fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }) : null)
       ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.calledAs }, depth);
     if (result) return result;
   }
@@ -18860,21 +18859,29 @@ function nestedTypeRef(
 }
 
 /**
- * `Sizes.width()` or `Sizes.Badge.width()` where the caller's own class, or one around it, nests a type `Sizes`: the
- * nearest such type is the head, and the rest of the path is read inside it. Only where a nested type is in scope by its
- * bare name (`nestedTypesScopeBare`). A path that names a type without bases and without that member sets `miss`: a
+ * The path `segments` spells where the caller's own class, or one around it, nests a type of its first name: the nearest such
+ * type is the head (`headFile` declares it), and the rest is read inside it. Null where no such type is nested, and where a
+ * nested type is not in scope by its bare name (`nestedTypesScopeBare`).
+ */
+function nestedHeadPath(ctx: LinkContext, sourceFile: string, sourceSymbol: string, segments: readonly string[]): { path: string; headFile: string } | null {
+  const language = ctx.languageOf.get(sourceFile) as Language | undefined;
+  if (!language || !pluginFor(language)?.nestedTypesScopeBare || sourceSymbol.startsWith("route:")) return null;
+  const head = nestedTypeRef(ctx, sourceSymbol.split(".")[0]!, segments[0]!, sourceFile, false);
+  return head && { path: [head.typeName, ...segments.slice(1)].join("::"), headFile: head.typeFile };
+}
+
+/**
+ * `Sizes.width()` or `Sizes.Badge.width()` where the caller's own class, or one around it, nests a type `Sizes`
+ * ({@link nestedHeadPath}). A path that names a type without bases and without that member sets `miss`: a
  * namesake elsewhere is no guess for it. A construction, or a path through a value, is left to the lookups after this one.
  */
 function nestedHeadMember(ctx: LinkContext, sourceFile: string, sourceSymbol: string, parts: string[], mkLink: MkLink, miss: { value: boolean }): SymbolLink | null {
-  const language = ctx.languageOf.get(sourceFile) as Language | undefined;
-  if (!language || !pluginFor(language)?.nestedTypesScopeBare || sourceSymbol.startsWith("route:")) return null;
   const owners = parts.slice(0, -1);
   const member = parts[parts.length - 1]!;
-  if (!owners.every((p) => /^[A-Z]\w*$/.test(p)) || isConstructorCall(language, member)) return null;
-  const head = nestedTypeRef(ctx, sourceSymbol.split(".")[0]!, owners[0]!, sourceFile, false);
-  if (!head) return null;
-  const path = [head.typeName, ...owners.slice(1)].join("::");
-  const file = owners.length === 1 ? head.typeFile : typeFileFor(ctx, path, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
+  const nested = nestedHeadPath(ctx, sourceFile, sourceSymbol, owners);
+  if (!nested || !owners.every((p) => /^[A-Z]\w*$/.test(p)) || isConstructorCall(ctx.languageOf.get(sourceFile) as Language, member)) return null;
+  const { path, headFile } = nested;
+  const file = owners.length === 1 ? headFile : typeFileFor(ctx, path, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
   if (!file || ctx.classFiles.has(`${path}::${member}`)) return null;
   // The type's own file first, then those that extend it.
   const project = ctx.projectOf.get(file);

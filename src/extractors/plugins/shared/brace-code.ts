@@ -211,6 +211,8 @@ export function braceCodeHooks(
   const ends = new WeakMap<readonly string[], ReadonlyMap<number, number>>();
   const kept = new WeakMap<readonly string[], readonly string[]>();
   const calls = new WeakMap<readonly string[], readonly string[]>();
+  /** The lines each `callSourceLines` answer was made from, so the hooks asked with that answer blank nothing a second time. */
+  const madeFrom = new WeakMap<readonly string[], readonly string[]>();
   const keptOf = (lines: readonly string[]): readonly string[] => {
     let k = kept.get(lines);
     if (!k) {
@@ -222,7 +224,9 @@ export function braceCodeHooks(
   const codeOf = (lines: readonly string[]): string[] => {
     let code = blanked.get(lines);
     if (!code) {
-      code = blankedText(lines, lex).split("\n");
+      const source = madeFrom.get(lines);
+      if (!source) code = blankedText(lines, lex).split("\n");
+      else code = callCode ? codeOf(source).map(callCode) : codeOf(source);
       blanked.set(lines, code);
     }
     return code;
@@ -242,6 +246,8 @@ export function braceCodeHooks(
         const code = keptOf(lines);
         c = callCode ? code.map(callCode) : code;
         calls.set(lines, c);
+        calls.set(c, c);
+        madeFrom.set(c, lines);
       }
       return c;
     },

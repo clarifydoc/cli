@@ -843,9 +843,8 @@ class Flow {
    * also makes it itself. `calls` says where the body calls the name, which may be one overload here and another there.
    */
   private lambdaTargets(node: Node): { seeds: { fn: string; within?: string[]; calls?: HeldCallSite[] }[]; copies: ValueCell[] } | null {
-    const direct = new Set<string>();
-    const nested = new Map<string, { fn: string; within: string[]; calls?: HeldCallSite[] }>();
-    const names = new Map<string, HeldCallSite[]>();
+    /** Per name called, each call of it: the seeds it is written under, and where it stands. */
+    const names = new Map<string, { within: readonly string[]; site: HeldCallSite | null }[]>();
     const copies = new Map<string, ValueCell>();
     let over = false;
     const walk = (n: Node, hidden: ReadonlySet<string>, within: readonly string[]): void => {
@@ -864,14 +863,7 @@ class Flow {
         if (found?.copy) copies.set(JSON.stringify(found.copy), found.copy);
         else if (found?.seed !== undefined) {
           const site = this.calls && heldCallSite(this.calls, n.startPosition.row + 1, n.startPosition.column);
-          const sites = names.get(found.seed) ?? names.set(found.seed, []).get(found.seed)!;
-          if (site) sites.push(site);
-          if (path.length === 0) direct.add(found.seed);
-          else {
-            const key = `${found.seed}\0${path.join("\0")}`;
-            const seed = nested.get(key) ?? nested.set(key, { fn: found.seed, within: [...path] }).get(key)!;
-            if (site) (seed.calls ??= []).push(site);
-          }
+          (names.get(found.seed) ?? names.set(found.seed, []).get(found.seed)!).push({ within: path, site });
         }
         if (names.size + copies.size > LAMBDA_NAMES) over = true;
       }
@@ -881,7 +873,16 @@ class Flow {
     for (const c of node.children) walk(c, params, []);
     if (over || names.size + copies.size === 0) return null;
     // In the order the body names them; a name the body also calls itself is stated once, plainly.
-    const seeds = [...names].flatMap(([fn, calls]) => (direct.has(fn) ? [{ fn, ...(calls.length > 0 ? { calls } : {}) }] : [...nested.values()].filter((s) => s.fn === fn)));
+    const seeds = [...names].flatMap(([fn, made]) => {
+      const plain = made.some((c) => c.within.length === 0);
+      const byPath = new Map<string, { fn: string; within?: string[]; calls?: HeldCallSite[] }>();
+      for (const { within, site } of made) {
+        const key = plain ? "" : within.join("\0");
+        const seed = byPath.get(key) ?? byPath.set(key, { fn, ...(plain ? {} : { within: [...within] }) }).get(key)!;
+        if (site) (seed.calls ??= []).push(site);
+      }
+      return [...byPath.values()];
+    });
     return { seeds, copies: [...copies.values()] };
   }
 

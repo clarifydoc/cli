@@ -22,7 +22,7 @@ import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
 import { countedArguments } from "./arg-count.js";
-import { cppOverloadTypeKey, numericLiteralKind, owningPointerReadonly, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
+import { cppOverloadTypeKey, literalKind, numericLiteralKind, owningPointerReadonly, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -110,14 +110,10 @@ function reachedByField(line: string, type: string, pointer: boolean): { reaches
 
 /** One direct-initialization argument's kind, read from its text (see `declaredArguments`). */
 function directArgumentKind(text: string): string {
-  if (text === "true" || text === "false") return "boolean";
-  if (text === "nullptr") return "null";
+  const kind = literalKind(text) ?? numericLiteralKind(text.replace(/^[-+]/, ""));
+  if (kind) return kind;
   if (/^[A-Za-z_]\w*$/.test(text)) return `@${text}`;
-  const number = numericLiteralKind(text.replace(/^[-+]/, ""));
-  if (number) return number;
-  if (/^'(?:[^'\\]|\\.[^']*)'$/.test(text)) return "char";
-  if (/^"(?:[^"\\]|\\.)*"$/.test(text)) return "string";
-  return "?";
+  return /^'(?:[^'\\]|\\.[^']*)'$/.test(text) ? "char" : "?";
 }
 
 /**

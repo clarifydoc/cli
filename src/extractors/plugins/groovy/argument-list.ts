@@ -21,11 +21,9 @@ export interface ArgumentList {
   end: number;
 }
 
-/** What stopped a read: the text ended inside the list (`open`), or the list is not readable. */
-type Unread = "open" | "unreadable";
-
-/** The reader's answer where a literal or a bracket has no end in the text. */
+/** What stopped a read: the text ended inside a literal or a bracket. */
 const OPEN = -1;
+/** What stopped a read: the text is no argument list this reader follows. */
 const UNREADABLE = -2;
 
 /** The characters of code one read may still pass, shared with the code inside its literals' `${…}`. */
@@ -126,12 +124,12 @@ function bracketEnd(text: string, from: number, close: string, budget: Budget, o
   return OPEN;
 }
 
-/** The argument list whose `(` ends at the start of `text`, or why there is none. */
-function readText(text: string): ArgumentList | Unread {
+/** The argument list whose `(` ends at the start of `text`, or the negative answer that says why there is none. */
+function readText(text: string): ArgumentList | number {
   const cuts: number[] = [];
   const comments: Array<[number, number]> = [];
   const end = bracketEnd(text, 0, ")", { left: ARGUMENTS_SPAN }, (at) => cuts.push(at), (from, to) => comments.push([from, to]));
-  if (end < 0) return end === OPEN ? "open" : "unreadable";
+  if (end < 0) return end;
   const args: string[] = [];
   let from = 0;
   let c = 0;
@@ -157,9 +155,9 @@ function readText(text: string): ArgumentList | Unread {
 export function argumentList(line: string, from: number, following?: FollowingText): (ArgumentList & { rest: string }) | null {
   let text = line.slice(from);
   let read = readText(text);
-  if (read === "open" && following) {
+  if (read === OPEN && following) {
     text += following(ARGUMENTS_SPAN + REST_SPAN);
     read = readText(text);
   }
-  return typeof read === "string" ? null : { ...read, rest: text.slice(read.end, read.end + REST_SPAN) };
+  return typeof read === "number" ? null : { ...read, rest: text.slice(read.end, read.end + REST_SPAN) };
 }

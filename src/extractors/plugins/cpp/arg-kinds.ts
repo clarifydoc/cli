@@ -47,6 +47,13 @@ export function numericLiteralKind(text: string): string | null {
   return FLOATING_LITERAL.test(lower) ? floatingLiteralKind(lower) : null;
 }
 
+/** The kind of a string, boolean, `nullptr` or unsigned numeric literal read from its text; null for any other text. */
+export function literalKind(text: string): string | null {
+  if (text === "true" || text === "false") return "boolean";
+  if (text === "nullptr") return "null";
+  return /^"(?:[^"\\]|\\.)*"$/.test(text) ? "string" : numericLiteralKind(text);
+}
+
 /** The template parameter a parameter written `T&&` forwards (a class of the name keeps its type, so only an untyped one is it), else null. */
 export function cppForwardedParameter(written: string): string | null {
   return /^([A-Za-z_]\w*)\s*&&$/.exec(written.trim())?.[1] ?? null;

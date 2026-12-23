@@ -1,6 +1,6 @@
 import { CPP_CODE } from "../shared/c-family-code.js";
 import type { CallArguments } from "../shared/regex-base.js";
-import { numericLiteralKind } from "./arg-kinds.js";
+import { literalKind } from "./arg-kinds.js";
 
 /** How far past its `(` a call's list is read, and how far past its `<` a template argument list: a longer one says nothing. */
 const LIST_SPAN = 4000;
@@ -10,6 +10,9 @@ const RAW_STRING_SPAN = 5;
 
 /** A destructor called by name, up to its `(` (`club->~Club(`): the name is the class's, and what it passes chooses no constructor. */
 const DESTRUCTOR_CALL = /(?:\.|->|::)\s?~\s?\w+\s?\($/;
+
+/** The text before a bare name that is the member of a receiver. */
+const UNREAD_RECEIVER = /(?:\.|->|>::)\s*$/;
 
 /** One reading of the code from the `(` of a call on: line after line, a line break as one `\n`. */
 interface Reader {
@@ -58,10 +61,7 @@ function templateListEnd(text: Reader, row: number, col: number): [row: number, 
  */
 function loneArgumentKind(text: string): string {
   if (text.length > 200) return "?";
-  if (/^"(?:[^"\\]|\\.)*"$/.test(text)) return "string";
-  if (/^'(?:[^'\\]|\\.)[^']*'$/.test(text)) return "char";
-  if (text === "true" || text === "false") return "boolean";
-  return text === "nullptr" ? "null" : (numericLiteralKind(text) ?? "?");
+  return literalKind(text) ?? (/^'(?:[^'\\]|\\.)[^']*'$/.test(text) ? "char" : "?");
 }
 
 /**
@@ -70,9 +70,11 @@ function loneArgumentKind(text: string): string {
  * comma that a comparison or a template argument list may hold, a preprocessor line inside the list, a list of blanks (a
  * comment or a raw string), a list that does not close, a destructor's call. The count is approximate (`CallInfo.argCountApproximate`): it
  * chooses among overloads and refuses none. Of a single argument it also says what it is ({@link loneArgumentKind}): `?` may
- * be a value of the class constructed, whose copy no written constructor runs.
+ * be a value of the class constructed, whose copy no written constructor runs. Null too for a bare name (`before`: the text
+ * it follows) behind a receiver the scan could not read (`rows[i]->kick(`, `.kick(` opening a line).
  */
-export function countedArguments(lines: readonly string[], row: number, from: number): CallArguments | null {
+export function countedArguments(lines: readonly string[], row: number, from: number, before?: string): CallArguments | null {
+  if (before !== undefined && UNREAD_RECEIVER.test(before)) return null;
   const code = CPP_CODE.codeLines(lines);
   const kept = CPP_CODE.callSourceLines(lines);
   if (DESTRUCTOR_CALL.test((code[row] ?? "").slice(Math.max(0, from - ANGLE_SPAN), from))) return null;
