@@ -783,7 +783,7 @@ export function buildSymbolLinks(
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
       const ifaceFn = declarations.get(`${ifaceMethod.name}\0${ifaceMethod.line}`)?.shift();
       // Each overload of the interface reaches the implementation's overload of its parameters, never the last one declared.
-      const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls);
+      const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls, info.interfaceFile);
       for (const impl of impls) {
         // Where the method actually is: the class body, a sibling file of its
         // package (Go), or a base class it inherits from.
@@ -3731,14 +3731,15 @@ function boundParameter(written: string | undefined, names: readonly string[], a
 
 /**
  * The type a variable is declared with, as written: the calling function's parameter, typed local, then its class's field,
- * then (`inherited`) a field one of the class's ancestors declares.
+ * then (`inherited`) a field one of the class's ancestors declares. A local stated by its initializer (`from`) hides a
+ * field of its name: what types it is that call or member read, or nothing does.
  */
 function declaredVariableType(name: string, site: { fn: FunctionInfo; cls: ClassInfo | null }, isProjectClass: (t: string) => boolean, inherited?: (cls: ClassInfo, name: string) => string | undefined): string | null | undefined {
+  const locals = site.fn.localTypes?.filter((l) => l.name === name) ?? [];
+  const local = site.fn.params.find((p) => p.name === name && !p.isReceiver)?.type ?? locals.find((l) => l.type)?.type ?? constructedType(locals, isProjectClass);
+  if (local || locals.some((l) => l.from)) return local ?? undefined;
   const own = site.cls?.properties.find((p) => p.name === name);
-  return site.fn.params.find((p) => p.name === name && !p.isReceiver)?.type
-    ?? site.fn.localTypes?.find((l) => l.name === name && l.type)?.type
-    ?? constructedType(site.fn.localTypes?.filter((l) => l.name === name), isProjectClass)
-    ?? (own ? own.type : site.cls && inherited ? inherited(site.cls, name) : undefined);
+  return own ? own.type : site.cls && inherited ? inherited(site.cls, name) : undefined;
 }
 
 /**
@@ -5182,6 +5183,8 @@ interface LinkMemos {
   classOwners?: Map<string, Array<{ c: ClassInfo; owner: ScopeNode | null }>>;
   /** `inheritedFieldType` results per class, by file and field name (null: none). */
   inheritedField?: Map<ClassInfo, Map<string, string | null>>;
+  /** `typeArgumentsOver` results, by class and generic type. */
+  typeArgumentsOver?: Map<ClassInfo, Map<ClassInfo, Array<Record<string, string>>>>;
   /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
   typeParameterNames?: Map<string, ReadonlySet<string>>;
   /** `libraryTypeParts`: the `extension` parts of each type no file of its family declares outright, by family and name. */
@@ -19896,7 +19899,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     for (const m of cls.methods) {
       if (!m.abstract) continue;
       // Each abstract overload reaches the override of its own parameters.
-      for (const target of overridesBelow(ctx, cls.name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls))) {
+      for (const target of overridesBelow(ctx, cls.name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls, file))) {
         links.push({
           sourceFile: file,
           sourceSymbol: `${cls.name}.${m.name}`,
@@ -19937,6 +19940,7 @@ function fanoutOverloads(
   target: { file: string; symbol: string; line: number },
   ifaceFn: FunctionInfo | undefined,
   ifaceCls: ClassInfo | undefined,
+  ifaceFile: string,
 ): Array<{ file: string; symbol: string; line: number }> {
   const dot = target.symbol.lastIndexOf(".");
   if (!ifaceFn || dot <= 0) return [target];
@@ -19958,9 +19962,16 @@ function fanoutOverloads(
     const body = candidates.some((m) => m.line === target.line) ? bodyAnswering(ifaceFn, candidates) : undefined;
     return [body ? { ...target, line: body.line } : target];
   }
-  const fit = implementingOverloads(ifaceFn, ifaceCls?.typeParameterNames ?? ifaceCls?.typeParameters, candidates,
-    cls.typeParameterNames ?? cls.typeParameters, typeKey,
-    { labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: cls.memberTypeAliases });
+  const placeholders = ifaceCls ? classTypeParameters(ifaceCls) : [];
+  // Read only for a method that writes a type parameter of its interface as a parameter.
+  const generic = placeholders.length > 0 && ifaceFn.params.some((p) => placeholders.includes(p.typeParameter ?? p.type?.trim().replace(/\?$/, "") ?? ""));
+  const fit = implementingOverloads(ifaceFn, placeholders, candidates, classTypeParameters(cls), typeKey, {
+    labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: cls.memberTypeAliases,
+    ...(generic ? {
+      typeArguments: typeArgumentsOver(ctx, cls, target.file, ifaceCls!, ifaceFile),
+      elsewhere: partialParts(ctx, cls, target.file).flatMap((c) => (c === cls ? [] : c.methods.filter((m) => m.name === name))),
+    } : {}),
+  });
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
 }
 
@@ -21341,6 +21352,46 @@ function substituteTypeParameters(written: string, bound: ReadonlyMap<string, st
   return bound.size === 0 ? written : written.replace(/\b\w+\b/g, (w) => bound.get(w) ?? w);
 }
 
+/** A class's own type parameters in order, whichever field its plugin states them in. */
+function classTypeParameters(cls: ClassInfo): readonly string[] {
+  return cls.typeParameterNames ?? cls.typeParameters ?? [];
+}
+
+/** The declarations of one class written in several (`ClassInfo.partial`), of its namespace and sub-project; the class alone otherwise. */
+function partialParts(ctx: LinkContext, cls: ClassInfo, file: string): ClassInfo[] {
+  if (!cls.partial) return [cls];
+  const spaceOf = (c: ClassInfo, f: string): string => c.namespace ?? packageAt(ctx.analysisAt.get(f), c.line);
+  const space = spaceOf(cls, file);
+  const others = [...(ctx.classFiles.get(cls.name) ?? [])]
+    .filter((f) => ctx.languageOf.get(f) === ctx.languageOf.get(file) && ctx.projectOf.get(f) === ctx.projectOf.get(file))
+    .flatMap((f) => (classPartsNamed(ctx, f).get(cls.name) ?? []).filter((c) => c !== cls && c.partial && spaceOf(c, f) === space));
+  return [cls, ...others];
+}
+
+/** What stands for a type parameter whose argument the reading does not state (`walkClosedTypes`). */
+const UNSTATED = "\0";
+
+/**
+ * Walks the project classes a written type is, itself and its bases transitively, each with the type arguments it is
+ * closed over from there; `enter` says whether to go on above one. A class named without its type arguments leaves its
+ * bases the letters it writes, or `unstated` in their place.
+ */
+function walkClosedTypes(ctx: LinkContext, written: string, near: string, enter: (key: string, args: string[]) => boolean, unstated?: string, depth = 0): void {
+  const parsed = parseGenericType(written);
+  if (!parsed || depth > 8) return;
+  const file = locateClass(ctx, parsed.name, near, ctx.projectOf.get(near) ?? "root");
+  const key = file ? memberKey(file, parsed.name) : "";
+  const cls = ctx.classAt.get(key);
+  if (!file || !cls || !enter(key, parsed.args)) return;
+  const params = classTypeParameters(cls);
+  const bound = new Map<string, string>();
+  if (params.length === parsed.args.length) params.forEach((p, i) => bound.set(p, parsed.args[i]!));
+  else if (unstated !== undefined) for (const p of params) bound.set(p, unstated);
+  for (const base of [cls.extends, ...cls.implements]) {
+    if (base) walkClosedTypes(ctx, substituteTypeParameters(base, bound), file, enter, unstated, depth + 1);
+  }
+}
+
 /**
  * Every class a written type is, itself and its bases transitively, each with
  * the type arguments it is closed over from there: `ClubRepository` (`:
@@ -21349,24 +21400,40 @@ function substituteTypeParameters(written: string, bound: ReadonlyMap<string, st
  */
 function closedAncestors(ctx: LinkContext, written: string, fromFile: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  const visit = (w: string, near: string, depth: number): void => {
-    const parsed = parseGenericType(w);
-    if (!parsed || depth > 8) return;
-    const file = locateClass(ctx, parsed.name, near, ctx.projectOf.get(near) ?? "root");
-    if (!file) return;
-    const key = memberKey(file, parsed.name);
-    const cls = ctx.classAt.get(key);
-    if (!cls || out.has(key)) return;
-    out.set(key, parsed.args);
-    const params = cls.typeParameters ?? [];
-    const bound = new Map<string, string>();
-    if (params.length === parsed.args.length) params.forEach((p, i) => bound.set(p, parsed.args[i]!));
-    for (const base of [cls.extends, ...cls.implements]) {
-      if (base) visit(substituteTypeParameters(base, bound), file, depth + 1);
-    }
-  };
-  visit(written, fromFile, 0);
+  walkClosedTypes(ctx, written, fromFile, (key, args) => !out.has(key) && !!out.set(key, args));
   return out;
+}
+
+/**
+ * What a class closes the type parameters of a generic type above it over, parameter → type argument as written, once per
+ * way it does: `Referee : IOfficiate<GoalEvent>, IOfficiate<CardEvent>` twice, `ClubRepo : Repo<Club>` once through
+ * `Repo<T> : IRepo<T>`. The bases are those every part of the class names (`partialParts`). Empty where they state no type
+ * arguments or none is that type; a letter whose argument a base on the way leaves out is left out.
+ */
+function typeArgumentsOver(ctx: LinkContext, cls: ClassInfo, file: string, above: ClassInfo, aboveFile: string): Array<Record<string, string>> {
+  const memo = (ctx.memos.typeArgumentsOver ??= new Map());
+  let known = memo.get(cls);
+  if (!known) memo.set(cls, (known = new Map()));
+  let found = known.get(above);
+  if (found) return found;
+  known.set(above, (found = []));
+  const target = memberKey(aboveFile, above.name);
+  const names = classTypeParameters(above);
+  const seen = new Set<string>();
+  for (const base of partialParts(ctx, cls, file).flatMap((c) => [c.extends, ...c.implements])) {
+    if (!base) continue;
+    walkClosedTypes(ctx, base, file, (key, args) => {
+      const way = `${key}\0${args.join("\0")}`;
+      if (seen.has(way)) return false;
+      seen.add(way);
+      if (key === target && args.length === names.length) {
+        const stated = names.map((n, i) => [n, args[i]!] as const).filter(([, arg]) => !arg.includes(UNSTATED));
+        if (stated.length > 0) found.push(Object.fromEntries(stated));
+      }
+      return key !== target;
+    }, UNSTATED);
+  }
+  return found;
 }
 
 /**

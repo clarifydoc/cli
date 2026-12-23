@@ -263,6 +263,79 @@ describe("overloads of one parameter shape", () => {
   });
 });
 
+describe("an interface's type parameters read as the type arguments the class closes them over", () => {
+  const letter = (type: string, typeParameter: string): ParamInfo => ({ ...param(type), typeParameter });
+  const repo = file("league/Repo.java", [cls("Repo", { kind: "interface", typeParameterNames: ["T"], methods: [{ ...method("remove", 3), params: [letter("Entity", "T")] }, method("remove", 4, ["int"])] })]);
+
+  it("a method over `T` reaches the overload of the bound type alone, through a base class and from it (real-repo FP)", () => {
+    const base = file("league/BaseRepo.java", [cls("BaseRepo", { implements: ["Repo<E>"], typeParameterNames: ["E"], methods: [
+      method("remove", 10, ["Predicate<E>"]), method("remove", 11, ["QueryText"]), { ...method("remove", 12), params: [letter("Entity", "E")] }, method("remove", 13, ["int"]),
+    ] })]);
+    const sub = file("league/ClubRepo.java", [cls("ClubRepo", { extends: "BaseRepo<Club>", methods: [method("remove", 20, ["Predicate<Club>"]), method("remove", 21, ["Club"])] })]);
+    const direct = file("league/CardRepo.java", [cls("CardRepo", { implements: ["Repo<Card>"], methods: [method("remove", 30, ["Card"]), method("remove", 31, ["List<Card>"]), method("remove", 32, ["int"])] })]);
+    // A class that names no such interface is reached by nothing.
+    const decoy = file("league/Bench.java", [cls("Bench", { methods: [method("remove", 40, ["Club"])] })]);
+    expect(fanout([repo, base, sub, direct, decoy])).toEqual([
+      "Repo.remove:3 -> BaseRepo.remove:12", "Repo.remove:3 -> CardRepo.remove:30", "Repo.remove:4 -> BaseRepo.remove:13", "Repo.remove:4 -> CardRepo.remove:32",
+    ]);
+  });
+
+  it("a class closing the interface over several types is reached at each, and at no other overload", () => {
+    const iface = file("League/IOfficiate.cs", [cls("IOfficiate", { kind: "interface", typeParameters: ["TEvent"], methods: [{ ...method("Handle", 3), params: [letter("IEvent", "TEvent")] }] })], "csharp");
+    const impl = file("League/Referee.cs", [cls("Referee", { extends: "IOfficiate<GoalEvent>", implements: ["IOfficiate<CardEvent>"], methods: [method("Handle", 10, ["GoalEvent"]), method("Handle", 11, ["CardEvent"]), method("Handle", 12, ["Whistle"])] })], "csharp");
+    expect(fanout([iface, impl])).toEqual(["IOfficiate.Handle:3 -> Referee.Handle:10", "IOfficiate.Handle:3 -> Referee.Handle:11"]);
+  });
+
+  it("a class closing the interface over the bound itself is still reached at its other type (real-repo FP)", () => {
+    const iface = file("League/IOfficiate.cs", [cls("IOfficiate", { kind: "interface", typeParameters: ["TEvent"], methods: [{ ...method("Handle", 3), params: [letter("IEvent", "TEvent")] }] })], "csharp");
+    const impl = file("League/Recorder.cs", [cls("Recorder", { implements: ["IOfficiate<GoalEvent>", "IOfficiate<IEvent>"], methods: [method("Handle", 10, ["GoalEvent"]), method("Handle", 11, ["IEvent"])] })], "csharp");
+    expect(fanout([iface, impl])).toEqual(["IOfficiate.Handle:3 -> Recorder.Handle:10", "IOfficiate.Handle:3 -> Recorder.Handle:11"]);
+  });
+
+  it("a type argument no overload writes binds nothing: the method takes any again", () => {
+    const impl = file("league/AliasRepo.java", [cls("AliasRepo", { implements: ["Repo<Side>"], methods: [method("remove", 10, ["Club"]), method("remove", 11, ["int"])] })]);
+    expect(fanout([repo, impl])).toEqual(["Repo.remove:3 -> AliasRepo.remove:10", "Repo.remove:4 -> AliasRepo.remove:11"]);
+  });
+
+  it("a type argument matching no overload takes any beside one that matches, but where another part of the class holds its overload", () => {
+    const iface = file("League/IOfficiate.cs", [cls("IOfficiate", { kind: "interface", typeParameters: ["TEvent"], methods: [method("Handle", 3, ["TEvent"])] })], "csharp");
+    // `using Booking = League.CardEvent;`: the base list and the overload spell one type two ways.
+    const aliased = file("League/Referee.cs", [cls("Referee", { implements: ["IOfficiate<GoalEvent>", "IOfficiate<Booking>"], methods: [method("Handle", 10, ["GoalEvent"]), method("Handle", 11, ["CardEvent"])] })], "csharp");
+    expect(fanout([iface, aliased])).toEqual(["IOfficiate.Handle:3 -> Referee.Handle:10", "IOfficiate.Handle:3 -> Referee.Handle:11"]);
+    const goals = file("League/Steward.cs", [cls("Steward", { partial: true, implements: ["IOfficiate<GoalEvent>"], methods: [method("Handle", 10, ["GoalEvent"]), method("Handle", 11, ["string"])] })], "csharp");
+    const cards = file("League/Steward.Cards.cs", [cls("Steward", { partial: true, implements: ["IOfficiate<CardEvent>"], methods: [method("Handle", 20, ["CardEvent"]), method("Handle", 21, ["int"])] })], "csharp");
+    expect(fanout([iface, goals, cards])).toEqual(["IOfficiate.Handle:3 -> Steward.Handle:10", "IOfficiate.Handle:3 -> Steward.Handle:20"]);
+  });
+
+  it("the interfaces another part of a partial class names bind its overloads too, a namesake of another namespace's never", () => {
+    const iface = file("League/IOfficiate.cs", [cls("IOfficiate", { kind: "interface", typeParameters: ["TEvent"], methods: [method("Handle", 3, ["TEvent"])] })], "csharp");
+    const held = file("League/Referee.cs", [cls("Referee", { partial: true, namespace: "League", implements: ["IOfficiate<GoalEvent>"], methods: [method("Handle", 10, ["GoalEvent"]), method("Handle", 11, ["CardEvent"]), method("Handle", 12, ["Whistle"])] })], "csharp");
+    const named = file("League/Referee.Cards.cs", [cls("Referee", { partial: true, namespace: "League", implements: ["IOfficiate<CardEvent>"], methods: [] })], "csharp");
+    const namesake = file("Cup/Referee.cs", [cls("Referee", { partial: true, namespace: "Cup", implements: ["IOfficiate<Whistle>"], methods: [] })], "csharp");
+    expect(fanout([iface, held, named, namesake]).filter((l) => l.includes("Referee.Handle"))).toEqual(["IOfficiate.Handle:3 -> Referee.Handle:10", "IOfficiate.Handle:3 -> Referee.Handle:11"]);
+  });
+
+  it("where nothing states the type arguments, a helper over any letter never takes the method from the overload that implements it", () => {
+    const board = cls("Board", { kind: "interface", line: 1, endLine: 4, typeParameterNames: ["T"], methods: [method("show", 3, ["T"])] });
+    const helper = (type: string): FunctionInfo => ({ ...method("show", 14, [type]), typeParameterNames: [type] });
+    // The method's own letter faces the interface's: the overload declaring as many type parameters as the method is its own.
+    const club = file("garage/ClubBoard.kt", [board, cls("ClubBoard", { implements: ["Board"], line: 9, endLine: 15, methods: [method("show", 10, ["Club"]), helper("E")] })], "kotlin");
+    expect(fanout([club])).toEqual(["Board.show:3 -> ClubBoard.show:10"]);
+    // The class's own letter says nothing of what the interface's is closed over (`ListBoard<T> : Board<List<T>>`).
+    const list = file("garage/ListBoard.kt", [board, cls("ListBoard", { implements: ["Board"], line: 9, endLine: 15, typeParameterNames: ["T"], methods: [method("show", 10, ["List<T>"]), method("show", 14, ["T"])] })], "kotlin");
+    expect(fanout([list])).toContain("Board.show:3 -> ListBoard.show:10");
+    // Nor does the letter of a base class named without its type arguments.
+    const base = cls("BaseBoard", { implements: ["Board<T>"], line: 5, endLine: 6, typeParameterNames: ["T"] });
+    const far = file("garage/WideBoard.java", [board, base, cls("WideBoard", { extends: "BaseBoard", line: 9, endLine: 15, typeParameterNames: ["T"], methods: [method("show", 10, ["List<T>"]), method("show", 14, ["T"])] })]);
+    expect(fanout([far])).toContain("Board.show:3 -> WideBoard.show:10");
+  });
+
+  it("a lone overload of a sibling's type is no implementation of the method over `T`", () => {
+    const impl = file("league/IdRepo.java", [cls("IdRepo", { implements: ["Repo<Club>"], methods: [method("remove", 10, ["int"])] })]);
+    expect(fanout([repo, impl])).toEqual(["Repo.remove:4 -> IdRepo.remove:10"]);
+  });
+});
+
 describe("a body states the parameters of a requirement (statesParametersOf)", () => {
   it("a body states a requirement's parameters by count, labels and the type written at each position", () => {
     expect(statesParametersOf(method("save", 1, ["List<Goal>"]), method("save", 5, ["List<Goal>"]), undefined)).toBe(true);

@@ -67,4 +67,25 @@ void twice() { int shirt = 1; { const char* shirt = "a"; pick(shirt); } }`);
     expect(kinds.use).toEqual(["int", "@mine", "@x", "@n", "@c"]);
     expect(kinds.twice).toEqual(["@shirt"]);
   });
+
+  it("a local copied or moved from the field of its name keeps the field's type, one a call gives does not", () => {
+    const source = `class Club {};
+class Card {};
+class Squad {
+ public:
+  int pick(Card* card) { return 1; }
+  int pick(Club* club) { return 2; }
+};
+class Coach {
+  Card* held;
+  Squad squad;
+  Club* home() { return nullptr; }
+  void copied() { auto held = this->held; squad.pick(held); }
+  void moved() { auto&& held = std::move(this->held); squad.pick(held); }
+  void called() { auto held = home(); squad.pick(held); }
+};
+`;
+    const links = buildSymbolLinks([antlr(source)]).filter((l) => l.callName === "squad.pick");
+    expect(links.map((l) => `${l.sourceSymbol} -> ${l.targetLine} ${l.confidence}`)).toEqual(["Coach.copied -> 5 INFERRED", "Coach.moved -> 5 INFERRED", "Coach.called -> 6 INFERRED"]);
+  });
 });

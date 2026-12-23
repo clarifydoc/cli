@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import type { CallInfo, ParamInfo } from "../../../types/analysis.js";
+import type { CallInfo, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { shortCodeText } from "../../shared/node-helpers.js";
 
 /**
@@ -195,17 +195,32 @@ export function csharpArgKinds(node: Node): string[] | null {
  * member declares — its parameters and locals with a stated type or a
  * self-typed initializer, primitives and strings included. A lambda's untyped
  * parameter is unknown, so a field of that name never stands in for it. What
- * stays `@name` is left to the linker (fields).
+ * stays `@name` is left to the linker: a field, and a local initialized from a
+ * call or a member read (`var last = await _scores.Latest()`), which `locals`
+ * states with its source (`localTypes[].from`). Declared again any other way,
+ * such a name is unknown.
  */
-export function typeCsharpVariableArgs(calls: readonly CallInfo[], params: readonly ParamInfo[], body: Node | null): void {
+export function typeCsharpVariableArgs(calls: readonly CallInfo[], params: readonly ParamInfo[], body: Node | null, locals: FunctionInfo["localTypes"]): void {
   if (!body || !calls.some((c) => c.argKinds?.some((k) => k.startsWith("@")))) return;
   const known = new Map<string, string>();
-  for (const p of params) if (!p.isReceiver) known.set(p.name, p.type ? csharpOverloadTypeKey(p.type) : "?");
+  const linkerTyped = (name: string): boolean => {
+    const own = locals?.filter((l) => l.name === name) ?? [];
+    return own.length > 0 && own.every((l) => !!l.from && !l.type);
+  };
+  // An extension method's receiver (`this MatchHistory history`) is a parameter its body names like any other.
+  for (const p of params) known.set(p.name, p.type ? csharpOverloadTypeKey(p.type) : "?");
   const declare = (written: string | undefined, type: string | undefined | null, init?: Node | null): void => {
     // A verbatim identifier (`@where`) is the name without its `@`.
     const name = written?.replace(/^@/, "");
-    if (!name || known.has(name)) return;
-    if (type && type !== "var") known.set(name, csharpOverloadTypeKey(type));
+    if (!name) return;
+    const held = known.get(name);
+    const initialized = (!type || type === "var") && !!init && linkerTyped(name);
+    if (held !== undefined) {
+      if (held === `@${name}` && !initialized) known.set(name, "?");
+      return;
+    }
+    if (initialized) known.set(name, `@${name}`);
+    else if (type && type !== "var") known.set(name, csharpOverloadTypeKey(type));
     else {
       const k = init ? csharpArgKind(init) : "?";
       // A variable initialized from a name or a chain (`var r = Load()`) is typed by neither here.

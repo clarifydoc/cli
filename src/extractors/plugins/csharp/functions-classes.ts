@@ -452,7 +452,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
       }
       fn.calls = [...own, ...fn.calls];
     }
-    typeCsharpVariableArgs(fn.calls, params, body ?? chain ?? null);
+    typeCsharpVariableArgs(fn.calls, params, body ?? chain ?? null, fn.localTypes);
     if (this.fileDelegates && body) {
       const flow = csharpValueFlow(body, params, returnType, this.valueCtx, chain && chainCall ? { node: chain, call: chainCall } : null);
       if (flow.length > 0) fn.valueFlow = flow;

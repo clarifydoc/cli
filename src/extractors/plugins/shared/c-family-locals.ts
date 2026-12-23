@@ -438,7 +438,11 @@ function declarator(part: string, typeText: string, needsInit: boolean): Declare
   if (typeText === "auto") {
     if (init.startsWith(":")) return [{ name, type: null, rangeOver: init.slice(1).trim() }];
     if (!init.startsWith("=")) return [{ name, type: null }];
-    const value = init.slice(1).trim();
+    // `std::move(this->squad)` holds what it moves.
+    const written = init.slice(1).trim();
+    const moved = /^std\s*::\s*move\s*\(/.exec(written);
+    const end = moved ? closing(written, moved[0].length - 1) : -1;
+    const value = moved && /^;?$/.test(written.slice(end + 1).trim()) && end > 0 ? written.slice(moved[0].length, end).trim() : written;
     const built = constructedType(value);
     if (built) {
       const called = calledTemplate(value);

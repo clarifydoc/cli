@@ -1,8 +1,8 @@
 /**
  * E-365: a call whose argument is a local of a built-in type (`csharp`) chooses the overload that type selects, through the
  * real per-file pipeline and the linker. The overload of the matching type is declared first and last in turn, so a
- * link that merely keeps the last-declared definition cannot pass both; a local no declaration or literal types
- * (the result of a call) states no kind.
+ * link that merely keeps the last-declared definition cannot pass both; a local initialized from a call is typed by the
+ * call's declared result.
  */
 import { describe, it, expect } from "vitest";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -57,9 +57,61 @@ describe("C# typed local argument (E-365)", () => {
     ].sort());
   });
 
-  it("states no kind for a local typed by a call's result", async () => {
-    const a = await analyze("Squad.cs", `class Coach { object Load() { return null; } void Run(Squad squad) { var x = Load(); squad.Pick(x); } }`);
-    const call = a.classes[0]!.methods.find((m) => m.name === "Run")!.calls.find((c) => c.name === "squad.Pick")!;
-    expect(call.argKinds ?? ["?"]).toEqual(["?"]);
+  it("an extension method's receiver is typed like any parameter (real-repo FP)", async () => {
+    const links = await chosen("Mapper.cs", `namespace League {
+public class Scorer {
+  public int Score(Fixture fixture, Club club) { return 1; }
+  public int Score(MatchHistory history, Club club) { return 2; }
+  public int Score(Blackboard board, Club club) { return 3; }
+}
+public class Fixture {}
+public class MatchHistory {}
+public class Blackboard {}
+public class Club {}
+public static class Mapper {
+  public static int Map(this MatchHistory model, Scorer scorer, Club club) { return scorer.Score(model, club); }
+}}
+`, /Score/);
+    expect(links).toEqual(["Mapper.Map -> 4"]);
+  });
+
+  it("a local initialized from a call or a member read is typed by what that is declared to give (real-repo FP)", async () => {
+    const links = await chosen("Board.cs", `namespace League {
+public class Scorer {
+  public int Score(Fixture fixture) { return 1; }
+  public int Score(MatchHistory history) { return 2; }
+  public int Score(Blackboard board) { return 3; }
+}
+public class Fixture { public MatchHistory Past; }
+public class MatchHistory {}
+public class Blackboard {}
+public class Archive {
+  public MatchHistory Latest(int id) { return null; }
+  public Task<Fixture> NextAsync() { return null; }
+}
+public class Desk {
+  private readonly Archive _archive;
+  private readonly Scorer _scorer;
+  private Blackboard past;
+  public void Called() { var past = _archive.Latest(1); _scorer.Score(past); }
+  public void Read(Fixture fixture) { var past = fixture.Past; _scorer.Score(past); }
+  public async Task Awaited() { var next = await _archive.NextAsync(); _scorer.Score(next); }
+  public void Field() { _scorer.Score(past); }
+}}
+`, /Score/);
+    expect(links.sort()).toEqual(["Desk.Awaited -> 3", "Desk.Called -> 4", "Desk.Field -> 5", "Desk.Read -> 4"]);
+  });
+
+  it("a name a function declares twice, or initialized from a call nothing types, is unknown, never a field of the name", async () => {
+    const a = await analyze("Coach.cs", `class Coach {
+  Squad who;
+  void Twice(Squad squad, bool home) { if (home) { var x = Load(); squad.Pick(x); } else { int x = 4; squad.Pick(x); } }
+  void Untyped(Squad squad) { var who = Library.Load(); squad.Pick(who); }
+}
+class Squad { public int Pick(Squad other) { return 1; } public int Pick(string name) { return 2; } }`);
+    const twice = a.classes[0]!.methods.find((m) => m.name === "Twice")!.calls.filter((c) => c.name === "squad.Pick");
+    expect(twice.map((c) => c.argKinds ?? ["?"])).toEqual([["?"]]);
+    const untyped = buildSymbolLinks([a]).filter((l) => l.sourceSymbol === "Coach.Untyped" && l.callName === "squad.Pick");
+    expect(untyped.map((l) => l.confidence)).toEqual(["AMBIGUOUS"]);
   });
 });

@@ -62,4 +62,57 @@ namespace League.Officials
     })).filter((l) => l.strategy === "interface-fanout").map((l) => `${l.sourceSymbol}:${l.sourceLine} -> ${l.targetSymbol}:${l.targetLine}`).sort();
     expect(links).toEqual(["IOfficiate.Handle:6 -> Referee.Handle:8", "IOfficiate.Handle:6 -> Referee.Handle:9"]);
   });
+
+  it("a member over the bounded letter reaches the overload over the class's own letter, never one over another type (real-repo FP)", async () => {
+    const all = buildSymbolLinks(await analyzeAll({
+      "Repo.cs": `namespace League
+{
+    public class Entity {}
+    public class Club : Entity {}
+    public class QueryText {}
+    public interface IRepo<T> where T : Entity
+    {
+        void Remove(int id);
+        void Remove(T item);
+    }
+    public class Repo<T> : IRepo<T> where T : Entity
+    {
+        public void Remove(T item) { }
+        public void Remove(int id) { }
+        protected void Remove(Expression<Func<T, bool>> where) { }
+        protected void Remove(QueryText text) { }
+    }
+    public class ClubRepo : Repo<Club>
+    {
+        public void Tidy() { Remove(club => club.Relegated); }
+    }
+}
+`,
+    }));
+    const links = all.map((l) => `${l.sourceSymbol}:${l.sourceLine} -> ${l.targetSymbol}:${l.targetLine}`);
+    expect(links.filter((l) => l.startsWith("IRepo.")).sort()).toEqual(["IRepo.Remove:8 -> Repo.Remove:14", "IRepo.Remove:9 -> Repo.Remove:13"]);
+    // Called on the class itself, the predicate overload is still reached.
+    expect(links).toContain("ClubRepo.Tidy:20 -> Repo.Remove:15");
+  });
+
+  it("a member over the nullable letter reaches the overload of the type argument alone", async () => {
+    const links = buildSymbolLinks(await analyzeAll({
+      "Squad.cs": `namespace League
+{
+    public class Club {}
+    public class QueryText {}
+    public interface ISquad<T> where T : class
+    {
+        void Add(T? item);
+    }
+    public class ClubSquad : ISquad<Club>
+    {
+        public void Add(Club? item) { }
+        public void Add(QueryText text) { }
+    }
+}
+`,
+    })).filter((l) => l.strategy === "interface-fanout").map((l) => `${l.sourceSymbol}:${l.sourceLine} -> ${l.targetSymbol}:${l.targetLine}`);
+    expect(links).toEqual(["ISquad.Add:7 -> ClubSquad.Add:11"]);
+  });
 });
