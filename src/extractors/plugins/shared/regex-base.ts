@@ -60,6 +60,8 @@ export interface ImpPattern {
   getAliases?: (m: RegExpMatchArray) => Record<string, string> | undefined;
   /** The members of a type the import brings into bare scope (`ImportInfo.inScope`: Scala `import util.Fmt._`). */
   getInScope?: (m: RegExpMatchArray) => ImportInfo["inScope"] | undefined;
+  /** Whether the import is a wildcard of its source (`ImportInfo.glob`: Groovy `import static a.Fmt.*`). */
+  isGlob?: (m: RegExpMatchArray) => boolean;
 }
 
 export type BlockStyle = "brace" | "indent" | "keyword-end";
@@ -1055,7 +1057,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
 export function extractImportsWithSpec(lines: string[], spec: RegexLangSpec): ImportInfo[] {
   const imports: ImportInfo[] = [];
   for (let i = 0; i < lines.length; i++) {
-    for (const { pattern, getSource, getSpecifiers, getIncludeStem, getAliases, getInScope } of spec.importPatterns) {
+    for (const { pattern, getSource, getSpecifiers, getIncludeStem, getAliases, getInScope, isGlob } of spec.importPatterns) {
       const m = lines[i].match(pattern);
       if (m) {
         // An empty source names nothing to load (`@use "sass:math"`, a URL).
@@ -1074,6 +1076,7 @@ export function extractImportsWithSpec(lines: string[], spec: RegexLangSpec): Im
           ...(includeStem ? { includeStem } : {}),
           ...(aliases && Object.keys(aliases).length > 0 ? { aliases } : {}),
           ...(inScope ? { inScope } : {}),
+          ...(isGlob?.(m) ? { glob: true as const } : {}),
         });
         break;
       }

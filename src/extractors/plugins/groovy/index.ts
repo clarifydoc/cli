@@ -311,6 +311,7 @@ export const groovySpec: RegexLangSpec = {
         if (/\.\*\s*;?\s*$/.test(m[0])) return [];
         return [m[1].split(".").pop()!];
       },
+      isGlob: (m) => /\.\*\s*;?\s*$/.test(m[0]),
     },
   ],
 

@@ -71,6 +71,7 @@ export class JavaKotlinImportExportExtractor extends ImportExportExtractor {
       isNamespace: isWildcard,
       isType: !isStatic && false, // Java doesn't have type-only imports
       line: node.startPosition.row + 1,
+      ...(isWildcard ? { glob: true as const } : {}),
       // `import static a.Scores.tally;` / `a.Scores.*`: the type's static members, called bare.
       ...(isStatic && parts.length > 1
         ? { inScope: isWildcard ? { module: source } : { module: parts.slice(0, -1).join("."), names: [lastPart] } }
@@ -128,6 +129,7 @@ export class JavaKotlinImportExportExtractor extends ImportExportExtractor {
       isNamespace: isWildcard,
       isType: false,
       line: node.startPosition.row + 1,
+      ...(isWildcard ? { glob: true as const } : {}),
       ...(aliased ? { aliases: { [aliased]: lastPart } } : {}),
       // A lower-case last segment is a function or property, not a type: a package's top-level
       // one (`import league.util.blowFullTime`) or an object's member (`import a.Config.limit`).
