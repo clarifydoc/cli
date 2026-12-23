@@ -115,4 +115,34 @@ describe("a class chain that reaches a library supertype", () => {
     }, { language: "java" });
     expect(callsFrom(a, "league/Use.java", "same")).toEqual(["3 MatchBase.same@5 [inheritance]"]);
   });
+
+  it("a supertype the project only extends is a library's: the chain through it is judged as one the project never names", async () => {
+    // A hand-marked part (`ClassInfo.extension`): what a language with extension blocks states of a library type.
+    const linksOver = async (part: boolean): Promise<string[]> => {
+      const a = await analyzeEach({
+        "league/MatchBase.java": BASE,
+        "league/TestCase.java": "package league;\npublic class TestCase {\n    void rest() {}\n}",
+        "league/Use.java": "package league;\npublic class Use extends MatchBase {\n    void literals() { same(1, 2); }\n}",
+      }, { language: "java" });
+      const testCase = a.find((x) => x.filePath === "league/TestCase.java")!.classes[0]!;
+      if (part) testCase.extension = true;
+      return callsFrom(a, "league/Use.java", "same");
+    };
+    expect(await linksOver(false)).toEqual(["3 MatchBase.same@6 [inheritance]"]);
+    expect(await linksOver(true)).toEqual([]);
+  });
+
+  it("a call the library is shown to declare drops a sibling call over the same library type only, one extended here included", async () => {
+    const base = (name: string, up: string): string => BASE.replace("class MatchBase extends TestCase", `class ${name} extends ${up}`).replace("import junit.framework.TestCase;\n", "");
+    const a = await analyzeEach({
+      "league/LibraryTypes.java": "package league;\npublic class TestCase {}\nclass CupCase {}",
+      "league/MatchBase.java": base("MatchBase", "TestCase"),
+      "league/CupBase.java": base("CupBase", "CupCase"),
+      "league/Use.java": "package league;\npublic class Use extends MatchBase {\n    void literals() { same(1, 2); }\n    void unknown() { same(cup.first(), cup.last()); }\n}",
+      "league/CupUse.java": "package league;\npublic class CupUse extends CupBase {\n    void unknown() { same(cup.first(), cup.last()); }\n}",
+    }, { language: "java" });
+    for (const c of a.find((x) => x.filePath === "league/LibraryTypes.java")!.classes) c.extension = true;
+    expect(callsFrom(a, "league/Use.java", "same")).toEqual([]);
+    expect(callsFrom(a, "league/CupUse.java", "same")).toEqual(["3 CupBase.same@5 [inheritance]"]);
+  });
 });

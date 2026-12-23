@@ -3094,12 +3094,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /**
    * Whether a call may reach a library's overload the project's class does not declare: the call's language says what a value
    * may be passed as (`calls.valueSupertypes`: a library parameter type is then a fact, not unknown) and the class the link
-   * reached has a supertype the project does not declare.
+   * reached has a supertype the project does not declare, or only extends (`libraryReached`).
    */
   const reachesLibrary = (link: SymbolLink): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
     if (dot <= 0 || !callsOf(link.targetFile)?.valueSupertypes) return false;
-    return typesOf().ancestors(link.targetSymbol.slice(0, dot))?.closed === false;
+    return !!typesOf().ancestors(link.targetSymbol.slice(0, dot))?.libraryReached;
   };
   /**
    * Whether a literal, primitive or array argument cannot be passed to the overload: its parameter is a reference type that is
@@ -3748,7 +3748,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const unconfirmedLinks: Array<{ link: SymbolLink; keys: string[] }> = [];
   /**
    * `name, count, supertypes`: the method a link reached, one argument count of its call, and the supertypes its class reaches
-   * that the project does not declare. Two classes over the same library supertypes share their keys. Null for a link that
+   * that are a library's (`ofLibrary`). Two classes over the same library supertypes share their keys. Null for a link that
    * reached no project class or whose calls' counts are not all known.
    */
   const libraryKeys = (link: SymbolLink): string[] | null => {
@@ -3757,7 +3757,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!up) return null;
     const counts = sitesOfLink(link).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
     if (counts.length === 0 || counts.some((n) => n === undefined)) return null;
-    const foreign = [...up.names].filter((n) => typesOf().ancestors(n) === null).sort().join(",");
+    const foreign = [...up.names].filter((n) => typesOf().ofLibrary(n)).sort().join(",");
     return [...new Set(counts)].map((n) => `${link.targetSymbol.slice(dot + 1)}\u0000${n}\u0000${foreign}`);
   };
   /**
@@ -4995,8 +4995,8 @@ function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo 
   return dereferenced && !isProjectClass(key) ? "?" : key;
 }
 
-/** The hierarchy of the project's own types; `declares`: the project declares a type of that name, a nested one by its path alone (`League::Table`); a library's it only extends (`extension UIView`) is not. */
-type ProjectTypes = TypeHierarchy & { declares(type: string): boolean };
+/** The hierarchy of the project's own types; `declares`: the project declares a type of that name, a nested one by its path alone (`League::Table`); a library's it only extends (`extension UIView`) is not. `ofLibrary`: the supertype name (`ancestors(…).names`) is a library's, declared nowhere or only extended: what `libraryReached` asks of each. */
+type ProjectTypes = TypeHierarchy & { declares(type: string): boolean; ofLibrary(supertype: string): boolean };
 
 /** The project's classes by simple name, and each one's supertypes as far as the project declares them. */
 function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
@@ -5050,6 +5050,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
   const hierarchy: ProjectTypes = {
     declares: (type) => written.has(type),
+    ofLibrary: (supertype) => !declared.has(supertype),
     buildsFrom(type, arg) {
       const leaf = simple(type);
       const own = builds.get(leaf);
@@ -5096,7 +5097,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
           const up = supers.get(t);
           if (up) queue.push(...up);
           else closed = false;
-          if (!declared.has(t)) libraryReached = true;
+          if (hierarchy.ofLibrary(t)) libraryReached = true;
         }
         result = { names, closed, ...(libraryReached ? { libraryReached } : {}) };
       }
