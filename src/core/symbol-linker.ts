@@ -3502,10 +3502,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const target = (lambdaTarget ??= lambdaTargets(analyses))(key);
         return target === true ? "->" : target === false ? NOT_A_LAMBDA_TARGET : key;
       };
-      // A temporary the call makes (`std::string(x)`) builds no class whose constructor taking a temporary of its type is
-      // deleted (`TypeHierarchy.refusesTemporary`): a parameter of that class is out of reach, a named value of the type still builds it.
+      // A temporary the call makes (`std::string(x)`), or a named value it gives away (`std::move(kit)`).
+      const isTemporary = (a: number): boolean => {
+        const kind = site.call.argKinds?.[a];
+        return isTemporaryKind(kind, fits[0]!.ranked) || (site.call.argValues?.[a] === "r" && !!kind?.startsWith("@") && settledValue("r", kind.slice(1), site) === "r");
+      };
+      // It builds no class whose constructor taking a temporary of its type is deleted (`TypeHierarchy.refusesTemporary`): a
+      // parameter of that class is out of reach, a named value of the type still builds it.
       const refusedTemporary = (key: string | null, a: number): string | null =>
-        key && isTemporaryKind(site.call.argKinds?.[a], fits[0]!.ranked) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
+        key && isTemporary(a) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
       const bracedListType = calls?.bracedListType;
       const candidates = fits.map((o) => {
         const { params, variadic } = compared(o);
@@ -3558,7 +3563,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // `calls.forwardedParameter`), unless a constraint nobody states refuses it: a tie of them.
         const forwards = calls?.forwardedParameter;
         const inexact = forwards ? kinds.flatMap((k, a) => {
-          const fit = isTemporaryKind(site.call.argKinds?.[a], fits[0]!.ranked) ? argFit(k, candidates[best]!.types[a] ?? null, types, fits[0]!.ranked) : 0;
+          const fit = isTemporary(a) ? argFit(k, candidates[best]!.types[a] ?? null, types, fits[0]!.ranked) : 0;
           return fit === 2 || fit === 3 ? [a] : [];
         }) : [];
         const forwarding = inexact.length === 0 ? [] : possibleOverloads(kinds, candidates, types, fits[0]!.ranked).filter((i) => i !== best && inexact.some((a) => {

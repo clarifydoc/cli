@@ -256,7 +256,7 @@ interface Scope {
 interface NamedValue { itself: string | null; reached: string | null }
 
 /** One declaration of a name: its value, seen from token `from` to token `to`. */
-interface BoundName { value: NamedValue; from: number; to: number }
+interface BoundName { value: NamedValue; from: number; to: number; /** An init capture's copy in a lambda that is not `mutable`: only read. */ kept?: true }
 
 const NAMED_ONLY: NamedValue = { itself: "l", reached: "l" };
 
@@ -414,7 +414,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
     } else if (calls && ctx instanceof StructuredBindingContext) {
       for (const id of ctx.Identifier()) bindValue(scopeOf(calls), id.getText(), NAMED_ONLY, null, ctx);
     } else if (calls && ctx instanceof InitCaptureContext) {
-      bindValue(scopeOf(calls), ctx.Identifier().getText(), NAMED_ONLY, null, ctx);
+      bindValue(scopeOf(calls), ctx.Identifier().getText(), NAMED_ONLY, null, ctx, !ctx.And() && keepsCopies(ctx));
     } else if (calls && ctx instanceof ForRangeDeclarationContext) {
       const walked = ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : specifierName(ctx.declSpecifierSeq());
       if (walked) {
@@ -668,7 +668,7 @@ function valueOf(d: Declared): NamedValue {
  * the function or lambda it is a parameter of. A loop's element is seen in its body, an init capture after its initializer.
  * Counts one more declaration of the name in the function (`Scope.declared`), `as` what it states where it states a type.
  */
-function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared | null, ctx: ParserRuleContext): void {
+function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared | null, ctx: ParserRuleContext, kept = false): void {
   const param = ctx instanceof ParameterDeclarationContext;
   const seen = (scope.declared ??= new Map()).get(name);
   if (seen) seen.count++;
@@ -678,7 +678,7 @@ function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared |
   const from = ctx instanceof ForRangeDeclarationContext && last instanceof IterationStatementContext ? last.statement().start!.tokenIndex
     : ctx instanceof InitCaptureContext ? ctx.stop!.tokenIndex + 1 : ctx.start!.tokenIndex;
   const values = (scope.values ??= new Map<string, BoundName[]>());
-  (values.get(name) ?? values.set(name, []).get(name)!).push({ value, from, to: last.stop.tokenIndex });
+  (values.get(name) ?? values.set(name, []).get(name)!).push({ value, from, to: last.stop.tokenIndex, ...(kept ? { kept: true as const } : {}) });
 }
 
 /** Records a type name the function declares where it stands for a read-only value, a reference, a pointer or a type nobody states. */
@@ -712,6 +712,13 @@ function namedValueAt(scope: Scope, name: string, at: ParserRuleContext): NamedV
   return fieldValue(scope, name);
 }
 
+/** Whether `std::move(name)` at `at` gives nothing away, the name being only read: `const`, or the copy a lambda holds. */
+function movesReadOnly(scope: Scope, name: string, at: ParserRuleContext): boolean {
+  if (/^c$/i.test(namedValueAt(scope, name, at)?.itself ?? "")) return true;
+  const bound = boundAt(scope, name, at.start!.tokenIndex);
+  return !!bound && (!!bound.kept || copiedByLambda(at, name, bound.from));
+}
+
 /** `namedValueAt` for a field of the function's class (`kit`, `this->kit`). */
 function fieldValue(scope: Scope, name: string): NamedValue | null {
   const owner = scope.owner ?? scope.fixture;
@@ -722,12 +729,23 @@ function fieldValue(scope: Scope, name: string): NamedValue | null {
   return scope.object === "c" && value.itself === "m" && !field.ref && !/\b(?:mutable|static)\b/.test(field.text) ? { ...value, itself: "c" } : value;
 }
 
+/** Whether a lambda is `mutable`: it may change the copies it holds. */
+const changesCopies = (lambda: LambdaExpressionContext): boolean =>
+  (lambda.lambdaDeclarator()?.Mutable().length ?? 0) > 0 || (lambda.lambdaSpecifiers()?.Mutable().length ?? 0) > 0;
+
+/** Whether the lambda around a capture only reads the copies it holds. */
+function keepsCopies(capture: ParserRuleContext): boolean {
+  let up = capture.parent;
+  while (up && !(up instanceof LambdaExpressionContext)) up = up.parent;
+  return !!up && !changesCopies(up);
+}
+
 /** Whether a lambda between `at` and the declaration of `name` at token `from` captures it by copy, which it then only reads (no `mutable`). */
 function copiedByLambda(at: ParserRuleContext, name: string, from: number): boolean {
   for (let up: ParserRuleContext | null = at.parent; up && up.start!.tokenIndex > from; up = up.parent) {
     if (!(up instanceof LambdaExpressionContext)) continue;
     const capture = up.lambdaIntroducer().lambdaCapture();
-    if (!capture || (up.lambdaDeclarator()?.Mutable().length ?? 0) > 0 || (up.lambdaSpecifiers()?.Mutable().length ?? 0) > 0) continue;
+    if (!capture || changesCopies(up)) continue;
     const own = capture.captureList()?.capture().map((c) => c.simpleCapture()).find((c) => c?.Identifier()?.getText() === name);
     if (own ? !own.And() : !!capture.captureDefault()?.Assign()) return true;
   }
@@ -1209,7 +1227,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
     if (accesses === 0) return scope.object ?? null;
     if (typed) return "l";
     const head = steps[0]!;
-    if (accesses === 1 && moved !== null) return namedValueAt(scope, moved, outer)?.itself?.toLowerCase() === "c" ? null : "r";
+    if (accesses === 1 && moved !== null) return movesReadOnly(scope, moved, outer) ? null : "r";
     if (steps.some((s) => s.kind !== "id") || head.kind !== "id" || steps.length !== accesses + 1) return null;
     const own = head.name === "this";
     if (own && accesses === 1) return scope.object ?? null;
@@ -1494,7 +1512,7 @@ function argumentValue(clause: ParserRuleContext, stream: readonly Token[], scop
   if (body.length === 2 && types[0] === CPP14Lexer.Star) return (types[1] === CPP14Lexer.This ? scope.object : types[1] === CPP14Lexer.Identifier ? namedValueAt(scope, name, clause)?.reached : null) ?? "-";
   if (body.length === 3 && types[0] === CPP14Lexer.This && types[1] === CPP14Lexer.Arrow && types[2] === CPP14Lexer.Identifier) return fieldValue(scope, name)?.itself ?? "-";
   const moved = /^std::move\(([A-Za-z_]\w*)\)$/.exec(body.map((t) => t.text).join(""))?.[1];
-  if (moved) return /^c$/i.test(namedValueAt(scope, moved, clause)?.itself ?? "") ? "-" : "r";
+  if (moved) return movesReadOnly(scope, moved, clause) ? "-" : "r";
   const kind = tokenKind(body);
   return /^(?:string|\?|\{\})$|^[@~]/.test(kind) ? "-" : "r";
 }
