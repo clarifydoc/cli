@@ -1829,6 +1829,11 @@ export interface CallInfo {
    */
   selfMember?: true;
   /**
+   * The receiver is a value the call's path constructs (Swift `Club().create()`, named `Club.create`): the member is one of an
+   * instance, never the class-level one of the name (`FunctionInfo.classLevel`). Stated by the reader.
+   */
+  constructedReceiver?: true;
+  /**
    * The name the scan gives a path whose head is a local nothing may type (`ColorOrder.Valid` for
    * `input.ColorOrder.Valid` off `input := m.meta.Input`): the linker resolves it when the whole path finds nothing.
    */
@@ -1963,6 +1968,8 @@ export interface CallInfo {
    * may be filled without its label. Stated only where the language's labels bind (`LanguagePluginManifest.bindingLabels`).
    */
   trailingClosure?: true;
+  /** The labels of the trailing closures after the first (`load(id) { … } failed: { … }` → `["failed"]`), which write their own. Absent when there is one or none. */
+  trailingLabels?: string[];
   /**
    * Which arguments are a variable the function declares once as a pointer to a project class, one character per argument:
    * `c` a pointer to const (`const Car* car`), `m` a pointer to a mutable one, `-` any other. Absent when no argument is
@@ -2220,6 +2227,16 @@ export interface FunctionInfo {
    * its bare name. Set where the name alone does not say so — a Dart named constructor is named `fromJson`.
    */
   isConstructor?: true;
+  /**
+   * A constructor that hands on to another of its class and never to the base's (Swift `convenience init`): a class whose own
+   * are all of this kind inherits the base's constructors.
+   */
+  convenience?: true;
+  /**
+   * The code a property runs on access, named for the property (Swift `var blow: Whistle { … }`, a `didSet`): `params` is
+   * empty, and a call of the name hands its arguments to the property's value. Stated where labels bind (`bindingLabels`).
+   */
+  property?: true;
   /** Declared as a getter (Dart `int get squadSize`): a read of its name runs it (`CallInfo.read: "getter"`). */
   getter?: true;
   /**

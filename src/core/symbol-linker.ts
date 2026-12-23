@@ -1,6 +1,6 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
 import { bodyAnswering, implementingOverloads, statesParametersOf } from "./fanout-overloads.js";
-import { arityOf, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
+import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
 import { buildDecoratorLinks } from "./decorator-links.js";
@@ -43,6 +43,7 @@ import { classEncloses, classesOpenAt } from "./class-nesting.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
+import { matchingBracket } from "../extractors/plugins/shared/text-scan.js";
 import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
@@ -2368,7 +2369,7 @@ const PAST_EVERY_LINE = 1e9;
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; objectBinding?: ValueBinding; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number }; /** With `defined`: the other bodies the declaration has (one per `#if` branch or platform). */ twins?: Array<{ file: string; line: number }>; /** The line of its declaration in its own file, for a body written after the class. */ declaredAt?: number; /** Declared, with no body the reading holds (`ClassInfo.declaredMembers`): a candidate no link rests on. */ bodyless?: true; /** With `bodyless`: builds the class from a value of it. */ copies?: true };
+  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; objectBinding?: ValueBinding; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** `FunctionInfo.property`. */ property?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number }; /** With `defined`: the other bodies the declaration has (one per `#if` branch or platform). */ twins?: Array<{ file: string; line: number }>; /** The line of its declaration in its own file, for a body written after the class. */ declaredAt?: number; /** Declared, with no body the reading holds (`ClassInfo.declaredMembers`): a candidate no link rests on. */ bodyless?: true; /** With `bodyless`: builds the class from a value of it. */ copies?: true };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2394,6 +2395,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(enclosed ? { enclosed: true as const } : {}),
       ...(within ? { within } : {}),
       ...(labelled ? { labelled: true as const } : {}),
+      ...(fn.property ? { property: true as const } : {}),
       ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
       ...(owner && fn.classLevel ? { classLevel: true as const } : {}),
       ...(receiverPassed && fn.params.some((p) => p.isReceiver) ? { receiverParam: fn.params.find((p) => p.isReceiver)! } : {}),
@@ -2556,11 +2558,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (whole.some((o) => o.span) || whole.length + unpaired.length <= overloads.get(key)!.length) continue;
     wholeClass.set(key, { file: file!, list: [...whole, ...unpaired.map((o) => ({ ...o, line: PAST_EVERY_LINE + o.line, defined: { file: o.file, line: o.line } }))] });
   }
-  // A lone definition is kept only where its arity is checked (`strictArity`) or its labels bind (`bindingLabels`, with
-  // parameters stated): a call it cannot accept reaches nothing.
+  // A lone definition is kept only where its arity is checked (`strictArity`) or its labels bind
+  // (`bindingLabels`): a call it cannot accept reaches nothing.
   // …or where it is written inside another method its language keeps local: a bare call outside that method does not reach it.
   // One only declared in the file holds no body a link rests on there.
-  const lone = (list: readonly Overload[]): boolean => list.length < 2 && ((!list[0]!.strict && !list[0]!.within && !(list[0]!.labelled && list[0]!.stated)) || !!list[0]!.defined);
+  const lone = (list: readonly Overload[]): boolean => list.length < 2 && ((!list[0]!.strict && !list[0]!.within && !list[0]!.labelled) || !!list[0]!.defined);
   // The one constructor of a class, for a language that copies a value of the class with none (`copiesImplicitly`).
   const loneConstructors = new Map<string, Overload[]>();
   for (const [cls, constructor] of ctorsOf) {
@@ -2588,7 +2590,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const siteOfCall = new Map<CallInfo, Site>();
   /** Whether two calls of one name on a line pass the same: what they pass chooses one overload for both. */
   const passesAlike = (x: CallInfo, y: CallInfo): boolean => x.argCount === y.argCount && x.argLists === y.argLists && x.passesContext === y.passesContext && x.argKinds?.join() === y.argKinds?.join() && x.argValues === y.argValues && x.objectValue === y.objectValue && JSON.stringify(x.argFrom) === JSON.stringify(y.argFrom) && x.reboundArgs?.join() === y.reboundArgs?.join() && x.templateArgs?.join() === y.templateArgs?.join()
-    && x.argLabels?.join() === y.argLabels?.join() && x.trailingClosure === y.trailingClosure;
+    && x.argLabels?.join() === y.argLabels?.join() && x.trailingClosure === y.trailingClosure && x.trailingLabels?.join() === y.trailingLabels?.join();
   /** Every call row of the functions read so far (filled with `sitesOf`). */
   const callRows = new Set<CallInfo>();
   /**
@@ -2748,8 +2750,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     link.targetLine = cls.line;
     return true;
   };
-  let hierarchy: TypeHierarchy | null = null;
-  const typesOf = (): TypeHierarchy => (hierarchy ??= projectTypeHierarchy(analyses));
+  let hierarchy: ProjectTypes | null = null;
+  const typesOf = (): ProjectTypes => (hierarchy ??= projectTypeHierarchy(analyses));
   /** The `calls` hooks of the language a file is written in. */
   const callsOf = (file: string) => pluginFor(analysisAt.get(file)?.language as Language)?.calls;
   /**
@@ -2761,11 +2763,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const calls = callsOf(file);
     const hook = calls?.valueSupertypes;
     const library = calls?.libraryAncestors;
-    if (!calls || (!hook && !library)) return typesOf();
+    const values = calls?.valueConformances;
+    if (!calls || (!hook && !library && !values && !calls.undeclaredTypesUnknown)) return typesOf();
     let wrapped = languageTyped.get(calls);
     if (!wrapped) {
       const types = typesOf();
-      wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => types.buildsFrom?.(t, k) ?? false, refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false };
+      const conforms = (t: string, k: string): boolean => {
+        const value = values && Object.hasOwn(values, k) ? values[k]! : undefined;
+        if (!value) return false;
+        const own = types.ancestors(t);
+        return !!types.ancestors(value.type)?.names.has(t) || value.literals.some((l) => own?.names.has(l));
+      };
+      const mayBeAny = (t: string): boolean => !!calls.undeclaredTypesUnknown && !types.declares(t);
+      wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => (types.buildsFrom?.(t, k) ?? false) || conforms(t, k) || mayBeAny(t), refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false };
       if (hook) wrapped.valueSupertypes = (k) => hook.call(calls, k);
       if (library) wrapped.libraryAncestors = (k) => library.call(calls, k);
       languageTyped.set(calls, wrapped);
@@ -2777,6 +2787,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
   const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo): string => {
     const whole = typeKey(written);
+    // `Ticket.Tag` names what `Ticket` declares under that name, an alias perhaps (`undeclaredTypesUnknown`): never a class `Tag` of another scope.
+    if (callsOf(file)?.undeclaredTypesUnknown && typesOf().ancestors(whole) !== null) {
+      const path = /[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/.exec(written.replace(/<.*$/s, ""))?.[0];
+      if (path?.endsWith(`.${whole}`) && !typesOf().declares(path.replaceAll(".", "::"))) return path;
+    }
     const known = aliases === undefined ? (aliases = buildOverloadAliases(analyses)) : aliases;
     // A pointer keeps its stars in the key (`int*`): the alias under it folds as the alias alone does, and a pointer to a class
     // of the project is that class (the hierarchy ranks it as it ranks the class).
@@ -2862,13 +2877,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** What a call's arguments are, a variable, chain or construction typed as the overload pass types them (`keyOf` folds a declared type to the plugin's key). */
   const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): string[] => {
-    const keyOf = (t: string): string => keyIn(typeKey, site.file, t, ranked, site.fn);
+    const open = callsOf(site.file)?.undeclaredTypesUnknown;
+    const keyOf = (t: string): string => {
+      const key = keyIn(typeKey, site.file, t, ranked, site.fn);
+      return open && /^[A-Za-z_][\w.]*$/.test(key) && key !== "object" && !isValueKey(key) && !typesOf().declares(key) ? `~${key}` : key;
+    };
     // A route's body is typed in the scope of the callable around it.
     const typed = site.typing ? { ...link, sourceSymbol: site.typing } : link;
     return (site.call.argKinds ?? []).map((k, i) => {
       if (site.call.reboundArgs?.includes(i)) return "?";
       if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
-      if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
+      if (k.startsWith("+")) return open || typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
       // What a lambda or a pattern around the call binds.
       const from = k === "?" && ctx ? site.call.argFrom?.find((a) => a.at === i) : undefined;
       if (from) {
@@ -2939,11 +2958,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * a class parameter, which a hierarchy the project only partly declares may still take, nor a library class (a name a
    * function binds twice, `for (Map s : rows)` before `for (String s : keys)`, is typed by its first binding).
    */
-  const classArgumentMisfit = (o: Overload, kinds: readonly string[]): boolean => {
+  const classArgumentMisfit = (o: Overload, kinds: readonly string[], params: readonly ParamInfo[] = o.params): boolean => {
     if (!o.typeKey) return false;
     const types = typesWithLanguageHooks(o.file);
     return kinds.some((k, i) => {
-      const p = o.params[i];
+      const p = params[i];
       if (!p?.type || p.variadic || k === "null" || !/^[A-Za-z_][\w.:]*$/.test(k) || isValueKind(k) || !types.ancestors(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
       const key = keyIn(o.typeKey!, o.file, p.type, o.ranked);
       // A value key, the language's own (`convertsAmong`) and an unsigned one by its signed twin (C++ `uchar`) too.
@@ -3062,9 +3081,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * writes `[]` and states whether it ends in a trailing closure. A link the value-flow solver made reaches a function
    * through a value that holds it (`kickoff(date, round)` on a closure property): the function's labels are not written.
    */
-  const labelsOf = (site: Site, list: readonly Overload[], link: SymbolLink): Pick<FitCall, "labels" | "trailing" | "bound"> => {
+  const labelsOf = (site: Site, list: readonly Overload[], link: SymbolLink): FitCall => {
     if (link.strategy === "value-flow") return {};
-    if (list[0]?.labelled) return { labels: site.call.argLabels ?? [], trailing: !!site.call.trailingClosure, bound: true };
+    if (list[0]?.labelled) {
+      if (!labelsBindOver(analysisAt, site.file, list[0].file, site.call)) return {};
+      const bound = boundCall(site.call);
+      const foreign = analysisAt.get(site.file)?.language !== analysisAt.get(list[0].file)?.language;
+      // Another language's labels tell overloads apart where they are the definition's own; else they are the exported name's.
+      return foreign && overloadsLabelsFit(list, bound).length === 0 ? { ...bound, exported: true } : bound;
+    }
     return site.call.argLabels ? { labels: site.call.argLabels } : {};
   };
   /**
@@ -3228,7 +3253,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return family.length === 1 ? { line: family[0]!.line } : tied(family, undefined);
       }
     } else if (handsOnAll.length > 0 && !fits.some((o) => o.lists !== 0)) return { none: true };
-    const binds = !!named.bound && list.every((o) => o.stated);
+    // One that takes nothing is judged too where every argument is known (`FitCall.positional`).
+    const binds = !!named.bound && list.every((o) => o.stated || named.positional !== undefined);
     if (binds) {
       // Labels bind: a call they fit to no definition is another's (a library's, a supertype's); the count, read off the
       // call alone, never refuses one they fit.
@@ -3236,14 +3262,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (labelled.length === 0) return { none: true };
       if (fits.length === 0) fits = labelled;
     }
-    // Where labels bind, a parameter with a default whose label the call does not write takes no argument (the last one
-    // may take a trailing closure): the arguments line up with the parameters left, `book(with: url) { }` with
+    // Where labels bind, the arguments line up with the parameters they fill, `book(with: url) { }` with
     // `book(with url: URL?, seats: Int = 1, done:)`'s `url` and `done`.
-    const labelsWritten = binds ? new Set(named.labels) : undefined;
-    const passed = (o: Overload): ParamInfo[] => !labelsWritten || o.variadic ? o.params : o.params.filter((p, i) => {
-      const label = p.argumentLabel ?? p.name;
-      return p.defaultValue == null && !p.optional || label === "_" || labelsWritten.has(label) || (!!named.trailing && i === o.params.length - 1);
-    });
+    const passed = (o: Overload): ParamInfo[] => (binds ? filledParams(o, named) : null) ?? o.params;
+    // A variadic parameter the last arguments fill is a tail, compared as one; any other is as many parameters as it takes.
+    const compared = (o: Overload): { params: ParamInfo[]; variadic: boolean } => {
+      const params = passed(o);
+      const last = params.at(-1);
+      if (params === o.params || !o.variadic) return { params, variadic: o.variadic };
+      return last?.variadic ? { params: params.slice(0, params.indexOf(last) + 1), variadic: true } : { params, variadic: false };
+    };
     // Of a tie, one the call fills without a default passes over one that differs from it by defaulted parameters alone
     // (`move(by:)` beside `move(by:animated: = true)`), never one whose arguments take other types
     // (`book(with: URLRequest, done:)` beside `book(with: URL?, seats: = 1, done:)`): which one those mean is not known.
@@ -3339,10 +3367,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const refusedTemporary = (key: string | null, a: number): string | null =>
         key && isTemporaryKind(site.call.argKinds?.[a], fits[0]!.ranked) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
       const bracedListType = calls?.bracedListType;
-      const candidates = fits.map((o) => ({
+      const candidates = fits.map((o) => ({ o, ...compared(o) })).map(({ o, params, variadic }) => ({
         // A parameter written as a type parameter of its class (`T t`) accepts any argument: unknown, never a class named
         // `T` (the same letter passed on, `Save(t)` inside the class, still matches exactly).
-        types: passed(o).map((p, a) => {
+        types: params.map((p, a) => {
           // A class template's parameter, bound by the receiver's declared type (`Queue<match> ops; ops.push(item)`): its argument.
           const bound = !p.type && received && o.classParameters && received.name === o.owner && received.args.length === o.classParameters.length ? boundParameter(p.typeAsWritten, o.classParameters, received.args) : null;
           // The binding is an inference from the receiver: it ranks the overload when the argument is that type or a known subtype of it,
@@ -3370,11 +3398,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           if (kinds[a] && kinds[a] !== key && (key.includes("<") || kinds[a]!.includes("<")) && headOf(kinds[a]!) === headOf(key)) return null;
           return o.typeParameters?.has(plainParamType(p.type)) && kinds[a] !== key ? null : key;
         }).map((key, a) => refusedTemporary(closureParameter(key, kinds[a]), a)),
-        variadic: o.variadic,
+        variadic,
         // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
-        ...(o.variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
+        ...(variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
         // A typed variadic parameter's element type, which the arguments in the tail are scored against (a type parameter: unknown).
-        ...(o.params.some((p) => p.variadic && p.type) && !o.ranked ? variadicTail(o, typeKey) : {}),
+        ...(variadic && o.params.some((p) => p.variadic && p.type) && !o.ranked ? variadicTail(o, typeKey) : {}),
       }));
       const types = typesWithLanguageHooks(fits[0]!.file);
       const library = reachesLibrary(link);
@@ -3403,7 +3431,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // None possible, each one misfit by a value argument: a library supertype's overload is the call's.
       if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
       // The class's one constructor of the count, which an argument of a class kind misfits: the link stays on the class.
-      if (ranksLone) return possible.length > 0 || !classArgumentMisfit(fits[0]!, kinds) ? { line: fits[0]!.line } : { classOnly: true, ctorLine: fits[0]!.line };
+      if (ranksLone) return possible.length > 0 || !classArgumentMisfit(fits[0]!, kinds, passed(fits[0]!)) ? { line: fits[0]!.line } : { classOnly: true, ctorLine: fits[0]!.line };
       const family = possible.length > 0 ? possible : fits;
       const choice = tiedExactly(family, fits[0]!.ranked);
       return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
@@ -3559,11 +3587,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
     if (callsOf(link.targetFile)?.hidesInheritedOverloads) return false;
-    const own = ctx.classAt.get(memberKey(link.targetFile, owner));
-    if (!own || (!own.extends && own.implements.length === 0)) return false;
+    if (!typePartsHere(ctx, link.targetFile, owner).some((c) => c.extends || c.implements.length > 0)) return false;
     const takes = (file: string, symbol: string): boolean => {
       const at = symbol.lastIndexOf(".");
-      const group = ctx.classAt.get(memberKey(file, symbol.slice(0, at)))?.methods.filter((m) => m.name === symbol.slice(at + 1)) ?? [];
+      const group = typePartsHere(ctx, file, symbol.slice(0, at)).flatMap((c) => c.methods.filter((m) => m.name === symbol.slice(at + 1)));
       return group.some((m) => {
         const { min, max } = arityOf(m.params.filter((p) => !p.isReceiver), m.variadic);
         // Where the arguments' kinds are read (a call no own overload fits by them), an overload they misfit is not the one taken.
@@ -3652,8 +3679,37 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const at = owner ? ctx.classAt.get(memberKey(link.targetFile, owner)) : undefined;
     const cls = at?.extension ? analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension) : at;
     if (!cls || cls.extension || !cls.extends || link.targetLine < cls.line || link.targetLine > cls.endLine || !typesOf().ancestors(owner)?.libraryReached) return false;
+    // None of its own takes the hand-on: the inherited one builds the class (`implicitInitializer`).
+    if (cls.methods.filter((m) => isConstructor(m, cls)).every((m) => m.convenience)) return false;
     const sites = sitesOfLink(link);
     return sites.length > 0 && sites.every((x) => x.call.argCount === 0 && !x.call.trailingClosure && !x.call.argLabels?.length);
+  };
+  /**
+   * A construction whose labels fit no initializer the project declares, of a type whose own body declares none (its
+   * extensions do: `extension Crest where Badge == Plain { init(title:) }`): the implicit one runs, taking the type's
+   * properties (`Crest(title: t) { … }`) or inherited. A class over a library's whose own ones all hand on to another
+   * (`FunctionInfo.convenience`) inherits the library's (`Avatar(image: p)` beside a `convenience init()`). The link rests on
+   * the type.
+   */
+  const implicitInitializer = (link: SymbolLink, calls: readonly FitCall[]): boolean => {
+    const dot = link.targetSymbol.lastIndexOf(".");
+    if (link.relation !== "instantiates" || dot <= 0) return false;
+    const owner = link.targetSymbol.slice(0, dot);
+    const from = analysisAt.get(link.targetFile);
+    const declared = [...new Set([link.targetFile, ...(ctx?.classFiles.get(owner) ?? [])])].flatMap((file) => {
+      const a = analysisAt.get(file);
+      return a && a.projectId === from?.projectId && a.language === from?.language ? a.classes.filter((c) => c.name === owner && !c.extension).map((cls) => ({ file, cls })) : [];
+    });
+    if (declared.length !== 1) return false;
+    const { file, cls } = declared[0]!;
+    if (cls.kind === "interface") return false;
+    const own = cls.methods.filter((m) => isConstructor(m, cls));
+    if (own.length > 0 && !(own.every((m) => m.convenience) && typesOf().ancestors(owner)?.libraryReached)) return false;
+    if (!cls.extends && !calls.every((c) => c.labels?.every((l) => cls.properties.some((p) => p.name === l)))) return false;
+    link.targetFile = file;
+    link.targetSymbol = owner;
+    link.targetLine = cls.line;
+    return true;
   };
   /**
    * The class's own overloads misfit the arguments: the type's part in another file that fits (`partElsewhere`) or a
@@ -3664,31 +3720,23 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
     const fitsKinds = (o: Overload): boolean => !o.typeKey || sites.every((x) => !valueMisfit(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
     const own = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
-    const labels = own?.[0]?.labelled && link.strategy !== "value-flow" ? sites.map((x) => labelsOf(x, own, link)) : undefined;
+    const properties = own?.filter((o) => o.property);
+    const bound = own?.[0]?.labelled && link.strategy !== "value-flow" ? sites.map((x) => labelsOf(x, own, link)) : undefined;
+    const labels = bound?.every((c) => c.bound) ? bound : undefined;
     if (labels && partElsewhere(link, labels)) visit(link);
+    else if (labels && implicitInitializer(link, labels)) return;
     else if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], fitsKinds, labels)) visit(link);
     else if (labels && counts.some((n) => n === undefined) && climbToSupertype(link, [], undefined, labels)) visit(link);
+    else if (properties?.length && !GUESSING_STRATEGIES.has(link.strategy ?? "direct")) {
+      // The call hands its arguments to the property's value (`FunctionInfo.property`), one per `#if` branch.
+      if (!properties.some((o) => o.line === link.targetLine)) link.targetLine = properties[0]!.line;
+      return;
+    }
     else {
       unfit.add(link);
       // `library`: the class's own overloads misfit the arguments, so a library's of the name may be the one called.
       if (library) for (const key of libraryKeys(link) ?? []) libraryDeclares.add(key);
     }
-  };
-  /**
-   * Where labels bind, the count a call states is approximate (`CallInfo.argCountApproximate`) and never refuses a definition
-   * its labels fit. A call whose labels fit the class's own definitions but whose count none of them takes moves onto the
-   * nearest supertype's method of the name that takes both its count and its labels (`climbToSupertype`); with none, the
-   * link stays where it rests. A construction never climbs: a subclass's own initializers stand in for its supertype's.
-   */
-  const climbPastCount = (link: SymbolLink, list: readonly Overload[]): boolean => {
-    if (link.relation === "instantiates" || !list.every((o) => o.stated)) return false;
-    const dot = link.targetSymbol.lastIndexOf(".");
-    if (dot <= 0 || ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol) return false;
-    const sites = sitesOfLink(link);
-    if (sites.length === 0 || sites.some((x) => x.call.argCount === undefined)) return false;
-    const labels = sites.map((x) => labelsOf(x, list, link));
-    if (!sites.every((x, i) => overloadsLabelsFit(list, labels[i]!).length > 0 && overloadsFitting(list, { count: x.call.argCount!, ...labels[i]! }).length === 0)) return false;
-    return climbToSupertype(link, sites.map((x) => x.call.argCount!), undefined, labels);
   };
   /**
    * Per implementation group (`${file}\0${Class.method}`), the lines of its overloads an interface of the project declares,
@@ -3754,18 +3802,26 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /**
    * Whether a call onto a group holding class-level members beside instance ones (`Overload.classLevel`) means the
-   * class-level side. A link resting on a class-level member (a call on the class, `Club.create()`) does; a call on a value
-   * (`club.create()`) does not. A bare call, or one on `this`, runs on its caller's side: a class-level caller reaches the
+   * class-level side. A link resting on a class-level member does, and a call on the class, by its name (`Club.create()`) or
+   * the language's word for the caller's own (`Self.create()`, manifest `selfReceivers`); a call on a value
+   * (`club.create()`) does not. A bare call, or one on `this` or `self`, runs on its caller's side: a class-level caller reaches the
    * class object's members alone (an instance member needs an instance); an instance caller's own members come first, and
    * the class object's take the call only where the arguments choose one of them (`sign(7)` beside an instance `sign()`
    * and a class-level `sign(years)`), a tie among class-level ones included.
    */
   const callSide = (link: SymbolLink, list: Overload[]): boolean => {
     const at = (line: number): boolean => list.find((o) => o.line === line)?.classLevel === true;
+    // `Club().create()`, named `Club.create`: called on the value it constructs.
+    if (sitesAt(link.sourceFile, link.sourceLine, link.callName).some((x) => x.call.constructedReceiver)) return false;
     if (at(link.targetLine)) return true;
     const dot = link.callName.lastIndexOf(".");
-    if (dot >= 0 && link.callName.slice(0, dot) !== "this") return false;
+    const receiver = dot >= 0 ? link.callName.slice(0, dot) : undefined;
+    if (receiver !== undefined && receiver !== "this" && receiver !== "self") {
+      const owner = link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
+      return receiver.split(/\.|::/).pop() === owner.split(/\.|::/).pop() || !!manifestFor(analysisAt.get(link.sourceFile)?.language as Language)?.selfReceivers?.includes(receiver);
+    }
     if (callerOnClass(link)) return true;
+    if (receiver === "self") return false;
     const choice = choose(list, link);
     if (choice && "line" in choice) return at(choice.line);
     return !!choice && "tie" in choice && choice.lines.every(at);
@@ -3864,7 +3920,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (list && list.length > 1 && list.some((o) => o.classLevel) && list.some((o) => !o.classLevel)) {
       const onClass = callSide(link, list);
       list = list.filter((o) => !!o.classLevel === onClass);
-      if (!scoped && !list.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...list.map((o) => o.line));
+      if (!scoped && !list.some((o) => o.line === link.targetLine)) {
+        // Where a call written on the class rests (`registerMethod`: `Club.self.create`), so a tie among them stays there too.
+        const dot = link.targetSymbol.lastIndexOf(".");
+        const twin = onClass ? ctx?.symbolIndex.get(link.targetFile)?.get(`${link.targetSymbol.slice(0, dot)}.self${link.targetSymbol.slice(dot)}`)?.line : undefined;
+        link.targetLine = list.some((o) => o.line === twin) ? twin! : Math.min(...list.map((o) => o.line));
+      }
       touched.add(link);
     }
     // A private overload is no candidate for a caller outside its class (another file holding no part of it, in no member
@@ -3979,10 +4040,6 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           }
         }
         if (list.length < 2 && !list[0]!.labelled) return;
-      }
-      if (list[0]!.labelled && !ctorOfCalled && climbPastCount(link, list)) {
-        visit(link);
-        return;
       }
       // A lone definition whose labels bind: the call's labels decide only whether it is the call's.
       if (list.length < 2) {
@@ -4209,11 +4266,13 @@ function calledTemplateView(ctx: LinkContext, analysis: FileAnalysis, sourceSymb
   return changed ? { ...fn, localTypes } : fn;
 }
 
-/** `auto c = Club(3);`: the one initializer of a local, a call written as the construction of a class the project declares. */
+/** `auto c = Club(3);`: the one initializer of a local, a call written as the construction of a class the project declares, with nothing read off it (`Club(3).coach()`). */
 function constructedType(locals: readonly { type: string; from?: string }[] | undefined, isProjectClass: (t: string) => boolean): string | undefined {
   if (!locals || locals.length !== 1 || locals[0]!.type || !locals[0]!.from) return undefined;
-  const name = /^([A-Za-z_]\w*)\s*[({]/.exec(locals[0]!.from)?.[1];
-  return name && isProjectClass(name) ? name : undefined;
+  const from = locals[0]!.from.trimEnd();
+  const head = /^([A-Za-z_]\w*)\s*[({]/.exec(from);
+  if (!head || matchingBracket(from, head[0].length - 1, { quotes: "\"" }) < from.length - 1) return undefined;
+  return isProjectClass(head[1]!) ? head[1] : undefined;
 }
 
 /**
@@ -4687,8 +4746,11 @@ function variableKind(written: string, site: { fn: FunctionInfo; cls: ClassInfo 
   return dereferenced && !isProjectClass(key) ? "?" : key;
 }
 
+/** The hierarchy of the project's own types; `declares`: the project declares a type of that name, a nested one by its path alone (`League::Table`); a library's it only extends (`extension UIView`) is not. */
+type ProjectTypes = TypeHierarchy & { declares(type: string): boolean };
+
 /** The project's classes by simple name, and each one's supertypes as far as the project declares them. */
-function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy {
+function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   const supers = new Map<string, Set<string>>();
   const simple = (t: string): string => t.replace(/<.*$/s, "").split(/\.|::/).pop()!.trim();
   // A class nested in another (`League::Striker`) is looked up by its simple name, which a call's argument type spells: only where
@@ -4723,6 +4785,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
     for (const fn of a.functions) for (const n of fn.typeParameterNames ?? []) parameterNames.add(n);
     for (const n of a.templateParameterNames ?? []) parameterNames.add(n);
   }
+  const written = new Set(declared);
   for (const [leaf, names] of nested) {
     if (names.size !== 1 || supers.has(leaf) || parameterNames.has(leaf)) continue;
     const only = [...names][0]!;
@@ -4730,7 +4793,8 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
     if (declared.has(only)) declared.add(leaf);
   }
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
-  const hierarchy: TypeHierarchy = {
+  const hierarchy: ProjectTypes = {
+    declares: (type) => written.has(type),
     buildsFrom(type, arg) {
       const keys = builds.get(simple(type));
       if (!keys || keys.has(arg)) return !!keys;
@@ -5354,6 +5418,8 @@ function buildLeafCatalog(
       const dot = name.lastIndexOf(".");
       if (dot <= 0 || def.reexport) continue;
       const leaf = name.slice(dot + 1);
+      // `Club.self.create` beside `Club.create`: one class's members, and a receiver nothing types is a value.
+      if (name.endsWith(`.self.${leaf}`) && syms.has(`${name.slice(0, dot - 5)}.${leaf}`)) continue;
       (methods.get(leaf) ?? methods.set(leaf, []).get(leaf)!).push(name.slice(0, dot));
     }
     // The topmost class of the file, up `extends`, that declares the method: where an override's method is declared.
@@ -5494,6 +5560,15 @@ function companionClassesOf(ctx: LinkContext, file: string, name: string): Class
   if (!primary || !analysis || !twinClassNames(analysis.classes)?.has(bare)) return primary ? [primary] : [];
   const owner = enclosingClassLine(analysis.classes, primary);
   return analysis.classes.filter((c) => c.name === bare && !c.synthetic && enclosingClassLine(analysis.classes, c) === owner);
+}
+
+/**
+ * The parts of the type `name` that `file` holds: its declaration and the extensions beside it (`ClassInfo.extension`),
+ * which `classAt` keeps the last of. Only the class itself where the companions are no parts of one type.
+ */
+function typePartsHere(ctx: LinkContext, file: string, name: string): ClassInfo[] {
+  const parts = companionClasses(ctx, file, name);
+  return parts.length > 1 && parts.filter((c) => !c.extension).length > 1 ? [ctx.classAt.get(memberKey(file, name))!] : parts;
 }
 
 /** Are `language`'s identifiers case-insensitive (VB, Pascal — `caseInsensitiveNames`)? */
@@ -14688,9 +14763,10 @@ function mixinMember(
     // the side the call runs on sees only its own.
     const kinds = new Map<string, Set<string>>();
     for (const m of cls.mixins ?? []) (kinds.get(m.name) ?? kinds.set(m.name, new Set()).get(m.name)!).add(m.kind);
+    const interfacesGiveClassMembers = pluginFor(analysis.language)?.interfacesGiveClassMembers === true;
     const onSide = (t: string) => {
       const k = kinds.get(t);
-      if (!k) return side === "instance" || t === cls.extends;
+      if (!k) return side === "instance" || t === cls.extends || interfacesGiveClassMembers;
       return side === "class" ? k.has("extend") : k.has("include") || k.has("prepend");
     };
     const supertypes = (depth === 0 ? declaredSupertypes(cls, analysis) : cls.implements).filter(onSide);
@@ -14700,7 +14776,11 @@ function mixinMember(
       const mixinFile = locateClass(ctx, mixin, file, ctx.projectOf.get(file) ?? "root");
       const entry = cls.mixins?.find((m) => bareClassName(m.name) === mixin);
       const asked = entry ? mixinMethodName(entry, method) : method;
-      const hit = mixinFile && asked ? findMethodInClass(ctx, mixin, mixinFile, asked) : null;
+      // On the class side an interface gives its class-level members alone.
+      const strict = side === "class" && !entry;
+      const plain = mixinFile && asked ? findMethodInClass(ctx, mixin, mixinFile, asked) : null;
+      const hit = !strict || !plain ? plain
+        : findMethodInClass(ctx, mixin, mixinFile!, asked!, undefined, "class", true) ?? (ctx.symbolIndex.get(plain.file)?.get(plain.symbol)?.classLevel ? plain : null);
       if (hit) found.set(`${hit.file}\0${hit.symbol}`, hit);
     }
     const base = bareClassName(cls.extends);
@@ -21428,6 +21508,15 @@ function overloadsDeclared(ctx: LinkContext, hit: { file: string; symbol: string
 }
 
 /**
+ * Whether the labels of a call written in `from` name the parameters of a definition in `to` whose language's labels bind:
+ * everywhere, or for `bindingLabels: "own"` in that language's own files alone, and there of a call read with its arguments.
+ */
+function labelsBindOver(analysisAt: ReadonlyMap<string, FileAnalysis>, from: string, to: string, call: { argCount?: number }): boolean {
+  const target = analysisAt.get(to)?.language as Language;
+  return manifestFor(target)?.bindingLabels !== "own" || (call.argCount !== undefined && analysisAt.get(from)?.language === target);
+}
+
+/**
  * What `super.x(…)` runs, walking the chain from the bases of `from`: the first ancestor declaring `x`. Where it declares
  * several (overloads), the call's labels and argument count keep the ones that accept it (the count only where it is
  * exact): one left is the target, several are the overload picker's to tell apart (undefined: the normal path), and none
@@ -21438,23 +21527,24 @@ function superChainTarget(
   ctx: LinkContext,
   from: { name: string; file: string },
   leafName: string,
-  call: { argCount?: number; argCountApproximate?: true; argLabels?: string[]; trailingClosure?: true },
+  call: { argCount?: number; argCountApproximate?: true; argLabels?: string[]; trailingClosure?: true; trailingLabels?: string[] },
 ): { file: string; symbol: string; line: number } | null | undefined {
   let at = parentClassOf(ctx, from.name, from.file);
   const seen = new Set<string>();
   // Where labels bind (`bindingLabels`), a call read with its arguments writing none writes `[]`, and a lone definition
   // stating parameters is the call's only when they fit.
-  const binds = call.argCount !== undefined && !!manifestFor(ctx.analysisAt.get(from.file)?.language as Language)?.bindingLabels;
-  const labels = call.argLabels ?? (binds ? [] : undefined);
+  const bindsHere = call.argCount !== undefined && !!manifestFor(ctx.analysisAt.get(from.file)?.language as Language)?.bindingLabels;
   while (at && !seen.has(memberKey(at.parentFile, at.parentClass))) {
     seen.add(memberKey(at.parentFile, at.parentClass));
     const hit = findMethodInClass(ctx, at.parentClass, at.parentFile, leafName);
     if (!hit) return undefined;
     const group = overloadsDeclared(ctx, hit);
+    const binds = bindsHere && labelsBindOver(ctx.analysisAt, from.file, hit.file, call);
+    const labels = bindsHere && !binds ? undefined : call.argLabels ?? (binds ? [] : undefined);
     if (group.length < 2 && !(binds && group[0]?.params.length)) return hit;
     const count = call.argCountApproximate ? undefined : call.argCount;
     if (count === undefined && !labels) return undefined;
-    const fits = overloadsFitting(group.map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic })), { ...(count === undefined ? {} : { count }), ...(labels ? { labels } : {}), ...(binds ? { trailing: !!call.trailingClosure, bound: true } : {}) });
+    const fits = overloadsFitting(group.map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic })), { ...(count === undefined ? {} : { count }), ...(labels ? { labels } : {}), ...(binds ? boundCall(call) : {}) });
     if (fits.length === 1) return { file: hit.file, symbol: hit.symbol, line: fits[0]!.line };
     if (fits.length > 1) return undefined;
     const owner = hit.symbol.slice(0, hit.symbol.lastIndexOf("."));
@@ -21589,7 +21679,7 @@ function methodAlongAncestors(
     const written = bareClassName(stated ?? baseOfSplitType(ctx, name, file));
     const viaImplements = (): { file: string; symbol: string; line: number } | null => {
       if (!throughImplements) return null;
-      for (const base of ctx.classAt.get(key)?.implements ?? []) {
+      for (const base of new Set(typePartsHere(ctx, file, name).flatMap((c) => c.implements))) {
         const imp = importedTypeRef(ctx, bareClassName(base), file, ctx.projectOf.get(file) ?? "root");
         const baseName = imp?.typeName ?? bareClassName(base);
         const baseFile = imp ? imp.typeFile : locateClass(ctx, baseName, file, ctx.projectOf.get(file) ?? "root");

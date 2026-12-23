@@ -8,6 +8,7 @@
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { stripTypeArguments } from "../shared/path-utils.js";
+import { blankCComments, matchingBracket } from "../shared/text-scan.js";
 
 /**
  * What Objective-C source states about the type of a receiver: a method's parameters (`(Club *)visitor`) and
@@ -32,15 +33,18 @@ export function objcType(raw: string | null | undefined): string | null {
   return /^[A-Z_a-z]\w*$/.test(t) && !/^(?:id|void|instancetype|Class|SEL|BOOL|int|char|float|double|long|short|unsigned|signed)$/.test(t) ? t : null;
 }
 
+/** The most lines a wrapped selector is read over. */
+const DECLARATION_LINES = 24;
+
 /** The text of the method declaration starting at `lines[i]`, up to its `{` or `;` (a wrapped selector is joined). */
 function declarationText(lines: string[], i: number): string {
   let text = "";
-  for (let k = i; k < Math.min(lines.length, i + 8); k++) {
+  for (let k = i; k < Math.min(lines.length, i + DECLARATION_LINES); k++) {
     const code = blankStringLiterals(lines[k]!).replace(/\/\/.*$/, "");
     text += (k === i ? "" : " ") + code.trim();
     if (/[{;]\s*$/.test(code) || code.includes("{")) break;
   }
-  return text.replace(/[{;].*$/, "");
+  return blankCComments(text).replace(/[{;].*$/, "");
 }
 
 /** `- (Club *)engine`, `+ (instancetype)shared`: the declared return type, as a class name. */
@@ -51,7 +55,10 @@ export function parseObjcReturnType(line: string): string | null {
 
 /**
  * The parameters of the method declared at `lines[i]` (`- (void)sign:(Player *)p fee:(NSNumber *)f`): each the
- * name after its `(Type)`, typed by it. Undefined for a line that declares no method (a C function reads as usual).
+ * name after its `(Type)`, typed by it, with its piece of the selector as its label (`fee`): the first, whose piece is the
+ * method's name, and one no piece precedes (`move:(int)x :(int)y`) have none (`_`). A type may nest brackets
+ * (`(void (^)(void (^)(int)))done`) or be left out (`:thing`, an `id`). Undefined for a line that declares no method (a C
+ * function reads as usual).
  */
 export function objcParams(lines: string[], i: number): ParamInfo[] | undefined {
   if (!/^\s*[-+]\s*\(/.test(lines[i] ?? "")) return undefined;
@@ -60,10 +67,45 @@ export function objcParams(lines: string[], i: number): ParamInfo[] | undefined 
   if (!head) return undefined;
   const rest = text.slice(head[0].length);
   const params: ParamInfo[] = [];
-  for (const m of rest.matchAll(/:\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*([A-Za-z_]\w*)/g)) {
-    params.push({ name: m[2]!, type: objcType(m[1]) ?? m[1]!.trim(), defaultValue: null });
+  let end = 0;
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "(") i = closeOf(rest, i);
+    if (rest[i] !== ":") continue;
+    const piece = params.length > 0 ? wordBefore(rest, i, end) : "";
+    let at = i + 1;
+    while (/\s/.test(rest[at] ?? "")) at++;
+    let type: string | null = null;
+    if (rest[at] === "(") {
+      const close = closeOf(rest, at);
+      type = rest.slice(at + 1, close).trim();
+      at = close + 1;
+    }
+    PARAMETER_NAME.lastIndex = at;
+    const name = PARAMETER_NAME.exec(rest);
+    if (!name) break;
+    end = PARAMETER_NAME.lastIndex;
+    i = end - 1;
+    params.push({ name: name[1]!, type: objcType(type) ?? type, defaultValue: null, ...(piece === name[1] ? {} : { argumentLabel: piece || "_" }) });
   }
   return params;
+}
+
+/** A parameter's name, past the words that may stand between its type and it (`(int) __unused bay`). */
+const PARAMETER_NAME = /\s*(?:(?:__unused|_Nullable|_Nonnull)\s+)*([A-Za-z_]\w*)/y;
+
+/** Where the bracket opened at `open` closes; the end of the text when it does not. */
+function closeOf(text: string, open: number): number {
+  const close = matchingBracket(text, open);
+  return close < 0 ? text.length : close;
+}
+
+/** The word that ends at `at`, spaces between left aside, and starts at `from` or later; "" when there is none. */
+function wordBefore(text: string, at: number, from: number): string {
+  let end = at;
+  while (end > from && /\s/.test(text[end - 1]!)) end--;
+  let start = end;
+  while (start > from && /\w/.test(text[start - 1]!)) start--;
+  return text.slice(start, end);
 }
 
 const DECLARED_LOCAL = /^\s*(?:for\s*\(\s*)?((?:(?:const|__block|__weak|__strong|__unsafe_unretained|__kindof|static)\s+)*(?:[A-Z]\w*(?:\s*<[^<>;=]*>)?\s*\*|id\s*<[^<>;=]*>)\s*(?:(?:__weak|__strong|__unsafe_unretained|_Nullable|_Nonnull|const)\s+)*)([a-z_]\w*)\s*(?:=\s*(.*?)|;|\bin\b)/;
@@ -228,6 +270,8 @@ export function objcClasses(lines: string[], fns: FunctionInfo[]): ClassInfo[] {
     byName.set(b.name, cls);
     classes.push(cls);
   }
+  // `+ (Club *)shared`: a method of the class itself, never of a value of it.
+  for (const cls of classes) for (const m of cls.methods) if (/^\s*\+/.test(lines[m.line - 1] ?? "")) m.classLevel = true;
   return classes.sort((a, b) => a.line - b.line);
 }
 

@@ -185,6 +185,8 @@ export interface RegexLangSpec {
   lineCommentPrefixes: string[]; // e.g. ["//", "#", "--"]
   /** A parameter list may hold `//` and block comments (C family, Swift): they are not part of a parameter's type or name. */
   paramComments?: true;
+  /** The most lines a wrapped parameter list is read over (12 where unset). A language whose empty list refuses a call's arguments states one no list reaches. */
+  paramLines?: number;
   /**
    * The language writes a member call without a receiver (Swift, Dart, Scala, Ruby): a bare call named like stdlib noise
    * (`delete(…)`, `format(…)`) states `CallInfo.bareSelf`, and reads as the enclosing type's own method when it declares one.
@@ -633,7 +635,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
-          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments),
+          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
           returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0)) ?? null,
           isAsync: asyncCheck?.(line, lines, i) ?? false,
           isExported: isExported?.(line, m[1]) ?? true,
@@ -751,7 +753,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
       .map((c) => ({ ...c, line: c.line + i }));
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
-      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments),
+      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
       returnType: spec.parseReturnType?.(tail, at) ?? null,
       isAsync: asyncCheck?.(tail, view, 0) ?? false,
       isExported: isExported?.(tail, m[1]) ?? true,
@@ -787,7 +789,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     const inline = at >= 0 ? (spec.inlineBodyColumn ?? inlineBodyColumn)(line, at + span.name.length) : -1;
     const fn: FunctionInfo = {
       name: span.name,
-      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments),
+      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments, spec.paramLines),
       returnType: spec.parseReturnType?.(line, at) ?? null,
       isAsync: pattern?.isAsync?.(line, lines, i) ?? false,
       isExported: span.isExported ?? pattern?.isExported?.(line, span.name) ?? true,
@@ -946,7 +948,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
-                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments),
+                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
                 returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0)) ?? null,
                 isAsync: asyncCheck?.(bodyLine, lines, methodStart) ?? false,
                 isExported: isExported?.(bodyLine, fm[1]) ?? true,
@@ -1112,10 +1114,12 @@ export function extractParamsFromDeclaration(
   groups = false,
   /** The list may hold `//` and block comments (C family): they are blanked, column for column, before it is read. */
   comments = false,
+  /** The most lines the list may span (`RegexLangSpec.paramLines`); a longer one reads as none. */
+  maxLines = 12,
 ): ParamInfo[] {
   if (comments) {
     // Same line count and lengths, so the columns read below still hold; with no `/` there is no comment to blank.
-    const window = lines.slice(i, i + 12);
+    const window = lines.slice(i, i + maxLines);
     lines = window.some((l) => l.includes("/"))
       ? blankStringAwareComments(window.join("\n"), { quotes: '"', stringsEndAtLine: true }).split("\n")
       : window;
@@ -1147,7 +1151,7 @@ export function extractParamsFromDeclaration(
   let text = "";
   let depth = 0;
   let closed = false;
-  for (let li = i; li < Math.min(lines.length, i + 12) && !closed; li++) {
+  for (let li = i; li < Math.min(lines.length, i + maxLines) && !closed; li++) {
     const line = lines[li]!;
     for (let c = li === i ? start : 0; c < line.length; c++) {
       const ch = line[c]!;
@@ -1411,7 +1415,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean; objectValue?: string; delegates?: true },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; constructedReceiver?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean; objectValue?: string; delegates?: true },
 ) => void;
 
 /**
@@ -1433,6 +1437,8 @@ export interface CallArguments {
   argLabels?: string[];
   /** `CallInfo.trailingClosure`. */
   trailing?: true;
+  /** `CallInfo.trailingLabels`. */
+  trailingLabels?: string[];
   templateArgs?: string[];
   /**
    * Where the call sits when a variable argument may be another binding there (a `case` clause of a match: each clause binds
@@ -1474,12 +1480,12 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     const spells = (r: string): boolean => r === stated || r.endsWith(`.${stated}`) || r.endsWith(`::${stated}`) || r.endsWith(`->${stated}`);
     const unspelled = stated && name !== stated && !(spelledReceiver !== name && spells(spelledReceiver)) ? stated : undefined;
     // `self.coach.brief(` and `coach.brief(` are two calls: the first names the member, the second what the function binds.
-    const scoped = (receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name) + (receiver?.selfMember ? "\0self" : "");
+    const scoped = (receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name) + (receiver?.selfMember ? "\0self" : "") + (receiver?.constructedReceiver ? "\0new" : "");
     // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
-    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.rebound ? `^${args.rebound.join(",")}` : ""}${args.from ? `<-${JSON.stringify(args.from)}` : ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.values ? `=${args.values}` : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
+    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.rebound ? `^${args.rebound.join(",")}` : ""}${args.from ? `<-${JSON.stringify(args.from)}` : ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? `{${args.trailingLabels?.join(",") ?? ""}}` : ""}${args.values ? `=${args.values}` : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
       if (args) {
         call.argCount = args.argCount;
@@ -1490,6 +1496,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
         if (args.from) call.argFrom = args.from;
         if (args.argLabels?.length) call.argLabels = args.argLabels;
         if (args.trailing) call.trailingClosure = true;
+        if (args.trailingLabels?.length) call.trailingLabels = args.trailingLabels;
         if (args.templateArgs) call.templateArgs = args.templateArgs;
         if (args.pointee) call.argPointee = args.pointee;
         if (args.values) call.argValues = args.values;
@@ -1511,6 +1518,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
       if (receiver?.receiverCut) call.receiverCut = true;
       if (receiver?.receiverIsElement) call.receiverIsElement = true;
       if (receiver?.selfMember) call.selfMember = true;
+      if (receiver?.constructedReceiver) call.constructedReceiver = true;
       if (receiver?.fallbackName) call.fallbackName = receiver.fallbackName;
       if (receiver?.fallbackReceiverType) call.fallbackReceiverType = receiver.fallbackReceiverType;
       if (receiver?.fallbackTrait) call.fallbackTrait = receiver.fallbackTrait;

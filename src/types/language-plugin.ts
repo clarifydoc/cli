@@ -1560,6 +1560,19 @@ export interface CallExtractionHooks {
    */
   valueSupertypes?(valueKey: string): readonly string[] | undefined;
   /**
+   * Per value key, the library type it is and the library interfaces a class conforms to so that a literal of the key can be
+   * written for it (Swift `string`: `String`, `ExpressibleByStringLiteral`). A value fits, as unknown, a project interface an
+   * extension of its type conforms to (`extension String: Badge`) and a project class conforming to one of `literals`.
+   * Unset: a value fits no project class but one it builds (`convertingConstructors`).
+   */
+  valueConformances?: Readonly<Record<string, { readonly type: string; readonly literals: readonly string[] }>>;
+  /**
+   * The reading states neither type aliases nor associated types (`FileAnalysis.typeAliases`), so a type name the project
+   * declares no class of may stand for any type: a variable of it, or a parameter of it, is unknown to the overload pass
+   * beside every other type. Unset: it is a library's type, which no class of the project takes.
+   */
+  undeclaredTypesUnknown?: boolean;
+  /**
    * The keys (`overloadTypeKey` results) of the library supertypes of a library class the language knows, besides the top
    * type: Java `NoSuchElementException` → `RuntimeException`, `Exception`, `Throwable`, `Serializable`. An argument of that
    * class, or of a project class whose supertypes reach it, fits each listed key as a subtype does (assignable), so
@@ -2063,9 +2076,11 @@ export interface LanguagePluginManifest {
    * A call's argument labels are part of the name it calls (Swift: `move(by:)` is no call of `move(to:by:)`). The linker
    * matches a call's labels (`CallInfo.argLabels`, none written being `[]`) to a definition's parameters in order, a
    * trailing closure (`CallInfo.trailingClosure`) filling one past the last label; it checks a lone definition too, and a
-   * call whose labels fit no definition the plugin states parameters for links to none of them. Leaf data.
+   * call whose labels fit no definition the plugin states parameters for links to none of them. `"own"`: only the language's
+   * own calls write them; another language calls the definition by the names it imports it under (Objective-C's
+   * `sign:forClub:` is Swift's `sign(_:for:)`), so its labels decide nothing. Leaf data.
    */
-  bindingLabels?: boolean;
+  bindingLabels?: boolean | "own";
   /**
    * Receiver words besides `this` and `self` that always name the current object or its type (Swift `Self`), never a
    * field, parameter or variable: a call on one whose argument count no overload of the class takes continues into the
@@ -2488,6 +2503,12 @@ export interface LanguagePluginManifest {
    * whose methods need `self.`) or where this has not been measured.
    */
   bareMembersHideFunctions?: boolean;
+  /**
+   * An interface hands its class-level members (`FunctionInfo.classLevel`) to the types that conform to it: a bare call in a
+   * class-level member of one reaches them (Swift, a `static func` of a protocol extension). Unset where they stay the
+   * interface's own (a Java interface's statics, a Kotlin companion's).
+   */
+  interfacesGiveClassMembers?: boolean;
   /**
    * A bare call's name is looked up lexically, in the one namespace that
    * holds variables, functions and classes alike (Python): a parameter of the

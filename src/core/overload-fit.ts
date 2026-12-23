@@ -27,7 +27,35 @@ export interface FitDef {
  * (`bound`), the labels are in order (`[]` for a call writing none) and `trailing` says whether a trailing closure is among
  * its arguments; elsewhere they are keyword arguments, which name parameters in any order after positional ones.
  */
-export interface FitCall { count?: number; labels?: readonly string[]; trailing?: boolean; bound?: boolean }
+export interface FitCall {
+  count?: number;
+  labels?: readonly string[];
+  trailing?: boolean;
+  /** The labels of the trailing closures after the first (`CallInfo.trailingLabels`). */
+  trailingLabels?: readonly string[];
+  /** The arguments in the parentheses that write no label. Stated with `bound`, every argument is known and each fills a parameter (`filledParams`). */
+  positional?: number;
+  bound?: boolean;
+  /**
+   * The call is another language's, which writes the labels the definition is exported under: they refuse nothing. It passes
+   * every parameter, a defaulted one too, and at most one argument more (the error or the completion handler a definition
+   * that throws or suspends is exported with).
+   */
+  exported?: boolean;
+}
+
+/** What a call whose labels bind states, read off its `CallInfo`: `positional` only where the reading counted its arguments. */
+export function boundCall(call: { argCount?: number; argLabels?: readonly string[]; trailingClosure?: true; trailingLabels?: readonly string[] }): FitCall {
+  const labels = call.argLabels ?? [];
+  const closures = call.trailingClosure ? 1 + (call.trailingLabels?.length ?? 0) : 0;
+  return {
+    labels,
+    trailing: closures > 0,
+    bound: true,
+    ...(call.trailingLabels ? { trailingLabels: call.trailingLabels } : {}),
+    ...(call.argCount === undefined ? {} : { positional: Math.max(0, call.argCount - labels.length - closures) }),
+  };
+}
 
 /** The fewest and most arguments a definition accepts (any number past a variadic parameter; a `phantom` parameter counts for neither). */
 export function arityOf(params: readonly FitParam[], variadic: boolean | undefined): { min: number; max: number } {
@@ -62,6 +90,7 @@ function accepts(def: FitDef, call: FitCall): boolean {
 
 /** Whether the call's labels name the definition's parameters: in order where they bind (`labelsInOrder`), else each one anywhere. */
 function labelsFit(def: FitDef, labels: readonly string[], call: FitCall): boolean {
+  if (call.bound && call.positional !== undefined) return filledParams(def, call) !== null || (!!call.exported && passesEveryParameter(def, labels, call));
   return call.bound ? labelsInOrder(def, labels, call) : labels.every((l) => def.params.some((p) => (p.argumentLabel ?? p.name) === l));
 }
 
@@ -86,6 +115,70 @@ function labelsInOrder(def: FitDef, labels: readonly string[], call: FitCall): b
     if (next < labels.length || !trailing) return false;
   }
   return next === labels.length;
+}
+
+/** A parameter a call may leave without an argument. */
+const mayBeLeft = (p: FitParam): boolean => !!p.variadic || !!p.optional || p.defaultValue != null;
+
+/**
+ * The parameter each argument of a call fills, in the arguments' order, where the labels bind and every argument is known
+ * (`FitCall.positional`); null when the call is none of the definition's. An argument in the parentheses fills the
+ * parameter of its label, or a `_` one; a variadic parameter takes the unlabeled ones after its first. The first trailing
+ * closure fills one parameter after those, whatever its label, and each later one its own label's
+ * (`load(id) { } failed: { }`). What is left takes a default; a parameter that has none refuses the call.
+ * The call does not say where its unlabeled arguments stand among the labelled ones, so more than one filling is tried;
+ * a state that led nowhere is not tried again, which keeps a long list of defaults or variadic parameters cheap.
+ */
+export function filledParams<P extends FitParam>(def: { params: readonly P[]; variadic?: boolean }, call: FitCall): P[] | null {
+  const params = def.params.filter((p) => !p.phantom && !p.isReceiver);
+  const labels = call.labels ?? [];
+  const later = call.trailingLabels ?? [];
+  const label = (p: P): string => p.argumentLabel ?? p.name;
+  const deadEnds = new Set<string>();
+  /** `fill()`, unless this state was already found to lead nowhere. */
+  const once = (state: string, fill: () => P[] | null): P[] | null => {
+    if (deadEnds.has(state)) return null;
+    const filled = fill();
+    if (!filled) deadEnds.add(state);
+    return filled;
+  };
+  /** The trailing closures over the parameters from `i` on; `k` later ones are placed, or none yet (-1). */
+  const closures = (i: number, k: number): P[] | null => once(`c${i},${k}`, () => {
+    if (i === params.length) return k === later.length ? [] : null;
+    const p = params[i]!;
+    const filled = (next: number): P[] | null => {
+      const rest = closures(i + 1, next);
+      return rest && [p, ...rest];
+    };
+    if (k >= 0) return k < later.length && label(p) === later[k] ? filled(k + 1) : mayBeLeft(p) ? closures(i + 1, k) : null;
+    // A parameter written as a function is the closure's before one after it; another with a default gives way.
+    if (!mayBeLeft(p)) return filled(0);
+    return p.type?.includes("->") ? filled(0) ?? closures(i + 1, -1) : closures(i + 1, -1) ?? filled(0);
+  });
+  const written = (i: number, named: number, unnamed: number): P[] | null => once(`${i},${named},${unnamed}`, () => {
+    if (named === labels.length && unnamed === 0) return closures(i, call.trailing ? -1 : later.length);
+    if (i === params.length) return def.variadic && named === labels.length ? [] : null;
+    const p = params[i]!;
+    const filled = (n: number, u: number): P[] | null => {
+      // Most arguments first: the parameter after a variadic one is labelled, so none of its own is unlabeled.
+      for (let taken = p.variadic ? u : 0; taken >= 0; taken--) {
+        const rest = written(i + 1, n, u - taken);
+        if (rest) return [...Array<P>(taken + 1).fill(p), ...rest];
+      }
+      return null;
+    };
+    if (named < labels.length && label(p) === labels[named]) return filled(named + 1, unnamed);
+    const own = label(p) === "_" && unnamed > 0 ? filled(named, unnamed - 1) : null;
+    return own ?? (mayBeLeft(p) ? written(i + 1, named, unnamed) : null);
+  });
+  return written(0, 0, call.positional ?? 0);
+}
+
+/** Whether a call from another language passes as many arguments as the definition has parameters, or one more (`FitCall.exported`). */
+function passesEveryParameter(def: FitDef, labels: readonly string[], call: FitCall): boolean {
+  const passed = (call.positional ?? 0) + labels.length;
+  const taken = def.params.filter((p) => !p.phantom && !p.isReceiver).length;
+  return passed === taken || (passed === taken + 1 && passed > 1);
 }
 
 /** The definitions of `group` the call's labels fit (`labelsFit`), whatever its argument count. */

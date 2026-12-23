@@ -89,7 +89,7 @@ final class Coach {
     expect(links([a], "setActive")).toEqual(["Squad.setActive@2 EXTRACTED"]);
   });
 
-  it("a variadic parameter fills without a default; the argument's type is not read, so it ties with the array overload", async () => {
+  it("a variadic parameter fills without a default, and a literal is no array", async () => {
     const a = await analyze("Log.swift", `final class Log {
     func note(_ text: String, ids: [Int]) {}
     func note(_ text: String, ids: Int...) {}
@@ -98,8 +98,7 @@ final class Coach {
     }
 }
 `);
-    // only `ids: Int...` takes the literal `1`, but no argument type is stated: the tie is said, not settled
-    expect(buildSymbolLinks([a]).filter((l) => l.callName === "note").map((l) => [l.confidence, l.overloadsFit])).toEqual([["AMBIGUOUS", 2]]);
+    expect(links([a], "note")).toEqual(["Log.note@3 EXTRACTED"]);
   });
 
   it("super.init(configuration:) reaches the base's initializer filled without defaults (real-repo FP)", async () => {
@@ -177,10 +176,17 @@ final class Fan {
     func again(_ office: BoxOffice, _ url: URL) {
         office.book(with: url) { print("in") }
     }
+    func guess(_ office: BoxOffice) {
+        let made = venue()
+        office.book(with: made) { print("in") }
+    }
 }
 `);
-    // `URLRequest` or `URL?`: the argument's type is not read, so the three stay tied where the call was linked
-    expect(buildSymbolLinks([a]).filter((l) => l.callName === "office.book").map((l) => [l.targetLine, l.confidence, l.overloadsFit])).toEqual([[6, "AMBIGUOUS", 3]]);
+    const picks = (from: string) => buildSymbolLinks([a]).filter((l) => l.callName === "office.book" && l.sourceSymbol === from).map((l) => [l.targetLine, l.confidence, l.overloadsFit]);
+    // `url: URL` is the `URL?` overload's argument, whatever its default leaves
+    expect(picks("Fan.again")).toEqual([[6, "INFERRED", undefined]]);
+    // `URLRequest` or `URL?`: nothing types `made`, so the three stay tied
+    expect(picks("Fan.guess").map(([, ...tie]) => tie)).toEqual([["AMBIGUOUS", 3]]);
   });
 
   it("a function named with its labels is a reference to it, and a closure property called under a function's name writes none", async () => {
@@ -437,9 +443,9 @@ extension CornerFlag {
 }
 `);
     const a = [whistle, flag, board];
-    // The supertype's own argument-free initializer runs: neither extension's initializer is the call's.
-    expect(links(a, "Whistle", "Matchday")).toEqual([]);
-    expect(links(a, "CornerFlag", "Matchday")).toEqual([]);
+    // The supertype's own argument-free initializer runs: neither extension's initializer is the call's, the class is what it builds.
+    expect(links(a, "Whistle", "Matchday")).toEqual(["Whistle@3 INFERRED"]);
+    expect(links(a, "CornerFlag", "Matchday")).toEqual(["CornerFlag@3 INFERRED"]);
   });
 
   it("a call its class's overloads misfit climbs to the supertype's through \`self.\`, and to one taking no arguments", async () => {

@@ -96,6 +96,37 @@ function privateDeclaration(line: string): boolean {
   return at > 0 && /\b(?:private|fileprivate)\b(?!\s*\()/.test(line.slice(0, at));
 }
 
+/** Where `line` declares `name` (its first declaration when none is of the name), and with which keyword. */
+function declarationOf(line: string, name: string): { at: number; keyword: string } | null {
+  const all = [...line.matchAll(/\b(func|var)\s+`?([^\s(<:`]+)/g)];
+  const one = all.find((d) => d[2] === name) ?? all[0];
+  return one ? { at: one.index, keyword: one[1]! } : null;
+}
+
+/** Whether `line` declares the member `name` with `static` or `class` among its modifiers (`class Club { func train() {} }` does not). */
+function declaredOnType(line: string, name: string): boolean {
+  const declared = declarationOf(line, name);
+  return !!declared && /\b(?:static|class)\s+(?:[\w()]+\s+)*$/.test(line.slice(0, declared.at));
+}
+
+/** Marks the bodies a `var` runs on access (`FunctionInfo.property`), at the top of the file, in a type or in a function. */
+function markProperties(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  for (const fn of fns) if (fn.params.length === 0 && fn.name !== "init" && declarationOf(lines[fn.line - 1] ?? "", fn.name)?.keyword === "var") fn.property = true;
+}
+
+/**
+ * Marks `static func`, `class func` and `static var x: T { … }` as members of the type itself (`FunctionInfo.classLevel`),
+ * and a function declared inside one, whose `self` is the type too.
+ */
+function markTypeMembers(lines: readonly string[], methods: readonly FunctionInfo[]): void {
+  let until = 0;
+  for (const m of [...methods].sort((a, b) => a.line - b.line || b.endLine - a.endLine)) {
+    if (m.endLine > until && !declaredOnType(lines[m.line - 1] ?? "", m.name)) continue;
+    m.classLevel = true;
+    until = Math.max(until, m.endLine);
+  }
+}
+
 /** Declarations whose conformance list can only be protocols, never a base class. */
 const PROTOCOL_ONLY_RE = /\b(?:struct|enum|protocol|extension)\b/;
 
@@ -120,8 +151,8 @@ function parseSwiftParam(paramText: string): ParamInfo | null {
   // A modifier written before the name (`inout buf: T`, `isolated actor: A`) is no label: the parameter is called by its name.
   const label = m[1] && !/^(?:inout|borrowing|consuming|isolated|sending|__owned|__shared)$/.test(m[1]) ? m[1] : undefined;
   const type = m[3]!.trim();
-  // `_ scores: Int...` takes any number of arguments, none included.
-  return { name: m[2]!, type, defaultValue: m[4]?.trim() ?? null, ...(label && label !== m[2] ? { argumentLabel: label } : {}), ...(type.endsWith("...") ? { variadic: true } : {}) };
+  // `_ scores: Int...` takes any number of arguments, none included; so does a parameter pack (`repeat each T`).
+  return { name: m[2]!, type, defaultValue: m[4]?.trim() ?? null, ...(label && label !== m[2] ? { argumentLabel: label } : {}), ...(/^repeat\s|\.\.\.$/.test(type) ? { variadic: true } : {}) };
 }
 
 /**
@@ -194,6 +225,7 @@ export const swiftSpec: RegexLangSpec = {
   parseParam: parseSwiftParam,
   // A wrapped parameter list may hold a `//` comment line between two parameters.
   paramComments: true,
+  paramLines: 200,
   extractTestTargets: swiftTestTargets,
   parseReturnType: parseSwiftReturnType,
   // `main.swift` is the one file whose top-level statements run (the
@@ -334,6 +366,9 @@ export const swiftSpec: RegexLangSpec = {
       }
       // `private func` / `fileprivate init`: visible in its file only (a `private(set)` modifier is a property's setter's).
       for (const m of cls.methods) if (privateDeclaration(lines[m.line - 1] ?? "")) m.visibility = "private";
+      markTypeMembers(lines, cls.methods);
+      markProperties(lines, cls.methods);
+      for (const m of cls.methods) if (m.name === "init" && /\bconvenience\s[^(]*\binit\b/.test(lines[m.line - 1] ?? "")) m.convenience = true;
       if (cls.endLine === cls.line && cls.properties.length === 0) cls.properties = oneLineProperties(lines[cls.line - 1] ?? "");
       cls.properties = applyInjectionKeys(cls.properties);
       dropWrappedInitializers(lines, cls);
@@ -373,6 +408,7 @@ export const swiftSpec: RegexLangSpec = {
 
   // Writes through typed parameters and locals, and the types a free function throws.
   postProcessFunctions: (lines, fns) => {
+    markProperties(lines, fns);
     for (const fn of fns) applyEffects(fn, swiftMemberEffects(lines, fn, null));
     applySwiftTypeParameters(lines, [], fns);
     markSwiftTests(lines, fns, []);

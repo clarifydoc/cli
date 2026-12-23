@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { overloadsFitting, overloadsLabelsFit, type FitDef } from "./overload-fit.js";
+import { boundCall, filledParams, overloadsFitting, overloadsLabelsFit, type FitDef } from "./overload-fit.js";
 
 const def = (line: number, params: Array<[string, string | null]>, extra: Partial<FitDef> = {}): FitDef => ({ line, params: params.map(([name, type]) => ({ name, type })), ...extra });
 
@@ -72,5 +72,55 @@ describe("labels in order", () => {
   it("no definition the labels fit is no fit, whatever the count", () => {
     expect(overloadsLabelsFit([signPlayer, signFee], { labels: ["club"], bound: true })).toEqual([]);
     expect(overloadsLabelsFit([signPlayer, signFee], { labels: ["player", "fee"], bound: true }).map((d) => d.line)).toEqual([3]);
+  });
+});
+
+describe("the parameter each argument fills, where labels bind and every argument is known", () => {
+  type P = { name: string; type: string; argumentLabel?: string; defaultValue: string | null; variadic?: boolean };
+  const p = (name: string, type: string, rest: Partial<P> = {}): P => ({ name, type, defaultValue: null, ...rest });
+  const fills = (params: P[], call: Parameters<typeof boundCall>[0]): string[] | null => filledParams({ params }, boundCall(call))?.map((x) => x.name) ?? null;
+
+  it("an argument in the parentheses fills the parameter of its label or a `_` one, and one too many refuses the call", () => {
+    const sign = [p("player", "Player", { argumentLabel: "_" }), p("fee", "Int", { defaultValue: "0" }), p("club", "Club")];
+    expect(fills(sign, { argCount: 2, argLabels: ["club"] })).toEqual(["player", "club"]);
+    expect(fills(sign, { argCount: 3, argLabels: ["fee", "club"] })).toEqual(["player", "fee", "club"]);
+    expect(fills(sign, { argCount: 3, argLabels: ["club"] })).toBeNull();
+    expect(fills([], { argCount: 1 })).toBeNull();
+    expect(fills([], { argCount: 0 })).toEqual([]);
+  });
+
+  it("a variadic parameter takes the unlabeled arguments after its first", () => {
+    const note = [p("goals", "Int...", { argumentLabel: "_", variadic: true }), p("minute", "Int")];
+    expect(fills(note, { argCount: 4, argLabels: ["minute"] })).toEqual(["goals", "goals", "goals", "minute"]);
+    expect(fills(note, { argCount: 1, argLabels: ["minute"] })).toEqual(["minute"]);
+  });
+
+  it("the first trailing closure fills one parameter whatever its label, each later one its own label's", () => {
+    const content = p("content", "(Phase) -> Content");
+    const poster = [p("url", "URL?"), p("size", "Int", { defaultValue: "1" }), content, p("placeholder", "() -> P")];
+    const single = { argCount: 2, argLabels: ["url"], trailingClosure: true as const };
+    const both = { argCount: 3, argLabels: ["url"], trailingClosure: true as const, trailingLabels: ["placeholder"] };
+    expect(fills(poster, both)).toEqual(["url", "content", "placeholder"]);
+    expect(fills(poster, single)).toBeNull();
+    expect(fills(poster.slice(0, 3), single)).toEqual(["url", "content"]);
+    expect(fills(poster.slice(0, 3), both)).toBeNull();
+  });
+
+  it("a defaulted function parameter is the closure's before one after it", () => {
+    const load = [p("done", "(() -> Void)?", { defaultValue: "nil" }), p("queue", "Queue", { defaultValue: ".main" })];
+    expect(fills(load, { argCount: 1, trailingClosure: true })).toEqual(["done"]);
+  });
+
+  it("refuses a call of a long list of defaults or variadic parameters without trying every filling", () => {
+    const started = performance.now();
+    const defaults = Array.from({ length: 28 }, (_, i) => p(`p${i}`, "Int", { argumentLabel: "_", defaultValue: "0" }));
+    expect(fills([...defaults, p("last", "Int")], { argCount: 14 })).toBeNull();
+    const variadics = Array.from({ length: 7 }, (_, i) => p(`v${i}`, "Int...", { argumentLabel: "_", variadic: true }));
+    expect(fills([...variadics, p("last", "Int")], { argCount: 14 })).toBeNull();
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("states no `positional` for a call whose arguments were not counted", () => {
+    expect(boundCall({ argLabels: ["club"] })).toEqual({ labels: ["club"], trailing: false, bound: true });
   });
 });

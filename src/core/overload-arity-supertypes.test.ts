@@ -284,13 +284,13 @@ describe("the receiver naming the current object and an approximate count climb 
     expect(own).toContain("7 Referee.handle@5 [inheritance]");
     expect(own).toContain("8 Referee.handle@6 [inheritance]");
     expect(own).toContain("9 HeadReferee.handle@3 [direct]");
-    // Two arguments and no label: no supertype's method takes both, so the link stays on the class's own tie.
-    expect(own).toContain("10 HeadReferee.handle@4 [direct fit=2]");
+    // Two arguments and no label: neither the class nor a supertype has a method taking both.
+    expect(own.some((c) => c.startsWith("10 "))).toBe(false);
     expect(callsFrom(a, "League/HeadReferee.swift", "make")).toEqual(["11 Referee.make@7 [inheritance]"]);
     const use = callsFrom(a, "League/Use.swift", "handle");
     expect(use).toEqual(["3 Referee.handle@5 [inheritance]", "5 HeadReferee.handle@3 [injection]"]);
-    // A construction never climbs onto the supertype's initializer.
-    expect(callsFrom(a, "League/Use.swift", "HeadReferee")).toEqual(["4 HeadReferee.init@2 [constructor]"]);
+    // A construction never climbs onto the supertype's initializer: the class's own stand in for it.
+    expect(callsFrom(a, "League/Use.swift", "HeadReferee")).toEqual([]);
     // The namesake class is nobody's receiver here.
     const all = buildSymbolLinks(a);
     expect(all.some((l) => l.targetFile === "League/Linesman.swift")).toBe(false);

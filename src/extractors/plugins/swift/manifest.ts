@@ -28,6 +28,7 @@ export const swiftManifest: LanguagePluginManifest = {
   bindingLabels: true,
   // `Self.make(k)` is a call on the type the code is in.
   selfReceivers: ["Self"],
+  interfacesGiveClassMembers: true,
   callPathsFromHead: true,
   family: "swift",
   // One module's files share their top-level scope; a directory is the closest evidence.

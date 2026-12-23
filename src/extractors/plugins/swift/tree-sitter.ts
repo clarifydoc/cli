@@ -6,6 +6,7 @@ import type { CallArguments } from "../shared/regex-base.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
+import { argKind, nameScope, recordBindings, settleArgKinds, type NameScope } from "./arg-kinds.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
@@ -50,23 +51,26 @@ export function loadSwiftReader(): Promise<(source: string) => ParsedStructure> 
  * string interpolation are calls. A subscript (`items[0]`) and a macro's name (`#expect(`) are none.
  */
 export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
-  const functions: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[]; node: TSNode; cls: TypeScope | null; isInit: boolean }> = [];
+  const functions: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[]; node: TSNode; cls: TypeScope | null; isInit: boolean; scope: NameScope }> = [];
   const topLevel: PatternCallName[] = [];
   const file = fileScopeOf(root, text);
   const callRefs: CallRefs = new Map();
   const typeNodes = new Map<TypeScope, TSNode>();
-  const stack: Array<{ node: TSNode; calls: PatternCallName[] | null; cls: TypeScope | null }> = [{ node: root, calls: topLevel, cls: null }];
+  const fileNames = nameScope(root, null);
+  const stack: Array<{ node: TSNode; calls: PatternCallName[] | null; cls: TypeScope | null; scope: NameScope }> = [{ node: root, calls: topLevel, cls: null, scope: fileNames }];
   while (stack.length > 0) {
-    const { node, calls: owner, cls: outer } = stack.pop()!;
+    const { node, calls: owner, cls: outer, scope: around } = stack.pop()!;
     let calls = owner;
     let cls = outer;
+    let scope = around;
     const type = node.type;
     if (FUNCTIONS.has(type)) {
       const name = functionName(node);
       calls = [];
+      scope = nameScope(node, owner === null || owner === topLevel ? null : around);
       if (name) {
         const keyword = keywordRow(node, type === "init_declaration" ? "init" : "func");
-        functions.push({ span: { name, line: keyword + 1, endLine: node.endPosition.row + 1 }, calls, node, cls, isInit: type === "init_declaration" });
+        functions.push({ span: { name, line: keyword + 1, endLine: node.endPosition.row + 1 }, calls, node, cls, isInit: type === "init_declaration", scope });
       }
     } else if (type === "property_declaration") {
       // A computed property (`var body: some View { … }`, `get`/`set`) or observed one (`didSet`) runs code on access:
@@ -74,12 +78,14 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
       const property = accessorProperty(node);
       if (property) {
         calls = [];
-        functions.push({ span: { name: property.name, line: property.row + 1, endLine: node.endPosition.row + 1 }, calls, node, cls, isInit: false });
-      }
+        scope = nameScope(node, owner === null || owner === topLevel ? null : around);
+        functions.push({ span: { name: property.name, line: property.row + 1, endLine: node.endPosition.row + 1 }, calls, node, cls, isInit: false, scope });
+      } else recordBindings(node, scope);
     } else if (TYPES.has(type)) {
       if (owner === topLevel) calls = null;
       cls = file.types.get(node.id) ?? null;
       if (cls) typeNodes.set(cls, node);
+      scope = nameScope(node, null);
     } else if (type === "call_expression" && owner) {
       const named = callName(node, text) ?? subscriptCall(node);
       if (named) {
@@ -90,9 +96,11 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     } else if (type === "constructor_expression" && owner) {
       const named = constructorName(node);
       if (named) owner.push(named);
-    }
-    for (let i = node.namedChildCount - 1; i >= 0; i--) stack.push({ node: node.namedChild(i)!, calls, cls });
+    } else recordBindings(node, scope);
+    for (let i = node.namedChildCount - 1; i >= 0; i--) stack.push({ node: node.namedChild(i)!, calls, cls, scope });
   }
+  for (const f of functions) settleArgKinds(f.calls, f.scope);
+  settleArgKinds(topLevel, fileNames);
   functions.sort((a, b) => a.span.line - b.span.line);
   // A stored property's initializer (`var handlers = ["save": save]`) belongs to no function: its facts go on the
   // type's initializer, else its first member (the solver reads facts regardless of order).
@@ -181,19 +189,21 @@ const call = (name: string, leafName: string, at: TSNode): PatternCallName => ({
 
 /**
  * A call's argument list: `value_arguments` in `(…)` (a `[…]` one is a subscript), whether a closure trails, and how many
- * do (`load(id) { } failed: { }` passes two).
+ * do, with the labels of those after the first (`load(id) { } failed: { }` passes two).
  */
-function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trailing: boolean; closures: number } | null {
+function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trailing: boolean; closures: number; closureLabels: string[] } | null {
   const suffix = node.namedChild(1);
   if (!suffix || suffix.type !== "call_suffix") return null;
   let args: TSNode | null = null;
   let closures = 0;
+  const closureLabels: string[] = [];
   for (let i = 0; i < suffix.namedChildCount; i++) {
     const part = suffix.namedChild(i)!;
     if (part.type === "value_arguments") args ??= part;
     else if (part.type === "lambda_literal") closures++;
+    else if (part.type === "simple_identifier") closureLabels.push(part.text);
   }
-  return { args, subscript: args?.child(0)?.type === "[", trailing: closures > 0, closures };
+  return { args, subscript: args?.child(0)?.type === "[", trailing: closures > 0, closures, closureLabels };
 }
 
 /** A callee as steps; `"s".f(` and a tuple field `x.0.f(` are receivers the patterns read the bare method on. */
@@ -330,10 +340,11 @@ function returnedType(value: TSNode): TSNode | null | undefined {
  * A function named by its labels (`Referee.award(for:minute:)`, `g(_:)`: one argument of labels and no value) is a
  * reference to it: every parameter's label, `_` included, and as many arguments.
  */
-function argumentsOf(suffix: { args: TSNode | null; trailing: boolean; closures: number }, node: TSNode): CallArguments {
+function argumentsOf(suffix: Trailing & { args: TSNode | null }, node: TSNode): CallArguments {
   const labels: string[] = [];
+  const kinds: string[] = [];
   // Each trailing closure is an argument: the first fills the parameter past the last label, each later one its own label's.
-  const closures = suffix.closures || trailsAfterEffects(node);
+  const { closures, closureLabels } = suffix.closures ? suffix : trailsAfterEffects(node);
   const trailing = closures > 0;
   let count = closures;
   const only = suffix.args?.namedChildCount === 1 ? suffix.args.namedChild(0) : null;
@@ -346,24 +357,30 @@ function argumentsOf(suffix: { args: TSNode | null; trailing: boolean; closures:
     const arg = suffix.args!.namedChild(i)!;
     if (arg.type !== "value_argument") continue;
     count++;
-    const label = namedChildren(arg).find((c) => c.type === "value_argument_label")?.text;
+    const parts = namedChildren(arg);
+    const label = parts.find((c) => c.type === "value_argument_label")?.text;
     if (label) labels.push(label);
+    kinds.push(argKind(parts.find((c) => c.type !== "value_argument_label")));
   }
-  return { argCount: count, approximate: true, ...(labels.length ? { argLabels: labels } : {}), ...(trailing ? { trailing: true as const } : {}) };
+  return { argCount: count, approximate: true, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(labels.length ? { argLabels: labels } : {}), ...(trailing ? { trailing: true as const } : {}), ...(closureLabels.length ? { trailingLabels: closureLabels } : {}) };
 }
+
+/** The closures written after a call's parentheses: their number, and the labels of those after the first. */
+interface Trailing { closures: number; closureLabels: string[] }
 
 /**
  * `let m = Monitor(center: c) { … }`, `try await wait(of: u) { … }`: the grammar may hang the closure on a call of the
  * call (or of the `try`/`await` expression around it) whose own suffix holds no parentheses; the closures are the call's
- * trailing arguments, and their number is returned (0: none).
+ * trailing arguments.
  */
-function trailsAfterEffects(node: TSNode): number {
+function trailsAfterEffects(node: TSNode): Trailing {
+  const none: Trailing = { closures: 0, closureLabels: [] };
   let at = node;
   while (at.parent && (at.parent.type === "try_expression" || at.parent.type === "await_expression")) at = at.parent;
   const outer = at.parent;
-  if (outer?.type !== "call_expression" || outer.namedChild(0)?.id !== at.id) return 0;
+  if (outer?.type !== "call_expression" || outer.namedChild(0)?.id !== at.id) return none;
   const suffix = suffixOf(outer);
-  return suffix && !suffix.args ? suffix.closures : 0;
+  return suffix && !suffix.args ? suffix : none;
 }
 
 function calleeName(node: TSNode, text: string): PatternCallName | null {
@@ -383,7 +400,18 @@ function calleeName(node: TSNode, text: string): PatternCallName | null {
     if (NOT_A_CALL.has(ids[0]!.name) || /^[A-Z]/.test(leaf.name)) return null;
     return markElementReceiver({ name: ids.map((s) => s.name).join("."), leafName: leaf.name, line: ids[0]!.line, column: ids[0]!.column }, steps);
   }
-  return markSelfMember(markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps), steps);
+  const named = markSelfMember(markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps), steps);
+  return named && onConstruction(callee) ? { ...named, constructedReceiver: true } : named;
+}
+
+/** `Club(id: 1).save(`, `League.Club().save(`: the member called on the value its path constructs. */
+function onConstruction(callee: TSNode): boolean {
+  if (callee.type !== "navigation_expression") return false;
+  const made = callee.childForFieldName("target");
+  if (made?.type === "constructor_expression") return true;
+  if (made?.type !== "call_expression" || suffixOf(made)?.subscript) return false;
+  const type = made.namedChild(0)!;
+  return (type.type === "simple_identifier" || type.type === "navigation_expression") && /^(?:[A-Z]\w*\.)*[A-Z]\w*$/.test(type.text);
 }
 
 /**

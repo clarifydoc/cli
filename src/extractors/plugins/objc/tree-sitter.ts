@@ -1,6 +1,6 @@
 /**
  * Objective-C front end: message sends on property paths, constructions and other sends; a method is named by its
- * selector's first piece, as the patterns name it. A chain is named up to eight calls deep (`CHAIN_DEPTH`) and the linker
+ * selector's first piece, as the patterns name it, and the later pieces are the send's labels (`selectorArguments`). A chain is named up to eight calls deep (`CHAIN_DEPTH`) and the linker
  * types each step through declared return types. `[[Club alloc] init…]` and `[Club new]` are constructions
  * (`CONSTRUCTING`: `alloc`, `new`); with `constructorCalls: ["init", "new"]` the link goes to the class when it declares
  * no `init` of its own, as a Java `new Club()` without a declared constructor does. `no-tree-sitter:objc` (feature
@@ -10,6 +10,7 @@ import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/languag
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
 import { nameCall, type CalleeStep } from "../shared/callee-names.js";
+import type { CallArguments } from "../shared/regex-base.js";
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { idStep } from "../shared/callee-names.js";
 
@@ -65,7 +66,7 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk): v
   if (owner && node.type === "message_expression") {
     // At its `[`, where the patterns place a send.
     const named = isFoldedAlloc(node) ? null : nameCall(sendSteps(node), CHAIN_DEPTH);
-    if (named) owner.push({ ...named, line: node.startPosition.row + 1, column: node.startPosition.column });
+    if (named) owner.push({ ...named, line: node.startPosition.row + 1, column: node.startPosition.column, args: selectorArguments(node) });
   } else if (owner && node.type === "call_expression") {
     // `helper(c)`, and a block property called (`self.onRefresh(YES)`) by its last two names.
     const fn = node.childForFieldName("function");
@@ -85,6 +86,22 @@ function isFoldedAlloc(node: TSNode): boolean {
   if (method?.text !== "alloc" || receiver?.type !== "identifier") return false;
   const parent = node.parent;
   return parent?.type === "message_expression" && parent.childForFieldName("receiver")?.id === node.id && /^init/.test(parent.childForFieldName("method")?.text ?? "");
+}
+
+/**
+ * A send's arguments: one per `:` of its selector (those after a comma are a variadic method's rest), and the pieces after
+ * the first as labels (`[club sign:p fee:f]` → `["fee"]`).
+ */
+function selectorArguments(node: TSNode): CallArguments {
+  const labels: string[] = [];
+  let count = 0;
+  for (let i = 0; i < node.childCount; i++) {
+    const child = node.child(i)!;
+    if (child.type === ":") count++;
+    else if (count > 0 && node.fieldNameForChild(i) === "method") labels.push(child.text);
+  }
+  // A Swift method is exported with arguments its declaration does not list (`save:error:` of a throwing one): the count alone refuses none.
+  return { argCount: count, approximate: true, ...(labels.length ? { argLabels: labels } : {}) };
 }
 
 /** A method's name: its selector's first piece. */

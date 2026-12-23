@@ -3,6 +3,7 @@ import { extendRegexControlFlow } from "../../shared/control-flow-defaults.js";
 import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
 import { swiftSpec } from "./index.js";
 import { swiftPackages } from "./packages.js";
+import { SWIFT_VALUE_CONFORMANCES, swiftOverloadTypeKey, swiftRefusesArgument } from "./arg-kinds.js";
 import { swiftTupleElements } from "./tuple-elements.js";
 import { swiftLibrarySupertypes } from "./library-types.js";
 import { swiftManifest } from "./manifest.js";
@@ -49,6 +50,14 @@ export const swiftMeta: LanguagePluginMeta = {
   nestedTypesScopeBare: true,
   // Functions and calls read by tree-sitter-swift while the `tree-sitter:swift` feature is on (tree-sitter.ts).
   treeSitter: { grammar: "swift", load: () => import("./tree-sitter.js").then((m) => m.loadSwiftReader()) },
+  // The calls are the reader's: only how a declared type compares with an argument (arg-kinds.ts).
+  calls: {
+    callNodeTypes: new Set<string>(),
+    overloadTypeKey: swiftOverloadTypeKey,
+    refusesArgument: swiftRefusesArgument,
+    valueConformances: SWIFT_VALUE_CONFORMANCES,
+    undeclaredTypesUnknown: true,
+  },
   knownPackages: swiftPackages,
   builtinTypes: SWIFT_BUILTINS,
   // `var club: Optional<Club>` is the `Club?` spelled long: `club?.save()` and `club!.save()` reach `Club.save`.
