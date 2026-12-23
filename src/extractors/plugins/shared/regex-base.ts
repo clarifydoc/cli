@@ -78,6 +78,9 @@ export interface KeywordEndConfig {
   alternativeArmRe?: RegExp;
 }
 
+/** The text after the line being read, from its line break on, up to `max` characters; empty at the end of the text. */
+export type FollowingText = (max: number) => string;
+
 /** Additional call patterns beyond the baseline `name(` matcher. */
 export interface CallPattern {
   /** A regex with capture groups — the resolver turns them into a qualified call name. */
@@ -89,9 +92,10 @@ export interface CallPattern {
    * see `CallInfo.receiverType`; `key` is the name the call dispatches by
    * (`CallInfo.key`: a template `render :edit` selects). The pattern runs on the line with string
    * contents blanked; `rawLine` is the original (same columns), for a key
-   * written as a string (`resolve(Repo.self, name: "mem")`).
+   * written as a string (`resolve(Repo.self, name: "mem")`), and `following` the text after it, for an argument list
+   * that goes on past the line.
    */
-  buildName: (m: RegExpExecArray, rawLine?: string) => { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; args?: CallArguments; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; selfMember?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
+  buildName: (m: RegExpExecArray, rawLine?: string, following?: FollowingText) => { name: string; leafName: string; /** Where the call's name starts in the match, when it is not at its start (the `new` of `new Club(`): the call's column. */ nameAt?: number; args?: CallArguments; receiverType?: string; receiverQualifier?: string; key?: string; keepNoise?: true; selfMember?: true; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string };
   /**
    * Skip a line that continues the statement above it: the previous line
    * (strings blanked, comment dropped) matches this. For a pattern anchored
@@ -114,9 +118,10 @@ export interface CallPattern {
   claimsLeafAt?: (line: string, at: number) => boolean;
   /**
    * What a call the baseline `name(` / `obj.method(` matcher reads passes (`CallInfo.argCount` / `argKinds`): `from` is the
-   * offset in `rawLine` just after the `(`; null states nothing. Asked once per baseline call, so it reads a bounded span.
+   * offset in `rawLine` just after the `(`, `following` the text after the line; null states nothing. Asked once per
+   * baseline call, so it reads a bounded span.
    */
-  baselineArguments?: (rawLine: string, from: number) => CallArguments | null;
+  baselineArguments?: (rawLine: string, from: number, following?: FollowingText) => CallArguments | null;
 }
 
 /** Additional property detector for class bodies. */
@@ -1607,6 +1612,13 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
   };
 }
 
+/** The text after line `i`, each line behind its line break, cut at `max` characters. */
+export function textAfterLine(lines: readonly string[], i: number, max: number): string {
+  let text = "";
+  for (let k = i + 1; k < lines.length && text.length < max; k++) text += `\n${lines[k]!.slice(0, max)}`;
+  return text.slice(0, max);
+}
+
 /**
  * Extract function calls from a body region using regex. `inline` adds the
  * text of a declaration line from `column` on — a one-line body.
@@ -1645,6 +1657,7 @@ export function extractCallsFromBody(
 
   const needs = extraCallPatterns.map((cp) => requiredLiterals(cp.pattern));
   const scanLine = (raw: string, i: number, offset: number): void => {
+    const following: FollowingText = (max) => textAfterLine(lines, i, max);
     const line = blankStringLiterals(raw, commentPrefixes);
     // Text a language pattern already read as a call (`CommentView::read(`).
     const matched: Array<[number, number]> = [];
@@ -1662,7 +1675,7 @@ export function extractCallsFromBody(
       try {
         let pm: RegExpExecArray | null;
         while ((pm = re.exec(line)) !== null) {
-          const built = cp.buildName(pm, raw);
+          const built = cp.buildName(pm, raw, following);
           add(built.name, built.leafName, i + 1, pm.index + (built.nameAt ?? 0) + offset, built);
           if (built.name) matched.push([pm.index, pm.index + pm[0].length]);
           if (pm[0].length === 0) re.lastIndex++;
@@ -1697,7 +1710,7 @@ export function extractCallsFromBody(
       // parsers name it: no cut.
       const ownHead = /(?:^|[^\w$.])(?:self|this|Self)\s*\.$/.test(line.slice(0, m.index));
       const cut = name.includes(".") && m.index > 0 && line[m.index - 1] === "." && !ownHead;
-      const args = baselineArguments?.(raw, m.index + m[0].length);
+      const args = baselineArguments?.(raw, m.index + m[0].length, following);
       add(name, shortName, i + 1, m.index + offset, cut || args ? { ...(cut ? { receiverCut: true } : {}), ...(args ? { args } : {}) } : undefined);
     }
   };

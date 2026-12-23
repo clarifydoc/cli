@@ -1,5 +1,5 @@
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
-import { extractClassesWithSpec, findEndLine, splitBracketedArgs, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
+import { extractClassesWithSpec, findEndLine, splitBracketedArgs, textAfterLine, type CallPattern, type FollowingText, type RegexLangSpec } from "../shared/regex-base.js";
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
 import { markSpockTests } from "./spock.js";
@@ -177,21 +177,22 @@ function extractGroovyLocalTypes(bodyLines: string[]): NonNullable<FunctionInfo[
   const add = (name: string, type: string) => {
     if (!seen.has(name)) { seen.add(name); out.push({ name, type }); }
   };
-  for (const line of bodyLines) {
+  for (const [i, line] of bodyLines.entries()) {
     const inferred = line.match(/^\s*(?:def|final|var)\s+([a-z_]\w*)\s*=\s*(.*)$/);
     if (inferred) {
       const init = inferred[2]!;
+      const following: FollowingText = (max) => textAfterLine(bodyLines, i, max);
       // `new Club(…)` types the local only when the construction is the whole initializer (`new ClubBuilder().build()` is
-      // whatever `build` returns); a diamond (`new Club<>(…)`) is the class too, and a construction whose arguments go on
-      // past the line is read as the whole (its tail is not seen). A path through a package or an outer class
+      // whatever `build` returns); a diamond (`new Club<>(…)`) is the class too. Arguments and a chain that go on past the
+      // line are read with it. A path through a package or an outer class
       // (`new ImmutableList.Builder()`) types nothing: its last segment alone is no class the project declares.
       const type = /^new\s+[A-Z]\w*\s*[(<]/.test(init)
-        ? constructedClass(init.replace(DIAMOND, "$1"), true)
+        ? constructedClass(init.replace(DIAMOND, "$1"), following)
         : singleInstanceLookup(init);
       if (type) add(inferred[1]!, type);
       else if (/^new\s/.test(init)) {
         // A member chain off a construction (`new Pitch(p).absoluteFile`): typed by the declared member the chain ends on.
-        const from = constructedChain(init.replace(DIAMOND, "$1"));
+        const from = constructedChain(init.replace(DIAMOND, "$1"), following);
         if (from && !seen.has(inferred[1]!)) { seen.add(inferred[1]!); out.push({ name: inferred[1]!, type: "", from }); }
       }
       continue;
