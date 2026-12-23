@@ -2070,6 +2070,12 @@ export interface LanguagePluginManifest {
    */
   lexicalClassRanges?: boolean;
   /**
+   * Class lines are the block, as with `lexicalClassRanges`, but a nested class keeps its own name as its id unless the
+   * file declares the name in two scopes (`Entry` in `HomeTable` and in `AwayTable`): only those, and their members, are
+   * spelled by their owner (`HomeTable.Entry.show`). Not read where `lexicalClassRanges` is set.
+   */
+  twinClassesByOwner?: boolean;
+  /**
    * With `lexicalClassRanges`: a class written in another's body is an attribute of it, read through the class, an
    * instance or `self` (Python `self.Kit()`, `club.Kit()`, `Club().Kit()`), inherited like a method and called to
    * construct it. The linker then takes such a call to the owner's (or its nearest base's) own nested class and

@@ -195,6 +195,11 @@ export interface RegexLangSpec {
    * Called once per declaration, so memoize.
    */
   callSourceLines?: (lines: readonly string[]) => readonly string[];
+  /**
+   * The lines `classPatterns` are matched on, each as long as its source line: strings and comments blanked, so the class a
+   * comment or a string names (`object Note { // the class Helper is gone`) is not read for the one the line declares.
+   */
+  classSourceLines?: (lines: readonly string[]) => readonly string[];
   lineCommentPrefixes: string[]; // e.g. ["//", "#", "--"]
   /** A parameter list may hold `//` and block comments (C family, Swift): they are not part of a parameter's type or name. */
   paramComments?: true;
@@ -933,6 +938,7 @@ function attachRequestAccess(fn: FunctionInfo, lines: string[], from: number, to
 /** Generic class extraction driven by a spec. */
 export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): ClassInfo[] {
   const classes: ClassInfo[] = [];
+  const heads = spec.classSourceLines?.(lines) ?? lines;
 
   for (let i = 0; i < lines.length; i++) {
     // A comment is not a declaration. Prose mentioning a keyword — "…only the
@@ -940,7 +946,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
     if (isCommentLine(lines[i], spec.lineCommentPrefixes)) continue;
 
     for (const { pattern, getExtends, getImplements, kind } of spec.classPatterns) {
-      const m = lines[i].match(pattern);
+      const m = heads[i]!.match(pattern);
       if (m && m[1]) {
         const endLine = blockEndLine(lines, i, spec);
         const bodyLines = lines.slice(i + 1, endLine);

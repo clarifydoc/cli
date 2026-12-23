@@ -19,6 +19,7 @@ import { SYNTHETIC_ENTITY } from "../extractors/entities/base.js";
 import { declaresSchemaTypes, manifestFor, pluginFor } from "../extractors/registry.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { hasMarker, markersOf } from "./markers.js";
+import { inSeveralScopes, namedTwin, pathTo } from "./twin-classes.js";
 
 /**
  * Where a type is split across files of one directory — a Go struct and the
@@ -527,6 +528,14 @@ export function buildClassGraph(
         const fromImport = importedId && candidates.includes(importedId) ? importedId : inImported.length === 1 ? inImported[0]! : null;
         const sameFiles = candidates.filter((c) => c.startsWith(`${a.filePath}::`));
         targetId = fromImport ?? (sameFiles.length > 1 ? nearestNamesake(sameFiles, ref.sourceClass ? sourceIdOf(ref, a) : "") : sameFiles[0]) ?? candidates[0]!;
+      }
+      // Two objects of the target's file each declare one of this name: the one the reference means, as the linker reads it.
+      const at = nodeIndex.get(targetId)?.filePath;
+      const target = at ? analysisOf.get(at) : undefined;
+      if (at && target && inSeveralScopes(target, ref.typeName)) {
+        const header = inherits ? a.classes.find((c) => c.name === ref.sourceClass && c.line <= ref.sourceLine && ref.sourceLine <= c.endLine) : undefined;
+        const twin = namedTwin(a, target, ref.sourceLine, pathTo(ref.rawType, ref.typeName), ref.typeName, header ? { header } : {});
+        if (twin) targetId = nodeIdFor(twin.name, at, owners.get(at)!.classSymbol(twin.name, twin.line));
       }
 
       // Pick the source node — either the containing class, or (when the

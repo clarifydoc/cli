@@ -45,7 +45,7 @@ object Loss {
     expect(targets("Car.park", "garage.open")).toEqual(["Garage.open"]);
   });
   it("keeps a nested class's fields where a same-named object of another owner has none", () => {
-    expect(targets("Final.end", "referee.whistle")).toEqual(["Referee.whistle"]);
+    expect(targets("Win.Final.end", "referee.whistle")).toEqual(["Referee.whistle"]);
   });
   it("leaves a read that names only the type to neither declaration (no wrong link)", () => {
     expect(targets("Mechanic.look", "c.garage.open")).not.toContain("Shed.open");

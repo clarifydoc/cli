@@ -23,6 +23,8 @@ export const scalaManifest: LanguagePluginManifest = {
   overloadedMembers: true,
   // `class RClub` and `object RClub` are one type to a field lookup.
   companionPairs: true,
+  // Two objects of a file may each nest a `case class Entry`: each is told apart by its object, and a bare `Entry` is the nearest one.
+  twinClassesByOwner: true,
   testCommand: scalaTestCommand,
   projectCommands: scalaProjectCommands,
   callPathsFromHead: true,

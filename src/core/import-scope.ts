@@ -109,3 +109,8 @@ export function importsAtLine(analysis: FileAnalysis, line: number | undefined):
   if (!list) entry.lists.set(key, (list = [...held.reverse(), ...analysis.imports.filter((i) => !i.scope)]));
   return list;
 }
+
+/** `from m import *` — every exported name, none spelled out. */
+export function isWildcardImport(imp: { isNamespace: boolean; specifiers: readonly string[] }): boolean {
+  return imp.isNamespace && imp.specifiers.length === 0;
+}

@@ -258,6 +258,29 @@ describe("owner-qualified ids, end to end", () => {
   });
 });
 
+describe("ownerIndex where a file spells only namesakes by their owner", () => {
+  const tables = file("Tables.scala", [
+    cls("HomeTable", 1, 10), cls("Entry", 2, 5, [fn("show", 3)]), cls("Entry", 6, 9, [fn("make", 7)], { companionObject: true }),
+    cls("AwayTable", 11, 20), cls("Entry", 12, 15, [fn("show", 13)]),
+    cls("CupTable", 21, 30), cls("Round", 22, 25, [fn("show", 23)]), cls("Round", 26, 29, [fn("make", 27)], { companionObject: true }),
+    cls("Tie", 31, 31, [], { owner: "HomeCup" }), cls("Tie", 32, 32, [], { owner: "AwayCup" }),
+  ]);
+  const ix = ownerIndex({ ...tables, language: "scala" });
+
+  it("names a class two objects declare, its companion and its members by their object", () => {
+    expect([ix.classSymbol("Entry", 2), ix.classSymbol("Entry", 6), ix.classSymbol("Entry", 12)]).toEqual(["HomeTable.Entry", "HomeTable.Entry", "AwayTable.Entry"]);
+    expect([ix.functionSymbol("Entry.show", 3), ix.functionSymbol("Entry.make", 7), ix.functionSymbol("Entry.show", 13)]).toEqual(["HomeTable.Entry.show", "HomeTable.Entry.make", "AwayTable.Entry.show"]);
+  });
+
+  it("names one whose object's line holds it by the owner stated", () => {
+    expect([ix.classSymbol("Tie", 31), ix.classSymbol("Tie", 32)]).toEqual(["HomeCup.Tie", "AwayCup.Tie"]);
+  });
+
+  it("keeps the name of a class one object declares, with its companion", () => {
+    expect([ix.classSymbol("Round", 22), ix.classSymbol("Round", 26), ix.functionSymbol("Round.show", 23), ix.classSymbol("CupTable", 21)]).toEqual(["Round", "Round", "Round.show", "CupTable"]);
+  });
+});
+
 describe("symbolAnswersTo", () => {
   it("answers to the leaf, the id's path and the `::` label a person types for a C++ nested class", async () => {
     const { symbolAnswersTo } = await import("./owner-paths.js");

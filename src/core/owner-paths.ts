@@ -117,6 +117,8 @@ const contains = (outer: Node, inner: Node): boolean => {
  */
 export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language as Language)?.lexicalClassRanges): OwnerIndex {
   const classes = (a.classes ?? []).filter((c) => !c.synthetic && c.line > 0 && c.endLine >= c.line);
+  // Where only a name the file declares in two scopes is spelled by its owner (`twinClassesByOwner`): the names written twice.
+  const twinNames = !lexical && manifestFor(a.language as Language)?.twinClassesByOwner ? namesWrittenTwice(classes) : null;
   const overloading = !!manifestFor(a.language as Language)?.overloadedMembers;
   const modules: ModuleNode[] = (a.inlineModules ?? []).filter((m) => m.name && m.line > 0 && m.endLine >= m.line).map((m) => ({ ...m }));
   const maybeNestedFns = (a.functions?.length ?? 0) + (a.complexities?.length ?? 0) >= 2;
@@ -127,7 +129,7 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   if (classes.length === 0 && !overloading && modules.length === 0 && !lexical && !maybeNestedFns && !maybeIdFacts) return NONE;
   // Lines say nesting only where a class's lines are its block (`lexicalClassRanges`); a plugin's own owner holds anywhere.
   // Function-in-function ownership still applies without lexical class ranges (Rust, Go, …).
-  if (!lexical && !overloading && modules.length === 0 && !maybeNestedFns && !maybeIdFacts && !classes.some((c) => c.owner || c.idPath)) return NONE;
+  if (!lexical && !overloading && modules.length === 0 && !maybeNestedFns && !maybeIdFacts && !twinNames && !classes.some((c) => c.owner || c.idPath)) return NONE;
   const nodes: Node[] = classes.map((c) => ({ kind: "class", name: c.name, line: c.line, endLine: c.endLine, cls: c }));
   const seen = new Set<string>();
   // Functions of one name starting on one line, each with its own column (a minified bundle's `e`s): each is a node of its own.
@@ -186,16 +188,20 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   // The innermost container of each node, by a sweep over the nodes in source order.
   nodes.sort((x, y) => x.line - y.line || (x.column ?? 0) - (y.column ?? 0) || y.endLine - x.endLine || (y.endColumn ?? 0) - (x.endColumn ?? 0) ||
     (x.kind === "class" ? -1 : 1) - (y.kind === "class" ? -1 : 1));
-  const container = new Map<Node, Node>();
+  const around = new Map<Node, Node>();
   const stack: Node[] = [];
   for (const n of nodes) {
     while (stack.length && !contains(stack[stack.length - 1]!, n)) stack.pop();
-    if (stack.length) {
-      const outer = stack[stack.length - 1]!;
-      // Lexical class ranges own class nesting; a function inside a function is owned in every language.
-      if (lexical || (outer.kind === "fn" && n.kind === "fn")) container.set(n, outer);
-    }
+    if (stack.length) around.set(n, stack[stack.length - 1]!);
     stack.push(n);
+  }
+  const twins = twinNames ? classesInSeveralScopes(nodes, around, twinNames) : undefined;
+  const container = new Map<Node, Node>();
+  for (const [n, outer] of around) {
+    // Lexical class ranges own class nesting; a function inside a function is owned in every language. Where only the
+    // twins are spelled by their owner, so are they and their own members, and nothing else.
+    if (lexical || (outer.kind === "fn" && n.kind === "fn") ||
+      twins?.has(n) || (n.kind === "fn" && twins?.has(outer) && n.name.startsWith(`${outer.name}.`))) container.set(n, outer);
   }
   // A class whose plugin states its path (`ClassInfo.idPath`, C++) owns the members named through its label, wherever
   // their lines are: `Left::Builder.build` defined outside the class is `Left.Builder.build`.
@@ -244,7 +250,9 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       const own = n.name.startsWith(`${mod.path}::`) ? n.name.slice(mod.path.length + 2) : n.name;
       q = `${moduleSymbol(mod)}.${own}`;
     } else if (n.kind === "class") {
-      const path = owner ? symbolOf(owner) : n.cls?.owner ?? "";
+      // Where only the twins are spelled by their owner, the owner a plugin states stands inside the one the lines show.
+      const stated = twinNames ? (twins?.has(n) ? n.cls?.owner : undefined) : owner ? undefined : n.cls?.owner;
+      const path = [owner ? symbolOf(owner) : undefined, stated].filter(Boolean).join(".");
       const leaf = leafOf(n, owner);
       // A path-shaped label the owner's name does not lead (a compact `League::Table` in `module Cup`) is spelled by its `idPath`.
       if (!owner && n.cls?.idPath) q = n.cls.idPath;
@@ -360,6 +368,31 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       return cls.length ? classByKey.get(`${name}|${cls[0]!.line}`)?.q ?? name : name;
     },
   };
+}
+
+/** The names more than one of `classes` bears; null for the usual file with none. */
+function namesWrittenTwice(classes: readonly ClassInfo[]): ReadonlySet<string> | null {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const c of classes) (seen.has(c.name) ? twice : seen).add(c.name);
+  return twice.size > 0 ? twice : null;
+}
+
+/**
+ * The classes among `names` that a file declares in two scopes or more (`Entry` in `HomeTable` and in `AwayTable`): those
+ * whose owner paths differ. A class and its companion share one scope, as do the two sides of an owner written as
+ * a pair, so their paths are the same and they tell nothing apart.
+ */
+function classesInSeveralScopes(nodes: readonly Node[], around: ReadonlyMap<Node, Node>, names: ReadonlySet<string>): ReadonlySet<Node> {
+  const paths = new Map<string, Set<string>>();
+  const pathOf = (n: Node): string => {
+    let path = `${n.cls?.owner ?? ""}\0${n.name}`;
+    for (let up = around.get(n); up; up = around.get(up)) path = `${up.cls?.owner ?? ""}\0${up.name}\0${path}`;
+    return path;
+  };
+  const twins = nodes.filter((n) => n.kind === "class" && names.has(n.name));
+  for (const n of twins) (paths.get(n.name) ?? paths.set(n.name, new Set()).get(n.name)!).add(pathOf(n));
+  return new Set(twins.filter((n) => paths.get(n.name)!.size > 1));
 }
 
 /**

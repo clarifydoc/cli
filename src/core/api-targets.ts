@@ -11,7 +11,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { buildWrapperIndex } from "./wrapper-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { importBinding, importsAtLine } from "./import-scope.js";
-import { classHolders } from "./symbol-linker.js";
+import { classHolders } from "./class-nesting.js";
 import { LOCAL_MACHINE } from "./url-values.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };

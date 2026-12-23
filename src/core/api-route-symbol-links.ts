@@ -7,7 +7,7 @@ import { keyOf } from "./symbol-graph.js";
 import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { requiresServiceTie } from "../extractors/registry.js";
 import { handlerMatches } from "./route-handler-scope.js";
-import { classHolder } from "./symbol-linker.js";
+import { classHolder } from "./class-nesting.js";
 
 /**
  * Synthesize cross-tier symbol links from the api↔route join, so the Call

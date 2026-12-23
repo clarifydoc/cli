@@ -479,6 +479,38 @@ function markCompanionObjects(lines: readonly string[], classes: readonly ClassI
   for (const cls of classes) if (isObject(cls) && beside(cls)) cls.companionObject = true;
 }
 
+/** Where a line of code declares the type `name` (its keyword's column), or -1. */
+function declarationAt(code: string, name: string): number {
+  return code.search(new RegExp(String.raw`(?<![\w$])(?:class|trait|object)\s+${escapeRegex(name)}(?!\w)`));
+}
+
+/**
+ * The owner of each class whose own line opens it (`object HomeTable { case class Entry(…) }`), stated where the file declares
+ * the name twice: one class is read per line, so no line range shows it. Every other owner is one core reads from the lines.
+ */
+function stateHeaderLineOwners(code: readonly string[], classes: readonly ClassInfo[]): void {
+  const count = new Map<string, number>();
+  for (const cls of classes) count.set(cls.name, (count.get(cls.name) ?? 0) + 1);
+  for (const cls of classes) {
+    if (count.get(cls.name)! < 2) continue;
+    const line = code[cls.line - 1]!;
+    const before = line.slice(0, declarationAt(line, cls.name));
+    const open: (string | null)[] = [];
+    let from = 0;
+    for (let i = 0; i < before.length; i++) {
+      if (before[i] === "}") open.pop();
+      else if (before[i] === "{") {
+        const head = before.slice(from, i);
+        // The block of a `def f = {` or a `case x => {` is no type's.
+        open.push(/=>?\s*$/.test(head) ? null : /(?<![\w$])(?:class|trait|object)\s+(\w+)[^;]*$/.exec(head)?.[1] ?? null);
+      } else continue;
+      from = i + 1;
+    }
+    const owners = open.filter((name) => name !== null);
+    if (owners.length > 0) cls.owner = owners.join(".");
+  }
+}
+
 /** Inline annotations and member modifiers before `val` / `var`. */
 const MEMBER_PREFIX = String.raw`^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)((?:(?:private|protected)(?:\s*\[[^\]]*\])?\s+|(?:override|final|lazy|implicit)\s+)*)`;
 /** An unannotated `val` / `var` with an initializer: `private val repo = new PgRepo(db)`. */
@@ -604,6 +636,7 @@ export const scalaSpec: RegexLangSpec = {
   blockEnds: SCALA_CODE.blockEnds,
   callSourceLines: SCALA_CODE.callSourceLines,
 
+  classSourceLines: (lines) => SCALA_CODE.codeLines(lines as string[]),
   classPatterns: [
     {
       pattern: /(?:^|\s)(?:case\s+)?class\s+([A-Z]\w*)/,
@@ -712,7 +745,9 @@ export const scalaSpec: RegexLangSpec = {
    * maps onto the same field Ruby's `include` uses.
    */
   extractClasses: (lines: string[], _fns: FunctionInfo[]): ClassInfo[] => {
+    const code = SCALA_CODE.codeLines(lines);
     const classes = extractClassesWithSpec(lines, scalaSpec);
+    stateHeaderLineOwners(code, classes);
     const wrapped = lines.flatMap((line, i) => {
       const m = WRAPPED_INITIALIZER.exec(line);
       return m ? [[i, m] as const] : [];

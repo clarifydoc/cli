@@ -5,6 +5,29 @@ import { scalaSpec } from "./index.js";
 const classes = (src: string) => scalaSpec.extractClasses!(src.split("\n"), []);
 const functions = (src: string) => extractFunctionsWithSpec(src.split("\n"), scalaSpec);
 
+describe("scala class declarations", () => {
+  it("reads none out of a string or a comment", () => {
+    const src = `object Club {\n  val a = s"no object Garage here"\n  /* a class Match */\n  case class Kit(size: Int)\n}`;
+    expect(classes(src).map((c) => c.name)).toEqual(["Club", "Kit"]);
+  });
+
+  it("states the object a class's own line opens, where the file declares the name twice", () => {
+    const owners = (src: string) => classes(src).map((c) => [c.name, c.owner]);
+    expect(owners(`object HomeCup { case class Tie(a: Int, b: Int = 0) }\nobject AwayCup { object Deep { case class Tie(a: Int) } }`))
+      .toEqual([["Tie", "HomeCup"], ["Tie", "AwayCup.Deep"]]);
+    expect(owners(`object Shut { def a = { 1 } }; class Tie(a: Int)\nobject Cup { def make(n: Int = 1) = { case class Tie(b: Int) } }`).filter(([name]) => name === "Tie"))
+      .toEqual([["Tie", undefined], ["Tie", "Cup"]]);
+    expect(owners(`object Trophy { case class Shelf(a: Int) }`)).toEqual([["Shelf", undefined]]);
+  });
+
+  it("reads the class a line declares, not one its comment or a string names", () => {
+    const names = (src: string) => classes(src).map((c) => c.name);
+    expect(names(`object Note { // the class Helper is gone\n  def open() = 1\n}`)).toEqual(["Note"]);
+    expect(names(`object Referee extends Fault("no class Found") {\n  def open() = 1\n}`)).toEqual(["Referee"]);
+    expect(names(`object Desk {\n  val lost = "no object Club here"\n}`)).toEqual(["Desk"]);
+  });
+});
+
 describe("scala heritage", () => {
   it("reads `extends` and every `with` mixin", () => {
     const [cls] = classes(`class CarService(repo: Repo) extends BaseService with Logging with Metrics {\n}`);

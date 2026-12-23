@@ -1,4 +1,4 @@
-import type { ClassInfo } from "../types/analysis.js";
+import type { ClassInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
 
 /**
  * Is class `outer` declared around class `inner` — a different class whose line range holds `inner`'s and is not
@@ -19,4 +19,37 @@ export function classEncloses(outer: ClassInfo, inner: ClassInfo): boolean {
 export function classesOpenAt(classes: readonly ClassInfo[], line: number, skipSynthetic = false): ClassInfo[] {
   const open = classes.filter((c) => c.line <= line && line <= c.endLine && !c.memberSpanOnly && !(skipSynthetic && c.synthetic));
   return open.length > 1 ? open.sort((a, b) => (a.endLine - a.line) - (b.endLine - b.line)) : open;
+}
+
+/** The narrower holder of `cls`: `f` where its lines strictly hold the class's (it starts before or ends after it) and `held`'s are no fewer. */
+function narrowerHolder(f: FunctionInfo, cls: ClassInfo, held: FunctionInfo | undefined): FunctionInfo | undefined {
+  const holds = f.line <= cls.line && f.endLine >= cls.endLine && (f.line < cls.line || f.endLine > cls.endLine);
+  return holds && (!held || f.endLine - f.line < held.endLine - held.line) ? f : held;
+}
+
+/** The narrowest function or method of the file whose lines strictly hold `cls`'s. */
+export function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | undefined {
+  let out: FunctionInfo | undefined;
+  for (const f of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) out = narrowerHolder(f, cls, out);
+  return out;
+}
+
+/**
+ * `classHolder` of every class of the file that has one (a function-local class), or of those named in `names` alone. Each
+ * function is asked of the classes starting among its lines only, so a file of many classes is not read once per class.
+ */
+export function classHolders(analysis: FileAnalysis, names?: ReadonlySet<string>): Map<ClassInfo, FunctionInfo> {
+  const out = new Map<ClassInfo, FunctionInfo>();
+  const classes = analysis.classes.filter((c) => !names || names.has(c.name)).sort((a, b) => a.line - b.line);
+  if (classes.length === 0) return out;
+  const functions = [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)].sort((a, b) => a.line - b.line);
+  let first = 0;
+  for (const f of functions) {
+    while (first < classes.length && classes[first]!.line < f.line) first++;
+    for (let i = first; i < classes.length && classes[i]!.line <= f.endLine; i++) {
+      const holder = narrowerHolder(f, classes[i]!, out.get(classes[i]!));
+      if (holder) out.set(classes[i]!, holder);
+    }
+  }
+  return out;
 }

@@ -202,7 +202,10 @@ function stepsOf(node: TSNode): CalleeStep[] {
     // `new MergeCacheInfo(…).squash(…)`: a method on a construction is the type's.
     case "instance_expression": {
       const built = constructionName(node);
-      return built ? [{ kind: "id", name: built.leafName, line: built.line, column: built.column }, { kind: "call", constructs: built.leafName }] : [{ kind: "other", bare: false }];
+      if (!built) return [{ kind: "other", bare: false }];
+      // `new HomeTable.Entry(…).show()`: the object the class is written through tells it from a namesake nested in another.
+      const through = /^[A-Z]\w*\.[A-Z]\w*$/.test(built.name) ? { through: built.name } : {};
+      return [{ kind: "id", name: built.leafName, line: built.line, column: built.column }, { kind: "call", constructs: built.leafName, ...through }];
     }
     case "field_expression": {
       const value = node.childForFieldName("value");

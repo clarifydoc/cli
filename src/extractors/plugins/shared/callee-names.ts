@@ -10,8 +10,11 @@ import type { TSNode } from "../../../parsers/parser-manager.js";
 
 export type CalleeStep =
   | { kind: "id"; name: string; line: number; column: number; element?: true; /** Written through a namespace or template-id qualifier the name drops (`ns::f`, `Box<T>::f`). */ scoped?: true }
-  /** A call's arguments; `constructs` when the call builds a value of a capitalized type (`Club(id: 1)`). */
-  | { kind: "call"; constructs?: string }
+  /**
+   * A call's arguments; `constructs` when the call builds a value of a capitalized type (`Club(id: 1)`), `through` that type
+   * as written where its owner is named (`new HomeTable.Entry(1)`).
+   */
+  | { kind: "call"; constructs?: string; through?: string }
   /** A receiver no name spells: `bare` when the scan still reads the method alone (`"s".trim(`), else none. */
   | { kind: "other"; bare: boolean };
 
@@ -108,7 +111,7 @@ function namePathCall(steps: readonly CalleeStep[], depth: number, packagePaths:
   if (prev.kind === "other") return prev.bare ? named(leaf.name, leaf.name, leaf) : null;
   const receiver = steps.slice(0, -1);
   if (prev.kind === "call" && prev.constructs && receiver.length === 2) {
-    return named(`${prev.constructs}.${leaf.name}`, leaf.name, receiver[0] as IdStep, prev.constructs);
+    return named(`${prev.constructs}.${leaf.name}`, leaf.name, receiver[0] as IdStep, prev.through ?? prev.constructs);
   }
   const spelled = receiverPath(receiver, depth, 0, packagePaths);
   if (spelled) {

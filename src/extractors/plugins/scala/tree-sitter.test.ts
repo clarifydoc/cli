@@ -75,6 +75,8 @@ describe("Scala through tree-sitter", () => {
     const calls = (body: string) => readScala(`object A {\n  def f() = {\n${body}\n  }\n}\n`).functions[0]!.calls;
     expect(calls("    Fixtures.where(_.byRound(round))").map((c) => c.name)).toEqual(["Fixtures.where", "_.byRound"]);
     expect(calls("    new LeagueTable(season).recompute(points)")).toMatchObject([{ name: "LeagueTable.recompute", receiverType: "LeagueTable" }, { name: "LeagueTable" }]);
+    // Written through its object, the type keeps the path: a namesake may be nested in another object.
+    expect(calls("    new CupTable.Entry(season).recompute(points)")[0]).toMatchObject({ name: "Entry.recompute", receiverType: "CupTable.Entry" });
   });
 
   it("names a constructor pattern by its type: it calls the extractor", () => {
