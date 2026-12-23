@@ -127,6 +127,8 @@ interface SymbolDef {
   passesElement?: number;
   /** `FunctionInfo.visibility` is `private` on every definition of the name in its class: only its own class (and file) calls it. */
   privateMember?: true;
+  /** `FunctionInfo.restrictedTo`, where every definition of the name in its class states the same module. */
+  restrictedTo?: string;
   /** This method comes from a trait impl (`FunctionInfo.traitImpl`). */
   traitImpl?: true;
   /**
@@ -1611,6 +1613,8 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
   // Two trait twins of the same name: keep the first, mark it AMBIGUOUS (argument types are not told apart).
   if (method.traitImpl && prev && !prev.explicitOnly) {
     if (prev.traitImpl) prev.traitAmbiguous = true;
+    // A caller outside the module the inherent one is kept to reaches the trait's.
+    delete prev.restrictedTo;
     return undefined;
   }
   const def: SymbolDef = {
@@ -1620,6 +1624,7 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     ...(method.explicitInterface ? { explicitOnly: true as const } : {}),
     ...(method.traitImpl ? { traitImpl: true as const } : {}),
     ...(method.visibility === "private" && (!prev || prev.privateMember) ? { privateMember: true as const } : {}),
+    ...(method.restrictedTo && (!prev || prev.restrictedTo === method.restrictedTo) ? { restrictedTo: method.restrictedTo } : {}),
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
     ...(method.generic && !prev ? { generic: method.generic } : {}),
@@ -11686,6 +11691,8 @@ function resolveCallToDefinitionBody(
         // A private method is its class's own (and its companion's, in its file): another file's call of the name is coincidence
         // — unless that file declares the class too (a C# partial class).
         !(entry.def.privateMember && entry.def.name.includes(".") && !ctx.classAt.has(memberKey(sourceFile, entry.def.name.split(".")[0]!))) &&
+        // A member its declaration keeps to a module is no other module's, the class's parts there included.
+        seesRestricted(ctx, analysis, entry, sourceFile) &&
         // `super.x()` reaches a base: a class a function declares is no base outside that function.
         !(head === "super" && entry.def.name.includes(".") && functionOwnClassAt(ctx, entry.file, entry.def.line, sourceFile, call.line))) {
         // Receiver-type contradiction veto: when the receiver's DECLARED type
@@ -21275,6 +21282,12 @@ function buildReverseReferenceLinks(
 function importedItemNameIn(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, source: string, name: string, targetFile: string): string | null {
   const hook = manifestFor(analysis.language as Language)?.importedItemName;
   return hook ? hook(sourceFile, source, name, targetFile, importResolveContext(ctx)) : null;
+}
+
+/** Whether the file may name the member at all: one its declaration keeps to a module (`SymbolDef.restrictedTo`) is seen from inside it only. */
+function seesRestricted(ctx: LinkContext, analysis: FileAnalysis, target: { file: string; def: SymbolDef }, sourceFile: string): boolean {
+  if (!target.def.restrictedTo || target.file === sourceFile || ctx.languageOf.get(target.file) !== analysis.language) return true;
+  return manifestFor(analysis.language as Language)?.seesRestrictedMember?.(target.file, target.def.restrictedTo, sourceFile, importResolveContext(ctx)) ?? true;
 }
 
 /** What a plugin's import resolver may ask, built once per linking run. */

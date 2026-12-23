@@ -47,7 +47,39 @@ describe("Rust module references", () => {
       'include!("generated.rs");',
       "mod after;",
     ]);
-    expect(refs).toEqual(["mod:outer/inner", "path:platform/unix.rs", "path:generated.rs", "mod:after"]);
+    expect(refs).toEqual(["mod:outer/inner", "path:platform/unix.rs", "include:generated.rs", "mod:after"]);
+  });
+
+  it("keeps a #[path] through an attribute wrapped over lines", () => {
+    const refs = extractRustModuleRefs([
+      '#[path = "../league/table.rs"]',
+      "#[expect(",
+      "    dead_code,",
+      '    reason = "the cup reads half of it"',
+      ")]",
+      "mod table;",
+      "mod after;",
+    ]);
+    expect(refs).toEqual(["path:../league/table.rs", "mod:after"]);
+  });
+
+  it("lists every file a `cfg_attr` path names, beside the module's own", () => {
+    const refs = extractRustModuleRefs([
+      '#[cfg_attr(unix, path = "platform/unix.rs")]',
+      '#[cfg_attr(all(windows, feature = "turbo"), path = "platform/win.rs")]',
+      "mod engine;",
+      "#[cfg_attr(",
+      '    target_os = "macos",',
+      '    path = "platform/mac.rs"',
+      ")]",
+      "mod gearbox;",
+      '#[cfg_attr(feature = "docs", route(path = "/bays"))]',
+      "fn park() {}",
+      "mod after;",
+    ]);
+    expect(refs).toEqual([
+      "path:platform/unix.rs", "path:platform/win.rs", "mod:engine", "path:platform/mac.rs", "mod:gearbox", "mod:after",
+    ]);
   });
 });
 
@@ -84,6 +116,7 @@ describe("Rust reachability model", () => {
     // Any other file declares into a directory named after itself.
     expect(m.resolvePath("crates/a/src/net.rs", "mod:http")).toEqual(["crates/a/src/net/http.rs"]);
     expect(m.resolvePath("crates/a/src/lib.rs", "path:plat/unix.rs")).toEqual(["crates/a/src/plat/unix.rs"]);
+    expect(m.resolvePath("crates/a/src/lib.rs", "include:plat/unix.rs")).toEqual(["crates/a/src/plat/unix.rs"]);
     expect(m.resolve("crates/a/src/lib.rs", "crate::net::Client")).toEqual([]);
   });
 });

@@ -2173,6 +2173,13 @@ export interface FunctionInfo {
    */
   traitImpl?: string;
   /**
+   * The module a member's declaration keeps it to, as the source names it, for a language whose privacy is the
+   * module's and not the type's (Rust: `self` for an inherent method without `pub`, `super`, `crate`, `crate::league`).
+   * Whether another file is inside it is the plugin's answer (`LanguagePluginManifest.seesRestrictedMember`). Omitted
+   * for a member open to every caller and where the declaration line does not say.
+   */
+  restrictedTo?: string;
+  /**
    * A platform / cfg predicate the declaration is under (`unix`, `cfg(feature = "x")` collapsed): when the same
    * owner-qualified name exists under different predicates the id is `Club.save#unix`. A single-cfg method keeps
    * its plain name. Omitted when the source states no predicate.

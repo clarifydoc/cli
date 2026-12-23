@@ -176,7 +176,7 @@ const lastSegment = (dir: string): string => dir.slice(dir.lastIndexOf("/") + 1)
  * (a `src/tests/` module folder): `tests/<x>.rs` is a crate of its own whose `mod support;` and
  * `use crate::support::auth` name `tests/support/...`, never another crate's file.
  */
-function crateSrcOf(file: string, ctx: ImportResolveContext): string | null {
+export function crateSrcOf(file: string, ctx: ImportResolveContext): string | null {
   let dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
   let target: string | undefined;
   for (;;) {
@@ -188,7 +188,7 @@ function crateSrcOf(file: string, ctx: ImportResolveContext): string | null {
 }
 
 /** The directory a file's own child modules live in: `a/b.rs` → `a/b`, `a/mod.rs` / `lib.rs` → `a`. */
-function selfDirOf(file: string, ctx: ImportResolveContext): string {
+export function selfDirOf(file: string, ctx: ImportResolveContext): string {
   const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
   const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.rs$/, "");
   // A crate root under `tests/` (`tests/kit.rs`): its child modules sit beside it, as a `main.rs`'s do.
@@ -248,7 +248,7 @@ function moduleFile(dir: string, path: string[], ctx: ImportResolveContext): str
 }
 
 /** `a/b.rs` or `a/b/mod.rs` under `dir`, exactly — no fallback to a parent module. */
-function exactModuleFile(dir: string, path: string[], ctx: ImportResolveContext): string | null {
+export function exactModuleFile(dir: string, path: string[], ctx: ImportResolveContext): string | null {
   const rel = path.join("/");
   for (const f of [`${rel}.rs`, `${rel}/mod.rs`]) if (ctx.files.has(join(dir, f))) return join(dir, f);
   return null;
@@ -257,4 +257,4 @@ function exactModuleFile(dir: string, path: string[], ctx: ImportResolveContext)
 /** Re-exports followed from one module to the next (`pub use a::x` → `pub use b::x` …). */
 const MAX_REEXPORT_HOPS = 4;
 
-const join = (dir: string, f: string): string => (dir ? `${dir}/${f}` : f);
+export const join = (dir: string, f: string): string => (dir ? `${dir}/${f}` : f);

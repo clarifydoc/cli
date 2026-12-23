@@ -1642,6 +1642,10 @@ export interface ImportResolveContext {
    * knows no sub-projects.
    */
   packageRoot?(ecosystem: string, name: string): string | null;
+  /** The file's `FileAnalysis.pathReferences`, as its plugin wrote them (Rust `mod:pitch`, `path:gen/parts.rs`). */
+  pathReferencesOf?(file: string): readonly string[];
+  /** `build()`'s result for `key`, built once per context: what a hook derives from the whole project. */
+  memo?<T>(key: string, build: () => T): T;
 }
 
 /**
@@ -1728,6 +1732,12 @@ export interface LanguagePluginManifest {
    * path is not so rooted. Leaf code: it reads only `ctx`.
    */
   importConfinement?(importingFile: string, source: string, ctx: ImportResolveContext): string | null;
+  /**
+   * Whether code in `fromFile` is inside the module `scope` (`FunctionInfo.restrictedTo`) that a member declared in
+   * `declaringFile` is kept to. The linker asks it before it takes such a member for a call by name alone; true
+   * whenever the files do not settle it. Leaf code: it reads only `ctx`.
+   */
+  seesRestrictedMember?(declaringFile: string, scope: string, fromFile: string, ctx: ImportResolveContext): boolean;
   /**
    * The name a function carries in `targetFile` when an import path reaches it through a module the file declares
    * inline (Rust `use crate::util::pitch::helper` into `mod pitch { fn helper }` of `util.rs`, which the plugin names

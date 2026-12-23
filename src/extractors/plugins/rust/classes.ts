@@ -1,5 +1,6 @@
 import { addRustElementTypes, type RustTypeEnv } from "./element-types.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
+import { restrictedScope } from "./module-privacy.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blockEndLine, extractClassesWithSpec, headerLineMethods, splitBracketedArgs, type RegexLangSpec } from "../shared/regex-base.js";
@@ -55,7 +56,10 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     const head = declarationHead(lines, i);
     const impl = parseImplHead(head);
     const endLine = blockEndLine(lines, i, spec);
-    const bindingAttrs = implBindingAttributes(lines, i);
+    const attrs = implAttributes(lines, i);
+    const bindingAttrs = attrs.filter((a) => BINDING_ATTRIBUTE.test(a));
+    // `pub impl`, `#[ext] impl`: a macro writes a trait of the methods, open to every file that imports it.
+    const extension = /^\s*pub\b/.test(lines[i]!) || attrs.some((a) => EXTENSION_ATTRIBUTE.test(a));
     if (impl) {
       const owner = owners.get(impl.type) ?? stubs.get(impl.type) ?? newStub(impl.type, i + 1, endLine, stubs);
       if (impl.trait && !owner.implements.includes(impl.trait)) owner.implements.push(impl.trait);
@@ -73,7 +77,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         if (split.length > onLine.length) {
           for (const f of onLine) attached.add(f);
           for (const fn of split) {
-            if (impl.trait) fn.traitImpl = impl.trait;
+            stateOrigin(fn, impl.trait, extension, lines);
             owner.methods.push(fn);
             resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv, impl.names);
             inheritBindingAttributes(fn, bindingAttrs);
@@ -87,7 +91,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         coveredTo = fn.endLine;
         lastLine = fn.line;
         attached.add(fn);
-        if (impl.trait) fn.traitImpl = impl.trait;
+        stateOrigin(fn, impl.trait, extension, lines);
         owner.methods.push(fn);
         resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv, impl.names);
         inheritBindingAttributes(fn, bindingAttrs);
@@ -124,8 +128,11 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
 /** Attributes on an `impl` that export every public method to another language (`#[wasm_bindgen] impl`, `#[uniffi::export] impl`). */
 const BINDING_ATTRIBUTE = /^(?:wasm_bindgen|uniffi::export)(?:\s*\(.*\))?$/s;
 
-/** The binding attributes written on the lines above the `impl` at line index `i`, as decorators read them (no `#[…]`). */
-function implBindingAttributes(lines: string[], i: number): string[] {
+/** Attribute macros that make a trait of an inherent `impl`'s methods (`#[ext(CarExt)]`, `#[extension(pub trait CarExt)]`). */
+const EXTENSION_ATTRIBUTE = /^(?:\w+::)*(?:ext|extension)(?:\s*\(.*\))?$/s;
+
+/** The attributes written on the lines above the `impl` at line index `i`, as decorators read them (no `#[…]`). */
+function implAttributes(lines: string[], i: number): string[] {
   const out: string[] = [];
   for (let j = i - 1; j >= 0 && j >= i - 12; j--) {
     let attr = /^\s*#\[(.*)\]\s*$/.exec(lines[j]!)?.[1]?.trim();
@@ -142,7 +149,7 @@ function implBindingAttributes(lines: string[], i: number): string[] {
       }
     }
     if (attr !== undefined) {
-      if (BINDING_ATTRIBUTE.test(attr)) out.push(attr);
+      out.push(attr);
     } else if (lines[j]!.trim() !== "" && !/^\s*\/\//.test(lines[j]!)) break;
   }
   return out;
@@ -160,6 +167,20 @@ function inheritBindingAttributes(fn: FunctionInfo, attrs: readonly string[]): v
 }
 
 const IMPL_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl\b/;
+
+/**
+ * Whose method it is: the trait's of an `impl Trait for X`, or the type's own with the module its `pub` keeps it to.
+ * An extension `impl` states neither: its methods are as open as the trait a macro writes of them.
+ */
+function stateOrigin(fn: FunctionInfo, trait: string | null, extension: boolean, lines: string[]): void {
+  if (trait) {
+    fn.traitImpl = trait;
+    return;
+  }
+  if (extension) return;
+  const scope = restrictedScope(lines, fn.line - 1, fn.name);
+  if (scope) fn.restrictedTo = scope;
+}
 
 /** Index of the first function (sorted by line) declared after `line`. */
 function firstAfter(sorted: FunctionInfo[], line: number): number {

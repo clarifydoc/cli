@@ -356,8 +356,14 @@ export function importResolveContext(analyses: readonly FileAnalysis[], knownFil
   const byPath = new Map(analyses.map((a) => [a.filePath, a]));
   const declared = new Map<string, Set<string>>();
   let declarers: Map<string, string[]> | undefined;
+  const memos = new Map<string, unknown>();
   return {
     files: knownFiles,
+    pathReferencesOf: (file) => byPath.get(file)?.pathReferences ?? [],
+    memo: <T>(key: string, build: () => T): T => {
+      if (!memos.has(key)) memos.set(key, build());
+      return memos.get(key) as T;
+    },
     ...(subProjects?.length ? { packageRoot: packageRootLookup(packageRootsOf(subProjects)) } : {}),
     declaredBy: (name) => {
       if (!declarers) {
