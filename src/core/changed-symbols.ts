@@ -3,7 +3,7 @@ import { dirname, join } from "path";
 import { byOrdinal } from "./ordinal.js";
 import { compareExtractorVersions } from "./manifest.js";
 import type { Confidence, FileAnalysis, ImportInfo, ProjectAnalysis, SymbolLink } from "../types/analysis.js";
-import { GIT_SAFE_CONFIG, GIT_SAFE_DIFF } from "./git-safe.js";
+import { GIT_SAFE_DIFF, execGit } from "./git-safe.js";
 import { dependentsOf, importersOf } from "./importers.js";
 import { manifestFor } from "../extractors/registry.js";
 import { functionIds } from "./owner-paths.js";
@@ -952,8 +952,7 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
  * separate edits, never an under-one). A missing current file is all new.
  */
 export async function proposedHunks(projectRoot: string, proposals: ReadonlyMap<string, string | null>): Promise<ChangedHunks> {
-  const [{ execFile }, { mkdtemp, rm, writeFile: write }, { tmpdir }, { existsSync }] = await Promise.all([
-    import("child_process"),
+  const [{ mkdtemp, rm, writeFile: write }, { tmpdir }, { existsSync }] = await Promise.all([
     import("fs/promises"),
     import("os"),
     import("fs"),
@@ -975,12 +974,8 @@ export async function proposedHunks(projectRoot: string, proposals: ReadonlyMap<
       const b = join(scratch, "b");
       await write(a, before);
       await write(b, next);
-      const diff = await new Promise<string | null>((res) =>
-        execFile("git", [...GIT_SAFE_CONFIG, "diff", "--no-index", "-U0", "--no-color", ...GIT_SAFE_DIFF, a, b], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout) =>
-          // Exit 1 means "they differ" — the answer, not a failure.
-          res(err && (err as { code?: number }).code !== 1 ? null : stdout),
-        ),
-      );
+      // Exit 1 means "they differ" — the answer, not a failure.
+      const diff = await execGit(scratch, ["diff", "--no-index", "-U0", "--no-color", ...GIT_SAFE_DIFF, a, b], { outsideRepository: true, okCode: 1 }).then((r) => r.stdout, () => null);
       const ranges = diff !== null ? [...parseUnifiedHunks(diff.replace(/^\+\+\+ .*$/m, `+++ b/${file}`), "old").get(file) ?? []] : null;
       if (ranges && ranges.length) {
         out.set(file, ranges);

@@ -1,12 +1,8 @@
-import { execFile } from "child_process";
 import { existsSync } from "fs";
 import { copyFile, mkdir } from "fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
-import { promisify } from "util";
 import { loadManifest, saveManifest } from "./manifest.js";
-import { GIT_SAFE_CONFIG } from "./git-safe.js";
-
-const run = promisify(execFile);
+import { gitText } from "./git-safe.js";
 
 /**
  * A new git worktree starts from the main checkout's analysis instead of from
@@ -23,13 +19,7 @@ export interface WorktreeSeed {
   files: number;
 }
 
-async function git(cwd: string, args: string[]): Promise<string | null> {
-  try {
-    return (await run("git", [...GIT_SAFE_CONFIG, ...args], { cwd, encoding: "utf8", timeout: 10_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })).stdout.trim();
-  } catch {
-    return null;
-  }
-}
+const git = async (cwd: string, args: string[]): Promise<string | null> => (await gitText(cwd, args, 10_000))?.trim() ?? null;
 
 /**
  * Where the main checkout keeps the analysis of the same project, when

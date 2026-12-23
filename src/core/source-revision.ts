@@ -1,4 +1,5 @@
 import { gitText as git } from "./git-safe.js";
+import { uncommittedPaths } from "./git-submodules.js";
 
 /** The commit an analysis was made at. */
 export interface SourceRevision {
@@ -14,8 +15,8 @@ export async function readSourceRevision(projectRoot: string): Promise<SourceRev
   const commit = (await git(projectRoot, ["rev-parse", "HEAD"]))?.trim();
   if (!commit || !/^[0-9a-f]{7,64}$/.test(commit)) return null;
   const branch = (await git(projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"]))?.trim() ?? null;
-  const status = await git(projectRoot, ["status", "--porcelain", "--untracked-files=no"]);
-  return { commit, branch: branch && branch !== "HEAD" ? branch : null, dirty: status ? status.split("\n").filter(Boolean).length : 0 };
+  const changed = await uncommittedPaths(projectRoot);
+  return { commit, branch: branch && branch !== "HEAD" ? branch : null, dirty: changed?.size ?? 0 };
 }
 
 /** The current HEAD, or null. */

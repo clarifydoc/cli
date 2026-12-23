@@ -314,11 +314,12 @@ program
       const git = await import("./core/git-changed-files.js");
       let renamed: Awaited<ReturnType<typeof git.gitChangedFiles>>["renamed"] | undefined;
       let notes: string[] | undefined;
+      let submodules: Awaited<ReturnType<typeof git.gitChangedFiles>>["submodules"] | undefined;
       if (options.files?.length) {
         changed = options.files;
         label = "--files";
       } else {
-        ({ files: changed, label, added, renamed, notes } = await git.gitChangedFiles(projectRoot, {
+        ({ files: changed, label, added, renamed, notes, submodules } = await git.gitChangedFiles(projectRoot, {
           base: options.base,
           staged: options.staged,
         }));
@@ -333,7 +334,7 @@ program
       if (!options.files?.length) {
         try {
           const { symbolsOfChange } = await import("./core/changed-symbols.js");
-          const hunks = await git.gitChangedHunks(projectRoot, { base: options.base, staged: options.staged });
+          const hunks = await git.gitChangedHunks(projectRoot, { base: options.base, staged: options.staged, submodules });
           // The files the diff's lines and the changed list touch, as the MCP tools judge them.
           symbols = await symbolsOfChange(projectRoot, analysisDir, summary, [...new Set([...hunks.keys(), ...changed])], hunks);
         } catch (e) {

@@ -12,10 +12,9 @@
  * never judged, and without git nothing is.
  */
 
-import { execFile } from "child_process";
 import { readdir, readFile, stat } from "fs/promises";
 import { isAbsolute, join, normalize, relative, sep } from "path";
-import { gitArgs } from "./git-safe.js";
+import { gitText } from "./git-safe.js";
 
 export interface ContextDocInput {
   path: string;
@@ -197,21 +196,16 @@ export function governedFiles(text: string, files: readonly string[], cap = 50):
  * (newest first, so a path's first sighting is its last change). Empty
  * without git or when the call fails.
  */
-export function lastCommitTimes(root: string, paths: readonly string[], timeoutMs = 5000): Promise<Map<string, number>> {
+export async function lastCommitTimes(root: string, paths: readonly string[], timeoutMs = 5000): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  if (!paths.length) return Promise.resolve(out);
-  const args = gitArgs(root, ["log", "--relative", "--format=%x00%ct", "--name-only", "--", ...paths.slice(0, 2000)]);
-  return new Promise((resolve) => {
-    execFile("git", args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
-      if (err) return resolve(out);
-      let at = 0;
-      for (const line of stdout.toString().split("\n")) {
-        if (line.startsWith("\0")) at = Number(line.slice(1)) * 1000;
-        else if (line && at && !out.has(line)) out.set(line, at);
-      }
-      resolve(out);
-    });
-  });
+  if (!paths.length) return out;
+  const args = ["log", "--relative", "--format=%x00%ct", "--name-only", "--", ...paths.slice(0, 2000)];
+  let at = 0;
+  for (const line of ((await gitText(root, args, timeoutMs)) ?? "").split("\n")) {
+    if (line.startsWith("\0")) at = Number(line.slice(1)) * 1000;
+    else if (line && at && !out.has(line)) out.set(line, at);
+  }
+  return out;
 }
 
 export interface DocStaleness {

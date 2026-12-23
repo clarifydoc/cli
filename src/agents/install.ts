@@ -1,10 +1,9 @@
-import { execFileSync } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join, relative, resolve, sep } from "path";
 import { WORKFLOW_PROMPTS } from "../mcp/prompts.js";
 import { AGENT_GUIDANCE } from "../mcp/guidance.js";
-import { GIT_SAFE_CONFIG } from "../core/git-safe.js";
+import { execGitSync } from "../core/git-safe.js";
 import { atomicWriteSync } from "../core/atomic-write.js";
 import { TOOL_VERSION } from "../core/version.js";
 import { parseJsonc, upsertJsoncMember } from "./jsonc.js";
@@ -575,7 +574,7 @@ function shebangInterpreter(text: string): string | null {
  * tracked, since an exclude line cannot untrack it.
  */
 export function planGitExclude(root: string, file: string): Planned | undefined {
-  const git = (args: string[]) => execFileSync("git", [...GIT_SAFE_CONFIG, ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const git = (args: string[]) => execGitSync(root, args);
   let top: string;
   let exclude: string;
   try {
@@ -615,7 +614,7 @@ const realOrSelf = (p: string): string => {
 
 /** Where this repository's hooks live: `core.hooksPath` when set, else `.git/hooks` (worktrees included). */
 export function gitHooksDir(root: string): string {
-  const out = execFileSync("git", [...GIT_SAFE_CONFIG, "rev-parse", "--git-path", "hooks"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const out = execGitSync(root, ["rev-parse", "--git-path", "hooks"]).trim();
   return resolve(root, out);
 }
 

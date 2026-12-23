@@ -1073,6 +1073,8 @@ export function healthTool(ctx: ToolContext): McpTool {
           const historyLines = pastSecrets.length
             ? ["", `## In git history only (${pastSecrets.length}) — deleted from the tree, still readable in every clone: rotate them`, ...bulletList(pastSecrets, limit, (h) => `${h.format} — ${loc(h.file, h.line)} in ${h.commit} (${h.date}): ${h.snippet}`)]
             : [];
+          const unread = summary.historySecrets?.incomplete;
+          if (unread) historyLines.push("", `Git history was not read to its end (${plural(summary.historySecrets!.commits, "commit")} read), so older credentials may be missing here: ${unread}`);
           if (issues.length === 0 && historyLines.length === 0) return { text: noFindings(summary, category, filters) };
           return {
             text: joinLines([
@@ -1505,13 +1507,14 @@ export function impactTool(ctx: ToolContext): McpTool {
       let added: string[] | undefined;
       let renamed: Awaited<ReturnType<typeof import("../../core/git-changed-files.js").gitChangedFiles>>["renamed"] | undefined;
       let notes: string[] | undefined;
+      let submodules: import("../../core/git-submodules.js").SubmoduleChanges | undefined;
       if (explicit.length) {
         changed = explicit;
         label = "files argument";
       } else {
         const { gitChangedFiles } = await import("../../core/git-changed-files.js");
         try {
-          ({ files: changed, label, added, renamed, notes } = await gitChangedFiles(root, {
+          ({ files: changed, label, added, renamed, notes, submodules } = await gitChangedFiles(root, {
             base: stringArg(args, "base"),
             staged: booleanArg(args, "staged"),
           }));
@@ -1547,7 +1550,7 @@ export function impactTool(ctx: ToolContext): McpTool {
             import("../../core/git-changed-files.js"),
             import("../../core/changed-symbols.js"),
           ]);
-          const hunks = await gitChangedHunks(root, { base: stringArg(args, "base"), staged: booleanArg(args, "staged") });
+          const hunks = await gitChangedHunks(root, { base: stringArg(args, "base"), staged: booleanArg(args, "staged"), submodules });
           symbols = await symbolsOfChange(root, ctx.store.analysisDir, loaded.summary, [...new Set([...hunks.keys(), ...changed])], hunks);
         } catch {
           // Without line ranges the file-level projection stands alone.

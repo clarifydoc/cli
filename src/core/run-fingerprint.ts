@@ -1,8 +1,8 @@
-import { execFile } from "child_process";
 import { createHash } from "crypto";
 import { readFile, stat } from "fs/promises";
 import { join } from "path";
-import { GIT_SAFE_DIFF, gitArgs } from "./git-safe.js";
+import { GIT_SAFE_DIFF, execGit } from "./git-safe.js";
+import { submoduleChanges } from "./git-submodules.js";
 
 /**
  * What an analysis was made from besides the per-file hashes: the options it
@@ -16,11 +16,7 @@ import { GIT_SAFE_DIFF, gitArgs } from "./git-safe.js";
  */
 
 function git(root: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile("git", gitArgs(root, args), { maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout) =>
-      resolve(err ? null : stdout),
-    ),
-  );
+  return execGit(root, args, { maxBuffer: 256 * 1024 * 1024 }).then((r) => r.stdout, () => null);
 }
 
 export async function runFingerprint(projectRoot: string, inputs: { options: unknown; extraFiles?: readonly string[] }): Promise<string | null> {
@@ -46,11 +42,12 @@ export async function runFingerprints(projectRoot: string, inputs: { options: un
   const head = await git(projectRoot, ["rev-parse", "HEAD"]);
   if (head === null) return null;
   const notProse = PROSE.map((ext) => `:(exclude,glob,icase)**/*.${ext}`);
-  const [diff, codeDiff, tree, untracked] = await Promise.all([
+  const [diff, codeDiff, tree, untracked, submodules] = await Promise.all([
     git(projectRoot, ["diff", "HEAD", "--no-color", ...GIT_SAFE_DIFF, "--binary", "--relative"]),
     git(projectRoot, ["diff", "HEAD", "--no-color", ...GIT_SAFE_DIFF, "--binary", "--relative", "--", ".", ...notProse]),
     git(projectRoot, ["ls-tree", "-r", "-z", "HEAD"]),
     git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]),
+    submoduleChanges(projectRoot),
   ]);
   if (diff === null || codeDiff === null || tree === null || untracked === null) return null;
   const full = createHash("sha256");
@@ -66,6 +63,7 @@ export async function runFingerprints(projectRoot: string, inputs: { options: un
   for (const entry of tree.split("\0")) if (entry && !isProsePath(entry.slice(entry.indexOf("\t") + 1))) code.update(`${entry}\0`);
   full.update("\0diff\0").update(diff);
   code.update("\0diff\0").update(codeDiff);
+  for (const p of submodules.dirty) both(`\0submodule\0${p}`);
   // An untracked file is new or edited content git's diff does not show.
   const others = untracked.split("\0").filter(Boolean).sort();
   for (const f of others) {

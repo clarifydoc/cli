@@ -456,10 +456,24 @@ nothing. With no option it writes the Claude Code MCP entry (`.mcp.json`).
 |----------|--------|
 | `CLARIFYDOC_WORKERS=<n>` | Worker threads for per-file extraction. They start at 200 files or more, at most 8 by default; `0` keeps everything in one thread. |
 | `CLARIFYDOC_HEAP_GROWING_PERCENT=<n>` | How far, in percent of what is live, a heap may grow past it before the next full collection while worker threads run (default 50; `0` leaves V8's own heuristic). Lower uses less memory and more collection time. |
-| `CLARIFYDOC_GIT=<path>` | The git binary used to read history. |
+| `CLARIFYDOC_GIT=<path>` | The git binary to use, for every git command. Default: the one on `PATH`. |
 | `CLARIFYDOC_LSP_DEBUG=1` | Log raw language-server answers and failed queries. |
 | `CLARIFYDOC_MCP_LOG=<file>` | Append one JSON line per MCP tool call — tool, arguments (long values cut), answer length, time, error, empty — to a local file. Sent nowhere. |
 | `CLARIFYDOC_MCP_WAIT_MS=<ms>` | How long an MCP call waits for an analysis before answering that it is still running (default 20000). |
+
+## What git is asked for
+
+`analyze`, `impact`, `diff --base` and `install` call git and read what it prints. They never change your branches or
+index, never fetch, and run no program the analyzed repository names: its hooks, the filters and diff tools of its own
+configuration, those of a submodule.
+
+- **Filters.** A content filter from your user configuration works as usual, git-lfs included. One written only in the
+  repository's `.git/config` (what `git-crypt unlock` does) stays off: `diff --base` reads such files as they are
+  stored, and `impact` can list one as changed when only its time stamp moved.
+- **Partial clones** (`git clone --filter=…`) lack old file contents. `analyze` then leaves out the file changes and
+  hotspots and says so, `--history-secrets` says how many commits it could read, and `impact --base` or `diff --base`
+  stop when they need a missing object. `git fetch --refetch --no-filter` completes the clone (git 2.36 or later).
+- **Submodules** with uncommitted edits count as changed, except where their `ignore` setting says otherwise.
 
 ## Exit codes
 

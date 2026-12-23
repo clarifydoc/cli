@@ -1,9 +1,8 @@
-import { execFile } from "child_process";
 import { cp, mkdir, mkdtemp, readdir, rm } from "fs/promises";
 import { existsSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import { basename, join, relative, resolve } from "path";
-import { assertGitRef, gitArgs, gitEndOfOptions } from "./git-safe.js";
+import { assertGitRef, execGit, gitEndOfOptions } from "./git-safe.js";
 import { analyze } from "./analyzer.js";
 import { getProjectTestDirectories, setProjectTestDirectories } from "./test-file-detector.js";
 
@@ -17,13 +16,7 @@ import { getProjectTestDirectories, setProjectTestDirectories } from "./test-fil
  * index or the branches is touched.
  */
 
-function git(cwd: string, args: string[]): Promise<string> {
-  return new Promise((ok, fail) =>
-    execFile("git", gitArgs(cwd, args), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) =>
-      err ? fail(new Error(stderr.trim() || err.message)) : ok(stdout.trim()),
-    ),
-  );
-}
+const git = async (cwd: string, args: string[], checkout = false): Promise<string> => (await execGit(cwd, args, { checkout })).stdout.trim();
 
 /**
  * The project at `ref` analyzed in a temporary worktree. The analysis sets the module's test folders to the base's
@@ -66,7 +59,10 @@ async function analysisAtRefUnrestored(
   const rel = relative(realpathSync(repo), realpathSync(root));
   if (rel.startsWith("..")) throw new Error(`${root} is not inside ${repo}`);
   try {
-    await git(repo, ["worktree", "add", "--detach", "--force", wt, commit]);
+    // The files are written by a second command that starts in the worktree: a config included for that folder
+    // alone (`includeIf.gitdir`) names filters the repository's own folder does not show.
+    await git(repo, ["worktree", "add", "--no-checkout", "--detach", "--force", wt, commit]);
+    await git(wt, ["reset", "--hard", "--quiet"], true);
     const baseRoot = rel ? join(wt, rel) : wt;
     if (!existsSync(baseRoot)) throw new Error(`${rel || "the project"} does not exist at ${ref} (${commit.slice(0, 12)})`);
     if (opts.headAnalysisDir && existsSync(join(opts.headAnalysisDir, "manifest.json"))) {
@@ -80,7 +76,8 @@ async function analysisAtRefUnrestored(
       }
     }
     opts.log?.(`analyzing ${ref} (${commit.slice(0, 12)}) in a temporary worktree`);
-    await analyze({ projectRoot: baseRoot, outputDir: dir, incremental: true, lsp: false, gitHistory: false });
+    // Its progress is nobody's result: a caller that prints JSON has stdout to itself.
+    await analyze({ projectRoot: baseRoot, outputDir: dir, incremental: true, lsp: false, gitHistory: false, onProgress: () => {} });
     return { dir, commit, reused: false };
   } catch (err) {
     await rm(dir, { recursive: true, force: true });

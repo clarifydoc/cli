@@ -1,5 +1,5 @@
-import { execFile } from "child_process";
-import { GIT_SAFE_DIFF, assertGitRef, gitArgs, gitEndOfOptions } from "./git-safe.js";
+import { GIT_SAFE_DIFF, assertGitRef, execGit, gitEndOfOptions, gitText } from "./git-safe.js";
+import { submoduleChanges, type SubmoduleChanges } from "./git-submodules.js";
 import { insideRoot } from "./inside-root.js";
 
 /** A file git reads as moved: `from` is gone (its importers now import nothing), `to` is new. */
@@ -66,40 +66,32 @@ export function parseNameStatusZ(out: string, root: string): { files: string[]; 
 export async function gitChangedFiles(
   root: string,
   opts: { base?: string; staged?: boolean } = {},
-): Promise<{ files: string[]; label: string; added: string[]; renamed: RenamedFile[]; notes: string[] }> {
-  const run = (args: string[]): Promise<{ out: string; err: string }> =>
-    new Promise((res, rej) => {
-      execFile(
-        "git",
-        gitArgs(root, args),
-        { maxBuffer: 16 * 1024 * 1024 },
-        (err, stdout, stderr) =>
-          err ? rej(new Error((stderr || err.message).trim())) : res({ out: stdout, err: String(stderr) }),
-      );
-    });
+): Promise<{ files: string[]; label: string; added: string[]; renamed: RenamedFile[]; notes: string[]; submodules: SubmoduleChanges }> {
   const split = (out: string): string[] =>
     out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
   const label = opts.staged ? "staged" : assertGitRef(opts.base ?? "HEAD", "--base");
   const eoo = opts.staged ? [] : await gitEndOfOptions();
-  const diff = await run(["diff", "--name-status", "-z", "--find-renames", "--relative", ...GIT_SAFE_DIFF, ...(opts.staged ? ["--cached"] : [...eoo, label])]);
-  const { files, added, renamed } = parseNameStatusZ(diff.out, root);
-  const notes = /rename/i.test(diff.err) ? ["git skipped exhaustive rename detection (diff.renameLimit): a moved file may be listed as a deletion and an addition, and the rename list is incomplete"] : [];
-  if (opts.staged) return { files, label, added, renamed, notes };
-  const untracked = split((await run(["ls-files", "--others", "--exclude-standard"])).out);
+  const diff = await execGit(root, ["diff", "--name-status", "-z", "--find-renames", "--relative", ...GIT_SAFE_DIFF, ...(opts.staged ? ["--cached"] : [...eoo, label])]);
+  const read = parseNameStatusZ(diff.stdout, root);
+  // git is kept from looking inside a submodule: its uncommitted edits are a change too, and an ignored one is none.
+  const submodules = await submoduleChanges(root, { look: !opts.staged });
+  const listed = (p: string) => !submodules.ignored.has(p);
+  const files = read.files.filter(listed);
+  const added = read.added.filter(listed);
+  const renamed = read.renamed.filter((r) => listed(r.to));
+  const notes = /rename/i.test(diff.stderr) ? ["git skipped exhaustive rename detection (diff.renameLimit): a moved file may be listed as a deletion and an addition, and the rename list is incomplete"] : [];
+  if (opts.staged) return { files, label, added, renamed, notes, submodules };
+  files.push(...submodules.dirty.filter((p) => !files.includes(p)));
+  const untracked = split((await execGit(root, ["ls-files", "--others", "--exclude-standard"])).stdout);
   // Added = what git itself calls new: files the diff against `base` adds (e.g. `git add`ed, or the new end of a
   // rename) and untracked files it does not ignore. Not filtered by language: a new README is added too.
-  return { files: [...files, ...untracked], label, added: [...new Set([...added, ...untracked])], renamed, notes };
+  return { files: [...files, ...untracked], label, added: [...new Set([...added, ...untracked])], renamed, notes, submodules };
 }
 
 /** `git config user.name` at a path, or undefined when it is unset or git is missing. */
 export async function gitUserName(cwd: string): Promise<string | undefined> {
-  return new Promise((res) => {
-    execFile(process.env.CLARIFYDOC_GIT ?? "git", gitArgs(cwd, ["config", "user.name"]), { timeout: 5000, windowsHide: true }, (err, out) => {
-      const name = (out ?? "").trim();
-      res(err || !name ? undefined : name);
-    });
-  });
+  return (await gitText(cwd, ["config", "user.name"], 5000))?.trim() || undefined;
 }
 
 /**
@@ -107,13 +99,17 @@ export async function gitUserName(cwd: string): Promise<string | undefined> {
  * `git diff -U0 --no-renames` (a moved file reads as its old path removed and its new one added, as
  * `gitChangedFiles` charges it); an untracked file is wholly new (no ranges, so every
  * function in it counts as changed by the caller's file-level rule).
+ *
+ * @param opts.submodules - What `gitChangedFiles` returned for the same change, so that no submodule is asked twice.
  */
-export async function gitChangedHunks(root: string, opts: { base?: string; staged?: boolean } = {}): Promise<import("./changed-symbols.js").ChangedHunks> {
+export async function gitChangedHunks(root: string, opts: { base?: string; staged?: boolean; submodules?: SubmoduleChanges } = {}): Promise<import("./changed-symbols.js").ChangedHunks> {
   const { parseUnifiedHunks } = await import("./changed-symbols.js");
   const eoo = await gitEndOfOptions();
-  const out = await new Promise<string>((res, rej) => {
-    const args = gitArgs(root, ["diff", "-U0", "--no-color", "--no-renames", ...GIT_SAFE_DIFF, "--relative", ...(opts.staged ? ["--cached"] : [...eoo, assertGitRef(opts.base ?? "HEAD", "--base")])]);
-    execFile("git", args, { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => (err ? rej(new Error((stderr || err.message).trim())) : res(stdout)));
-  });
-  return parseUnifiedHunks(out);
+  const { stdout } = await execGit(root, ["diff", "-U0", "--no-color", "--no-renames", ...GIT_SAFE_DIFF, "--relative", ...(opts.staged ? ["--cached"] : [...eoo, assertGitRef(opts.base ?? "HEAD", "--base")])]);
+  const hunks = parseUnifiedHunks(stdout);
+  // As git shows one: its `Subproject commit` line changed.
+  const submodules = opts.submodules ?? (await submoduleChanges(root, { look: !opts.staged }));
+  for (const p of submodules.ignored) hunks.delete(p);
+  for (const p of submodules.dirty) if (!hunks.has(p)) hunks.set(p, [[1, 1]]);
+  return hunks;
 }

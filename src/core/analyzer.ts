@@ -2046,7 +2046,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const complexity = aggregateComplexity(perFileComplexity);
 
   // Git history → per-file churn + churn×complexity hotspots. Skips (non-repo,
-  // shallow clone, git missing) are silent unless verbose — never an error.
+  // shallow clone, git missing) are silent unless verbose — never an error. A
+  // partial clone has a history the user would miss, so that one is said.
   let fileChurn: FileChurnInfo[] | undefined;
   let hotspots: HotspotInfo[] | undefined;
   let coChange: CoChangePair[] | undefined;
@@ -2071,7 +2072,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
       );
     } else if ("skipped" in gh) {
       gitSkipReason = gh.skipped;
-      if (verbose) progress.detail(`  Git history skipped: ${gh.skipped}`);
+      if (gh.partialClone) progress.warn(`  Git history (file changes, hotspots) left out. ${gh.skipped}`);
+      else if (verbose) progress.detail(`  Git history skipped: ${gh.skipped}`);
     }
   }
 
@@ -2688,6 +2690,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Credentials history holds, opted into: the whole log, read once.
   const historySecrets = options.historySecrets ? await scanHistorySecrets(projectRoot).catch(() => undefined) : undefined;
   if (historySecrets) progress.detail(`  History secrets: ${historySecrets.findings.length} credential(s) in ${historySecrets.commits} commit(s), ${historySecrets.findings.filter((f) => !f.inTree).length} no longer in the tree`);
+  if (historySecrets?.incomplete) progress.warn(`  History secrets: only the newest ${historySecrets.commits} commit(s) were read. ${historySecrets.incomplete}`);
   // What the project's Markdown names that the tree no longer bears out.
   const docDrift = await computeDocDrift(projectRoot, allAnalyses, allRoutes, options.gitHistory !== false, dryRun ? undefined : outputDir).catch(() => undefined);
   if (docDrift?.findings.length) progress.detail(`  Doc drift: ${docDrift.findings.length} reference(s) in ${new Set(docDrift.findings.map((f) => f.doc)).size} doc(s) the tree does not bear out`);

@@ -1,7 +1,6 @@
-import { execFileSync } from "child_process";
 import { readFileSync, writeFileSync, renameSync } from "fs";
 import { join } from "path";
-import { gitArgs } from "./git-safe.js";
+import { execGitSync } from "./git-safe.js";
 
 type Answer = { deletedIn?: string; renamedTo?: string } | null;
 
@@ -28,8 +27,7 @@ interface CacheFile {
 }
 
 export function gitPathHistory(root: string, cacheDir?: string): PathHistory | undefined {
-  const run = (args: string[]) =>
-    execFileSync("git", gitArgs(root, args), { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
+  const run = (args: string[]) => execGitSync(root, args, { timeoutMs: 5000 }).trim();
   let head: string;
   try {
     head = run(["rev-parse", "--verify", "HEAD"]);

@@ -1,9 +1,8 @@
-import { spawn } from "child_process";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { isPlaceholderSecret, maskSecrets, SECRET_FORMATS } from "./security-scanner.js";
 import { isTestFile } from "./test-file-detector.js";
-import { GIT_SAFE_DIFF, gitArgs } from "./git-safe.js";
+import { GIT_SAFE_DIFF, PARTIAL_CLONE_ADVICE, lacksObject, spawnGit } from "./git-safe.js";
 
 /**
  * Credentials in git history: a key committed once is leaked for as long as
@@ -30,8 +29,12 @@ export interface HistorySecret {
 }
 
 export interface HistorySecretsReport {
+  /** Commits read to the end, newest first. */
   commits: number;
+  /** Older commits were left unread. */
   truncated: boolean;
+  /** Why the reading stopped early, other than at the limit of commits: no finding says nothing about the commits left. */
+  incomplete?: string;
   findings: HistorySecret[];
 }
 
@@ -64,29 +67,46 @@ export function secretsInLog(log: string): Array<Omit<HistorySecret, "inTree"> &
   return out;
 }
 
+/** The report for the history around `root`; undefined without git or outside a repository. */
 export async function scanHistorySecrets(root: string, opts: { maxCommits?: number; timeoutMs?: number } = {}): Promise<HistorySecretsReport | undefined> {
   const maxCommits = opts.maxCommits ?? 5000;
-  const log = await new Promise<string | null>((resolve) => {
-    const child = spawn("git", gitArgs(root, ["log", "--all", "--no-merges", "--no-color", ...GIT_SAFE_DIFF, "-p", "-U0", `--max-count=${maxCommits}`, "--format=%x00%h %cs"]), {
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+  const timeoutMs = opts.timeoutMs ?? 120_000;
+  const read = await new Promise<{ log: string; stopped?: string } | null>((resolve) => {
+    const child = spawnGit(root, ["log", "--all", "--no-merges", "--no-color", ...GIT_SAFE_DIFF, "-p", "-U0", `--max-count=${maxCommits}`, "--format=%x00%h %cs"]);
     const chunks: Buffer[] = [];
     let size = 0;
-    const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 120_000);
+    let said = "";
+    let stopped: string | undefined;
+    const stop = (why: string) => {
+      stopped ??= why;
+      child.kill();
+    };
+    const timer = setTimeout(() => stop(`Reading took longer than ${timeoutMs / 1000} s.`), timeoutMs);
+    child.stderr.on("data", (c: Buffer) => {
+      if (said.length < 4096) said += c.toString("utf8");
+    });
     child.stdout.on("data", (c: Buffer) => {
       size += c.length;
       // A history too large to hold is read as far as 512 MB.
       if (size < 512 * 1024 * 1024) chunks.push(c);
-      else child.kill();
+      else stop("The history is larger than 512 MB.");
     });
-    child.on("error", () => resolve(null));
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve(code === 0 || chunks.length ? Buffer.concat(chunks).toString("utf8") : null);
+      const log = Buffer.concat(chunks).toString("utf8");
+      if (code === 0) resolve({ log });
+      else if (!log && /not a git repository/i.test(said)) resolve(null);
+      else resolve({ log, stopped: stopped ?? (lacksObject(said, root) ? PARTIAL_CLONE_ADVICE : `git log failed with code ${code}.`) });
     });
   });
-  if (log === null) return undefined;
-  const commits = (log.match(/^\u0000/gm) ?? []).length;
+  if (read === null) return undefined;
+  const { log, stopped } = read;
+  // The last commit of a log that stopped is not read to its end.
+  const commits = Math.max(0, (log.match(/^\u0000/gm) ?? []).length - (stopped ? 1 : 0));
   // Newest first: the last sighting of a credential is the commit that introduced it.
   const byValue = new Map<string, Omit<HistorySecret, "inTree"> & { raw: string }>();
   for (const s of secretsInLog(log)) byValue.set(`${s.format}\u0000${s.raw}`, s);
@@ -102,5 +122,5 @@ export async function scanHistorySecrets(root: string, opts: { maxCommits?: numb
     findings.push({ ...s, inTree });
   }
   findings.sort((a, b) => Number(a.inTree) - Number(b.inTree) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  return { commits, truncated: commits >= maxCommits, findings: findings.slice(0, 500) };
+  return { commits, truncated: stopped !== undefined || commits >= maxCommits, ...(stopped ? { incomplete: stopped } : {}), findings: findings.slice(0, 500) };
 }

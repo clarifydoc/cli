@@ -1,9 +1,8 @@
-import { execFile } from "child_process";
 import { readFile } from "fs/promises";
 import { resolve } from "path";
 import { byOrdinal } from "./ordinal.js";
 import type { CoChangePair, FileChurnInfo, FileComplexityInfo, HotspotInfo } from "../types/analysis.js";
-import { gitArgs } from "./git-safe.js";
+import { PARTIAL_CLONE_ADVICE, execGit } from "./git-safe.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { isTestFile } from "./test-file-detector.js";
 import { isProsePath } from "./run-fingerprint.js";
@@ -53,7 +52,7 @@ export interface GitHistoryOptions {
  */
 export type GitHistoryResult =
   | { churn: FileChurnInfo[]; commitCount: number; coChange: CoChangePair[] }
-  | { skipped: string };
+  | { skipped: string; /** The clone was made without the objects the history needs. */ partialClone?: true };
 
 /** Commits touching more analyzed files than this are not co-change evidence. */
 const MEGA_COMMIT = 20;
@@ -78,20 +77,11 @@ export function isBotIdentity(name: string, email: string): boolean {
  * Run one git command with a timeout and a large output buffer, never
  * rejecting: failures come back as `ok: false` with the stderr text.
  */
-function runGit(
-  bin: string,
-  args: string[],
-  timeoutMs: number,
-): Promise<{ ok: boolean; out: string; err: string }> {
-  return new Promise((res) => {
-    execFile(
-      bin,
-      args,
-      { maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs, windowsHide: true },
-      (error, stdout, stderr) =>
-        res({ ok: !error, out: stdout ?? "", err: (stderr || error?.message || "").trim() }),
-    );
-  });
+function runGit(root: string, args: string[], opts: { bin?: string; timeoutMs: number }): Promise<{ ok: boolean; out: string; err: string }> {
+  return execGit(root, args, { ...opts, maxBuffer: 256 * 1024 * 1024 }).then(
+    ({ stdout }) => ({ ok: true, out: stdout, err: "" }),
+    (e: Error) => ({ ok: false, out: "", err: e.message }),
+  );
 }
 
 /**
@@ -112,11 +102,11 @@ export async function collectGitHistory(
   currentFiles: string[],
   options: GitHistoryOptions = {},
 ): Promise<GitHistoryResult> {
-  const gitBin = options.gitBin ?? process.env.CLARIFYDOC_GIT ?? "git";
+  const gitBin = options.gitBin;
   const months = options.months ?? 24;
   const maxCommits = options.maxCommits ?? 10_000;
   const timeoutMs = options.timeoutMs ?? 30_000;
-  const g = (args: string[]) => runGit(gitBin, gitArgs(projectRoot, args), timeoutMs);
+  const g = (args: string[]) => runGit(projectRoot, args, { bin: gitBin, timeoutMs });
 
   const inside = await g(["rev-parse", "--is-inside-work-tree"]);
   if (!inside.ok || inside.out.trim() !== "true") return { skipped: "not a git repository" };
@@ -145,7 +135,10 @@ export async function collectGitHistory(
     "log", "--numstat", "-M", `--max-count=${maxCommits}`, `--since=${since}`,
     "--pretty=format:%x01%H%x01%aN%x01%aI%x01%aE%x01%s", "--", ".",
   ]);
-  if (!log.ok) return { skipped: `git log failed: ${log.err}` };
+  if (!log.ok) {
+    if (log.err.endsWith(PARTIAL_CLONE_ADVICE)) return { skipped: PARTIAL_CLONE_ADVICE, partialClone: true };
+    return { skipped: `git log failed: ${log.err}` };
+  }
 
   // Canonical path index over the current tree (exact, then case-insensitive).
   const canonical = new Map<string, string>();

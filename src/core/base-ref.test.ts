@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { execFileSync } from "child_process";
 import { existsSync } from "fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
@@ -35,7 +35,11 @@ describe("analysisAtRef", () => {
     const head = join(root(), ".clarifydoc", "api");
     // The head's folders are the reader's: analyzing the base must not replace them.
     setProjectTestDirectories(["crates/league-harness"]);
-    const first = await analysisAtRef(root(), "HEAD", { headAnalysisDir: head, cacheBase: join(head, ".base") });
+    const drawn: unknown[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((text) => drawn.push(text) > 0);
+    const first = await analysisAtRef(root(), "HEAD", { headAnalysisDir: head, cacheBase: join(head, ".base") }).finally(() => stdout.mockRestore());
+    // `diff --base --json` prints its answer there.
+    expect(drawn).toEqual([]);
     expect(inProjectTestDirectory("crates/league-harness/src/lib.rs")).toBe(true);
     setProjectTestDirectories([]);
     expect(first.reused).toBe(false);
