@@ -735,10 +735,10 @@ export function resolveUrlBuilders(apiCalls: ApiCall[], analyses: FileAnalysis[]
       if (ctx && lookup.method) {
         const below = overridingClasses(ctx, call.filePath, call.line, original);
         if (below.length > 0) {
-          const by: Record<string, { target: string; alternatives?: string[] }> = {};
+          const by: NonNullable<ApiCall["getterReads"]>["by"] = new Map();
           for (const d of below) {
             const [t, ...alts] = resolveTargets(original, { ...lookup, method: methodResolver(ctx, d) }, { file: call.filePath, line: call.line });
-            if (t !== undefined) by[d.cls.name] = { target: t, ...(alts.length > 0 ? { alternatives: alts } : {}) };
+            if (t !== undefined) by.set(d.cls, { target: t, ...(alts.length > 0 ? { alternatives: alts } : {}) });
           }
           call.getterReads = { text: original, by };
         }

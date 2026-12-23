@@ -2114,6 +2114,27 @@ export function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInf
   return out;
 }
 
+/** `classHolder` of every class of the file that has one: only a function with a class's first line among its own is asked, so a file of many classes is not read once per class. */
+export function classHolders(analysis: FileAnalysis): Map<ClassInfo, FunctionInfo> {
+  const starts = analysis.classes.map((c) => c.line).sort((a, b) => a - b);
+  const holdsStart = (f: FunctionInfo): boolean => {
+    let lo = 0;
+    for (let hi = starts.length; lo < hi;) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid]! < f.line) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < starts.length && starts[lo]! <= f.endLine;
+  };
+  const asked: FileAnalysis = { ...analysis, functions: [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)].filter(holdsStart), classes: [] };
+  const out = new Map<ClassInfo, FunctionInfo>();
+  for (const cls of analysis.classes) {
+    const holder = classHolder(asked, cls);
+    if (holder) out.set(cls, holder);
+  }
+  return out;
+}
+
 /**
  * Of the file's classes named `name`, the one the class `from` sees: the one the narrowest function holding `from`
  * declares (each of `home()` and `away()` declares its own `Ground`), else the one no function holds. Never `from`

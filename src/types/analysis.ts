@@ -4292,7 +4292,8 @@ export interface DataSourceInfo {
    * call (`this.requests.patch(this.itemRoute(id))` in a generic CRUD client)
    * was fanned out per concrete subclass. Such a row is what the client CAN
    * request; one that reaches no route is not reported as a miss — the method
-   * is inherited, not necessarily called.
+   * is inherited, not necessarily called. A class declared inside a function is
+   * named only where it changes the URL, beside the rows that stand without it.
    */
   viaSubclass?: string;
   /**
@@ -4300,7 +4301,7 @@ export interface DataSourceInfo {
    * (`${this.url}`), and what the URL-builder pass made of it for each class below — kept between that
    * pass and the symbolic pass that finishes it per subclass.
    */
-  getterReads?: { text: string; by: Record<string, { target: string; alternatives?: string[] }> };
+  getterReads?: { text: string; by: Map<ClassInfo, { target: string; alternatives?: string[] }> };
   targetAlternatives?: string[];
   /**
    * `targetAlternatives` are values one local takes under the source's own condition

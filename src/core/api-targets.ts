@@ -1,7 +1,8 @@
-import type { DataSourceInfo, FileAnalysis, Language, FunctionInfo, PathArgCall } from "../types/analysis.js";
+import type { ClassInfo, DataSourceInfo, FileAnalysis, Language, FunctionInfo, PathArgCall } from "../types/analysis.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { HTTP_VERBS } from "../extractors/shared/http-verbs.js";
+import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import type { ClassIndex, ClassRef, ImportIndex, ProjectContext } from "../types/project.js";
 import { buildModuleValueLookup } from "./module-values.js";
 import { buildImportDirectoryResolver } from "./import-directories.js";
@@ -10,6 +11,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { buildWrapperIndex } from "./wrapper-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { importBinding, importsAtLine } from "./import-scope.js";
+import { classHolders } from "./symbol-linker.js";
 import { LOCAL_MACHINE } from "./url-values.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
@@ -891,6 +893,7 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
    * arguments to `super(…)` — which is what the constructor receives.
    */
   let instances: Map<ClassRef, ClassRef[]> | null = null;
+  const constructed = new Map<ClassRef, ClassRef>();
   const instancesOf = (cls: ClassRef): ClassRef[] => {
     if (!instances) {
       instances = new Map();
@@ -906,10 +909,23 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
             cls: { name: label, extends: inst.className, implements: [], decorators: [], methods: [], properties: [], superArgs: inst.args, isExported: false, line: inst.line, endLine: inst.line },
           };
           (instances.get(of) ?? instances.set(of, []).get(of)!).push(pseudo);
+          constructed.set(pseudo, of);
         }
       }
     }
     return instances.get(cls) ?? [];
+  };
+
+  /** The narrowest function whose lines hold the class (a test callback, a factory), or the class an instance is of; undefined for none. */
+  const holders = new Map<string, Map<ClassInfo, FunctionInfo>>();
+  const holderOf = (ref: ClassRef): FunctionInfo | undefined => {
+    const { filePath, cls } = constructed.get(ref) ?? ref;
+    let ofFile = holders.get(filePath);
+    if (!ofFile) {
+      const a = byFile.get(filePath);
+      holders.set(filePath, (ofFile = a ? classHolders(a) : new Map()));
+    }
+    return ofFile.get(cls);
   };
 
   /**
@@ -918,50 +934,106 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
    * the method: one row per concrete subclass that does not override it, each
    * resolved as seen from that subclass — and per instance a string argument
    * configures (`instancesOf`).
+   *
+   * A class of a function's own (`functionOwn`: the function does not hold the base too) only adds to that: it has a
+   * row where its URL is not the one of the class above it (a factory's `class GarageApi extends CarApi` handing
+   * `super("garages")`), and none where it states nothing the URL reads (a test's `class WithNote extends Club`),
+   * which leaves every other row as it is without it.
    */
-  const perSubclass = (call: ApiCall, cls: ClassRef): Array<{ target: string; alternatives?: string[]; subclass?: string }> => {
+  const perSubclass = (call: ApiCall, cls: ClassRef): SubclassRequest[] => {
     const method = cls.cls.methods.find((m) => m.line <= call.line && call.line <= m.endLine);
-    if (!method || (call.getterReads === undefined && ![call.target!, ...(call.targetAlternatives ?? [])].some((t) => t.includes("${this.") || THIS_METHOD.test(t)))) return [];
-    const out: Array<{ target: string; alternatives?: string[]; subclass?: string }> = [];
-    let differs = false;
-    const below = ctx.classes.descendants(cls);
-    // The class itself requests too when its own `this.constructor.BASE` is a static it states: a concrete base.
-    const self = [call.target!, ...(call.targetAlternatives ?? [])].some((t) => t.includes("${this.constructor.")) && !cls.cls.abstract ? [cls] : [];
-    for (const d of [...self, ...below, ...[cls, ...below].flatMap(instancesOf)]) {
+    const texts = [call.target!, ...(call.targetAlternatives ?? [])];
+    if (!method || (call.getterReads === undefined && !texts.some((t) => t.includes("${this.") || THIS_METHOD.test(t)))) return [];
+    const functionOwn = (d: ClassRef): boolean => {
+      const holder = holderOf(d);
+      const file = (constructed.get(d) ?? d).filePath;
+      return !!holder && !(file === cls.filePath && holder.line <= cls.cls.line && cls.cls.endLine <= holder.endLine);
+    };
+    const callsSuper = (m: { calls: Array<{ name: string }> }): boolean => m.calls.some((c) => new RegExp(`^(?:super|parent|base)(?:\\(\\))?(?:\\.|::)${escapeRegex(method.name)}$`).test(c.name));
+    /** The URL the call builds as seen from `d`; null where `d` does not inherit the method, or an override replaces it. */
+    const seenFrom = (d: ClassRef): SubclassRequest | null => {
       // The method `this.m()` dispatches to from `d`: the first definition up its chain.
       // Overrides on the way that call `super.<name>(…)` keep the inherited request (under `d`'s URL);
       // one that does not replaces it.
       const up = chainOf(d);
       const reached = up.findIndex(({ c }) => c === cls);
-      if (reached < 0) continue;
-      const callsSuper = (m: { calls: Array<{ name: string }> }): boolean => m.calls.some((c) => new RegExp(`^(?:super|parent|base)(?:\\(\\))?(?:\\.|::)${method.name}$`).test(c.name));
+      if (reached < 0) return null;
       const replaced = up.slice(0, reached).some(({ c }) => {
         const own = c.cls.methods.find((m) => m.name === method.name);
         return own !== undefined && !callsSuper(own);
       });
-      if (replaced) continue;
+      if (replaced) return null;
       // A subclass that states the getter the base reads (`get url()`): the URL its own getter builds.
       const reads = call.getterReads;
       const names = reads ? [...reads.text.matchAll(/\$\{\s*this\s*\.\s*([\w$]+)\s*\}|\bthis\s*\.\s*([\w$]+)(?=\s*\.\s*replace(?:All)?\s*\()/g)].map((g) => (g[1] ?? g[2])!) : [];
       const owner = up.slice(0, reached).find(({ c }) => names.some((n) => c.cls.methods.some((m) => m.name === n) || ownValue(c.cls.fieldValues, n) !== undefined));
-      const stated = owner ? reads!.by[owner.c.cls.name] : undefined;
-      const source = stated?.target ?? call.target!;
-      const t = collapseEmptySegments(resolveValue(source, call.filePath, d, 0));
+      const stated = owner ? reads!.by.get(owner.c.cls) : undefined;
+      const alternatives = (stated ? stated.alternatives : call.targetAlternatives)?.map((a) => collapseEmptySegments(resolveValue(a, call.filePath, d, 0)));
+      return { target: collapseEmptySegments(resolveValue(stated?.target ?? call.target!, call.filePath, d, 0)), ...(alternatives ? { alternatives } : {}) };
+    };
+    const sameUrl = (a: SubclassRequest, b: SubclassRequest): boolean =>
+      a.target === b.target && (a.alternatives ?? []).join("\n") === (b.alternatives ?? []).join("\n");
+    /** The fields the URL reads, through other fields and URL methods too, that the base states as `''` (`resource = ""`). */
+    const emptyFields = (): string[] => {
+      const names = new Set(texts.flatMap(thisReads));
+      for (const read of names) {
+        const name = read.slice(read.lastIndexOf(".") + 1);
+        const m = chainOf(cls).flatMap(({ c }) => c.cls.methods).find((x) => x.name === name);
+        for (const next of thisReads(memberText(name, cls)?.text ?? `${m?.urlTemplateBase ?? ""} ${m?.urlTemplate ?? ""}`)) names.add(next);
+      }
+      return [...names].map((read) => read.slice(read.lastIndexOf(".") + 1)).filter((name) => resolveMember(name, cls, 0) === "");
+    };
+
+    const out: SubclassRequest[] = [];
+    const held: SubclassRequest[] = [];
+    const heldBy: ClassRef[] = [];
+    let differs = false;
+    const below = ctx.classes.descendants(cls);
+    // The class itself requests too when its own `this.constructor.BASE` is a static it states: a concrete base.
+    const self = texts.some((t) => t.includes("${this.constructor.")) && !cls.cls.abstract ? [cls] : [];
+    for (const d of [...self, ...below, ...[cls, ...below].flatMap(instancesOf)]) {
+      const seen = seenFrom(d);
+      if (!seen) continue;
       // An abstract middle class (`CacheEnabledApiClient`) leaves a field its own
       // subclasses state through `super(…)`, or a method they override: it requests nothing itself.
       // A leaf class's own runtime field (`${this.clubId}`, set before each call) stays a hole the URL's
       // wildcard fills; a class with subclasses may leave it to them.
-      if (awaitsSubclass(t, d) || t.includes("${this.") && (d === cls || ctx.classes.descendants(d).length > 0) || THIS_METHOD.test(t)) continue;
-      const alternatives = (stated ? stated.alternatives : call.targetAlternatives)?.map((a) => collapseEmptySegments(resolveValue(a, call.filePath, d, 0)));
+      const t = seen.target;
+      if (awaitsSubclass(t, d) || t.includes("${this.") && (d === cls || ctx.classes.descendants(d).some((x) => functionOwn(d) || !functionOwn(x))) || THIS_METHOD.test(t)) continue;
+      if (d !== cls && functionOwn(d)) {
+        // The nearest class above it that is no function's own and inherits the method (a mixin beside the base does not).
+        let parent: SubclassRequest | null = null;
+        for (const { c } of chainOf(d)) if (!parent && (c === cls || !functionOwn(c))) parent = seenFrom(c);
+        if (!parent || !sameUrl(seen, parent)) {
+          held.push({ ...seen, subclass: d.cls.name });
+          heldBy.push(d);
+        }
+        continue;
+      }
       // A subclass whose URL is the written one still requests it: kept beside the ones that differ, so the row the
       // others replace does not take its request with it. When none differs, the written row stands alone.
-      if (t !== call.target || alternatives?.some((a, i) => a !== call.targetAlternatives?.[i])) differs = true;
+      if (t !== call.target || seen.alternatives?.some((a, i) => a !== call.targetAlternatives?.[i])) differs = true;
       // One row per subclass even when two request the same URL: each is its
       // own subclass's request (`DocumentService` and `DocumentNotesService`
       // both under `documents/`), and the trace starts at that subclass.
-      out.push({ target: t, ...(alternatives ? { alternatives } : {}), ...(d === cls ? {} : { subclass: d.cls.name }) });
+      out.push({ ...seen, ...(d === cls ? {} : { subclass: d.cls.name }) });
     }
-    return differs ? out : [];
+    if (differs || held.length === 0) return differs ? [...out, ...held] : [];
+    // The written row stands alone without the function's own classes, so it stands beside theirs. Where no other
+    // subclass requests it (`out`), it may be a placeholder: an abstract class's, or one that leaves open, or states
+    // as `''`, a member of `this` those classes fill.
+    const own = seenFrom(cls)!;
+    if (out.length === 0) {
+      const leftOpen = thisReads(own.target).some((read) => held.some((h) => !thisReads(h.target).includes(read)));
+      if (cls.cls.abstract || leftOpen) return held;
+      const empty = emptyFields();
+      const fills = (d: ClassRef): boolean => {
+        const up = chainOf(d).map(({ c }) => c);
+        return up.slice(0, up.indexOf(cls)).some((c) => empty.some((name) => ownValue(c.cls.fieldValues, name) !== undefined));
+      };
+      if (heldBy.some(fills)) return held;
+    }
+    return [own, ...held];
   };
 
   let changed = 0;
@@ -1019,6 +1091,16 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
   }
   return changed;
 }
+
+/** A request a base class's call makes: as itself, or as the subclass it is resolved for. */
+interface SubclassRequest {
+  target: string;
+  alternatives?: string[];
+  subclass?: string;
+}
+
+/** The members of `this` a URL still reads, unresolved: `${this.clubId}`, `this.path(…)`. */
+const thisReads = (url: string): string[] => [...url.matchAll(/\bthis\.(?:constructor\.)?[\w$]+/g)].map((m) => m[0]);
 
 /** A field a subclass states as `''` leaves an empty segment (`/api/v1//${id}`): the request goes to `/api/v1/${id}`. */
 function collapseEmptySegments(url: string): string {
