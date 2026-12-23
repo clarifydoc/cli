@@ -12,6 +12,7 @@ import {
   type DiBinding,
   type FileAnalysis,
   type FunctionInfo,
+  type HeldCallSite,
   type MacroInfo,
   type Language,
   type SymbolLink,
@@ -48,7 +49,7 @@ import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTyp
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
-import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion, InvokeVerdict } from "./value-flow.js";
+import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact } from "./value-flow.js";
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
@@ -1005,7 +1006,7 @@ export function buildSymbolLinks(
     // A trait's method and the member of an instance its companion builds spell one name: the fan-out between them is no recursion.
     const ontoNamesake = link.strategy === "interface-fanout" && link.declared && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol;
     const held = fileTwin ? { id: fileTwin, row: "own" as const } : ontoNamesake ? { id: `${link.sourceSymbol}@${link.sourceLine}`, row: "own" as const } : overloadCaller(link);
-    const pinned = overloaded.has(link) || twinTarget(link);
+    const pinned = overloaded.has(link) || !!link.overload || twinTarget(link);
     const callKey = callKeyOf(link, pinned);
     rows.push({ link, pinned, callKey, held });
     if (!fileTwin && !ontoNamesake && held?.row === "own") ownRows.add(callKey).add(`${callKey}^${held.id}`);
@@ -9674,6 +9675,79 @@ function resolveOwnCall(sourceFile: string, sourceSymbol: string, call: CallInfo
 /** Resolutions that guess by name alone: a name handed on (`passes`) never takes one. */
 const GUESSING_STRATEGIES: ReadonlySet<SymbolLinkStrategy> = new Set(["unique-global", "unique-global-blind", "type-argument"]);
 
+/** A call's name as a lambda's seed writes it: the receiver's own `this` or `self` left out, one separator for each language's. */
+const heldCallName = (name: string): string => name.replace(/::|->|\?\.|!!\./g, ".").replace(/^(?:this|self)\./, "");
+
+/** The row (`rows`: by place) that stands for a lambda's call of `name` at `site`: its own, else the one it is folded into. */
+function rowOfHeldCall(rows: ReadonlyMap<string, readonly CallInfo[]>, name: string, site: HeldCallSite): CallInfo | undefined {
+  const at = (place: { line: number; column: number }): CallInfo | undefined =>
+    rows.get(`${place.line}:${place.column}`)?.find((c) => heldCallName(c.name) === name);
+  return at(site) ?? (site.as && at(site.as));
+}
+
+/**
+ * The links of the calls the lambdas in the value-flow facts make (`HeldCallSite`), for the solver to take the overload each
+ * reaches: `copies` go through the overload pick with their call rows known, `settle` is told which ones it kept, and
+ * `targetsOf` then answers for a seed. A call whose every link the pick refused reaches nothing; one with no link says nothing.
+ */
+function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
+  const rowsOf = new Map<ValueFlowFact, CallInfo[]>();
+  const linksOf = new Map<CallInfo, SymbolLink[]>();
+  for (const a of ctx.analyses) {
+    for (const fn of [...a.functions, ...a.classes.flatMap((c) => c.methods)]) {
+      const seeds = fn.valueFlow?.flatMap((f) => (f.kind === "seed" && f.calls ? [f] : [])) ?? [];
+      if (seeds.length === 0) continue;
+      const placed = new Map<string, CallInfo[]>();
+      for (const c of fn.calls) {
+        if (c.passed || c.read) continue;
+        const key = `${c.line}:${c.column}`;
+        (placed.get(key) ?? placed.set(key, []).get(key)!).push(c);
+      }
+      for (const f of seeds) {
+        const name = heldCallName(f.fn);
+        const rows = f.calls!.flatMap((site) => rowOfHeldCall(placed, name, site) ?? []);
+        rowsOf.set(f, rows);
+        for (const row of rows) linksOf.set(row, []);
+      }
+    }
+  }
+  const copies: SymbolLink[] = [];
+  if (linksOf.size > 0) {
+    for (const l of links) {
+      const row = callMadeFor(ctx, l);
+      const own = row && linksOf.get(row);
+      if (!own) continue;
+      const copy = madeBy(ctx, { ...l }, row);
+      own.push(copy);
+      copies.push(copy);
+    }
+  }
+  let kept: ReadonlySet<SymbolLink> | null = null;
+  let overloaded: ReadonlySet<SymbolLink> = new Set();
+  return {
+    copies,
+    settle(left: ReadonlySet<SymbolLink>, chosen: ReadonlySet<SymbolLink>): void { kept = left; overloaded = chosen; },
+    targetsOf(seed: SeedFact, target: { file: string; symbol: string; line: number }): HeldTarget[] | undefined {
+      const out = new Map<string, HeldTarget>();
+      let known = false;
+      for (const row of rowsOf.get(seed) ?? []) {
+        const all = linksOf.get(row)!.filter((l) => l.targetSymbol.replace(/\(.*$/s, "") === target.symbol);
+        const inFile = all.filter((l) => l.targetFile === target.file);
+        const own = inFile.length > 0 ? inFile : all;
+        if (own.length === 0) continue;
+        known = true;
+        // A call left with several overloads rests on one of them.
+        const reached = own.filter((l) => !kept || kept.has(l));
+        const l = reached.find((x) => x.targetFile === target.file && x.targetLine === target.line) ?? reached[0];
+        if (!l) continue;
+        const tied = l.overloadsFit !== undefined || reached.some((x) => x.targetFile !== l.targetFile || x.targetLine !== l.targetLine);
+        out.set(`${l.targetFile}\0${l.targetLine}\0${l.targetColumn ?? ""}\0${tied}`, { file: l.targetFile, symbol: target.symbol, line: l.targetLine, column: l.targetColumn, ...(overloaded.has(l) ? { overload: true as const } : {}), ...(tied ? { tied: true as const } : {}) });
+      }
+      return known ? [...out.values()] : undefined;
+    },
+  };
+}
+
 /**
  * The value-flow pass: the solver in value-flow.ts, fed the facts plugins state, with the linker's own name
  * resolution (no guessing), type lookup and import resolution behind it.
@@ -9710,7 +9784,8 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     }
   }
   let picked: readonly SymbolLink[] = links;
-  if (overloadedTargets.size > 0) {
+  const heldCalls = heldCallLinks(links, ctx);
+  if (overloadedTargets.size > 0 || heldCalls.copies.length > 0) {
     const copies: SymbolLink[] = [];
     picked = links.map((l) => {
       if (!overloadedTargets.has(`${l.targetFile}\0${l.targetSymbol}`)) return l;
@@ -9718,12 +9793,16 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       copies.push(copy);
       return copy;
     });
-    for (const l of pickOverloads(copies, ctx.analyses, analysisAt, ctx)) markOverloadLink(l);
+    for (const l of heldCalls.copies) copies.push(l);
+    const chosen = pickOverloads(copies, ctx.analyses, analysisAt, ctx);
+    for (const l of chosen) markOverloadLink(l);
+    heldCalls.settle(new Set(copies), chosen);
   }
   return solveValueFlow({
     analyses: ctx.analyses,
     twins: ctx.lineTwins,
     links: picked,
+    heldCallTargets: heldCalls.targetsOf,
     resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
       if (!analysis) return null;

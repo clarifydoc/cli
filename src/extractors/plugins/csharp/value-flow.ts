@@ -1,7 +1,8 @@
 import type { Node } from "web-tree-sitter";
-import type { ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import type { CallInfo, HeldCallSite, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { csharpCallHooks } from "./call-hooks.js";
 import { argumentsOf, unwrapExpression } from "./local-types.js";
+import { heldCallSite } from "../../shared/call-graph.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 /**
@@ -141,7 +142,7 @@ const LIBRARY_HEADS: ReadonlySet<string> = new Set([
   "log", "_log", "logger", "_logger", "Log", "Logger",
 ]);
 
-type LambdaSource = { kind: "seed"; fn: string; line: number; lambda?: string } | { kind: "copy"; from: ValueCell; lambda?: string };
+type LambdaSource = { kind: "seed"; fn: string; line: number; lambda?: string; calls?: HeldCallSite[] } | { kind: "copy"; from: ValueCell; lambda?: string };
 
 /** Bound on the names one lambda states, to keep output small; core's cap of four project functions is what counts. */
 const LAMBDA_NAMES_BOUND = 16;
@@ -151,6 +152,8 @@ interface LambdaEnv {
   /** The cell an expression names when it is a delegate holder (a local, parameter, field, property or event). */
   holder(expr: Node): ValueCell | null;
   isLocalFunction(name: string): boolean;
+  /** The calls of the member the lambda is written in; absent for a field's initializer, whose calls no list holds. */
+  calls?: readonly CallInfo[];
 }
 
 /** A lambda's own parameter names (`x =>`, `(a, b) =>`, `(int a) =>`, `delegate (int a) { … }`). */
@@ -179,7 +182,7 @@ function lambdaParamNames(lambda: Node): Set<string> {
  * function of its own. A BCL call in its body is filtered by name where it can be.
  */
 function lambdaSourcesOf(lambda: Node, env: LambdaEnv): LambdaSource[] {
-  const seeds = new Set<string>();
+  const seeds = new Map<string, HeldCallSite[]>();
   const copies = new Map<string, ValueCell>();
   let over = false;
   const line = lambda.startPosition.row + 1;
@@ -206,10 +209,14 @@ function lambdaSourcesOf(lambda: Node, env: LambdaEnv): LambdaSource[] {
       const cell = env.holder(runs);
       if (cell) { copies.set(JSON.stringify(cell), cell); return; }
     }
+    const seed = (fn: string): void => {
+      const sites = seeds.get(fn) ?? seeds.set(fn, []).get(fn)!;
+      if (env.calls) sites.push(heldCallSite(env.calls, n.startPosition.row + 1, n.startPosition.column));
+    };
     // A bare or `this.` call is the class's own member, whatever its name; the platform's names are those on a receiver.
-    if (head === null) { if (!hidden.has(name) && !env.isLocalFunction(name)) seeds.add(name); }
-    else if (head.type === "this") seeds.add(`this.${name}`);
-    else if (headName !== null && !LIBRARY_HEADS.has(headName) && !LIBRARY_CALLS.has(name)) seeds.add(`${headName}.${name}`);
+    if (head === null) { if (!hidden.has(name) && !env.isLocalFunction(name)) seed(name); }
+    else if (head.type === "this") seed(`this.${name}`);
+    else if (headName !== null && !LIBRARY_HEADS.has(headName) && !LIBRARY_CALLS.has(name)) seed(`${headName}.${name}`);
   };
   const walk = (n: Node, hidden: ReadonlySet<string>): void => {
     if (over || n.type === "local_function_statement") return;
@@ -225,7 +232,7 @@ function lambdaSourcesOf(lambda: Node, env: LambdaEnv): LambdaSource[] {
   for (const c of lambda.namedChildren) walk(c, params);
   if (over) return [];
   return [
-    ...[...seeds].map((fn): LambdaSource => ({ kind: "seed", fn, line, lambda: id })),
+    ...[...seeds].map(([fn, calls]): LambdaSource => ({ kind: "seed", fn, line, lambda: id, ...(calls.length > 0 ? { calls } : {}) })),
     ...[...copies.values()].map((from): LambdaSource => ({ kind: "copy", from, lambda: id })),
   ];
 }
@@ -321,10 +328,12 @@ export function csharpValueFlow(
   returnType: string | null,
   ctx: ClassValueContext | null,
   chain?: { node: Node; call: string } | null,
+  /** The body's calls as `extractCalls` listed them. */
+  calls?: readonly CallInfo[],
 ): ValueFlowFact[] {
   if (!body) return [];
   // `: this(a, 1)` / `: base(a)` runs another constructor: its arguments are those of the call row `chain.call` names.
-  return statementsFlow(chain ? [body, chain.node] : [body], chain ? `${chain.node.text} ${body.text}` : body.text, params, returnType, ctx, chain?.call);
+  return statementsFlow(chain ? [body, chain.node] : [body], chain ? `${chain.node.text} ${body.text}` : body.text, params, returnType, ctx, chain?.call, calls);
 }
 
 /**
@@ -402,8 +411,9 @@ function statementsFlow(
   returnType: string | null,
   ctx: ClassValueContext | null,
   chained?: string,
+  calls?: readonly CallInfo[],
 ): ValueFlowFact[] {
-  return splitSiblingLocals(roots, flowOfStatements(roots, text, params, returnType, ctx, chained));
+  return splitSiblingLocals(roots, flowOfStatements(roots, text, params, returnType, ctx, chained, calls));
 }
 
 function flowOfStatements(
@@ -413,6 +423,7 @@ function flowOfStatements(
   returnType: string | null,
   ctx: ClassValueContext | null,
   chained?: string,
+  calls?: readonly CallInfo[],
 ): ValueFlowFact[] {
   if (!mayStateFlow(text, params, ctx, returnType)) return [];
   const body = roots[0]!;
@@ -599,6 +610,7 @@ function flowOfStatements(
       return h && (h.shape === "delegate" || (h.shape === "unknown" && h.local)) ? h.cell : null;
     },
     isLocalFunction: (name) => localFunctions.has(name),
+    ...(calls ? { calls } : {}),
   };
   /**
    * `broad`: the destination is known to hold a delegate, so any PascalCase name that is not a local or a field
@@ -686,7 +698,7 @@ function flowOfStatements(
 
   const bindAt = (to: ValueCell, sources: readonly Source[], line: number): void => {
     for (const s of sources) {
-      if (s.kind === "seed") emit({ kind: "seed", to, fn: s.fn, line: s.line, ...(s.lambda ? { lambda: s.lambda } : {}) });
+      if (s.kind === "seed") emit({ ...s, to });
       else if (s.kind === "copy") emit({ kind: "copy", from: s.from, to, line, ...(s.lambda ? { lambda: s.lambda } : {}) });
       else emit({ kind: "result", call: s.call, line: s.line, to });
     }

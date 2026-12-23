@@ -3,13 +3,19 @@ import type { TSNode } from "../../../parsers/parser-manager.js";
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
 import type { CallArguments } from "../shared/regex-base.js";
+import { heldCallSite } from "../../shared/call-graph.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
 import { argKind, nameScope, recordBindings, settleArgKinds, type NameScope } from "./arg-kinds.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
-import type { ValueFlowFact } from "../../../types/analysis.js";
+import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
+
+/** Names, in the facts of closures, the row each call is folded into, now that the calls are recorded. */
+function settleHeldCalls(facts: readonly ValueFlowFact[], calls: readonly CallInfo[]): void {
+  for (const f of facts) if (f.kind === "seed" && f.calls) f.calls = f.calls.map((c) => heldCallSite(calls, c.line, c.column));
+}
 
 /**
  * How many calls deep a chain is named. The Swift spec has no chain patterns — the baseline skips a method on a
@@ -91,7 +97,7 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
       if (named) {
         owner.push(named);
         // One call is kept per name and function, at its first line: a later call of the name states its facts there.
-        callRefs.set(node.id, { name: named.name, line: owner.find((c) => c.name === named.name)?.line ?? named.line });
+        callRefs.set(node.id, { name: named.name, line: owner.find((c) => c.name === named.name)?.line ?? named.line, at: { line: named.line, column: named.column } });
       }
     } else if (type === "constructor_expression" && owner) {
       const named = constructorName(node);
@@ -111,6 +117,8 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     if (!held || (f.isInit && !held.isInit)) initOwner.set(f.cls, f);
   }
   const moduleFlow = moduleFacts(root, file, callRefs);
+  const topLevelCalls = recordPatternCalls(topLevel, undefined, true, true);
+  settleHeldCalls(moduleFlow, topLevelCalls);
   return {
     functions: functions.map((f) => {
       let initFacts: ValueFlowFact[] | undefined;
@@ -119,9 +127,11 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
         initFacts = typeNode ? propertyInitFacts(f.cls, typeNode, file, callRefs) : undefined;
       }
       const flow = functionFacts({ node: f.node, cls: f.cls, isInit: f.isInit, ...(initFacts?.length ? { initFacts } : {}) }, file, callRefs);
-      return { ...f.span, calls: recordPatternCalls(f.calls, undefined, true, true), ...(flow ? { valueFlow: flow.facts } : {}) };
+      const calls = recordPatternCalls(f.calls, undefined, true, true);
+      if (flow) settleHeldCalls(flow.facts, calls);
+      return { ...f.span, calls, ...(flow ? { valueFlow: flow.facts } : {}) };
     }),
-    topLevelCalls: recordPatternCalls(topLevel, undefined, true, true),
+    topLevelCalls,
     ...(moduleFlow.length ? { moduleValueFlow: moduleFlow } : {}),
     ...(file.functionAliases.length ? { functionTypeAliases: file.functionAliases } : {}),
     syntaxErrors: countSyntaxErrors(root),

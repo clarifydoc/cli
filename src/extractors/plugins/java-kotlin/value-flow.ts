@@ -46,11 +46,12 @@
  * (`judgePlatformFunctionType`); the plugin keeps no judging gate.
  */
 import type { Node } from "web-tree-sitter";
-import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import type { CallInfo, HeldCallSite, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { chainedConstructorName, javaMethodRefName, kotlinReferenceName } from "./call-hooks.js";
 import { javaManifest } from "./manifest.js";
 import { FN_DEFAULT_IMPORTED, FN_INTERFACES } from "./function-types.js";
 import { typeArrowAt, wrapsWhole } from "../shared/text-scan.js";
+import { heldCallSite } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { codeChildren } from "../shared/ts-nodes.js";
 
@@ -839,12 +840,12 @@ class Flow {
    * What a lambda stands for: the functions its body calls (at most 16 names; core caps at four project functions) and
    * the held functions it runs. A call written inside a lambda the body hands to a call that states a seed itself
    * (`runSafely { gateway.listPlayers() }`) carries that call's name in `within`, outermost first, unless the body
-   * also makes it itself.
+   * also makes it itself. `calls` says where the body calls the name, which may be one overload here and another there.
    */
-  private lambdaTargets(node: Node): { seeds: { fn: string; within?: string[] }[]; copies: ValueCell[] } | null {
+  private lambdaTargets(node: Node): { seeds: { fn: string; within?: string[]; calls?: HeldCallSite[] }[]; copies: ValueCell[] } | null {
     const direct = new Set<string>();
-    const nested = new Map<string, { fn: string; within: string[] }>();
-    const names = new Set<string>();
+    const nested = new Map<string, { fn: string; within: string[]; calls?: HeldCallSite[] }>();
+    const names = new Map<string, HeldCallSite[]>();
     const copies = new Map<string, ValueCell>();
     let over = false;
     const walk = (n: Node, hidden: ReadonlySet<string>, within: readonly string[]): void => {
@@ -862,9 +863,15 @@ class Flow {
         const found = this.lambdaCall(n, scope);
         if (found?.copy) copies.set(JSON.stringify(found.copy), found.copy);
         else if (found?.seed !== undefined) {
-          names.add(found.seed);
+          const site = this.calls && heldCallSite(this.calls, n.startPosition.row + 1, n.startPosition.column);
+          const sites = names.get(found.seed) ?? names.set(found.seed, []).get(found.seed)!;
+          if (site) sites.push(site);
           if (path.length === 0) direct.add(found.seed);
-          else nested.set(`${found.seed}\0${path.join("\0")}`, { fn: found.seed, within: [...path] });
+          else {
+            const key = `${found.seed}\0${path.join("\0")}`;
+            const seed = nested.get(key) ?? nested.set(key, { fn: found.seed, within: [...path] }).get(key)!;
+            if (site) (seed.calls ??= []).push(site);
+          }
         }
         if (names.size + copies.size > LAMBDA_NAMES) over = true;
       }
@@ -874,7 +881,7 @@ class Flow {
     for (const c of node.children) walk(c, params, []);
     if (over || names.size + copies.size === 0) return null;
     // In the order the body names them; a name the body also calls itself is stated once, plainly.
-    const seeds = [...names].flatMap((fn) => (direct.has(fn) ? [{ fn }] : [...nested.values()].filter((s) => s.fn === fn)));
+    const seeds = [...names].flatMap(([fn, calls]) => (direct.has(fn) ? [{ fn, ...(calls.length > 0 ? { calls } : {}) }] : [...nested.values()].filter((s) => s.fn === fn)));
     return { seeds, copies: [...copies.values()] };
   }
 
@@ -931,7 +938,7 @@ class Flow {
     if (!targets) return false;
     const line = node.startPosition.row + 1;
     const lambda = `${line}:${node.startPosition.column + 1}`;
-    for (const { fn, within } of targets.seeds) this.push({ kind: "seed", to: dest, fn, line, lambda, ...(within ? { within } : {}) });
+    for (const { fn, within, calls } of targets.seeds) this.push({ kind: "seed", to: dest, fn, line, lambda, ...(within ? { within } : {}), ...(calls ? { calls } : {}) });
     for (const from of targets.copies) this.push({ kind: "copy", from, to: dest, line, lambda });
     return true;
   }

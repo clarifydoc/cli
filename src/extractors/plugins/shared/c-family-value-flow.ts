@@ -6,7 +6,8 @@
  * and another method runs; lambdas and `std::bind` held in a variable. The file's text is read statement by
  * statement with comments and strings blanked; nothing is resolved here, a name is stated as written.
  */
-import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo, PropertyInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo, HeldCallSite, PropertyInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import { heldCallSite } from "../../shared/call-graph.js";
 import { stripTypeArguments } from "./path-utils.js";
 
 
@@ -544,6 +545,15 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
     return same && same.length === 1 ? same[0]! : null;
   };
 
+  /** The place of a lambda's call, and of the row it stands in: one it is folded into, else the chain's of its line. */
+  const heldSite = (s: Scope, calls: readonly CallInfo[], site: Site): HeldCallSite => {
+    const line = lineOf(starts, site.leaf);
+    const at = heldCallSite(calls, line, site.leaf - starts[line - 1]!);
+    if (at.as) return at;
+    const row = callAt(s, site.leaf, site.segs[site.segs.length - 1]!);
+    return row?.column === undefined || row.column === at.column ? at : { ...at, as: { line: row.line, column: row.column } };
+  };
+
   /**
    * The call a later call of the same name stands for: the function's one row of that name (same written chain), at the
    * line of this site. Null when the function holds none or several rows of that leaf.
@@ -710,7 +720,7 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
     if (LAMBDA.test(e)) {
       const lam = lineOf(starts, off);
       const lambda = `${lam}:${off - starts[lam - 1]!}`;
-      lambdaSeeds(e, off, (fn) => s.out.push({ kind: "seed", to, fn, line, lambda }));
+      lambdaSeeds(s, e, off, (fn, calls) => s.out.push({ kind: "seed", to, fn, line, lambda, ...(calls.length > 0 ? { calls } : {}) }));
       return;
     }
     // `std::bind(&Club::save, this)`, `std::mem_fn(&Club::save)`.
@@ -786,23 +796,27 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
     if (segs[0] === "this" && segs.length === 2) s.out.push({ kind: "seed", to, fn: `this.${segs[1]}`, line });
   };
 
-  const lambdaSeeds = (lambda: string, at: number, add: (fn: string) => void): void => {
+  const lambdaSeeds = (s: Scope, lambda: string, at: number, add: (fn: string, calls: HeldCallSite[]) => void): void => {
     const open = lambda.indexOf("{", LAMBDA.exec(lambda)![0].length - 1);
     const close = matching(lambda, open, lambda.length);
     if (close < 0) return;
-    const names = new Set<string>();
+    const names = new Map<string, HeldCallSite[]>();
+    const hold = (name: string, site: Site): void => {
+      const sites = names.get(name) ?? names.set(name, []).get(name)!;
+      if (s.fn) sites.push(heldSite(s, s.fn.calls, site));
+    };
     // The calls of the body, read as a scan of its text (their leaf positions in the file).
     const inner = text.slice(at + open + 1, at + close);
     if (inner.length !== close - open - 1) return;
     for (const site of scanCalls(at + open + 1, at + close)) {
       if (site.form !== "id" || site.opaque) continue;
       const segs = site.segs;
-      if (segs.length === 1 && !NOT_A_CALL.has(segs[0]!)) names.add(segs[0]!);
-      else if (segs.length === 2 && segs[0] === "this") names.add(`this.${segs[1]}`);
-      else if (segs.length === 2 && /^[A-Z]/.test(segs[0]!) && text.slice(site.leaf - 2, site.leaf) === "::") names.add(segs.join("."));
+      if (segs.length === 1 && !NOT_A_CALL.has(segs[0]!)) hold(segs[0]!, site);
+      else if (segs.length === 2 && segs[0] === "this") hold(`this.${segs[1]}`, site);
+      else if (segs.length === 2 && /^[A-Z]/.test(segs[0]!) && text.slice(site.leaf - 2, site.leaf) === "::") hold(segs.join("."), site);
       if (names.size > 16) return;
     }
-    for (const n of names) add(n);
+    for (const [n, calls] of names) add(n, calls);
   };
 
   /** The cell holding what an operand of a call or a return holds, with the facts that fill it. */

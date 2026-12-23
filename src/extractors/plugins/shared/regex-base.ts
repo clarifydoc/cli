@@ -1,6 +1,6 @@
 import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportInfo, ParamInfo, PropertyInfo, RouteInfo, RouteParamInfo, RouteResponseInfo, ScreenInfo, DataSourceInfo, EntityRelation, Language, SubComponentInfo, InteractiveElementInfo, DiBinding, EntryPointInfo, HttpClientRegistration, PathArgCall, TypeAliasInfo, NamespaceAliasInfo, MacroInfo, FileAnalysis, UiComponentInfo } from "../../../types/analysis.js";
 
-import { holdBareNoiseCall, holdNoiseCall } from "../../shared/call-graph.js";
+import { holdBareNoiseCall, holdNoiseCall, noteFoldedCall } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
 import { blankStringAwareComments } from "./text-scan.js";
 import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
@@ -1558,6 +1558,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     if (seen.has(seenKey)) {
       const first = kept.get(seenKey);
       if (first && receiver?.receiverCut) first.receiverCut = true;
+      if (first && (first.line !== line || first.column !== column)) noteFoldedCall(calls, line, column, first);
       // One row stands for both: what its object is as a value is stated only where the two agree.
       const stating = first ?? heldWithObject.get(seenKey);
       if (stating?.objectValue && stating.objectValue !== receiver?.objectValue) delete stating.objectValue;

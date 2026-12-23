@@ -128,3 +128,35 @@ describe("value-flow: same-named functions of one file", () => {
     expect(show(out)).toEqual(["each@12 yield -> whistle@50"]);
   });
 });
+
+describe("value-flow: the overloads a lambda's calls reach", () => {
+  const lambda = (names: string[]): FileAnalysis => file("a.ts", [
+    fn("run", 1, 5, ["cb"], [{ kind: "invoke", cell: { name: "cb" }, call: "cb", line: 2 }]),
+    ...["whistle", "book", "kick", "pass", "sub"].map((n, i) => fn(n, 10 + i, 10 + i, [], [])),
+    fn("main", 50, 56, [], [
+      ...names.map((name): ValueFlowFact => ({ kind: "seed", to: { name: "<arg@51#0>" }, fn: name, line: 51, lambda: "51:5", calls: [{ line: 51, column: 9 }] })),
+      { kind: "arg", call: "run", line: 51, index: 0, from: { name: "<arg@51#0>" } },
+    ]),
+  ]);
+  const solved = (names: string[], heldCallTargets: ValueFlowHost["heldCallTargets"]) => {
+    const out = solveValueFlow({ ...host([lambda(names)], [link({ sourceLine: 51, callName: "run", targetSymbol: "run", targetLine: 1 })], {}), heldCallTargets });
+    return out.map((l) => `${l.targetSymbol}@${l.targetLine} ${l.confidence}`);
+  };
+
+  it("takes the function the name means where no call is known, and none where no overload takes the call", () => {
+    expect(solved(["whistle"], () => undefined)).toEqual(["whistle@10 INFERRED"]);
+    expect(solved(["whistle"], () => [])).toEqual([]);
+  });
+
+  it("states a tie as ambiguous, and a call that settles on the overload before a tie resting on it", () => {
+    expect(solved(["whistle"], (_, t) => [{ ...t, line: 30, tied: true }])).toEqual(["whistle@30 AMBIGUOUS"]);
+    expect(solved(["whistle"], (_, t) => [{ ...t, line: 30, tied: true }, { ...t, line: 30 }])).toEqual(["whistle@30 INFERRED"]);
+  });
+
+  it("counts the overloads of one name once: neither the lambda's bound nor the confidence depends on them", () => {
+    const three: ValueFlowHost["heldCallTargets"] = (_, t) => [30, 31, 32].map((line) => ({ ...t, line, overload: true as const }));
+    expect(solved(["whistle"], three)).toEqual(["whistle@30 INFERRED", "whistle@31 INFERRED", "whistle@32 INFERRED"]);
+    expect(solved(["whistle", "book", "kick", "pass"], three)).toHaveLength(12);
+    expect(solved(["whistle", "book", "kick", "pass", "sub"], three)).toEqual([]);
+  });
+});

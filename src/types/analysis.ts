@@ -1482,10 +1482,13 @@ export interface ValueCell {
  * `within` (on a lambda's seed): the call is written inside a lambda the body hands to these calls (each named as a seed
  * would name it, outermost first), not by the body itself. Over four, core leaves such a seed to the call that runs it
  * when one of them resolves to a project function, and counts the rest again.
+ *
+ * `calls` (on a lambda's seed, in a language with overloads): where the body calls `fn`. Core takes the overload each of
+ * those calls reaches; without it, an overloaded name stands for one of its definitions.
  */
 export type ValueFlowFact =
   /** `to` holds the function named `fn` as written (`save`, `this.save`, `Club::save`, a held pseudo-name). */
-  | { kind: "seed"; to: ValueCell; fn: string; line: number; lambda?: string; within?: string[] }
+  | { kind: "seed"; to: ValueCell; fn: string; line: number; lambda?: string; within?: string[]; calls?: HeldCallSite[] }
   /** `to` is assigned what `from` holds. */
   | { kind: "copy"; from: ValueCell; to: ValueCell; line: number; lambda?: string; ifFnType?: string }
   /**
@@ -1522,6 +1525,16 @@ export type ValueFlowFact =
    * header may declare as a function type, stored into a field.
    */
   | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true; nearer?: true; declared?: DeclarationSpan };
+
+/**
+ * A call written in a lambda a value holds, by its place (`CallInfo.line` and `column`). The call list keeps calls of one name
+ * that pass alike as one row, at the first: `as` is that row's place, for a call that has none of its own.
+ */
+export interface HeldCallSite {
+  line: number;
+  column: number;
+  as?: { line: number; column: number };
+}
 
 /** Where a declaration, or the scope it is visible in, stands: 1-based lines, 0-based columns, the end exclusive. */
 export interface DeclarationSpan {

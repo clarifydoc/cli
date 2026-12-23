@@ -440,6 +440,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
     // `: this(name)` / `: base(n, 1)` runs the constructor the arguments choose: a construction of the own
     // or the base class (the linker's `constructor` strategy), read before the body's own calls.
     let chainCall: string | undefined;
+    const bodyCalls = fn.calls;
     const chain = node.type === "constructor_declaration" ? node.namedChildren.find((c) => c.type === "constructor_initializer") : undefined;
     if (chain) {
       const decl = node.parent?.parent;
@@ -459,7 +460,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
     }
     typeCsharpVariableArgs(fn.calls, params, body ?? chain ?? null, fn.localTypes);
     if (this.fileDelegates && body) {
-      const flow = csharpValueFlow(body, params, returnType, this.valueCtx, chain && chainCall ? { node: chain, call: chainCall } : null);
+      const flow = csharpValueFlow(body, params, returnType, this.valueCtx, chain && chainCall ? { node: chain, call: chainCall } : null, bodyCalls);
       if (flow.length > 0) fn.valueFlow = flow;
     }
     const effects = csharpMemberEffects(node, body, params, (fn.localTypes ?? []).filter((l) => l.type).map((l) => l.name));

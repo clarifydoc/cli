@@ -5,11 +5,12 @@
  * it for the call list (`CallRefs`, by the call expression's node id), so a fact meets the `CallInfo`.
  */
 import type { TSNode } from "../../../parsers/parser-manager.js";
-import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import type { HeldCallSite, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { namedChildren, descendants } from "../shared/ts-nodes.js";
 import { namedType, isFunctionHeldField, plainTypeName, readClosureStatements } from "../shared/value-flow-live.js";
 
-export type CallRefs = Map<number, { name: string; line: number }>;
+/** By a call expression's node id: its name and first line in the call list, and its own place. */
+export type CallRefs = Map<number, { name: string; line: number; at: HeldCallSite }>;
 
 /** What a name may hold: a function value (`fn`), a collection, something that is no callable (`other`), or unknown (`may`). */
 type Kind = "fn" | "coll" | "other" | "may" | "call" | "named" | `named:${string}`;
@@ -370,6 +371,7 @@ class FactReader {
     const parts = callParts(call);
     if (!parts?.args && !parts?.trailing) return;
     const callee = unwrap(parts!.callee);
+    const before = this.facts.length;
     if (callee.type === "simple_identifier") {
       if (params.has(callee.text) || /^\$\d+$/.test(callee.text)) return;
       this.identInto(dest, callee);
@@ -377,6 +379,8 @@ class FactReader {
       const nav = navigation(callee);
       if (nav && !(nav.target.type === "simple_identifier" && params.has(nav.target.text))) this.pathInto(dest, callee);
     }
+    const at = this.calls.get(call.id)?.at;
+    if (at) for (const f of this.facts.slice(before)) if (f.kind === "seed") f.calls = [at];
   }
 
   private collectionInto(dest: ValueCell, lit: TSNode): void {

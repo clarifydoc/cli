@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import type { Language, CallInfo, CallArgOrigin, ImportInfo } from "../../types/analysis.js";
+import type { Language, CallInfo, CallArgOrigin, HeldCallSite, ImportInfo } from "../../types/analysis.js";
 import type { CallExtractionHooks } from "../../types/language-plugin.js";
 import { codeText } from "./node-helpers.js";
 import { dbRootRefused, isApiCall, isDatabaseCall, isDatabaseHandleOrigin } from "./call-patterns.js";
@@ -509,6 +509,9 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
 
   const results: CallInfo[] = [];
   const seen = new Set<string>();
+  /** The row kept under each dedupe key, and the row each call folded into one stands behind, by its place. */
+  const rows = new Map<string, CallInfo>();
+  const folded = new Map<string, CallInfo>();
   const held: HeldCall[] = [];
   /** By dedupe key, the row of a reference written without arguments, where the plugin says what references are handed. */
   const references = hooks.handedArguments ? new Map<string, CallInfo>() : null;
@@ -546,6 +549,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
     if (seen.has(seenKey) || seen.has(site)) {
+      const row = seen.has(site) ? undefined : rows.get(seenKey);
+      if (row) folded.set(`${c.line}:${c.column}`, row);
       const first = seen.has(site) ? undefined : references?.get(seenKey);
       if (first) repeated.push({ first, line: c.line, column: c.column });
       const call = seen.has(site) ? undefined : variableCalls?.get(seenKey);
@@ -590,6 +595,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       continue;
     }
     seen.add(seenKey);
+    rows.set(seenKey, call);
     results.push(call);
     if (variableCalls && c.argKinds?.some((k) => k.startsWith("@"))) variableCalls.set(seenKey, call);
     if (references && call.argCount === undefined && (!c.passed || c.passed === "argument")) references.set(seenKey, call);
@@ -600,6 +606,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   const invoked = new Set(results.filter((r) => !r.passed && !r.read).map((r) => r.name));
   const redundant = (r: CallInfo) => ((!!r.passed && r.passed !== "property") || r.read === true) && invoked.has(r.name);
   const kept = results.some(redundant) ? results.filter((r) => !redundant(r)) : results;
+  if (folded.size > 0) FOLDED_CALLS.set(kept, folded);
   if (repeatedCalls.length > 0) REPEATED_CALLS.set(kept, repeatedCalls.filter((r) => kept.includes(r.first)));
   if (repeated.length > 0) REPEATED_REFERENCES.set(kept, repeated.filter((r) => kept.includes(r.first)));
   if (kept === results) return results;
@@ -637,6 +644,20 @@ const HELD_NOISE_CALLS = new WeakMap<CallInfo[], HeldCall[]>();
 /** A later use of a name handed on (`cars.map(this::toDto)` after `clubs.map(this::toDto)`), folded into the row `first`. */
 interface RepeatedReference { first: CallInfo; line: number; column: number }
 const REPEATED_REFERENCES = new WeakMap<CallInfo[], RepeatedReference[]>();
+
+/** Per call list, the row that stands for each call folded into an earlier one that passes alike, by its `line:column`. */
+const FOLDED_CALLS = new WeakMap<readonly CallInfo[], Map<string, CallInfo>>();
+
+/** States that the call at `line:column` has no row of its own in `calls`: `row`, an earlier one passing alike, stands for it. */
+export function noteFoldedCall(calls: readonly CallInfo[], line: number, column: number, row: CallInfo): void {
+  (FOLDED_CALLS.get(calls) ?? FOLDED_CALLS.set(calls, new Map()).get(calls)!).set(`${line}:${column}`, row);
+}
+
+/** A call of a lambda's body as a value-flow seed states it (`HeldCallSite`): its place, and that of the row it is folded into. */
+export function heldCallSite(calls: readonly CallInfo[], line: number, column: number): HeldCallSite {
+  const row = FOLDED_CALLS.get(calls)?.get(`${line}:${column}`);
+  return { line, column, ...(row ? { as: { line: row.line, column: row.column ?? 0 } } : {}) };
+}
 
 /** Later calls passing the same variables as the call `first` they are folded into (`cars.forEach(v -> wash(v))` after `vans.forEach(v -> wash(v))`). */
 const REPEATED_CALLS = new WeakMap<CallInfo[], RepeatedReference[]>();
