@@ -2675,6 +2675,11 @@ export interface FunctionInfo {
    */
   returnsModule?: string;
   /**
+   * `returnType` is read from the body, and names a class that body declares (`def setup(): class Club: …; return Club()`). A
+   * written return type is no name of such a class: the header is read outside the body.
+   */
+  returnsOwnClass?: true;
+  /**
    * A method taking no parameter whose body is one `return` of a string literal (`func (s *Source) Name() string {
    * return "derby" }`): that string. Read by `registrarValues`.
    */

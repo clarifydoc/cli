@@ -42,7 +42,7 @@ import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguageP
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classHolder, classHolders, classesOpenAt } from "./class-nesting.js";
-import { addSupertypeNames, classKey, inSeveralScopes, namedTwin, pathTo, twinClassNames, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
+import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, namedTwin, pathTo, twinClassNames, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -114,6 +114,8 @@ interface SymbolDef {
   typeParameterNames?: readonly string[];
   /** `FunctionInfo.returnsModule`: the module (as its import states it) every return of the function hands back. */
   returnsModule?: string;
+  /** `FunctionInfo.returnsOwnClass`: the result is a class the function's own body declares. */
+  returnsOwnClass?: true;
   /** Only a re-export names it here (`from .impl import Service` in `__init__`): the definition is elsewhere. */
   reexport?: boolean;
   /** A method of the class object (`FunctionInfo.classLevel`), every definition of the name being one. */
@@ -1673,6 +1675,7 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     ...(method.restrictedTo && (!prev || prev.restrictedTo === method.restrictedTo) ? { restrictedTo: method.restrictedTo } : {}),
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
+    ...(method.returnsOwnClass && !prev ? { returnsOwnClass: true as const } : {}),
     ...(method.generic && !prev ? { generic: method.generic } : {}),
     ...ownTypeParameters(prev, method),
     ...(!prev ? { first: overloadEntry(method) } : {}),
@@ -1906,6 +1909,7 @@ function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef)
     returnType: overloadReturn(prev, fn.returnType),
     ...(fn.declaredReturnType && !prev ? { declaredReturn: fn.declaredReturnType } : {}),
     ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
+    ...(fn.returnsOwnClass && !prev ? { returnsOwnClass: true as const } : {}),
     ...(fn.generic && !prev ? { generic: fn.generic } : {}),
     ...ownTypeParameters(prev, fn),
     ...(through >= 0 ? { passesThrough: through } : {}),
@@ -1950,7 +1954,9 @@ function buildSymbolIndex(
     const bareFromMethod = new Map<string, SymbolDef>();
     // The classes behind each bare method name: the first one as a string, a Set once a second one declares it.
     const declarers = new Map<string, string | Set<string>>();
-    for (const cls of schemaClasses ? [] : analysis.classes) {
+    // A function's own class leaves the plain keys to a namesake no function holds: it is reached by its declaration's key (`twinDefs`).
+    const named = classesByName(analysis);
+    for (const cls of schemaClasses ? [] : named) {
       // The class itself
       fileSymbols.set(cls.name, {
         name: cls.name,
@@ -1987,7 +1993,7 @@ function buildSymbolIndex(
 
     // A class the file declares twice (`Garage::Table`, `League::Table`; two nested `Builder`s) is also keyed by its own
     // declaration (`classKey`): a type reference that names one twin lands on that twin's members. The plain
-    // `Class.member` keys above keep the last twin's, which is what a reference by name alone has always reached.
+    // `Class.member` keys above keep the last twin's (of those `classesByName` leaves), which is what a reference by name alone reaches.
     // The twin's members are registered as the plain ones are, accessors included, but with no bare-name entry: a bare
     // member name belongs to the plain keys, where the last twin already answers it.
     if (twins && !schemaClasses && fileSymbols instanceof TwinKeyedMap) {
@@ -2031,7 +2037,7 @@ function buildSymbolIndex(
     for (const [name, def] of bareFromMethod) {
       const owners = declarers.get(name);
       if (!owners || typeof owners === "string" || fileSymbols.get(name) !== def) continue;
-      ancestors ??= familyAncestors(analysis.classes);
+      ancestors ??= familyAncestors(named);
       let unrelated = 0;
       let root = "";
       for (const owner of owners) {
@@ -2143,21 +2149,6 @@ function ownedTwin(analysis: FileAnalysis, name: string, owner: string): ClassIn
     if (c.name !== name || !analysis.classes.some((o) => o !== c && o.name === owner && o.line <= c.line && o.endLine >= c.endLine)) continue;
     if (out) return undefined;
     out = c;
-  }
-  return out;
-}
-
-/**
- * The class named `name` holding `line` that a function of the file holds, where the file declares the name twice
- * (`home() { class Club { run() { this.kick() } } }` beside `away()`'s own `Club`): the call is that class's. The
- * narrowest such; undefined where the name has no twin a function holds.
- */
-function heldTwinAt(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
-  if (!twinClassNames(analysis.classes)?.has(name)) return undefined;
-  let out: ClassInfo | undefined;
-  for (const c of analysis.classes) {
-    if (c.name !== name || c.line > line || c.endLine < line || (out && c.endLine - c.line >= out.endLine - out.line)) continue;
-    if (classHolder(analysis, c)) out = c;
   }
   return out;
 }
@@ -4046,11 +4037,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const reachedTwin = list.find((o) => o.span && link.targetLine >= o.span[0] && link.targetLine <= o.span[1]);
       const reached = reachedTwin?.span;
       // A class a function holds is that scope's own: a link from inside the function that reached it chooses among its
-      // overloads alone. One from elsewhere (an import of the name) is no use of that scope's class: the twins stay.
+      // overloads alone. One from elsewhere is no use of that scope's class: a twin no function holds leaves it no candidate,
+      // and the name reaches the function's own only by its declaration (what the function returns). All held: they stay.
       const scope = reachedTwin?.local;
-      const inScope = (!!scope && link.sourceFile === link.targetFile && link.sourceLine >= scope[0] && link.sourceLine <= scope[1]) ||
+      const sees = (lines: readonly [number, number]): boolean => link.sourceFile === link.targetFile && link.sourceLine >= lines[0] && link.sourceLine <= lines[1];
+      const at = analysisAt.get(link.targetFile);
+      const byName = (span: readonly [number, number]): boolean => !at || classesByName(at).some((c) => c.line === span[0] && c.endLine === span[1]);
+      const inScope = (!!scope && (sees(scope) || !byName(reached!))) ||
         (!!reached && !!ctx?.settledTwins?.has(settledTwinKey(link.sourceFile, link.sourceLine, link.targetFile, link.targetLine)));
       if (inScope) list = list.filter((o) => !o.span || (o.span[0] === reached![0] && o.span[1] === reached![1]));
+      else if (reached && !scope) list = list.filter((o) => !o.local || sees(o.local) || byName(o.span!));
       const source = reached && !inScope ? analysisAt.get(link.sourceFile) : undefined;
       const target = source && manifestFor(source.language as Language)?.enclosingTypesFirst ? analysisAt.get(link.targetFile) : undefined;
       const dot = link.targetSymbol.lastIndexOf(".");
@@ -5185,7 +5181,7 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext, cl
   // A struct literal builds the struct itself: no constructor function runs, whatever `new`/`New` the type declares.
   if (call.construction === "literal") {
     const leaf = call.name.split(/\.|::/).pop();
-    return cls && leaf === link.targetSymbol.split(/\.|::/).pop()
+    return cls && leaf === plainSymbol(link.targetSymbol).split(/\.|::/).pop()
       ? { ...link, ...BY_CONSTRUCTOR }
       : link;
   }
@@ -5193,7 +5189,7 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext, cl
   if ((call.argCount === undefined || call.argCountApproximate) && !spelledNew) return link;
   if (!cls) return link;
   const callLeaf = call.name.replace(/^new\s+/i, "").replace(/<.*$/s, "").split(/\.|::|\\/).pop();
-  const classLeaf = link.targetSymbol.split(/\.|::/).pop();
+  const classLeaf = plainSymbol(link.targetSymbol).split(/\.|::/).pop();
   if (!callLeaf || callLeaf !== classLeaf) return link;
   const ctor = ownConstructor(cls, ctx.languageOf.get(link.targetFile), spelledNew);
   if (!ctor) return link;
@@ -5517,7 +5513,7 @@ function buildClassCatalog(analyses: FileAnalysis[]): Map<string, ClassCatalogEn
   const partsSeen = new Set<string>();
   for (const a of analyses) {
     const dir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
-    for (const cls of a.classes) {
+    for (const cls of classesByName(a)) {
       const family = familyOf(a.language, a.filePath);
       const partKey = typesSpanFiles(a.language) ? `${dir}\0${family}\0${cls.name}` : "";
       if (partKey && partsSeen.has(partKey)) {
@@ -5603,7 +5599,7 @@ function buildClassCatalogByProject(
   const dirsSeen = new Map<string, Set<string>>();
   for (const a of analyses) {
     const dir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
-    for (const cls of a.classes) {
+    for (const cls of classesByName(a)) {
       const key = `${a.projectId}\x00${cls.name}`;
       const existing = map.get(key);
       let dirs = dirsSeen.get(key);
@@ -7347,6 +7343,8 @@ function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, 
     const twin = line && written === className ? twinAsWritten(ctx, analysis.filePath, line, [written], filePath, className, side) : null;
     return twin && classKey(twin);
   }
+  const local = line && written === className && filePath === analysis.filePath ? functionTwin(analysis, line, className) : null;
+  if (local) return classKey(local);
   if (!lexical) return manifest?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
   if (!line || written.split("::").pop() !== className) return null;
   const target = ctx.analysisAt.get(filePath);
@@ -8912,7 +8910,7 @@ function buildMemberTypes(
   const candidateDirs = new Map<string, Map<string, string>>();
   for (const a of analyses) {
     const fileDir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
-    for (const cls of a.classes) {
+    for (const cls of classesByName(a)) {
       let arr = classToFiles.get(cls.name);
       if (!arr) classToFiles.set(cls.name, (arr = []));
       if (arr.length < CLASS_CANDIDATE_CAP * 8 && typesSpanFiles(a.language)) {
@@ -9105,6 +9103,7 @@ function buildMemberTypes(
   const out = new Map<string, Map<string, InjectionPoint>>();
   for (const a of analyses) {
     const dir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
+    const named = new Set(classesByName(a));
     for (const cls of a.classes) {
       const members = new Map<string, InjectionPoint>();
       const add = (
@@ -9208,9 +9207,10 @@ function buildMemberTypes(
           }) : null;
           if (twin) point.typeName = classKey(twin);
         }
-        // `HomeTable.Entry`, or a bare `Entry` two objects of its file declare (`twinClassesByOwner`): the one the name means.
+        // `HomeTable.Entry`, or a bare `Entry` two objects of its file declare (`twinClassesByOwner`), or one the function
+        // around the class declares: the one the name means.
         const typeAt = point.typeFile && typeName && point.typeName === typeName ? analysisOf.get(point.typeFile) : undefined;
-        if (typeAt && typeName && inSeveralScopes(typeAt, typeName)) {
+        if (typeAt && typeName) {
           const twin = namedTwin(importer, typeAt, (declaring ?? (importer === a ? cls : undefined))?.line, pathTo(type, local ?? typeName), typeName);
           if (twin) point.typeName = classKey(twin);
         }
@@ -9289,6 +9289,9 @@ function buildMemberTypes(
       }
       // The declaration's map holds what its file's extending parts declare (`partners`) and what its bases hand down: a
       // part of that file, which states no base, never takes its place.
+      // A twin a function holds has its own under its own key, and the plain one only where no namesake outside takes it.
+      if (heldTwinAt(a, cls.name, cls.line) === cls) out.set(memberKey(a.filePath, classKey(cls)), members);
+      if (!named.has(cls)) continue;
       if (members.size > 0 && !(cls.extension && extendedBelow.has(memberKey(a.filePath, cls.name)))) out.set(memberKey(a.filePath, cls.name), members);
     }
   }
@@ -9662,7 +9665,7 @@ export function buildInterfaceImplMap(
       for (const ifaceName of declaredSupertypes(cls, a)) {
         const entry = definitionFor(ifaceName, a, cls);
         if (!entry) continue;
-        const twin = inSeveralScopes(a, cls.name);
+        const twin = inSeveralScopes(a, cls.name) || heldTwinAt(a, cls.name, cls.line) === cls;
         entry.impls.push({ className: cls.name, ...(twin ? { twinKey: classKey(cls) } : {}), classFile: a.filePath, methods: methodsOf(cls) });
       }
     }
@@ -9830,7 +9833,7 @@ export interface InterfaceImplInfo {
   methods: { name: string; line: number; arity?: number; sig?: MethodSignature; fn: FunctionInfo; inherited?: true }[];
   impls: {
     className: string;
-    /** The class's own key where its file declares the name in two scopes (`twinClassesByOwner`): each of the two implements. */
+    /** The class's own key where its file declares the name in two scopes (`twinClassesByOwner`), or a function holds it beside a namesake: each of the two implements. */
     twinKey?: string;
     classFile: string;
     methods: Map<string, { name: string; line: number }>;
@@ -9885,12 +9888,12 @@ function buildClassFiles(analyses: FileAnalysis[]): Map<string, string[]> {
   return out;
 }
 
-/** `file\0className` → the class declaration, for direct member lookups. */
+/** `file\0className` → the class declaration, for direct member lookups; of a function's own class and one no function holds, the latter. */
 function buildClassAt(analyses: FileAnalysis[]): Map<string, ClassInfo> {
   const twinned = analyses.filter((a) => twinClassNames(a.classes));
   const at = twinned.length > 0 ? new TwinKeyedMap<ClassInfo>() : new Map<string, ClassInfo>();
   for (const a of analyses) {
-    for (const cls of a.classes) at.set(memberKey(a.filePath, cls.name), cls);
+    for (const cls of classesByName(a)) at.set(memberKey(a.filePath, cls.name), cls);
   }
   if (at instanceof TwinKeyedMap) {
     for (const a of twinned) for (const cls of a.classes) if (twinClassNames(a.classes)!.has(cls.name)) at.twin.set(memberKey(a.filePath, classKey(cls)), cls);
@@ -11434,6 +11437,10 @@ function resolveCallAt(
   if (analysis.classes.filter((c) => c.name === className).length < 2) return link;
   const chosen = localClassDefinition(ctx, analysis, { name: className, kind: "internal", target: null, line: call.line });
   if (!chosen || (link.targetLine >= chosen.line && link.targetLine <= chosen.endLine)) return link;
+  // A function's own class beside one no function holds is reached by its declaration alone (what the function returns),
+  // never by the bare name: the name's scope moves nothing.
+  const reached = analysis.classes.find((c) => c.name === className && link.targetLine >= c.line && link.targetLine <= c.endLine);
+  if (reached && !classesByName(analysis).includes(reached)) return link;
   // A base's member reached up the class chain is never the caller's own class: `super().kick()` in `home()`'s
   // `class Club(Club)` sees that `Club` by name, but runs the base's.
   if (link.strategy === "inheritance" && call.line >= chosen.line && call.line <= chosen.endLine) return link;
@@ -12014,7 +12021,7 @@ function resolveCallToDefinitionBody(
     const caller = callableHolding(ctx, analysis, sourceSymbol, call);
     const inCaller = (line: number, endLine: number) => !!caller && caller.line < line && endLine <= caller.endLine;
     const local = localClassDefinition(ctx, analysis, call);
-    if (local && inCaller(local.line, local.endLine)) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
+    if (local && inCaller(local.line, local.endLine)) return mkLink(sourceFile, classKeyIn(analysis.classes, local), local.line, "EXTRACTED", "direct");
     if (nested && nested.confidence === "EXTRACTED" && inCaller(nested.node.line, nested.node.endLine)) {
       return nestedLink(nested.node, nested.confidence);
     }
@@ -12025,7 +12032,7 @@ function resolveCallToDefinitionBody(
       const injected = injectedFunction(ctx, analysis, call.name);
       return injected ? mkLink(injected.file, injected.name, injected.line, injected.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct") : null;
     }
-    if (local) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
+    if (local) return mkLink(sourceFile, classKeyIn(analysis.classes, local), local.line, "EXTRACTED", "direct");
     if (local === null) return null;
   }
   if (nested) return nested.stated ? { ...nestedLink(nested.node, nested.confidence), declared: true } : nestedLink(nested.node, nested.confidence);
@@ -12168,7 +12175,7 @@ function resolveCallToDefinitionBody(
   // functions all enclose the call; of those the innermost is its member, two alike are no answer.
   // A bare constant that names one of two classes of the file (`Table.make` inside `module Garage`, which also holds
   // `League::Table`): the member of the declaration the caller's nesting reaches; none it lacks (never the other twin's).
-  if (def && isQualified && targetFile === sourceFile && parts.length === 2 && !call.receiverRebound && !parts[0]!.includes("::")) {
+  if ((def || functionTwin(analysis, call.line, parts[0]!)) && isQualified && targetFile === sourceFile && parts.length === 2 && !call.receiverRebound && !parts[0]!.includes("::")) {
     // A receiver typed through its owner (`new HomeTable.Entry(1).rank()`) says the class before the scopes do.
     const path = call.receiverType?.includes(".") ? pathTo(call.receiverType, parts[0]!) : [parts[0]!];
     const written = path.length > 1 ? twinAsWritten(ctx, sourceFile, call.line, path, sourceFile, parts[0]!) : null;
@@ -12365,10 +12372,10 @@ function resolveCallToDefinitionBody(
       // The ENCLOSING class's own member, else the one its bases provide —
       // not whichever class of the file happens to define the name first.
       const dot = sourceSymbol.indexOf(".");
-      const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
-      // A class of a name the file declares twice, held by a function (`home() { class Club extends Ground {} }`): its
-      // own declaration's bases, by its twin key, never a namesake's of another function.
-      const ownTwin = consumer ? heldTwinAt(analysis, consumer, call.line) : undefined;
+      // A class of a name the file declares twice, held by a function (`home() { class Club extends Ground {} }`), is the one
+      // whose code the call stands in: its own members and bases, by its twin key, never a namesake's.
+      const ownTwin = heldTwinAround(analysis, call.line);
+      const consumer = ownTwin?.name ?? (dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "");
       const hit = consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? findMethodInClass(ctx, ownTwin ? classKey(ownTwin) : consumer, sourceFile, leafName, undefined, callerSide()) : null;
       if (hit && (hit.file !== sourceFile || !hit.symbol.startsWith(`${consumer}.`))) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: consumer, viaTypeFile: sourceFile });
@@ -12379,7 +12386,7 @@ function resolveCallToDefinitionBody(
         ? classAround(ctx, analysis, consumer || callerClass(ctx, analysis, sourceSymbol, call.line) || "", call.line) : undefined;
       const inner = owner ? nestedClassMember(ctx, classKeyIn(analysis.classes, owner), sourceFile, leafName) : null;
       if (inner) return nestedConstruction(ctx, inner, callFit(call), mkLink, inner.file === sourceFile ? "EXTRACTED" : "INFERRED", "direct");
-      def = hit ? symbolIn(ctx, sourceFile, hit.symbol) : memberSymbolIn(ctx, targetFile, leafName);
+      def = hit ? definitionOf(ctx, hit) : memberSymbolIn(ctx, targetFile, leafName);
       if (def && owner && nestedElsewhere(ctx, sourceFile, def)) def = undefined;
       // The bare entry is a member of a class of the file that no instance of the caller's class can also be: the member
       // comes from an ancestor the project does not declare (`self.list()` over a library mixin), never from that class.
@@ -15344,7 +15351,7 @@ function moduleMembersUncached(
   const typeFiles = declared.length > 0 ? { typeName: module, files: declared } : packagedTypeFiles(ctx, analysis, module);
   if (typeFiles && typeFiles.files.length === 1) {
     const hit = findMethodInClass(ctx, typeFiles.typeName, typeFiles.files[0]!, name);
-    const d = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
+    const d = hit ? definitionOf(ctx, hit) : undefined;
     if (hit && d) return [{ file: hit.file, def: d }];
   }
   // A type nested in another (`import static a.Club.Status.active`): the one file the outer type's package declares
@@ -15352,7 +15359,7 @@ function moduleMembersUncached(
   const outer = module.lastIndexOf(".") > 0 ? packagedTypeFiles(ctx, analysis, module.slice(0, module.lastIndexOf("."))) : null;
   if (outer?.files.length === 1 && ctx.classAt.has(memberKey(outer.files[0]!, typeName))) {
     const hit = findMethodInClass(ctx, typeName, outer.files[0]!, name);
-    const d = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
+    const d = hit ? definitionOf(ctx, hit) : undefined;
     if (hit && d) return [{ file: hit.file, def: d }];
     // A class declared directly in that nested type (`import a.Fixtures.Attr._`: `Attr`'s own `Match`).
     const nested = symbolIn(ctx, outer.files[0]!, name);
@@ -16289,7 +16296,7 @@ function chainPoint(
     // `self.open_tally().__enter__()`: the method states what entering its result gives.
     const owner = self ?? (consumer && ctx.classAt.has(memberKey(sourceFile, consumer)) ? { typeName: consumer, typeFile: sourceFile } : null);
     const hit = own.call && receiver[2]?.call && owner?.typeFile && runHasResultHops(ctx) ? findMethodInClass(ctx, owner.typeName, owner.typeFile, own.name) : null;
-    const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), receiver[2], consumer) : null;
+    const entered = hit ? resultHopPoint(ctx, hit.file, definitionOf(ctx, hit), receiver[2], consumer) : null;
     point = entered ?? stated ?? (self
       ? own.call ? methodResult(ctx, self, own.name, false, undefined, literalsFor(literals, own)) : ctx.memberTypes.get(memberKey(self.typeFile!, self.typeName))?.get(nameKey(analysis.language, own.name)) ?? readerResult(ctx, self, own.name)
       : own.call ? ownMethodResult(ctx, sourceFile, consumer, own.name, false, literalsFor(literals, own)) : ownMember(ctx, sourceFile, consumer, own.name)
@@ -16382,7 +16389,9 @@ function chainPoint(
       const imported = importedTypeRef(ctx, head.name, sourceFile, analysis.projectId);
       const typeFile = imported ? imported.typeFile : typeFileFor(ctx, head.name, sourceFile, analysis.projectId);
       if (typeFile) {
-        point = { typeName: imported?.typeName ?? head.name, typeFile, member: "", consumer, container: false };
+        // Of two classes of the name in the caller's file, the one its own function declares.
+        const local = !imported && typeFile === sourceFile && ctx.callAt?.file === sourceFile ? functionTwin(analysis, ctx.callAt.line, head.name) : null;
+        point = { typeName: local ? classKey(local) : (imported?.typeName ?? head.name), typeFile, member: "", consumer, container: false };
         // `Fixtures.Kickoff.Open().Time()`: a class nested in the head, then a call on it.
         const nested = !imported && rest[0]!.call === false && rest.some((r) => r.call) ? nestedClassPoint(ctx, typeFile, receiver, 0, consumer) : null;
         if (nested) {
@@ -16413,7 +16422,7 @@ function chainPoint(
         point = { typeName: link.targetSymbol, typeFile: link.targetFile, member: "", consumer, container: false };
         rest = rest.slice(1);
       } else if (link && link.relation === "calls") {
-        point = returnedPoint(ctx, instanceReturn(linkedDef(ctx, link)), link.targetFile, { typeName: "", typeFile: null, consumer });
+        point = returnedPoint(ctx, instanceReturn(linkedDef(ctx, link)), link.targetFile, { typeName: "", typeFile: null, consumer }, false, linkedDef(ctx, link));
         rest = rest.slice(1);
       }
     }
@@ -16507,7 +16516,7 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
     // `bench.open_tally().__enter__()`: the method states what entering its result gives.
     if (seg.call && after?.call && runHasResultHops(ctx)) {
       const hit = findMethodInClass(ctx, point.typeName, point.typeFile, seg.name);
-      const entered = hit ? resultHopPoint(ctx, hit.file, symbolIn(ctx, hit.file, hit.symbol), after, point.consumer) : null;
+      const entered = hit ? resultHopPoint(ctx, hit.file, definitionOf(ctx, hit), after, point.consumer) : null;
       if (entered) {
         point = entered;
         i++;
@@ -16550,7 +16559,7 @@ function typeArgumentMember(ctx: LinkContext, point: InjectionPoint, seg: ChainS
   if (seg.call) {
     const hit = findMethodInClass(ctx, point.typeName, point.typeFile, seg.name);
     if (!hit || hit.file !== point.typeFile || hit.symbol !== `${className}.${seg.name}`) return null;
-    const def = symbolIn(ctx, hit.file, hit.symbol);
+    const def = definitionOf(ctx, hit);
     // Written inside that declaration, never a twin's method of the name.
     if (!def || def.line < cls.line || (cls.endLine > 0 && def.line > cls.endLine)) return null;
     declared = !def.typeParameterNames?.length && !def.generic ? def.declaredReturn ?? def.returnType : null;
@@ -16875,7 +16884,7 @@ function importedFunctionResult(
   if (!link) return null;
   const linked = linkedDef(ctx, link);
   const def = linked && overloadsTakingCount(ctx, analysis, sourceSymbol, { file: link.targetFile, def: linked }, head.args);
-  return returnedPoint(ctx, instanceReturn(def), link.targetFile, { typeName: "", typeFile: null, consumer }, awaited)
+  return returnedPoint(ctx, instanceReturn(def), link.targetFile, { typeName: "", typeFile: null, consumer }, awaited, def)
     ?? statedResultPoint(ctx, link.targetFile, def, consumer, awaited);
 }
 
@@ -16893,7 +16902,7 @@ function sameFileFunctionResult(ctx: LinkContext, analysis: FileAnalysis, source
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (callable?.params.some((p) => p.name === name) || callable?.localTypes?.some((l) => l.name === name)) return null;
   const def = overloadsTakingCount(ctx, analysis, sourceSymbol, { file: sourceFile, def: entry }, head.args);
-  return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: "", typeFile: null, consumer }, awaited)
+  return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: "", typeFile: null, consumer }, awaited, def)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
 }
 
@@ -17026,6 +17035,9 @@ function heldValuePoint(ctx: LinkContext, file: string, def: SymbolDef, at: { an
   const key = `${file}\0${def.name}\0${def.line}`;
   if (typingResults.has(key) || typingResults.size >= MAX_RESULT_DEPTH) return null;
   typingResults.add(key);
+  const outer = ctx.callAt;
+  // Of two classes of one name in the function's file, the one its own lines reach: the caller stands elsewhere.
+  if (twinClassNames(at.analysis.classes)) ctx.callAt = { file, symbol: def.name, line: def.line };
   try {
     let point: InjectionPoint | null = null;
     if (value.from) {
@@ -17037,6 +17049,7 @@ function heldValuePoint(ctx: LinkContext, file: string, def: SymbolDef, at: { an
     }
     return point?.typeFile ? { typeName: point.typeName, typeFile: point.typeFile, member: "", consumer, container: false } : null;
   } finally {
+    ctx.callAt = outer;
     typingResults.delete(key);
   }
 }
@@ -17096,7 +17109,7 @@ function calledFunction(ctx: LinkContext, analysis: FileAnalysis, sourceFile: st
  * (`overloadsFit`), or lands on a method, keeps the name's entry.
  */
 function linkedDef(ctx: LinkContext, link: Pick<SymbolLink, "targetFile" | "targetSymbol" | "targetLine" | "overloadsFit">): SymbolDef | undefined {
-  const named = symbolIn(ctx, link.targetFile, link.targetSymbol);
+  const named = definitionOf(ctx, { file: link.targetFile, symbol: link.targetSymbol, line: link.targetLine });
   if (!named || named.line === link.targetLine || link.overloadsFit) return named;
   const dot = link.targetSymbol.lastIndexOf(".");
   if (dot > 0 && ctx.classAt.has(memberKey(link.targetFile, link.targetSymbol.slice(0, dot)))) return named;
@@ -17292,7 +17305,7 @@ function initializerPoint(
       return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, false);
     }
     if (!declared) return null;
-    return returnedPoint(ctx, declared.type, declared.file, { typeName: "", typeFile: null, consumer }, local.awaited === true);
+    return returnedPoint(ctx, declared.type, declared.file, { typeName: "", typeFile: null, consumer }, local.awaited === true, declared.by);
   }
   if (local.element && (local.typeArgs || local.argTypes) && local.fromIndex === undefined && !local.iterator) {
     // `for _, p := range model.Wrap(club)`: the element of the generic call's result, its type parameters bound.
@@ -17752,7 +17765,7 @@ function bindingFilesIn(ctx: LinkContext, language: string, dir: string): readon
 function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): DeclaredType | null {
   if (!point.typeFile) return null;
   const hit = findMethodInClass(ctx, point.typeName, point.typeFile, method);
-  const def = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
+  const def = hit ? definitionOf(ctx, hit) : undefined;
   const written = def?.declaredReturn ?? def?.returnType;
   return hit && written ? declaredResult(def!, written, hit.file) : null;
 }
@@ -17765,7 +17778,7 @@ function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typ
 function argumentMethodReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): DeclaredType | null {
   const one = methodDeclaredReturn(ctx, point, method);
   const hit = one || !point.typeFile ? null : findMethodInClass(ctx, point.typeName, point.typeFile, method);
-  const results = (hit && symbolIn(ctx, hit.file, hit.symbol)?.overloads?.map((o) => o.ret?.trim() ?? "")) || [];
+  const results = (hit && definitionOf(ctx, hit)?.overloads?.map((o) => o.ret?.trim() ?? "")) || [];
   if (!hit || results.length === 0) return one;
   const headOf = (ret: string): string => ret.slice(0, ret.search(/[<[]/) + 1);
   const head = headOf(results[0]!);
@@ -17774,17 +17787,22 @@ function argumentMethodReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typ
   return { type: `${head}${args.map(() => "_").join(", ")}${head.endsWith("[") ? "]" : ">"}`, file: hit.file };
 }
 
+/** What a function's result type needs to know of the function: which of two same-named classes of the file it names. */
+type ReturningFunction = Pick<SymbolDef, "line" | "returnsOwnClass">;
+
 /** A type as a declaration writes it, with the file of the declaration. */
 interface DeclaredType {
   type: string;
   file: string;
   /** The declaring function's own type parameters, when its result is one: placeholders the call binds. */
   typeParameters?: readonly string[];
+  /** The declaring function, when the type is its result. */
+  by?: ReturningFunction;
 }
 
 /** A function's declared result as a `DeclaredType`, with the function's own type parameters (one shape either way). */
-function declaredResult(def: Pick<SymbolDef, "typeParameterNames">, type: string, file: string): DeclaredType {
-  return { type, file, typeParameters: def.typeParameterNames };
+function declaredResult(def: Pick<SymbolDef, "typeParameterNames"> & ReturningFunction, type: string, file: string): DeclaredType {
+  return { type, file, typeParameters: def.typeParameterNames, by: def };
 }
 
 /**
@@ -17983,7 +18001,7 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
     // `club.Kit()`: the owner's nested class, called through a value of it (`nestedClassesAreMembers`).
     return nestedClassRead(ctx, point.typeName, point.typeFile, method, point.consumer) ?? frameworkSelfMember(ctx, point, method);
   }
-  const def = symbolIn(ctx, hit.file, hit.symbol);
+  const def = definitionOf(ctx, hit);
   if (unwrap) {
     // Only a declared wrapper the unwrapping call takes the value out of (`CompletableFuture<Club>` before `.join()`).
     const out = valueOutOf(ctx.languageOf.get(point.typeFile))?.at(instanceReturn(def) ?? "", unwrap);
@@ -17996,7 +18014,7 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
     const typed = generic ? returnedPoint(ctx, generic.type, generic.file, point, awaited) : null;
     if (typed) return typed;
   }
-  const next = returnedPoint(ctx, instanceReturn(def), hit.file, point, awaited) ?? statedResultPoint(ctx, hit.file, def, point.consumer, awaited, point);
+  const next = returnedPoint(ctx, instanceReturn(def), hit.file, point, awaited, def) ?? statedResultPoint(ctx, hit.file, def, point.consumer, awaited, point);
   // A class-level method returning `self` gives the class object, or a query of it (a scope): its
   // class-level methods answer next.
   return next && def?.classLevel && !def.returnsInstance && SELF_TYPES.has(def.returnType?.trim() ?? "") ? { ...next, classSide: true } : next;
@@ -18218,6 +18236,8 @@ function returnedPoint(
   declFile: string,
   receiver: Pick<InjectionPoint, "typeName" | "typeFile" | "consumer">,
   awaited = false,
+  /** The function returning it, whose lines say which of two classes of the name in its file the type means. */
+  by?: ReturningFunction,
 ): InjectionPoint | null {
   if (!returnType) return null;
   let written = returnType.trim();
@@ -18236,6 +18256,9 @@ function returnedPoint(
   }
   const typeName = receiverTypeName(written, (ctx.languageOf.get(declFile) ?? "") as Language);
   if (!typeName) return null;
+  const declared = by && !/[.:]/.test(written) ? ctx.analysisAt.get(declFile) : undefined;
+  const local = declared && functionTwin(declared, by!.line, typeName, !by!.returnsOwnClass);
+  if (local) return { typeName: classKey(local), typeFile: declFile, member: "", consumer: receiver.consumer, container: false };
   const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? (writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root"));
   if (ref && writtenThroughOtherPackage(ctx, written, ref)) return null;
   return ref ? { ...ref, member: "", consumer: receiver.consumer, container: false } : null;
@@ -18343,7 +18366,7 @@ function ownMethodResult(ctx: LinkContext, sourceFile: string, consumer: string,
   }
   const def = (from ? linkedHeadDef(ctx, from.analysis, sourceFile, from.symbol, name) : undefined) ?? symbolIn(ctx, sourceFile, name);
   if (!def || def.name !== name) return null;
-  return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: consumer, typeFile: null, consumer }, awaited)
+  return returnedPoint(ctx, instanceReturn(def), sourceFile, { typeName: consumer, typeFile: null, consumer }, awaited, def)
     ?? statedResultPoint(ctx, sourceFile, def, consumer, awaited);
 }
 
@@ -18369,7 +18392,10 @@ function instancePoint(
 
 /** A field of the enclosing class — or, outside any class, of whichever class in the file declares it. */
 function ownMember(ctx: LinkContext, sourceFile: string, consumer: string, name: string, method?: string): InjectionPoint | null {
-  const key = memberKey(sourceFile, consumer);
+  // In a class a function holds beside a namesake, that class's own.
+  const analysis = consumer && ctx.callAt?.file === sourceFile ? ctx.analysisAt.get(sourceFile) : undefined;
+  const held = analysis && heldTwinAt(analysis, consumer, ctx.callAt!.line);
+  const key = memberKey(sourceFile, held ? classKey(held) : consumer);
   const member = nameKey(ctx.languageOf.get(sourceFile), name);
   // A class and its companion (`companionPairs`) typing the name differently: the one declaration that writes the
   // reading method answers it (the object's own `val garage: Shed`, not the class's constructor field of that name).
@@ -18421,10 +18447,11 @@ function scopedName(
   const memo = (ctx.memos.scopedName ??= new Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>());
   // The caller's overloads and a local that states its block make a name resolve per call line — any name of the caller,
   // as one drawn from such a local (`var kit = club.Main` in each of two blocks) is another value too; of several free
-  // functions spelling the caller's name (C++ overloads, a test macro's cases), the one holding the call types it.
+  // functions spelling the caller's name (C++ overloads, a test macro's cases), the one holding the call types it. A module's
+  // own code also holds the calls of its callbacks, each with its own `class Kit {}`: the type is the one around the line.
   const at = ctx.callAt;
   const caller = at !== undefined ? overloadHolding(ctx, analysis, sourceSymbol) : null;
-  const perLine = at !== undefined && ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) || (caller !== null && hasBlockLocals(ctx, caller)) || hasScopedImports(analysis));
+  const perLine = at !== undefined && ((at.symbol === sourceSymbol && methodOverloads(ctx, analysis).has(sourceSymbol)) || (caller !== null && hasBlockLocals(ctx, caller)) || hasScopedImports(analysis) || holdsFunctionTwins(analysis));
   const holder = at?.symbol === sourceSymbol && (functionsNamed(ctx, analysis).get(sourceSymbol)?.length ?? 0) > 1 ? overloadHolding(ctx, analysis, sourceSymbol) : null;
   const key = `${analysis.filePath}\0${sourceFile}\0${sourceSymbol}\0${consumer}\0${name}\0${depth}\0${branches ? 1 : 0}\0${ctx.tailHead === name ? 1 : 0}${perLine ? `\0${at.line}` : ""}${holder ? `\0@${holder.line}:${holder.column ?? ""}` : ""}`;
   let hit = memo.get(key);
@@ -18482,7 +18509,7 @@ function scopedNameUncached(
   // where that types nothing, the type as written (a value of no project class).
   if (local?.calledAs && !local.qualifier && calledTemplateLocal(ctx, analysis, sourceSymbol, local) && callable!.localTypes!.filter((l) => nameKey(analysis.language, l.name) === key).length === 1) {
     const fn = calledTemplateFunction(ctx, analysis, sourceSymbol, local.calledAs);
-    const result = (fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }) : null)
+    const result = (fn ? returnedPoint(ctx, instanceReturn(fn.def), fn.file, { typeName: "", typeFile: null, consumer }, false, fn.def) : null)
       ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.calledAs }, depth);
     if (result) return result;
   }
@@ -21273,9 +21300,10 @@ function linkThroughPoint(
     // An implementation that does not declare the member is an abstract base:
     // the call runs in the one class below it that does (`ServiceImpl extends
     // AbstractQuery extends … AbstractSupport implements Service`).
-    const target = explicitImplementation(ctx, impl.className, impl.classFile, point.typeName, method)
-      ?? findMethodInClass(ctx, impl.className, impl.classFile, method)
-      ?? overrideBelow(ctx, impl.className, impl.classFile, method, sourceIsTest);
+    const implName = impl.twinKey ?? impl.className;
+    const target = explicitImplementation(ctx, implName, impl.classFile, point.typeName, method)
+      ?? findMethodInClass(ctx, implName, impl.classFile, method)
+      ?? overrideBelow(ctx, implName, impl.classFile, method, sourceIsTest);
     if (target) return throughDeclared(mkLink(target.file, target.symbol, target.line, "INFERRED", "interface-redirect"));
   }
   // An abstract class is never what a value of its type is: with ONE concrete class below it, that class's
@@ -21892,7 +21920,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
 function fanoutLink(from: { file: string; symbol: string; line: number; name: string }, to: { file: string; symbol: string; line: number }): SymbolLink {
   return {
     sourceFile: from.file, sourceSymbol: from.symbol, sourceLine: from.line, callName: from.name,
-    targetFile: to.file, targetSymbol: to.symbol, targetLine: to.line,
+    targetFile: to.file, targetSymbol: plainSymbol(to.symbol), targetLine: to.line,
     confidence: "INFERRED", strategy: "interface-fanout", relation: "implements", navigational: true,
   };
 }
@@ -22945,6 +22973,20 @@ function symbolIn(ctx: LinkContext, file: string, name: string): SymbolDef | und
     ctx.foldedSymbols.set(file, folded);
   }
   return folded.get(name.toLowerCase());
+}
+
+/**
+ * The definition a member lookup found: the symbol's, or, where the member is one of a class a function holds beside a
+ * namesake (the plain key is the namesake's), that class's.
+ */
+function definitionOf(ctx: LinkContext, hit: { file: string; symbol: string; line: number }): SymbolDef | undefined {
+  const def = symbolIn(ctx, hit.file, hit.symbol);
+  if (def?.line === hit.line) return def;
+  const analysis = ctx.analysisAt.get(hit.file);
+  const dot = hit.symbol.lastIndexOf(".");
+  const own = analysis && dot > 0 ? heldTwinAt(analysis, hit.symbol.slice(0, dot), hit.line) : undefined;
+  const member = own && symbolIn(ctx, hit.file, `${classKey(own)}${hit.symbol.slice(dot)}`);
+  return member?.line === hit.line ? member : def;
 }
 
 /**

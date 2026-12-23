@@ -260,6 +260,7 @@ export class PythonExtractor extends FunctionClassExtractor {
             const body = funcDef.childForFieldName("body");
             const made = body ? producedClass(body) : null;
             if (made) parsed.fn.returnType = made;
+            if (made && declaresClass(body!, made)) parsed.fn.returnsOwnClass = true;
           }
           out.push(parsed);
         }
@@ -278,7 +279,8 @@ export class PythonExtractor extends FunctionClassExtractor {
 
     const body0 = node.childForFieldName("body");
     // Unannotated: the one class every `return` constructs (`return AllRepositories(session)`).
-    const returnType = node.childForFieldName("return_type")?.text ?? (body0 ? producedClass(body0, false) : null);
+    const annotated = node.childForFieldName("return_type")?.text;
+    const returnType = annotated ?? (body0 ? producedClass(body0, false) : null);
     const isAsync = node.previousSibling?.type === "async" || node.text.startsWith("async ");
     const body = node.childForFieldName("body");
     const bodyText = body?.text ?? "";
@@ -292,6 +294,7 @@ export class PythonExtractor extends FunctionClassExtractor {
       name,
       params,
       returnType,
+      ...(!annotated && returnType && declaresClass(body0!, returnType) ? { returnsOwnClass: true as const } : {}),
       isAsync,
       isExported: !name.startsWith("_"),
       decorators: [],
@@ -910,6 +913,12 @@ function producedClass(body: Node, yields = true): string | null {
   };
   visit(body);
   return !other && made.size === 1 ? [...made][0]! : null;
+}
+
+/** Whether a function's body declares the class `name` for itself. */
+function declaresClass(body: Node, name: string): boolean {
+  return new RegExp(`\\bclass\\s+${escapeRegex(name)}\\b`).test(body.text)
+    && body.descendantsOfType("class_definition").some((c) => c?.childForFieldName("name")?.text === name);
 }
 
 /** The module-level function names of a tree, once per tree. */

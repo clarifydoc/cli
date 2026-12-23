@@ -45,6 +45,28 @@ pub fn free() {}
     expect(classes["PgRepo"]!.properties.map((p) => p.name)).toEqual(["dsn"]);
   });
 
+  it("attaches an impl to the struct its own function declares, not to a namesake of the file", () => {
+    const a = analyze(`
+struct Kit { size: u8 }
+impl Kit {
+    fn wash(&self) {}
+}
+fn home() {
+    struct Kit;
+    impl Kit {
+        fn fold(&self) {}
+    }
+}
+fn away() {
+    struct Kit;
+    impl Kit {
+        fn pack(&self) {}
+    }
+}
+`);
+    expect(a.classes.filter((c) => c.name === "Kit").map((c) => [c.line, c.methods.map((m) => m.name)])).toEqual([[2, ["wash"]], [7, ["fold"]], [13, ["pack"]]]);
+  });
+
   it("puts methods of a type declared elsewhere on a stub of it", () => {
     const stub = byName(analyze(src).classes)["MemRepo"]!;
     expect(stub).toMatchObject({ implements: ["fmt::Display"], properties: [], line: 18 });

@@ -38,7 +38,7 @@ export function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInf
  * `classHolder` of every class of the file that has one (a function-local class), or of those named in `names` alone. Each
  * function is asked of the classes starting among its lines only, so a file of many classes is not read once per class.
  */
-export function classHolders(analysis: FileAnalysis, names?: ReadonlySet<string>): Map<ClassInfo, FunctionInfo> {
+export function classHolders(analysis: Pick<FileAnalysis, "classes" | "functions">, names?: ReadonlySet<string>): Map<ClassInfo, FunctionInfo> {
   const out = new Map<ClassInfo, FunctionInfo>();
   const classes = analysis.classes.filter((c) => !names || names.has(c.name)).sort((a, b) => a.line - b.line);
   if (classes.length === 0) return out;

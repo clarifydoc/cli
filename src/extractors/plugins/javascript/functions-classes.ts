@@ -96,20 +96,20 @@ interface ScanContext {
  * in separate functions are two classes, which core tells apart by the line span each holds (`first.Club.run`,
  * `second.Club.run`). None of a name that has several is reported where the spans cannot tell them apart: two start on
  * one line, or one starts on the line its function starts on (a minified bundle; a class states no column); one sits
- * in a block no function holds (the arms of a module-level `if`), which names no scope; or the file also declares the
- * name outside any block, which a reference by name alone means.
+ * in a block no function holds (the arms of a module-level `if`), which names no scope; or another is declared in a place
+ * that is neither a block nor the top of the file (a `switch` arm). One at the top of the file is what the name means
+ * outside those functions.
  */
 function localClassesOf(root: Node): Map<string, boolean> {
   const count = new Map<string, number>();
   const rows = new Map<string, Set<number>>();
   const crowded = new Set<string>();
-  const outer = new Set<string>();
   for (const n of root.descendantsOfType(["class_declaration", "abstract_class_declaration"])) {
     const name = n?.childForFieldName("name")?.text;
     if (!n || !name) continue;
     // Only the function-local declarations count: a top-level namesake is another scope's class.
     if (n.parent?.type !== "statement_block") {
-      outer.add(name);
+      if (n.parent?.type !== "program" && n.parent?.type !== "export_statement") crowded.add(name);
       continue;
     }
     count.set(name, (count.get(name) ?? 0) + 1);
@@ -119,7 +119,7 @@ function localClassesOf(root: Node): Map<string, boolean> {
     while (holder && !LOCAL_CLASS_HOLDERS.has(holder.type)) holder = holder.parent;
     if (!holder || holder.startPosition.row === n.startPosition.row) crowded.add(name);
   }
-  return new Map([...count].map(([name, n]) => [name, n === 1 || (!crowded.has(name) && !outer.has(name))]));
+  return new Map([...count].map(([name, n]) => [name, n === 1 || !crowded.has(name)]));
 }
 
 /** The callables a function-local class is held by. */

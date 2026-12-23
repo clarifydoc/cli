@@ -3,6 +3,7 @@ import { applyEffects } from "../shared/member-effects-kit.js";
 import { restrictedScope } from "./module-privacy.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
+import { classHolders } from "../../../core/class-nesting.js";
 import { blockEndLine, extractClassesWithSpec, headerLineMethods, splitBracketedArgs, type RegexLangSpec } from "../shared/regex-base.js";
 
 /**
@@ -40,8 +41,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     if (names.length > 0) cls.typeParameterNames = names;
   }
 
-  const owners = new Map<string, ClassInfo>();
-  for (const cls of classes) if (!owners.has(cls.name)) owners.set(cls.name, cls);
+  const owners = declarationsByName(classes, fns);
   // What this file states about fields and free functions' results, for the types a body does not declare.
   const typeEnv: RustTypeEnv = {
     fields: new Map(classes.flatMap((c) => c.properties.filter((p) => p.type).map((p) => [`${c.name}.${p.name}`, p.type!] as const))),
@@ -61,7 +61,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     // `pub impl`, `#[ext] impl`: a macro writes a trait of the methods, open to every file that imports it.
     const extension = /^\s*pub\b/.test(lines[i]!) || attrs.some((a) => EXTENSION_ATTRIBUTE.test(a));
     if (impl) {
-      const owner = owners.get(impl.type) ?? stubs.get(impl.type) ?? newStub(impl.type, i + 1, endLine, stubs);
+      const owner = declarationSeen(owners.get(impl.type), i + 1, endLine) ?? stubs.get(impl.type) ?? newStub(impl.type, i + 1, endLine, stubs);
       if (impl.trait && !owner.implements.includes(impl.trait)) owner.implements.push(impl.trait);
       if (stubs.get(impl.type) === owner) owner.endLine = Math.max(owner.endLine, endLine);
       // Direct members only: a fn nested in a method body stays where it is.
@@ -180,6 +180,41 @@ function stateOrigin(fn: FunctionInfo, trait: string | null, extension: boolean,
   if (extension) return;
   const scope = restrictedScope(lines, fn.line - 1, fn.name);
   if (scope) fn.restrictedTo = scope;
+}
+
+/** A file's declarations of one type name: the first one, the first no function holds, and those a function's own body declares. */
+interface Declarations {
+  first: ClassInfo;
+  open?: ClassInfo;
+  held: Array<{ cls: ClassInfo; holder: FunctionInfo }>;
+}
+
+function declarationsByName(classes: readonly ClassInfo[], fns: FunctionInfo[]): Map<string, Declarations> {
+  const byName = new Map<string, ClassInfo[]>();
+  for (const cls of classes) (byName.get(cls.name) ?? byName.set(cls.name, []).get(cls.name)!).push(cls);
+  // Only a name declared twice needs the function around each.
+  const holders = classHolders({ classes: [...byName.values()].filter((decls) => decls.length > 1).flat(), functions: fns });
+  return new Map([...byName].map(([name, decls]) => {
+    const held = decls.flatMap((cls) => (holders.has(cls) ? [{ cls, holder: holders.get(cls)! }] : []));
+    return [name, { first: decls[0]!, open: decls.find((cls) => !holders.has(cls)), held }];
+  }));
+}
+
+/**
+ * The declaration an `impl` at `line`…`endLine` sees: the one of the narrowest function around both the declaration and the
+ * block (`fn setup() { struct Club; impl Club { … } }` beside another `Club`), then the first no function holds; the first of
+ * the file where none is seen.
+ */
+function declarationSeen(decls: Declarations | undefined, line: number, endLine: number): ClassInfo | undefined {
+  let best = decls?.open ?? decls?.first;
+  let bestSpan = Infinity;
+  for (const { cls, holder } of decls?.held ?? []) {
+    const span = holder.endLine - holder.line;
+    if (line < holder.line || endLine > holder.endLine || span >= bestSpan) continue;
+    best = cls;
+    bestSpan = span;
+  }
+  return best;
 }
 
 /** Index of the first function (sorted by line) declared after `line`. */

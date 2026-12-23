@@ -2,7 +2,7 @@ import type { ClassInfo, FileAnalysis, FunctionInfo, ImportInfo, Language } from
 import { ownValue } from "../extractors/shared/own-value.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { manifestFor } from "../extractors/registry.js";
-import { classHolders, classesOpenAt } from "./class-nesting.js";
+import { classEncloses, classHolders, classesOpenAt } from "./class-nesting.js";
 import { importsAtLine, isWildcardImport } from "./import-scope.js";
 import { bareSupertypeName } from "./typed-receivers.js";
 
@@ -59,6 +59,12 @@ interface Nesting {
   paths: Map<ClassInfo, readonly string[]>;
   twins: Map<string, Twins | null>;
   importBlocks: Map<ImportInfo, Block | null>;
+  /** `classesByName`'s answer. */
+  byName?: readonly ClassInfo[];
+  /** `holdsFunctionTwins`' answer. */
+  heldTwins?: boolean;
+  /** `heldTwinAround`'s answer by line. */
+  around: Map<number, ClassInfo | null>;
 }
 type Block = { line: number; endLine: number };
 
@@ -66,7 +72,7 @@ const nestingMemo = new WeakMap<readonly ClassInfo[], Nesting>();
 
 function nestingOf(analysis: FileAnalysis): Nesting {
   let n = nestingMemo.get(analysis.classes);
-  if (!n) nestingMemo.set(analysis.classes, (n = { holders: classHolders(analysis), paths: new Map(), twins: new Map(), importBlocks: new Map() }));
+  if (!n) nestingMemo.set(analysis.classes, (n = { holders: classHolders(analysis), paths: new Map(), twins: new Map(), importBlocks: new Map(), around: new Map() }));
   return n;
 }
 
@@ -95,6 +101,94 @@ export function writtenOwnerPath(analysis: FileAnalysis, cls: ClassInfo): readon
     paths.set(cls, path);
   }
   return path;
+}
+
+/**
+ * The classes the file's own names mean from outside a function: of a class some function holds and a namesake at the top of
+ * the file (`function setup() { class Club {} }` beside `class Club {}`), the second alone, since no import and no other
+ * function reaches the first by name. Every class where the file has no such pair: a namesake nested in a class is reached
+ * through its owner, and one whose function the reader cut short looks the same.
+ */
+export function classesByName(analysis: FileAnalysis): readonly ClassInfo[] {
+  const names = twinClassNames(analysis.classes);
+  if (!names) return analysis.classes;
+  const nesting = nestingOf(analysis);
+  if (nesting.byName) return nesting.byName;
+  const { holders } = nesting;
+  const open = new Set<string>();
+  for (const c of analysis.classes) if (!c.synthetic && names.has(c.name) && !holders.has(c) && !analysis.classes.some((o) => !o.synthetic && classEncloses(o, c))) open.add(c.name);
+  return (nesting.byName = holders.size === 0 || open.size === 0 ? analysis.classes : analysis.classes.filter((c) => !holders.has(c) || !open.has(c.name)));
+}
+
+/** Whether a function of the file holds a class whose name the file declares again. */
+export function holdsFunctionTwins(analysis: FileAnalysis): boolean {
+  const names = twinClassNames(analysis.classes);
+  if (!names) return false;
+  const nesting = nestingOf(analysis);
+  return (nesting.heldTwins ??= [...nesting.holders.keys()].some((c) => !c.synthetic && names.has(c.name)));
+}
+
+/**
+ * The class named `name` the narrowest function around `line` declares, where the file declares the name again elsewhere.
+ * Null where none or two are. `inHeader`: the name is written in the header of the function starting at `line`, which sees
+ * nothing its body declares.
+ */
+export function functionTwin(analysis: FileAnalysis, line: number, name: string, inHeader = false): ClassInfo | null {
+  if (!twinClassNames(analysis.classes)?.has(name)) return null;
+  const { holders } = nestingOf(analysis);
+  let out: ClassInfo | null = null;
+  let span = Infinity;
+  for (const cls of analysis.classes) {
+    const holder = cls.name === name && !cls.synthetic ? holders.get(cls) : undefined;
+    if (!holder || line < holder.line || line > holder.endLine || size(holder) > span || (inHeader && holder.line === line)) continue;
+    out = size(holder) < span ? cls : null;
+    span = size(holder);
+  }
+  return out;
+}
+
+/**
+ * The class named `name`, held by a function, whose own code `line` stands in, where the file declares the name twice
+ * (`home() { class Club { run() { this.kick() } } }` beside `away()`'s own `Club`): its body, or a method written apart from
+ * it (a Rust `impl`). The narrowest such; undefined where none is.
+ */
+export function heldTwinAt(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
+  if (!twinClassNames(analysis.classes)?.has(name)) return undefined;
+  const { holders } = nestingOf(analysis);
+  let out: ClassInfo | undefined;
+  let span = Infinity;
+  for (const c of analysis.classes) {
+    if (c.name !== name || !holders.has(c)) continue;
+    const around = codeAt(c, line);
+    if (!around || size(around) >= span) continue;
+    out = c;
+    span = size(around);
+  }
+  return out;
+}
+
+/** The lines of `cls` that hold `line`: its own, or those of a method written outside them. */
+function codeAt(cls: ClassInfo, line: number): Block | undefined {
+  return cls.line <= line && line <= cls.endLine ? cls : cls.methods.find((m) => (m.line < cls.line || m.endLine > cls.endLine) && m.line <= line && line <= m.endLine);
+}
+
+/** The narrowest class whose code `line` stands in, where a function holds it beside a namesake: what `this` is there. */
+export function heldTwinAround(analysis: FileAnalysis, line: number): ClassInfo | undefined {
+  if (!holdsFunctionTwins(analysis)) return undefined;
+  const { around } = nestingOf(analysis);
+  let hit = around.get(line);
+  if (hit === undefined) {
+    let cls: ClassInfo | null = null;
+    let span = Infinity;
+    for (const c of analysis.classes) {
+      const code = c.synthetic ? undefined : codeAt(c, line);
+      if (!code || size(code) >= span) continue;
+      cls = c;
+      span = size(code);
+    }
+    around.set(line, (hit = cls && heldTwinAt(analysis, cls.name, line) === cls ? cls : null));
+  }
+  return hit ?? undefined;
 }
 
 /** The classes of `target` named `name` where it declares them in two scopes or more; a class and its companion alone are one type under one name (null). */
@@ -183,6 +277,8 @@ export function namedTwin(
   opts: { side?: TwinSide; inherited?: InheritedNames; /** The class whose header writes the name: its own body is no scope of it. */ header?: ClassInfo } = {},
 ): ClassInfo | null {
   const twins = twinsOf(target, name);
+  // A function's own class is that function's in every language that has them.
+  if (!twins && from === target && line && written.length === 1 && !manifestFor(target.language as Language)?.twinClassesByOwner) return functionTwin(target, line, name);
   if (!twins || written.length === 0) return null;
   const side = opts.side ?? "class";
   const inherited = opts.inherited ?? inheritedInFile;
