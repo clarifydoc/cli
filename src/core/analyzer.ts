@@ -1435,7 +1435,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Edges every import of which is load-safe (`ImportInfo.loadSafe`), and edges no import reads a name through at load.
   const loadSafeEdges: Record<string, string[]> = {};
   const lateReadEdges: Record<string, string[]> = {};
-  const componentGraph = buildComponentGraph(allAnalyses, typeOnlyImports, dynamicImportEdges, importDirectory, (source) => namesWorkspacePackage(projectRoot, source), subProjects, pluginScope, declaredPackageImports(externalPackages), loadSafeEdges, lateReadEdges);
+  const thirdPartyImport = declaredPackageImports(externalPackages);
+  const workspacePackage = (source: string): boolean => namesWorkspacePackage(projectRoot, source);
+  const componentGraph = buildComponentGraph(allAnalyses, typeOnlyImports, dynamicImportEdges, importDirectory, workspacePackage, subProjects, pluginScope, thirdPartyImport, loadSafeEdges, lateReadEdges);
   progress.status("Building link graph...");
   const linkGraph = buildLinkGraph(allAnalyses);
   progress.status("Resolving cross-file symbols...");
@@ -1443,7 +1445,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const attributeWriteSites: AttributeWriteSite[] = [];
   const memberLookup: { lookup?: MemberLookup } = {};
-  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, memberLookup));
+  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, memberLookup, (source, language) => !workspacePackage(source) && thirdPartyImport(source, language)));
   if (projectPassResult.pendingLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
     if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);

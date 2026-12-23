@@ -7,7 +7,7 @@ import { callChainText, extractCalls } from "../../shared/call-graph.js";
 import { receiverTypeName } from "../../shared/type-parser.js";
 import { arrayLiteralAt, extractPhpRequestAccess, requestReceivers, ruleEntries, ruleType } from "./request-access.js";
 import { phpMemberEffects } from "./member-effects.js";
-import { docblockAbove, parseDocblock, phpLocatorType, useAliases, type DocTypes } from "./di.js";
+import { docblockAbove, parseDocblock, phpLocatorType, useAliases, writtenTypePath, type DocTypes, type UseAliases } from "./di.js";
 import { extractPhpResponses } from "./responses.js";
 import { phpCollectionElement } from "./collection-element.js";
 import { extractPhpValueFlow, type ClassPropertyLists } from "./value-flow.js";
@@ -19,14 +19,9 @@ function mayHoldCallable(p: ParamInfo): boolean {
   return !p.type || p.type.split("|").some((t) => CALLABLE_TYPE.test(t.trim().replace(/^\\/, "")));
 }
 
-/**
- * The namespace path a native type is written with, when it names one class: `\App\Models\Club`, `?Models\Club`,
- * `\App\Club|null`; null for a bare name, a union of classes or an intersection. Core binds it through the file's evidence.
- */
+/** `writtenTypePath` of a native type node; null for an intersection. */
 function typePathOf(n: Node): string | null {
-  if (n.type === "intersection_type" || n.type === "disjunctive_normal_form_type") return null;
-  const parts = n.text.replace(/^\?/, "").split("|").map((x) => x.trim()).filter((x) => x && x.toLowerCase() !== "null");
-  return parts.length === 1 && parts[0]!.includes("\\") && /^\\?[A-Za-z_][\w\\]*$/.test(parts[0]!) ? parts[0]! : null;
+  return n.type === "intersection_type" || n.type === "disjunctive_normal_form_type" ? null : writtenTypePath(n.text);
 }
 
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -62,7 +57,7 @@ export class PhpExtractor extends FunctionClassExtractor {
   /** Set per file: any JSON answer or API resource at all? Gates the per-method `responses` scan. */
   private fileMayRespond = false;
   /** Set per file: `use X as Y` aliases, so `Y::class` in a container lookup names X. */
-  private fileAliases: ReadonlyMap<string, string> = new Map();
+  private fileAliases: UseAliases = new Map();
   /** Set per file: each class's literal property lists, scanned once for all its methods' value flow. */
   private fileClassLists: ClassPropertyLists = new Map();
 
@@ -377,15 +372,16 @@ export class PhpExtractor extends FunctionClassExtractor {
         const pName = nameNode?.text ?? varNode?.text.replace(/^\$/, "") ?? "_";
         // A native type wins; a docblock `@param T $name` types an untyped one, while the body leaves it bound.
         const documented = doc?.named.get(pName);
-        const typeText = this.parseParamType(p) ?? (documented && !(body && rebindsName(body.text, pName)) ? documented : null);
+        const native = this.parseParamType(p);
+        const typeText = native ?? (documented && !(body && rebindsName(body.text, pName)) ? documented : null);
         const defaultNode = p.childForFieldName("default_value");
         const param: ParamInfo = {
           name: pName,
           type: typeText,
           defaultValue: defaultNode?.text ?? null,
         };
-        const path = this.parseParamTypePath(p);
-        if (path && this.parseParamType(p) !== null) param.typePath = path;
+        const path = native !== null ? this.parseParamTypePath(p) : typeText !== null ? doc?.paths.get(pName) : null;
+        if (path) param.typePath = path;
         const qualifier = injectionQualifier(this.parseAttributes(p));
         if (qualifier) param.qualifier = qualifier;
         if (p.type === "variadic_parameter") param.variadic = true;
@@ -491,7 +487,8 @@ export class PhpExtractor extends FunctionClassExtractor {
           const prop: PropertyInfo = { name, type: typeText ?? docType, visibility, isStatic, isReadonly };
           if (decorators.length > 0) prop.decorators = decorators;
           if (qualifier) prop.qualifier = qualifier;
-          if (typePath && typeText) prop.typePath = typePath;
+          const path = typeText ? typePath : docType ? doc?.paths.get(doc.named.has(name) ? name : "") : null;
+          if (path) prop.typePath = path;
           if (typeText && !isNullableType(typeText) && !hasDefault) prop.isRequired = true;
           out.push(prop);
         }
@@ -546,6 +543,7 @@ export class PhpExtractor extends FunctionClassExtractor {
         const looked = phpLocatorType(right, this.fileAliases);
         if (looked) {
           type = looked.type || null;
+          typePath = looked.typePath;
           qualifier = looked.qualifier;
         }
       }
@@ -862,7 +860,7 @@ function testsNull(cond: string, name: string): boolean {
  */
 function extractLocalTypes(
   body: Node | null,
-  aliases: ReadonlyMap<string, string>,
+  aliases: UseAliases,
   params: readonly ParamInfo[] = [],
   doc?: DocTypes,
 ): LocalType[] {
@@ -944,11 +942,11 @@ function extractLocalTypes(
       // `/** @var Repo $repo */` names its variable; a bare `/** @var Repo */`
       // types the assignment that follows.
       const doc = parseDocblock(n.text);
-      for (const [name, type] of doc.named) add(name, type);
+      for (const [name, type] of doc.named) add(name, type, undefined, undefined, doc.paths.get(name));
       if (doc.varType) {
         const next = n.nextNamedSibling;
         const assign = next?.type === "expression_statement" ? next.namedChildren[0] : null;
-        if (assign?.type === "assignment_expression") add(varName(assign.childForFieldName("left")), doc.varType);
+        if (assign?.type === "assignment_expression") add(varName(assign.childForFieldName("left")), doc.varType, undefined, undefined, doc.paths.get(""));
       }
     }
     if (n.type === "foreach_statement") {

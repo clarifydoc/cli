@@ -463,7 +463,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
         if (lang === "kotlin") {
           const fact = kotlinPropertyFact(member, primary);
           if (fact) {
-            if (!prop.type && fact.type) prop.type = fact.type;
+            // A class constructed through its package keeps the path: the file need not import it.
+            if (!prop.type && fact.type) prop.type = (fact.constructed && fact.written) || fact.type;
             qualifier ??= fact.qualifier;
           }
         }

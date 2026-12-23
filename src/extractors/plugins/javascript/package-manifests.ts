@@ -5,6 +5,18 @@ import { pnpmWorkspaceGlobsOf, workspaceGlobs, workspaceRootOf } from "../../sha
 import { npmInstalledApi } from "./installed-api.js";
 import { packageLockLicenses, parseLockJson, parsePackageLock, parsePnpmLock, parseYarnLock, withLicenses, withLocked } from "../shared/lockfiles.js";
 
+/**
+ * What a dependency's spec names instead of a version of the package its key spells: a directory (`file:../kit`, `link:`,
+ * `portal:`, `workspace:../kit`) or another package of the workspace (`workspace:@league/kit@*`). An `npm:` alias is
+ * always the registry's published package, also where the workspace holds one of that name.
+ */
+function npmStandsFor(spec: string): { package?: string; path?: string } | undefined {
+  const path = /^(?:file|link|portal|workspace):(\.\.?(?:\/.*)?)$/.exec(spec)?.[1];
+  if (path !== undefined) return { path };
+  const name = /^workspace:(?:npm:)?(@?[\w.-]+(?:\/[\w.-]+)?)@/.exec(spec)?.[1];
+  return name ? { package: name } : undefined;
+}
+
 /** npm: `package.json`'s dependency sections. */
 function parseNpm(text: string, declaredIn: string): DeclaredPackage[] {
   const json = jsonObject(text);
@@ -20,7 +32,8 @@ function parseNpm(text: string, declaredIn: string): DeclaredPackage[] {
     const deps = json[key] as Record<string, string> | undefined;
     if (!deps || typeof deps !== "object") continue;
     for (const [name, version] of Object.entries(deps)) {
-      out.push(declared(name, typeof version === "string" ? version : null, "npm", scope, declaredIn));
+      const standsFor = typeof version === "string" ? npmStandsFor(version) : undefined;
+      out.push({ ...declared(name, typeof version === "string" ? version : null, "npm", scope, declaredIn), ...(standsFor ? { standsFor } : {}) });
     }
   }
   return out;
@@ -154,13 +167,10 @@ export function npmProjectReferences(text: string): ProjectReference[] {
     if (!deps || typeof deps !== "object") continue;
     for (const [name, spec] of Object.entries(deps as Record<string, unknown>)) {
       if (typeof spec !== "string") continue;
-      const path = /^(?:file|link|portal):(.+)$/.exec(spec)?.[1];
-      if (spec.startsWith("workspace:")) {
-        // `workspace:../core` and `workspace:*` / `workspace:^` / `workspace:~1.2.0` — a path form is a path, the rest the name (or the alias's target).
-        const rest = spec.slice("workspace:".length);
-        if (/^\.\.?\//.test(rest)) out.push({ path: rest });
-        else out.push({ path: "", package: /^(?:npm:)?(@?[\w.-]+(?:\/[\w.-]+)?)@/.exec(rest)?.[1] ?? name });
-      } else if (path && /^\.\.?(?:\/|$)/.test(path)) out.push({ path });
+      const named = npmStandsFor(spec);
+      if (named?.path !== undefined) out.push({ path: named.path });
+      // `workspace:*` / `workspace:^` / `workspace:~1.2.0`: the name itself; `workspace:@league/kit@*`: the alias's target.
+      else if (spec.startsWith("workspace:")) out.push({ path: "", package: named?.package ?? name });
     }
   }
   return out;

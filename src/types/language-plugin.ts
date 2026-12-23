@@ -96,7 +96,14 @@ export interface FrameworkRule {
 }
 
 /** A dependency as a manifest declares it — core adds its `category`. */
-export type DeclaredPackage = Omit<ExternalPackage, "category">;
+export type DeclaredPackage = Omit<ExternalPackage, "category"> & {
+  /**
+   * What the dependency's key stands for where the manifest says it is another package of this repository: a directory
+   * relative to the manifest (Cargo `path = "../kit"`, npm `link:../kit`) or the package's own name (npm
+   * `workspace:kit@*`). A renamed package of the registry states none. Read by `markLocalPackages`, never written out.
+   */
+  standsFor?: { package?: string; path?: string };
+};
 
 /** A directory above a manifest, for the lock a workspace root keeps for its members. */
 export interface ManifestAncestor {
@@ -1911,6 +1918,13 @@ export interface LanguagePluginManifest {
    * `importsDeclaredPackages`; a language whose imports spell a declared package (Scala) opts in alone.
    */
   singleTypeImportsShadowPackage?: boolean;
+  /**
+   * A type an import lists binds that name in the file over a project type of the same name (Rust `use
+   * stadium::HttpClient;`): where the import leads to a library, the name links no project type. Implied by
+   * `importsBindNames`; not for a language whose import binds the module's own name only (Swift, Go). Read through
+   * `importedLibraryClass`.
+   */
+  importedTypesShadow?: boolean;
   /**
    * The simple names of the library classes a file names with no import (Groovy's default imports: `java.io.File`,
    * `java.util.Date`, `groovy.lang.Closure`, …). A bare such name is the library's unless the file declares it, imports it

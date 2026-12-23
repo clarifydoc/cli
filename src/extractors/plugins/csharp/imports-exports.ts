@@ -7,7 +7,8 @@ export class CSharpImportExportExtractor extends ImportExportExtractor {
 
   /**
    * The file's `using` directives, those written inside a namespace block (`namespace App { using Other.Model; … }`)
-   * included: the block's code reads its names through them. Only namespace nodes are entered.
+   * included: the block's code reads its names through them. Each branch of an `#if` counts, since some build of the
+   * file has it. Only namespace and conditional nodes are entered.
    */
   protected collectImports(node: Node, imports: ImportInfo[]): void {
     for (const child of node.children) {
@@ -17,6 +18,8 @@ export class CSharpImportExportExtractor extends ImportExportExtractor {
         const body = child.childForFieldName("body");
         if (body) this.collectImports(body, imports);
       } else if (child.type === "file_scoped_namespace_declaration") {
+        this.collectImports(child, imports);
+      } else if (child.type === "preproc_if" || child.type === "preproc_elif" || child.type === "preproc_else") {
         this.collectImports(child, imports);
       }
     }

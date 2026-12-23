@@ -16,7 +16,7 @@ import { classRefName, constantString, simpleName } from "./di-annotations.js";
  */
 export interface ExprFact {
   type?: string;
-  /** The requested type as written through its owner (`Network.Link` for a `get<Network.Link>()`), where `type` is its leaf. */
+  /** The requested type as written through its owner (`Network.Link` for a `get<Network.Link>()`) or its package (`com.example.league.Club()`), where `type` is its leaf. */
   written?: string;
   qualifier?: string;
   /** The value is a construction of `type` (not a container lookup). */
@@ -256,7 +256,7 @@ export function kotlinConstruction(node: Node): ExprFact | null {
     const last = text.split(".").pop()!;
     if (!/^[A-Z]/.test(last)) return null;
     if (!suffix.children.some((c) => c.type === "value_arguments")) return null;
-    return { type: last, constructed: true };
+    return { type: last, ...(/^(?:[a-z_]\w*\.){2,}[A-Z]\w*$/.test(text) ? { written: text } : {}), constructed: true };
   }
   if (callee.type !== "simple_identifier" || !/^[A-Z]/.test(callee.text)) return null;
   if (!suffix.children.some((c) => c.type === "value_arguments")) return null;

@@ -4,6 +4,17 @@ import { declared, tomlSectionValue, tomlTableStrings } from "../shared/declared
 import { workspaceRootOf } from "../../shared/workspace-packages.js";
 import { parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
 
+/**
+ * The directory (and package) a dependency's table names under another key (`stands = { package = "kit", path = "../kit" }`).
+ * A renamed package without a path is the registry's published one, even where the workspace holds a crate of that name.
+ */
+function cargoStandsFor(table: string): DeclaredPackage["standsFor"] {
+  const value = (key: string): string | undefined => new RegExp(`(?:^|,)\\s*${key}\\s*=\\s*"([^"]+)"`).exec(table)?.[1];
+  const name = value("package");
+  const path = value("path");
+  return path ? { path, ...(name ? { package: name } : {}) } : undefined;
+}
+
 /** Cargo: `Cargo.toml` dependency tables (flat lists and `[dependencies.foo]` tables). */
 function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
   const out: DeclaredPackage[] = [];
@@ -11,8 +22,12 @@ function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
   let scope: PackageScope | null = null;
   // A `[dependencies.foo]` table declares the package across several lines;
   // hold it open until the next section (or EOF) so its `version = "…"` is read.
-  let pending: { name: string; scope: PackageScope; version: string | null } | null = null;
-  const flush = () => { if (pending) { out.push(declared(pending.name, pending.version, "cargo", pending.scope, declaredIn)); pending = null; } };
+  let pending: { name: string; scope: PackageScope; version: string | null; keys: string[] } | null = null;
+  const add = (name: string, version: string | null, scope: PackageScope, table: string): void => {
+    const standsFor = cargoStandsFor(table);
+    out.push({ ...declared(name, version, "cargo", scope, declaredIn), ...(standsFor ? { standsFor } : {}) });
+  };
+  const flush = () => { if (pending) { add(pending.name, pending.version, pending.scope, pending.keys.join(",")); pending = null; } };
 
   for (const raw of lines) {
     const line = raw.replace(/#.*$/, "").trim();
@@ -23,7 +38,7 @@ function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
       const table = s.match(/^(dev-|build-)?dependencies\.(.+)$/);
       if (table) {
         scope = null; // inside a table block, not a flat list
-        pending = { name: table[2]!, scope: table[1] ? "dev" : "prod", version: null };
+        pending = { name: table[2]!, scope: table[1] ? "dev" : "prod", version: null, keys: [] };
       } else if (s === "dependencies" || s.endsWith(".dependencies")) scope = "prod";
       else if (s === "dev-dependencies" || s.endsWith(".dev-dependencies")) scope = "dev";
       else if (s === "build-dependencies" || s.endsWith(".build-dependencies")) scope = "dev";
@@ -33,6 +48,7 @@ function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
     if (pending) {
       const v = line.match(/^version\s*=\s*"([^"]+)"/);
       if (v) pending.version = v[1]!;
+      pending.keys.push(line);
       continue;
     }
     if (!scope) continue;
@@ -41,7 +57,7 @@ function parseCargo(text: string, declaredIn: string): DeclaredPackage[] {
     if (!dep) continue;
     const rhs = dep[2]!;
     const version = rhs.match(/^"([^"]+)"/)?.[1] ?? rhs.match(/version\s*=\s*"([^"]+)"/)?.[1] ?? null;
-    out.push(declared(dep[1]!, version, "cargo", scope, declaredIn));
+    add(dep[1]!, version, scope, rhs.startsWith("{") ? rhs.slice(1) : "");
   }
   flush();
   return out;

@@ -1,6 +1,6 @@
 import { readTextFile } from "./read-text-file.js";
 import { byOrdinal } from "./ordinal.js";
-import { resolve, join, dirname, relative, sep } from "path";
+import { resolve, join, dirname, relative, sep, posix } from "path";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
 import type {
   ExternalPackage,
@@ -220,10 +220,10 @@ export async function collectExternalPackages(
   subRoots: readonly string[],
   /** The analysis's plugins (`pluginScopeOf`): only their package tables classify. */
   scope?: ReadonlySet<Language>,
-): Promise<ExternalPackage[]> {
+): Promise<InventoryPackage[]> {
   const root = resolve(projectRoot);
   const roots = ["", ...subRoots].filter((r, i, a) => a.indexOf(r) === i);
-  const byKey = new Map<string, ExternalPackage>();
+  const byKey = new Map<string, InventoryPackage>();
   const run: InventoryRun = { reads: new Map(), memos: new Map() };
 
   for (const rel of roots) {
@@ -231,7 +231,10 @@ export async function collectExternalPackages(
     for (const raw of raws) {
       const key = `${raw.ecosystem} ${raw.name.toLowerCase()}`;
       const existing = byKey.get(key);
+      // A directory is written from the manifest's own: read it from the root, where two manifests can be compared.
+      if (raw.standsFor?.path !== undefined) raw.standsFor = { ...raw.standsFor, path: projectDirectory(raw.declaredIn, raw.standsFor.path) };
       if (existing) {
+        if (raw.standsFor) existing.standsFor ??= raw.standsFor;
         // Prefer the strongest scope (prod beats dev/peer/optional).
         if (raw.scope === "prod") existing.scope = "prod";
         // Declared directly anywhere: a direct dependency.
@@ -263,6 +266,15 @@ export async function collectExternalPackages(
   );
 }
 
+/** A collected package with what its key stands for, until `markLocalPackages` has read it. */
+type InventoryPackage = ExternalPackage & Pick<DeclaredPackage, "standsFor">;
+
+/** The project-relative directory `path` names from the manifest `declaredIn` (`""` for the root). */
+function projectDirectory(declaredIn: string, path: string): string {
+  const dir = posix.normalize(posix.join(posix.dirname(declaredIn), path.replace(/\\/g, "/"))).replace(/(?<!\/)\/+$/, "");
+  return dir === "." ? "" : dir;
+}
+
 /** One sub-project's manifest declaring the package another sub-project is (`markLocalPackages`). */
 export interface LocalPackageEdge {
   /** The declaring sub-project. */
@@ -279,13 +291,13 @@ export interface LocalPackageEdge {
  * key (`packageKeyOf`, compared within one registry) is the name a
  * sub-project's manifest gives itself (`SubProject.packageName`/`packages` —
  * an npm workspace member, a Cargo path crate, a go.mod module or `replace`
- * directory) gets `local` = that sub-project, so it is never sent to OSV,
+ * directory, or what a renamed dependency stands for: `standsFor`) gets `local` = that sub-project, so it is never sent to OSV,
  * listed as an SBOM component or judged unused. Returns one edge per
  * declaration in ANOTHER sub-project; a name two sub-projects give themselves
  * says nothing about which one is meant, so it is local but makes no edge.
  */
 export function markLocalPackages(
-  packages: ExternalPackage[],
+  packages: InventoryPackage[],
   subProjects: readonly SubProject[],
   /** The sub-project owning a project-relative path (a manifest, a package root). */
   projectOf: (path: string) => string,
@@ -296,15 +308,20 @@ export function markLocalPackages(
     const list = owners.get(key) ?? owners.set(key, []).get(key)!;
     if (!list.includes(project)) list.push(project);
   };
+  // Only a sub-project that is a package: a directory of plain files is no dependency's project.
+  const rootedAt = new Map(subProjects.filter((sp) => sp.packageName).map((sp) => [sp.root.replace(/\\/g, "/"), [sp.id]]));
   for (const sp of subProjects) {
     if (sp.packageName && sp.packageEcosystem) own(keyOf(sp.packageEcosystem, sp.packageName), sp.id);
     for (const p of sp.packages ?? []) own(keyOf(p.ecosystem, p.name), p.root === undefined ? sp.id : projectOf(p.root));
   }
-  if (owners.size === 0) return [];
   const edges: LocalPackageEdge[] = [];
   for (const pkg of packages) {
+    const { standsFor } = pkg;
+    delete pkg.standsFor;
     if (pkg.ecosystem === "git") continue;
-    const projects = owners.get(keyOf(pkg.ecosystem, pkg.name));
+    const projects = owners.get(keyOf(pkg.ecosystem, pkg.name))
+      ?? (standsFor?.path !== undefined ? rootedAt.get(standsFor.path) : undefined)
+      ?? (standsFor?.package !== undefined ? owners.get(keyOf(pkg.ecosystem, standsFor.package)) : undefined);
     if (!projects) continue;
     pkg.local = projects[0]!;
     if (projects.length > 1) continue;

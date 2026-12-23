@@ -40,16 +40,24 @@ const PHP_DI_HELPERS: ReadonlySet<string> = new Set(["autowire", "create", "get"
 /** Cheap whole-file gate: any of these must appear before the tree is walked. */
 const BINDING_GATE = /->\s*(?:bind|singleton|scoped|instance|alias|setAlias|register|set)\w*\s*\(|::\s*(?:bind|singleton|scoped|instance)\w*\s*\(|\$(?:bindings|singletons)\b|#\[\s*\\?(?:[\w\\]+\\)?(?:AsAlias|Bind)\b|\b(?:autowire|create|factory)\s*\(|['"]aliases['"]\s*=>|defaultAliases\s*\(/;
 
+/** A file's `use … as Alias` names: alias → simple class name, and in `paths` alias → full path (`\League\Model\Club`). */
+export type UseAliases = ReadonlyMap<string, string> & { readonly paths?: Map<string, string> };
+
 /** `use App\Repo\SqlRepo as Repo;` → `Repo` → `SqlRepo`, so a registration names the real class. */
-export function useAliases(tree: Tree): Map<string, string> {
-  const aliases = new Map<string, string>();
+export function useAliases(tree: Tree): UseAliases {
+  const aliases = Object.assign(new Map<string, string>(), { paths: new Map<string, string>() });
   const visit = (n: Node): void => {
     if (n.type === "namespace_use_clause") {
       const alias = n.childForFieldName("alias")?.text
         ?? n.children.find((c) => c.type === "namespace_aliasing_clause" || c.type === "namespace_use_alias_clause")
           ?.children.find((c) => c.type === "name")?.text;
       const target = n.children.find((c) => c.type === "qualified_name" || c.type === "name")?.text;
-      if (alias && target) aliases.set(alias, simpleClassName(target));
+      if (alias && target) {
+        aliases.set(alias, simpleClassName(target));
+        // `use League\{Model\Club as Side}`: the group's prefix comes first.
+        const group = n.parent?.type === "namespace_use_group" ? n.parent.parent?.children.find((c) => c.type === "namespace_name")?.text : undefined;
+        aliases.paths.set(alias, `\\${`${group ? `${group}\\` : ""}${target}`.replace(/^\\/, "")}`);
+      }
       return;
     }
     if (n.type === "class_declaration" || n.type === "function_definition") return;
@@ -364,7 +372,7 @@ function soleInterface(cls: Node, aliases: ReadonlyMap<string, string>): string 
  */
 export function phpLocatorType(
   n: Node | null | undefined,
-  aliases?: ReadonlyMap<string, string>,
+  aliases?: UseAliases,
 ): { type: string; qualifier?: string; typePath?: string } | null {
   if (!n) return null;
   const al = aliases ?? EMPTY;
@@ -373,6 +381,9 @@ export function phpLocatorType(
     const name = n.children.find((c) => c.type === "name" || c.type === "qualified_name")?.text;
     if (!name || /^(?:static|self|parent|class)$/.test(name)) return null;
     const type = al.get(simpleClassName(name)) ?? simpleClassName(name);
+    // `new Side()` under `use League\Model\Club as Side;` is that `Club`, not the one another `use` names.
+    const aliased = name.includes("\\") ? undefined : al.paths?.get(name);
+    if (aliased) return { type, typePath: aliased };
     // A namespace path as written (`\League\Cup\Fixture`) is kept beside the bare `type` so a namesake of the
     // writer's own namespace never answers for the local (same fact as `ParamInfo.typePath`).
     const typePath = name.includes("\\") && /^\\?[A-Za-z_][\w\\]*$/.test(name) ? name : undefined;
@@ -407,7 +418,16 @@ export function phpLocatorType(
   return { type: ref.name };
 }
 
-const EMPTY: ReadonlyMap<string, string> = new Map();
+const EMPTY: UseAliases = new Map();
+
+/**
+ * The namespace path a type is written with, when it names one class: `\App\Models\Club`, `?Models\Club`,
+ * `\App\Club|null`; null for a bare name or a union of classes. Core binds it through the file's evidence.
+ */
+export function writtenTypePath(text: string): string | null {
+  const parts = text.replace(/^\?/, "").split("|").map((x) => x.trim()).filter((x) => x && x.toLowerCase() !== "null");
+  return parts.length === 1 && parts[0]!.includes("\\") && /^\\?[A-Za-z_][\w\\]*$/.test(parts[0]!) ? parts[0]! : null;
+}
 
 /** One docblock's type tags: `@var T [$name]`, `@param T $name`, `@property[-read|-write] T $name`, `@return T`. */
 export interface DocTypes {
@@ -417,6 +437,8 @@ export interface DocTypes {
   returnType?: string;
   /** `$name` → T from `@param` / named `@var`. */
   named: Map<string, string>;
+  /** The full path (`\League\Model\Club`) a type of `named` (by name) or `varType` (under "") is written with (`writtenTypePath`). */
+  paths: Map<string, string>;
   /** `@property T $name` on a class. */
   properties: Map<string, string>;
 }
@@ -427,7 +449,7 @@ export interface DocTypes {
  * the same normalization native PHP types get.
  */
 export function parseDocblock(text: string): DocTypes {
-  const out: DocTypes = { named: new Map(), properties: new Map() };
+  const out: DocTypes = { named: new Map(), paths: new Map(), properties: new Map() };
   if (!text.startsWith("/**")) return out;
   const re = /@(var|param|property(?:-read|-write)?|return)\s+([^\s*<]+(?:<[^>]*>)?(?:\[\])*)(?:\s+(?:\.\.\.)?\$(\w+))?/g;
   let m: RegExpExecArray | null;
@@ -441,7 +463,13 @@ export function parseDocblock(text: string): DocTypes {
     if (!type) continue;
     if (tag!.startsWith("property")) {
       if (name) out.properties.set(name, type);
-    } else if (name) {
+      continue;
+    }
+    // Docblocks often leave out the leading `\`: only a path that has it says which namespace is meant.
+    const path = /^\??\\/.test(rawType!) ? writtenTypePath(rawType!) : null;
+    if (path) out.paths.set(name ?? "", path);
+    else out.paths.delete(name ?? "");
+    if (name) {
       out.named.set(name, type);
     } else if (tag === "var") {
       out.varType = type;

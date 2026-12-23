@@ -28,6 +28,7 @@ export const rustManifest: LanguagePluginManifest = {
   serviceConfig: rustServiceConfig,
   resolveImport: resolveRustImport,
   importConfinement: rustImportConfinement,
+  importedTypesShadow: true,
   importedItemName: rustImportedItemName,
   seesRestrictedMember: seesRestrictedRustMember,
   testCommand: rustTestCommand,

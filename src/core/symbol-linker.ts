@@ -279,6 +279,8 @@ export function buildSymbolLinks(
   attributeWrites?: AttributeWriteSite[],
   /** Receives the run's member lookup (`MemberLookup`), for the dispatch resolvers that run after the linker. */
   memberLookupSink?: { lookup?: MemberLookup },
+  /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
+  thirdPartyImport?: (source: string, language: Language) => boolean,
 ): SymbolLink[] {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
@@ -301,7 +303,17 @@ export function buildSymbolLinks(
   const declaredReferences = declaredReferenceClosure(subProjects);
   let projectWideImports: Map<string, string[]> | undefined;
   const projectImports = (projectId: string): readonly string[] => projectImportsIn((projectWideImports ??= projectWideImportsIn(analyses)), implicitImports, projectId);
-  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, importReach, projectImports, declaredReferences);
+  let unbuiltImports: Map<string, string[]> | undefined;
+  const importsOfUnbuiltFiles = (language: string): readonly string[] => (unbuiltImports ??= projectWideImportsOfUnbuiltFiles(analyses, packageRoots)).get(language) ?? [];
+  const rootOfProject = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/")]));
+  const nameScope: NameScope = {
+    reach: importReach,
+    libraryImport: libraryImportTest(analyses, filePathMap, packageRoots, thirdPartyImport),
+    projectRoot: (projectId) => rootOfProject.get(projectId ?? "") ?? "",
+    namespaces: oncePerFile((source) => namespacesInScope(source, [...projectImports(source.projectId), ...importsOfUnbuiltFiles(source.language)])),
+    writtenByPath: oncePerFile(namesWrittenByPath),
+  };
+  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, nameScope, projectImports, declaredReferences);
   const ctx: LinkContext = {
     filePathMap,
     analysisAt,
@@ -334,7 +346,7 @@ export function buildSymbolLinks(
     packageProjects: buildPackageProjectIndex(subProjects),
     importDirectory: packageDirectory,
     packageRoots,
-    importReach,
+    nameScope,
     implicitImports,
     declaredReferences,
     packagesByLanguage: new Map(),
@@ -5136,7 +5148,7 @@ interface LinkMemos {
   /** `declaredMayHold`, per caller file, declared type and member's class. */
   declaredMayHold?: Map<string, boolean>;
   /** `importedLibraryClassIn`: the memoized `libraryImportLookup` of this run. */
-  importedLibrary?: (source: FileAnalysis, typeName: string) => boolean;
+  importedLibrary?: (source: FileAnalysis, typeName: string, written?: string) => boolean;
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
   functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
   /** Per file, the names its classes' methods carry (`directCallMisfit`). */
@@ -5289,6 +5301,8 @@ interface LinkContext {
   chainSite?: { file: string; symbol: string; line: number };
   /** While a call's tail reading (`CallInfo.fallbackName`) resolves: the tail's first name, a member the written head states and no local or parameter. */
   tailHead?: string;
+  /** While a call resolves on a type its owner class hands the base that makes it (`ownerOverrideLinks`): the file writing `CallInfo.receiverType`. */
+  receiverWrittenIn?: string;
   /** The call being resolved: `findEnclosingCallable` of its caller's symbol picks the overload holding this line, and a local that states its block (`localTypes[].line`/`endLine`) types only the calls inside it. */
   callAt?: { file: string; symbol: string; line: number; column?: number };
   /** The simple names of the type aliases the project declares (one nested in a class by its last segment), built on first use by `directCallMisfit`. */
@@ -5472,8 +5486,8 @@ interface LinkContext {
   importDirectory: ImportDirectoryResolver;
   /** The repository's packages by ecosystem (`import-directories.ts` `packageRootsOf`). */
   packageRoots: Map<string, PackageRoot[]>;
-  /** The files each file reaches through its imports (`typesOnlyThroughImports`), answered once per file. */
-  importReach: ImportReach;
+  /** What a simple name of a file can mean beyond the file itself (`importedLibraryClass`). */
+  nameScope: NameScope;
   /** Per sub-project id: the packages its build imports into every file (`SubProject.implicitImports`). */
   implicitImports: Map<string, string[]>;
   /** Per sub-project id: the sub-projects its build declares (`SubProject.references`), closed over what those declare. */
@@ -5900,6 +5914,25 @@ function projectWideImportsIn(analyses: readonly FileAnalysis[]): Map<string, st
       if (list) list.push(imp.source);
       else out.set(a.projectId, [imp.source]);
     }
+  }
+  return out;
+}
+
+/**
+ * Per language: the sources of the `projectWide` imports in files no build of that language holds (their sub-project
+ * states no package of its ecosystems: a `Common/GlobalUsings.cs` beside the projects). Some project's build compiles
+ * such a file in, and which one is not known, so the import may be in any file's scope.
+ */
+function projectWideImportsOfUnbuiltFiles(analyses: readonly FileAnalysis[], packageRoots: ReadonlyMap<string, readonly PackageRoot[]>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const builtRoots = new Map<string, string[]>();
+  for (const a of analyses) {
+    const wide = a.imports.filter((imp) => imp.projectWide);
+    if (wide.length === 0) continue;
+    let roots = builtRoots.get(a.language);
+    if (!roots) builtRoots.set(a.language, (roots = packageEcosystemsFor(a.language as Language).flatMap((e) => (packageRoots.get(e) ?? []).filter((p) => !p.external).map((p) => p.root))));
+    if (roots.some((root) => root === "" || a.filePath.startsWith(`${root}/`))) continue;
+    out.set(a.language, [...(out.get(a.language) ?? []), ...wide.map((imp) => imp.source)]);
   }
   return out;
 }
@@ -7918,8 +7951,8 @@ function buildMemberTypes(
   typeAliases: TypeAliasIndex | null = null,
   /** Where a package import leads (`packageQualifiedType`), so a field typed `squadRepo.Repository` is that package's. */
   importDirectory?: ImportDirectoryResolver,
-  /** `typesOnlyThroughImports`: the files each file reaches through its imports. */
-  importReach?: ImportReach,
+  /** What a simple name of a file can mean beyond the file itself (`importedLibraryClass`). */
+  nameScope?: NameScope,
   /** Per sub-project id: the packages every file of it imports without writing it (`projectImportsOf`). */
   projectImports?: (projectId: string) => readonly string[],
   /** Per sub-project id: the sub-projects its build references, transitively (`declaredReferenceClosure`). */
@@ -8064,10 +8097,10 @@ function buildMemberTypes(
     declOf: (f, n) => declAt.get(memberKey(f, n)),
   });
   // A single-type import of a library class means that class, never a project namesake.
-  const libraryImport = libraryImportLookup((f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f), importReach);
-  const importedLibraryAt = (typeName: string, consumerFile: string): boolean => {
+  const libraryImport = libraryImportLookup((f, n) => declAt.has(memberKey(f, n)), (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f), nameScope);
+  const importedLibraryAt = (typeName: string, consumerFile: string, written?: string): boolean => {
     const consumer = analysisOf.get(consumerFile);
-    return !!consumer && libraryImport(consumer, typeName);
+    return !!consumer && libraryImport(consumer, typeName, written);
   };
   // Where types live in nested packages (`nestedPackageLookup`), a name several packages declare is the one the
   // compiler finds from the file and class that write it (`writer`: a base's or another part's member is read from its
@@ -8093,10 +8126,12 @@ function buildMemberTypes(
   };
   // A class inside an anonymous namespace (`fileLocal`) is its own file's: the consumer's own one stands, another file's never.
   // `writer`: the file and line of the class whose body writes the type, where that is not the consumer (a base's member).
-  const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false, writer?: { file: string; line?: number }): string | null =>
-    importedLibraryAt(typeName, consumerFile) ? null :
+  // `writtenAs`: the local name an import renames to `typeName` (`Side` of `import { Club as Side }`), where the file writes that.
+  const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false, writer?: { file: string; line?: number }, writtenAs?: string): string | null =>
+    // The imports of the file that writes the type say what it is: an inherited field's are its base's, not the subclass's.
+    importedLibraryAt(typeName, writer?.file ?? consumerFile, writtenAs) ? null :
     (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName))?.fileLocal ? consumerFile : null) ??
-    importedDecl(typeName, consumerFile) ??
+    importedDecl(typeName, writer?.file ?? consumerFile) ??
     // The consumer's own declaration of the name (a class nested in its object, beside a namesake of another file) is the
     // type its name means there, as `typeFileForInner` reads it; not where one type spans files (partial classes, Go).
     (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName)) && !declAt.get(memberKey(consumerFile, typeName))!.extension && !typesSpanFiles(languageOfFile.get(consumerFile)) ? consumerFile : null) ??
@@ -8139,7 +8174,8 @@ function buildMemberTypes(
       ): void => {
         const name = nameKey(a.language, rawName);
         if (!overwrite && members.has(name)) return;
-        const written = renamedType(a, receiverTypeName(type, a.language, true));
+        const local = receiverTypeName(type, a.language, true);
+        const written = renamedType(importer, local);
         const via: { file?: string; written?: string } = {};
         const bare = written ? followTypeAlias(typeAliases, written, a.filePath, (n, near) => inSpace(classToFiles.get(n) ?? [], near).length > 0, via) : written;
         // Where a type's parts are its directory's (Go), an alias of a package-written type (`type Lineups = squad.Lineup[Kind]`)
@@ -8170,7 +8206,7 @@ function buildMemberTypes(
         const point: InjectionPoint = {
           typeName: path ? path.typeName : owned ? owned.typeName : typeName ?? "",
           typeFile: owned !== undefined ? owned?.typeFile ?? null : path !== undefined ? path?.typeFile ?? null : inPackage?.length ? pickDefinition(typeName!, declaredFirst(typeName!, inPackage), a.filePath, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(a.filePath).has(f))
-            : typeName ? fileOf(typeName, a.filePath, false, { file: importer.filePath, line: (declaring ?? (importer === a ? cls : undefined))?.line }) : null,
+            : typeName ? fileOf(typeName, a.filePath, false, { file: importer.filePath, line: (declaring ?? (importer === a ? cls : undefined))?.line }, typeName === written ? local ?? undefined : undefined) : null,
           member: rawName,
           consumer: cls.name,
         };
@@ -8259,8 +8295,11 @@ function buildMemberTypes(
       // Base classes as located from the class that names them (its import,
       // its directory, its type space) — never a same-named class elsewhere.
       const seen = new Set<string>([memberKey(a.filePath, cls.name)]);
-      let base = renamedType(a, bareClassName(cls.extends));
-      let baseFile = base ? fileOf(base, a.filePath) : null;
+      const baseAt = (written: string, file: string): { base: string | null; baseFile: string | null } => {
+        const base = renamedType(analysisOf.get(file)!, written);
+        return { base, baseFile: base ? fileOf(base, file, false, undefined, written) : null };
+      };
+      let { base, baseFile } = baseAt(bareClassName(cls.extends), a.filePath);
       let child: FileAnalysis["classes"][number] | null = cls;
       while (base && baseFile && !seen.has(memberKey(baseFile, base))) {
         seen.add(memberKey(baseFile, base));
@@ -8270,9 +8309,7 @@ function buildMemberTypes(
           const handed = child ? handedType(child, baseCls, prop.name) : null;
           add(prop.name, handed ?? prop.type, prop.qualifier, false, a.filePath, handed ? a : analysisOf.get(baseFile) ?? a, undefined, handed ? cls : baseCls);
         }
-        const from: string = baseFile;
-        base = renamedType(analysisOf.get(from)!, bareClassName(baseCls.extends));
-        baseFile = base ? fileOf(base, from) : null;
+        ({ base, baseFile } = baseAt(bareClassName(baseCls.extends), baseFile));
         child = null;
       }
       // A class and its companion object (`companionPairs`) are one type: the members of the earlier declaration inside the
@@ -11870,7 +11907,11 @@ function resolveCallToDefinitionBody(
         const evidenceRefused = classHead && !!manifestFor(analysis.language as Language)?.classNamesByEvidence;
         // A receiver declared as the library class a single-type import names (`import org.thirdparty.Club;`) is no
         // project class of that simple name, whatever unique member the project's namesake declares.
-        const importedLibraryType = !!declared && importedLibraryClassIn(ctx, analysis, declared);
+        // A module's binding (`const c: Club = pick();` above the function) states its type the same way.
+        const bound = declared ?? (parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) && pluginFor(analysis.language)?.moduleLocalsInScope &&
+          !shadowedLocally(ctx, analysis, sourceSymbol, head) && !findEnclosingCallable(ctx, analysis, sourceSymbol)?.boundNames?.includes(head)
+          ? receiverDeclaredType(ctx, analysis, "<setup>", head) : null);
+        const importedLibraryType = !!bound && importedLibraryClassIn(ctx, analysis, bound);
         // A class written through a namespace or package that is no project's (`System.IO.File.Exists`) is that
         // library's, never the project's namesake `File`. A head that is a value (a local, a parameter, or a receiver
         // with a declared type) is no namespace: `x.Player.Transfer` keeps the type its property is named after.
@@ -14338,32 +14379,35 @@ function resolveThroughDeclaredType(
   }
 
   if (call.receiverType || call.receiverQualifier) {
+    // A type another file writes for the call (`ctx.receiverWrittenIn`) means what it means there.
+    const writtenIn = ctx.receiverWrittenIn ?? sourceFile;
+    const writtenProject = ctx.projectOf.get(writtenIn) ?? analysis.projectId;
     let typeName = scopedTypeName(call.receiverType, analysis.language);
     if (!typeName && !call.receiverQualifier) return null;
-    if (typeName) typeName = unownedPathLeaf(ctx, typeName, sourceFile, analysis.projectId);
-    const imported = typeName ? importedTypeRef(ctx, typeName, sourceFile, analysis.projectId) : undefined;
+    if (typeName) typeName = unownedPathLeaf(ctx, typeName, writtenIn, writtenProject);
+    const imported = typeName ? importedTypeRef(ctx, typeName, writtenIn, writtenProject) : undefined;
     // A Go alias of a package-written type (`type Expands = expand.Expand[Kind]`) is the class that package declares.
-    const throughAlias = !imported && typeName ? aliasedWrittenType(ctx, typeName, sourceFile, analysis.projectId) : null;
+    const throughAlias = !imported && typeName ? aliasedWrittenType(ctx, typeName, writtenIn, writtenProject) : null;
     if (throughAlias && !throughAlias.ref) return null;
-    if (typeName) typeName = imported?.typeName ?? throughAlias?.ref?.typeName ?? dealias(ctx, typeName, sourceFile);
+    if (typeName) typeName = imported?.typeName ?? throughAlias?.ref?.typeName ?? dealias(ctx, typeName, writtenIn);
     // `MatchEvent::HashScore(…)` inside `MatchLog`, which nests `MatchLog::MatchEvent`.
     // A class a barrel or an export alias passes on under the name the call states (`export { Club as Squad }`).
-    const reexported = !imported && typeName ? reexportedType(ctx, typeName, sourceFile) : null;
+    const reexported = !imported && typeName ? reexportedType(ctx, typeName, writtenIn) : null;
     if (reexported) typeName = reexported.typeName;
-    const nested = !imported && !reexported && typeName ? nestedTypeRef(ctx, consumer, typeName, sourceFile, false) : null;
+    const nested = !imported && !reexported && typeName ? nestedTypeRef(ctx, consumer, typeName, writtenIn, false) : null;
     if (nested) typeName = nested.typeName;
     const direct = imported ?? throughAlias?.ref ?? reexported ?? nested;
     const written = call.receiverType?.trim().replace(/^::/, "");
     // A type written through its namespace (`league::Table`) is the declaration in that namespace, whichever
     // namesake (`rally::Table`) the bare name could also reach; a path no declaration bears out falls back to the name.
     const throughNamespace = !direct && typeName && written && written !== typeName && isNamespacePath(written)
-      ? namespacedTypeRef(ctx, written, sourceFile, undefined) : undefined;
-    let typeFile = direct ? direct.typeFile : (throughNamespace ? throughNamespace.typeFile : typeName ? typeFileFor(ctx, typeName, sourceFile, analysis.projectId) : null);
+      ? namespacedTypeRef(ctx, written, writtenIn, undefined) : undefined;
+    let typeFile = direct ? direct.typeFile : (throughNamespace ? throughNamespace.typeFile : typeName ? typeFileFor(ctx, typeName, writtenIn, writtenProject) : null);
     if (throughNamespace === null) return null;
     // A language that names a class by its qualified path (`Billing::InvoiceService`)
     // declares it under that name, which the bare name does not find.
     if (typeName && !typeFile && written && written !== typeName && isNamespacePath(written)) {
-      const qualified = typeFileFor(ctx, written, sourceFile, analysis.projectId);
+      const qualified = typeFileFor(ctx, written, writtenIn, writtenProject);
       if (qualified) { typeName = written; typeFile = qualified; }
     }
     // A dotted package/namespace that is no project type is not a project namesake of the leaf.
@@ -14371,10 +14415,10 @@ function resolveThroughDeclaredType(
     if (written && typeName) {
       // Written through a package an import binds outside the project (`(&model.Step{}).String()` with `model` a
       // library): no project namesake of the leaf is the receiver.
-      if (!direct && !throughNamespace && writtenThroughLibraryPackage(ctx, written, typeName, sourceFile)) return null;
-      const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => ctx.analysisAt.get(f), analysis);
+      if (!direct && !throughNamespace && writtenThroughLibraryPackage(ctx, written, typeName, writtenIn)) return null;
+      const named = packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, writtenIn), (f) => ctx.analysisAt.get(f), ctx.analysisAt.get(writtenIn) ?? analysis);
       // Written through a package an import binds (`[]*club_model.Shirt`): that directory's declaration.
-      const inPackage = !direct && !throughNamespace && !named ? packageTypeRef(ctx, written, typeName, sourceFile) : null;
+      const inPackage = !direct && !throughNamespace && !named ? packageTypeRef(ctx, written, typeName, writtenIn) : null;
       if (named) typeFile = named;
       else if (inPackage) typeFile = inPackage.typeFile;
       else if (named === null && !typeFile) return null;
@@ -17749,7 +17793,7 @@ function importedTypeRef(ctx: LinkContext, typeName: string, sourceFile: string,
     const declaring = packageClassFile(ctx, imp, exported, sourceFile);
     if (declaring) return { typeName: exported, typeFile: declaring };
   }
-  const found = typeFileFor(ctx, exported, sourceFile, projectId);
+  const found = typeFileFor(ctx, exported, sourceFile, projectId, typeName);
   // A class the container registers is no export of the module an import names.
   if (found && ctx.classAt.get(memberKey(found, exported))?.registered) return { typeName: exported, typeFile: null };
   return { typeName: exported, typeFile: found && withinImportConfinement(ctx, imp.source, sourceFile, found) ? found : null };
@@ -18362,16 +18406,16 @@ function isNameableFrom(ctx: LinkContext, file: string, typeName: string, source
  * The project file defining class `typeName` as seen from `sourceFile`: the
  * one definition in the caller's sub-project (or the closest of several),
  * else a definition unique across the whole language family. Null when the
- * type is not a project class or is ambiguous.
+ * type is not a project class or is ambiguous. `written` is the local name the
+ * file writes where an import renames the class (`Side` of `import { Club as Side }`).
  */
-
-function typeFileFor(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
+function typeFileFor(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string, written = typeName): string | null {
   // One answer per (type, file, project) in a link run: the same few thousand questions are asked ~13 times each.
   const memo = ctx.memos.typeFile;
-  const key = `${typeName}\0${sourceFile}\0${projectId}`;
+  const key = `${typeName}\0${sourceFile}\0${projectId}${written === typeName ? "" : `\0${written}`}`;
   const hit = memo.get(key);
   if (hit !== undefined) return hit;
-  const found = preferBody(ctx, typeFileForUncached(ctx, typeName, sourceFile, projectId), typeName, sourceFile);
+  const found = preferBody(ctx, typeFileForUncached(ctx, typeName, sourceFile, projectId, written), typeName, sourceFile);
   memo.set(key, found);
   return found;
 }
@@ -18400,15 +18444,15 @@ function preferBody(ctx: LinkContext, found: string | null, typeName: string, so
   return bodies.length === 1 ? bodies[0]! : found;
 }
 
-function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
+function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string, written: string): string | null {
   if (writtenThroughOwner(ctx.languageOf.get(sourceFile), typeName)) {
     const owned = ownerPathType(ctx, typeName, sourceFile, projectId);
     if (owned || !namespacedOwnerPath(ctx.languageOf.get(sourceFile))) return owned?.typeFile ?? null;
-    typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
+    written = typeName = typeName.slice(typeName.lastIndexOf(".") + 1);
   }
-  const named = typeFileByImportedNamespace(ctx, typeName, sourceFile);
+  const named = typeFileByImportedNamespace(ctx, typeName, sourceFile, written);
   if (named !== undefined) return named;
-  const file = typeFileForInner(ctx, typeName, sourceFile, projectId);
+  const file = typeFileForInner(ctx, typeName, sourceFile, projectId, written);
   if (!file) return file;
   // A type the file's own import names through a path confined to the importer's unit (`importConfinement`)
   // lives inside it: a namesake outside is no answer.
@@ -18422,18 +18466,19 @@ function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: str
  * Where classes are looked up by namespace (`classNamesByEvidence`), a type the file's own `use` names is the class
  * declared in exactly that namespace — wherever its directory sits, and never a namesake of another namespace.
  * Undefined when no import binds the name or the namespace names no unique class (the other rules decide); null when
- * an import binds it and no project class is declared there (a package's class).
+ * an import binds it and no project class is declared there (a package's class). `written` is the name the file writes:
+ * an alias (`use League\Model\Club as Side;`) is read through its own `use`, never through the one binding `Club`.
  */
-function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceFile: string): string | null | undefined {
+function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceFile: string, written: string): string | null | undefined {
   const language = ctx.languageOf.get(sourceFile) as Language | undefined;
   const sep = language ? manifestFor(language)?.classNamesByEvidence?.separator : undefined;
   if (!sep || typeName.includes(sep)) return undefined;
   const source = ctx.analysisAt.get(sourceFile);
-  const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(typeName) && !ownValue(i.aliases, typeName));
+  const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(written) && (ownValue(i.aliases, written) ?? written) === typeName);
   if (!source || !imp) return undefined;
   const candidates = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, sourceFile).filter((f) => ctx.languageOf.get(f) === language), "declared");
   if (candidates.length === 0) return undefined;
-  const named = filesNamedByEvidence(ctx, source, sep, typeName, candidates);
+  const named = filesNamedByEvidence(ctx, source, sep, written === typeName ? typeName : imp.source.startsWith(sep) ? imp.source : sep + imp.source, candidates);
   if (named.length === 1) return named[0]!;
   // No class there: a package's, when every candidate states another namespace; else the other rules decide.
   const states = (f: string): boolean => !!(ctx.analysisAt.get(f)?.declaredNamespace || ctx.analysisAt.get(f)?.classes.some((c) => c.namespace));
@@ -18476,14 +18521,17 @@ function defaultImportedLibraryClass(
  * (`ImportInfo.specifiers`, under their local names, `aliases` giving the declared one) the same way. Only where imports spell declared
  * packages (`importsDeclaredPackages`, `singleTypeImportsShadowPackage`); a glob, a static import, a renaming alias the import does
  * not list and a class the file declares itself never count.
+ * `written` is the name the file writes where that is not `typeName`, the name the class is declared under (`Side` of
+ * `import { Club as Side }`): the import binding it says whose class it is, not another import of the name `Club`.
  */
 function importedLibraryClass(
   source: FileAnalysis,
   typeName: string,
+  written: string,
   declares: (file: string, name: string) => boolean,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
-  reach?: ImportReach,
+  scope?: NameScope,
 ): boolean {
   const manifest = manifestFor(source.language as Language);
   // Where a file sees another file's declarations only through its imports (`typesOnlyThroughImports`), a name whose
@@ -18493,11 +18541,15 @@ function importedLibraryClass(
     const declaring = filesOf(typeName);
     // Past the candidate cap the list may lack the one declaration the file reaches.
     if (declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP) return false;
-    const seen = reach?.(source);
+    const seen = scope?.reach(source);
     return !!seen && !declaring.some((f) => seen.has(f));
   }
-  if (!(manifest?.importsDeclaredPackages || manifest?.singleTypeImportsShadowPackage) || typeName.includes(".")) return false;
-  if (declares(source.filePath, typeName)) return false;
+  if (!manifest || typeName.includes(".") || declares(source.filePath, typeName)) return false;
+  if (scope && (manifest.importsBindNames || manifest.importedTypesShadow) && boundByLibraryImport(source, typeName, written, filesOf, analysisOf, scope)) return true;
+  if (manifest.classNamesByEvidence) return importedFromOtherNamespace(source, typeName, written, manifest.classNamesByEvidence.separator, filesOf, analysisOf);
+  if (scope && manifest.nestedPackageLookup) return outOfNamespaceScope(source, typeName, filesOf, analysisOf, scope);
+  if (!(manifest.importsDeclaredPackages || manifest.singleTypeImportsShadowPackage)) return false;
+  if (scope && noPackageInSight(source, typeName, filesOf, analysisOf, scope)) return true;
   if (defaultImportedLibraryClass(source, typeName, manifest.defaultImportedClasses, filesOf, analysisOf)) return true;
   return source.imports.some((imp) => {
     if (imp.glob || imp.isNamespace || imp.inScope) return false;
@@ -18537,6 +18589,230 @@ function importedLibraryClass(
     }
     return true;
   });
+}
+
+/** Whether an import of the file binds `typeName` itself, under its own name or an alias: that import says which class it is. */
+function importBindsType(source: FileAnalysis, typeName: string): boolean {
+  return source.imports.some((imp) => imp.specifiers.includes(typeName) || ownValue(imp.aliases, typeName) !== undefined || Object.values(imp.aliases ?? {}).includes(typeName));
+}
+
+/** The names a file writes through a package or namespace path (`com.example.league.Club`: `example`, `league`, `Club`), in a declared type or in a call. */
+function namesWrittenByPath(source: FileAnalysis): Set<string> {
+  const out = new Set<string>();
+  const add = (path: string | null | undefined): void => {
+    for (let at = path?.indexOf(".") ?? -1; at >= 0;) {
+      const next = path!.indexOf(".", at + 1);
+      out.add(path!.slice(at + 1, next < 0 ? undefined : next));
+      at = next;
+    }
+  };
+  const addType = (type: string | null | undefined): void => add(type?.replace(/[?<\[].*$/s, ""));
+  const addFunctions = (fns: readonly FunctionInfo[]): void => {
+    for (const f of fns) {
+      for (const c of f.calls ?? []) { add(c.name); add(c.receiverType); }
+      for (const l of f.localTypes ?? []) addType(l.type);
+    }
+  };
+  for (const ref of source.typeReferences ?? []) addType(ref.rawType);
+  addFunctions(source.functions);
+  for (const c of source.classes) addFunctions(c.methods);
+  return out;
+}
+
+/** What the class-name rules of `importedLibraryClass` ask beyond the file and the class index. */
+interface NameScope {
+  /** The files each file reaches through its imports (`typesOnlyThroughImports`), answered once per file. */
+  reach: ImportReach;
+  /** Whether what `imp` binds to `name` comes from a package or the standard library (`libraryImportTest`). */
+  libraryImport: (source: FileAnalysis, imp: ImportInfo, name: string) => boolean;
+  /** A sub-project's directory, posix, `""` for the root. */
+  projectRoot: (projectId: string | undefined) => string;
+  /** The namespaces whose types a file names bare (`namespacesInScope`), answered once per file. */
+  namespaces: (source: FileAnalysis) => ReadonlySet<string>;
+  /** The names a file writes through a path (`namesWrittenByPath`), answered once per file. */
+  writtenByPath: (source: FileAnalysis) => ReadonlySet<string>;
+}
+
+/** `answer`, asked once per file. */
+function oncePerFile<T>(answer: (source: FileAnalysis) => T): (source: FileAnalysis) => T {
+  const memo = new Map<string, T>();
+  return (source) => {
+    if (!memo.has(source.filePath)) memo.set(source.filePath, answer(source));
+    return memo.get(source.filePath)!;
+  };
+}
+
+/** The namespaces whose types a file names bare: its own and those around it, and what it or its sub-project imports. */
+function namespacesInScope(source: FileAnalysis, projectImports: readonly string[]): Set<string> {
+  const visible = new Set<string>();
+  for (const own of [source.packageName ?? "", ...(source.packageBlocks ?? []).map((b) => b.name)]) {
+    for (let at = own; at; at = at.includes(".") ? at.slice(0, at.lastIndexOf(".")) : "") visible.add(at);
+  }
+  const enclosing = [...visible];
+  // An import written inside a namespace may be relative to it (`namespace League { using Model; }` opens `League.Model`).
+  for (const imp of source.imports) for (const at of ["", ...enclosing.map((e) => `${e}.`)]) visible.add(at + imp.source);
+  for (const name of projectImports) visible.add(name);
+  return visible;
+}
+
+/**
+ * Whether an import leads out of the project: it names the language's standard library, a well-known package prefix or a
+ * third-party package a manifest declares, and neither a package of this repository (a workspace member imported by its
+ * name) nor a project file the language's own resolver finds (a module that shares a declared package's name). A
+ * project module that re-exports the name from such an import counts as it. An import no manifest explains is no evidence.
+ */
+function libraryImportTest(
+  analyses: FileAnalysis[],
+  filePathMap: Map<string, string>,
+  packageRoots: ReadonlyMap<string, readonly PackageRoot[]>,
+  thirdParty?: (source: string, language: Language) => boolean,
+): NameScope["libraryImport"] {
+  const hasFile = (p: string): boolean => filePathMap.get(p) === p;
+  let resolveCtx: ImportResolveContext | undefined;
+  const ownPackage = (source: string, language: Language): boolean => packageEcosystemsFor(language).some((ecosystem) => {
+    const spec = packageMatchingFor(ecosystem);
+    const key = spec?.importKey?.(source);
+    if (!key) return false;
+    const separator = spec!.prefixMatch?.separator;
+    return (packageRoots.get(ecosystem) ?? []).some((p) => {
+      if (p.external) return false;
+      const own = spec!.packageKey?.(p.name) ?? p.name.toLowerCase();
+      return key === own || (separator !== undefined && key.startsWith(own + separator));
+    });
+  });
+  let analysisAt: Map<string, FileAnalysis> | undefined;
+  // `export { Club } from "@stadium/clubs"`: a project module that only hands the library's class on. A language with its
+  // own resolver follows a re-export to the declaring file itself.
+  const handsOn = (source: FileAnalysis, from: string, name: string, depth: number): boolean => {
+    const target = manifestFor(source.language as Language)?.resolveImport ? null : resolveTarget(from, source.filePath, filePathMap);
+    const module = target && target !== source.filePath ? (analysisAt ??= new Map(analyses.map((a) => [a.filePath, a]))).get(target) : undefined;
+    if (!module || depth >= MAX_REEXPORT_DEPTH || module.classes.some((c) => c.name === name)) return false;
+    const exported = module.exports.filter((e) => e.kind === "re-export" && e.source && e.name === name);
+    return exported.length > 0 && exported.every((e) => fromLibrary(module, e.source!, e.sourceName ?? name, depth + 1));
+  };
+  const fromLibrary = (source: FileAnalysis, from: string, name: string, depth: number): boolean => {
+    const language = source.language as Language;
+    if (!isExternalImportSource(source.filePath, from, hasFile) && !thirdParty?.(from, language)) return handsOn(source, from, name, depth);
+    if (ownPackage(from, language)) return false;
+    const resolve = manifestFor(language)?.resolveImport;
+    if (!resolve) return true;
+    resolveCtx ??= buildImportResolveContext(analyses, new Set(analyses.map((a) => a.filePath)));
+    return resolve(source.filePath, from, name, resolveCtx) === null;
+  };
+  return (source, imp, name) => fromLibrary(source, imp.source, name, 0);
+}
+
+/** The names of an import path (`turf_lib.grass`, `stadium::Club`, `@stadium/clubs`). */
+function importSegments(source: string): string[] {
+  return source.split(/::|[./\\]/).filter(Boolean);
+}
+
+/**
+ * Whether an import path leads to `file` of the repository, though its package is also a declared one: a copy of it kept
+ * there. Either two or more segments spell the end of the file's path (`turf_lib.grass`, `libs/turf/turf_lib/grass.py`),
+ * or the path names a directory at the root of the file's sub-project (`turf_lib`, `libs/turf/turf_lib/grass.py` in
+ * `libs/turf`). A lone name elsewhere (`stadium`, `app/clients/stadium.py`) is as well a wrapper's.
+ */
+function leadsIntoFile(path: readonly string[], file: string, projectRoot: string): boolean {
+  if (path.length === 0) return false;
+  return path.length > 1 && `/${file.replace(/\.\w+$/, "")}`.endsWith(`/${path.join("/")}`) || file.startsWith(`${projectRoot ? `${projectRoot}/` : ""}${path.join("/")}/`);
+}
+
+/**
+ * Whether every import of the file that binds the class `typeName`, under the name the file writes, takes it from a
+ * library (`import { HttpClient } from "@stadium/http"`): the name is that library's class, whatever project class shares
+ * it. An import listing the name only as what it renames (`from model import Club as Side`) does not bind it, unless no
+ * other does. A type some project file extends in place (a Rust `impl`, a category) keeps the project's parts in the
+ * running, and so does a copy of the package kept in the repository (`leadsIntoFile`).
+ */
+function boundByLibraryImport(
+  source: FileAnalysis,
+  typeName: string,
+  written: string,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+  scope: NameScope,
+): boolean {
+  const renames = (imp: ImportInfo): boolean => Object.values(imp.aliases ?? {}).includes(written);
+  let binding = source.imports.filter((imp) => imp.specifiers.includes(written) && (ownValue(imp.aliases, written) !== undefined || !renames(imp)));
+  if (binding.length === 0) binding = source.imports.filter(renames);
+  if (binding.length === 0 || !binding.every((imp) => scope.libraryImport(source, imp, ownValue(imp.aliases, written) ?? written))) return false;
+  // Another import of the package may be the one that shows where its copy lies (`from turf_lib.grass import Blade`).
+  const heads = new Set(binding.map((imp) => importSegments(imp.source)[0]));
+  const samePackage = source.imports.map((imp) => importSegments(imp.source)).filter((path) => heads.has(path[0]));
+  return !filesOf(typeName).some((f) => analysisOf(f)?.classes.some((c) => c.name === typeName && c.extension) ||
+    samePackage.some((path) => leadsIntoFile(path, f, scope.projectRoot(analysisOf(f)?.projectId))));
+}
+
+/**
+ * Where a class is named by its namespace path (`classNamesByEvidence`), whether the file's own import spells a class of
+ * that name in a namespace none of the project's declarations of it states (`use Stadium\HttpClient;` beside the
+ * project's `League\Api\HttpClient`). A declaration stating no namespace leaves the question open.
+ */
+function importedFromOtherNamespace(
+  source: FileAnalysis,
+  typeName: string,
+  written: string,
+  separator: string,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+): boolean {
+  const imp = source.imports.find((i) => i.isType && i.specifiers.includes(written) && (ownValue(i.aliases, written) ?? written) === typeName);
+  const declaring = filesOf(typeName).filter((f) => analysisOf(f)?.language === source.language);
+  if (!imp || declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP) return false;
+  const bare = (path: string): string => (path.startsWith(separator) ? path.slice(separator.length) : path).toLowerCase();
+  const path = bare(imp.source);
+  return declaring.every((f) => {
+    const a = analysisOf(f)!;
+    return a.classes.every((c) => {
+      if (c.name !== typeName) return true;
+      const namespace = c.namespace ?? a.declaredNamespace;
+      return !!namespace && bare(`${namespace}${separator}${typeName}`) !== path && bare(namespace) !== path;
+    });
+  });
+}
+
+/**
+ * Where a bare type name is looked up through nested namespaces (`nestedPackageLookup`), whether no project declaration
+ * of `typeName` is in the file's scope: each is a top-level class of a namespace that neither encloses the file's own
+ * nor is imported by the file or its sub-project (`using System.Net.Http;` beside the project's
+ * `League.Api.HttpClient`). A nested class (reached through its owner or a base), a declaration in the global
+ * namespace and a name the file also writes through a qualifier leave the question open.
+ */
+function outOfNamespaceScope(
+  source: FileAnalysis,
+  typeName: string,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+  scope: NameScope,
+): boolean {
+  const all = filesOf(typeName);
+  if (all.length >= CLASS_CANDIDATE_CAP || importBindsType(source, typeName)) return false;
+  const declaring = all.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? ""));
+  if (declaring.length === 0) return false;
+  const visible = scope.namespaces(source);
+  return declaring.every((f) => {
+    const a = analysisOf(f);
+    if (!topLevelClass(a, typeName)) return false;
+    return a!.classes.every((c) => {
+      if (c.name !== typeName) return true;
+      const namespace = packageAt(a, c.line);
+      return namespace !== "" && !visible.has(namespace) && !visible.has(`${namespace}.${typeName}`);
+    });
+  }) && !scope.writtenByPath(source).has(typeName);
+}
+
+/**
+ * Where imports name declared packages, whether every project declaration of `typeName` is a top-level class of a package
+ * the file neither shares nor imports (`packageVisible`: `import java.net.http.*;` beside a project `HttpClient` of
+ * another package). A nested class is named through its owner, which is not judged here.
+ */
+function noPackageInSight(source: FileAnalysis, typeName: string, filesOf: (name: string) => readonly string[], analysisOf: (file: string) => FileAnalysis | undefined, scope: NameScope): boolean {
+  if (!source.packageName || !nestedNeedsOwner(source.language)) return false;
+  const all = filesOf(typeName);
+  if (all.length >= CLASS_CANDIDATE_CAP || importBindsType(source, typeName)) return false;
+  const declaring = all.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? ""));
+  return declaring.length > 0 && declaring.every((f) => topLevelClass(analysisOf(f), typeName) && !packageVisible(source, analysisOf(f), typeName)) && !scope.writtenByPath(source).has(typeName);
 }
 
 /** The files whose declarations a file sees (`typesOnlyThroughImports`); null when an import leads somewhere the analysis cannot follow. */
@@ -18624,33 +18900,34 @@ function libraryImportLookup(
   declares: (file: string, name: string) => boolean,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
-  reach?: ImportReach,
-): (source: FileAnalysis, typeName: string) => boolean {
+  scope?: NameScope,
+): (source: FileAnalysis, typeName: string, written?: string) => boolean {
   const memo = new Map<string, Map<string, boolean>>();
-  return (source, typeName) => {
+  return (source, typeName, written = typeName) => {
     let perFile = memo.get(source.filePath);
     if (!perFile) memo.set(source.filePath, (perFile = new Map()));
-    let hit = perFile.get(typeName);
+    const key = written === typeName ? typeName : `${typeName}\0${written}`;
+    let hit = perFile.get(key);
     if (hit === undefined) {
-      hit = importedLibraryClass(source, typeName, declares, filesOf, analysisOf, reach);
-      perFile.set(typeName, hit);
+      hit = importedLibraryClass(source, typeName, written, declares, filesOf, analysisOf, scope);
+      perFile.set(key, hit);
     }
     return hit;
   };
 }
 
 /** `importedLibraryClass` over the link context. */
-function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName: string): boolean {
+function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName: string, written?: string): boolean {
   ctx.memos.importedLibrary ??= libraryImportLookup(
     (f, n) => ctx.classAt.has(memberKey(f, n)),
     (n) => ctx.classFiles.get(n) ?? [],
     (f) => ctx.analysisAt.get(f),
-    ctx.importReach,
+    ctx.nameScope,
   );
-  return ctx.memos.importedLibrary(source, typeName);
+  return ctx.memos.importedLibrary(source, typeName, written);
 }
 
-function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string): string | null {
+function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string, written: string): string | null {
   // `League::Club` where constants are looked up lexically: the class at that path, or none.
   const path = lexicalPathRef(ctx, typeName, sourceFile, projectId);
   if (path !== undefined) return path?.typeFile ?? null;
@@ -18662,7 +18939,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   if (source) {
     // A single-type import of a class no project file declares binds the name to that library class, which beats the
     // caller's own package's namesake (JLS 6.4.1): the name links no project class.
-    if (importedLibraryClassIn(ctx, source, typeName)) return null;
+    if (importedLibraryClassIn(ctx, source, typeName, written)) return null;
     // An import renaming it (`import { Engine as Motor }`) names the module's `Engine` too.
     const named = source.imports.filter((i) => i.specifiers.includes(typeName) || i.source.split(/[\\/.:]+/).pop() === typeName
       || Object.values(i.aliases ?? {}).includes(typeName));
@@ -20186,7 +20463,14 @@ function ownerOverrideLinks(
     const onField = /^(?:this\.)?(\w+)\.(\w+)$/.exec(call.name);
     const handed = onField && ownerClass && bareClassName(ownerClass.extends) === host.name ? handedType(ownerClass, host, onField[1]!) : null;
     if (handed) {
-      const link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...call, receiverType: handed }, analysis, ctx);
+      // The owner writes the type, so its imports say which class it is.
+      ctx.receiverWrittenIn = owner.file;
+      let link: SymbolLink | null;
+      try {
+        link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...call, receiverType: handed }, analysis, ctx);
+      } finally {
+        ctx.receiverWrittenIn = undefined;
+      }
       if (link) {
         const typeArgs = typeArgumentsAt(ctx, handed, owner.file, link.targetFile, link.targetSymbol);
         out.push({ ...link, strategy: "route-override", ...(typeArgs ? { typeArgs } : {}) });
