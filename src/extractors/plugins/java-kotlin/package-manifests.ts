@@ -1,6 +1,7 @@
 import type { PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage, PackageManagerSpec, ProjectReference, SelfNameContext } from "../../../types/language-plugin.js";
 import { declared } from "../shared/declared-package.js";
+import { blankStringAwareComments } from "../shared/text-scan.js";
 import { withoutRootPrefix, withoutXmlComments } from "../shared/xml-scan.js";
 
 /** Maven: `pom.xml` `<dependency>` blocks as `group:artifact`. */
@@ -249,7 +250,8 @@ export async function gradleSelfName(text: string, file: SelfNameContext): Promi
 export function gradleProjectReferences(text: string): ProjectReference[] {
   const out = new Map<string, ProjectReference>();
   const anchor = ["settings.gradle.kts", "settings.gradle"];
-  const body = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  // A glob holds the marks of a comment (`exclude("**/*.md")`), so strings are read first.
+  const body = blankStringAwareComments(text, { quotes: "\"'", stringsEndAtLine: true, unclosedBlockIsText: true });
   for (const m of body.matchAll(/\bproject\s*\(\s*(?:path\s*[=:]\s*)?["']:([\w.:-]+)["']/g)) {
     const path = m[1]!.split(":").join("/");
     out.set(path, { path, anchor });

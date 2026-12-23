@@ -3086,12 +3086,47 @@ const TITLE_PLACEHOLDER_RE = /^(?:\{\{[^{}]*\}\}|\{%[^%]*%\}|<%=?[^%]*%>|%[A-Za-
 /** Extract navigation targets from source (navigate(), router.push(), Link, href) */
 /**
  * Source with its comments blanked (`//` outside strings and URLs, block, markup and Razor
- * comments), line breaks kept: a link commented out leads nowhere.
+ * comments), line breaks kept: a link commented out leads nowhere. An opener glued to the text
+ * before it inside a quoted string or a line comment (`accept="image/*"`, `// see src/*`) is that text;
+ * glued to a word, a closed string or another comment (`return/* … *\/`) it is a comment.
  */
 function withoutComments(source: string): string {
   const blank = (m: string) => m.replace(/[^\n]/g, " ");
-  return source
-    .replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?--!?>|@\*[\s\S]*?\*@/g, blank)
+  const parts: string[] = [];
+  let from = 0;
+  // What holds the text at `read`: an open quote, or a line comment (closed by its line's end); kept so that a line of many openers is read once.
+  let quote = "";
+  let read = 0;
+  const heldAt = (at: number): boolean => {
+    for (; read < at; read++) {
+      const c = source[read]!;
+      if (c === "\n") quote = "";
+      else if (quote) {
+        if (c === "\\") read++;
+        else if (c === quote) quote = "";
+      } else if (c === "/" && source[read + 1] === "/" && !/[:\w/]/.test(source[read - 1] ?? "")) quote = "\n";
+      else if (c === '"' || c === "`" || (c === "'" && !/\w/.test(source[read - 1] ?? ""))) quote = c;
+    }
+    return quote !== "";
+  };
+  const closers: Record<string, RegExp> = { "/*": /\*\//g, "@*": /\*@/g, "<!--": /--!?>/g };
+  const opener = /\/\*|<!--|@\*/g;
+  for (let m = opener.exec(source); m; m = opener.exec(source)) {
+    if (m[0] === "/*" && /[\w"'`*./-]/.test(source[m.index - 1] ?? "") && heldAt(m.index)) continue;
+    const closer = closers[m[0]];
+    if (!closer) continue;
+    closer.lastIndex = opener.lastIndex;
+    if (!closer.test(source)) {
+      delete closers[m[0]];
+      continue;
+    }
+    parts.push(source.slice(from, m.index), blank(source.slice(m.index, closer.lastIndex)));
+    from = opener.lastIndex = closer.lastIndex;
+    // A quote inside the comment opens nothing.
+    heldAt(m.index);
+    read = from;
+  }
+  return [...parts, source.slice(from)].join("")
     .replace(/(^|[^:"'`\\\w/])\/\/[^\n]*/gm, (m, lead: string) => lead + blank(m.slice(lead.length)));
 }
 

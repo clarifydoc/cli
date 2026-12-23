@@ -1,6 +1,6 @@
 import type { ClassInfo, PropertyInfo, RouteInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
-import { blankCComments, preparedLines } from "../shared/text-scan.js";
+import { blankStringAwareComments, preparedLines } from "../shared/text-scan.js";
 
 /**
  * Protocol Buffers service contracts (`.proto`):
@@ -26,7 +26,8 @@ import { blankCComments, preparedLines } from "../shared/text-scan.js";
  */
 
 
-const prepared = preparedLines(blankCComments);
+/** A path template holds the marks of a comment (`"/v1/{name=clubs/*}/matches"`, `"https://…"`): strings are read first. */
+const prepared = preparedLines((text) => blankStringAwareComments(text, { quotes: "\"'", stringsEndAtLine: true, unclosedBlockIsText: true }));
 
 /** The offset of the `}` closing the block whose `{` is at `open` (a `<` or `[` opener: its `>` or `]`), or -1. */
 function blockEnd(text: string, open: number): number {

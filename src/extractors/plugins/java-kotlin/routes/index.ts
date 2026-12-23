@@ -82,7 +82,7 @@ export const javaKotlinRouteExtractor: RouteExtractor = {
     }
 
     // Spring Security's URL rules, applied to every route by springSecurityResolver.
-    collectSecurityRules(sourceText, facts);
+    collectSecurityRules(sourceText, facts, /\.kts?$/.test(filePath ?? ""));
 
     // CXF service beans, whose jar interfaces become contract rows in cxfServiceBeanResolver.
     collectServiceBeans(sourceText, facts);

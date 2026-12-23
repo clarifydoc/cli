@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import "../../registry.js";
-import { parseGradle, parseVersionCatalog, mavenPackageManager, pomSelfName } from "./package-manifests.js";
+import { gradleProjectReferences, parseGradle, parseVersionCatalog, mavenPackageManager, pomSelfName } from "./package-manifests.js";
 import { collectExternalPackages } from "../../../core/dependency-inventory.js";
 
 const CATALOG = `[versions]
@@ -27,6 +27,17 @@ const coords = (text: string, catalog: string | null = null, properties: string 
   parseGradle(text, "app/build.gradle.kts", catalog ? parseVersionCatalog(catalog) : null, properties).map((p) => `${p.name}@${p.version ?? ""} ${p.scope}`);
 
 describe("Gradle dependencies", () => {
+  it("finds a project reference between a glob and a comment, never one commented out", () => {
+    const build = `packaging { resources.excludes += "META-INF/*" }
+dependencies {
+  implementation(project(":league:core"))
+  /* implementation(project(":old")) */
+  maven { url "https://repo.example.com" } // implementation(project(":older"))
+  implementation(projects.garage)
+}`;
+    expect(gradleProjectReferences(build).map((r) => r.path)).toEqual(["league/core", "garage"]);
+  });
+
   it("reads version-catalog accessors, bundles and platforms", () => {
     expect(coords(`dependencies {
     implementation(libs.bundles.ktor)

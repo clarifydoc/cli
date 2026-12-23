@@ -73,6 +73,23 @@ describe("protobuf services", () => {
   });
 });
 
+describe("protobuf paths that hold comment marks", () => {
+  it("reads `clubs/*` and `https://` in an option as text, and a real comment after them as a comment", () => {
+    const lines = `package league.v1;
+service Matches {
+  option (google.api.oauth_scopes) = "https://league.example.com/auth"; // rpc Old (A) returns (B);
+  rpc GetClub (GetRequest) returns (Club) { option (google.api.http) = { get: "/v1/{name=clubs/*}" }; }
+  /* rpc Older (A) returns (B); */
+  rpc GetMatch (GetRequest) returns (Match) { option (google.api.http) = { get: "/v1/{name=clubs/*/matches/*}" }; }
+  rpc GetPlayer (GetRequest) returns (Player);
+}`.split("\n");
+    expect(extractProtoRoutes(lines).map((r) => `${r.httpMethod} ${r.path}`).filter((r) => r.includes("league.v1"))).toEqual([
+      "POST /league.v1.Matches/GetClub", "POST /league.v1.Matches/GetMatch", "POST /league.v1.Matches/GetPlayer",
+    ]);
+    expect(extractProtoRoutes(lines).filter((r) => r.httpMethod === "GET")).toHaveLength(2);
+  });
+});
+
 describe("protobuf messages", () => {
   it("fields with repeated, map and oneof spellings; nested messages by their own name; no enum or reserved field", () => {
     const classes = extractProtoMessages(PROTO);

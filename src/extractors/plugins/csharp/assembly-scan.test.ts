@@ -33,6 +33,17 @@ describe("collectAssemblyScans", () => {
       [CS_ASSEMBLY_SCAN_FACT, "masstransit", ["ClubJoinedConsumer"]],
     ]);
   });
+
+  it("reads a registration after a MIME type or a URL in a string, never one in a comment after them", () => {
+    const facts: RouteFact[] = [];
+    collectAssemblyScans(
+      `options.MimeTypes = new[] { "image/*" }; app.Urls.Add("https://*:8080"); services.AddMediatR(typeof(Program));
+       /* services.AddMediatR(typeof(Garage)); */
+       x.AddConsumersFromNamespaceContaining<ClubJoinedConsumer>();`,
+      facts,
+    );
+    expect(facts.map((f) => (f.data as { markers: string[] }).markers)).toEqual([["Program"], ["ClubJoinedConsumer"]]);
+  });
 });
 
 describe("CSharpAssemblyScanResolver", () => {

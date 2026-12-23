@@ -8,7 +8,7 @@
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { stripTypeArguments } from "../shared/path-utils.js";
-import { blankCComments, matchingBracket } from "../shared/text-scan.js";
+import { blankStringAwareComments, matchingBracket } from "../shared/text-scan.js";
 
 /**
  * What Objective-C source states about the type of a receiver: a method's parameters (`(Club *)visitor`) and
@@ -44,7 +44,7 @@ function declarationText(lines: string[], i: number): string {
     text += (k === i ? "" : " ") + code.trim();
     if (/[{;]\s*$/.test(code) || code.includes("{")) break;
   }
-  return blankCComments(text).replace(/[{;].*$/, "");
+  return blankStringAwareComments(text, { quotes: "", unclosedBlockIsText: true }).replace(/[{;].*$/, "");
 }
 
 /** `- (Club *)engine`, `+ (instancetype)shared`: the declared return type, as a class name. */

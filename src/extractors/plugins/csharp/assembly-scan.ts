@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo, Language, RouteFact, SymbolLink } from "../../../types/analysis.js";
 import type { DispatchResolver } from "../../dispatch/base.js";
-import { blankCComments } from "../shared/text-scan.js";
+import { blankStringAwareComments } from "../shared/text-scan.js";
 
 /**
  * Handlers a framework registers by SCANNING an assembly. Nothing calls them:
@@ -87,7 +87,7 @@ function balancedArgs(text: string, from: number): string {
 /** Facts for every assembly-scanning registration the file makes (`routeFacts`). */
 export function collectAssemblyScans(sourceText: string, facts: RouteFact[]): void {
   if (!/AddMediatR|AddMediator|AddConsumers|EndpointConfiguration/.test(sourceText)) return;
-  const text = blankCComments(sourceText);
+  const text = blankStringAwareComments(sourceText, { quotes: '"', stringsEndAtLine: true, unclosedBlockIsText: true });
   for (const fam of FAMILIES) {
     for (const m of text.matchAll(fam.call)) {
       const start = m.index! + m[0].length;

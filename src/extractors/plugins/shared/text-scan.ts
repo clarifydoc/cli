@@ -129,11 +129,6 @@ export function lineEnd(source: string, from: number): number {
 }
 const EOL = /[\r\n]/g;
 
-/** `/* … *\/` and `//` comments blanked to spaces, newlines kept, so offsets and line numbers still hold. Strings are not read. */
-export function blankCComments(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
-}
-
 /** Whether an apostrophe literal is still open after `text`, given whether one was open before it (a doubled `''` closes and reopens). */
 export function apostropheOpenAfter(text: string, open = false): boolean {
   for (let i = 0; i < text.length; i++) if (text[i] === "'") open = !open;
