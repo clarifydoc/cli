@@ -13,7 +13,8 @@ import { closingAt } from "./data-sources.js";
 export const RUST_TEST_MODS_FACT = "rust:test-mods";
 
 const ATTR = /^\s*#\[(.*)\]\s*$/;
-const CFG_TEST = /^cfg\(\s*(?:all\(\s*)?test\b/;
+/** `cfg(test)`, `cfg(all(test, …))`, as an attribute states it. */
+export const CFG_TEST = /^cfg\(\s*(?:all\(\s*)?test\b/;
 const MOD = /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*([{;])/;
 
 /** 1-based line spans of the inline `#[cfg(test)] mod x { … }` bodies, and the out-of-line `#[cfg(test)] mod x;` ones. */

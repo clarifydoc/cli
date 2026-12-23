@@ -3722,6 +3722,8 @@ export interface PathArgCall {
    * with `targetChoice`, so each route they reach links AMBIGUOUS.
    */
   argAlternatives?: Array<string[] | null>;
+  /** Per argument: what the base it opens with is, where the site states it; the request built on that argument carries it as `baseRef`. */
+  argBaseRefs?: Array<CallBaseRef | null>;
   line: number;
   /**
    * The project class the call is made on, as written (`ApiConnection` in
@@ -4488,12 +4490,14 @@ export interface CallBaseRef {
    * `env`: an environment variable · `config`: a configuration key ·
    * `client`: the base a registered client carries · `literal`: written out ·
    * `service`: a name service discovery resolves (Spring `@FeignClient(name = "orders")`,
-   * `lb://orders`), which reaches only a project registered under it.
+   * `lb://orders`), which reaches only a project registered under it ·
+   * `own-server`: a server the calling function starts itself and answers every
+   * request of (a test's mock): no route of the project serves the call.
    */
-  kind: "env" | "config" | "client" | "literal" | "service";
+  kind: "env" | "config" | "client" | "literal" | "service" | "own-server";
   /**
    * `ORDERS_URL` · `Services:Orders` · a client as its registration names it
-   * (`InventoryClient`, `name:legacy`) · `http://orders:8080`.
+   * (`InventoryClient`, `name:legacy`) · `http://orders:8080` · an own server's address (`address`, `server.uri()`).
    */
   key: string;
   /** A literal the code falls back to when the variable or key is unset (`?? "http://localhost:5002"`). */

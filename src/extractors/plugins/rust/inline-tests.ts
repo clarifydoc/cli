@@ -10,7 +10,7 @@ import type { FunctionInfo } from "../../../types/analysis.js";
  */
 
 /** `test`, `tokio::test`, `tokio::test(flavor = "multi_thread")`, `rstest`, `test_case(1, 2)`. */
-const TEST_ATTRIBUTE = /^(?:(?:[\w]+::)*test|rstest|test_case|test_log::test|quickcheck|proptest)\b/;
+export const TEST_ATTRIBUTE = /^(?:(?:[\w]+::)*test|rstest|test_case|test_log::test|quickcheck|proptest)\b/;
 
 /** `#[cfg(test)]` (also `#[cfg(all(test, …))]`) on its own line. */
 const CFG_TEST = /^\s*#\[cfg\((?:all\()?\s*test\b[^\]]*\]\s*$/;

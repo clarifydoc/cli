@@ -51,6 +51,8 @@ export function finalizeApiTargets(calls: ApiCall[]): number {
   let changed = 0;
   for (const call of calls) {
     if (call.kind !== "api-call" || !call.target) continue;
+    // Answered by a server the caller starts itself: the URL stays whole, so its path is never read as one of the project's.
+    if (call.baseRef?.kind === "own-server") continue;
     if (call.targetAlternatives) {
       call.targetAlternatives = call.targetAlternatives.map((alt) => splitUnknownBase(alt)?.target ?? alt);
     }
@@ -175,6 +177,8 @@ interface FactoryRow {
 
 // `${url}`, or PHP's `{$url}`.
 const HOLE = /\$\{([A-Za-z_$][\w$]*)\}|\{\$([A-Za-z_]\w*)\}/g;
+/** The hole a URL opens with, after its scheme when that is written. */
+const LEADING_HOLE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:\$\{([A-Za-z_$][\w$]*)\}|\{\$([A-Za-z_]\w*)\})/i;
 /** The verb a row's name states (`dio.get`, `$client->post`, `GET`), or null. */
 const rowVerb = (row: ApiCall): string | null => {
   const leaf = (row.name ?? "").split(/\.|->/).pop()!.replace(/\(.*$/, "").toUpperCase();
@@ -599,6 +603,9 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
     });
     alternatives.push(...chosen.filter((u) => !alternatives.includes(u)));
     const { methodParam, ...base } = f.row;
+    // The base the request opens with, when it is an argument whose origin the site states.
+    const opening = LEADING_HOLE.exec(f.row.target!);
+    const baseRef = opening ? site.argBaseRefs?.[f.params.get((opening[1] ?? opening[2])!) ?? -1] : undefined;
     calls.push({
       row: {
         ...base,
@@ -609,6 +616,7 @@ function expandSite(calls: Array<{ row: ApiCall; onward: boolean }>, filePath: s
         line: site.line,
         target,
         ...(alternatives.length ? { targetAlternatives: alternatives } : {}),
+        ...(baseRef ? { baseRef } : {}),
         via: site.callee,
       },
       onward,

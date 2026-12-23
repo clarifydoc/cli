@@ -27,7 +27,10 @@ import { lineOfOffset, lineStarts, matchingBracket } from "../shared/text-scan.j
  * which core types field by field.
  */
 
-interface RustFn {
+export interface RustFn {
+  name: string;
+  /** Offset of the `fn` keyword. */
+  at: number;
   /** Offsets of the body's braces in the text. */
   from: number;
   to: number;
@@ -113,7 +116,7 @@ export function readRustCode(lines: readonly string[]): RustCode {
     while (i < code.length && code[i] !== "{" && code[i] !== ";") i++;
     if (code[i] !== "{") continue;
     const end = matchingBracket(code, i);
-    if (end > 0) fns.push({ from: i, to: end, params });
+    if (end > 0) fns.push({ name: m[1]!, at: m.index, from: i, to: end, params });
   }
   const impls: ImplSpan[] = [];
   for (const m of code.matchAll(IMPL_RE)) {

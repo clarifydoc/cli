@@ -55,8 +55,8 @@ type Evidence = CallOrigin["evidence"][number];
  * (`baseRef`, `httpClientRegistrations`) and through `serviceConfigFor`.
  * Mutates the aggregated rows; returns how many calls got an origin.
  *
- * Reference: an absolute or loopback URL, then a client registration, then the plugin's `baseRefOf` of
- * `baseExpr`; a hole host (`http://${IP}:5000`) is read by its port only, INFERRED. Values: the caller's
+ * Reference: the caller's own server (`own-server`: external, no host, nothing further), then an absolute or
+ * loopback URL, then a client registration, then the plugin's `baseRefOf` of `baseExpr`; a hole host (`http://${IP}:5000`) is read by its port only, INFERRED. Values: the caller's
  * deployment `DeployedService.urlEnv`, then config; the code's fallback (`CallBaseRef.fallback`) only when
  * neither states one. Host: through the address book. One project from every value is EXTRACTED; two are
  * AMBIGUOUS, none chosen; none is `external` — except a base valued only by the code's fallback literal whose
@@ -205,6 +205,8 @@ export function resolveCallOrigins(input: {
 
   /** The origin a call's own base states, or null when it states none. */
   const stated = (call: ApiCall, a: FileAnalysis): CallOrigin | null => {
+    // The caller's own server answers: no service of the analysis, and no other system either.
+    if (call.baseRef?.kind === "own-server") return { baseRef: call.baseRef, external: true, confidence: "EXTRACTED", evidence: [] };
     const found = referenceOf(call, a);
     if (!found) return null;
     const values = valuesOf(found.ref, a.projectId, a.language);

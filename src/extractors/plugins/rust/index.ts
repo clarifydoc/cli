@@ -9,6 +9,7 @@ import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
 import { extractRustRoutes } from "./routes.js";
 import { extractRustDataSources } from "./data-sources.js";
 import { extractRustPathArgCalls } from "./request-wrappers.js";
+import { markOwnServerArguments, markOwnServerRequests } from "./own-servers.js";
 import { extractRustModuleRefs } from "./module-refs.js";
 import { extractRustClasses } from "./classes.js";
 import { extractEventRegistrations } from "./event-dispatch.js";
@@ -236,7 +237,8 @@ export const rustSpec: RegexLangSpec = {
     return tests.spans.length === 0 ? routes : routes.filter((r) => !tests.spans.some(([from, to]) => r.line >= from && r.line <= to));
   },
   extractMessageHandlers: (lines) => extractEventRegistrations(lines),
-  extractDataSources: (lines) => extractRustDataSources(lines),
+  // A request to a server the calling test starts itself says so (own-servers.ts).
+  extractDataSources: (lines) => markOwnServerRequests(lines, extractRustDataSources(lines)),
   // Calls handing a path to a project request wrapper (`session.api.post("/x")`), joined by core (request-wrappers.ts).
-  extractPathArgCalls: (lines) => extractRustPathArgCalls(lines),
+  extractPathArgCalls: (lines) => markOwnServerArguments(lines, extractRustPathArgCalls(lines)),
 };
