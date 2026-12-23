@@ -2637,6 +2637,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return folded;
   };
 
+  /** Whether `null` fills a parameter of the overload though its type folds to a value's key (`int?`, Java's `Integer`): the overload's language says so (`calls.refusesArgument`). */
+  const takesNull = (o: Overload, written: string, key: string): boolean => isValueKey(key) && callsOf(o.file)?.refusesArgument?.("null", written) === false;
+
   // The arguments describe the target only when the call IS to it: `svc.save(o)`
   // → `save`, `new Builder(x)` → the `Builder` constructor — not a link a type
   // argument made (`Assert.Throws<MyException>(…)` → `MyException`'s constructor).
@@ -2738,7 +2741,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return typesOf().ancestors(link.targetSymbol.slice(0, dot))?.closed === false;
   };
   /**
-   * Whether a literal or primitive argument cannot be passed to the overload: its parameter is a reference type that is
+   * Whether a literal, primitive or array argument cannot be passed to the overload: its parameter is a reference type that is
    * neither one the value converts to (`valueSupertypes`) nor a type parameter, whether the project declares that type or not
    * (`java.sql.Blob`, `File`).
    */
@@ -2747,7 +2750,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const types = typesWithLanguageHooks(o.file);
     return kinds.some((k, i) => {
       const p = o.params[i];
-      if (!p?.type || p.variadic || !isValueKind(k) || o.typeParameters?.has(plainParamType(p.type))) return false;
+      if (!p?.type || p.variadic || !(isValueKind(k) || k.endsWith("[]")) || o.typeParameters?.has(plainParamType(p.type))) return false;
       return argFit(k, keyIn(o.typeKey!, o.file, p.type, o.ranked), types, o.ranked) === 0;
     });
   };
@@ -2808,6 +2811,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const p = o.params[i];
       if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) continue;
       const key = keyIn(o.typeKey, o.file, p.type, o.ranked);
+      if (kinds[i] === "null" && takesNull(o, p.type, key)) continue;
       const fit = argFit(kinds[i]!, key, types, o.ranked);
       if (fit === 0) return false;
       if (fit >= 2 && key !== "object" && !key.startsWith("->") && !isValueKey(key)) confirming = true;
@@ -2821,7 +2825,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return kinds.some((k, i) => {
       const p = o.params[i];
       if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) return false;
-      return argFit(k, keyIn(o.typeKey!, o.file, p.type, o.ranked), types, o.ranked) === 0;
+      const key = keyIn(o.typeKey!, o.file, p.type, o.ranked);
+      return !(k === "null" && takesNull(o, p.type, key)) && argFit(k, key, types, o.ranked) === 0;
     });
   };
   /** Per member name (`calls.resultApplication.member`), the project classes declaring it. */
@@ -3048,6 +3053,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           }
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
           const key = keyIn(typeKey, o.file, p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type, o.ranked);
+          if (kinds[a] === "null" && takesNull(o, p.type, key)) return null;
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
           // parameter's own type parameters may stand for. Unknown, never a misfit.
           // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
@@ -3314,6 +3320,46 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!sites.every((x, i) => overloadsLabelsFit(list, labels[i]!).length > 0 && overloadsFitting(list, { count: x.call.argCount!, ...labels[i]! }).length === 0)) return false;
     return climbToSupertype(link, sites.map((x) => x.call.argCount!), undefined, labels);
   };
+  /**
+   * Per implementation group (`${file}\0${Class.method}`), the lines of its overloads an interface of the project declares,
+   * read off the fan-out links; null where a call through the interface may reach another one: an interface method no
+   * overload was found for, a supertype outside the project, or a superclass declaring the name itself.
+   */
+  let exposed: Map<string, Set<number> | null> | undefined;
+  const exposedLines = (group: string): Set<number> | null => {
+    if (!exposed) {
+      exposed = new Map();
+      const sources = new Map<string, Map<string, Set<number>>>();
+      for (const l of links) {
+        if (l.strategy !== "interface-fanout") continue;
+        const key = `${l.targetFile}\u0000${l.targetSymbol}`;
+        (exposed.get(key) ?? exposed.set(key, new Set()).get(key)!)!.add(l.targetLine);
+        const from = sources.get(key) ?? sources.set(key, new Map()).get(key)!;
+        const iface = `${l.sourceFile}\u0000${l.sourceSymbol}`;
+        (from.get(iface) ?? from.set(iface, new Set()).get(iface)!).add(l.sourceLine);
+      }
+      const declaresWhole = (key: string): boolean => {
+        const symbol = key.slice(key.indexOf("\u0000") + 1);
+        const dot = symbol.lastIndexOf(".");
+        const method = symbol.slice(dot + 1);
+        const up = typesOf().ancestors(symbol.slice(0, dot));
+        if (!ctx || !up?.closed) return false;
+        for (const name of up.names) {
+          for (const file of ctx.classFiles.get(name) ?? []) {
+            const cls = ctx.classAt.get(memberKey(file, name));
+            const own = cls?.methods.filter((m) => m.name === method) ?? [];
+            if (own.length === 0) continue;
+            if (cls!.kind !== "interface") return false;
+            const linked = sources.get(key)!.get(`${file}\u0000${name}.${method}`);
+            if (own.some((m) => !linked?.has(m.line))) return false;
+          }
+        }
+        return true;
+      };
+      for (const key of exposed.keys()) if (!declaresWhole(key)) exposed.set(key, null);
+    }
+    return exposed.get(group) ?? null;
+  };
   /** The link's caller sees no private member of the target's class: another file holding no part of the class, and no member of it. */
   const invisibleTo = (link: SymbolLink): boolean => {
     // A value-flow link reaches the function through a value handed on from where it was named (`Club::lineup` inside
@@ -3452,6 +3498,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           if (!scoped) link.targetLine = seen[0]!.line;
           touched.add(link);
         }
+      }
+    }
+    // A call through an interface means an overload the interface declares (`shelf.put(kit)` on a `Shelf` of `put(Fabric)` alone
+    // runs that one's implementation, whatever closer `put(Kit)` the class adds), where the language chooses by the declared types.
+    if (list && list.length > 1 && link.strategy === "interface-redirect" && !callsOf(link.targetFile)?.overloadsChosenAtRuntime) {
+      const lines = exposedLines(`${link.targetFile}\u0000${link.targetSymbol}`);
+      const seen = lines ? list.filter((o) => lines.has(o.line)) : [];
+      const takesCount = (n: number | undefined): boolean => n === undefined || seen.some((o) => n >= o.min && n <= o.max);
+      if (seen.length > 0 && seen.length < list.length && sitesAt(link.sourceFile, link.sourceLine, link.callName).every((s) => takesCount(s.call.argCount))) {
+        list = seen;
+        if (!scoped && !seen.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...seen.map((o) => o.line));
+        touched.add(link);
       }
     }
     if (list?.length) {

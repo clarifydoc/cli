@@ -219,6 +219,11 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   }
   // The argument is a class type.
   if (isValueKey(param, extra)) return 0;
+  // An array, where the language lists what one may be passed as (`valueSupertypes`): no library class besides those, nor a function.
+  if (arg.endsWith("[]") && !param.endsWith("[]") && !types.ancestors(param)) {
+    const takes = types.valueSupertypes?.("[]");
+    if (takes) return takes.includes(param) ? 1 : 0;
+  }
   if (pLambda) return 1;
   const up = types.ancestors(arg);
   // A supertype's ancestors are listed by simple name (`buffer`): a parameter that writes its template arguments (`buffer<Char>`) is that supertype.

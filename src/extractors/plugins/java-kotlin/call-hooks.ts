@@ -7,7 +7,7 @@ import { codeText } from "../../shared/node-helpers.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
-import { javaArgKinds, javaOverloadTypeKey, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
+import { javaArgKinds, javaOverloadTypeKey, javaRefusesArgument, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
 
 /**
  * Resolve the qualified call name for both JVM grammars.
@@ -247,6 +247,7 @@ export const javaCallHooks: CallExtractionHooks = {
   argKindsOf: javaArgKinds,
   overloadTypeKey: javaOverloadTypeKey,
   valueSupertypes: javaValueSupertypes,
+  refusesArgument: javaRefusesArgument,
   libraryAncestors: jvmLibraryAncestors,
   resultTypeHint: javaResultTypeHint,
   argsOf: javaQueryNameArgs,

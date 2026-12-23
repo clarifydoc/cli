@@ -62,6 +62,14 @@ export function csharpOverloadTypeKey(type: string): string {
   return (VALUE_KEYS[name] ?? name) + array;
 }
 
+/** C#'s own say on `null` (`calls.refusesArgument`): it fills a value type only where the type is written nullable (`int?`). Undefined for any other argument or type. */
+export function csharpRefusesArgument(kind: string, paramType: string): boolean | undefined {
+  if (kind !== "null") return undefined;
+  if (/\?\s*$/.test(paramType)) return false;
+  const key = csharpOverloadTypeKey(paramType);
+  return key !== "string" && key !== "object" && Object.values(VALUE_KEYS).includes(key) ? true : undefined;
+}
+
 const STATEMENT_EXPRESSIONS = new Set([
   "invocation_expression", "object_creation_expression", "assignment_expression", "await_expression",
   "postfix_unary_expression", "prefix_unary_expression",

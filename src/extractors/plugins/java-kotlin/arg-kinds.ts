@@ -64,16 +64,29 @@ const NUMERIC_KEYS: ReadonlySet<string> = new Set(["int", "long", "short", "byte
 const STRING_SUPERTYPES: readonly string[] = ["CharSequence", "Comparable", "Serializable", "Constable", "ConstantDesc"];
 const NUMBER_SUPERTYPES: readonly string[] = ["Number", "Comparable", "Serializable", "Constable", "ConstantDesc"];
 const CHARACTER_SUPERTYPES: readonly string[] = ["Comparable", "Serializable", "Constable"];
+const ARRAY_SUPERTYPES: readonly string[] = ["Cloneable", "Serializable"];
 
 /**
  * The library types a value key (`string`, a primitive or its box) may be passed as, for `calls.valueSupertypes`: a `String`
- * argument is never a `Throwable`, an `int` never a `CharSequence`. Undefined for any other key.
+ * argument is never a `Throwable`, an `int` never a `CharSequence`. `[]` asks for any array: never a `Date` nor a `List`.
+ * Undefined for any other key.
  */
 export function javaValueSupertypes(key: string): readonly string[] | undefined {
+  if (key === "[]") return ARRAY_SUPERTYPES;
   if (key === "string") return STRING_SUPERTYPES;
   if (key === "char" || key === "boolean") return CHARACTER_SUPERTYPES;
   return NUMERIC_KEYS.has(key) ? NUMBER_SUPERTYPES : undefined;
 }
+
+/**
+ * Java's own say on `null` (`calls.refusesArgument`): a primitive parameter refuses it, a box (`Integer`), a `String` or any
+ * other class takes it, though a box folds to its primitive's key. Undefined for any other argument.
+ */
+export function javaRefusesArgument(kind: string, paramType: string): boolean | undefined {
+  if (kind !== "null") return undefined;
+  return JAVA_PRIMITIVES.has(simpleType(paramType));
+}
+const JAVA_PRIMITIVES: ReadonlySet<string> = new Set(["int", "long", "short", "byte", "float", "double", "char", "boolean"]);
 
 /** Java's keys, plus Kotlin's function types: `() -> Unit` → `->0:void`, `suspend (Club) -> Int` → `->1:value`. */
 export function kotlinOverloadTypeKey(type: string): string {

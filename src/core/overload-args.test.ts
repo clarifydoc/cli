@@ -57,6 +57,24 @@ describe("bestOverload", () => {
   });
 });
 
+describe("an array argument", () => {
+  const plain = { ancestors: (t: string) => (t === "Club" ? { names: new Set<string>(), closed: true } : null) };
+  const listed = { ...plain, valueSupertypes: (k: string) => (k === "[]" ? ["Cloneable"] : undefined) };
+
+  it("fits no library class but the ones the language lists for an array", () => {
+    expect(argFit("String[]", "Date", listed)).toBe(0);
+    expect(argFit("String[]", "->0:value", listed)).toBe(0);
+    expect(argFit("String[]", "Cloneable", listed)).toBe(1);
+    expect(argFit("String[]", "Object[]", listed)).toBe(1);
+    expect(argFit("String[]", "object", listed)).toBe(1);
+    expect(argFit("String[]", "Club", listed)).toBe(0);
+  });
+
+  it("stays unknown where the language lists none", () => {
+    expect(argFit("String[]", "Date", plain)).toBe(1);
+  });
+});
+
 describe("a spread argument (SPREAD_KIND)", () => {
   const fixed = { types: ["List"], variadic: false };
   const repeated = { types: ["Car"], variadic: true, tail: "Car", tailArray: "Car[]" };

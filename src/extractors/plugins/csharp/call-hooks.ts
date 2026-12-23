@@ -4,7 +4,7 @@ import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { csharpReceiverTypeOf } from "./local-types.js";
 import { csharpArgOriginsOf } from "./arg-origins.js";
-import { csharpArgKinds, csharpOverloadTypeKey } from "./arg-kinds.js";
+import { csharpArgKinds, csharpOverloadTypeKey, csharpRefusesArgument } from "./arg-kinds.js";
 import { csharpHangfireArgs } from "./hangfire-triggers.js";
 import { csharpLibraryAncestors } from "./library-exceptions.js";
 
@@ -86,6 +86,7 @@ export const csharpCallHooks: CallExtractionHooks = {
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: csharpArgKinds,
   overloadTypeKey: csharpOverloadTypeKey,
+  refusesArgument: csharpRefusesArgument,
   libraryAncestors: csharpLibraryAncestors,
   argsOf: (node) => csharpTableArgs(node) ?? csharpHangfireArgs(node),
   // Where each argument comes from: a parameter, a request value, a literal (named arguments by name).

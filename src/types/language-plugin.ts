@@ -1504,10 +1504,16 @@ export interface CallExtractionHooks {
    */
   hidesInheritedOverloads?: boolean;
   /**
+   * The overload is chosen by what the arguments are when the call runs (Groovy), not by their declared types: a call through
+   * an interface may run an overload only the implementing class declares. Unset: such a call means one the interface declares.
+   */
+  overloadsChosenAtRuntime?: boolean;
+  /**
    * The keys (`overloadTypeKey` results) of the library types a value argument's key may be passed as, besides its own key
    * and the top type: Java `string` → `CharSequence`, `Comparable`, `Serializable`. A value argument fits no other library type
    * (`new Failure(log, "text")` never takes a `Throwable`), so the overload pass reads such a parameter as impossible, not
    * unknown. Undefined for a key the language does not state: its library parameters stay unknown. Unset: all stay unknown.
+   * The key `[]` asks for any array (`Object[]`): what one may be passed as besides an array and the top type.
    */
   valueSupertypes?(valueKey: string): readonly string[] | undefined;
   /**
@@ -1563,10 +1569,11 @@ export interface CallExtractionHooks {
    */
   importsBindOverOwnFunctions?: boolean;
   /**
-   * With `importsBindOverOwnFunctions`: whether the language refuses an argument of the kind `kind` (an `overloadTypeKey` key
-   * or `null`) where a parameter is written `paramType`, as far as its own rules say (Kotlin: `null` for a type without `?`,
-   * a `Double` for a `Float`); undefined leaves it to the widenings and supertypes core knows. Read only to tell whether an
-   * explicit import can take a call.
+   * Whether the language refuses an argument of the kind `kind` (an `overloadTypeKey` key or `null`) where a parameter is
+   * written `paramType`, as far as its own rules say (Kotlin: `null` for a type without `?`, a `Double` for a `Float`);
+   * undefined leaves it to the widenings and supertypes core knows. Read where an explicit import may take a call
+   * (`importsBindOverOwnFunctions`), and by the overload pass for `null` alone: one a value-keyed parameter does not refuse
+   * (Java `Integer`, C# `int?`, both keyed `int`) stays possible there.
    */
   refusesArgument?(kind: string, paramType: string): boolean | undefined;
 }

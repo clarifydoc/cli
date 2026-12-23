@@ -405,6 +405,8 @@ export class CSharpExtractor extends FunctionClassExtractor {
       ...typeParameterNamesField(node),
     };
     if (!body && this.hasModifier(node, "abstract")) fn.abstract = true;
+    // Stated only where written: `private protected` is a subclass's too, an explicit interface member (no modifier) its interface's.
+    if (methodVis === "private" && !this.hasModifier(node, "protected")) fn.visibility = "private";
     if (paramsNode && fn.typeParameterNames && !inferableFromParameters(paramsNode, fn.typeParameterNames)) fn.requiresTemplateArgs = true;
     // Each closed generic type has its own statics: a `static` method sees its class's type parameters.
     if (this.hasModifier(node, "static")) fn.seesOuterTypeParameters = true;
