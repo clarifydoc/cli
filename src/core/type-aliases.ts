@@ -10,7 +10,7 @@ import { sameTypeSpace } from "./typed-receivers.js";
  * `ClubRepository.save` as it does when the class is named.
  */
 
-interface AliasDef {
+export interface AliasDef {
   file: string;
   /** Names the type only inside `file`. */
   fileScoped?: boolean;

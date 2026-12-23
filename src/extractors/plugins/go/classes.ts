@@ -7,7 +7,7 @@ import { addExpressionReceiverCalls, type GoTypeEnv } from "./element-types.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { goMemberEffects } from "./member-effects.js";
-import { goLiteralParams } from "./literal-params.js";
+import { goLiteralParams, typeLiteralParamCalls } from "./literal-params.js";
 import { boundFromTags } from "./bound-tags.js";
 import { goGenericSignature, goTypeParameterNames } from "./generic-signature.js";
 import { libraryGenericResults } from "./library-generics.js";
@@ -83,6 +83,14 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     const declared = new Set<string>();
     const reading: GoBodyReading = { env, libraryGenerics, receiver: receiver?.name ? { name: receiver.name, type: receiver.type } : null, paramTypes: rawParamTypes(lines, fn) };
     const locals = extractGoLocalTypes(body, fn.params, constructors, declared, reading);
+    // A name a function literal of the body binds as well is that literal's parameter inside it.
+    const literals = goLiteralParams(body);
+    const literalLines = new Map<string, Set<number>>();
+    for (const [name, spans] of literals.bound) {
+      const outer = name === receiver?.name ? receiver.type : reading.paramTypes?.get(name) ?? fn.params.find((p) => p.name === name)?.type;
+      const bare = (t: string | null | undefined): string | undefined => t?.replace(/^\*/, "");
+      if (declared.has(name) || (outer && spans.some((s) => bare(s.type) !== bare(outer)))) literalLines.set(name, typeLiteralParamCalls(fn, literals, name, inline >= 0 ? fn.line : fn.line + 1));
+    }
     const generic = goGenericSignature(decl, fn.name, fn, reading.paramTypes ?? new Map());
     if (generic) fn.generic = generic;
     else delete fn.generic;
@@ -92,7 +100,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
       // states its type where the shadowing is known (see `typeShadowedCalls`).
       const shadow = locals.findIndex((l) => l.name === receiver.name);
       if (shadow >= 0) locals.splice(shadow, 1);
-      if (shadow >= 0 || declared.has(receiver.name)) typeShadowedCalls(lines, fn, receiver.name!, receiver.type, constructors);
+      if (shadow >= 0 || declared.has(receiver.name)) typeShadowedCalls(lines, fn, receiver.name!, receiver.type, constructors, literalLines.get(receiver.name!));
       else locals.unshift({ name: receiver.name, type: receiver.type });
     }
     // A parameter the body redeclares in an inner block (`club := &Club{}` beside a `club *Car` parameter): each
@@ -100,11 +108,10 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     for (const param of fn.params) {
       const written = reading.paramTypes?.get(param.name) ?? param.type;
       if (param.isReceiver || !written || param.name === "_" || !declared.has(param.name) || goContainerResult(written)) continue;
-      typeShadowedCalls(lines, fn, param.name, written, constructors);
+      typeShadowedCalls(lines, fn, param.name, written, constructors, literalLines.get(param.name));
     }
     // The parameters of function literals in the body (`run := func(g *Garage) { g.Open() }`): typed like locals unless
     // the function binds the name another way.
-    const literals = goLiteralParams(body);
     for (const { name, type } of literals.typed) {
       if (name === receiver?.name || declared.has(name) || locals.some((l) => l.name === name) || fn.params.some((p) => p.name === name)) continue;
       locals.push({ name, type, soft: true });
@@ -130,7 +137,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     if (locals.length > 0) fn.localTypes = locals;
     else delete fn.localTypes;
     applyEffects(fn, goMemberEffects(lines, fn, body, inline >= 0 ? fn.line : fn.line + 1, receiver?.name ?? null, bound, packageTyped));
-    typeBlockLocalCalls(lines, fn, declared, locals, receiver?.name, constructors);
+    typeBlockLocalCalls(lines, fn, declared, locals, receiver?.name, constructors, literalLines);
     typeSwitchCalls(lines, fn);
     if (reading.typeOfName) addExpressionReceiverCalls(fn, lines, env, reading.typeOfName);
     withHeadPathNames(lines, fn, receiver?.name, declared);
@@ -217,7 +224,7 @@ const BODY_TOKEN_RE = /(?<![\w.])[A-Za-z_]\w*/g;
  * NewPlayer()` in the next) is untyped function-wide; each call on it gets the `receiverType` of the declaration its
  * block sees, a block stating none leaving its call as it was. The body's identifiers are indexed once.
  */
-function typeBlockLocalCalls(lines: readonly string[], fn: FunctionInfo, declared: ReadonlySet<string>, locals: ReadonlyArray<{ name: string }>, receiverName: string | undefined, constructors?: GoConstructors): void {
+function typeBlockLocalCalls(lines: readonly string[], fn: FunctionInfo, declared: ReadonlySet<string>, locals: ReadonlyArray<{ name: string }>, receiverName: string | undefined, constructors?: GoConstructors, literalLines?: ReadonlyMap<string, ReadonlySet<number>>): void {
   let codeLines: string[] | undefined;
   // Each identifier of the body (not one after a `.`) → the lines it stands on, read once for every declared name.
   let tokenLines: Map<string, number[]> | undefined;
@@ -242,7 +249,7 @@ function typeBlockLocalCalls(lines: readonly string[], fn: FunctionInfo, declare
       const type = statedDeclarationType(codeLines[k]!, name, constructors);
       if (type) types.add(type.replace(/^[*&]/, ""));
     }
-    if (types.size >= 2) typeShadowedCalls(lines, fn, name, null, constructors);
+    if (types.size >= 2) typeShadowedCalls(lines, fn, name, null, constructors, literalLines?.get(name));
   }
 }
 
@@ -252,9 +259,10 @@ function typeBlockLocalCalls(lines: readonly string[], fn: FunctionInfo, declare
  * scopes that local to its block. A call `c.m()` outside every such block is
  * on the receiver, one inside a `range` over a parameter of slice type on its
  * element (`Part`); each states that type as its `receiverType`. A call in a
- * block whose local's type is not read here stays untyped.
+ * block whose local's type is not read here stays untyped, and the lines of `literalLines` are a function literal's
+ * parameter's (`typeLiteralParamCalls`).
  */
-function typeShadowedCalls(lines: readonly string[], fn: FunctionInfo, name: string, receiverType: string | null, constructors?: GoConstructors): void {
+function typeShadowedCalls(lines: readonly string[], fn: FunctionInfo, name: string, receiverType: string | null, constructors?: GoConstructors, literalLines?: ReadonlySet<number>): void {
   const spans: Array<{ from: number; to: number; type: string | null }> = [];
   const open: Array<{ depth: number; from: number; type: string | null }> = [];
   const decl = new RegExp(`(?:^|[\\s,(;])${name}\\s*(?:,\\s*[A-Za-z_]\\w*\\s*)*:=|\\bvar\\s+${name}\\b|,\\s*${name}\\s*:=`);
@@ -305,7 +313,7 @@ function typeShadowedCalls(lines: readonly string[], fn: FunctionInfo, name: str
     const site = callSiteRegex(name, parts[1]!);
     const have = new Set<string | null>([seenAt(call.line)]);
     for (let ln = fn.line + 1; ln <= fn.endLine; ln++) {
-      if (ln === call.line) continue;
+      if (ln === call.line || literalLines?.has(ln)) continue;
       const code = codeOfLine(lines, ln);
       const m = site.exec(code);
       if (!m) continue;

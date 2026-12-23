@@ -195,6 +195,13 @@ describe("Groovy data access", () => {
 });
 
 describe("GORM entities", () => {
+  it("a parent written through its package is the entity's by simple name", () => {
+    const src = "package com.example.home\nclass Terrace extends com.example.league.Stadium {\n  String title\n  static mapping = { table 'terraces' }\n}\n";
+    const analysis = analyze(src);
+    expect(analysis.classes[0]!.extends).toBe("com.example.league.Stadium");
+    expect(extractEntities(analysis, src, "groovy").entities[0]!.extends).toBe("Stadium");
+  });
+
   it("reads a domain class, its table and relations", () => {
     const src = [
       "class Stadium {",

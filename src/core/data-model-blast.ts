@@ -504,7 +504,7 @@ export function buildClassGraph(
           // A supertype is the class its qualifier and imports name (`base.Club` on
           // `from league import base`, `import com.league.cup.Club`), as the linker
           // resolves it — never merely the first class of that name. Unresolved: no edge.
-          const hit = classIndex.resolve(ref.sourceFile, ref.rawType || ref.typeName);
+          const hit = classIndex.resolve(ref.sourceFile, ref.rawType || ref.typeName, a.classes.find((c) => c.name === ref.sourceClass && c.line === ref.sourceLine));
           const hitId = hit && hit.cls.name === ref.typeName ? nodeIdFor(hit.cls.name, hit.filePath, owners.get(hit.filePath)?.classSymbol(hit.cls.name, hit.cls.line)) : null;
           if (!hitId || !candidates.includes(hitId)) continue;
           targetId = hitId;

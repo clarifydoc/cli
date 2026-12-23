@@ -41,7 +41,7 @@ export class GroovyEntityExtractor extends EntityExtractor {
           name: cls.name,
           orm: annotated && /javax\.persistence|jakarta\.persistence/.test(ctx.sourceText) ? "jpa" : "gorm",
           properties: columns,
-          extends: cls.extends,
+          extends: cls.extends?.split(".").pop() ?? null,
           line: cls.line,
           endLine: cls.endLine,
           extraMarkers: table ? [`table:${table}`] : undefined,

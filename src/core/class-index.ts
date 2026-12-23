@@ -1,6 +1,7 @@
-import type { FileAnalysis } from "../types/analysis.js";
+import type { ClassInfo, FileAnalysis } from "../types/analysis.js";
 import type { ClassIndex, ClassRef, ImportIndex, SupertypeRef } from "../types/project.js";
 import { closestByDir } from "./symbol-linker.js";
+import { createWrittenSupertypes, type OutsideImports } from "./written-supertypes.js";
 import { buildFilePathMap, resolveTarget } from "../extractors/shared/link-scoring.js";
 import { bareSupertypeName, declaredSupertypes, sameTypeSpace } from "./typed-receivers.js";
 
@@ -59,11 +60,12 @@ export function createTypeResolver(
 
 /**
  * Build the project's class index (see `ClassIndex`). Resolution order for a
- * supertype as written in file F: a class of that name in F; the file an
+ * supertype as written in file F: the class its written package or
+ * namespace holds (`WrittenSupertypes`); a class of that name in F; the file an
  * import binding of the name — or of its qualifier, `viewsets.ModelViewSet` —
  * resolves to; then `createTypeResolver`'s type-space rules.
  */
-export function buildClassIndex(analyses: readonly FileAnalysis[], importIndex: ImportIndex): ClassIndex {
+export function buildClassIndex(analyses: readonly FileAnalysis[], importIndex: ImportIndex, outside?: OutsideImports): ClassIndex {
   const byFile = new Map<string, FileAnalysis>(analyses.map((a) => [a.filePath, a]));
   const refsByFile = new Map<string, ClassRef[]>();
   for (const a of analyses) {
@@ -78,9 +80,13 @@ export function buildClassIndex(analyses: readonly FileAnalysis[], importIndex: 
   const classNamed = (file: string, name: string): ClassRef | null =>
     refsByFile.get(file)?.find((r) => r.cls.name === name) ?? null;
 
-  const resolve = (fromFile: string, written: string): ClassRef | null => {
+  const writtenSupertypes = createWrittenSupertypes(analyses, outside);
+  const resolve = (fromFile: string, written: string, header?: ClassInfo): ClassRef | null => {
     const name = bareSupertypeName(written);
     if (!name) return null;
+    // One written through its package or namespace is that one's class, or a library's, never a namesake.
+    const pinned = byFile.has(fromFile) ? writtenSupertypes.fileOf(byFile.get(fromFile)!, header, written) : undefined;
+    if (pinned !== undefined) return pinned === null ? null : classNamed(pinned, name);
     const own = classNamed(fromFile, name);
     if (own) return own;
     // An import binding names the file: `from .base import BaseViewSet`, or a
@@ -127,7 +133,7 @@ export function buildClassIndex(analyses: readonly FileAnalysis[], importIndex: 
       for (const written of declaredSupertypes(ref.cls, a)) {
         const name = bareSupertypeName(written);
         if (!name) continue;
-        const target = resolve(ref.filePath, written);
+        const target = resolve(ref.filePath, written, ref.cls);
         const head = written.replace(/[<[(].*$/s, "").trim().split(/\\|::|\./)[0] ?? "";
         out.push({
           written,

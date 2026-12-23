@@ -103,12 +103,13 @@ const BLOCK_ARGUMENT_CALL: CallPattern = {
 /**
  * Everything a declaration can inherit from: `extends A with B with C`.
  * Scala composes far more through `with` than through `extends`, so a spec
- * that reads only the `extends` token sees a fraction of the type graph.
+ * that reads only the `extends` token sees a fraction of the type graph. A type written through its package keeps it
+ * (`com.example.league.Club`), without the `_root_` that starts an absolute path.
  */
 function parseHeritage(line: string): { base: string | null; mixins: string[] } {
-  const ext = line.match(/\bextends\s+([A-Z]\w*(?:\.[A-Z]\w*)*)/);
+  const ext = line.match(/\bextends\s+(?:_root_\.)?((?:[a-z]\w*\.)*[A-Z]\w*(?:\.[A-Z]\w*)*)/);
   const mixins: string[] = [];
-  for (const m of line.matchAll(/\bwith\s+([A-Z]\w*(?:\.[A-Z]\w*)*)/g)) mixins.push(m[1]!);
+  for (const m of line.matchAll(/\bwith\s+(?:_root_\.)?((?:[a-z]\w*\.)*[A-Z]\w*(?:\.[A-Z]\w*)*)/g)) mixins.push(m[1]!);
   return { base: ext?.[1] ?? null, mixins };
 }
 

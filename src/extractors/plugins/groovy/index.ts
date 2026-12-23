@@ -108,11 +108,11 @@ function buildField(m: RegExpMatchArray): PropertyInfo | null {
   return prop;
 }
 
-/** `extends Base` (last segment) / `implements A, B<T>` from a declaration header. */
+/** `extends Base` / `implements A, B<T>` from a declaration header, each as written with its package, without type arguments. */
 function heritage(header: string): { base: string | null; interfaces: string[] } {
-  const base = header.match(/\bextends\s+([\w.]+)/)?.[1]?.split(".").pop() ?? null;
+  const base = header.match(/\bextends\s+([\w.]+)/)?.[1] ?? null;
   const impl = header.match(/\bimplements\s+(.+?)\s*(?:\{|$)/)?.[1];
-  const interfaces = impl ? splitBracketedArgs(impl).map((s) => s.trim().replace(/<.*$/, "").split(".").pop()!).filter(Boolean) : [];
+  const interfaces = impl ? splitBracketedArgs(impl).map((s) => s.trim().replace(/<.*$/, "")).filter(Boolean) : [];
   return { base, interfaces };
 }
 

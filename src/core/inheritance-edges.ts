@@ -1,3 +1,4 @@
+import { ownValue } from "../extractors/shared/own-value.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import type { ClassIndex } from "../types/project.js";
 import { buildClassIndex, createTypeResolver } from "./class-index.js";
@@ -40,12 +41,14 @@ export function enrichGraphFromInheritance(
     for (const cls of a.classes) {
       for (const raw of declaredSupertypes(cls, a)) {
         const name = bareSupertypeName(raw);
-        if (!name || name === cls.name || imported.has(name)) continue;
-        const qualified = /\\|::|\./.test(raw.replace(/[<[(].*$/s, ""));
+        const qualified = ownValue(cls.supertypePaths, name) !== undefined || /\\|::|\./.test(raw.replace(/[<[(].*$/s, ""));
+        // Written through its package or namespace a class may extend another of its own name, whatever an import binds that name to.
+        const stated = qualified && (cls.supertypePaths !== undefined || a.packageName !== undefined);
+        if (!name || (!stated && (name === cls.name || imported.has(name)))) continue;
         let target: string | null;
         if (qualified) {
           classes ??= buildClassIndex(analyses, buildImportIndex(analyses));
-          const hit = classes.resolve(a.filePath, raw);
+          const hit = classes.resolve(a.filePath, raw, cls);
           target = hit && hit.cls.name === name && hit.filePath !== a.filePath ? hit.filePath : null;
         } else target = resolve(name, a);
         if (!target) continue;

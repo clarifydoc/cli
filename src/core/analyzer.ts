@@ -90,7 +90,7 @@ import {
   isApiContractLanguage,
   EXTENSION_TO_LANGUAGE,
 } from "../extractors/registry.js";
-import { buildSymbolLinks, type AttributeWriteSite } from "./symbol-linker.js";
+import { buildSymbolLinks, libraryImportTest, type AttributeWriteSite } from "./symbol-linker.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
@@ -184,6 +184,7 @@ import { includesOf, loadCompilationDatabase, macrosOf, macrosStamp, placeInclud
 import { reconcileProjectRoutes } from "../extractors/route-resolvers/index.js";
 import { resolveProjectApiCalls } from "../extractors/data-sources/index.js";
 import { buildClassIndex } from "./class-index.js";
+import type { OutsideImports } from "./written-supertypes.js";
 import { expandRequestFactories, finalizeApiTargets, resolveSymbolicTargets } from "./api-targets.js";
 import { expandTypedMemberHoles } from "./typed-member-holes.js";
 import { expandChannelFactories } from "./channel-factories.js";
@@ -195,7 +196,7 @@ import type { ProjectContext } from "../types/project.js";
 import { buildComponentLaunches, buildFormLaunches, markStartupScreens } from "./component-launches.js";
 import { buildImportIndex, starReexportTargets, importResolveContext, resolveImportSource, resolveDataSourceStringConstants, type ImportIndex } from "./import-index.js";
 import { buildModuleValueLookup, resolveBindingConditions, resolveRouteTemplates, resolveTargetRefs } from "./module-values.js";
-import { buildImportDirectoryResolver } from "./import-directories.js";
+import { buildImportDirectoryResolver, packageRootsOf } from "./import-directories.js";
 import { applyAttributeRequests } from "./attribute-requests.js";
 import { demoteProjectCallDataSources } from "./project-call-data-sources.js";
 import { denormalizeFileAnalysis, denormalizeProject } from "./element-registry.js";
@@ -1364,7 +1365,14 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const knownFiles = new Set(allAnalyses.map((a) => a.filePath));
   const analysisByPath = new Map(allAnalyses.map((a) => [a.filePath, a]));
   const subProjectRoots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")]));
-  const classIndex = buildClassIndex(allAnalyses, importIndex);
+  const thirdPartyImport = declaredPackageImports(externalPackages);
+  const workspacePackage = (source: string): boolean => namesWorkspacePackage(projectRoot, source);
+  const otherPackage = (source: string, language: Language): boolean => !workspacePackage(source) && thirdPartyImport(source, language);
+  const outsideImports: OutsideImports = {
+    libraryImport: libraryImportTest(allAnalyses, (f) => analysisByPath.get(f), buildFilePathMap(allAnalyses), packageRootsOf(subProjects), otherPackage),
+    thirdParty: otherPackage,
+  };
+  const classIndex = buildClassIndex(allAnalyses, importIndex, outsideImports);
   // The directory each package import names (Go: by its go.mod module path).
   const importDirectory = buildImportDirectoryResolver(allAnalyses, subProjects);
   const moduleValue = buildModuleValueLookup(allAnalyses, importIndex, classIndex, importDirectory);
@@ -1436,8 +1444,6 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Edges every import of which is load-safe (`ImportInfo.loadSafe`), and edges no import reads a name through at load.
   const loadSafeEdges: Record<string, string[]> = {};
   const lateReadEdges: Record<string, string[]> = {};
-  const thirdPartyImport = declaredPackageImports(externalPackages);
-  const workspacePackage = (source: string): boolean => namesWorkspacePackage(projectRoot, source);
   const componentGraph = buildComponentGraph(allAnalyses, typeOnlyImports, dynamicImportEdges, importDirectory, workspacePackage, subProjects, pluginScope, thirdPartyImport, loadSafeEdges, lateReadEdges);
   progress.status("Building link graph...");
   const linkGraph = buildLinkGraph(allAnalyses);
@@ -1446,7 +1452,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const attributeWriteSites: AttributeWriteSite[] = [];
   const memberLookup: { lookup?: MemberLookup } = {};
-  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, memberLookup, (source, language) => !workspacePackage(source) && thirdPartyImport(source, language)));
+  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, memberLookup, otherPackage));
   if (projectPassResult.pendingLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
     if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);
@@ -2318,7 +2324,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // AFTER the reconciliation above: that pass collapses the duplicate entities a
   // cross-file merge resolves (the same Delphi table modelled by a dataset on
   // every form), and a graph built before it would keep one node per file.
-  const classGraph = buildClassGraph(allAnalyses, importIndex);
+  const classGraph = buildClassGraph(allAnalyses, importIndex, buildClassIndex(allAnalyses, importIndex, outsideImports));
 
   // Resolve macro-valued raw-SQL tables (`CUE_TABLE` → "cues") through the
   // project-wide constant map BEFORE any data-access aggregation, so the

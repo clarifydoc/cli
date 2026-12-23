@@ -50,8 +50,8 @@ export interface SupertypeRef {
  * A tie resolves to nothing — never to a guess.
  */
 export interface ClassIndex {
-  /** The project class `written` names when seen from `fromFile`. */
-  resolve(fromFile: string, written: string): ClassRef | null;
+  /** The project class `written` names when seen from `fromFile`; `header` is the class whose supertype it is, if any. */
+  resolve(fromFile: string, written: string, header?: ClassInfo): ClassRef | null;
   /** Classes declared in a file. */
   classesIn(file: string): ClassRef[];
   /** Direct supertypes, `extends` first, in declaration order. */

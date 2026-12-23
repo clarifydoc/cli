@@ -2976,6 +2976,12 @@ export interface ClassInfo {
   extends: string | null;
   implements: string[];
   /**
+   * The namespace path a supertype of `extends` / `implements` is written through (`Club` → `\\Away\\League\\Club`), keyed
+   * by the simple name those lists hold, where the plugin keeps the simple name alone (PHP). A supertype written bare,
+   * or one simple name written through two paths, is left out; a language that keeps the path in the lists omits it.
+   */
+  supertypePaths?: Record<string, string>;
+  /**
    * A base is written as a type the plugin cannot name a class by: a template alias the file declares (C++ `template <…>
    * using Base = Impl<…>` beside `class Club : public Base<T>`) or a member type of a template instantiation
    * (`Instantiate<T>::type`). The class may hold members no base the linker reads declares. Omitted otherwise.

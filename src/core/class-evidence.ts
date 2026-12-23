@@ -1,4 +1,4 @@
-import type { FileAnalysis } from "../types/analysis.js";
+import type { FileAnalysis, PackageBlock } from "../types/analysis.js";
 
 /**
  * Where classes are looked up by namespace (`classNamesByEvidence`): the full, lower-cased name a class `written` in
@@ -30,10 +30,22 @@ export function declaresEvidenceName(other: FileAnalysis | undefined, sep: strin
 /**
  * The files among `files` declaring the class a stated namespace path names (`ParamInfo.typePath`: `\League\Cup\Fixture`,
  * `Cup\Fixture`), read against `analysis` as `evidenceFullName` reads a written name: a namesake of another namespace
- * is never in the answer, so an empty one says no project class bears that path.
+ * is never in the answer, so an empty one says no project class bears that path. `line` says where it is written, for a
+ * file that opens several namespaces.
  */
-export function filesByTypePath(analysis: FileAnalysis, sep: string, typePath: string, files: readonly string[], analysisOf: (file: string) => FileAnalysis | undefined): string[] {
+export function filesByTypePath(analysis: FileAnalysis, sep: string, typePath: string, files: readonly string[], analysisOf: (file: string) => FileAnalysis | undefined, line = 0): string[] {
   const simple = typePath.slice(typePath.lastIndexOf(sep) + 1).toLowerCase();
-  const full = evidenceFullName(analysis, sep, typePath);
+  const full = evidenceFullName(analysis, sep, typePath, line);
   return files.filter((f) => declaresEvidenceName(analysisOf(f), sep, simple, full));
+}
+
+/**
+ * The package the declaration at `line` of `analysis` belongs to: the innermost of the file's `packageBlocks` holding
+ * the line, else the file's `packageName` ("" for none).
+ */
+export function packageAt(analysis: FileAnalysis | undefined, line: number | undefined): string {
+  if (!analysis) return "";
+  let best: PackageBlock | undefined;
+  if (line !== undefined) for (const b of analysis.packageBlocks ?? []) if (b.line <= line && line <= b.endLine && (!best || b.line >= best.line)) best = b;
+  return best?.name ?? analysis.packageName ?? "";
 }

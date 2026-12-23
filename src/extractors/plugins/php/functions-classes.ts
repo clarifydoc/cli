@@ -26,6 +26,9 @@ function typePathOf(n: Node): string | null {
 
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
 
+/** The nodes a supertype or trait is named by: `Club`, `\League\Club`, `namespace\Club`. */
+const SUPERTYPE_NAMES: ReadonlySet<string> = new Set(["name", "qualified_name", "relative_name"]);
+
 /**
  * PHP tree-sitter extractor.
  *
@@ -204,21 +207,30 @@ export class PhpExtractor extends FunctionClassExtractor {
     let extendsName: string | null = null;
     const impls: string[] = [];
     const mixins: NonNullable<ClassInfo["mixins"]> = [];
+    // The path a supertype is written through, by its simple name; one written through two paths states neither.
+    const paths = new Map<string, string | null>();
+    const own = this.classNamespace ? `\\${this.classNamespace}` : "";
+    const supertype = (written: string): string => {
+      const simple = written.replace(/.*\\/, "");
+      const path = written.replace(/^namespace(?=\\)/i, own);
+      paths.set(simple, paths.has(simple) && paths.get(simple) !== path ? null : path);
+      return simple;
+    };
 
     for (const c of node.children) {
       if (c.type === "base_clause") {
         // `class A extends B` — base_clause holds the parent name(s).
         for (const part of c.children) {
-          if (part.type === "name" || part.type === "qualified_name") {
-            extendsName = part.text.replace(/.*\\/, "");
+          if (SUPERTYPE_NAMES.has(part.type)) {
+            extendsName = supertype(part.text);
             break;
           }
         }
       } else if (c.type === "class_interface_clause") {
         // `class A implements I1, I2`
         for (const part of c.children) {
-          if (part.type === "name" || part.type === "qualified_name") {
-            impls.push(part.text.replace(/.*\\/, ""));
+          if (SUPERTYPE_NAMES.has(part.type)) {
+            impls.push(supertype(part.text));
           }
         }
       }
@@ -247,8 +259,8 @@ export class PhpExtractor extends FunctionClassExtractor {
           // recorded as supertypes the way Ruby records an `include`.
           const declared: string[] = [];
           for (const part of member.namedChildren) {
-            if (part.type !== "name" && part.type !== "qualified_name") continue;
-            const trait = part.text.replace(/.*\\/, "");
+            if (!SUPERTYPE_NAMES.has(part.type)) continue;
+            const trait = supertype(part.text);
             declared.push(trait);
             impls.push(trait);
             // A mixed-in trait is a member source the way `extends` is: the class's instances reach its methods.
@@ -285,10 +297,12 @@ export class PhpExtractor extends FunctionClassExtractor {
       ? proxyConstantValues(body ?? undefined)
       : undefined;
 
+    const supertypePaths = [...paths].filter((e): e is [string, string] => !!e[1]?.includes("\\"));
     return {
       name,
       extends: extendsName,
       implements: impls,
+      ...(supertypePaths.length > 0 ? { supertypePaths: Object.fromEntries(supertypePaths) } : {}),
       decorators: this.parseAttributes(node),
       methods,
       properties,
