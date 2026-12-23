@@ -4,7 +4,7 @@ import { scanFiles, type Scan } from "./scan-testkit.js";
 /**
  * A Scala `List(a, b)` argument is a `List`, so it fits `get(keys: List[K])` exactly and no longer ties with `get(key: K)`,
  * whose `K` the class leaves open. The overrides an anonymous instance in the companion writes are no candidates of a call on a
- * `Roster` (real-repo shape, names invented).
+ * `Roster`, which two classes implement too (real-repo shape, names invented).
  */
 describe("Scala overloads by a standard collection argument", () => {
   let scan: Scan;
@@ -25,6 +25,16 @@ object Roster {
     override def get(keys: List[K]): Map[K, V] = Map.empty
     override def get(key: K): Option[V] = None
   }
+}
+
+class LiveRoster[K, V](live: Map[K, V]) extends Roster[K, V] {
+  override def get(keys: List[K]): Map[K, V] = live.filter(e => keys.contains(e._1))
+  override def get(key: K): Option[V] = live.headOption.map(_._2)
+}
+
+class SavedRoster[K, V](saved: Map[K, V]) extends Roster[K, V] {
+  override def get(keys: List[K]): Map[K, V] = saved
+  override def get(key: K): Option[V] = saved.values.headOption
 }
 
 trait League {

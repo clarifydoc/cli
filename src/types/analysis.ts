@@ -1673,7 +1673,8 @@ export interface CallInfo {
    * The name is handed on, not invoked here: an argument (`register(onSave)`), a JSX
    * attribute value (`onClick={saveClub}`, `renderItem={CarTile}`), a value the function
    * returns (`return { save, latest: loadLatest }`, `return [state, refresh]`), a value of a
-   * dispatch map the scope declares (`const ACTIONS = { save: saveClub }`). The linker links it
+   * dispatch map the scope declares (`const ACTIONS = { save: saveClub }`), a method of an instance
+   * built in place (Scala `new Gate { def close() … }`, `"argument"`). The linker links it
    * as `relation: "passes"`, and only to a function, method or class it resolves without
    * guessing. Absent: the site calls it.
    */
@@ -2388,6 +2389,12 @@ export interface FunctionInfo {
    * (Scala).
    */
   localTo?: DeclarationSpan;
+  /**
+   * On a member of an anonymous instance: the types the instance is built from, as written and without type arguments
+   * (`new cup.Ledger[F] with Audited { def total() … }` → `["cup.Ledger", "Audited"]`). The linker fans the member such a type
+   * declares out onto this one, as onto an implementing class's.
+   */
+  instanceOf?: string[];
   /**
    * Declared in another function whose every mention of its name is a call that function's own body makes (`function
    * report() {} report();`): never stored, returned, handed on, assigned, or called from a callback that may itself be
@@ -5365,7 +5372,7 @@ export type SymbolLinkRelation =
    * A function, method or class handed on by name, not invoked at that line
    * (`register(onSave)`, `onClick={saveClub}`). Reach follows it — the handler runs
    * when the event fires —; call counts, arities, argument origins and sequence
-   * diagrams do not.
+   * diagrams do not (but for `SymbolLink.ownInstance`, in a sequence).
    */
   | "passes"
   /** A decorator, annotation or attribute applied to a class, method or function, from the decorated one to the definition it names. */
@@ -5410,6 +5417,12 @@ export interface SymbolLink {
   entry?: true;
   /** The call is a jump (`CallInfo.jump`: COBOL `GO TO`): control does not come back. The relation stays `calls`. */
   jump?: true;
+  /**
+   * With `relation: "passes"`: the target is a method of an instance the source builds in place
+   * (Scala `new Gate { def close() … }`), written in the source's own body. A sequence draws what it
+   * calls as the source's own, as it does for a lambda.
+   */
+  ownInstance?: true;
   /**
    * True for *navigational* edges that aid the trace view but are NOT real
    * dependencies — interface→implementation fan-out (an interface does not

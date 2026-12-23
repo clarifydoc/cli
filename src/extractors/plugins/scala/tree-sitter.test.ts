@@ -61,12 +61,14 @@ describe("Scala through tree-sitter", () => {
     expect(move).toMatchObject({ name: "injector.instanceOf[TransferApi].move", receiverType: "TransferApi" });
   });
 
-  it("lends an anonymous instance's method calls to the function building it, which never calls them by name", () => {
+  it("hands an anonymous instance's method on from the function building it; what the method calls is its own", () => {
     const fns = readScala("object Pitch {\n  def handler = new MatchHandler {\n    def onGoal(g: Goal) = Scoreboard.record(g)\n  }\n}\n").functions;
     expect(fns.map((f) => [f.name, f.calls.map((c) => c.name)])).toEqual([
-      ["handler", ["Scoreboard.record"]],
+      ["handler", ["onGoal"]],
       ["onGoal", ["Scoreboard.record"]],
     ]);
+    // The row names the `def` written there: its own name's span.
+    expect(fns[0]!.calls[0]).toMatchObject({ passed: "argument", line: 3, declaredAt: { line: 3, column: 8, endLine: 3, endColumn: 14 } });
   });
 
   it("names a placeholder lambda's call as the patterns do, and a method on a construction as the type's (real-repo FP)", () => {

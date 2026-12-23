@@ -270,10 +270,10 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => scan?.done());
 
-/** The links of one caller, as `call -> target:line confidence`. */
-function linksOf(file: string, caller: string): string[] {
+/** The links of one caller (of one relation), as `call -> target:line confidence`. */
+function linksOf(file: string, caller: string, relation?: SymbolLink["relation"]): string[] {
   return (scan.summary.symbolLinks ?? [])
-    .filter((l: SymbolLink) => l.sourceFile === `src/main/scala/league/${file}` && l.sourceSymbol === caller)
+    .filter((l: SymbolLink) => l.sourceFile === `src/main/scala/league/${file}` && l.sourceSymbol === caller && (!relation || l.relation === relation))
     .map((l) => `${l.callName} -> ${l.targetSymbol}:${l.targetLine} ${l.confidence}`);
 }
 
@@ -300,7 +300,9 @@ describe("Scala anonymous instances and member reads", () => {
 
   it("reaches an instance's member only from inside the instance, not from the rest of the method building it", () => {
     // `convert(name)` after the instance's body is the class's own method, no longer the instance's override.
-    expect(linksOf("Manager.scala", "Manager.sprints")).toEqual(["convert -> Manager.convert:4 EXTRACTED"]);
+    // The instance's own `convert` is only handed on.
+    expect(linksOf("Manager.scala", "Manager.sprints", "calls")).toEqual(["convert -> Manager.convert:4 EXTRACTED"]);
+    expect(linksOf("Manager.scala", "Manager.sprints", "passes")).toEqual(["convert -> Manager.sprints.convert:8 EXTRACTED", "validate -> Manager.sprints.validate:9 EXTRACTED"]);
   });
 
   it("reaches a one-line local def building an instance from the method around it", () => {
@@ -309,7 +311,7 @@ describe("Scala anonymous instances and member reads", () => {
   });
 
   it("keeps an annotated member and a constructor argument apart from the instance's body", () => {
-    const open = (caller: string) => linksOf("Kiosk.scala", caller).filter((l) => l.startsWith("open ->"));
+    const open = (caller: string) => linksOf("Kiosk.scala", caller, "calls").filter((l) => l.startsWith("open ->"));
     // `@inline def open` is still the instance's member: `open(k)` after the body is the class's own.
     expect(open("Kiosk.tiered")).toEqual(["open -> Kiosk.open:11 EXTRACTED"]);
     // `new Post(open(k)) {`: the argument sits before the body's `{`, so the class's own method is the one it calls.
@@ -335,7 +337,7 @@ describe("Scala anonymous instances and member reads", () => {
   it("never fans an interface out onto an anonymous instance's member of a class that inherits the method", () => {
     // `NightVault` inherits `Vault.close`; the `close` written in `latest` is the turnstile's.
     const fanned = (scan.summary.symbolLinks ?? []).filter((l: SymbolLink) => l.strategy === "interface-fanout" && l.callName === "close");
-    expect(fanned.map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`).filter((l) => l.includes("latest"))).toEqual([]);
+    expect(fanned.map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`).filter((l) => l.includes("latest"))).toEqual(["Turnstile.close -> NightVault.latest.close"]);
   });
 
   it("keeps a nested class's constructor fields off the object around it", async () => {

@@ -1,4 +1,5 @@
 import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
+import type { CallInfo } from "../../../types/analysis.js";
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
 import { callStep, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
@@ -7,6 +8,7 @@ import { scalaDiCallPatterns } from "./di.js";
 import { idStep } from "../shared/callee-names.js";
 import { extendsScalaTestStyle, scalaTestSpans } from "./scalatest.js";
 import { scalaCallArguments } from "./arg-kinds.js";
+import { handedMember } from "./getter-reads.js";
 
 /** How many calls deep a chain is named (the linker types each step through declared return types). */
 const CHAIN_DEPTH = 8;
@@ -22,10 +24,29 @@ export function loadScalaReader(): Promise<(source: string) => ParsedStructure> 
   return treeSitterReader("scala", readScalaTree);
 }
 
+/** What a function of the file runs: the calls in its own body, and what the instances it builds bring (`Lend`). */
+export interface FunctionCalls extends Lend {
+  calls: PatternCallName[];
+}
+
+/** What the members of the anonymous instances a function builds give it (`visit`). */
+interface Lend {
+  /** The function's name; a member of the same name cannot be told from it by its line. */
+  name?: string;
+  /** The members handed on with their instance, each a row of its own (`CallInfo.passed`). */
+  members: CallInfo[];
+  /** The calls of members that are no row (`visit`): written on a line another `def` starts on, or named as the builder is. */
+  lent: PatternCallName[];
+}
+
+const noCalls = (name?: string): FunctionCalls => ({ name, calls: [], members: [], lent: [] });
+
 interface Walk {
   text: string;
-  topLevel: PatternCallName[];
-  functions: Array<{ span: Omit<ParsedFunctionSpan, "calls">; calls: PatternCallName[] }>;
+  topLevel: FunctionCalls;
+  functions: Array<{ span: Omit<ParsedFunctionSpan, "calls"> } & FunctionCalls>;
+  /** The rows a `def` starts on, as the walk met them. */
+  defRows: Set<number>;
   /** A subtree the walk leaves out (a registration of a spec read as a function of its own). */
   skip?: (node: TSNode) => boolean;
   /** Whether the file imports ScalaTest: a class extending a style is a spec only then. */
@@ -52,8 +73,8 @@ interface Constructors {
 /**
  * Scala's functions and calls from a tree-sitter-scala tree. A function is a `def` — a member, a local one, an
  * extension method or a trait's abstract one — spanning its name's line to its body's end, and owns the calls in its
- * body except those of a `def` inside it; a lambda's calls are its owner's, and so are an anonymous instance's
- * methods' (`new Handler { def run() = … }`), which keep theirs too; a type's own body is no function's. A call has
+ * body except those of a `def` inside it; a lambda's calls are its owner's; an anonymous instance's method
+ * (`new Handler { def run() = … }`) owns its calls and is handed on by the function building the instance; a type's own body is no function's. A call has
  * an argument list in parentheses or a block (`Action.async { implicit request => … }`); a parameterless
  * member (`.toList`) and an infix call (`list map f`) are none, as the patterns read them; a constructor pattern
  * (`case Goal(minute) =>`) calls its extractor, and is named by its type. A call is named by the
@@ -66,43 +87,61 @@ interface Constructors {
  * written over several lines are read whole.
  */
 export function readScalaTree(root: TSNode, text: string): ParsedStructure {
-  const topLevel: PatternCallName[] = [];
-  const walk: Walk = { text, topLevel, functions: [], scalaTest: text.includes("org.scalatest") };
+  const topLevel = noCalls();
+  const walk: Walk = { text, topLevel, functions: [], defRows: new Set(), scalaTest: text.includes("org.scalatest") };
   visit(root, topLevel, walk);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   return {
-    functions: walk.functions.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls, undefined, true, true) })),
-    topLevelCalls: recordPatternCalls(topLevel, undefined, true, true),
+    functions: walk.functions.map((fn) => ({ ...fn.span, calls: recordFunction(fn) })),
+    topLevelCalls: recordFunction(topLevel),
     syntaxErrors: countSyntaxErrors(root),
   };
 }
 
 /**
- * `lend`: the calls of the function that builds an anonymous instance (`new ToHandler[…] { def toHandler(…) = … }`),
- * to which that instance's methods lend theirs. They run later, as a lambda does, and nothing links the builder to
- * them by name, so the builder's path to what they call would be lost; a local `def` is called by name and lends
- * nothing.
+ * A function's call rows: its own calls first, so a name it calls itself keeps its own place, then the lent ones it does
+ * not call, then the members handed on. The rows stay the recorder's own array, which holds the noise calls back.
  */
-function visit(node: TSNode, owner: PatternCallName[] | null, walk: Walk, lend: PatternCallName[] | null = null): void {
+function recordFunction({ calls, members, lent }: FunctionCalls): CallInfo[] {
+  const own = new Set(calls.map((c) => c.name));
+  const rows = recordPatternCalls([...calls, ...lent.filter((c) => !own.has(c.name))], undefined, true, true);
+  rows.push(...members);
+  return rows;
+}
+
+/**
+ * `lend`: the function that builds an anonymous instance (`new ToHandler[…] { def toHandler(…) = … }`), for that
+ * instance's methods. They run later, on whoever holds the instance, and nothing calls them by name there, so the builder
+ * hands each one on (`passed`): what a method calls is the method's alone, and the builder reaches it one hop further. A
+ * method written on a line another `def` starts on (`def gate = new Gate { def close() = lock() }`) cannot be told apart
+ * by its line, nor can one named as the builder is, so it lends its calls to the builder instead. A local `def` is called by name and gives neither.
+ */
+function visit(node: TSNode, owner: FunctionCalls | null, walk: Walk, lend: Lend | null = null): void {
   for (let i = 0; i < node.namedChildCount; i++) visitNode(node.namedChild(i)!, owner, walk, lend);
 }
 
-function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, lend: PatternCallName[] | null = null): void {
+function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lend: Lend | null = null): void {
   if (walk.skip?.(node)) return;
   if (FUNCTIONS.has(node.type)) {
     const name = node.childForFieldName("name");
-    const calls: PatternCallName[] = [];
-    if (name && /^[A-Za-z_]\w*$/.test(name.text)) {
-      walk.functions.push({ span: { name: name.text, line: name.startPosition.row + 1, endLine: codeEndRow(node) + 1 }, calls });
-    }
+    const own = noCalls(name?.text);
+    const at = (name ?? node).startPosition;
+    const alone = !walk.defRows.has(at.row);
+    walk.defRows.add(at.row);
+    const listed = name !== null && /^[A-Za-z_]\w*$/.test(name.text);
+    if (listed) walk.functions.push({ span: { name: name.text, line: at.row + 1, endLine: codeEndRow(node) + 1 }, ...own });
     const body = node.childForFieldName("body");
     const enclosing = walk.constructorOf;
     const cls = name?.text === "this" ? walk.className : null;
     walk.constructorOf = cls ? { ...cls, secondaries: [...cls.secondaries] } : null;
-    if (body) visitNode(body, calls, walk);
+    if (body) visitNode(body, own, walk);
     walk.constructorOf = enclosing;
     if (cls) cls.secondaries.push(arityOf(node.childForFieldName("parameters")));
-    if (lend) lend.push(...calls);
+    if (lend && listed && alone && name.text !== lend.name) lend.members.push(handedMember(name.text, at.row + 1, at.column));
+    else if (lend) {
+      lend.lent.push(...own.calls, ...own.lent);
+      lend.members.push(...own.members);
+    }
     return;
   }
   if (TYPES.has(node.type)) {
@@ -117,19 +156,18 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk, le
   }
   if (owner && node.type === "call_expression") {
     const named = walk.constructorOf ? delegationName(node, walk.constructorOf) ?? callName(node, walk.text) : callName(node, walk.text);
-    if (named) owner.push(named);
+    if (named) owner.calls.push(named);
   } else if (owner && node.type === "case_class_pattern") {
     // `case Goal(minute) =>` calls the extractor `Goal.unapply`: a use of the case class, as the patterns read `Goal(`.
     const type = node.childForFieldName("type");
     if (type) {
       const names = type.text.split(".");
       const leaf = names.at(-1)!;
-      owner.push({ name: names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column });
+      owner.calls.push({ name: names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column });
     }
   } else if (owner && node.type === "instance_expression") {
     const named = constructionName(node);
-    if (named) owner.push(named);
-    // The members of `new X { … }` lend their calls to the function building it.
+    if (named) owner.calls.push(named);
     visit(node, owner, walk, owner === walk.topLevel ? null : owner);
     return;
   }
@@ -259,8 +297,8 @@ function readSpec(cls: TSNode, walk: Walk): void {
   const name = cls.childForFieldName("name")?.text;
   if (!name) return;
   walk.functions.push(...scalaTestSpans(cls, name, (block, skip) => {
-    const calls: PatternCallName[] = [];
-    visitNode(block, calls, { text: walk.text, topLevel: [], functions: [], scalaTest: false, skip });
+    const calls = noCalls();
+    visitNode(block, calls, { text: walk.text, topLevel: noCalls(), functions: [], defRows: new Set(), scalaTest: false, skip });
     return calls;
   }));
 }

@@ -150,6 +150,8 @@ export interface NormSymbolLink {
   inGetter?: "computed" | "watch";
   /** `SymbolLink.navigational`: a trace-only edge (interface fan-out, C++ header ↔ definition), no dependency. */
   navigational?: true;
+  /** `SymbolLink.ownInstance`. */
+  ownInstance?: true;
 }
 
 /** Normalized FileComplexityInfo — filePath → file element; each function → a function element. */
@@ -834,6 +836,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
     if (l.decorator !== undefined) out.decorator = l.decorator;
     if (l.jump) out.jump = true;
     if (l.navigational) out.navigational = true;
+    if (l.ownInstance) out.ownInstance = true;
     if (usage) out.viaUsage = usage.map((u) => u.map((v, i) => (i % 2 === 0 ? remap[v]! : v)) as [number, number, ...number[]]);
     return out;
   });
@@ -1040,6 +1043,7 @@ export function denormalizeProject(obj: unknown): ProjectAnalysis {
     if (nl.decorator !== undefined) out.decorator = nl.decorator;
     if (nl.jump) out.jump = true;
     if (nl.navigational) out.navigational = true;
+    if (nl.ownInstance) out.ownInstance = true;
     if (nl.viaUsage) out.viaUsage = nl.viaUsage.map((u) => usageSiteOf(u, (i) => fileOf(elements, i)));
     return out;
   });

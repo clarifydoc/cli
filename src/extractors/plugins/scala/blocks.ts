@@ -60,8 +60,17 @@ function scalaBlockEnd(code: string[], i: number): number {
   return end;
 }
 
+/** `def convert`, `def this`: the keyword and the name a definition declares. */
+const DEF_HEAD = /(?<![\w$.])def[ \t]+[A-Za-z_]\w*/g;
+
+/**
+ * A line with each `def name` blanked (same columns): a definition inside a body (a local one, an instance's member) is no
+ * call of its name. A `;` stays in its place, so a modifier before it (`override def close(`) is not read as the callee.
+ */
+const withoutDefHeads = (line: string): string => (line.includes("def") ? line.replace(DEF_HEAD, (head) => `;${" ".repeat(head.length - 1)}`) : line);
+
 /**
  * Block ends counted the way Scala nests — braces or indentation — over code
- * only, and the call scan's lines with `"""` strings and comments blanked.
+ * only, and the call scan's lines with `"""` strings, comments and the heads of definitions blanked.
  */
-export const SCALA_CODE = braceCodeHooks(SCALA_LEXICON, undefined, scalaBlockEnd);
+export const SCALA_CODE = braceCodeHooks(SCALA_LEXICON, withoutDefHeads, scalaBlockEnd);

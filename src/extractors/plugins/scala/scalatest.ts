@@ -1,6 +1,5 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { ParsedFunctionSpan } from "../../../types/language-plugin.js";
-import type { PatternCallName } from "../shared/antlr-calls.js";
 import { unquoteTitle } from "../shared/test-title.js";
 
 /**
@@ -90,24 +89,21 @@ export function extendsScalaTestStyle(cls: TSNode): boolean {
   });
 }
 
-/** One registration as a function span, with the calls of its own block. */
-export interface ScalaTestSpan {
-  span: Omit<ParsedFunctionSpan, "calls">;
-  calls: PatternCallName[];
-}
+/** One registration as a function span, with what `read` collected in its own block. */
+export type ScalaTestSpan<C> = { span: Omit<ParsedFunctionSpan, "calls"> } & C;
 
 /**
  * The function spans of a spec class's registrations, at any nesting, each with the calls of its own block (`read` collects them,
  * leaving out the registrations below — `isRegistration` — which are spans of their own). Each span's `testCase` names the suite path from the class.
  */
-export function scalaTestSpans(
+export function scalaTestSpans<C>(
   cls: TSNode,
   className: string,
-  read: (block: TSNode, skip: (n: TSNode) => boolean) => PatternCallName[],
-): ScalaTestSpan[] {
+  read: (block: TSNode, skip: (n: TSNode) => boolean) => C,
+): Array<ScalaTestSpan<C>> {
   const body = cls.namedChildren.find((c) => c.type === "template_body");
   if (!body) return [];
-  const out: ScalaTestSpan[] = [];
+  const out: Array<ScalaTestSpan<C>> = [];
   const isRegistration = (n: TSNode): boolean => scalaTestBlock(n, "it") !== null;
   const visit = (parent: TSNode, titles: string[]): void => {
     let subject: string | undefined;
@@ -130,7 +126,7 @@ export function scalaTestSpans(
           owner: className,
           testCase: { title: found.title, path: [className, ...titles], kind: found.kind },
         },
-        calls: read(found.block, isRegistration),
+        ...read(found.block, isRegistration),
       });
     }
   };

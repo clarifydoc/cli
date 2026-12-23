@@ -845,6 +845,9 @@ export function buildSymbolLinks(
     }
   }
 
+  const instances = anonymousInstances(analyses, ctx);
+  links.push(...instances.fanout);
+
   // Phase B: Reverse reference scanning — find which files import each exported symbol
   const reverseLinks = buildReverseReferenceLinks(analyses, ctx, symbolIndex);
   links.push(...reverseLinks);
@@ -854,6 +857,7 @@ export function buildSymbolLinks(
   // the dedupe below: `score("a", 1)` and `score(new Object(), "t")` from one
   // method reach two bodies, and stay two links.
   const overloaded = pickOverloads(links, analyses, ctx.analysisAt, ctx);
+  linkInstanceMembers(links, instances, overloaded, ctx);
   for (const l of overloaded) markOverloadLink(l);
   dropUnfitSelfCalls(links, ctx.analysisAt, ctx);
 
@@ -956,6 +960,8 @@ export function buildSymbolLinks(
     const id = entry.ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
     // Overloads the ids do not tell apart are one caller.
     if (id === link.sourceSymbol) return undefined;
+    // The members of two anonymous instances are no overloads: what each calls, however sure, is its own.
+    if (declarations.some((d) => d.localTo && d.line <= link.sourceLine && link.sourceLine <= d.endLine)) return { id, row: "own" };
     const first = declarations[0]!;
     const parts = classPartsNamed(ctx, link.sourceFile).get(link.sourceSymbol.slice(0, -first.name.length - 1)) ?? [];
     const owner = parts.find((c) => c.methods.includes(first));
@@ -1013,11 +1019,13 @@ export function buildSymbolLinks(
     const fileTwin = callerTwin(link);
     // A column says which function of the name on the line; it is no part of the key where the line starts only one.
     if (link.targetColumn !== undefined && link.targetFile === link.sourceFile && !(twinCallers.get(link.targetFile)?.functionsAt(link.targetSymbol, link.targetLine).length! > 1)) delete link.targetColumn;
-    const held = fileTwin ? { id: fileTwin, row: "own" as const } : overloadCaller(link);
+    // A trait's method and the member of an instance its companion builds spell one name: the fan-out between them is no recursion.
+    const ontoNamesake = link.strategy === "interface-fanout" && link.declared && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol;
+    const held = fileTwin ? { id: fileTwin, row: "own" as const } : ontoNamesake ? { id: `${link.sourceSymbol}@${link.sourceLine}`, row: "own" as const } : overloadCaller(link);
     const pinned = overloaded.has(link) || twinTarget(link);
     const callKey = callKeyOf(link, pinned);
     rows.push({ link, pinned, callKey, held });
-    if (!fileTwin && held?.row === "own") ownRows.add(callKey).add(`${callKey}^${held.id}`);
+    if (!fileTwin && !ontoNamesake && held?.row === "own") ownRows.add(callKey).add(`${callKey}^${held.id}`);
   }
   for (const { link, pinned, callKey, held } of rows) {
     const twin = held?.row === "own" ? held.id : "";
@@ -7291,6 +7299,8 @@ interface NestedScopes {
   callsByLeaf?: Map<string, Array<{ fn: FunctionInfo; call: CallInfo; skip: number }>>;
   /** What a helper's declaring chain hands down (`handsDown`), per helper and called name. */
   handsDownReach?: Map<ScopeNode, Map<string, HandedReach>>;
+  /** The members of anonymous instances (`FunctionInfo.localTo` on a method) by their own name, built on first use. */
+  instanceMembers?: Map<string, ScopeNode[]>;
   /** Built on the first `spanningNodes` query. */
   index?: { order: Map<ScopeNode, number>; levels: Map<ScopeNode | null, { sorted: ScopeNode[]; maxEnd: number[] }> };
 }
@@ -7642,8 +7652,22 @@ function declaredFunction(ctx: LinkContext, analysis: FileAnalysis, name: string
   for (const n of byName.get(name) ?? []) {
     if (spanHolds(span, { line: n.line, column: n.fn.column }) && (!first || n.line < first.line || (n.line === first.line && (n.fn.column ?? 0) < (first.fn.column ?? 0)))) first = n;
   }
+  // A member of an anonymous instance (`FunctionInfo.localTo` on a method) handed on where it is written.
+  first ??= instanceMembersNamed(ctx, analysis, name).find((n) => spanHolds(span, { line: n.line, column: n.fn.column }));
   const holder = first?.parent ? { line: first.parent.line, column: first.parent.fn.column } : first?.fn.localTo;
   return holder && spanHolds(span, holder) ? undefined : first;
+}
+
+function instanceMembersNamed(ctx: LinkContext, analysis: FileAnalysis, name: string): readonly ScopeNode[] {
+  const scopes = nestedScopesOf(ctx, analysis);
+  if (!scopes) return [];
+  if (!scopes.instanceMembers) {
+    scopes.instanceMembers = new Map();
+    for (const n of scopes.nodes) {
+      if (n.fn.localTo) (scopes.instanceMembers.get(n.fn.name) ?? scopes.instanceMembers.set(n.fn.name, []).get(n.fn.name)!).push(n);
+    }
+  }
+  return scopes.instanceMembers.get(name) ?? [];
 }
 
 /**
@@ -7663,10 +7687,10 @@ function nestedDefinition(
   analysis: FileAnalysis,
   sourceSymbol: string,
   call: CallInfo,
-): { node: ScopeNode; confidence: Confidence } | null | undefined {
+): { node: ScopeNode; confidence: Confidence; stated?: true } | null | undefined {
   // The plugin read the scopes themselves: the function written there is the one, whatever the spans of its namesakes say.
   const stated = call.declaredAt && declaredFunction(ctx, analysis, call.name, call.declaredAt);
-  if (stated) return { node: stated, confidence: "EXTRACTED" };
+  if (stated) return { node: stated, confidence: "EXTRACTED", stated: true };
   const scopes = nestedScopesOf(ctx, analysis);
   // A function value bound by a block (`FunctionInfo.blockScope`) is read only from inside that block.
   const named = scopes?.functionsByName.get(call.name);
@@ -10989,7 +11013,7 @@ function resolveCallToDefinitionBody(
     if (local) return mkLink(sourceFile, local.name, local.line, "EXTRACTED", "direct");
     if (local === null) return null;
   }
-  if (nested) return nestedLink(nested.node, nested.confidence);
+  if (nested) return nested.stated ? { ...nestedLink(nested.node, nested.confidence), declared: true } : nestedLink(nested.node, nested.confidence);
   // A variable the caller binds itself (`sprint = len`, `for sprint in …`) is called, not a function.
   if (call.boundLocally && !isQualified && !reference) return null;
 
@@ -20600,6 +20624,147 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
       }
     }
   }
+}
+
+/** The anonymous instances of a project (`FunctionInfo.instanceOf`), as the links onto their members need them. */
+interface AnonymousInstances {
+  /** An interface's method onto the members answering it. */
+  fanout: SymbolLink[];
+  /** The one body an interface's method has, by the method (`memberKey` and its line): a member of the only instance, where no class implements the interface. */
+  loneBody: Map<string, LoneBody>;
+  /** Every member of an instance, by `memberKey` and its line. */
+  members: ReadonlySet<string>;
+}
+
+interface LoneBody {
+  file: string;
+  symbol: string;
+  member: FunctionInfo;
+  /** A test builds or implements the interface too: what a test's own call runs is open. */
+  testHasOwn: boolean;
+}
+
+const methodKey = (file: string, symbol: string, line: number): string => `${memberKey(file, symbol)}\0${line}`;
+
+/**
+ * An interface's method onto the members of the anonymous instances built from it (`new Ledger { def total() … }`,
+ * `FunctionInfo.instanceOf`) or from an interface extending it, as onto an implementing class's. Where either side declares
+ * the name more than once, a member answers the requirement whose parameters it states; a test's instance answers no
+ * production interface.
+ */
+function anonymousInstances(analyses: readonly FileAnalysis[], ctx: LinkContext): AnonymousInstances {
+  const fanout: SymbolLink[] = [];
+  const loneBody = new Map<string, LoneBody>();
+  const members = new Set<string>();
+  interface Instance { analysis: FileAnalysis; className: string; members: FunctionInfo[] }
+  const builtFrom = new Map<string, Instance[]>();
+  for (const a of analyses) {
+    const inFile = new Map<string, Instance>();
+    for (const cls of a.classes) {
+      for (const m of cls.methods) {
+        if (!m.instanceOf || !m.localTo) continue;
+        members.add(methodKey(a.filePath, `${cls.name}.${m.name}`, m.line));
+        const at = `${cls.name}\0${m.localTo.line}:${m.localTo.column}`;
+        const known = inFile.get(at);
+        if (known) {
+          known.members.push(m);
+          continue;
+        }
+        const instance: Instance = { analysis: a, className: cls.name, members: [m] };
+        inFile.set(at, instance);
+        for (const written of m.instanceOf) {
+          const type = instanceType(ctx, a, written);
+          if (!type) continue;
+          const key = memberKey(type.file, type.name);
+          (builtFrom.get(key) ?? builtFrom.set(key, []).get(key)!).push(instance);
+        }
+      }
+    }
+  }
+  if (builtFrom.size === 0) return { fanout, loneBody, members };
+  for (const info of ctx.interfaceImplMap.values()) {
+    const family = interfaceFamily(info);
+    const built = new Set(family.flatMap((f) => builtFrom.get(memberKey(f.interfaceFile, f.interfaceName)) ?? []));
+    const iface = built.size > 0 ? info.declaration : undefined;
+    if (!iface) continue;
+    const inTest = testFileAt(ctx, info.interfaceFile);
+    const answering = [...built].filter((x) => inTest || !testFileAt(ctx, x.analysis.filePath));
+    const classes = family.flatMap((f) => f.impls);
+    const alone = answering.length === 1 && !classes.some((c) => inTest || !testFileAt(ctx, c.classFile));
+    const testHasOwn = answering.length < built.size || classes.length > 0;
+    for (const { analysis: a, className, members: own } of answering) {
+      const calls = pluginFor(a.language)?.calls;
+      const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
+      for (const m of own) {
+        const named = iface.methods.filter((x) => x.name === m.name && !x.localTo);
+        const overloaded = named.length > 1 || own.some((x) => x !== m && x.name === m.name);
+        for (const requirement of named) {
+          if (overloaded && !statesParametersOf(requirement, m, typeKey, !!manifestFor(a.language)?.bindingLabels)) continue;
+          const symbol = `${info.interfaceName}.${m.name}`;
+          const target = { file: a.filePath, symbol: `${className}.${m.name}` };
+          fanout.push({
+            sourceFile: info.interfaceFile, sourceSymbol: symbol, sourceLine: requirement.line, callName: m.name,
+            targetFile: target.file, targetSymbol: target.symbol, targetLine: m.line,
+            confidence: "INFERRED", strategy: "interface-fanout", relation: "implements", navigational: true, declared: true,
+          });
+          // A requirement that calls something has a body of its own, which a call may run too.
+          if (alone && requirement.calls.length === 0) loneBody.set(methodKey(info.interfaceFile, symbol, requirement.line), { ...target, member: m, testHasOwn });
+        }
+      }
+    }
+  }
+  return { fanout, loneBody, members };
+}
+
+/**
+ * The project type an anonymous instance is built from, as `FunctionInfo.instanceOf` writes it: through a package
+ * (`new org.track.Relay { … }`) or a type (`new Track.Relay { … }`), the class declared there or none, never a namesake.
+ */
+function instanceType(ctx: LinkContext, analysis: FileAnalysis, written: string): { name: string; file: string } | null {
+  const path = written.split(".");
+  const name = path[path.length - 1]!;
+  const projectId = ctx.projectOf.get(analysis.filePath) ?? "root";
+  let file: string | null;
+  if (path.length === 1) file = locateClass(ctx, name, analysis.filePath, projectId);
+  else {
+    file = /^[A-Z]/.test(path[0]!) ? locateClass(ctx, path[0]!, analysis.filePath, projectId) : packagePathOwner(ctx, analysis, path)?.file ?? null;
+    if (file && !ctx.classAt.has(memberKey(file, name))) return null;
+  }
+  return file ? { name, file } : null;
+}
+
+/**
+ * Once each call rests on its overload: a call on an interface's method with one body in the project, an anonymous
+ * instance's member (`AnonymousInstances.loneBody`), runs that member. It is re-aimed there (`interface-redirect`), keeping
+ * a `reference` edge to the method, as a call through an interface with one implementing class is; never a call the
+ * instance itself makes, whose receiver is another value of the interface (a decorator's `inner.close()`). And a member its
+ * builder hands on is marked as part of the builder's own text (`SymbolLink.ownInstance`).
+ */
+function linkInstanceMembers(links: SymbolLink[], { loneBody, members }: AnonymousInstances, overloaded: Set<SymbolLink>, ctx: LinkContext): void {
+  if (members.size === 0) return;
+  const references: SymbolLink[] = [];
+  for (const l of links) {
+    if (l.navigational) continue;
+    const key = methodKey(l.targetFile, l.targetSymbol, l.targetLine);
+    if (l.relation === "passes") {
+      if (l.declared && l.sourceFile === l.targetFile && members.has(key)) l.ownInstance = true;
+      continue;
+    }
+    const body = l.relation && l.relation !== "calls" ? undefined : loneBody.get(key);
+    if (!body || (body.testHasOwn && testFileAt(ctx, l.sourceFile))) continue;
+    const span = body.member.localTo!;
+    if (l.sourceFile === body.file && span.line <= l.sourceLine && l.sourceLine <= span.endLine) continue;
+    const reference: SymbolLink = { ...l, strategy: "injection", relation: "reference" };
+    references.push(reference);
+    Object.assign(l, {
+      targetFile: body.file, targetSymbol: body.symbol, targetLine: body.member.line,
+      confidence: l.confidence === "AMBIGUOUS" ? "AMBIGUOUS" : "INFERRED",
+      strategy: "interface-redirect", relation: relationForStrategy("interface-redirect"), declared: true,
+    });
+    // The trait's method and the member may spell one name in one file: their lines tell the two rows apart.
+    overloaded.add(l).add(reference);
+  }
+  for (const r of references) links.push(r);
 }
 
 /**

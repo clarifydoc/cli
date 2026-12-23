@@ -1,6 +1,7 @@
-import type { CallInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
+import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import { closeOf } from "../shared/code-lines.js";
 import { escapeRegex } from "../shared/path-utils.js";
+import { bindersAround, captureTypes, type Binders, type CodeView } from "./enclosing-binders.js";
 
 /**
  * A parameterless `def` (`def total: Int`, `def name = "x"`) is called without parentheses — `club.total`, a bare
@@ -15,23 +16,25 @@ import { escapeRegex } from "../shared/path-utils.js";
  */
 export function addScalaGetterReads(lines: readonly string[], analysis: FileAnalysis): void {
   const code = codeView(lines);
-  const owned: Array<{ fn: FunctionInfo; fields: ReadonlySet<string> }> = [];
+  const owned: Array<{ fn: FunctionInfo; fields: ReadonlySet<string>; owner?: ClassInfo }> = [];
   const none: ReadonlySet<string> = new Set();
   for (const fn of analysis.functions) owned.push({ fn, fields: none });
   for (const cls of analysis.classes) {
     const fields = new Set(cls.properties.map((p) => p.name));
-    for (const m of cls.methods) owned.push({ fn: m, fields });
+    for (const m of cls.methods) owned.push({ fn: m, fields, owner: cls });
   }
   for (const { fn } of owned) if (fn.line > 0 && isParameterless(code.lines[fn.line - 1] ?? "", fn.name)) fn.getter = true;
   const starts = lineStarts(code);
   const instances = anonymousInstances(code, starts);
   if (instances.length > 0) scopeInstanceMembers(analysis, code, starts, instances);
   const valued = instances.filter((x) => x.values.size > 0);
-  const boundAround = bindersAround(code, starts, owned.map((o) => o.fn));
+  const around = bindersAround(code, starts, owned.map((o) => o.fn));
+  if (instances.length > 0) handOnMembers(analysis, code, around);
+  const methodsAt = new Map(analysis.classes.flatMap((c) => c.methods).map((m) => [`${m.line}\u0000${m.name}`, m]));
   for (const { fn, fields: classFields } of owned) {
     const fields = valued.length > 0 ? withInstanceFields(code, starts, valued, fn, classFields) : classFields;
     if (fn.name === "<setup>" || fn.line < 1 || fn.synthetic) continue;
-    const slice = code.lines.slice(fn.line - 1, fn.endLine).join("\n");
+    const slice = withoutHandedMembers(code, fn, methodsAt).join("\n");
     const start = bodyStart(slice, fn.name);
     if (start < 0) continue;
     const text = slice.slice(start);
@@ -66,11 +69,13 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
         found.push({ name: `${head}${steps.slice(0, n).map((s) => `.${s.name}${s.called ? "()" : ""}`).join("")}`, at });
       }
     }
+    const declared = parameterLists(text);
     for (const m of text.matchAll(BARE_READ)) {
       const name = m[1]!;
-      if (KEYWORDS.has(name) || own.has(name) || fields.has(name) || boundAround(fn, name)) continue;
+      if (KEYWORDS.has(name) || own.has(name) || fields.has(name) || around.binding(fn, name)) continue;
       const before = text.slice(0, m.index!);
       if (!isRead(text, m.index! + name.length, before)) continue;
+      if (/^[ \t]*:(?!:)/.test(text.slice(m.index! + name.length, m.index! + name.length + 40)) && declared.some(([open, close]) => open < m.index! && m.index! < close)) continue;
       // `xs map f`, `repo.find(1) foreach g`: an infix call, the name sits between two operands.
       if (/[\w)\]}]\s+$/.test(before) && !/\b(?:return|yield|if|else|case|match|throw|new|then|do|with|extends|in|val|var|def)\s+$/.test(before) && isInfixOperand(text, m.index! + name.length)) continue;
       found.push({ name, at: m.index! });
@@ -85,124 +90,72 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
       fn.calls.push(call);
     }
   }
+  for (const { fn, owner } of owned) captureTypes(fn, owner, around, valued.length > 0 ? withInstanceFields(code, starts, valued, fn, none) : none);
 }
 
 /**
- * Whether a function written around `fn` binds `name` where `fn` stands, as a parameter, a value, a lambda's parameter, a
- * pattern or a generator (`.map(squad => new Bench { def size = squad.count })`): inside `fn` the bare name is that value,
- * no getter of the class. A binder whose scope closed above `fn` (`rows.map(name => name.trim)`) binds nothing there.
- * Each enclosing function's binders are read once, and each one's scope once.
+ * States each member of an anonymous instance (`scopeInstanceMembers`) on the function building it as a name handed on
+ * (`handedMember`), where the front end did not: the patterns, which read a file the grammar refuses, see no instance. As
+ * the parser does, it leaves out a member whose line cannot tell it from another `def`.
  */
-function bindersAround(code: CodeView, starts: readonly number[], fns: readonly FunctionInfo[]): (fn: FunctionInfo, name: string) => boolean {
-  const around = new Map<FunctionInfo, FunctionInfo>();
-  const open: FunctionInfo[] = [];
-  for (const fn of fns.filter((f) => f.line > 0 && f.name !== "<setup>" && !f.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine)) {
-    while (open.length > 0 && open[open.length - 1]!.endLine < fn.endLine) open.pop();
-    const outer = open[open.length - 1];
-    if (outer && outer.line < fn.line) around.set(fn, outer);
-    open.push(fn);
+function handOnMembers(analysis: FileAnalysis, code: CodeView, around: Binders): void {
+  for (const cls of analysis.classes) {
+    for (const fn of cls.methods) {
+      const builder = fn.localTo && around.outer(fn);
+      if (!builder || builder.name === fn.name || fn.localTo!.line < builder.line) continue;
+      if (builder.calls.some((c) => c.passed && c.line === fn.line && c.name === fn.name)) continue;
+      const first = /(?<![\w$.])def[ \t]+(\w+)/.exec(code.lines[fn.line - 1]!);
+      if (first?.[1] === fn.name) builder.calls.push(handedMember(fn.name, fn.line, first.index + first[0].length - fn.name.length));
+    }
   }
-  let text: string | undefined;
-  const binders = new Map<FunctionInfo, Map<string, Binder[]>>();
-  const bindersOf = (fn: FunctionInfo): Map<string, Binder[]> => {
-    let byName = binders.get(fn);
-    if (byName) return byName;
-    binders.set(fn, (byName = new Map()));
-    for (let line = fn.line; line <= Math.min(fn.endLine, code.lines.length); line++) {
-      for (const m of code.lines[line - 1]!.matchAll(BINDING_MARK)) {
-        const at = starts[line - 1]! + m.index!;
-        const kind = m[1] ? "value" : m[0] === "<-" ? "generator" : "lambda";
-        for (const name of m[1] ? [m[1]] : boundNames(code.lines[line - 1]!.slice(Math.max(0, m.index! - MAX_PATTERN), m.index!))) {
-          const same = byName.get(name);
-          if (same) same.push({ at, kind });
-          else byName.set(name, [{ at, kind }]);
-        }
-      }
-    }
-    return byName;
-  };
-  return (fn, name) => {
-    const at = starts[fn.line - 1]!;
-    for (let outer = around.get(fn); outer; outer = around.get(outer)) {
-      if (outer.params.some((p) => p.name === name)) return true;
-      for (const binder of bindersOf(outer).get(name) ?? []) {
-        if (binder.at >= at) break;
-        const limit = starts[outer.endLine] ?? Infinity;
-        if ((binder.end ??= scopeEnd((text ??= code.lines.join("\n")), binder, limit)) > at) return true;
-      }
-    }
-    return false;
-  };
-}
-
-/** One place a name is bound: the offset of its `val`, `=>` or `<-`, and where its scope ends once asked for. */
-interface Binder {
-  at: number;
-  kind: "value" | "lambda" | "generator";
-  end?: number;
-}
-
-/** What binds names on a line: `val squad`, `… =>`, `… <-`. */
-const BINDING_MARK = /\b(?:val|var)\s+([A-Za-z_]\w*)|=>|<-/g;
-
-/** How far before its arrow a pattern or a parameter list is read (characters). */
-const MAX_PATTERN = 300;
-
-/** The names the pattern or the parameters ending `before` an arrow bind: `squad`, `(a, b: Int)`, `case Some(squad) if …`. */
-function boundNames(before: string): string[] {
-  const clause = before.lastIndexOf("case ");
-  const list = /\(([^()]*)\)\s*$/.exec(before);
-  const written = clause >= 0 && !before.includes("=>", clause) ? before.slice(clause + 5).split(/\sif\s/, 1)[0]!
-    : list ? list[1]!
-    : /[A-Za-z_]\w*\s*$/.exec(before)?.[0] ?? "";
-  return [...written.matchAll(/(?<![\w$.])([a-z_]\w*)(?![\w$.(])/g)].map((m) => m[1]!);
 }
 
 /**
- * The offset a binder's scope ends at, at most `limit`: a value's and a block's or argument's lambda with the bracket around
- * it, a `case` clause's with the next clause, a generator's with the body of its comprehension.
+ * The row of an anonymous instance's member on the function building the instance, which hands it on (`CallInfo.passed`): it
+ * runs later, on whoever holds the instance. The name binds the `def` written there (`declaredAt`: the name's own place).
  */
-function scopeEnd(text: string, binder: Binder, limit: number): number {
-  if (binder.kind !== "generator") return closingFrom(text, binder.at, limit, binder.kind === "lambda" ? (k) => clauseAt(text, k) : undefined);
-  // Past the generators' own bracket, `yield`, then the body: one expression.
-  let k = closingFrom(text, binder.at, limit) + 1;
-  while (k < limit && /\s/.test(text[k] ?? "x")) k++;
-  if (text.startsWith("yield", k)) k += 5;
-  while (k < limit && /\s/.test(text[k] ?? "x")) k++;
-  return closingFrom(text, k, limit, (at) => text[at] === "\n" && !/^\s*\./.test(text.slice(at, at + 200)));
+export function handedMember(name: string, line: number, column: number): CallInfo {
+  return { name, kind: "internal", target: null, line, column, passed: "argument", declaredAt: { line, column, endLine: line, endColumn: column + name.length } };
 }
 
-/** Whether a `case` clause starts at `k`. */
-function clauseAt(text: string, k: number): boolean {
-  return text[k] === "c" && text.startsWith("case ", k) && /\s/.test(text[k - 1] ?? "");
-}
-
-/** The offset of the bracket closing around `at`, or of the first place beside it (in no bracket opened since) that `stops` the walk, at most `limit`. */
-function closingFrom(text: string, at: number, limit: number, stops?: (k: number) => boolean): number {
-  let depth = 0;
-  for (let k = at; k < limit && k < text.length; k++) {
-    const c = text[k]!;
-    if (c === "{" || c === "(" || c === "[") depth++;
-    else if (c === "}" || c === ")" || c === "]") {
-      if (--depth < 0) return k;
-    } else if (depth === 0 && stops?.(k)) return k;
+/**
+ * The code lines of `fn`, the members of an anonymous instance it hands on (a call row with `passed` at the member's own
+ * line) blanked: what they read is theirs, as what they call is. From the `def` on, but for a `}` starting the last line.
+ */
+function withoutHandedMembers(code: CodeView, fn: FunctionInfo, methodsAt: ReadonlyMap<string, FunctionInfo>): string[] {
+  const out = code.lines.slice(fn.line - 1, fn.endLine);
+  for (const c of fn.calls) {
+    const member = c.passed && methodsAt.get(`${c.line}\u0000${c.name}`);
+    if (!member || member === fn) continue;
+    for (let line = member.line; line <= Math.min(member.endLine, fn.endLine); line++) {
+      const text = out[line - fn.line]!;
+      if (line === member.line) {
+        const at = text.search(new RegExp(String.raw`(?<![\w$])def\s+${escapeRegex(member.name)}(?![\w$])`));
+        out[line - fn.line] = text.slice(0, Math.max(at, 0)).padEnd(text.length);
+      } else if (line < member.endLine || !text.trimStart().startsWith("}")) out[line - fn.line] = " ".repeat(text.length);
+    }
   }
-  return Math.min(limit, text.length);
+  return out;
 }
 
 /**
  * An anonymous instance's body (`new Referee[Int] { … }`): offsets of its `{` and past its `}` in the joined code, the
- * values it declares and the `def`s that start one of its own members (at its top level), by 0-based line and name.
+ * values it declares and the `def`s that start one of its own members (at its top level, on a line or after a `;`), by 0-based line and name.
  */
 interface AnonymousInstance {
   open: number;
   close: number;
   values: ReadonlySet<string>;
   defs: ReadonlyArray<{ line: number; name: string }>;
+  /** The types it is built from (`FunctionInfo.instanceOf`). */
+  types: readonly string[];
 }
 
 /** `new Name`, a type path, with type arguments, constructor arguments and `with` mixins to follow before the body's `{`. */
-const NEW_TYPE = /(?<![\w$.])new\s+[A-Z][\w.]*/g;
+const NEW_TYPE = /(?<![\w$.])new\s+(?:[a-z]\w*\.)*[A-Z][\w.]*/g;
+
+/** The type as written after `new` or `with`: `infra.Gate`, `Audited`. */
+const writtenType = (clause: string): string => clause.slice(clause.search(/\s/)).trim();
 
 /**
  * The anonymous instances of the file and the `val`/`var`/`object` members each declares in its own body (at its top
@@ -214,7 +167,8 @@ function anonymousInstances(code: CodeView, starts: readonly number[]): Anonymou
   if (!text.includes("new ")) return [];
   const out: AnonymousInstance[] = [];
   for (const m of text.matchAll(NEW_TYPE)) {
-    const open = bodyOpen(text, m.index! + m[0].length);
+    const types = [writtenType(m[0])];
+    const open = bodyOpen(text, m.index! + m[0].length, types);
     const close = open < 0 ? -1 : closeOf(text, open);
     if (close < 0) continue;
     const values = new Set<string>();
@@ -229,6 +183,8 @@ function anonymousInstances(code: CodeView, starts: readonly number[]): Anonymou
       if (c === "\n") {
         lineStart = true;
         line++;
+      } else if (c === ";" && depth === 0) {
+        lineStart = true;
       } else if (lineStart && c !== " " && c !== "\t") {
         lineStart = false;
         if (depth === 0) {
@@ -242,7 +198,7 @@ function anonymousInstances(code: CodeView, starts: readonly number[]): Anonymou
         }
       }
     }
-    if (values.size > 0 || defs.length > 0) out.push({ open, close, values, defs });
+    if (values.size > 0 || defs.length > 0) out.push({ open, close, values, defs, types });
   }
   return out;
 }
@@ -254,7 +210,7 @@ const MEMBER_VALUE = /^(?:(?:private|protected)(?:\[[^\]\n]*\])?[ \t]+|(?:overri
 const MEMBER_DEF = /^(?:(?:private|protected)(?:\[[^\]\n]*\])?[ \t]+|(?:override|final|implicit|abstract|inline)[ \t]+|@[A-Za-z_][\w.]*(?:\([^()\n]*\))?[ \t]+)*def[ \t]+([A-Za-z_]\w*)/;
 
 /**
- * States `FunctionInfo.localTo` on each method whose `def` starts a top-level member of an anonymous instance (the
+ * States `FunctionInfo.localTo` and `instanceOf` on each method whose `def` starts a top-level member of an anonymous instance (the
  * innermost holding it): a bare call reaches it only from inside that instance's body, never from the rest of the method
  * building the instance. A `def` nested in a member is that member's local, which its own span places. A method is
  * matched by line and name, and only where every `def` of that name on its line is such a member: in
@@ -283,6 +239,7 @@ function scopeInstanceMembers(analysis: FileAnalysis, code: CodeView, starts: re
       const line = lineOf(starts, inner.open);
       const endLine = lineOf(starts, inner.close - 1);
       fn.localTo = { line: line + 1, endLine: endLine + 1, column: inner.open - starts[line]!, endColumn: inner.close - starts[endLine]! };
+      fn.instanceOf = [...inner.types];
     }
   }
 }
@@ -301,9 +258,9 @@ function lineOf(starts: readonly number[], at: number): number {
 
 /**
  * Where the body of the instance whose type name ends at `from` opens: past type arguments, constructor arguments and
- * `with` mixins, the `{` that follows on the same statement; -1 when none does (`new Club(1)` builds no anonymous class).
+ * `with` mixins (their names onto `types`), the `{` that follows on the same statement; -1 when none does (`new Club(1)` builds no anonymous class).
  */
-function bodyOpen(text: string, from: number): number {
+function bodyOpen(text: string, from: number, types: string[]): number {
   let k = from;
   for (;;) {
     while (text[k] === " " || text[k] === "\t") k++;
@@ -315,8 +272,9 @@ function bodyOpen(text: string, from: number): number {
       continue;
     }
     if (c === "{") return k;
-    const mixin = /^with\s+[A-Z][\w.]*/.exec(text.slice(k, k + 200));
+    const mixin = /^with\s+(?:[a-z]\w*\.)*[A-Z][\w.]*/.exec(text.slice(k, k + 200));
     if (!mixin) return -1;
+    types.push(writtenType(mixin[0]));
     k += mixin[0].length;
   }
 }
@@ -368,6 +326,23 @@ function isInfixOperand(text: string, end: number): boolean {
   if (!m) return false;
   if (m[1] === "(") return true;
   return !/^(?:if|else|match|then|yield|with|extends|do|forSome|catch|finally|and|or)$/.test(m[1]!);
+}
+
+/** The parameter lists of the `def`s and classes written in a body, as offsets: `(points: Int)` declares `points`, whatever getter has the name. */
+function parameterLists(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const m of text.matchAll(/(?<![\w$.])(?:def|class)[ \t]+\w+/g)) {
+    let k = m.index! + m[0].length;
+    for (;;) {
+      while (text[k] === " " || text[k] === "\t") k++;
+      if (text[k] !== "(" && text[k] !== "[") break;
+      const close = closeOf(text, k);
+      if (close < 0) break;
+      out.push([k, close]);
+      k = close;
+    }
+  }
+  return out;
 }
 
 /** A lowercase name not after a dot and not called. */
@@ -429,10 +404,6 @@ function declaredNames(text: string): Set<string> {
   for (const m of text.matchAll(/\(([\w\s,:\[\]]*)\)\s*=>/g)) add(m[1]);
   for (const m of text.matchAll(/\(([\w\s,]*)\)\s*<-/g)) add(m[1]);
   return out;
-}
-
-interface CodeView {
-  lines: string[];
 }
 
 /**

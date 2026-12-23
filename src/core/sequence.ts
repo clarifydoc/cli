@@ -1,6 +1,7 @@
 import { keyOf, usageGate } from "./symbol-graph.js";
 import { routeSymbolPath } from "./route-symbol.js";
 import type { ProjectAnalysis, SymbolLink } from "../types/analysis.js";
+import { byOrdinal } from "./ordinal.js";
 import { idFactory, mermaidLabel } from "./mermaid-text.js";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { frameArms, frameSpan, type FileSource, type SequenceFrame } from "./sequence-frames.js";
@@ -139,23 +140,52 @@ const short = (symbol: string): string => {
   return `${dot > 0 ? symbol.slice(dot + 1) : symbol}()`;
 };
 
+type DataAccess = NonNullable<ProjectAnalysis["symbolDataAccess"]>;
+
+/**
+ * What each function (`file::symbol`) does, as a sequence walks it: its calls by line — an import, a name handed on, a
+ * decorator and a navigational edge are none — and the data it reaches. What the members of an instance it builds in place
+ * do (`SymbolLink.ownInstance`) stands among its own, as a lambda's calls do; a callee it calls itself too is one row.
+ */
+export function sequenceRows(summary: ProjectAnalysis): { calls: Map<string, SymbolLink[]>; access: Map<string, DataAccess> } {
+  const calls = new Map<string, SymbolLink[]>();
+  const built = new Map<string, Set<string>>();
+  for (const l of summary.symbolLinks ?? []) {
+    const k = keyOf(l.sourceFile, l.sourceSymbol);
+    if (l.ownInstance) (built.get(k) ?? built.set(k, new Set()).get(k)!).add(keyOf(l.targetFile, l.targetSymbol));
+    if (l.relation === "reference" || l.relation === "passes" || l.relation === "decorates" || l.sourceSymbol === "(reference)" || l.navigational) continue;
+    (calls.get(k) ?? calls.set(k, []).get(k)!).push(l);
+  }
+  const access = new Map<string, DataAccess>();
+  for (const d of summary.symbolDataAccess ?? []) {
+    const k = keyOf(d.file, d.symbol);
+    (access.get(k) ?? access.set(k, []).get(k)!).push(d);
+  }
+  const gathered = [...built.keys()].map((builder) => {
+    // A member may build an instance of its own.
+    const parts = new Set([builder]);
+    for (const part of parts) for (const member of built.get(part) ?? []) parts.add(member);
+    const callees = new Map<string, SymbolLink>();
+    for (const l of [...parts].flatMap((p) => calls.get(p) ?? [])) {
+      const callee = `${keyOf(l.targetFile, l.targetSymbol)}\0${l.callName}`;
+      if (!callees.has(callee)) callees.set(callee, l);
+    }
+    return { builder, calls: [...callees.values()], access: [...parts].flatMap((p) => access.get(p) ?? []) };
+  });
+  for (const own of gathered) {
+    if (own.calls.length > 0) calls.set(own.builder, own.calls);
+    if (own.access.length > 0) access.set(own.builder, own.access);
+  }
+  for (const list of calls.values()) list.sort((a, b) => a.sourceLine - b.sourceLine || byOrdinal(a.targetSymbol, b.targetSymbol));
+  return { calls, access };
+}
+
 /** A sequence diagram from a seed symbol (`route:GET /x` in its file, or `Class.method`). */
 export function buildSequence(summary: ProjectAnalysis, seed: { file: string; symbol: string; title: string }, opts: SequenceOptions = {}): string {
   const depth = opts.depth ?? 8;
   const laneOf = laneRule(opts);
   const fanOut = opts.fanOut ?? 12;
-  const calls = new Map<string, SymbolLink[]>();
-  for (const l of summary.symbolLinks ?? []) {
-    if (l.relation === "reference" || l.relation === "passes" || l.relation === "decorates" || l.sourceSymbol === "(reference)" || l.navigational) continue;
-    const k = `${l.sourceFile}::${l.sourceSymbol}`;
-    (calls.get(k) ?? calls.set(k, []).get(k)!).push(l);
-  }
-  for (const list of calls.values()) list.sort((a, b) => a.sourceLine - b.sourceLine || (a.targetSymbol < b.targetSymbol ? -1 : 1));
-  const access = new Map<string, NonNullable<ProjectAnalysis["symbolDataAccess"]>>();
-  for (const d of summary.symbolDataAccess ?? []) {
-    const k = `${d.file}::${d.symbol}`;
-    (access.get(k) ?? access.set(k, []).get(k)!).push(d);
-  }
+  const { calls, access } = sequenceRows(summary);
   const lanes = new Map<string, string>();
   const id = idFactory("p");
   const lane = (name: string): string => {
@@ -275,12 +305,7 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
 /** The files a sequence from `seed` walks into — what `sequenceFrames` needs to read. */
 export function sequenceFiles(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: SequenceOptions = {}): string[] {
   const depth = opts.depth ?? 8;
-  const calls = new Map<string, SymbolLink[]>();
-  for (const l of summary.symbolLinks ?? []) {
-    if (l.relation === "reference" || l.relation === "passes" || l.relation === "decorates" || l.sourceSymbol === "(reference)" || l.navigational) continue;
-    const k = `${l.sourceFile}::${l.sourceSymbol}`;
-    (calls.get(k) ?? calls.set(k, []).get(k)!).push(l);
-  }
+  const { calls } = sequenceRows(summary);
   const files = new Set([seed.file]);
   const seen = new Set<string>();
   let frontier = [`${seed.file}::${seed.symbol}`];
