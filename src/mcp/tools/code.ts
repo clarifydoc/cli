@@ -1351,7 +1351,8 @@ function recursionNote(cycles: Map<string, number>, key: string): string {
  * capped independently (a hub symbol would otherwise flood the result). An
  * import's `(reference)` rows are no callers: they fold into one
  * `imported by <file>:<line>` line per importing file. Walking callees, each
- * node says how many of its call sites resolved to nothing (`unresolved`).
+ * node says how many of its call sites resolved to nothing (`unresolved`). A
+ * declaration stands for its definition: both ends of a `header-pair` are seeds.
  */
 export async function walk(
   links: SymbolLink[],
@@ -1390,6 +1391,15 @@ export async function walk(
     }
   }
   if (frontier.size === 0) return [];
+  // A declaration has no calls of its own: the body it is paired with, under another name perhaps, is a seed too.
+  for (const link of links) {
+    if (link.strategy !== "header-pair" || link.callName !== "definition" || !frontier.has(symbolKey(link.sourceFile, link.sourceSymbol))) continue;
+    const key = symbolKey(link.targetFile, link.targetSymbol);
+    if (frontier.has(key)) continue;
+    frontier.add(key);
+    labels.set(key, `${link.targetSymbol}() (${link.targetFile})`);
+    names.set(key, [link.targetFile, link.targetSymbol]);
+  }
 
   const edgesOf = (key: string): SymbolLink[] =>
     (direction === "callers" ? byTarget.get(key) : bySource.get(key))?.filter((e) => !isReference(e)) ?? [];
@@ -1424,7 +1434,7 @@ export async function walk(
     const importers = new Map<string, number[]>();
     for (const k of seedList) {
       for (const e of byTarget.get(k) ?? []) {
-        if (!isReference(e)) continue;
+        if (!isReference(e) || e.strategy === "header-pair") continue;
         const list = importers.get(e.sourceFile) ?? [];
         if (!list.includes(e.sourceLine)) list.push(e.sourceLine);
         importers.set(e.sourceFile, list);

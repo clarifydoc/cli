@@ -125,6 +125,29 @@ function prototypeOf(fn: FunctionInfo, candidates: readonly MemberPrototype[]): 
   return hits.length > 0 && hits.every((p) => p.tail === hits[0]!.tail) ? hits[0]! : null;
 }
 
+/**
+ * Per file, the free functions of a namespace that is the path of a class another file declares (`void garage::park(int) {…}`
+ * beside `class garage` in a header): the reading of one file cannot tell a lowercase class from a namespace.
+ */
+function namespacedMembers(cpp: readonly FileAnalysis[]): Map<FileAnalysis, Array<{ fn: FunctionInfo; className: string; namespace: string }>> {
+  const classAt = new Map<string, { className: string; namespace: string }>();
+  for (const a of cpp) {
+    for (const c of a.classes) {
+      if (c.extension) continue;
+      const namespace = c.namespace ?? "";
+      classAt.set(namespace ? `${namespace}::${c.name}` : c.name, { className: c.name, namespace });
+    }
+  }
+  const out = new Map<FileAnalysis, Array<{ fn: FunctionInfo; className: string; namespace: string }>>();
+  for (const a of cpp) {
+    for (const fn of a.functions) {
+      const cls = fn.namespace && !fn.localTo ? classAt.get(fn.namespace) : undefined;
+      if (cls) (out.get(a) ?? out.set(a, []).get(a)!).push({ fn, ...cls });
+    }
+  }
+  return out;
+}
+
 /** One declaration ↔ definition join the pass recorded (for symbol links and tests). */
 export interface HeaderPair {
   className: string;
@@ -158,6 +181,8 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
   const targets = includeTargets(cpp);
   const names = new Set<string>();
   for (const a of cpp) for (const c of a.classes) for (const m of c.methods) names.add(m.name);
+  const membersByNamespace = namespacedMembers(cpp);
+  for (const members of membersByNamespace.values()) for (const { fn } of members) names.add(fn.name);
   const prototypesIn = new Map<string, ClassPrototypes>();
   const prototypesOf = async (header: FileAnalysis): Promise<ClassPrototypes> => {
     let found = prototypesIn.get(header.filePath);
@@ -176,6 +201,7 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
       delete c.declaredMembers;
       for (const m of c.methods) delete m.pairedWith;
     }
+    for (const fn of a.functions) delete fn.pairedWith;
   }
   const includes = new Map<string, Set<string>>();
   const includers = new Map<string, Set<string>>();
@@ -189,27 +215,56 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
     }
     includes.set(a.filePath, own);
   }
+  const classesIn = new Map<string, Map<string, ClassInfo[]>>();
+  const classesNamed = (header: FileAnalysis, name: string): readonly ClassInfo[] => {
+    let byName = classesIn.get(header.filePath);
+    if (!byName) {
+      classesIn.set(header.filePath, (byName = new Map()));
+      for (const c of header.classes) if (!c.extension) (byName.get(c.name) ?? byName.set(c.name, []).get(c.name)!).push(c);
+    }
+    return byName.get(name) ?? [];
+  };
+  /**
+   * The one declaration of a definition in the class `name` of a header its file includes; for a fragment (`club_impl.inc`), of
+   * the header including it. `namespace`: the class's, where the definition's qualifier states it; a header declaring the
+   * class twice (one per `#if` branch) then says nothing, since a member's name does not tell them apart.
+   */
+  const declarationOf = async (a: FileAnalysis, name: string, def: FunctionInfo, namespace?: string): Promise<NonNullable<FunctionInfo["pairedWith"]> | null> => {
+    for (const headers of [includes.get(a.filePath)!, includers.get(a.filePath)]) {
+      const hits: Array<NonNullable<FunctionInfo["pairedWith"]>> = [];
+      for (const file of headers ?? []) {
+        const header = targets.byPath.get(file)!;
+        const named = classesNamed(header, name);
+        const cls = named[0];
+        if (!cls || (namespace !== undefined && (named.length > 1 || (cls.namespace ?? "") !== namespace))) continue;
+        const proto = prototypeOf(def, (await prototypesOf(header)).get(cls)?.get(def.name) ?? []);
+        if (proto) hits.push({ file, line: proto.line, objectBinding: proto.objectBinding });
+      }
+      if (hits.length > 0) return hits.length === 1 ? hits[0]! : null;
+    }
+    return null;
+  };
   const pairs: HeaderPair[] = [];
   for (const a of cpp) {
+    const members = membersByNamespace.get(a) ?? [];
     const stubs = a.classes.filter((c) => c.extension);
-    if (stubs.length === 0) continue;
+    if (members.length === 0 && stubs.length === 0) continue;
     const ix = ownerIndex(a);
+    for (const { fn, className, namespace } of members) {
+      const hit = await declarationOf(a, className, fn, namespace);
+      if (!hit) continue;
+      const member = `${className}.${fn.name}`;
+      fn.pairedWith = { ...hit, member };
+      pairs.push({
+        className,
+        method: fn.name,
+        definition: { file: a.filePath, line: fn.line, symbol: ix.functionSymbol(fn.name, fn.line) ?? fn.name },
+        declaration: { file: hit.file, line: hit.line, symbol: fn.params.length > 0 ? `${member}(${parameterTypes(fn.params)})` : member },
+      });
+    }
     for (const stub of stubs) {
       for (const def of stub.methods) {
-        // A header the file includes declares the class; for a fragment (`club_impl.inc`) it is the header including it.
-        let hit: NonNullable<FunctionInfo["pairedWith"]> | null = null;
-        for (const headers of [includes.get(a.filePath)!, includers.get(a.filePath)]) {
-          const hits: Array<NonNullable<FunctionInfo["pairedWith"]>> = [];
-          for (const file of headers ?? []) {
-            const header = targets.byPath.get(file)!;
-            const cls = header.classes.find((c) => c.name === stub.name && !c.extension);
-            if (!cls) continue;
-            const proto = prototypeOf(def, (await prototypesOf(header)).get(cls)?.get(def.name) ?? []);
-            if (proto) hits.push({ file, line: proto.line, objectBinding: proto.objectBinding });
-          }
-          if (hits.length === 1) hit = hits[0]!;
-          if (hits.length > 0) break;
-        }
+        const hit = await declarationOf(a, stub.name, def);
         if (!hit) continue;
         def.pairedWith = hit;
         const bare = `${stub.name}.${def.name}`;
@@ -255,7 +310,14 @@ async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (heade
       }
     }
     // `league::zone::lookup` of a lowercase class the reading took for a namespace is a free function of it: a body as well.
-    for (const fn of a.functions) if (fn.namespace) unpaired.add(`${leaf(fn.namespace)}\0${fn.name}\0${fn.params.length}`);
+    for (const fn of a.functions) {
+      const member = fn.pairedWith?.member;
+      if (member) {
+        const cls = `${fn.pairedWith!.file}\0${member.slice(0, member.lastIndexOf("."))}`;
+        definedElsewhere.add(cls);
+        paired.add(`${cls}\0${fn.name}\0${fn.pairedWith!.line}`);
+      } else if (fn.namespace) unpaired.add(`${leaf(fn.namespace)}\0${fn.name}\0${fn.params.length}`);
+    }
   }
   for (const a of cpp) {
     const named = new Map<string, number>();

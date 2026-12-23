@@ -47,6 +47,27 @@ describe("clarifydoc_trace walk", () => {
     expect(text).toMatch(/hop 1 \(1\):/);
   });
 
+  it("walks on from the definition of a declaration it is asked for, whatever the definition is called", async () => {
+    const pair = (from: [string, string, number], callName: string, to: [string, string, number]): SymbolLink =>
+      ({ ...link(...from, callName, ...to, "reference"), strategy: "header-pair", navigational: true });
+    const declared: [string, string, number] = ["src/clock.h", "clock.at(int)", 5];
+    const defined: [string, string, number] = ["src/clock.cc", "at", 9];
+    const links = [
+      pair(defined, "declaration", declared),
+      pair(declared, "definition", defined),
+      link("src/season.cc", "Season.Start", 3, "clock_.at", ...defined),
+      link(...defined, "tick", "src/tick.cc", "tick", 1),
+    ];
+    const callers = (await walk(links, "clock.at", undefined, "callers", 2, 20)).join("\n");
+    expect(callers).toContain("seed: at() (src/clock.cc)");
+    expect(callers).toContain("Season.Start() src/season.cc:3 — calls clock_.at");
+    // The pair is no import.
+    expect(callers).not.toContain("imported by");
+    expect((await walk(links, "clock.at", undefined, "callees", 1, 20)).join("\n")).toContain("tick() src/tick.cc:1");
+    // Asked for the definition, the declaration adds nothing.
+    expect((await walk(links, "at", "src/clock.cc", "callers", 1, 20)).join("\n")).not.toContain("seed: clock.at");
+  });
+
   it("names what each edge does", async () => {
     expect((await walk(LINKS, "Club", undefined, "callers", 1, 20)).join("\n")).toContain("runSeason() src/league.ts:3 — instantiates new Club");
     expect((await walk(LINKS, "runSeason", undefined, "callees", 1, 20)).join("\n")).toContain("Club() src/club.ts:1 — instantiated from new Club");

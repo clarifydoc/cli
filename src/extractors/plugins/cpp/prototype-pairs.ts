@@ -35,7 +35,8 @@ export const cppPrototypePairsPass: ProjectPass = {
   label: "C++ prototype pairs",
   async run(analyses: FileAnalysis[], ctx: ProjectPassContext): Promise<number> {
     const cpp = analyses.filter((a) => a.language === "cpp" || a.language === "c");
-    for (const a of cpp) for (const fn of a.functions) delete fn.pairedWith;
+    // What the header pairs found (a member read as a namespace's function) stays: that pass clears the stale ones of both.
+    for (const a of cpp) for (const fn of a.functions) if (!fn.pairedWith?.member) delete fn.pairedWith;
     if (cpp.length === 0) return 0;
     const targets = includeTargets(cpp);
     const namesOf = new Map<FileAnalysis, Map<string, FunctionInfo[]>>();
@@ -67,7 +68,7 @@ export const cppPrototypePairsPass: ProjectPass = {
     let paired = 0;
     for (const a of cpp) {
       // A definition inside an anonymous namespace (`scopeNamespace`) is the file's own: no header declares it.
-      const defs = a.functions.filter((fn) => !fn.localTo && !fn.scopeNamespace && fn.params.length > 0);
+      const defs = a.functions.filter((fn) => !fn.localTo && !fn.scopeNamespace && !fn.pairedWith && fn.params.length > 0);
       if (defs.length === 0) continue;
       const headers: FileAnalysis[] = [];
       for (const imp of a.imports ?? []) {

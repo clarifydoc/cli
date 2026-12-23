@@ -1986,8 +1986,9 @@ export interface CallInfo {
   trailingLabels?: string[];
   /**
    * Which arguments are a variable the function declares once as a pointer to a project class, one character per argument:
-   * `c` a pointer to const (`const Car* car`), `m` a pointer to a mutable one, `-` any other. Absent when no argument is
-   * one. The linker prefers the overload whose parameter has the same constness (`calls.pointeeConst`) over one the
+   * `c` a pointer to const (`const Car* car`), `m` a pointer to a mutable one, `p` one of a deduced type (C++ `auto* car`,
+   * whose constness nobody states), `-` any other. Absent when no argument is one. A parameter taking the class itself takes
+   * none of them. The linker prefers the overload whose parameter has the same constness (`calls.pointeeConst`) over one the
    * class key alone cannot tell from it (C++ `check(const Car*)` beside `check(Car*)`).
    */
   argPointee?: string;
@@ -2291,8 +2292,10 @@ export interface FunctionInfo {
    * join depends on the header's text). The durable join of a member is the two-way `header-pair` symbol link; both
    * ends use the definition's overload id. Core's overload pass reads it as an overload declared on that line.
    * Omitted when unpaired. `objectBinding`: what the declaration says the member takes as its object (`static` stands only there).
+   * `member`: the class member the declaration is (`garage.park`), where the reading of the definition's own file took the class
+   * for a namespace and filed `void garage::park(int) {…}` as a free function.
    */
-  pairedWith?: { file: string; line: number; objectBinding?: ValueBinding };
+  pairedWith?: { file: string; line: number; objectBinding?: ValueBinding; member?: string };
   /**
    * A Vue Options-API member the framework runs to derive or react to state, never a person's action: a `computed` getter
    * or a `watch` callback. A call inside it runs when a value changes or is read, never on a person's action.

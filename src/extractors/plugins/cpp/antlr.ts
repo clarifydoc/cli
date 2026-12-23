@@ -236,8 +236,8 @@ interface Scope {
   owner: string | null;
   fields: () => Map<string, Map<string, Declared>>;
   templates?: string[];
-  /** Per name, how many times the function declares it and whether one is a parameter: only a name declared once, as a local, is typed at its call (`builtinKind`). */
-  declared?: Map<string, { count: number; param: boolean }>;
+  /** Per name, how many times the function declares it, whether one is a parameter, and what the first is (null where nobody states it): only a name declared once is typed at its call (`builtinKind`, `pointeeKind`). */
+  declared?: Map<string, { count: number; param: boolean; as: Declared | null }>;
   /** The function declares a parameter or local of the standard view (`std::string_view v`), in any block (`otherViewIn`). */
   stdView?: true;
   /** Whether the parse knows a name as a type (a class, an alias). */
@@ -400,9 +400,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         scopeOf(calls).locals.set(name, declared);
         bindValue(scopeOf(calls), name, namesAny(scopeOf(calls).aliases, declared.text) ? NAMED_ONLY : valueOf(declared), ctx);
         if (STD_VIEW.test(declared.text)) scopeOf(calls).stdView = true;
-        const seen = (scopeOf(calls).declared ??= new Map()).get(name);
-        if (seen) seen.count++;
-        else scopeOf(calls).declared!.set(name, { count: 1, param: ctx instanceof ParameterDeclarationContext });
+        countDeclared(scopeOf(calls), name, declared, ctx instanceof ParameterDeclarationContext);
         if (declared.cls) map.set(name, declared.cls);
         else map.delete(name);
       }
@@ -410,14 +408,26 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const decl = ctx.declarator();
       const id = decl && declaredIdentifier(decl);
       const type = ctx instanceof ConditionContext ? ctx.declSpecifierSeq() : ctx.typeSpecifierSeq();
-      if (decl && id && type) bindValue(scopeOf(calls), id.text ?? "", valueOf(describe(type instanceof DeclSpecifierSeqContext ? specifierText(type) : type.typeSpecifier().map((t) => t.getText()).join(" "), decl)), ctx);
+      if (decl && id && type) {
+        const caught = describe(type instanceof DeclSpecifierSeqContext ? specifierText(type) : type.typeSpecifier().map((t) => t.getText()).join(" "), decl);
+        bindValue(scopeOf(calls), id.text ?? "", valueOf(caught), ctx);
+        countDeclared(scopeOf(calls), id.text ?? "", caught);
+      }
     } else if (calls && ctx instanceof StructuredBindingContext) {
-      for (const id of ctx.Identifier()) bindValue(scopeOf(calls), id.getText(), NAMED_ONLY, ctx);
+      for (const id of ctx.Identifier()) {
+        bindValue(scopeOf(calls), id.getText(), NAMED_ONLY, ctx);
+        countDeclared(scopeOf(calls), id.getText(), null);
+      }
     } else if (calls && ctx instanceof InitCaptureContext) {
       bindValue(scopeOf(calls), ctx.Identifier().getText(), NAMED_ONLY, ctx);
+      countDeclared(scopeOf(calls), ctx.Identifier().getText(), null);
     } else if (calls && ctx instanceof ForRangeDeclarationContext) {
       const walked = ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : specifierName(ctx.declSpecifierSeq());
-      if (walked) bindValue(scopeOf(calls), walked.text ?? "", valueOf(describe(specifierText(ctx.declSpecifierSeq(), ctx.declarator() ? 0 : 1), ctx.declarator())), ctx);
+      if (walked) {
+        const element = describe(specifierText(ctx.declSpecifierSeq(), ctx.declarator() ? 0 : 1), ctx.declarator());
+        bindValue(scopeOf(calls), walked.text ?? "", valueOf(element), ctx);
+        countDeclared(scopeOf(calls), walked.text ?? "", element);
+      }
       // `for (auto& p : clubs)`: `p` is an element of `clubs`, which `p.second.m()` reads through a map's key and value.
       const over = rangeContainer(ctx);
       const id = over && /\bauto\b/.test(specifierText(ctx.declSpecifierSeq())) && ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : null;
@@ -671,6 +681,13 @@ function bindValue(scope: Scope, name: string, value: NamedValue, ctx: ParserRul
     : ctx instanceof InitCaptureContext ? ctx.stop!.tokenIndex + 1 : ctx.start!.tokenIndex;
   const values = (scope.values ??= new Map<string, BoundName[]>());
   (values.get(name) ?? values.set(name, []).get(name)!).push({ value, from, to: last.stop.tokenIndex });
+}
+
+/** Counts one more declaration of `name` in the function (`Scope.declared`). */
+function countDeclared(scope: Scope, name: string, as: Declared | null, param = false): void {
+  const seen = (scope.declared ??= new Map()).get(name);
+  if (seen) seen.count++;
+  else scope.declared.set(name, { count: 1, param, as });
 }
 
 /** Records a type name the function declares where it stands for a read-only value, a reference, a pointer or a type nobody states. */
@@ -1461,7 +1478,7 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
     argCount: clauses.length,
     ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}),
     ...(templateArgs ? { templateArgs } : {}),
-    ...(/[cm]/.test(constness) ? { pointee: constness } : {}),
+    ...(/[cmp]/.test(constness) ? { pointee: constness } : {}),
     ...(/[^-]/.test(values) ? { values } : {}),
   };
 }
@@ -1511,12 +1528,14 @@ function argumentKind(clause: ParserRuleContext, stream: readonly Token[], deref
   return builtin && kind.startsWith("@") && !kind.startsWith("@*") ? builtin(kind.slice(1)) ?? kind : kind;
 }
 
-/** Whether a variable argument is a pointer to const (`c`) or to a mutable value (`m`) of a project class, a name the function declares once (`CallInfo.argPointee`). */
+/** Whether a variable argument is a pointer to const (`c`) or to a mutable value (`m`) of a project class, or one of a deduced type (`auto*`: `p`), a name the function declares once (`CallInfo.argPointee`). */
 function pointeeKind(scope: Scope, name: string): string | null {
   const seen = scope.declared?.get(name);
-  const d = scope.locals.get(name);
-  if (!seen || seen.count !== 1 || !d || !d.pointer || !classNamed(d.text)) return null;
-  return /\bconst\b/.test(d.text) ? "c" : "m";
+  if (!seen || seen.count !== 1 || !seen.as?.pointer) return null;
+  const { text } = seen.as;
+  const deduced = /\bauto\b/.test(text);
+  if (!deduced && !classNamed(text)) return null;
+  return /\bconst\b/.test(text) ? "c" : deduced ? "p" : "m";
 }
 
 /**

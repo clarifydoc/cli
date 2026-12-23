@@ -6,7 +6,8 @@
  * The pass marks each such parameter `optional` in memory for the run (never in per-file JSON: the join depends on the
  * header's text, so a cached source file would go stale when only the header moves). A definition pairs with a declaration
  * of its name and the same parameter types, in its own file (above it) or in a header it includes; a method only with a
- * declaration inside the header's class of that name, a free function only with one outside every class.
+ * declaration inside the header's class of that name, a free function only with one outside every class. A member the header
+ * pairs found among the free functions (`pairedWith.member`) is a method.
  */
 
 import { readTextFile } from "../../../core/read-text-file.js";
@@ -230,7 +231,10 @@ export const cppDeclaredDefaultsPass: ProjectPass = {
     for (const a of cpp) {
       // Definitions with a parameter no default covers: free functions and the methods of an out-of-line stub.
       const defs: Array<{ fn: FunctionInfo; owner?: string }> = [];
-      for (const fn of a.functions) if (fn.params.length > 0 && !fn.localTo) defs.push({ fn });
+      for (const fn of a.functions) {
+        const member = fn.pairedWith?.member;
+        if (fn.params.length > 0 && !fn.localTo) defs.push(member ? { fn, owner: member.slice(0, member.lastIndexOf(".")) } : { fn });
+      }
       for (const c of a.classes) if (c.extension) for (const m of c.methods) if (m.params.length > 0) defs.push({ fn: m, owner: c.name });
       const open = defs.filter(({ fn }) => fn.params.some((p) => p.defaultValue == null && !p.optional && !p.variadic));
       if (open.length === 0) continue;
