@@ -771,10 +771,17 @@ export function buildSymbolLinks(
     // The interface's own declaration, never an extension of it later in its file (`extension Scorer { … }`): the
     // extension's bodies are no requirements, and the methods the fan-out reads are the declaration's.
     const ifaceCls = interfaceDeclaration(ctx, info);
+    // By name and line, in order: overloads written on one line are each their own.
+    const declarations = new Map<string, FunctionInfo[]>();
+    for (const m of ifaceCls?.methods ?? []) {
+      const at = declarations.get(`${m.name}\0${m.line}`);
+      if (at) at.push(m);
+      else declarations.set(`${m.name}\0${m.line}`, [m]);
+    }
     for (const ifaceMethod of info.methods) {
       if (ifaceMethod.inherited) continue; // its own interface's fan-out links it
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
-      const ifaceFn = ifaceCls?.methods.find((m) => m.name === ifaceMethod.name && m.line === ifaceMethod.line);
+      const ifaceFn = declarations.get(`${ifaceMethod.name}\0${ifaceMethod.line}`)?.shift();
       // Each overload of the interface reaches the implementation's overload of its parameters, never the last one declared.
       const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls);
       for (const impl of impls) {
@@ -782,7 +789,12 @@ export function buildSymbolLinks(
         // package (Go), or a base class it inherits from.
         // A class that implements one generic interface for several arguments (`impl Scout<Pitch> for Club` and
         // `impl Scout<Ball> for Club`) declares the member once for each: the interface's method reaches every one.
-        const explicit = explicitImplementations(ctx, impl.className, impl.classFile, info.interfaceName, ifaceMethod.name);
+        let explicit = explicitImplementations(ctx, impl.className, impl.classFile, info.interfaceName, ifaceMethod.name);
+        // Of an overloaded method, the explicit member answers its own overload; the class may declare another's plainly.
+        if (explicit.length > 0 && ifaceCls?.methods.some((m) => m !== ifaceFn && m.name === ifaceMethod.name)) {
+          const own = new Set(implementing(explicit[0]!).map((t) => t.line));
+          explicit = explicit.filter((t) => own.has(t.line));
+        }
         let found = explicit.length > 0 ? null : findMethodInClass(ctx, impl.className, impl.classFile, ifaceMethod.name);
         // The class's own overloads implement none of this one's parameters: a base class's may.
         if (found && implementing(found).length === 0) {

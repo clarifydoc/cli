@@ -213,6 +213,56 @@ describe("an overloaded requirement keeps the overloads that answer it", () => {
   });
 });
 
+describe("overloads of one parameter shape", () => {
+  const generic = (name: string, line: number, types: string[], names: string[]): FunctionInfo => ({ ...method(name, line, types), typeParameterNames: names });
+
+  it("a method and its generic twin each reach the overload of as many type parameters (real-repo FP)", () => {
+    const iface = file("League/IFixtures.cs", [cls("IFixtures", { kind: "interface", methods: [
+      method("Load", 3, ["string"]), generic("Load", 4, ["string"], ["T"]), method("Reset", 5), generic("Reset", 6, [], ["T"]), generic("Send", 7, ["string", "T"], ["T"]),
+      generic("Send", 8, ["string", "T"], ["T", "R"]), generic("Send", 9, ["string", "string"], ["T"]),
+    ] })], "csharp");
+    const impl = file("League/Fixtures.cs", [cls("Fixtures", { implements: ["IFixtures"], methods: [
+      generic("Load", 10, ["string"], ["T"]), method("Load", 11, ["string"]), generic("Reset", 12, [], ["T"]), method("Reset", 13), generic("Send", 14, ["string", "T"], ["T", "R"]),
+      generic("Send", 15, ["string", "T"], ["T"]), generic("Send", 16, ["string", "string"], ["T"]),
+    ] })], "csharp");
+    // Declares the generic one alone: the plain method is answered elsewhere.
+    const half = file("League/HalfFixtures.cs", [cls("HalfFixtures", { implements: ["IFixtures"], methods: [generic("Load", 20, ["string"], ["T"])] })], "csharp");
+    expect(fanout([iface, impl, half])).toEqual([
+      "IFixtures.Load:3 -> Fixtures.Load:11", "IFixtures.Load:4 -> Fixtures.Load:10", "IFixtures.Load:4 -> HalfFixtures.Load:20",
+      "IFixtures.Reset:5 -> Fixtures.Reset:13", "IFixtures.Reset:6 -> Fixtures.Reset:12",
+      "IFixtures.Send:7 -> Fixtures.Send:15", "IFixtures.Send:8 -> Fixtures.Send:14", "IFixtures.Send:9 -> Fixtures.Send:16",
+    ]);
+  });
+
+  it("an overload another method of the name writes exactly is that one's, where one key fits both (real-repo FP)", () => {
+    // Every closure type folds to one key; the first body spells its error type differently (`any Error`).
+    const done = (result: string): string => `@escaping (Result<${result}>) -> Void`;
+    const proto = file("League/ScoreFeed.swift", [cls("ScoreFeed", { kind: "interface", line: 1, endLine: 4, methods: [method("fetch", 2, [done("Data, Error")]), method("fetch", 3, [done("[Goal], Error")])] })], "swift");
+    const impl = file("League/LiveFeed.swift", [cls("LiveFeed", { implements: ["ScoreFeed"], line: 1, endLine: 9, methods: [method("fetch", 2, [done("Data, any Error")]), method("fetch", 5, [done("[Goal], Error")])] })], "swift");
+    expect(fanout([proto, impl])).toEqual(["ScoreFeed.fetch:2 -> LiveFeed.fetch:2", "ScoreFeed.fetch:3 -> LiveFeed.fetch:5"]);
+  });
+
+  it("overloads an interface writes on one line each reach their own implementation", () => {
+    const iface = file("league/Scorer.java", [cls("Scorer", { kind: "interface", methods: [method("add", 3, ["Goal"]), method("add", 3, ["Card"])] })]);
+    const impl = file("league/ClubScorer.java", [cls("ClubScorer", { implements: ["Scorer"], methods: [method("add", 10, ["Goal"]), method("add", 14, ["Card"])] })]);
+    expect(fanout([iface, impl])).toEqual(["Scorer.add:3 -> ClubScorer.add:10", "Scorer.add:3 -> ClubScorer.add:14"]);
+  });
+
+  it("an explicit member answers its own overload, the class's plain one the other (real-repo FP)", () => {
+    const iface = file("League/ISquads.cs", [cls("ISquads", { kind: "interface", methods: [method("Find", 3, ["string"]), method("Find", 4, ["string", "bool"])] })], "csharp");
+    const impl = file("League/Squads.cs", [cls("Squads", { implements: ["ISquads"], methods: [method("Find", 10, ["string"]), { ...method("Find", 14, ["string", "bool"]), explicitInterface: "ISquads" }] })], "csharp");
+    expect(fanout([iface, impl])).toEqual(["ISquads.Find:3 -> Squads.Find:10", "ISquads.Find:4 -> Squads.Find:14"]);
+  });
+
+  it("a private overload implements nothing beside one that can", () => {
+    const shelf = file("garage/Shelf.kt", [
+      cls("Shelf", { kind: "interface", line: 1, endLine: 4, typeParameterNames: ["T"], methods: [method("store", 3, ["T"])] }),
+      cls("WheelShelf", { implements: ["Shelf"], line: 9, endLine: 15, methods: [method("store", 10, ["Wheel"]), { ...method("store", 14, ["List<Wheel>"]), visibility: "private" }] }),
+    ], "kotlin");
+    expect(fanout([shelf])).toEqual(["Shelf.store:3 -> WheelShelf.store:10"]);
+  });
+});
+
 describe("a body states the parameters of a requirement (statesParametersOf)", () => {
   it("a body states a requirement's parameters by count, labels and the type written at each position", () => {
     expect(statesParametersOf(method("save", 1, ["List<Goal>"]), method("save", 5, ["List<Goal>"]), undefined)).toBe(true);
