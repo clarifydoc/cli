@@ -99,6 +99,7 @@ function privateDeclaration(line: string): boolean {
 
 /** Whether `line` declares `name` with `override`, which replaces a member its superclass declares; several on one line each have their own. */
 function overridingDeclaration(line: string, name: string): boolean {
+  if (!line.includes("override")) return false;
   let overriding = false;
   for (const m of line.matchAll(/\boverride\b|\b(?:func|var)\s+`?([^\s(<:`]+)|\b(init|subscript)\b/g)) {
     const declared = m[1] ?? m[2];

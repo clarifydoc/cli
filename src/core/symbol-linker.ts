@@ -2081,21 +2081,6 @@ function buildSymbolIndex(
 }
 
 /**
- * The classes of a name the file declares twice (`twins`) whose lines a function or method of the file holds, strictly
- * (it starts before the class or ends after it), each with the narrowest such (`classHolder`): a function-local class,
- * which no namesake elsewhere in the file shares overloads with.
- */
-function heldTwinClasses(analysis: FileAnalysis, twins: ReadonlySet<string>): Map<ClassInfo, FunctionInfo> | undefined {
-  let out: Map<ClassInfo, FunctionInfo> | undefined;
-  for (const cls of analysis.classes) {
-    if (!twins.has(cls.name)) continue;
-    const holder = classHolder(analysis, cls);
-    if (holder) (out ??= new Map()).set(cls, holder);
-  }
-  return out;
-}
-
-/**
  * Whether the narrowest class of `file` holding `line` is a function's own (`classHolder`) that a call at `callLine`
  * of `callFile` sits outside of: no name reaches that class from there.
  */
@@ -2108,32 +2093,35 @@ function functionOwnClassAt(ctx: LinkContext, file: string, line: number, callFi
   return !!holder && (callFile !== file || callLine < holder.line || callLine > holder.endLine);
 }
 
-/** The narrowest function or method of the file whose lines strictly hold `cls`'s (it starts before or ends after it). */
+/** The narrower holder of `cls`: `f` where its lines strictly hold the class's (it starts before or ends after it) and `held`'s are no fewer. */
+function narrowerHolder(f: FunctionInfo, cls: ClassInfo, held: FunctionInfo | undefined): FunctionInfo | undefined {
+  const holds = f.line <= cls.line && f.endLine >= cls.endLine && (f.line < cls.line || f.endLine > cls.endLine);
+  return holds && (!held || f.endLine - f.line < held.endLine - held.line) ? f : held;
+}
+
+/** The narrowest function or method of the file whose lines strictly hold `cls`'s. */
 export function classHolder(analysis: FileAnalysis, cls: ClassInfo): FunctionInfo | undefined {
   let out: FunctionInfo | undefined;
-  for (const f of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) {
-    if (f.line <= cls.line && f.endLine >= cls.endLine && (f.line < cls.line || f.endLine > cls.endLine) && (!out || f.endLine - f.line < out.endLine - out.line)) out = f;
-  }
+  for (const f of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) out = narrowerHolder(f, cls, out);
   return out;
 }
 
-/** `classHolder` of every class of the file that has one: only a function with a class's first line among its own is asked, so a file of many classes is not read once per class. */
-export function classHolders(analysis: FileAnalysis): Map<ClassInfo, FunctionInfo> {
-  const starts = analysis.classes.map((c) => c.line).sort((a, b) => a - b);
-  const holdsStart = (f: FunctionInfo): boolean => {
-    let lo = 0;
-    for (let hi = starts.length; lo < hi;) {
-      const mid = (lo + hi) >> 1;
-      if (starts[mid]! < f.line) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo < starts.length && starts[lo]! <= f.endLine;
-  };
-  const asked: FileAnalysis = { ...analysis, functions: [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)].filter(holdsStart), classes: [] };
+/**
+ * `classHolder` of every class of the file that has one (a function-local class), or of those named in `names` alone. Each
+ * function is asked of the classes starting among its lines only, so a file of many classes is not read once per class.
+ */
+export function classHolders(analysis: FileAnalysis, names?: ReadonlySet<string>): Map<ClassInfo, FunctionInfo> {
   const out = new Map<ClassInfo, FunctionInfo>();
-  for (const cls of analysis.classes) {
-    const holder = classHolder(asked, cls);
-    if (holder) out.set(cls, holder);
+  const classes = analysis.classes.filter((c) => !names || names.has(c.name)).sort((a, b) => a.line - b.line);
+  if (classes.length === 0) return out;
+  const functions = [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)].sort((a, b) => a.line - b.line);
+  let first = 0;
+  for (const f of functions) {
+    while (first < classes.length && classes[first]!.line < f.line) first++;
+    for (let i = first; i < classes.length && classes[i]!.line <= f.endLine; i++) {
+      const holder = narrowerHolder(f, classes[i]!, out.get(classes[i]!));
+      if (holder) out.set(classes[i]!, holder);
+    }
   }
   return out;
 }
@@ -2414,16 +2402,6 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const touched = new Set<SymbolLink>();
   type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; objectBinding?: ValueBinding; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** `FunctionInfo.property`. */ property?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. `symbol`: the name it bears there, where that is not the member's (`pairedWith.member`). */ defined?: { file: string; line: number; symbol?: string }; /** With `defined`: the other bodies the declaration has (one per `#if` branch or platform). */ twins?: Array<{ file: string; line: number; symbol?: string }>; /** The line of its declaration in its own file, for a body written after the class. */ declaredAt?: number; /** Declared, with no body the reading holds (`ClassInfo.declaredMembers`): a candidate no link rests on. */ bodyless?: true; /** With `bodyless`: builds the class from a value of it. */ copies?: true };
   const overloads = new Map<string, Overload[]>();
-  const declaringIn = new Map<string, Map<string, ClassInfo>>();
-  /** The first class of the name `file` declares, no part of one. */
-  const declaringClass = (file: string, name: string): ClassInfo | undefined => {
-    let byName = declaringIn.get(file);
-    if (!byName) {
-      declaringIn.set(file, (byName = new Map()));
-      for (const c of analysisAt.get(file)?.classes ?? []) if (!c.extension && !byName.has(c.name)) byName.set(c.name, c);
-    }
-    return byName.get(name);
-  };
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
   // `${file}\0${Class}` → the symbol its constructors share (`Club.constructor`, `Garage.Garage`): a call
@@ -2529,7 +2507,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const seenClasses = new Set<string>();
     twinClasses = undefined;
     for (const cls of a.classes) if (seenClasses.size === seenClasses.add(cls.name).size) (twinClasses ??= new Set()).add(cls.name);
-    localClasses = twinClasses ? heldTwinClasses(a, twinClasses) : undefined;
+    localClasses = twinClasses ? classHolders(a, twinClasses) : undefined;
     for (const fn of a.functions) {
       if (fn.localTo) scopeBound.add(`${a.filePath}\u0000${fn.name}\u0000${fn.line}`);
       // On a line it shares the column says which function is meant; there one another function holds is a scope's too.
@@ -2539,7 +2517,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (!nesting?.get(fn)?.parent) {
         add(a.filePath, fn.name, fn, typeKey, strict, flags, undefined, false, undefined, undefined, labelled);
         const member = fn.pairedWith?.member;
-        const owner = member ? declaringClass(fn.pairedWith!.file, member.slice(0, member.lastIndexOf("."))) : undefined;
+        const owner = member && ctx ? classPartsNamed(ctx, fn.pairedWith!.file).get(member.slice(0, member.lastIndexOf(".")))?.find((c) => !c.extension) : undefined;
         addDeclared(a.filePath, member ?? fn.name, fn, typeKey, strict, flags, owner, labelled);
       }
       // A nested namesake is a candidate of its own line (a link names a line): its arity is no other scope's overload's.
@@ -3598,16 +3576,20 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // The class's one constructor of the count, which an argument of a class kind misfits: the link stays on the class.
       if (ranksLone) return possible.length > 0 || !classArgumentMisfit(fits[0]!, kinds, passed(fits[0]!)) ? { line: fits[0]!.line } : { classOnly: true, ctorLine: fits[0]!.line };
       const family = possible.length > 0 ? possible : fits;
-      const tie = tiedExactly(family, fits[0]!.ranked);
-      const takesClosure = (o: Overload): boolean => {
-        const { params } = compared(o);
-        return kinds.every((k, a) => {
-          const type = k.startsWith("->") ? params[a]?.type : undefined;
-          return !k.startsWith("->") || (!!type && (/^->./.test(typeKey(type)) || refusesClosure(o, k, type, true) === false));
-        });
-      };
-      const closest = tie && "tie" in tie && closureTyped && calls?.closureFitsFunctionalTypes === "functions" ? family.filter((o) => tie.lines.includes(o.line) && takesClosure(o)).map((o) => o.line) : [];
-      const choice = closest.length > 0 ? { ...(tie as { tie: number; lines: number[] }), closest } : tie;
+      let choice = tiedExactly(family, fits[0]!.ranked);
+      if (choice && "tie" in choice && closureTyped && calls?.closureFitsFunctionalTypes === "functions") {
+        const takesClosure = (o: Overload): boolean => {
+          const { params } = compared(o);
+          return kinds.every((k, a) => {
+            if (!k.startsWith("->")) return true;
+            const type = params[a]?.type;
+            return !!type && (/^->./.test(typeKey(type)) || refusesClosure(o, k, type, true) === false);
+          });
+        };
+        const { lines } = choice;
+        const closest = family.filter((o) => lines.includes(o.line) && takesClosure(o)).map((o) => o.line);
+        if (closest.length > 0) choice = { ...choice, closest };
+      }
       return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
     }
     return tiedExactly(fits, fits[0]?.ranked);
@@ -4277,18 +4259,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const forwards = !!manifestFor(ctx?.languageOf.get(link.sourceFile) as Language)?.overloadsDelegate;
         const inOwn = !scoped && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol;
         const around = inOwn ? [...referencesAt(link), ...(forwards ? sitesOfLink(link) : [])].map((s) => s.fn.line) : [];
-        const others = held.filter((l) => !around.includes(l));
-        const apart = others.length > 0 ? others : held;
+        const preferring = (from: number[], preferred: (l: number) => boolean): number[] => {
+          const kept = from.filter(preferred);
+          return kept.length > 0 ? kept : from;
+        };
+        const apart = preferring(held, (l) => !around.includes(l));
         // A closure rests on a function type sooner than on a type nothing declares (`Any`, a library's).
-        const closest = apart.filter((l) => choice.closest?.includes(l));
-        const rests = closest.length > 0 ? closest : apart;
+        const rests = preferring(apart, (l) => !!choice.closest?.includes(l));
         // Resting anew, a tie keeps to a body of the group's own file where it holds one: a prototype's (`defined`) is elsewhere,
         // and one of no body (`bodyless`) holds none to rest on.
         if (!scoped && !rests.includes(link.targetLine)) {
           const part = chosenWhole.get(link)?.part;
           const inPart = part === undefined ? [] : rests.filter((l) => list!.some((o) => o.line === l && o.defined?.file === part));
-          const bodies = inPart.length > 0 ? inPart : rests.filter((l) => !list!.some((o) => o.line === l && o.defined));
-          link.targetLine = Math.min(...(bodies.length > 0 ? bodies : rests));
+          link.targetLine = Math.min(...(inPart.length > 0 ? inPart : preferring(rests, (l) => !list!.some((o) => o.line === l && o.defined))));
         }
         if (lines.length === 1) delete link.overloadsFit;
         else {
@@ -4790,7 +4773,7 @@ function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: Link
   if (!point) return library();
   const declared: DeclaredType | null = member.call ? argumentMethodReturn(ctx, point, member.name) : fieldDeclaredType(ctx, point, member.name) ?? getterDeclaredReturn(ctx, point, member.name);
   // A library type the project only extends keeps the members the library gives it.
-  if (!declared && ctx.classFiles.get(point.typeName)?.every((f) => ctx.classAt.get(memberKey(f, point.typeName))?.extension)) return library();
+  if (!declared && libraryTypeOnlyExtended(ctx, point.typeName, point.typeFile)) return library();
   if (!declared || declared.typeParameters?.includes(typeHeadName(declared.type))) return null;
   if (!declaredTypeParameter(ctx, declared.file, declared.type)) return declared;
   // A type parameter of the class itself is what the receiver's type argument at its place says; an ancestor's is not bound here.
@@ -4986,7 +4969,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
     const calls = pluginFor(a.language as Language)?.calls;
     const typeKey = calls?.convertingConstructors ? calls.overloadTypeKey : undefined;
     for (const cls of a.classes) {
-      if (!cls.extension && !cls.addsMethods) declared.add(cls.name);
+      if (!isTypePart(cls)) declared.add(cls.name);
       if (typeKey) for (const key of convertingKeys(cls, typeKey)) (builds.get(simple(cls.name)) ?? builds.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(key);
       if (typeKey && calls?.convertsAmong) among.set(simple(cls.name), calls.convertsAmong);
       if (typeKey) for (const t of cls.refusesTemporaryOf ?? []) (refuses.get(simple(cls.name)) ?? refuses.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(typeKey(t));
@@ -5150,7 +5133,7 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext, cl
   if (call.construction === "literal") {
     const leaf = call.name.split(/\.|::/).pop();
     return cls && leaf === link.targetSymbol.split(/\.|::/).pop()
-      ? { ...link, strategy: "constructor", relation: relationForStrategy("constructor") }
+      ? { ...link, ...BY_CONSTRUCTOR }
       : link;
   }
   const spelledNew = /^new\s/i.test(call.name);
@@ -5161,7 +5144,14 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext, cl
   if (!callLeaf || callLeaf !== classLeaf) return link;
   const ctor = ownConstructor(cls, ctx.languageOf.get(link.targetFile), spelledNew);
   if (!ctor) return link;
-  return { ...link, targetSymbol: `${cls.name}.${ctor.name}`, targetLine: ctor.line, strategy: "constructor", relation: relationForStrategy("constructor") };
+  return onConstructor(link, cls.name, ctor);
+}
+
+const BY_CONSTRUCTOR = { strategy: "constructor", relation: relationForStrategy("constructor") } as const;
+
+/** `link` moved, in its file, to the constructor `ctor` of the class `className`. */
+function onConstructor(link: SymbolLink, className: string, ctor: { name: string; line: number }): SymbolLink {
+  return { ...link, targetSymbol: `${className}.${ctor.name}`, targetLine: ctor.line, ...BY_CONSTRUCTOR };
 }
 
 /**
@@ -5617,9 +5607,8 @@ function buildLeafCatalog(
   const twins = new Map<string, ClassInfo[]>();
   for (const a of analyses) {
     const names = twinClassNames(a.classes);
-    const held = names ? heldTwinClasses(a, names) : undefined;
-    if (!held) continue;
-    const local = new Set([...held.keys()].map((c) => c.name));
+    if (!names) continue;
+    const local = new Set([...classHolders(a, names).keys()].map((c) => c.name));
     for (const cls of a.classes) if (local.has(cls.name) && !cls.partial) {
       const at = memberKey(a.filePath, cls.name);
       (twins.get(at) ?? twins.set(at, []).get(at)!).push(cls);
@@ -6149,6 +6138,8 @@ interface LinkMemos {
   classMethodsByName?: Map<string, Map<string, Map<string, FunctionRow>>>;
   /** A file's class declarations by name, every part in declaration order (`classPartsNamed`). */
   classParts?: Map<string, Map<string, ClassInfo[]>>;
+  /** Per type name, the declarations the project's files write, their parts not counted (`declarationSeen`). */
+  declarationsOf?: Map<string, PartDeclaration[]>;
   /** A file's methods spelled by one name more than once in a class (and its twins), by `Class.method`, in declaration order. */
   methodOverloads?: Map<string, Map<string, FunctionRow[]>>;
   /** `directoryFunction` per (caller file, name); the answers are shared, so callers only read them. */
@@ -11004,28 +10995,27 @@ function resolveCallToDefinition(
  */
 function offTypePart(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, link: SymbolLink, reference: boolean): SymbolLink | null {
   const name = link.targetSymbol;
-  if (!ctx.classAt.has(memberKey(link.targetFile, name))) return link;
   const part = classPartsNamed(ctx, link.targetFile).get(name)?.find((c) => isTypePart(c) && c.line === link.targetLine);
   if (!part) return link;
   const { targetColumn: _, ...rest } = link;
   const extendsLibrary = !!manifestFor(ctx.languageOf.get(link.targetFile) as Language)?.partsExtendLibraryTypes;
   const declared: PartDeclaration | null = extendsLibrary ? declarationSeen(ctx, analysis, name, link.targetFile) : declarationOfPart(ctx, analysis, call, part, link.targetFile);
   if (!declared) return reference || !extendsLibrary ? link : partInitializer(ctx, analysis, call, rest, name);
-  const moved: SymbolLink = { ...rest, targetFile: declared.file, targetSymbol: declared.cls.name, targetLine: declared.cls.line };
-  if (declared.file !== sourceFile) {
-    if (moved.confidence === "EXTRACTED" && !declared.stated) moved.confidence = "INFERRED";
-    if (!reference) Object.assign(moved, { strategy: "constructor", relation: relationForStrategy("constructor") });
-  }
+  const elsewhere = declared.file !== sourceFile;
+  const moved: SymbolLink = {
+    ...rest, targetFile: declared.file, targetSymbol: declared.cls.name, targetLine: declared.cls.line, ...(elsewhere && !reference ? BY_CONSTRUCTOR : {}),
+    confidence: elsewhere && !declared.stated && rest.confidence === "EXTRACTED" ? "INFERRED" : rest.confidence,
+  };
   if (reference) return moved;
   if (!manifestFor(analysis.language as Language)?.bindingLabels) {
     // A constructor defined out of the class (`Club::Club(int id)` in a `.cc` beside the header) is the element that runs.
     const ctor = call.construction === "literal" ? undefined : ownConstructor(part, ctx.languageOf.get(link.targetFile), /^new\s/i.test(call.name));
     const fits = ctor && call.argCount !== undefined
-      ? overloadsFitting(part.methods.filter((m) => m.name === ctor.name).map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic })), { count: call.argCount })
+      ? overloadsFitting(part.methods.filter((m) => m.name === ctor.name).map((m) => ({ line: m.line, params: passedParams(m.params), variadic: m.variadic })), { count: call.argCount })
       : [];
     // A part starting at its constructor: the overload pass names the one the call takes.
     if (fits.some((f) => f.line === link.targetLine)) return link;
-    if (fits.length > 0) return { ...rest, targetSymbol: `${name}.${ctor!.name}`, targetLine: fits[0]!.line, strategy: "constructor", relation: relationForStrategy("constructor") };
+    if (fits.length > 0) return onConstructor(rest, name, { name: ctor!.name, line: fits[0]!.line });
     return constructionLink(moved, call, ctx, declared.cls);
   }
   return partInitializer(ctx, analysis, call, moved, name, declared) ?? moved;
@@ -11117,8 +11107,12 @@ function declarationSeen(ctx: LinkContext, analysis: FileAnalysis, name: string,
   if (near) return near;
   const language = (f: string): string => ctx.languageOf.get(f) ?? "";
   const shared = (f: string): boolean => !!manifestFor(language(f) as Language)?.partsExtendLibraryTypes;
-  const seen = nameableClassFiles(ctx, name, analysis.filePath).flatMap((f) =>
-    (sameTypeSpace(partFile, language(partFile), f, language(f)) || (shared(partFile) && shared(f))) && partVisible(ctx, analysis, f) ? declarationIn(ctx, f, name) ?? [] : []);
+  // Of a library's type no file declares one: read once per name, not at every construction.
+  const memo = (ctx.memos.declarationsOf ??= new Map());
+  let declarations: PartDeclaration[] | undefined = memo.get(name);
+  if (!declarations) memo.set(name, (declarations = (ctx.classFiles.get(name) ?? []).flatMap((f) => declarationIn(ctx, f, name) ?? [])));
+  const seen = declarations.filter(({ file: f }) => isNameableFrom(ctx, f, name, analysis.filePath) &&
+    (sameTypeSpace(partFile, language(partFile), f, language(f)) || (shared(partFile) && shared(f))) && partVisible(ctx, analysis, f));
   const bodies = seen.filter((d) => d.cls.methods.length > 0);
   return seen.length === 1 ? seen[0]! : bodies.length === 1 ? bodies[0]! : null;
 }
@@ -11133,19 +11127,19 @@ function partInitializer(ctx: LinkContext, analysis: FileAnalysis, call: CallInf
   if (call.argCount === undefined || !manifestFor(analysis.language as Language)?.bindingLabels) return null;
   const fit: FitCall = { ...(call.argCountApproximate ? {} : { count: call.argCount }), ...boundCall(call) };
   const resting = (file: string, init: { name: string; line: number }): SymbolLink => ({
-    ...link, targetFile: file, targetSymbol: `${name}.${init.name}`, targetLine: init.line, strategy: "constructor", relation: relationForStrategy("constructor"),
+    ...onConstructor({ ...link, targetFile: file }, name, init),
     confidence: file === analysis.filePath || link.confidence !== "EXTRACTED" ? link.confidence : "INFERRED",
   });
   const taken = (file: string, classes: readonly ClassInfo[]): SymbolLink | null => {
     const inits = classes.flatMap((c) => c.methods.filter((m) => isConstructor(m, c) && (m.visibility !== "private" || file === analysis.filePath)));
-    const hit = overloadsFitting(inits.map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic, name: m.name })), fit)[0];
+    const hit = overloadsFitting(inits.map((m) => ({ line: m.line, params: passedParams(m.params), variadic: m.variadic, name: m.name })), fit)[0];
     return hit ? resting(file, hit) : null;
   };
   const own = declared && ctx.languageOf.get(declared.file) === analysis.language ? declared : undefined;
   // Every declaration of the name in that file: `#if` twins write their own initializers.
   const written = own && taken(own.file, classPartsNamed(ctx, own.file).get(name)!.filter((c) => !isTypePart(c)));
   if (written) return written;
-  const added = [...new Set(ctx.classFiles.get(name) ?? [])].flatMap((file) =>
+  const added = (ctx.classFiles.get(name) ?? []).flatMap((file) =>
     ctx.languageOf.get(file) === analysis.language && partVisible(ctx, analysis, file) ? taken(file, (classPartsNamed(ctx, file).get(name) ?? []).filter(isTypePart)) ?? [] : []);
   const module = (f: string): string => ctx.analysisAt.get(f)?.packageName ?? `\0${ctx.projectOf.get(f) ?? ""}`;
   const beside = added.filter((l) => module(l.targetFile) === module(analysis.filePath));
@@ -15016,11 +15010,10 @@ function importSpellsOtherPath(ctx: LinkContext, source: FileAnalysis, imp: Impo
 
 /** Whether every class `file` declares under `name` is marked `private` (a plugin states it where the language scopes a class to its file or owner). */
 function privateClassIn(ctx: LinkContext, file: string, name: string): boolean {
-  // `classAt` keeps the last class of the name: one not private, or none, settles it without the scan.
+  // `classAt` keeps the last class of the name: one not private, or none, settles it at once.
   const last = ctx.classAt.get(memberKey(file, name));
   if (!last || !hasMarker(last, "private")) return false;
-  const same = ctx.analysisAt.get(file)?.classes.filter((c) => c.name === name);
-  return !!same?.length && same.every((c) => hasMarker(c, "private"));
+  return !!classPartsNamed(ctx, file).get(name)?.every((c) => hasMarker(c, "private"));
 }
 
 /** Whether `name` in `file` is a private class (`privateClassIn`) and `file` is not `sourceFile`: a class nameable in its own file only. */
@@ -20617,9 +20610,11 @@ function classWords(name: string): string[] {
  * declared to call it with the class (`eachCard { item in item.reload() }`, `func eachCard(_ visit: (ClubCard) -> Void)`).
  */
 function overrideInSight(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, parts: string[], symbol: string): boolean {
-  if (namedForClassOf(symbol, parts[parts.length - 2]!)) return true;
   const owner = lastNameOf(symbol.slice(0, Math.max(0, symbol.lastIndexOf("."))));
-  if (!owner || parts.length !== 2) return false;
+  if (!owner) return false;
+  // `clubCard.reload()`, `clubCard(at: 0).reload()`: spelled like `ClubCard`.
+  if (namesClass(owner, receiverSegment(parts[parts.length - 2]!.replace(/\(.*$/s, "")))) return true;
+  if (parts.length !== 2) return false;
   if (parts[0]!.trim() === "super") {
     const own = callerClass(ctx, analysis, sourceSymbol, call.line);
     return !own || superMayReach(ctx, analysis, own, owner);
@@ -20649,12 +20644,6 @@ function superMayReach(ctx: LinkContext, analysis: FileAnalysis, name: string, o
     for (const base of bases) chain.add(base);
   }
   return false;
-}
-
-/** Whether the segment before a call's leaf (`clubCard`, `clubCard(at:)`) is spelled like the class of the member `symbol` (`ClubCard.reload`). */
-function namedForClassOf(symbol: string, receiver: string): boolean {
-  const owner = symbol.slice(0, Math.max(0, symbol.lastIndexOf("."))).split(/::|\./).pop()!;
-  return owner !== "" && namesClass(owner, receiverSegment(receiver.replace(/\(.*$/s, "")));
 }
 
 /**

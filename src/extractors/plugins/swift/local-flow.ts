@@ -237,6 +237,8 @@ function plainType(type: string | null | undefined): string | null {
 /** Calls on a collection that hand each element to their closure; those that keep the collection's element type. */
 const ELEMENT_CALLBACKS = "forEach|map|compactMap|filter|first|last|contains|allSatisfy|firstIndex|lastIndex|drop|prefix|min|max|sorted|sort|removeAll|reduce|flatMap";
 const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["filter", "sorted", "reversed", "dropFirst", "dropLast", "prefix", "suffix", "shuffled", "lazy", "drop"]);
+/** A body with none of those calls has no element closure. */
+const CALLBACK_GATE = new RegExp(String.raw`\.\s*(?:${ELEMENT_CALLBACKS})\b`);
 
 /** The head of a closure that writes its parameters in parentheses, up to its `in`: the list (1), which holds no nested parenthesis. */
 const TYPED_CLOSURE = /\{[ \t\n]*(?:\[[^\][{}]*\][ \t\n]*)?\(([^(){}]*)\)[ \t]*(?:async[ \t]+)?(?:throws[ \t]+)?(?:->[^\n{}]*?[ \t])?in\b/g;
@@ -298,11 +300,16 @@ export function swiftFlowLocals(code: string, known: Known): Local[] {
     if (call) out.push({ name: f[1]!, type: "", ...call, element: true as const, ...scope(f.index, "next") });
   }
   // `for c in clubs`, `for (i, c) in clubs.enumerated()`, `for c in clubs.filter { … }`.
-  for (const [name, element] of elementsOf(known)) {
+  // Each collection has patterns of its own: a body with no loop or no callback at all is not read for them.
+  const loops = /\bfor\s/.test(code);
+  const enumerated = loops && code.includes(".enumerated()");
+  const handed = CALLBACK_GATE.test(code);
+  for (const [name, element] of loops || handed ? elementsOf(known) : []) {
     const base = String.raw`(?<![\w$.])(?:self\s*\.\s*)?${name}\b`;
     const chain = String.raw`${base}(?:\s*[?!]?\.\s*(?:${[...KEEPS_ELEMENTS].join("|")}|reversed)\b(?:\s*\([^()]*\))?)*`;
-    for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+${chain}\s*(?:\{|$|where\b)`, "g"))) out.push({ name: f[1]!, type: element, ...scope(f.index, "next") });
-    for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+\(\s*[a-z_]\w*\s*,\s*([a-z_]\w*)\s*\)\s+in\s+${chain}\.enumerated\(\)`, "g"))) out.push({ name: f[1]!, type: element, ...scope(f.index, "next") });
+    if (loops) for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+${chain}\s*(?:\{|$|where\b)`, "g"))) out.push({ name: f[1]!, type: element, ...scope(f.index, "next") });
+    if (enumerated) for (const f of code.matchAll(new RegExp(String.raw`\bfor\s+\(\s*[a-z_]\w*\s*,\s*([a-z_]\w*)\s*\)\s+in\s+${chain}\.enumerated\(\)`, "g"))) out.push({ name: f[1]!, type: element, ...scope(f.index, "next") });
+    if (!handed) continue;
     // `clubs.forEach { c in … }`, `clubs.filter { $0.a }.map { $0.promote() }`.
     const callbacks = new RegExp(String.raw`${chain}(?:\s*[?!]?\.\s*(${ELEMENT_CALLBACKS})\b)\s*(?:\([^()]*\))?\s*\{\s*(?:\[[^\]]*\]\s*)?(?:\(?\s*([a-z_]\w*)\s*(?:,\s*([a-z_]\w*))?\s*(?::\s*[\w.?]+)?\s*\)?\s+in\b)?`, "g");
     for (const c of code.matchAll(callbacks)) {

@@ -1,7 +1,8 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { PatternCallName } from "../shared/antlr-calls.js";
+import { ownValue } from "../../shared/own-value.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
-import { typeArrowAt } from "../shared/text-scan.js";
+import { matchingParen, typeArrowAt } from "../shared/text-scan.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 
 /**
@@ -44,19 +45,28 @@ function withoutPrefixes(type: string): { type: string; evaluated: boolean } {
   return { type: t, evaluated };
 }
 
+/** A type without the `?` and `!` after it. */
+function withoutOptionalMarks(type: string): string {
+  let t = type;
+  while (/[?!\s]$/.test(t)) t = t.slice(0, -1);
+  return t;
+}
+
+/** The types of a list, trimmed (`Club, [Int: Car]`). */
+const typesOf = (list: string): string[] => splitTopLevel(list.trim(), { brackets: "()[]<>", quotes: "", trim: true });
+
+/** The types a parenthesized type holds (one: the type itself, several: a tuple); null for a type without parentheses. */
+const parenthesized = (t: string): string[] | null => (t.startsWith("(") && t.endsWith(")") ? typesOf(t.slice(1, -1)) : null);
+
 /** `(Club, Int) async throws -> Void` → its parameters and result, and whether it may throw (`throws(Never)` may not); null for a type that is no function's. */
 function functionTypeOf(t: string): { params: string[]; throws: boolean; result: string } | null {
   const arrow = typeArrowAt(t);
   if (arrow < 0) return null;
   const head = t.slice(0, arrow);
-  let depth = 0;
-  let end = 0;
-  for (; end < head.length; end++) {
-    if (head[end] === "(") depth++;
-    else if (head[end] === ")" && --depth === 0) break;
-  }
-  const params = splitTopLevel(head.slice(head.indexOf("(") + 1, end).trim(), { brackets: "()[]<>", quotes: "" }).map((p) => p.trim());
-  return { params, throws: /\bthrows\b(?!\s*\(\s*Never\s*\))/.test(head.slice(end)), result: t.slice(arrow + 2) };
+  const open = head.indexOf("(");
+  const close = matchingParen(head, open);
+  const end = close < 0 ? head.length : close;
+  return { params: typesOf(head.slice(open + 1, end)), throws: /\bthrows\b(?!\s*\(\s*Never\s*\))/.test(head.slice(end)), result: t.slice(arrow + 2) };
 }
 
 /**
@@ -70,12 +80,9 @@ export function swiftOverloadTypeKey(type: string): string {
   t = bare;
   const fn = functionTypeOf(t);
   if (fn) return evaluated ? swiftOverloadTypeKey(fn.result) : `->${fn.params.length}${fn.throws ? "!" : ""}`;
-  t = t.replace(/\.\.\.$/, "");
-  while (/[?!\s]$/.test(t)) t = t.slice(0, -1);
-  if (t.startsWith("(") && t.endsWith(")")) {
-    const inner = t.slice(1, -1).trim();
-    return inner && splitTopLevel(inner, { brackets: "()[]<>", quotes: "" }).length === 1 ? swiftOverloadTypeKey(inner) : "?";
-  }
+  t = withoutOptionalMarks(t.replace(/\.\.\.$/, ""));
+  const parts = parenthesized(t);
+  if (parts) return parts.length === 1 ? swiftOverloadTypeKey(parts[0]!) : "?";
   if (!t || t === "Self" || t.includes("&")) return "?";
   if (/\.(?:Type|Protocol)$/.test(t)) return t.replace(/\s+/g, "");
   if (t.startsWith("[") && t.endsWith("]")) {
@@ -111,11 +118,9 @@ export function swiftRefusesArgument(kind: string, paramType: string, openNames?
     const open = only !== null && (only.startsWith("(") || /^(?:Swift\.)?Void$/.test(only) || !!openNames?.has(name) || LIBRARY_TYPE_PARAMETERS.has(name));
     return open ? false : undefined;
   }
-  while (/[?!\s]$/.test(t)) t = t.slice(0, -1);
-  if (t.startsWith("(") && t.endsWith(")")) {
-    const inner = splitTopLevel(t.slice(1, -1).trim(), { brackets: "()[]<>", quotes: "" });
-    return inner.length === 1 ? swiftRefusesArgument(kind, inner[0]!, openNames) : true;
-  }
+  t = withoutOptionalMarks(t);
+  const parts = parenthesized(t);
+  if (parts) return parts.length === 1 ? swiftRefusesArgument(kind, parts[0]!, openNames) : true;
   return t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t) ? true : undefined;
 }
 
@@ -135,8 +140,7 @@ const LIBRARY_MEMBERS: Readonly<Record<string, Readonly<Record<string, string>>>
 /** `calls.libraryMemberResult`: `id.int64Value` of an `id: NSNumber?` is an `Int64`. */
 export function swiftLibraryMemberResult(type: string, member: string): string | null {
   const name = /^(?:Foundation\.)?(NS\w+)[?!]*$/.exec(type.trim())?.[1];
-  const members = name && Object.hasOwn(LIBRARY_MEMBERS, name) ? LIBRARY_MEMBERS[name] : undefined;
-  return members && Object.hasOwn(members, member) ? members[member]! : null;
+  return (name ? ownValue(ownValue(LIBRARY_MEMBERS, name), member) : undefined) ?? null;
 }
 
 const LITERALS: Readonly<Record<string, string>> = {

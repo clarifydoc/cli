@@ -1378,27 +1378,24 @@ export async function walk(
   const labels = new Map<string, string>();
   // The file and symbol as written (a key is lower-cased).
   const names = new Map<string, [string, string]>();
+  const register = (f: string, s: string): string => {
+    const key = symbolKey(f, s);
+    labels.set(key, `${s}() (${f})`);
+    names.set(key, [f, s]);
+    return key;
+  };
   for (const link of links) {
     for (const end of ["target", "source"] as const) {
       if (end === "source" && (direction === "callers" || isReference(link))) continue;
       if (!matchesSeed(link, symbol, file, end)) continue;
-      const f = end === "target" ? link.targetFile : link.sourceFile;
-      const s = end === "target" ? link.targetSymbol : link.sourceSymbol;
-      const key = symbolKey(f, s);
-      frontier.add(key);
-      labels.set(key, `${s}() (${f})`);
-      names.set(key, [f, s]);
+      frontier.add(end === "target" ? register(link.targetFile, link.targetSymbol) : register(link.sourceFile, link.sourceSymbol));
     }
   }
   if (frontier.size === 0) return [];
   // A declaration has no calls of its own: the body it is paired with, under another name perhaps, is a seed too.
   for (const link of links) {
     if (link.strategy !== "header-pair" || link.callName !== "definition" || !frontier.has(symbolKey(link.sourceFile, link.sourceSymbol))) continue;
-    const key = symbolKey(link.targetFile, link.targetSymbol);
-    if (frontier.has(key)) continue;
-    frontier.add(key);
-    labels.set(key, `${link.targetSymbol}() (${link.targetFile})`);
-    names.set(key, [link.targetFile, link.targetSymbol]);
+    if (!frontier.has(symbolKey(link.targetFile, link.targetSymbol))) frontier.add(register(link.targetFile, link.targetSymbol));
   }
 
   const edgesOf = (key: string): SymbolLink[] =>
@@ -1470,8 +1467,7 @@ export async function walk(
         }
         visited.add(key);
         next.push([key, to]);
-        labels.set(key, `${otherSymbol}() (${otherFile})`);
-        names.set(key, [otherFile, otherSymbol]);
+        register(otherFile, otherSymbol);
         const fan = fanOf(key);
         rows.push({
           key,

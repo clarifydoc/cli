@@ -6,7 +6,7 @@
  * `FunctionInfo.pairedWith` names the prototype line, and core's overload pass takes the definition as the overload
  * declared there.
  *
- * Set in memory every run (any stale value cleared first), never written to per-file JSON: the join depends on the header's
+ * Set in memory every run (the header pairs, which run first, clear any stale value), never written to per-file JSON: the join depends on the header's
  * text. No symbol links: a free function's declaration is no join a trace needs. A prototype pairs by name and parameter
  * types (`cppOverloadTypeKey` folded, a pointer kept), outside every function and class of the header (a call statement in
  * a body reads like a declaration), and only where exactly one prototype of the included headers fits. Namespaces: the
@@ -35,8 +35,6 @@ export const cppPrototypePairsPass: ProjectPass = {
   label: "C++ prototype pairs",
   async run(analyses: FileAnalysis[], ctx: ProjectPassContext): Promise<number> {
     const cpp = analyses.filter((a) => a.language === "cpp" || a.language === "c");
-    // What the header pairs found (a member read as a namespace's function) stays: that pass clears the stale ones of both.
-    for (const a of cpp) for (const fn of a.functions) if (!fn.pairedWith?.member) delete fn.pairedWith;
     if (cpp.length === 0) return 0;
     const targets = includeTargets(cpp);
     const namesOf = new Map<FileAnalysis, Map<string, FunctionInfo[]>>();

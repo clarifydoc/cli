@@ -155,21 +155,21 @@ function subscriptCall(node: TSNode): PatternCallName | null {
   return call(`${head.text}[]`, `${head.text}[]`, head);
 }
 
+/** A property's name with its keyword and the row that stands on; null for a pattern that is no one name. */
+function boundName(node: TSNode): { name: string; row: number; keyword: string } | null {
+  const children = namedChildren(node);
+  const binding = children.find((c) => c.type === "value_binding_pattern");
+  const name = children.find((c) => c.type === "pattern")?.namedChild(0);
+  return binding && name?.type === "simple_identifier" ? { name: name.text, row: binding.startPosition.row, keyword: binding.text } : null;
+}
+
 /**
  * The name and keyword row of a property whose accessors have code — a computed body, `get`/`set`, `willSet`/`didSet`
  * — or null for a stored property and a protocol requirement (`{ get set }`, no statements).
  */
 function accessorProperty(node: TSNode): { name: string; row: number } | null {
-  let name = "";
-  let row = -1;
-  let hasBody = false;
-  for (let i = 0; i < node.namedChildCount; i++) {
-    const child = node.namedChild(i)!;
-    if (child.type === "value_binding_pattern") row = child.startPosition.row;
-    else if (child.type === "pattern" && !name) name = child.namedChild(0)?.type === "simple_identifier" ? child.namedChild(0)!.text : "";
-    else if (child.type === "computed_property" || child.type === "willset_didset_block") hasBody = hasStatements(child);
-  }
-  return hasBody && name && row >= 0 ? { name, row } : null;
+  const hasBody = namedChildren(node).some((c) => (c.type === "computed_property" || c.type === "willset_didset_block") && hasStatements(c));
+  return hasBody ? boundName(node) : null;
 }
 
 /**
@@ -181,14 +181,8 @@ function closureProperty(node: TSNode): { name: string; row: number } | null {
   const value = node.childForFieldName("value");
   const closure = value?.type === "call_expression" ? value.namedChild(0) : value;
   if (closure?.type !== "lambda_literal" || !hasStatements(closure)) return null;
-  let name = "";
-  let row = -1;
-  for (let i = 0; i < node.namedChildCount; i++) {
-    const child = node.namedChild(i)!;
-    if (child.type === "value_binding_pattern" && child.text === "var") row = child.startPosition.row;
-    else if (child.type === "pattern" && !name) name = child.namedChild(0)?.type === "simple_identifier" ? child.namedChild(0)!.text : "";
-  }
-  return name && row >= 0 ? { name, row } : null;
+  const bound = boundName(node);
+  return bound?.keyword === "var" ? bound : null;
 }
 
 function hasStatements(node: TSNode): boolean {

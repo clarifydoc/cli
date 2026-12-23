@@ -398,9 +398,8 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const declared = templates ? withoutTemplateTypes(stated, templates) : stated;
         const map = objects.get(calls) ?? objects.set(calls, new Map()).get(calls)!;
         scopeOf(calls).locals.set(name, declared);
-        bindValue(scopeOf(calls), name, namesAny(scopeOf(calls).aliases, declared.text) ? NAMED_ONLY : valueOf(declared), ctx);
+        bindValue(scopeOf(calls), name, namesAny(scopeOf(calls).aliases, declared.text) ? NAMED_ONLY : valueOf(declared), declared, ctx);
         if (STD_VIEW.test(declared.text)) scopeOf(calls).stdView = true;
-        countDeclared(scopeOf(calls), name, declared, ctx instanceof ParameterDeclarationContext);
         if (declared.cls) map.set(name, declared.cls);
         else map.delete(name);
       }
@@ -410,23 +409,17 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const type = ctx instanceof ConditionContext ? ctx.declSpecifierSeq() : ctx.typeSpecifierSeq();
       if (decl && id && type) {
         const caught = describe(type instanceof DeclSpecifierSeqContext ? specifierText(type) : type.typeSpecifier().map((t) => t.getText()).join(" "), decl);
-        bindValue(scopeOf(calls), id.text ?? "", valueOf(caught), ctx);
-        countDeclared(scopeOf(calls), id.text ?? "", caught);
+        bindValue(scopeOf(calls), id.text ?? "", valueOf(caught), caught, ctx);
       }
     } else if (calls && ctx instanceof StructuredBindingContext) {
-      for (const id of ctx.Identifier()) {
-        bindValue(scopeOf(calls), id.getText(), NAMED_ONLY, ctx);
-        countDeclared(scopeOf(calls), id.getText(), null);
-      }
+      for (const id of ctx.Identifier()) bindValue(scopeOf(calls), id.getText(), NAMED_ONLY, null, ctx);
     } else if (calls && ctx instanceof InitCaptureContext) {
-      bindValue(scopeOf(calls), ctx.Identifier().getText(), NAMED_ONLY, ctx);
-      countDeclared(scopeOf(calls), ctx.Identifier().getText(), null);
+      bindValue(scopeOf(calls), ctx.Identifier().getText(), NAMED_ONLY, null, ctx);
     } else if (calls && ctx instanceof ForRangeDeclarationContext) {
       const walked = ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : specifierName(ctx.declSpecifierSeq());
       if (walked) {
         const element = describe(specifierText(ctx.declSpecifierSeq(), ctx.declarator() ? 0 : 1), ctx.declarator());
-        bindValue(scopeOf(calls), walked.text ?? "", valueOf(element), ctx);
-        countDeclared(scopeOf(calls), walked.text ?? "", element);
+        bindValue(scopeOf(calls), walked.text ?? "", valueOf(element), element, ctx);
       }
       // `for (auto& p : clubs)`: `p` is an element of `clubs`, which `p.second.m()` reads through a map's key and value.
       const over = rangeContainer(ctx);
@@ -673,21 +666,19 @@ function valueOf(d: Declared): NamedValue {
 /**
  * Records what a name the function declares at `ctx` is as a value, for the tokens that see it: to the end of its block, or of
  * the function or lambda it is a parameter of. A loop's element is seen in its body, an init capture after its initializer.
+ * Counts one more declaration of the name in the function (`Scope.declared`), `as` what it states where it states a type.
  */
-function bindValue(scope: Scope, name: string, value: NamedValue, ctx: ParserRuleContext): void {
-  const last = ctx instanceof ParameterDeclarationContext ? parameterScope(ctx) : blockScope(ctx);
+function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared | null, ctx: ParserRuleContext): void {
+  const param = ctx instanceof ParameterDeclarationContext;
+  const seen = (scope.declared ??= new Map()).get(name);
+  if (seen) seen.count++;
+  else scope.declared.set(name, { count: 1, param, as });
+  const last = param ? parameterScope(ctx) : blockScope(ctx);
   if (!last?.stop) return;
   const from = ctx instanceof ForRangeDeclarationContext && last instanceof IterationStatementContext ? last.statement().start!.tokenIndex
     : ctx instanceof InitCaptureContext ? ctx.stop!.tokenIndex + 1 : ctx.start!.tokenIndex;
   const values = (scope.values ??= new Map<string, BoundName[]>());
   (values.get(name) ?? values.set(name, []).get(name)!).push({ value, from, to: last.stop.tokenIndex });
-}
-
-/** Counts one more declaration of `name` in the function (`Scope.declared`). */
-function countDeclared(scope: Scope, name: string, as: Declared | null, param = false): void {
-  const seen = (scope.declared ??= new Map()).get(name);
-  if (seen) seen.count++;
-  else scope.declared.set(name, { count: 1, param, as });
 }
 
 /** Records a type name the function declares where it stands for a read-only value, a reference, a pointer or a type nobody states. */

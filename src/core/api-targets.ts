@@ -916,17 +916,8 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
     return instances.get(cls) ?? [];
   };
 
-  /** The narrowest function whose lines hold the class (a test callback, a factory), or the class an instance is of; undefined for none. */
+  /** Per file, the classes a function holds (a test callback's, a factory's), each with the narrowest such function. */
   const holders = new Map<string, Map<ClassInfo, FunctionInfo>>();
-  const holderOf = (ref: ClassRef): FunctionInfo | undefined => {
-    const { filePath, cls } = constructed.get(ref) ?? ref;
-    let ofFile = holders.get(filePath);
-    if (!ofFile) {
-      const a = byFile.get(filePath);
-      holders.set(filePath, (ofFile = a ? classHolders(a) : new Map()));
-    }
-    return ofFile.get(cls);
-  };
 
   /**
    * A call in a base class whose URL reads `this` (`axios.get(this.url)` in
@@ -945,13 +936,26 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
     const texts = [call.target!, ...(call.targetAlternatives ?? [])];
     if (!method || (call.getterReads === undefined && !texts.some((t) => t.includes("${this.") || THIS_METHOD.test(t)))) return [];
     const functionOwn = (d: ClassRef): boolean => {
-      const holder = holderOf(d);
-      const file = (constructed.get(d) ?? d).filePath;
-      return !!holder && !(file === cls.filePath && holder.line <= cls.cls.line && cls.cls.endLine <= holder.endLine);
+      // An instance is where the class it is of is.
+      const { filePath, cls: own } = constructed.get(d) ?? d;
+      let ofFile = holders.get(filePath);
+      if (!ofFile) {
+        const a = byFile.get(filePath);
+        holders.set(filePath, (ofFile = a ? classHolders(a) : new Map()));
+      }
+      const holder = ofFile.get(own);
+      return !!holder && !(filePath === cls.filePath && holder.line <= cls.cls.line && cls.cls.endLine <= holder.endLine);
     };
     const callsSuper = (m: { calls: Array<{ name: string }> }): boolean => m.calls.some((c) => new RegExp(`^(?:super|parent|base)(?:\\(\\))?(?:\\.|::)${escapeRegex(method.name)}$`).test(c.name));
+    // A parent is asked once for all the classes below it.
+    const requests = new Map<ClassRef, SubclassRequest | null>();
     /** The URL the call builds as seen from `d`; null where `d` does not inherit the method, or an override replaces it. */
     const seenFrom = (d: ClassRef): SubclassRequest | null => {
+      let request = requests.get(d);
+      if (request === undefined) requests.set(d, (request = requestFrom(d)));
+      return request;
+    };
+    const requestFrom = (d: ClassRef): SubclassRequest | null => {
       // The method `this.m()` dispatches to from `d`: the first definition up its chain.
       // Overrides on the way that call `super.<name>(…)` keep the inherited request (under `d`'s URL);
       // one that does not replaces it.
@@ -985,8 +989,7 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
     };
 
     const out: SubclassRequest[] = [];
-    const held: SubclassRequest[] = [];
-    const heldBy: ClassRef[] = [];
+    const held: Array<{ of: ClassRef; request: SubclassRequest }> = [];
     let differs = false;
     const below = ctx.classes.descendants(cls);
     // The class itself requests too when its own `this.constructor.BASE` is a static it states: a concrete base.
@@ -1003,11 +1006,11 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
       if (d !== cls && functionOwn(d)) {
         // The nearest class above it that is no function's own and inherits the method (a mixin beside the base does not).
         let parent: SubclassRequest | null = null;
-        for (const { c } of chainOf(d)) if (!parent && (c === cls || !functionOwn(c))) parent = seenFrom(c);
-        if (!parent || !sameUrl(seen, parent)) {
-          held.push({ ...seen, subclass: d.cls.name });
-          heldBy.push(d);
+        for (const { c } of chainOf(d)) {
+          if (c === cls || !functionOwn(c)) parent = seenFrom(c);
+          if (parent) break;
         }
+        if (!parent || !sameUrl(seen, parent)) held.push({ of: d, request: { ...seen, subclass: d.cls.name } });
         continue;
       }
       // A subclass whose URL is the written one still requests it: kept beside the ones that differ, so the row the
@@ -1018,22 +1021,24 @@ export function resolveSymbolicTargets(calls: ApiCall[], analyses: readonly File
       // both under `documents/`), and the trace starts at that subclass.
       out.push({ ...seen, ...(d === cls ? {} : { subclass: d.cls.name }) });
     }
-    if (differs || held.length === 0) return differs ? [...out, ...held] : [];
+    const heldRequests = held.map((h) => h.request);
+    if (differs) return [...out, ...heldRequests];
+    if (held.length === 0) return [];
     // The written row stands alone without the function's own classes, so it stands beside theirs. Where no other
     // subclass requests it (`out`), it may be a placeholder: an abstract class's, or one that leaves open, or states
     // as `''`, a member of `this` those classes fill.
     const own = seenFrom(cls)!;
     if (out.length === 0) {
-      const leftOpen = thisReads(own.target).some((read) => held.some((h) => !thisReads(h.target).includes(read)));
-      if (cls.cls.abstract || leftOpen) return held;
+      const leftOpen = thisReads(own.target).some((read) => heldRequests.some((h) => !thisReads(h.target).includes(read)));
+      if (cls.cls.abstract || leftOpen) return heldRequests;
       const empty = emptyFields();
       const fills = (d: ClassRef): boolean => {
         const up = chainOf(d).map(({ c }) => c);
         return up.slice(0, up.indexOf(cls)).some((c) => empty.some((name) => ownValue(c.cls.fieldValues, name) !== undefined));
       };
-      if (heldBy.some(fills)) return held;
+      if (held.some((h) => fills(h.of))) return heldRequests;
     }
-    return [own, ...held];
+    return [own, ...heldRequests];
   };
 
   let changed = 0;
