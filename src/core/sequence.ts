@@ -142,12 +142,18 @@ const short = (symbol: string): string => {
 
 type DataAccess = NonNullable<ProjectAnalysis["symbolDataAccess"]>;
 
+/** Read off every link of the analysis: a caller walking more than one flow builds them once and hands them on. */
+export interface SequenceRows {
+  calls: ReadonlyMap<string, readonly SymbolLink[]>;
+  access: ReadonlyMap<string, Readonly<DataAccess>>;
+}
+
 /**
  * What each function (`file::symbol`) does, as a sequence walks it: its calls by line — an import, a name handed on, a
  * decorator and a navigational edge are none — and the data it reaches. What the members of an instance it builds in place
  * do (`SymbolLink.ownInstance`) stands among its own, as a lambda's calls do; a callee it calls itself too is one row.
  */
-export function sequenceRows(summary: ProjectAnalysis): { calls: Map<string, SymbolLink[]>; access: Map<string, DataAccess> } {
+export function sequenceRows(summary: ProjectAnalysis): SequenceRows {
   const calls = new Map<string, SymbolLink[]>();
   const built = new Map<string, Set<string>>();
   for (const l of summary.symbolLinks ?? []) {
@@ -181,11 +187,11 @@ export function sequenceRows(summary: ProjectAnalysis): { calls: Map<string, Sym
 }
 
 /** A sequence diagram from a seed symbol (`route:GET /x` in its file, or `Class.method`). */
-export function buildSequence(summary: ProjectAnalysis, seed: { file: string; symbol: string; title: string }, opts: SequenceOptions = {}): string {
+export function buildSequence(summary: ProjectAnalysis, seed: { file: string; symbol: string; title: string }, opts: SequenceOptions = {}, rows = sequenceRows(summary)): string {
   const depth = opts.depth ?? 8;
   const laneOf = laneRule(opts);
   const fanOut = opts.fanOut ?? 12;
-  const { calls, access } = sequenceRows(summary);
+  const { calls, access } = rows;
   const lanes = new Map<string, string>();
   const id = idFactory("p");
   const lane = (name: string): string => {
@@ -303,9 +309,8 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
 }
 
 /** The files a sequence from `seed` walks into — what `sequenceFrames` needs to read. */
-export function sequenceFiles(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: SequenceOptions = {}): string[] {
+export function sequenceFiles(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: SequenceOptions = {}, { calls } = sequenceRows(summary)): string[] {
   const depth = opts.depth ?? 8;
-  const { calls } = sequenceRows(summary);
   const files = new Set([seed.file]);
   const seen = new Set<string>();
   let frontier = [`${seed.file}::${seed.symbol}`];

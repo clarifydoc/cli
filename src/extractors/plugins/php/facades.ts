@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { ClassInfo } from "../../../types/analysis.js";
-import { simpleClassName } from "./di.js";
+import { simpleClassName, unaliased, type UseAliases } from "./di.js";
 
 /**
  * A Laravel facade (`class Ledger extends Facade`) proxies its static calls to an
@@ -22,7 +22,7 @@ import { simpleClassName } from "./di.js";
 export function facadeProxyOf(
   classNode: Node,
   extendsName: string | null,
-  aliases: ReadonlyMap<string, string>,
+  aliases: UseAliases,
 ): ClassInfo["staticProxyOf"] | undefined {
   const body = classNode.childForFieldName("body") ?? classNode.children.find((c) => c.type === "declaration_list");
   const accessor = body?.children.find((m) => m.type === "method_declaration" && m.childForFieldName("name")?.text === "getFacadeAccessor");
@@ -65,7 +65,7 @@ export function proxyConstantValues(classBody: Node | undefined): Record<string,
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function proxyOfValue(value: Node | undefined, classBody: Node | undefined, aliases: ReadonlyMap<string, string>): ClassInfo["staticProxyOf"] | undefined {
+function proxyOfValue(value: Node | undefined, classBody: Node | undefined, aliases: UseAliases): ClassInfo["staticProxyOf"] | undefined {
   if (!value) return undefined;
   if (value.type === "class_constant_access_expression") {
     const parts = value.namedChildren;
@@ -81,7 +81,7 @@ function proxyOfValue(value: Node | undefined, classBody: Node | undefined, alia
       return literal && literal.type !== "class_constant_access_expression" ? proxyOfValue(literal, undefined, aliases) : undefined;
     }
     const raw = simpleClassName(holder);
-    return raw && raw !== "static" && raw !== "self" ? { type: aliases.get(raw) ?? raw } : undefined;
+    return raw && raw !== "static" && raw !== "self" ? { type: unaliased(raw, aliases) } : undefined;
   }
   if (value.type === "string" || value.type === "encapsed_string") {
     // Interpolation makes the token a computed value, not a name.

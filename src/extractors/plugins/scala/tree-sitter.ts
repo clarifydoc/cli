@@ -24,15 +24,11 @@ export function loadScalaReader(): Promise<(source: string) => ParsedStructure> 
   return treeSitterReader("scala", readScalaTree);
 }
 
-/** What a function of the file runs: the calls in its own body, and what the instances it builds bring (`Lend`). */
-export interface FunctionCalls extends Lend {
-  calls: PatternCallName[];
-}
-
-/** What the members of the anonymous instances a function builds give it (`visit`). */
-interface Lend {
+/** What a function of the file runs: the calls in its own body, and what the members of the anonymous instances it builds give it (`visit`). */
+export interface FunctionCalls {
   /** The function's name; a member of the same name cannot be told from it by its line. */
   name?: string;
+  calls: PatternCallName[];
   /** The members handed on with their instance, each a row of its own (`CallInfo.passed`). */
   members: CallInfo[];
   /** The calls of members that are no row (`visit`): written on a line another `def` starts on, or named as the builder is. */
@@ -110,17 +106,17 @@ function recordFunction({ calls, members, lent }: FunctionCalls): CallInfo[] {
 }
 
 /**
- * `lend`: the function that builds an anonymous instance (`new ToHandler[…] { def toHandler(…) = … }`), for that
- * instance's methods. They run later, on whoever holds the instance, and nothing calls them by name there, so the builder
+ * `lends`: `owner` is the function that builds an anonymous instance (`new ToHandler[…] { def toHandler(…) = … }`), for
+ * that instance's methods. They run later, on whoever holds the instance, and nothing calls them by name there, so the builder
  * hands each one on (`passed`): what a method calls is the method's alone, and the builder reaches it one hop further. A
  * method written on a line another `def` starts on (`def gate = new Gate { def close() = lock() }`) cannot be told apart
  * by its line, nor can one named as the builder is, so it lends its calls to the builder instead. A local `def` is called by name and gives neither.
  */
-function visit(node: TSNode, owner: FunctionCalls | null, walk: Walk, lend: Lend | null = null): void {
-  for (let i = 0; i < node.namedChildCount; i++) visitNode(node.namedChild(i)!, owner, walk, lend);
+function visit(node: TSNode, owner: FunctionCalls | null, walk: Walk, lends = false): void {
+  for (let i = 0; i < node.namedChildCount; i++) visitNode(node.namedChild(i)!, owner, walk, lends);
 }
 
-function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lend: Lend | null = null): void {
+function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lends = false): void {
   if (walk.skip?.(node)) return;
   if (FUNCTIONS.has(node.type)) {
     const name = node.childForFieldName("name");
@@ -137,10 +133,11 @@ function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lend: 
     if (body) visitNode(body, own, walk);
     walk.constructorOf = enclosing;
     if (cls) cls.secondaries.push(arityOf(node.childForFieldName("parameters")));
-    if (lend && listed && alone && name.text !== lend.name) lend.members.push(handedMember(name.text, at.row + 1, at.column));
-    else if (lend) {
-      lend.lent.push(...own.calls, ...own.lent);
-      lend.members.push(...own.members);
+    if (!lends || !owner) return;
+    if (listed && alone && name.text !== owner.name) owner.members.push(handedMember(name.text, at.row + 1, at.column));
+    else {
+      owner.lent.push(...own.calls, ...own.lent);
+      owner.members.push(...own.members);
     }
     return;
   }
@@ -168,10 +165,10 @@ function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lend: 
   } else if (owner && node.type === "instance_expression") {
     const named = constructionName(node);
     if (named) owner.calls.push(named);
-    visit(node, owner, walk, owner === walk.topLevel ? null : owner);
+    visit(node, owner, walk, owner !== walk.topLevel);
     return;
   }
-  visit(node, owner, walk, node.type === "template_body" ? lend : null);
+  visit(node, owner, walk, lends && node.type === "template_body");
 }
 
 /**

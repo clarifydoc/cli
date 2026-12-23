@@ -40,12 +40,18 @@ const PHP_DI_HELPERS: ReadonlySet<string> = new Set(["autowire", "create", "get"
 /** Cheap whole-file gate: any of these must appear before the tree is walked. */
 const BINDING_GATE = /->\s*(?:bind|singleton|scoped|instance|alias|setAlias|register|set)\w*\s*\(|::\s*(?:bind|singleton|scoped|instance)\w*\s*\(|\$(?:bindings|singletons)\b|#\[\s*\\?(?:[\w\\]+\\)?(?:AsAlias|Bind)\b|\b(?:autowire|create|factory)\s*\(|['"]aliases['"]\s*=>|defaultAliases\s*\(/;
 
-/** A file's `use … as Alias` names: alias → simple class name, and in `paths` alias → full path (`\League\Model\Club`). */
-export type UseAliases = ReadonlyMap<string, string> & { readonly paths?: Map<string, string> };
+/** A file's `use … as Alias` names: alias → full path (`use League\Model\Club as Side;`: `Side` → `\League\Model\Club`). */
+export type UseAliases = ReadonlyMap<string, string>;
 
-/** `use App\Repo\SqlRepo as Repo;` → `Repo` → `SqlRepo`, so a registration names the real class. */
+/** The simple name of the class `name` means: the aliased one's where a `use` renames it, so a registration names the real class. */
+export function unaliased(name: string, aliases: UseAliases): string {
+  const path = aliases.get(name);
+  return path === undefined ? name : simpleClassName(path);
+}
+
+/** The aliases of a file (`UseAliases`). */
 export function useAliases(tree: Tree): UseAliases {
-  const aliases = Object.assign(new Map<string, string>(), { paths: new Map<string, string>() });
+  const aliases = new Map<string, string>();
   const visit = (n: Node): void => {
     if (n.type === "namespace_use_clause") {
       const alias = n.childForFieldName("alias")?.text
@@ -53,10 +59,9 @@ export function useAliases(tree: Tree): UseAliases {
           ?.children.find((c) => c.type === "name")?.text;
       const target = n.children.find((c) => c.type === "qualified_name" || c.type === "name")?.text;
       if (alias && target) {
-        aliases.set(alias, simpleClassName(target));
         // `use League\{Model\Club as Side}`: the group's prefix comes first.
         const group = n.parent?.type === "namespace_use_group" ? n.parent.parent?.children.find((c) => c.type === "namespace_name")?.text : undefined;
-        aliases.paths.set(alias, `\\${`${group ? `${group}\\` : ""}${target}`.replace(/^\\/, "")}`);
+        aliases.set(alias, `\\${`${group ? `${group}\\` : ""}${target}`.replace(/^\\/, "")}`);
       }
       return;
     }
@@ -77,7 +82,7 @@ export function simpleClassName(text: string): string {
  * (`'App\\Foo'`) → Foo; any other string → the string itself as a service id
  * (`'mailer'`), flagged so a caller can tell a type from an id.
  */
-function classOrId(node: Node | null | undefined, aliases: ReadonlyMap<string, string>): { name: string; isId: boolean } | null {
+function classOrId(node: Node | null | undefined, aliases: UseAliases): { name: string; isId: boolean } | null {
   if (!node) return null;
   const n = node.type === "argument" ? node.namedChildren[node.namedChildren.length - 1] ?? null : node;
   if (!n) return null;
@@ -85,7 +90,7 @@ function classOrId(node: Node | null | undefined, aliases: ReadonlyMap<string, s
     const parts = n.namedChildren;
     if (parts.length === 2 && parts[1]!.text === "class") {
       const raw = simpleClassName(parts[0]!.text);
-      return raw && raw !== "static" && raw !== "self" ? { name: aliases.get(raw) ?? raw, isId: false } : null;
+      return raw && raw !== "static" && raw !== "self" ? { name: unaliased(raw, aliases), isId: false } : null;
     }
     return null;
   }
@@ -105,13 +110,13 @@ function argsOf(call: Node): Node[] {
  * The class a factory constructs: `new Impl(...)` itself, or a closure /
  * arrow function whose body returns exactly one `new Impl(...)`.
  */
-function constructedClass(node: Node | null | undefined, aliases: ReadonlyMap<string, string>): string | null {
+function constructedClass(node: Node | null | undefined, aliases: UseAliases): string | null {
   if (!node) return null;
   const n = node.type === "argument" ? node.namedChildren[node.namedChildren.length - 1] ?? null : node;
   if (!n) return null;
   if (n.type === "object_creation_expression") {
     const name = n.children.find((c) => c.type === "name" || c.type === "qualified_name")?.text;
-    return name ? aliases.get(simpleClassName(name)) ?? simpleClassName(name) : null;
+    return name ? unaliased(simpleClassName(name), aliases) : null;
   }
   if (n.type === "parenthesized_expression") return constructedClass(n.namedChildren[0], aliases);
   if (n.type === "arrow_function") return constructedClass(n.childForFieldName("body"), aliases);
@@ -131,7 +136,7 @@ function constructedClass(node: Node | null | undefined, aliases: ReadonlyMap<st
 }
 
 /** The implementation an argument names: a class reference, or a factory constructing one. */
-function implementationOf(node: Node | null | undefined, aliases: ReadonlyMap<string, string>): string | null {
+function implementationOf(node: Node | null | undefined, aliases: UseAliases): string | null {
   const ref = classOrId(node, aliases);
   if (ref && !ref.isId) return ref.name;
   return constructedClass(node, aliases);
@@ -321,7 +326,7 @@ export function phpDiBindings(tree: Tree, sourceText: string): DiBinding[] {
 }
 
 /** `when(A::class)` / `when([A::class, B::class])` → the consuming classes. */
-function contextualConsumers(arg: Node | undefined, aliases: ReadonlyMap<string, string>): string[] {
+function contextualConsumers(arg: Node | undefined, aliases: UseAliases): string[] {
   if (!arg) return [];
   const value = arg.namedChildren[arg.namedChildren.length - 1];
   if (value?.type === "array_creation_expression") {
@@ -356,12 +361,12 @@ function attributesOf(n: Node): Node[] {
 }
 
 /** The one interface a class implements — what Symfony's argument-less `#[AsAlias]` aliases. */
-function soleInterface(cls: Node, aliases: ReadonlyMap<string, string>): string | null {
+function soleInterface(cls: Node, aliases: UseAliases): string | null {
   const clause = cls.children.find((c) => c.type === "class_interface_clause");
   const names = (clause?.children ?? []).filter((c) => c.type === "name" || c.type === "qualified_name");
   if (names.length !== 1) return null;
   const raw = simpleClassName(names[0]!.text);
-  return aliases.get(raw) ?? raw;
+  return unaliased(raw, aliases);
 }
 
 /**
@@ -380,9 +385,9 @@ export function phpLocatorType(
   if (n.type === "object_creation_expression") {
     const name = n.children.find((c) => c.type === "name" || c.type === "qualified_name")?.text;
     if (!name || /^(?:static|self|parent|class)$/.test(name)) return null;
-    const type = al.get(simpleClassName(name)) ?? simpleClassName(name);
+    const type = unaliased(simpleClassName(name), al);
     // `new Side()` under `use League\Model\Club as Side;` is that `Club`, not the one another `use` names.
-    const aliased = name.includes("\\") ? undefined : al.paths?.get(name);
+    const aliased = name.includes("\\") ? undefined : al.get(name);
     if (aliased) return { type, typePath: aliased };
     // A namespace path as written (`\League\Cup\Fixture`) is kept beside the bare `type` so a namesake of the
     // writer's own namespace never answers for the local (same fact as `ParamInfo.typePath`).

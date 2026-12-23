@@ -16,21 +16,28 @@ import { markOverloadLink } from "../../../core/symbol-dedup.js";
 import { ownerIndex, parameterTypes } from "../../../core/owner-paths.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo, SymbolLink } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
-import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
+import { paramKey } from "./arg-kinds.js";
 import { namesTemplateParameter } from "./classes.js";
 import { bodylessDeclarations, type BodylessDeclaration } from "./declared-defaults.js";
 
-/** Parameter list folded the same way for a header declaration and a `.cpp` definition: each type as written where it holds a pointer, so a pointer (`wchar_t*`) is no `wchar_t`. */
-function paramKey(fn: FunctionInfo): string {
-  return (fn.params ?? []).map((p) => cppOverloadTypeKey(keyedParamType(p)) || "_").join(",");
+/** The files an include may name. */
+export interface IncludeTargets {
+  byPath: ReadonlyMap<string, FileAnalysis>;
+  /** Their paths by file name: the ones an include's own path can end. */
+  byName: ReadonlyMap<string, readonly string[]>;
 }
 
-function paramKeyFromTypes(types: readonly (string | null | undefined)[]): string {
-  return types.map((t) => cppOverloadTypeKey(t ?? "") || "_").join(",");
+const fileName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+
+export function includeTargets(files: readonly FileAnalysis[]): IncludeTargets {
+  const byPath = new Map(files.map((a) => [a.filePath, a]));
+  const byName = new Map<string, string[]>();
+  for (const f of byPath.keys()) (byName.get(fileName(f)) ?? byName.set(fileName(f), []).get(fileName(f))!).push(f);
+  return { byPath, byName };
 }
 
-/** Resolve an import source to an analysis file path among `byPath`, unique-or-nothing. */
-export function resolveImport(source: string, fromFile: string, byPath: Map<string, FileAnalysis>): string | undefined {
+/** Resolve an include to the path of one of `targets`, unique-or-nothing. */
+export function resolveInclude(source: string, fromFile: string, { byPath, byName }: IncludeTargets): string | undefined {
   const cleaned = source.replace(/\\/g, "/").replace(/^\.\//, "");
   if (!cleaned || cleaned.includes("\0") || /^[\\/]/.test(cleaned) || /^[A-Za-z]:/.test(cleaned)) return undefined;
   if (cleaned.split("/").some((s) => s === "..")) return undefined;
@@ -38,7 +45,7 @@ export function resolveImport(source: string, fromFile: string, byPath: Map<stri
   const beside = posix.normalize(posix.join(dir, cleaned));
   if (byPath.has(beside)) return beside;
   if (byPath.has(cleaned)) return cleaned;
-  const ends = [...byPath.keys()].filter((f) => f === cleaned || f.endsWith("/" + cleaned));
+  const ends = (byName.get(fileName(cleaned)) ?? []).filter((f) => f.endsWith("/" + cleaned));
   return ends.length === 1 ? ends[0] : undefined;
 }
 
@@ -50,6 +57,9 @@ interface MemberPrototype extends BodylessDeclaration {
   written: string;
 }
 
+/** The prototypes of a header's classes, by class and name. */
+type ClassPrototypes = Map<ClassInfo, Map<string, MemberPrototype[]>>;
+
 /** Parameter types as written, blanks left out. */
 function writtenTypes(params: readonly ParamInfo[]): string {
   return params.map((p) => (p.typeAsWritten ?? p.type ?? "_").replace(/\s+/g, "")).join(",");
@@ -59,7 +69,7 @@ function writtenTypes(params: readonly ParamInfo[]): string {
  * The prototypes of `names` each class of a header declares, by class and name. A class's own block is the first brace opened
  * from its line on; a friend, a pure virtual member (a method of its own) and what stands in any deeper block are none.
  */
-function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet<string>): Map<ClassInfo, Map<string, MemberPrototype[]>> {
+function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet<string>): ClassPrototypes {
   const braces: number[] = [];
   const byBlock = new Map<number, MemberPrototype[]>();
   const heads = header.templateParameterNames ?? [];
@@ -73,9 +83,9 @@ function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet
         p.type = null;
       }
     }
-    (byBlock.get(d.block) ?? byBlock.set(d.block, []).get(d.block)!).push({ ...d, key: paramKeyFromTypes(d.params.map(keyedParamType)), written: writtenTypes(d.params) });
+    (byBlock.get(d.block) ?? byBlock.set(d.block, []).get(d.block)!).push({ ...d, key: paramKey(d.params), written: writtenTypes(d.params) });
   }
-  const out = new Map<ClassInfo, Map<string, MemberPrototype[]>>();
+  const out: ClassPrototypes = new Map();
   if (byBlock.size === 0) return out;
   // `braces` is in line order: each class takes the first block not opened before its line.
   let at = 0;
@@ -94,8 +104,8 @@ function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet
  * its types as written. Prototypes written alike (one per `#if` branch) are the first; none where only a qualifier after the
  * list tells them apart (`at(int)` beside `at(int) const`).
  */
-function prototypeOf<T extends MemberPrototype>(fn: FunctionInfo, candidates: readonly T[]): T | null {
-  const key = paramKey(fn);
+function prototypeOf(fn: FunctionInfo, candidates: readonly MemberPrototype[]): MemberPrototype | null {
+  const key = paramKey(fn.params);
   let hits = candidates.filter((p) => p.key === key);
   if (hits.length > 1) {
     const written = writtenTypes(fn.params);
@@ -134,11 +144,11 @@ export const cppHeaderPairsPass: ProjectPass = {
 export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectPassContext): Promise<HeaderPair[]> {
   const cpp = analyses.filter((a) => a.language === "cpp" || a.language === "c");
   if (cpp.length === 0) return [];
-  const byPath = new Map(cpp.map((a) => [a.filePath, a]));
+  const targets = includeTargets(cpp);
   const names = new Set<string>();
   for (const a of cpp) for (const c of a.classes) for (const m of c.methods) names.add(m.name);
-  const prototypesIn = new Map<string, Map<ClassInfo, Map<string, MemberPrototype[]>>>();
-  const prototypesOf = async (header: FileAnalysis): Promise<Map<ClassInfo, Map<string, MemberPrototype[]>>> => {
+  const prototypesIn = new Map<string, ClassPrototypes>();
+  const prototypesOf = async (header: FileAnalysis): Promise<ClassPrototypes> => {
     let found = prototypesIn.get(header.filePath);
     if (found) return found;
     found = new Map();
@@ -161,7 +171,7 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
   for (const a of cpp) {
     const own = new Set<string>();
     for (const imp of a.imports ?? []) {
-      const hit = resolveImport(imp.source, a.filePath, byPath);
+      const hit = resolveInclude(imp.source, a.filePath, targets);
       if (!hit || hit === a.filePath) continue;
       own.add(hit);
       (includers.get(hit) ?? includers.set(hit, new Set()).get(hit)!).add(a.filePath);
@@ -180,7 +190,7 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
         for (const headers of [includes.get(a.filePath)!, includers.get(a.filePath)]) {
           const hits: Array<{ file: string; line: number }> = [];
           for (const file of headers ?? []) {
-            const header = byPath.get(file)!;
+            const header = targets.byPath.get(file)!;
             const cls = header.classes.find((c) => c.name === stub.name && !c.extension);
             if (!cls) continue;
             const proto = prototypeOf(def, (await prototypesOf(header)).get(cls)?.get(def.name) ?? []);
@@ -213,7 +223,7 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
  * class bears. A body whose prototype is not known (a macro in its list, an unusual spelling) may be any prototype's of its name
  * and parameter count, so those declare no member of their own; nor does a deleted function (no call means it) or a template.
  */
-async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (header: FileAnalysis) => Promise<Map<ClassInfo, Map<string, MemberPrototype[]>>>): Promise<void> {
+async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (header: FileAnalysis) => Promise<ClassPrototypes>): Promise<void> {
   const leaf = (path: string): string => path.split("::").pop()!;
   /** `file\0class\0name\0line` of each prototype a body in another file pairs with. */
   const paired = new Set<string>();
@@ -319,5 +329,5 @@ export function headerPairLinks(pairs: readonly HeaderPair[]): SymbolLink[] {
 
 /** Exported for tests: the parameter key a pair must share. */
 export function cppPairParamKey(fn: FunctionInfo): string {
-  return paramKey(fn);
+  return paramKey(fn.params ?? []);
 }

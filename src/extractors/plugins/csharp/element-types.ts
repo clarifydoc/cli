@@ -88,6 +88,10 @@ function parseRoot(text: string): string | null {
   return /^(?:this\s*\.\s*)?([A-Za-z_]\w*)/.exec(text.trim())?.[1] ?? null;
 }
 
+/** What a lambda writes for its parameters: the one bare name (`club => …`), or the entries of its list. */
+const lambdaParameters = (lambda: Node): Node[] => lambda.namedChildren.flatMap((c) => (c.type === "implicit_parameter" ? [c] : c.type === "parameter_list" ? c.namedChildren : []));
+const parameterName = (parameter: Node): string => parameter.childForFieldName("name")?.text ?? parameter.text;
+
 /** The declared type text of each field and property of the type a method sits in (and its primary constructor's parameters). */
 function memberTypes(method: Node): Map<string, string> {
   const out = new Map<string, string>();
@@ -235,13 +239,7 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
   const lambdaNames = (): Set<string> => {
     if (boundByLambdas) return boundByLambdas;
     const out = (boundByLambdas = new Set<string>());
-    for (const node of nodes) {
-      if (node.type !== "lambda_expression") continue;
-      for (const c of node.namedChildren) {
-        if (c.type === "implicit_parameter") out.add(c.text);
-        else if (c.type === "parameter_list") for (const p of c.namedChildren) out.add(p.childForFieldName("name")?.text ?? p.text);
-      }
-    }
+    for (const node of nodes) if (node.type === "lambda_expression") for (const p of lambdaParameters(node)) out.add(parameterName(p));
     return out;
   };
 
@@ -312,22 +310,11 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
         break;
       }
       case "lambda_expression": {
-        const names: Array<{ name: string; typed: boolean }> = [];
-        for (const c of node.namedChildren) {
-          if (c.type === "implicit_parameter") names.push({ name: c.text, typed: false });
-          else if (c.type === "parameter_list") {
-            for (const p of c.namedChildren) {
-              if (p.type !== "parameter") continue;
-              const typed = !!p.childForFieldName("type");
-              names.push({ name: p.childForFieldName("name")?.text ?? p.text, typed });
-            }
-          }
-        }
         const callee = calleeOf(node.parent);
         const found = callee ? callbackElement(codeText(callee.receiver), callee.method, rootState, RULES) : null;
-        names.forEach((n, i) => {
+        lambdaParameters(node).filter((p) => p.type === "implicit_parameter" || p.type === "parameter").forEach((p, i) => {
           // A typed parameter is the existing reading's (`(IRepo r) => …`).
-          if (!n.typed) bind(n.name, found && found.positions.includes(i) ? found.type : null);
+          if (!p.childForFieldName("type")) bind(parameterName(p), found && found.positions.includes(i) ? found.type : null);
         });
         break;
       }

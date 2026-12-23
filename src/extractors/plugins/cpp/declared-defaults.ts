@@ -13,9 +13,9 @@ import { readTextFile } from "../../../core/read-text-file.js";
 import { insideRoot } from "../../../core/inside-root.js";
 import type { FileAnalysis, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
-import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
+import { paramKey } from "./arg-kinds.js";
 import { splitBracketedArgs } from "../shared/regex-base.js";
-import { resolveImport } from "./header-pairs.js";
+import { includeTargets, resolveInclude } from "./header-pairs.js";
 import { cppSpec } from "./index.js";
 
 /** A bodyless declaration with at least one default value. */
@@ -199,8 +199,6 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
   return out;
 }
 
-const keyOf = (params: readonly ParamInfo[]): string => params.map((p) => cppOverloadTypeKey(keyedParamType(p)) || "_").join(",");
-
 /** The line spans of the classes of `a` that declare methods (not out-of-line stubs), only those named `name` when given. */
 const classSpans = (a: FileAnalysis, name?: string): Array<[number, number]> => a.classes.filter((c) => !c.extension && (name === undefined || c.name === name)).map((c) => [c.line, c.endLine]);
 
@@ -209,7 +207,7 @@ export const cppDeclaredDefaultsPass: ProjectPass = {
   async run(analyses: FileAnalysis[], ctx: ProjectPassContext): Promise<number> {
     const cpp = analyses.filter((a) => a.language === "cpp");
     if (cpp.length === 0) return 0;
-    const byPath = new Map(cpp.map((a) => [a.filePath, a]));
+    const targets = includeTargets(cpp);
     const indexed = new Map<string, Map<string, DefaultedDeclaration[]>>();
     const indexOf = async (rel: string): Promise<Map<string, DefaultedDeclaration[]>> => {
       let ix = indexed.get(rel);
@@ -234,20 +232,20 @@ export const cppDeclaredDefaultsPass: ProjectPass = {
       if (open.length === 0) continue;
       const sources = [a.filePath];
       for (const imp of a.imports ?? []) {
-        const hit = resolveImport(imp.source, a.filePath, byPath);
+        const hit = resolveInclude(imp.source, a.filePath, targets);
         if (hit && !sources.includes(hit)) sources.push(hit);
       }
       for (const src of sources) {
         const ix = await indexOf(src);
         if (ix.size === 0) continue;
-        const holder = byPath.get(src)!;
+        const holder = targets.byPath.get(src)!;
         for (const { fn, owner } of open) {
           const found = ix.get(fn.name);
           if (!found) continue;
-          const key = keyOf(fn.params);
+          const key = paramKey(fn.params);
           const spans = classSpans(holder, owner);
           for (const d of found) {
-            if (d.params.length !== fn.params.length || keyOf(d.params) !== key) continue;
+            if (d.params.length !== fn.params.length || paramKey(d.params) !== key) continue;
             if (src === a.filePath && d.line >= fn.line) continue;
             const inClass = spans.some(([s, e]) => d.line >= s && d.line <= e);
             if (owner === undefined ? inClass : !inClass) continue;

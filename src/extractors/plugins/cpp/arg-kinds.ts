@@ -7,6 +7,8 @@
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
  */
 
+import type { ParamInfo } from "../../../types/analysis.js";
+
 const KEYS: Readonly<Record<string, string>> = {
   int32_t: "int", uint32_t: "uint", wchar_t: "int", char16_t: "int", char32_t: "int",
   int16_t: "short", uint16_t: "ushort",
@@ -94,6 +96,9 @@ export function cppOverloadTypeKey(type: string): string {
 export function keyedParamType(p: { type: string | null; typeAsWritten?: string }): string {
   return (p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type) ?? "";
 }
+
+/** A parameter list folded one way for a declaration and a definition (`keyedParamType`), so a pointer (`wchar_t*`) is no `wchar_t`. */
+export const paramKey = (params: readonly Pick<ParamInfo, "type" | "typeAsWritten">[]): string => params.map((p) => cppOverloadTypeKey(keyedParamType(p)) || "_").join(",");
 
 /** A type with its outermost template argument span cut out (`Queue<Player>*` → `Queue*`). */
 export function withoutTypeArguments(type: string): string {

@@ -17,14 +17,12 @@
 
 import { readTextFile } from "../../../core/read-text-file.js";
 import { insideRoot } from "../../../core/inside-root.js";
-import type { FileAnalysis, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
+import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
-import { cppOverloadTypeKey, keyedParamType } from "./arg-kinds.js";
+import { paramKey } from "./arg-kinds.js";
 import { namespacesByLine } from "./classes.js";
 import { bodylessDeclarations } from "./declared-defaults.js";
-import { resolveImport } from "./header-pairs.js";
-
-const keyOf = (params: readonly ParamInfo[]): string => params.map((p) => cppOverloadTypeKey(keyedParamType(p)) || "_").join(",");
+import { includeTargets, resolveInclude } from "./header-pairs.js";
 
 /** The free functions of the file (no nested one, `localTo`; methods are not in `functions`) by name. */
 function freeFunctionsByName(a: FileAnalysis): Map<string, FunctionInfo[]> {
@@ -39,7 +37,7 @@ export const cppPrototypePairsPass: ProjectPass = {
     const cpp = analyses.filter((a) => a.language === "cpp" || a.language === "c");
     for (const a of cpp) for (const fn of a.functions) delete fn.pairedWith;
     if (cpp.length === 0) return 0;
-    const byPath = new Map(cpp.map((a) => [a.filePath, a]));
+    const targets = includeTargets(cpp);
     const namesOf = new Map<FileAnalysis, Map<string, FunctionInfo[]>>();
     const named = (a: FileAnalysis): Map<string, FunctionInfo[]> => namesOf.get(a) ?? namesOf.set(a, freeFunctionsByName(a)).get(a)!;
     /** Per header: name → its prototypes (line, parameter key, namespace), outside every function and class of the header. */
@@ -62,7 +60,7 @@ export const cppPrototypePairsPass: ProjectPass = {
       const nsAt = namespacesByLine(lines, anonymous);
       for (const d of bodylessDeclarations(text, (name) => names.has(name))) {
         if (covered[d.line] || anonymous[d.line - 1]) continue;
-        (found.get(d.name) ?? found.set(d.name, []).get(d.name)!).push({ line: d.line, key: keyOf(d.params), ns: nsAt[d.line - 1] ?? "" });
+        (found.get(d.name) ?? found.set(d.name, []).get(d.name)!).push({ line: d.line, key: paramKey(d.params), ns: nsAt[d.line - 1] ?? "" });
       }
       return found;
     };
@@ -73,18 +71,18 @@ export const cppPrototypePairsPass: ProjectPass = {
       if (defs.length === 0) continue;
       const headers: FileAnalysis[] = [];
       for (const imp of a.imports ?? []) {
-        const hit = resolveImport(imp.source, a.filePath, byPath);
-        if (hit && hit !== a.filePath && !headers.some((h) => h.filePath === hit)) headers.push(byPath.get(hit)!);
+        const hit = resolveInclude(imp.source, a.filePath, targets);
+        if (hit && hit !== a.filePath && !headers.some((h) => h.filePath === hit)) headers.push(targets.byPath.get(hit)!);
       }
       if (headers.length === 0) continue;
       for (const fn of defs) {
-        const key = keyOf(fn.params);
+        const key = paramKey(fn.params);
         const ns = fn.namespace ?? "";
         const hits: Array<{ file: string; line: number }> = [];
         for (const h of headers) {
           const own = named(h).get(fn.name);
           // The header defines the name in the definition's namespace alone, and no body of the same parameters.
-          if (!own?.every((f) => (f.namespace ?? "") === ns) || own.some((f) => keyOf(f.params) === key)) continue;
+          if (!own?.every((f) => (f.namespace ?? "") === ns) || own.some((f) => paramKey(f.params) === key)) continue;
           for (const p of (await prototypesOf(h)).get(fn.name) ?? []) if (p.key === key && p.ns === ns) hits.push({ file: h.filePath, line: p.line });
         }
         if (hits.length !== 1) continue;

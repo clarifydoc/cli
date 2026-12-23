@@ -42,6 +42,12 @@ const MARKER_IGNORE = [
   "**/Pods/**",
 ];
 
+/** The directory `path` names from the directory `from` (both posix, project-relative), as a sub-project's root is written: `""` for the project's own; a climb out of it keeps its `..`. */
+export function directoryAt(from: string, path: string): string {
+  const dir = posix.normalize(posix.join(from, path)).replace(/(?<!\/)\/+$/, "");
+  return dir === "." ? "" : dir;
+}
+
 /** Detect all sub-projects under `projectRoot` by scanning for marker files. */
 export async function detectSubProjects(
   projectRoot: string,
@@ -162,9 +168,8 @@ async function addDeclaredProjects(
     const declared = spec.declaredProjects!(text);
     const idByName = new Map<string, string>();
     for (const d of declared) {
-      const dir = posix.normalize(posix.join(host.root, d.path)).replace(/(?<!\/)\/+$/, "");
-      if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
-      const rel = dir === "." ? "" : dir;
+      const rel = directoryAt(host.root, d.path);
+      if (rel === ".." || rel.startsWith("../") || posix.isAbsolute(rel)) continue;
       let project = byRoot.get(rel);
       if (!project) {
         if (ignored(rel) || !(await stat(join(root, rel)).then((s) => s.isDirectory(), () => false))) continue;
@@ -265,9 +270,9 @@ async function declaredReferences(root: string, project: SubProject, subProjects
             const hits = subProjects.filter((p) => p.id !== project.id && looseKey(p.root.replace(/\\/g, "/")) === want);
             if (hits.length === 1) target = hits[0];
           } else {
-            const dir = posix.normalize(posix.join(from, ref.path)).replace(/(?<!\/)\/+$/, "");
+            const dir = directoryAt(from, ref.path);
             if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
-            target = subProjects.find((p) => p.root.replace(/\\/g, "/") === (dir === "." ? "" : dir));
+            target = subProjects.find((p) => p.root.replace(/\\/g, "/") === dir);
           }
           if (target && target.id !== project.id && !out.has(target.id)) out.set(target.id, posix.join(base, file));
         }
@@ -338,9 +343,9 @@ async function declaredPackages(
           }
         }
         for (const pkg of spec.localPackages?.(text) ?? []) {
-          const dir = posix.normalize(posix.join(project.root.replace(/\\/g, "/"), posix.dirname(file), pkg.path)).replace(/(?<!\/)\/+$/, "");
+          const dir = directoryAt(posix.join(project.root.replace(/\\/g, "/"), posix.dirname(file)), pkg.path);
           if (dir === ".." || dir.startsWith("../") || posix.isAbsolute(dir)) continue;
-          local.push({ name: pkg.name, ecosystem: manager.ecosystem, root: dir === "." ? "" : dir });
+          local.push({ name: pkg.name, ecosystem: manager.ecosystem, root: dir });
         }
       }
     }

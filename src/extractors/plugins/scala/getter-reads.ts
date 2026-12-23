@@ -3,6 +3,8 @@ import { closeOf } from "../shared/code-lines.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { bindersAround, captureTypes, type Binders, type CodeView } from "./enclosing-binders.js";
 
+const NO_NAMES: ReadonlySet<string> = new Set();
+
 /**
  * A parameterless `def` (`def total: Int`, `def name = "x"`) is called without parentheses — `club.total`, a bare
  * `total` inside the class — which the call scan, reading only an argument list, cannot tell from a field read. This
@@ -17,8 +19,7 @@ import { bindersAround, captureTypes, type Binders, type CodeView } from "./encl
 export function addScalaGetterReads(lines: readonly string[], analysis: FileAnalysis): void {
   const code = codeView(lines);
   const owned: Array<{ fn: FunctionInfo; fields: ReadonlySet<string>; owner?: ClassInfo }> = [];
-  const none: ReadonlySet<string> = new Set();
-  for (const fn of analysis.functions) owned.push({ fn, fields: none });
+  for (const fn of analysis.functions) owned.push({ fn, fields: NO_NAMES });
   for (const cls of analysis.classes) {
     const fields = new Set(cls.properties.map((p) => p.name));
     for (const m of cls.methods) owned.push({ fn: m, fields, owner: cls });
@@ -28,11 +29,12 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
   const instances = anonymousInstances(code, starts);
   if (instances.length > 0) scopeInstanceMembers(analysis, code, starts, instances);
   const valued = instances.filter((x) => x.values.size > 0);
+  const heldBy = new Map(owned.map(({ fn }) => [fn, instanceValues(code, starts, valued, fn)]));
   const around = bindersAround(code, starts, owned.map((o) => o.fn));
   if (instances.length > 0) handOnMembers(analysis, code, around);
   const methodsAt = new Map(analysis.classes.flatMap((c) => c.methods).map((m) => [`${m.line}\u0000${m.name}`, m]));
-  for (const { fn, fields: classFields } of owned) {
-    const fields = valued.length > 0 ? withInstanceFields(code, starts, valued, fn, classFields) : classFields;
+  for (const { fn, fields } of owned) {
+    const held = heldBy.get(fn)!;
     if (fn.name === "<setup>" || fn.line < 1 || fn.synthetic) continue;
     const slice = withoutHandedMembers(code, fn, methodsAt).join("\n");
     const start = bodyStart(slice, fn.name);
@@ -47,7 +49,7 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
       if (!isRead(text, at + m[0].length, text.slice(0, at))) continue;
       const [head, ...members] = names;
       if (KEYWORDS.has(head!) && head !== "this") continue;
-      if (head === "this" && fields.has(members[0]!)) continue;
+      if (head === "this" && (fields.has(members[0]!) || held.has(members[0]!))) continue;
       // `io.map { … }`, `club.rival.filter { … }`: the last member is handed a block, so it is called (a call the reader names
       // itself, or holds back as noise and restores once the receiver is typed), never a second row of that site read as a
       // getter; the members before it are still read.
@@ -72,7 +74,7 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
     const declared = parameterLists(text);
     for (const m of text.matchAll(BARE_READ)) {
       const name = m[1]!;
-      if (KEYWORDS.has(name) || own.has(name) || fields.has(name) || around.binding(fn, name)) continue;
+      if (KEYWORDS.has(name) || own.has(name) || fields.has(name) || held.has(name) || around.binding(fn, name)) continue;
       const before = text.slice(0, m.index!);
       if (!isRead(text, m.index! + name.length, before)) continue;
       if (/^[ \t]*:(?!:)/.test(text.slice(m.index! + name.length, m.index! + name.length + 40)) && declared.some(([open, close]) => open < m.index! && m.index! < close)) continue;
@@ -90,7 +92,7 @@ export function addScalaGetterReads(lines: readonly string[], analysis: FileAnal
       fn.calls.push(call);
     }
   }
-  for (const { fn, owner } of owned) captureTypes(fn, owner, around, valued.length > 0 ? withInstanceFields(code, starts, valued, fn, none) : none);
+  for (const { fn, owner } of owned) captureTypes(fn, owner, around, heldBy.get(fn)!);
 }
 
 /**
@@ -130,7 +132,7 @@ function withoutHandedMembers(code: CodeView, fn: FunctionInfo, methodsAt: Reado
     for (let line = member.line; line <= Math.min(member.endLine, fn.endLine); line++) {
       const text = out[line - fn.line]!;
       if (line === member.line) {
-        const at = text.search(new RegExp(String.raw`(?<![\w$])def\s+${escapeRegex(member.name)}(?![\w$])`));
+        const at = defAt(text, member.name);
         out[line - fn.line] = text.slice(0, Math.max(at, 0)).padEnd(text.length);
       } else if (line < member.endLine || !text.trimStart().startsWith("}")) out[line - fn.line] = " ".repeat(text.length);
     }
@@ -279,16 +281,14 @@ function bodyOpen(text: string, from: number, types: string[]): number {
   }
 }
 
-/** `fields` and the values of every anonymous instance whose body holds the `def` of `fn`. */
-function withInstanceFields(code: CodeView, starts: readonly number[], instances: readonly AnonymousInstance[], fn: FunctionInfo, fields: ReadonlySet<string>): ReadonlySet<string> {
-  const line = code.lines[fn.line - 1];
-  if (fn.line < 1 || line === undefined) return fields;
-  const col = line.search(new RegExp(String.raw`(?<![\w$])def\s+${escapeRegex(fn.name)}(?![\w$])`));
-  if (col < 0) return fields;
+/** The values of every anonymous instance whose body holds the `def` of `fn`. */
+function instanceValues(code: CodeView, starts: readonly number[], instances: readonly AnonymousInstance[], fn: FunctionInfo): ReadonlySet<string> {
+  const line = instances.length > 0 ? code.lines[fn.line - 1] : undefined;
+  if (line === undefined) return NO_NAMES;
+  const col = defAt(line, fn.name);
+  if (col < 0) return NO_NAMES;
   const at = starts[fn.line - 1]! + col;
-  const holding = instances.filter((x) => x.open < at && at < x.close);
-  if (holding.length === 0) return fields;
-  return new Set([...fields, ...holding.flatMap((x) => [...x.values])]);
+  return new Set(instances.filter((x) => x.open < at && at < x.close).flatMap((x) => [...x.values]));
 }
 
 /** The offset each line starts at in the joined code. */
@@ -301,6 +301,9 @@ function lineStarts(code: CodeView): number[] {
   }
   return out;
 }
+
+/** Where the first `def` of this name starts in `text`; -1 where none does. */
+const defAt = (text: string, name: string): number => text.search(new RegExp(String.raw`(?<![\w$])def\s+${escapeRegex(name)}(?![\w$])`));
 
 /** A `def` of this name on the line with no parameter list: `def total: Int`, `def name = …`, `def all[T]: Seq[T]`. */
 function isParameterless(line: string, name: string): boolean {
@@ -357,7 +360,7 @@ const KEYWORDS: ReadonlySet<string> = new Set([
 
 /** Where the body begins in `slice` (the def's text): past its parameter lists and result type, after the `=` (or the `{`). */
 function bodyStart(slice: string, name: string): number {
-  const at = slice.search(new RegExp(String.raw`(?<![\w$])def\s+${escapeRegex(name)}(?![\w$])`));
+  const at = defAt(slice, name);
   if (at < 0) return -1;
   let depth = 0;
   for (let k = slice.indexOf(name, at) + name.length; k < slice.length; k++) {

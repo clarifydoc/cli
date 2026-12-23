@@ -2,6 +2,7 @@ import { readTextFile } from "./read-text-file.js";
 import { byOrdinal } from "./ordinal.js";
 import { resolve, join, dirname, relative, sep, posix } from "path";
 import { globUnignored as glob } from "./clarifydoc-ignore.js";
+import { directoryAt } from "./project-detector.js";
 import type {
   ExternalPackage,
   PackageEcosystem,
@@ -232,7 +233,7 @@ export async function collectExternalPackages(
       const key = `${raw.ecosystem} ${raw.name.toLowerCase()}`;
       const existing = byKey.get(key);
       // A directory is written from the manifest's own: read it from the root, where two manifests can be compared.
-      if (raw.standsFor?.path !== undefined) raw.standsFor = { ...raw.standsFor, path: projectDirectory(raw.declaredIn, raw.standsFor.path) };
+      if (raw.standsFor?.path !== undefined) raw.standsFor = { ...raw.standsFor, path: directoryAt(posix.dirname(raw.declaredIn), raw.standsFor.path.replace(/\\/g, "/")) };
       if (existing) {
         if (raw.standsFor) existing.standsFor ??= raw.standsFor;
         // Prefer the strongest scope (prod beats dev/peer/optional).
@@ -268,12 +269,6 @@ export async function collectExternalPackages(
 
 /** A collected package with what its key stands for, until `markLocalPackages` has read it. */
 type InventoryPackage = ExternalPackage & Pick<DeclaredPackage, "standsFor">;
-
-/** The project-relative directory `path` names from the manifest `declaredIn` (`""` for the root). */
-function projectDirectory(declaredIn: string, path: string): string {
-  const dir = posix.normalize(posix.join(posix.dirname(declaredIn), path.replace(/\\/g, "/"))).replace(/(?<!\/)\/+$/, "");
-  return dir === "." ? "" : dir;
-}
 
 /** One sub-project's manifest declaring the package another sub-project is (`markLocalPackages`). */
 export interface LocalPackageEdge {

@@ -7,7 +7,8 @@ import { ownValue } from "../extractors/shared/own-value.js";
 interface ScopedImports { count: number; scoped: ImportInfo[]; lists: Map<string, readonly ImportInfo[]>; binders: Map<string, readonly ImportInfo[]> }
 const scopedOf = new WeakMap<FileAnalysis, ScopedImports>();
 
-const listsOriginal = (imp: ImportInfo, name: string): boolean =>
+/** Whether `imp` lists `name` only as what it renames (`from model import Club as Side` lists `Club`): it binds the alias, not the name. */
+export const listsOriginal = (imp: ImportInfo, name: string): boolean =>
   imp.specifiers.includes(name) && ownValue(imp.aliases, name) === undefined && !!imp.aliases && Object.values(imp.aliases).includes(name);
 
 /**

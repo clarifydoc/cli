@@ -1,6 +1,6 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
 import { bodyAnswering, implementingOverloads, statesParametersOf } from "./fanout-overloads.js";
-import { arityOf, overloadsFitting, overloadsLabelsFit, type FitCall } from "./overload-fit.js";
+import { arityOf, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
 import { buildDecoratorLinks } from "./decorator-links.js";
@@ -50,7 +50,7 @@ import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion, I
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
+import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageKeyOf, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -65,7 +65,7 @@ import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followU
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
-import { hasScopedImports, importBinding, importsAtLine, scopedBinders } from "./import-scope.js";
+import { hasScopedImports, importBinding, importsAtLine, listsOriginal, scopedBinders } from "./import-scope.js";
 
 /** One method of an overloaded name: its parameter count, `FunctionInfo.generic` and declared result. */
 interface OverloadEntry {
@@ -308,7 +308,7 @@ export function buildSymbolLinks(
   const rootOfProject = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/")]));
   const nameScope: NameScope = {
     reach: importReach,
-    libraryImport: libraryImportTest(analyses, filePathMap, packageRoots, thirdPartyImport),
+    libraryImport: libraryImportTest(analyses, (f) => analysisAt.get(f), filePathMap, packageRoots, thirdPartyImport),
     projectRoot: (projectId) => rootOfProject.get(projectId ?? "") ?? "",
     namespaces: oncePerFile((source) => namespacesInScope(source, [...projectImports(source.projectId), ...importsOfUnbuiltFiles(source.language)])),
     writtenByPath: oncePerFile(namesWrittenByPath),
@@ -785,6 +785,7 @@ export function buildSymbolLinks(
       if (ifaceMethod.inherited) continue; // its own interface's fan-out links it
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
       const ifaceFn = ifaceMethod.fn;
+      const from = { file: info.interfaceFile, symbol: ifaceSymbol, line: ifaceMethod.line, name: ifaceMethod.name };
       // Each overload of the interface reaches the implementation's overload of its parameters, never the last one declared.
       const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls, info.interfaceFile);
       for (const impl of impls) {
@@ -810,11 +811,7 @@ export function buildSymbolLinks(
         if (!declared[0]) {
           const implIsTest = isTestSupport(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
           for (const target of overridesBelow(ctx, impl.className, impl.classFile, ifaceMethod.name, implIsTest).flatMap(implementing)) {
-            links.push({
-              sourceFile: info.interfaceFile, sourceSymbol: ifaceSymbol, sourceLine: ifaceMethod.line, callName: ifaceMethod.name,
-              targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
-              confidence: "INFERRED", strategy: "interface-fanout", relation: "implements", navigational: true,
-            });
+            links.push(fanoutLink(from, target));
           }
           continue;
         }
@@ -825,21 +822,7 @@ export function buildSymbolLinks(
           if (!implMethod || family.some((f) => implMethod.file === f.interfaceFile && implMethod.symbol === `${f.interfaceName}.${ifaceMethod.name}`)) continue;
           // A test double implementing a production interface is no implementation production code reaches.
           if (testFileAt(ctx, implMethod.file) && !testFileAt(ctx, info.interfaceFile)) continue;
-          links.push({
-            sourceFile: info.interfaceFile,
-            sourceSymbol: ifaceSymbol,
-            sourceLine: ifaceMethod.line,
-            callName: ifaceMethod.name,
-            targetFile: implMethod.file,
-            targetSymbol: implMethod.symbol,
-            targetLine: implMethod.line,
-            confidence: "INFERRED",
-            strategy: "interface-fanout",
-            relation: "implements",
-            // Navigational only: an interface does not depend on its implementors.
-            // Kept for the trace view, excluded from the dependency/cycle graph.
-            navigational: true,
-          });
+          links.push(fanoutLink(from, implMethod));
         }
       }
     }
@@ -2279,7 +2262,7 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
     if (!fn || l.sourceLine < fn.line || l.sourceLine > (fn.endLine ?? fn.line)) continue;
     const sites = fn.calls.filter((c) => c.line === l.sourceLine && c.name === l.callName);
     if (sites.length === 0 || sites.some((c) => c.argCount === undefined || c.argCountApproximate)) continue;
-    const params = fn.params.filter((p) => !p.isReceiver && !p.isOperand);
+    const params = passedParams(fn.params);
     const { min, max } = arityOf(params, fn.variadic);
     const receiver = !calls.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
     const takes = (n: number): boolean => (n >= min && n <= max) || (receiver && n - 1 >= min && n - 1 <= max);
@@ -2315,7 +2298,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
       if (c.name !== owner.name || (c.namespace ?? "") !== (owner.namespace ?? "")) continue;
       for (const m of c.methods) {
         if (m.name !== name) continue;
-        const { min, max } = arityOf(m.params.filter((p) => !p.isReceiver && !p.isOperand), m.variadic);
+        const { min, max } = arityOf(passedParams(m.params), m.variadic);
         if (counts.every((n) => n >= min && n <= max)) hits.push({ file: f, symbol: symbolIn(ctx, f, `${owner.name}.${name}`)?.name ?? `${owner.name}.${name}`, line: m.line });
       }
     }
@@ -2323,7 +2306,11 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
   return hits.length === 1 ? hits[0]! : null;
 }
 
-/** Added to the line of an overload whose declaration is not known, among those standing on their declarations' lines. */
+/**
+ * Added, once, to the line of an overload whose declaration is not known, among those standing on their declarations' lines; and
+ * by twos to that of a declaration sharing its line with another. So the two never meet, and a link holds such a line only until
+ * the end of `pickOverloads`, which moves it to a body or the class.
+ */
 const PAST_EVERY_LINE = 1e9;
 
 /**
@@ -2355,7 +2342,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // naming the class (`Club(3)`, `new Garage(4)`) reaches one of them, whether its link names the class or one.
   const ctorsOf = new Map<string, string>();
   const add = (file: string, name: string, fn: FunctionInfo, typeKey: ((t: string) => string) | undefined, strict?: boolean, flags?: { ranked?: Ranking; explicit?: boolean }, owner?: ClassInfo, enclosed?: boolean, outerNames?: readonly string[], within?: EnclosingSpan, labelled?: boolean): void => {
-    const params = fn.params.filter((p) => !p.isReceiver && !p.isOperand);
+    const params = passedParams(fn.params);
     const variadic = !!fn.variadic || params.some((p) => p.variadic);
     const { min, max } = arityOf(params, fn.variadic);
     const generics = typeParametersOf(fn, owner, flags?.ranked, outerNames);
@@ -2723,8 +2710,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return folded;
   };
 
-  /** Whether `null` fills a parameter of the overload though its type folds to a value's key (`int?`, Java's `Integer`): the overload's language says so (`calls.refusesArgument`). */
-  const takesNull = (o: Overload, written: string, key: string): boolean => isValueKey(key) && callsOf(o.file)?.refusesArgument?.("null", written) === false;
+  /**
+   * The key an argument of `kind` is scored against at the parameter `p` of `o`, folded from `written`: null (unknown) for a
+   * `null` the parameter takes though its type folds to a value's key (`int?`, Java's `Integer`), as the overload's language
+   * says (`calls.refusesArgument`).
+   */
+  const keyFor = (o: Overload, p: ParamInfo, kind: string | undefined, typeKey: (t: string) => string, written = p.type!): string | null => {
+    const key = keyIn(typeKey, o.file, written, o.ranked);
+    return kind === "null" && isValueKey(key) && callsOf(o.file)?.refusesArgument?.("null", p.type!) === false ? null : key;
+  };
 
   // The arguments describe the target only when the call IS to it: `svc.save(o)`
   // → `save`, `new Builder(x)` → the `Builder` constructor — not a link a type
@@ -2900,11 +2894,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     for (let i = 0; i < kinds.length; i++) {
       const p = o.params[i];
       if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) continue;
-      const key = keyIn(o.typeKey, o.file, p.type, o.ranked);
-      if (kinds[i] === "null" && takesNull(o, p.type, key)) continue;
+      const key = keyFor(o, p, kinds[i], o.typeKey);
       const fit = argFit(kinds[i]!, key, types, o.ranked);
       if (fit === 0) return false;
-      if (fit >= 2 && key !== "object" && !key.startsWith("->") && !isValueKey(key)) confirming = true;
+      if (fit >= 2 && key !== null && key !== "object" && !key.startsWith("->") && !isValueKey(key)) confirming = true;
     }
     return confirming;
   };
@@ -2915,8 +2908,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return kinds.some((k, i) => {
       const p = o.params[i];
       if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) return false;
-      const key = keyIn(o.typeKey!, o.file, p.type, o.ranked);
-      return !(k === "null" && takesNull(o, p.type, key)) && argFit(k, key, types, o.ranked) === 0;
+      return argFit(k, keyFor(o, p, k, o.typeKey!), types, o.ranked) === 0;
     });
   };
   /** Per member name (`calls.resultApplication.member`), the project classes declaring it. */
@@ -3144,8 +3136,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             if (heads?.length && !bracedListType(written) && written.match(/[A-Za-z_]\w*/g)?.some((w) => heads.includes(w))) return NOT_FROM_BRACED_LIST;
           }
           if (!p.type) return p.typeAsWritten?.includes("<") ? typeKey(p.typeAsWritten).replace(/<.*$/s, "") || null : null;
-          const key = keyIn(typeKey, o.file, p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type, o.ranked);
-          if (kinds[a] === "null" && takesNull(o, p.type, key)) return null;
+          const key = keyFor(o, p, kinds[a], typeKey, p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type);
+          if (key === null) return null;
           // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
           // parameter's own type parameters may stand for. Unknown, never a misfit.
           // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
@@ -3572,6 +3564,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** The links a part's body took to its whole class (`wholeClass`), with the part they rested in. */
   const chosenWhole = new Map<SymbolLink, { file: string; list: Overload[]; part: string; symbol: string }>();
+  /** The overloads a link's target is one of: its whole class's while the link still names what it took from there, else its file's. */
+  const overloadsAt = (link: SymbolLink): Overload[] | undefined => {
+    const whole = chosenWhole.get(link);
+    return whole && whole.file === link.targetFile && whole.symbol === link.targetSymbol ? whole.list : overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
+  };
   const visit = (link: SymbolLink): void => {
     if (link.declared) {
       if (overloads.has(`${link.targetFile}\u0000${link.targetSymbol}`)) touched.add(link);
@@ -3592,8 +3589,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         link.targetLine = at.line;
       }
     }
-    const group = chosenWhole.get(link);
-    let list = group && group.file === link.targetFile && group.symbol === link.targetSymbol ? group.list : overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
+    let list = overloadsAt(link);
     // A bare call the nesting answered for certain (`nestedDefinition`): the namesakes of other scopes tie with nothing.
     if (exact && link.strategy === "direct" && link.confidence === "EXTRACTED" && link.sourceFile === link.targetFile && link.callName === link.targetSymbol) {
       if (list) touched.add(link);
@@ -3798,12 +3794,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const holder = convertingHolder(link, lines, list);
         if (holder !== undefined) lines = lines.filter((l) => l !== holder);
         // Only overloads of no body left (a defaulted copy constructor beside the move one): the class is all the call reaches here.
-        if (lines.every((l) => list!.some((o) => o.line === l && o.bodyless))) {
+        const held = lines.filter((l) => !list!.some((o) => o.line === l && o.bodyless));
+        if (held.length === 0) {
           link.targetLine = lines[0]!;
           delete link.overloadsFit;
           return;
         }
-        const held = lines.filter((l) => !list!.some((o) => o.line === l && o.bodyless));
         // A reference tied with the overload written around it (`clubs.map(this::toDto)` inside `toDto(List)`) hands the
         // elements on to a sibling far more often than to itself: it rests on one, the tie stands.
         const around = referencesAt(link).map((s) => s.fn.line);
@@ -3813,11 +3809,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         }
         // Resting anew, a tie keeps to a body of the group's own file where it holds one: a prototype's (`defined`) is elsewhere,
         // and one of no body (`bodyless`) holds none to rest on.
-        if (!scoped && !(held.length > 0 ? held : lines).includes(link.targetLine)) {
+        if (!scoped && !held.includes(link.targetLine)) {
           const part = chosenWhole.get(link)?.part;
           const inPart = part === undefined ? [] : held.filter((l) => list!.some((o) => o.line === l && o.defined?.file === part));
           const bodies = inPart.length > 0 ? inPart : held.filter((l) => !list!.some((o) => o.line === l && o.defined));
-          link.targetLine = Math.min(...(bodies.length > 0 ? bodies : held.length > 0 ? held : lines));
+          link.targetLine = Math.min(...(bodies.length > 0 ? bodies : held));
         }
         if (lines.length === 1) delete link.overloadsFit;
         else {
@@ -3873,14 +3869,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   for (const link of chosenWhole.size > 0 ? new Set([...touched, ...chosenWhole.keys()]) : touched) {
     if (unfit.has(link)) continue;
     const whole = chosenWhole.get(link);
-    const list = whole && whole.file === link.targetFile && whole.symbol === link.targetSymbol ? whole.list : overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
-    const at = list?.find((o) => o.line === link.targetLine);
-    if (!at || (!at.defined && !at.bodyless && !at.twins)) continue;
+    const at = overloadsAt(link)?.find((o) => o.line === link.targetLine);
+    if (!at) continue;
     if (at.bodyless) {
       if (!restOnClass(link)) unfit.add(link);
       continue;
     }
-    const bodies = [...(at.defined ? [at.defined] : [{ file: at.file, line: at.line }]), ...(at.twins ?? [])];
+    const bodies = [at.defined ?? { file: at.file, line: at.line }, ...(at.twins ?? [])];
     const own = bodies.find((b) => b.file === link.sourceFile) ?? (whole ? bodies.find((b) => b.file === whole.part) : undefined);
     const body = own ?? bodies[0]!;
     if (!own && bodies.length > 1 && !link.overloadsFit) {
@@ -6480,8 +6475,7 @@ function buildPackageProjectIndex(subProjects: readonly SubProject[]): Map<Packa
   const index = new Map<PackageEcosystem, Array<{ key: string; projectId: string }>>();
   for (const p of subProjects) {
     if (!p.packageName || !p.packageEcosystem) continue;
-    const spec = packageMatchingFor(p.packageEcosystem);
-    const key = spec?.packageKey?.(p.packageName) ?? p.packageName.toLowerCase();
+    const key = packageKeyOf(p.packageEcosystem, p.packageName);
     const list = index.get(p.packageEcosystem) ?? [];
     list.push({ key, projectId: p.id });
     index.set(p.packageEcosystem, list);
@@ -8255,11 +8249,11 @@ interface InjectionPoint {
  */
 function buildMemberTypes(
   analyses: FileAnalysis[],
-  typeAliases: TypeAliasIndex | null = null,
+  typeAliases: TypeAliasIndex | null,
   /** Where a package import leads (`packageQualifiedType`), so a field typed `squadRepo.Repository` is that package's. */
-  importDirectory?: ImportDirectoryResolver,
+  importDirectory: ImportDirectoryResolver | undefined,
   /** What a simple name of a file can mean beyond the file itself (`importedLibraryClass`). */
-  nameScope?: NameScope,
+  nameScope: NameScope,
   /** Per sub-project id: the packages every file of it imports without writing it (`projectImportsOf`). */
   projectImports?: (projectId: string) => readonly string[],
   /** Per sub-project id: the sub-projects its build references, transitively (`declaredReferenceClosure`). */
@@ -13792,7 +13786,7 @@ function takesArgumentCount(ctx: LinkContext, target: { file: string; symbol: st
 /** Whether `fn`'s parameters accept `count` arguments (true where the count is unknown). */
 function acceptsCount(fn: FunctionInfo, count: number | undefined): boolean {
   if (count === undefined) return true;
-  const { min, max } = arityOf(fn.params.filter((p) => !p.isReceiver && !p.isOperand), fn.variadic);
+  const { min, max } = arityOf(passedParams(fn.params), fn.variadic);
   return count >= min && count <= max;
 }
 
@@ -18769,6 +18763,11 @@ function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: str
   return binding.length > 0 && binding.every((imp) => !withinImportConfinement(ctx, imp.source, sourceFile, file, typeName)) ? null : file;
 }
 
+/** The type import binding `written`, the name the file writes for `typeName` (`use League\Model\Club as Side;` binds `Side`, never `Club`). */
+function typeImportOf(source: FileAnalysis, typeName: string, written: string): ImportInfo | undefined {
+  return source.imports.find((i) => i.isType && i.specifiers.includes(written) && (ownValue(i.aliases, written) ?? written) === typeName);
+}
+
 /**
  * Where classes are looked up by namespace (`classNamesByEvidence`), a type the file's own `use` names is the class
  * declared in exactly that namespace — wherever its directory sits, and never a namesake of another namespace.
@@ -18781,7 +18780,7 @@ function typeFileByImportedNamespace(ctx: LinkContext, typeName: string, sourceF
   const sep = language ? manifestFor(language)?.classNamesByEvidence?.separator : undefined;
   if (!sep || typeName.includes(sep)) return undefined;
   const source = ctx.analysisAt.get(sourceFile);
-  const imp = source?.imports.find((i) => i.isType && i.specifiers.includes(written) && (ownValue(i.aliases, written) ?? written) === typeName);
+  const imp = source && typeImportOf(source, typeName, written);
   if (!source || !imp) return undefined;
   const candidates = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, sourceFile).filter((f) => ctx.languageOf.get(f) === language), "declared");
   if (candidates.length === 0) return undefined;
@@ -18838,25 +18837,24 @@ function importedLibraryClass(
   declares: (file: string, name: string) => boolean,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
-  scope?: NameScope,
+  scope: NameScope,
 ): boolean {
   const manifest = manifestFor(source.language as Language);
+  if (!manifest || typeName.includes(".") || declares(source.filePath, typeName)) return false;
   // Where a file sees another file's declarations only through its imports (`typesOnlyThroughImports`), a name whose
   // project declarations no import of the file reaches is a library's.
-  if (manifest?.typesOnlyThroughImports) {
-    if (typeName.includes(".") || declares(source.filePath, typeName)) return false;
+  if (manifest.typesOnlyThroughImports) {
     const declaring = filesOf(typeName);
     // Past the candidate cap the list may lack the one declaration the file reaches.
     if (declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP) return false;
-    const seen = scope?.reach(source);
+    const seen = scope.reach(source);
     return !!seen && !declaring.some((f) => seen.has(f));
   }
-  if (!manifest || typeName.includes(".") || declares(source.filePath, typeName)) return false;
-  if (scope && (manifest.importsBindNames || manifest.importedTypesShadow) && boundByLibraryImport(source, typeName, written, filesOf, analysisOf, scope)) return true;
+  if ((manifest.importsBindNames || manifest.importedTypesShadow) && boundByLibraryImport(source, typeName, written, filesOf, analysisOf, scope)) return true;
   if (manifest.classNamesByEvidence) return importedFromOtherNamespace(source, typeName, written, manifest.classNamesByEvidence.separator, filesOf, analysisOf);
-  if (scope && manifest.nestedPackageLookup) return outOfNamespaceScope(source, typeName, filesOf, analysisOf, scope);
+  if (manifest.nestedPackageLookup) return outOfNamespaceScope(source, typeName, filesOf, analysisOf, scope);
   if (!(manifest.importsDeclaredPackages || manifest.singleTypeImportsShadowPackage)) return false;
-  if (scope && noPackageInSight(source, typeName, filesOf, analysisOf, scope)) return true;
+  if (noPackageInSight(source, typeName, filesOf, analysisOf, scope)) return true;
   if (defaultImportedLibraryClass(source, typeName, manifest.defaultImportedClasses, filesOf, analysisOf)) return true;
   return source.imports.some((imp) => {
     if (imp.glob || imp.isNamespace || imp.inScope) return false;
@@ -18970,29 +18968,32 @@ function namespacesInScope(source: FileAnalysis, projectImports: readonly string
  */
 function libraryImportTest(
   analyses: FileAnalysis[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
   filePathMap: Map<string, string>,
   packageRoots: ReadonlyMap<string, readonly PackageRoot[]>,
   thirdParty?: (source: string, language: Language) => boolean,
 ): NameScope["libraryImport"] {
   const hasFile = (p: string): boolean => filePathMap.get(p) === p;
   let resolveCtx: ImportResolveContext | undefined;
+  // The keys of the repository's own packages, per ecosystem.
+  const ownKeys = new Map<PackageEcosystem, string[]>();
+  const ownKeysOf = (ecosystem: PackageEcosystem): string[] => {
+    let keys = ownKeys.get(ecosystem);
+    if (!keys) ownKeys.set(ecosystem, (keys = (packageRoots.get(ecosystem) ?? []).filter((p) => !p.external).map((p) => packageKeyOf(ecosystem, p.name))));
+    return keys;
+  };
   const ownPackage = (source: string, language: Language): boolean => packageEcosystemsFor(language).some((ecosystem) => {
     const spec = packageMatchingFor(ecosystem);
     const key = spec?.importKey?.(source);
     if (!key) return false;
-    const separator = spec!.prefixMatch?.separator;
-    return (packageRoots.get(ecosystem) ?? []).some((p) => {
-      if (p.external) return false;
-      const own = spec!.packageKey?.(p.name) ?? p.name.toLowerCase();
-      return key === own || (separator !== undefined && key.startsWith(own + separator));
-    });
+    const separator = spec?.prefixMatch?.separator;
+    return ownKeysOf(ecosystem).some((own) => key === own || (separator !== undefined && key.startsWith(own + separator)));
   });
-  let analysisAt: Map<string, FileAnalysis> | undefined;
   // `export { Club } from "@stadium/clubs"`: a project module that only hands the library's class on. A language with its
   // own resolver follows a re-export to the declaring file itself.
   const handsOn = (source: FileAnalysis, from: string, name: string, depth: number): boolean => {
     const target = manifestFor(source.language as Language)?.resolveImport ? null : resolveTarget(from, source.filePath, filePathMap);
-    const module = target && target !== source.filePath ? (analysisAt ??= new Map(analyses.map((a) => [a.filePath, a]))).get(target) : undefined;
+    const module = target && target !== source.filePath ? analysisOf(target) : undefined;
     if (!module || depth >= MAX_REEXPORT_DEPTH || module.classes.some((c) => c.name === name)) return false;
     const exported = module.exports.filter((e) => e.kind === "re-export" && e.source && e.name === name);
     return exported.length > 0 && exported.every((e) => fromLibrary(module, e.source!, e.sourceName ?? name, depth + 1));
@@ -19040,9 +19041,8 @@ function boundByLibraryImport(
   analysisOf: (file: string) => FileAnalysis | undefined,
   scope: NameScope,
 ): boolean {
-  const renames = (imp: ImportInfo): boolean => Object.values(imp.aliases ?? {}).includes(written);
-  let binding = source.imports.filter((imp) => imp.specifiers.includes(written) && (ownValue(imp.aliases, written) !== undefined || !renames(imp)));
-  if (binding.length === 0) binding = source.imports.filter(renames);
+  let binding = source.imports.filter((imp) => imp.specifiers.includes(written) && !listsOriginal(imp, written));
+  if (binding.length === 0) binding = source.imports.filter((imp) => Object.values(imp.aliases ?? {}).includes(written));
   if (binding.length === 0 || !binding.every((imp) => scope.libraryImport(source, imp, ownValue(imp.aliases, written) ?? written))) return false;
   // Another import of the package may be the one that shows where its copy lies (`from turf_lib.grass import Blade`).
   const heads = new Set(binding.map((imp) => importSegments(imp.source)[0]));
@@ -19064,7 +19064,7 @@ function importedFromOtherNamespace(
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
 ): boolean {
-  const imp = source.imports.find((i) => i.isType && i.specifiers.includes(written) && (ownValue(i.aliases, written) ?? written) === typeName);
+  const imp = typeImportOf(source, typeName, written);
   const declaring = filesOf(typeName).filter((f) => analysisOf(f)?.language === source.language);
   if (!imp || declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP) return false;
   const bare = (path: string): string => (path.startsWith(separator) ? path.slice(separator.length) : path).toLowerCase();
@@ -19080,11 +19080,33 @@ function importedFromOtherNamespace(
 }
 
 /**
+ * Whether every project declaration of `typeName` is a top-level class the source file cannot see, as `hidden` says of the
+ * file holding it. A nested class (reached through its owner or a base), an import binding the name and a name the file also writes
+ * through a qualifier leave the question open.
+ */
+function declaredOnlyOutOfSight(
+  source: FileAnalysis,
+  typeName: string,
+  filesOf: (name: string) => readonly string[],
+  analysisOf: (file: string) => FileAnalysis | undefined,
+  scope: NameScope,
+  hidden: (holder: FileAnalysis) => boolean,
+): boolean {
+  const all = filesOf(typeName);
+  if (all.length >= CLASS_CANDIDATE_CAP || importBindsType(source, typeName)) return false;
+  const declaring = all.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? ""));
+  return declaring.length > 0 && declaring.every((f) => {
+    const holder = analysisOf(f);
+    return !!holder && topLevelClass(holder, typeName) && hidden(holder);
+  }) && !scope.writtenByPath(source).has(typeName);
+}
+
+/**
  * Where a bare type name is looked up through nested namespaces (`nestedPackageLookup`), whether no project declaration
  * of `typeName` is in the file's scope: each is a top-level class of a namespace that neither encloses the file's own
  * nor is imported by the file or its sub-project (`using System.Net.Http;` beside the project's
- * `League.Api.HttpClient`). A nested class (reached through its owner or a base), a declaration in the global
- * namespace and a name the file also writes through a qualifier leave the question open.
+ * `League.Api.HttpClient`). A declaration in the global namespace leaves the question open, as what
+ * `declaredOnlyOutOfSight` names does.
  */
 function outOfNamespaceScope(
   source: FileAnalysis,
@@ -19093,20 +19115,14 @@ function outOfNamespaceScope(
   analysisOf: (file: string) => FileAnalysis | undefined,
   scope: NameScope,
 ): boolean {
-  const all = filesOf(typeName);
-  if (all.length >= CLASS_CANDIDATE_CAP || importBindsType(source, typeName)) return false;
-  const declaring = all.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? ""));
-  if (declaring.length === 0) return false;
-  const visible = scope.namespaces(source);
-  return declaring.every((f) => {
-    const a = analysisOf(f);
-    if (!topLevelClass(a, typeName)) return false;
-    return a!.classes.every((c) => {
+  return declaredOnlyOutOfSight(source, typeName, filesOf, analysisOf, scope, (holder) => {
+    const visible = scope.namespaces(source);
+    return holder.classes.every((c) => {
       if (c.name !== typeName) return true;
-      const namespace = packageAt(a, c.line);
+      const namespace = packageAt(holder, c.line);
       return namespace !== "" && !visible.has(namespace) && !visible.has(`${namespace}.${typeName}`);
     });
-  }) && !scope.writtenByPath(source).has(typeName);
+  });
 }
 
 /**
@@ -19115,11 +19131,8 @@ function outOfNamespaceScope(
  * another package). A nested class is named through its owner, which is not judged here.
  */
 function noPackageInSight(source: FileAnalysis, typeName: string, filesOf: (name: string) => readonly string[], analysisOf: (file: string) => FileAnalysis | undefined, scope: NameScope): boolean {
-  if (!source.packageName || !nestedNeedsOwner(source.language)) return false;
-  const all = filesOf(typeName);
-  if (all.length >= CLASS_CANDIDATE_CAP || importBindsType(source, typeName)) return false;
-  const declaring = all.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? ""));
-  return declaring.length > 0 && declaring.every((f) => topLevelClass(analysisOf(f), typeName) && !packageVisible(source, analysisOf(f), typeName)) && !scope.writtenByPath(source).has(typeName);
+  return !!source.packageName && nestedNeedsOwner(source.language)
+    && declaredOnlyOutOfSight(source, typeName, filesOf, analysisOf, scope, (holder) => !packageVisible(source, holder, typeName));
 }
 
 /** The files whose declarations a file sees (`typesOnlyThroughImports`); null when an import leads somewhere the analysis cannot follow. */
@@ -19207,7 +19220,7 @@ function libraryImportLookup(
   declares: (file: string, name: string) => boolean,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
-  scope?: NameScope,
+  scope: NameScope,
 ): (source: FileAnalysis, typeName: string, written?: string) => boolean {
   const memo = new Map<string, Map<string, boolean>>();
   return (source, typeName, written = typeName) => {
@@ -20608,22 +20621,22 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
       if (!m.abstract) continue;
       // Each abstract overload reaches the override of its own parameters.
       for (const target of overridesBelow(ctx, cls.name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls, file))) {
-        links.push({
-          sourceFile: file,
-          sourceSymbol: `${cls.name}.${m.name}`,
-          sourceLine: m.line,
-          callName: m.name,
-          targetFile: target.file,
-          targetSymbol: target.symbol,
-          targetLine: target.line,
-          confidence: "INFERRED",
-          strategy: "interface-fanout",
-          relation: "implements",
-          navigational: true,
-        });
+        links.push(fanoutLink({ file, symbol: `${cls.name}.${m.name}`, line: m.line, name: m.name }, target));
       }
     }
   }
+}
+
+/**
+ * A requirement onto a body answering it. Navigational only: an interface does not depend on its implementors, so the link is
+ * kept for the trace view and left out of the dependency and cycle graph.
+ */
+function fanoutLink(from: { file: string; symbol: string; line: number; name: string }, to: { file: string; symbol: string; line: number }): SymbolLink {
+  return {
+    sourceFile: from.file, sourceSymbol: from.symbol, sourceLine: from.line, callName: from.name,
+    targetFile: to.file, targetSymbol: to.symbol, targetLine: to.line,
+    confidence: "INFERRED", strategy: "interface-fanout", relation: "implements", navigational: true,
+  };
 }
 
 /** The anonymous instances of a project (`FunctionInfo.instanceOf`), as the links onto their members need them. */
@@ -20702,11 +20715,7 @@ function anonymousInstances(analyses: readonly FileAnalysis[], ctx: LinkContext)
           if (overloaded && !statesParametersOf(requirement, m, typeKey, !!manifestFor(a.language)?.bindingLabels)) continue;
           const symbol = `${info.interfaceName}.${m.name}`;
           const target = { file: a.filePath, symbol: `${className}.${m.name}` };
-          fanout.push({
-            sourceFile: info.interfaceFile, sourceSymbol: symbol, sourceLine: requirement.line, callName: m.name,
-            targetFile: target.file, targetSymbol: target.symbol, targetLine: m.line,
-            confidence: "INFERRED", strategy: "interface-fanout", relation: "implements", navigational: true, declared: true,
-          });
+          fanout.push({ ...fanoutLink({ file: info.interfaceFile, symbol, line: requirement.line, name: m.name }, { ...target, line: m.line }), declared: true });
           // A requirement that calls something has a body of its own, which a call may run too.
           if (alone && requirement.calls.length === 0) loneBody.set(methodKey(info.interfaceFile, symbol, requirement.line), { ...target, member: m, testHasOwn });
         }

@@ -647,7 +647,7 @@ program
     const analysisDir = options.analysisDir ? resolve(options.analysisDir) : resolve(options.output, projectName);
     try {
       const { loadReportSummary } = await import("./core/report-payload.js");
-      const { buildSequence, routeAnchor, sequenceFiles, sequenceSeed } = await import("./core/sequence.js");
+      const { buildSequence, routeAnchor, sequenceFiles, sequenceRows, sequenceSeed } = await import("./core/sequence.js");
       let summary;
       try {
         summary = await loadReportSummary(analysisDir);
@@ -661,10 +661,10 @@ program
         ...(options.expand ? { expand: options.expand as string[] } : {}),
       };
       // Loops and branches from each walked file's control flow, unless asked not to.
-      const withFrames = async (seed: { file: string; symbol: string }) => {
+      const withFrames = async (seed: { file: string; symbol: string }, rows: ReturnType<typeof sequenceRows>) => {
         if (options.frames === false) return base;
         const { sequenceReading } = await import("./core/sequence-frames.js");
-        const { frames, sources } = await sequenceReading(projectRoot, sequenceFiles(summary, seed, base));
+        const { frames, sources } = await sequenceReading(projectRoot, sequenceFiles(summary, seed, base, rows));
         return { ...base, frames, sources };
       };
       if (options.lock || options.check) {
@@ -715,7 +715,8 @@ program
         process.stdout.write(renderSequenceDiff(seed.title, diffSequences(before, head)));
         return;
       }
-      process.stdout.write(buildSequence(summary, seed, await withFrames(seed)));
+      const rows = sequenceRows(summary);
+      process.stdout.write(buildSequence(summary, seed, await withFrames(seed, rows), rows));
     } catch (err) {
       console.error("Error:", (err as Error).message);
       process.exitCode = 1;

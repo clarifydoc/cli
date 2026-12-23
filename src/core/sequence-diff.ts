@@ -36,9 +36,8 @@ export interface SequenceChange {
 const stepName = (l: SymbolLink): string => (l.relation === "http" ? `HTTP ${l.callName}` : `${l.targetSymbol.replace(/^route:/, "")}()`);
 
 /** The flow from `seed`, as a tree of named steps. */
-export function sequenceTree(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: { depth?: number } = {}): SequenceStep {
+export function sequenceTree(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: { depth?: number } = {}, { calls, access } = sequenceRows(summary)): SequenceStep {
   const depth = opts.depth ?? 8;
-  const { calls, access } = sequenceRows(summary);
   // The same gate `buildSequence` walks with: a shared child's emits go back to the user that entered it.
   const gate = usageGate(summary.symbolLinks ?? []);
   const walk = (file: string, symbol: string, level: number, path: Set<string>, state = ""): SequenceStep[] => {
@@ -134,12 +133,13 @@ export interface FlowLock {
 
 export function flowLock(summary: ProjectAnalysis, anchorOf: (r: ProjectAnalysis["routeMap"][number]) => string | null, opts: { depth?: number } = {}): FlowLock {
   const flows: Record<string, SequenceStep> = {};
+  const rows = sequenceRows(summary);
   for (const r of summary.routeMap ?? []) {
     if (r.kind !== "api" || !r.filePath) continue;
     const key = `${(r.httpMethod ?? "ANY").toUpperCase()} ${r.path}`;
     if (key in flows) continue;
     const anchor = anchorOf(r);
-    if (anchor) flows[key] = sequenceTree(summary, { file: r.filePath, symbol: anchor }, opts);
+    if (anchor) flows[key] = sequenceTree(summary, { file: r.filePath, symbol: anchor }, opts, rows);
   }
   return { version: 1, flows: Object.fromEntries(Object.entries(flows).sort(([a], [b]) => byOrdinal(a, b))) };
 }

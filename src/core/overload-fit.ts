@@ -6,6 +6,8 @@
  * the linker's to judge, and a function value is the definition itself.
  */
 
+import type { ParamInfo } from "../types/analysis.js";
+
 /** A parameter as the fit test reads it. */
 interface FitParam { name: string; argumentLabel?: string | null; type?: string | null; variadic?: boolean; optional?: boolean; phantom?: boolean; defaultValue?: unknown; isReceiver?: boolean }
 
@@ -40,6 +42,11 @@ export function arityOf(params: readonly FitParam[], variadic: boolean | undefin
     if (!p.variadic && !p.optional && p.defaultValue == null) min++;
   }
   return { min, max: rest ? Number.POSITIVE_INFINITY : real };
+}
+
+/** The parameters a call's arguments fill: no receiver, no left operand of an operator (`ParamInfo.isOperand`). */
+export function passedParams(params: readonly ParamInfo[]): ParamInfo[] {
+  return params.filter((p) => !p.isReceiver && !p.isOperand);
 }
 
 /** What tells two definitions apart: their parameter types in order; null when one is untyped (nothing then says two definitions agree). */
