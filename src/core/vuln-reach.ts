@@ -74,7 +74,7 @@ export function attachVulnerableReach(
     // The data-flow pass's rule: the function the route is declared on, never the one that only registers it.
     const a = analysisOf.get(r.filePath);
     const spans = a ? spansFor(a) : [];
-    const key = routeHandlerKey(r, spans, byLeaf, true);
+    const key = routeHandlerKey(r, spans, byLeaf, true, a);
     const label = `${r.httpMethod ?? "ANY"} ${r.path}`.trim();
     if (key && !roots.has(key)) roots.set(key, { label });
     // A call every request makes: the middleware the route names (its own and what its router mounts).

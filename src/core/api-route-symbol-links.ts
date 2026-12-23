@@ -6,6 +6,7 @@ import { queueHoleKey } from "./data-access-graph.js";
 import { keyOf } from "./symbol-graph.js";
 import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { requiresServiceTie } from "../extractors/registry.js";
+import { handlerMatches } from "./route-handler-scope.js";
 import { classHolder } from "./symbol-linker.js";
 
 /**
@@ -149,21 +150,26 @@ export function handlerKeyByName(
  * @param globalLookup - `uniqueSymbolByLeaf` over the project
  * @param registeredElsewhere - A route the function around its line only REGISTERS (`main` calling
  *   `r.GET("/clubs", h.List)`) is rooted at the handler's own name through `handlerKeyByName`, not at nothing
+ * @param analysis - The route's file: a handler name it only nests out of the route's sight names no function here
  */
 export function routeHandlerKey(
   route: { filePath: string; line: number; handler?: string | null; calls?: readonly unknown[] },
   spans: SymbolSpan[],
   globalLookup: (leaf: string) => string | null,
   registeredElsewhere = false,
+  analysis?: FileAnalysis,
 ): string | null {
   if (!route.handler && (route.calls?.length ?? 0) > 0) return null;
   const at = innermostAt(spans, route.line);
   if (at) {
     if (declaredOn(at, route.handler, route.line)) return keyOf(route.filePath, at.symbol);
-    return registeredElsewhere && route.handler ? handlerKeyByName(route.filePath, spans, route.handler, globalLookup) : null;
+    if (!registeredElsewhere || !route.handler) return null;
+    const own = handlerMatches(analysis, spans, route);
+    return own && handlerKeyByName(route.filePath, own, route.handler, globalLookup);
   }
   if (!route.handler) return null;
-  const local = byName(spans, route.handler);
+  const local = handlerMatches(analysis, byName(spans, route.handler), route);
+  if (!local) return null;
   return local.length >= 1 ? keyOf(route.filePath, local[0]!.symbol) : globalLookup(route.handler);
 }
 
@@ -335,8 +341,12 @@ export function synthesizeApiRouteSymbolLinks(
       }
     }
     if (!tgt && link.handler && !tied) {
-      const local = byName(spansFor(link.target), link.handler);
-      if (local.length >= 1) {
+      const local = handlerMatches(fileOf.get(link.target), byName(spansFor(link.target), link.handler), { handler: link.handler, line: link.targetLine });
+      // null: imported, or a namesake the route does not see. The route's own symbol links to what it runs.
+      if (local === null) {
+        const route = routeRow();
+        if (route) tgt = { symbol: routeSymbolName(route), line: route.line, endLine: route.line };
+      } else if (local.length >= 1) {
         tgt = local[0]!; // same-file: first match (duplicates within a file are rare)
       } else {
         const global = globalLookup(link.handler);

@@ -70,6 +70,8 @@ import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followU
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
+import { callableNesting, freeFunctionsByName, innermost, nearerScope, spanHolds, type ScopeNode } from "./callable-nesting.js";
+import { handlerInFile } from "./route-handler-scope.js";
 import { hasScopedImports, importBinding, importsAtLine, listsOriginal, scopedBinders } from "./import-scope.js";
 
 /** One method of an overloaded name: its parameter count, `FunctionInfo.generic` and declared result. */
@@ -503,22 +505,24 @@ export function buildSymbolLinks(
           ? enclosingMethod(analysis, route.line, route.handler)
           : null;
         // A bare handler named where functions of the file nest (an app factory declaring the route on its own inner
-        // function) is the one the route's line reaches, as a bare call written there would be: a namesake nested in
-        // another function is out of reach, whichever of them the file lists last.
-        const lexical = !declaredIn && (!handlerLink || handlerLink.targetFile === sourceFile) && !/[.#]/.test(route.handler)
-          ? lexicalHandler(ctx, analysis, sourceSymbol, route.handler, route.line)
-          : null;
-        const placed: { symbol: string; line: number; column?: number } | null = declaredIn ?? lexical;
+        // function) is the one the route's line reaches: a namesake nested in another function is out of reach,
+        // whichever of them the file lists last, unless a value of the name holds it (`handlerInFile`).
+        const inFile = !declaredIn && (!handlerLink || handlerLink.targetFile === sourceFile) ? handlerInFile(analysis, route.handler, route.line) : undefined;
+        // The name is no function of this file: an import binds it, or nothing the route sees does.
+        if (inFile === null && handlerLink && namesFunction(analysis, handlerLink)) handlerLink = null;
+        const placed: { symbol: string; line: number; column?: number; confidence?: Confidence } | null = declaredIn
+          ?? (inFile ? { symbol: inFile.fn.name, line: inFile.fn.line, column: inFile.fn.column, confidence: inFile.confidence } : null);
         if (!handlerLink && placed) {
           // Several classes or functions of the file declare the name, so the file's bare entry is none of them: the one around the route is.
           handlerLink = {
             sourceFile, sourceSymbol, sourceLine: route.line, callName: route.handler, targetFile: sourceFile,
-            targetSymbol: placed.symbol, targetLine: placed.line, confidence: "EXTRACTED", strategy: "direct", relation: relationForStrategy("direct"),
+            targetSymbol: placed.symbol, targetLine: placed.line, confidence: placed.confidence ?? "EXTRACTED", strategy: "direct", relation: relationForStrategy("direct"),
             ...(placed.column !== undefined ? { targetColumn: placed.column } : {}),
           };
         } else if (handlerLink && placed) {
           handlerLink.targetSymbol = placed.symbol;
           handlerLink.targetLine = placed.line;
+          if (placed.confidence) handlerLink.confidence = placed.confidence;
           if (placed.column !== undefined) handlerLink.targetColumn = placed.column;
           else delete handlerLink.targetColumn;
         }
@@ -597,7 +601,9 @@ export function buildSymbolLinks(
             // (imports-only script setup) — anchor at a `<component>` pseudo-
             // symbol so the route still deep-links to the component's node in
             // the trace view instead of silently having no handler link.
-            const def = compSyms.get(handlerName) ?? compSyms.get("<setup>") ?? compSyms.get(base)
+            // `import { showCar as displayCar }`: the file declares the exported name.
+            const exported = ownValue(handlerImport?.aliases, handlerName);
+            const def = (exported ? compSyms.get(exported) : undefined) ?? compSyms.get(handlerName) ?? compSyms.get("<setup>") ?? compSyms.get(base)
               ?? { name: "<component>", line: 1 };
             pushRouteLink(compFile, def, "EXTRACTED", "route-component");
             componentLinked = true;
@@ -648,6 +654,8 @@ export function buildSymbolLinks(
             for (const filePath of filesDefining(ctx, handlerName)) {
               const syms = symbolIndex.get(filePath)!;
               const def = syms.get(handlerName)!;
+              // The file's own namesake is nested where the route does not see it.
+              if (inFile === null && filePath === sourceFile && analysis.functions.some((f) => f.line === def.line && f.name === def.name)) continue;
               const tgtFamily = extensionFamily(filePath);
               if (srcFamily && tgtFamily && srcFamily !== tgtFamily) continue;
               if (classPart) {
@@ -726,7 +734,7 @@ export function buildSymbolLinks(
         if (!mounted) continue;
         for (const name of calls) {
           if (name === route.handler) continue;
-          const mw = resolveMiddlewareName(file, sourceSymbol, name, route.line, mounted, ctx);
+          const mw = resolveMiddlewareName(file, sourceSymbol, name, route.line, mounted, ctx, false);
           if (mw) links.push({ ...mw, sourceFile });
         }
       }
@@ -7974,17 +7982,6 @@ function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSym
   return fn.params.some((p) => p.name === name && typed(p.type)) || !!fn.localTypes?.some((l) => l.name === name && typed(l.type)) || !!fn.untypedLocals?.includes(name);
 }
 
-/** One callable of a file, placed in the file's nesting of callables. */
-interface ScopeNode {
-  name: string;
-  line: number;
-  endLine: number;
-  /** The callable whose body holds this one; null at the top level. */
-  parent: ScopeNode | null;
-  depth: number;
-  fn: FunctionInfo;
-}
-
 /** How a file's callables nest: each function and method, and the free functions by name. */
 interface NestedScopes {
   nodes: ScopeNode[];
@@ -8067,71 +8064,6 @@ function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes 
   ctx.nestedScopes.set(analysis.filePath, out);
   return out;
 }
-
-/** The functions of a file (its methods aside) by name, each placed in the nesting. */
-function freeFunctionsByName(analysis: FileAnalysis, byFunction: ReadonlyMap<FunctionInfo, ScopeNode>): Map<string, ScopeNode[]> {
-  const out = new Map<string, ScopeNode[]>();
-  for (const fn of analysis.functions) {
-    const n = byFunction.get(fn);
-    if (!n) continue;
-    const list = out.get(n.name);
-    if (list) list.push(n);
-    else out.set(n.name, [n]);
-  }
-  return out;
-}
-
-/**
- * Each function and method of a file, placed in its nesting (see `nestedScopesOf`). Where two spans share a line,
- * their columns (`FunctionInfo.column`/`endColumn`) decide: one that ends before the other starts on that line is
- * its sibling, not its child (a minified file's functions). Without columns a shared line reads as holding.
- */
-function callableNesting(analysis: FileAnalysis): Map<FunctionInfo, ScopeNode> {
-  const nodes: ScopeNode[] = [];
-  const add = (fn: FunctionInfo, name: string) => {
-    if (fn.name !== "<setup>" && fn.endLine >= fn.line) nodes.push({ name, line: fn.line, endLine: fn.endLine, parent: null, depth: 0, fn });
-  };
-  for (const fn of analysis.functions) add(fn, fn.name);
-  for (const cls of analysis.classes) for (const m of cls.methods) add(m, `${cls.name}.${m.name}`);
-  const order = nodes.map((n, i) => ({ n, i })).sort((a, b) =>
-    a.n.line - b.n.line || (a.n.fn.column ?? 0) - (b.n.fn.column ?? 0) || b.n.endLine - a.n.endLine || (b.n.fn.endColumn ?? 0) - (a.n.fn.endColumn ?? 0) || a.i - b.i);
-  // An unknown column on a shared line holds, as the lines alone read it.
-  const upTo = (x: number | undefined, y: number | undefined): boolean => x === undefined || y === undefined || x <= y;
-  const holds = (p: ScopeNode, n: ScopeNode): boolean =>
-    (p.line < n.line || (p.line === n.line && upTo(p.fn.column, n.fn.column))) &&
-    (n.endLine < p.endLine || (n.endLine === p.endLine && upTo(n.fn.endColumn, p.fn.endColumn)));
-  const stack: ScopeNode[] = [];
-  for (const { n } of order) {
-    while (stack.length > 0 && !holds(stack.at(-1)!, n)) stack.pop();
-    const parent = stack.at(-1) ?? null;
-    if (parent) {
-      n.parent = parent;
-      n.depth = parent.depth + 1;
-    }
-    stack.push(n);
-  }
-  return new Map(nodes.map((n) => [n.fn, n]));
-}
-
-/** Whether a place (a call, a link's target) sits inside a span: by column on the span's first and last lines, by line alone where it states none. */
-function spanHolds(span: DeclarationSpan, at: { line: number; column?: number }): boolean {
-  if (at.line < span.line || at.line > span.endLine) return false;
-  if (at.column === undefined) return true;
-  return !(at.line === span.line && at.column < span.column) && !(at.line === span.endLine && at.column >= span.endColumn);
-}
-
-/**
- * Of two namesakes with one holder whose scopes both hold a call, which is the nearer (above 0: `b`): the one of the anonymous
- * function that starts later (`FunctionInfo.localTo`), then of the later block (`FunctionInfo.blockScope`). 0: nothing says.
- */
-function nearerScope(a: ScopeNode, b: ScopeNode): number {
-  return (b.fn.localTo?.line ?? 0) - (a.fn.localTo?.line ?? 0)
-    || (b.fn.localTo?.column ?? 0) - (a.fn.localTo?.column ?? 0)
-    || (b.fn.blockScope?.line ?? 0) - (a.fn.blockScope?.line ?? 0);
-}
-
-/** Of two namesakes whose scopes both hold a call, the one of the inner scope: the deeper holder, then `nearerScope`. Two of one scope: the later, `b`. */
-const innermost = (a: ScopeNode, b: ScopeNode): ScopeNode => ((b.depth - a.depth || nearerScope(a, b)) < 0 ? a : b);
 
 /**
  * How many calls from a function declaring an inner helper may lead to the function whose parameter holds it
@@ -8699,23 +8631,9 @@ function enclosingMethod(analysis: FileAnalysis, line: number, name: string): { 
   return best && { symbol: best.symbol, line: best.line };
 }
 
-/**
- * The function a route's bare handler name reaches from the route's line, where the file nests a function of that
- * name: read as a bare call written there (`nestedDefinition`), so `def create_app(): @app.route(…) def show(…)` is
- * that inner `show` and a route at the top level is the top-level `show`, never a namesake inside another function.
- * Null where nothing of the name nests, or nesting decides nothing for certain (an INFERRED hand-down is no handler).
- */
-function lexicalHandler(
-  ctx: LinkContext,
-  analysis: FileAnalysis,
-  sourceSymbol: string,
-  name: string,
-  line: number,
-): { symbol: string; line: number; column?: number } | null {
-  if (!nestedScopesOf(ctx, analysis)?.functionsByName.get(name)?.some((n) => n.parent)) return null;
-  const hit = nestedDefinition(ctx, analysis, sourceSymbol, { name, kind: "internal", target: null, line });
-  if (!hit || hit.confidence !== "EXTRACTED") return null;
-  return { symbol: hit.node.name, line: hit.node.line, ...(hit.node.fn.column !== undefined ? { column: hit.node.fn.column } : {}) };
+/** Whether a link inside a file lands on one of its functions, not on a class or a member. */
+function namesFunction(analysis: FileAnalysis, link: SymbolLink): boolean {
+  return analysis.functions.some((f) => f.line === link.targetLine && f.name === link.targetSymbol);
 }
 
 /**
@@ -8795,7 +8713,8 @@ function resolveRegistrarHandler(
 /**
  * A middleware a route names (`RouteInfo.middlewareCalls`), resolved as a handler is. A bare or dotted name the file's
  * own import binds (`const { loadClub } = require("./auth")`, `import * as auth from "./auth"`) is a call into that
- * import when the plain reading finds nothing.
+ * import when the plain reading finds nothing. `atLine`: `line` is a line of `file`; a mount's own line is not stated, so
+ * where its guard is named says nothing about the nesting there.
  */
 function resolveMiddlewareName(
   file: string,
@@ -8804,8 +8723,17 @@ function resolveMiddlewareName(
   line: number,
   analysis: FileAnalysis,
   ctx: LinkContext,
+  atLine = true,
 ): SymbolLink | null {
-  const plain = resolveCallToDefinition(file, sourceSymbol, { name, kind: "internal", target: null, line }, analysis, ctx, true);
+  let plain = resolveCallToDefinition(file, sourceSymbol, { name, kind: "internal", target: null, line }, analysis, ctx, true);
+  // A namesake nested where the route does not see it is no middleware of it.
+  const inFile = atLine && plain && plain.targetFile === file && namesFunction(analysis, plain) ? handlerInFile(analysis, name, line) : undefined;
+  if (inFile === null) plain = null;
+  else if (inFile && plain) {
+    const { name: targetSymbol, line: targetLine, column } = inFile.fn;
+    plain = { ...plain, targetSymbol, targetLine, targetColumn: column, confidence: inFile.confidence };
+    if (column === undefined) delete plain.targetColumn;
+  }
   const head = name.split(".")[0]!;
   const bound = importsAtLine(analysis, line).find((i) => !i.isType && i.specifiers.includes(head));
   if (!bound) return plain;

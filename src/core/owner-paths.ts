@@ -20,6 +20,7 @@
 import { manifestFor } from "../extractors/registry.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, Language, ParamInfo, ProjectAnalysis } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
+import { handlerInFile } from "./route-handler-scope.js";
 
 interface Node {
   kind: "class" | "fn";
@@ -731,9 +732,14 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     const a = analysisAt.get(r.filePath);
     if (!a) continue;
     const leaf = r.handler;
-    const named = functionIds(a).filter((x) => x.fn.name === leaf || x.symbol === leaf || bareSymbol(x.symbol) === leaf || `${x.owner?.name}.${x.fn.name}` === leaf);
+    let named = functionIds(a).filter((x) => x.fn.name === leaf || x.symbol === leaf || bareSymbol(x.symbol) === leaf || `${x.owner?.name}.${x.fn.name}` === leaf);
+    // Imported, or declared only where the route does not see it: the name stays as written, a method of the class around the route aside.
+    const inFile = handlerInFile(a, r.handler, r.line);
+    if (inFile === null) named = named.filter((x) => x.owner && x.owner.line <= r.line && r.line <= x.owner.endLine);
+    // One of several the file nests: no row names a guess.
+    if (inFile?.confidence === "AMBIGUOUS") continue;
     const linked = named.length > 1 ? linkedHandler(r.filePath, r.line, r.handler) : undefined;
-    const decl = (linked !== undefined ? named.find((x) => x.symbol === linked) : undefined) ?? named[0];
+    const decl = (linked !== undefined ? named.find((x) => x.symbol === linked) : undefined) ?? named.find((x) => x.fn === inFile?.fn) ?? named[0];
     if (!decl) continue;
     if (decl.symbol !== r.handler) { r.handler = decl.symbol; counts.routeMap = (counts.routeMap ?? 0) + 1; }
   }

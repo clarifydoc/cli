@@ -27,6 +27,7 @@ import type {
   RouteParamBinding,
   RouteParamInfo,
 } from "../types/analysis.js";
+import { handlerInFile } from "./route-handler-scope.js";
 import type { RequestSchemaHooks } from "../types/language-plugin.js";
 import { pluginFor } from "../extractors/registry.js";
 import { pathParamNames, pathParamTokens } from "../extractors/shared/route-metadata.js";
@@ -157,10 +158,14 @@ export function attachHandlerParams(routes: RouteRow[], analyses: FileAnalysis[]
     }
     // Bare name: this file first, then the sub-project.
     const own = byFile.get(route.filePath);
-    const local = [...(own?.functions ?? []), ...(own?.classes ?? []).flatMap((c) => c.methods ?? [])]
+    // Where the file nests a function of the name, the one the route's line stands for: none for an imported name.
+    const inFile = own && handlerInFile(own, handler, route.line);
+    if (inFile) return inFile.confidence === "AMBIGUOUS" ? null : { fn: inFile.fn, filePath: route.filePath };
+    const classes = (own?.classes ?? []).filter((c) => inFile !== null || (c.line <= route.line && route.line <= c.endLine));
+    const local = [...(inFile === null ? [] : own?.functions ?? []), ...classes.flatMap((c) => c.methods ?? [])]
       .find((f) => f.name === handler);
     if (local) return { fn: local, filePath: route.filePath };
-    return uniqueInProject(byName.get(handler), projectId);
+    return uniqueInProject(inFile === null ? byName.get(handler)?.filter((r) => r.filePath !== route.filePath) : byName.get(handler), projectId);
   };
 
   let filled = 0;
