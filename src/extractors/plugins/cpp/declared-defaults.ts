@@ -91,6 +91,8 @@ export interface BodylessDeclaration extends DefaultedDeclaration {
   friend: boolean;
   /** Written after `static`: a member of the class itself, called on no object. */
   isStatic: boolean;
+  /** Written after `explicit`: a constructor no conversion runs. `explicit(…)` and one a directive parts from its name say nothing. */
+  isExplicit: boolean;
   /** Written under a template head of its own. */
   templated: boolean;
 }
@@ -134,6 +136,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
   let friend = false;
   let templated = false;
   let isStatic = false;
+  let isExplicit = false;
   const n = text.length;
   let line = 1;
   let name = "";
@@ -148,6 +151,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     if (c === "#" && lineStart) { // a directive, with its backslash continuations
       for (; i < n && text[i] !== "\n"; i++) if (text[i] === "\\" && text[i + 1] === "\n") { i++; line++; }
       last = -1;
+      isExplicit = false;
       continue;
     }
     lineStart = false;
@@ -161,6 +165,11 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
       if (name === "friend") friend = true;
       else if (name === "template") templated = true;
       else if (name === "static") isStatic = true;
+      else if (name === "explicit") {
+        let next = e;
+        while (next < n && /\s/.test(text[next]!)) next++;
+        isExplicit = text[next] !== "(";
+      }
       else if (name === "operator") {
         const op = operatorName(text, e);
         if (op) { name = op.name; e = op.at; }
@@ -172,7 +181,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     last = i;
     if (c === "{") { open.push(braces.length); braces.push(line); }
     else if (c === "}") open.pop();
-    if (c === ";" || c === "{" || c === "}") friend = templated = isStatic = false;
+    if (c === ";" || c === "{" || c === "}") friend = templated = isStatic = isExplicit = false;
     if (c !== "(" || !name || NOT_A_NAME.has(name)) { name = ""; i++; continue; }
     // The balanced parameter list, read once.
     const list = i;
@@ -199,7 +208,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     const tail = declarationTail(text, i);
     if (tail === null || inExpression(text, before)) continue;
     const params = splitBracketedArgs(inner).map((p) => cppSpec.parseParam!(p)).filter((p): p is ParamInfo => !!p);
-    out.push({ name: declared, line: startLine, params, inner, tail, block: open[open.length - 1] ?? -1, friend, templated, isStatic });
+    out.push({ name: declared, line: startLine, params, inner, tail, block: open[open.length - 1] ?? -1, friend, templated, isStatic, isExplicit });
   }
   return out;
 }

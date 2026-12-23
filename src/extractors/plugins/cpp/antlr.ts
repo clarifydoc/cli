@@ -332,6 +332,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         if (owner) found[found.length - 1]!.span.owner = owner;
         const binding = objectBindingOf(ctx, !!owner);
         if (binding) found[found.length - 1]!.span.objectBinding = binding;
+        if (!name.text.startsWith("operator") && writesExplicit(ctx, stream)) found[found.length - 1]!.span.noConversion = true;
         if (owner) scopeOf(into).object = binding?.endsWith("readonly") ? "c" : "m";
         const bound = templateTypes(ctx);
         if (bound) scopeOf(into).templates = bound;
@@ -643,6 +644,16 @@ function objectBindingOf(def: FunctionDefinitionContext, member: boolean): Value
   const around = def.parent;
   if (!(around instanceof MemberDeclarationContext || around instanceof DeclarationContext) || !insideClassBeforeBlock(def)) return "unqualified";
   return around.declSpecifierSeq()?.declSpecifier().some((s) => /^(?:static|friend)$/.test(s.getText())) ? "any" : "changeable";
+}
+
+/**
+ * Whether the specifiers of a member's definition hold `explicit` (`FunctionInfo.noConversion`); the declaration around it
+ * holds them. One a directive parts from the definition (`#if` … `explicit` … `#endif`) says nothing.
+ */
+function writesExplicit({ parent, start }: FunctionDefinitionContext, stream: readonly Token[]): boolean {
+  if (!(parent instanceof MemberDeclarationContext || parent instanceof DeclarationContext)) return false;
+  const at = parent.declSpecifierSeq()?.declSpecifier().find((s) => s.getText() === "explicit")?.start?.tokenIndex;
+  return at !== undefined && !stream.slice(at, start?.tokenIndex).some((t) => t.type === CPP14Lexer.Directive || t.type === CPP14Lexer.MultiLineMacro);
 }
 
 /**
@@ -1541,7 +1552,7 @@ function argumentKind(clause: ParserRuleContext, stream: readonly Token[], deref
 function pointeeKind(scope: Scope, name: string): string | null {
   const seen = scope.declared?.get(name);
   if (!seen || seen.count !== 1 || !seen.as?.pointer) return null;
-  const { text } = seen.as;
+  const text = stripTypeArguments(seen.as.text);
   const deduced = /\bauto\b/.test(text);
   if (!deduced && !classNamed(text)) return null;
   return /\bconst\b/.test(text) ? "c" : deduced ? "p" : "m";

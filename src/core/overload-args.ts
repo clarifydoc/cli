@@ -145,9 +145,10 @@ export interface TypeHierarchy {
   buildsFrom?(type: string, arg: string): boolean;
   /**
    * Whether the project class `type` refuses to be built from a temporary of the key `arg`: a constructor taking it by
-   * rvalue reference is deleted (`ClassInfo.refusesTemporaryOf`), so only a named value of the type builds the class.
+   * rvalue reference is deleted (`ClassInfo.refusesTemporaryOf`), so only a named value of the type builds the class. `of`: the
+   * type as the parameter writes it and the namespace of its function, which tell several classes of one name apart.
    */
-  refusesTemporary?(type: string, arg: string): boolean;
+  refusesTemporary?(type: string, arg: string, of?: { type: string; namespace: string }): boolean;
 }
 
 /**

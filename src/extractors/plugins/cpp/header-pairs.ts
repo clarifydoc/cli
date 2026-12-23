@@ -103,6 +103,8 @@ function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet
     while (at < braces.length && braces[at]! < cls.line) at++;
     const byName = new Map<string, MemberPrototype[]>();
     for (const p of byBlock.get(at) ?? []) if (p.line <= cls.endLine) (byName.get(p.name) ?? byName.set(p.name, []).get(p.name)!).push(p);
+    // One of two written alike (one per `#if` branch) that is not `explicit` leaves it open for both.
+    for (const alike of byName.values()) for (const p of alike) if (p.isExplicit && alike.some((q) => !q.isExplicit && q.written === p.written)) p.isExplicit = false;
     if (byName.size > 0) out.set(cls, byName);
   }
   return out;
@@ -238,7 +240,7 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
         const cls = named[0];
         if (!cls || (namespace !== undefined && (named.length > 1 || (cls.namespace ?? "") !== namespace))) continue;
         const proto = prototypeOf(def, (await prototypesOf(header)).get(cls)?.get(def.name) ?? []);
-        if (proto) hits.push({ file, line: proto.line, objectBinding: proto.objectBinding });
+        if (proto) hits.push(declarationAt(file, proto));
       }
       if (hits.length > 0) return hits.length === 1 ? hits[0]! : null;
     }
@@ -287,7 +289,8 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
 /**
  * `ClassInfo.declaredMembers` of every class: its prototypes no body the reading holds pairs with, of a name some body of the
  * class bears. A body whose prototype is not known (a macro in its list, an unusual spelling) may be any prototype's of its name
- * and parameter count, so those declare no member of their own; nor does a deleted function (no call means it) or a template.
+ * and parameter count, so those declare no member of their own; nor does a deleted function (no call means it) or a template,
+ * but for a constructor's, stated as `templated`: no overload a call may mean, it says what else converts to the class.
  */
 async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (header: FileAnalysis) => Promise<ClassPrototypes>): Promise<void> {
   const leaf = (path: string): string => path.split("::").pop()!;
@@ -340,10 +343,14 @@ async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (heade
             continue;
           }
           claimed.push(proto);
-          m.pairedWith = { file: a.filePath, line: proto.line, objectBinding: proto.objectBinding };
+          m.pairedWith = declarationAt(a.filePath, proto);
         }
         for (const p of prototypes) {
           const count = p.params.length;
+          if (p.templated && name === leaf(cls.name) && !/= delete$/.test(p.tail) && !claimed.includes(p)) {
+            members.push({ ...prototypeFunction(p), templated: true });
+            continue;
+          }
           if (p.templated || /= delete$/.test(p.tail) || open.has(count) || unpaired.has(`${leaf(cls.name)}\0${name}\0${count}`)) continue;
           // One written alike (an `#if` branch's) is the same overload.
           if (claimed.some((c) => c.key === p.key && c.written === p.written && c.objectBinding === p.objectBinding)) continue;
@@ -356,9 +363,14 @@ async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (heade
   }
 }
 
+/** Where a prototype stands and what it says that its definition does not repeat (`FunctionInfo.pairedWith`). */
+function declarationAt(file: string, p: MemberPrototype): NonNullable<FunctionInfo["pairedWith"]> {
+  return { file, line: p.line, objectBinding: p.objectBinding, ...(p.isExplicit ? { noConversion: true as const } : {}) };
+}
+
 /** A prototype as a function of no body. */
 function prototypeFunction(p: MemberPrototype): FunctionInfo {
-  return { name: p.name, params: p.params, returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line: p.line, endLine: p.line, objectBinding: p.objectBinding };
+  return { name: p.name, params: p.params, returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line: p.line, endLine: p.line, objectBinding: p.objectBinding, ...(p.isExplicit ? { noConversion: true as const } : {}) };
 }
 
 /** Two-way symbol links for every header ↔ definition pair (traces and explain can follow them). */

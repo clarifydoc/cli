@@ -106,3 +106,35 @@ describe("C++ overloads taking a pointer beside ones taking the class", () => {
     expect(taken("unknown")).toEqual(["tie"]);
   });
 });
+
+/** A pointer to a value only read never goes to a parameter that may change it: the template's `T*` takes it. */
+describe("C++ a pointer to const beside a pointer that may change its target", () => {
+  it("takes the template, of a class and of a class template alike", async () => {
+    const scan = await scanFiles({ "tow.cc": `template <typename F> class Fleet { public: void line(); };
+class Car { public: void start(); };
+template <typename T> void tow(T* t) { t->x(); }
+void tow(Fleet<Car>* f) { f->line(); }
+void tow(const Fleet<Car>& f) { f.line(); }
+template <typename T> void pull(T* t) { t->x(); }
+void pull(Car* c) { c->start(); }
+template <typename T> void push(T* t) { t->x(); }
+void push(Fleet<const Car>* f) { f->line(); }
+void lend(const Fleet<Car>& f) { f.line(); }
+void lend(Fleet<Car>* f) { f->line(); }
+void readFleet(const Fleet<Car>* p) { tow(p); }
+void changeFleet(Fleet<Car>* p) { tow(p); }
+void readCar(const Car* p) { pull(p); }
+void changeCar(Car* p) { pull(p); }
+void fixedPointer(Car* const p) { pull(p); }
+void readElements(Fleet<const Car>* p) { push(p); }
+void lendFleet(Fleet<Car>* p) { lend(p); }
+` });
+    try {
+      const to = Object.fromEntries((scan.summary.symbolLinks ?? []).filter((l) => /^(?:tow|pull|push|lend)$/.test(l.callName)).map((l) => [l.sourceSymbol, `${l.targetSymbol} ${l.confidence}`]));
+      expect(to).toEqual({
+        readFleet: "tow(T*) EXTRACTED", changeFleet: "tow(Fleet<Car>*) EXTRACTED", readCar: "pull(T*) EXTRACTED", changeCar: "pull(Car*) EXTRACTED",
+        fixedPointer: "pull(Car*) EXTRACTED", readElements: "push(Fleet<const Car>*) EXTRACTED", lendFleet: "lend(Fleet<Car>*) EXTRACTED",
+      });
+    } finally { await scan.done(); }
+  });
+});

@@ -99,6 +99,37 @@ class Sheet {
     } finally { await scan.done(); }
   });
 
+  it("is refused by the class the parameter's namespace means, not by a namesake", async () => {
+    const scan = await scanFiles({ "split.h": split, "run.cc": `#include "split.h"
+namespace cup {
+class Tolerant {
+ public:
+  Tolerant(const std::string& s) { keep(s); }
+};
+inline int Cut(Tolerant text) { return 1; }
+inline int Cut(int count) { return 2; }
+int cut(std::string s) { return Cut(std::move(s)); }
+int cutNew() { return Cut(std::string("a")); }
+template <typename S>
+int Trim(S&& text) { return 1; }
+inline int Trim(const league::Tolerant& text) { return 2; }
+int trimmed(std::string s) { return Trim(std::move(s)); }
+}
+namespace league {
+int split(std::string s) { return Split(std::move(s), ','); }
+int splitNew() { return Split(std::string("a"), ','); }
+}
+` });
+    try {
+      const to = (from: string): string[] => (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === from && /^(?:Cut|Split|Trim)$/.test(l.callName)).map((l) => l.targetSymbol);
+      expect(to("cut")).toEqual(["Cut(Tolerant)"]);
+      expect(to("cutNew")).toEqual(["Cut(Tolerant)"]);
+      for (const from of ["split", "splitNew"]) expect(to(from), from).toEqual(["Split(S&&,D)"]);
+      expect(to("trimmed")).toEqual(["Trim(S&&)"]);
+      expect((scan.summary.symbolLinks ?? []).filter((l) => /^(?:split|splitNew|trimmed)$/.test(l.sourceSymbol) && l.confidence === "AMBIGUOUS")).toEqual([]);
+    } finally { await scan.done(); }
+  });
+
   it("gives away no copy a lambda only reads", async () => {
     const scan = await scanFiles({ "kit.cc": `#include <utility>
 class Kit {

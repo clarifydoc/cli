@@ -1458,7 +1458,7 @@ export interface CallExtractionHooks {
    * A class is built implicitly from the one argument of its constructor (C++ converting constructors: `Club(const char*)`
    * takes `"Rovers"` where a `Club` is declared): an argument of that parameter's key fits a parameter of the class as
    * unknown, never impossible, so an overload taking the class stays a candidate beside a template parameter the
-   * argument also fits. Unset where only a subtype is passed for a class.
+   * argument also fits. A constructor stated `FunctionInfo.noConversion` builds none. Unset where only a subtype is passed for a class.
    */
   convertingConstructors?: boolean;
   /**
@@ -3003,6 +3003,8 @@ export interface ParsedFunctionSpan {
   specializedOn?: string[];
   /** What the member takes as its object (`FunctionInfo.objectBinding`). */
   objectBinding?: ValueBinding;
+  /** A constructor no conversion runs (`FunctionInfo.noConversion`). */
+  noConversion?: true;
   /** The class whose body declares it, by name: a member the class pass could not read is still adopted by it, even on the class's own line. */
   owner?: string;
   calls: CallInfo[];

@@ -6,7 +6,7 @@ import {
   isControlFlowKeyword,
   type RegexLangSpec,
 } from "../shared/regex-base.js";
-import { stripAngleGroups, statePathIds, escapeRegex } from "../shared/path-utils.js";
+import { stripAngleGroups, statePathIds, escapeRegex, stripTypeArguments } from "../shared/path-utils.js";
 
 /**
  * What may stand between `class` and the class's name: an all-caps export macro (`CLUB_API`, `Q_DECL_EXPORT`),
@@ -74,8 +74,10 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   // `class Slice;` only says a class exists: its declaration is the header defining it, which a forward declaration
   // in every header that names it must not stand in for.
   const classes = extractClassesWithSpec(withoutSplitClassHeads(withoutSplitTemplateHeads(lines)), spec).filter((cls) => !FORWARD_DECLARATION.test(lines[cls.line - 1] ?? "") && !USES_A_TYPE.test(lines[cls.line - 1] ?? ""));
+  const inheriting = lines.flatMap((line, i) => (inheritsConstructors(line) ? [i + 1] : []));
   for (const cls of classes) {
     addPureVirtualMethods(lines, cls, spec);
+    if (inheriting.some((at) => at >= cls.line && at <= cls.endLine)) cls.inheritsConstructors = true;
     const refused = deletedTemporaryConstructors(lines, cls);
     if (refused.length > 0) cls.refusesTemporaryOf = refused;
   }
@@ -1137,6 +1139,13 @@ function namedClass(type: string): string {
 function templateParameterIn(head: readonly string[], type: string): boolean {
   for (let k = 1; k < head.length; k++) if (head[k] === type && (head[k - 1] === "typename" || head[k - 1] === "class")) return true;
   return false;
+}
+
+/** Whether a line takes over a base's constructors (`using Staff::Staff;`, `using Fleet<Car>::Fleet;`): the path's last two names are one. */
+function inheritsConstructors(line: string): boolean {
+  const at = line.indexOf("using ");
+  if (at < 0 || !line.includes("::", at)) return false;
+  return stripTypeArguments(line.slice(at + 6)).split(";").some((part) => /\b(\w+)\s*::\s*\1$/.test(part.trimEnd()));
 }
 
 /**

@@ -246,7 +246,13 @@ function adoptParsedMembers(classes: ClassInfo[], functions: FunctionInfo[], spa
   const ownerOf = (fn: FunctionInfo): string | undefined => stated.get(`${fn.line}\0${fn.name}`);
   // Keyed by line AND name: a one-line class declares several members on one line.
   const parsedAt = new Map<string, FunctionInfo>();
-  for (const fn of functions) parsedAt.set(`${fn.line}\0${fn.name}`, fn);
+  // Two of one name on one line (a one-line class's constructors) tell nothing of either but what both share.
+  const twice = new Set<FunctionInfo>();
+  for (const fn of functions) {
+    const key = `${fn.line}\0${fn.name}`;
+    if (parsedAt.has(key)) twice.add(fn);
+    parsedAt.set(key, fn);
+  }
   const claimed = new Set<FunctionInfo>();
   for (const cls of classes) {
     for (const m of cls.methods) {
@@ -257,6 +263,7 @@ function adoptParsedMembers(classes: ClassInfo[], functions: FunctionInfo[], spa
       m.calls = fn.calls;
       m.endLine = fn.endLine;
       if (fn.objectBinding) m.objectBinding = fn.objectBinding;
+      if (fn.noConversion && !twice.has(fn)) m.noConversion = true;
       if (fn.valueFlow) m.valueFlow = fn.valueFlow;
       else delete m.valueFlow;
       if (fn.localTypes) m.localTypes = fn.localTypes;

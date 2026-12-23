@@ -2552,6 +2552,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         }
       }
       for (const m of cls.declaredMembers ?? []) {
+        if (m.templated) continue;
         add(a.filePath, `${cls.name}.${m.name}`, m, typeKey, strict, flags, cls);
         const declared = overloads.get(`${a.filePath}\u0000${cls.name}.${m.name}`)!.at(-1)!;
         declared.bodyless = true;
@@ -2837,7 +2838,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         return !!types.ancestors(value.type)?.names.has(t) || value.literals.some((l) => own?.names.has(l));
       };
       const mayBeAny = (t: string): boolean => !!calls.undeclaredTypesUnknown && !types.declares(t);
-      wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => (types.buildsFrom?.(t, k) ?? false) || conforms(t, k) || mayBeAny(t), refusesTemporary: (t, k) => types.refusesTemporary?.(t, k) ?? false };
+      wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => (types.buildsFrom?.(t, k) ?? false) || conforms(t, k) || mayBeAny(t), refusesTemporary: (t, k, of) => types.refusesTemporary?.(t, k, of) ?? false };
       if (hook) wrapped.valueSupertypes = (k) => hook.call(calls, k);
       if (library) wrapped.libraryAncestors = (k) => library.call(calls, k);
       languageTyped.set(calls, wrapped);
@@ -3032,8 +3033,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const takesPointee = (o: Overload, i: number): boolean => {
       const p = o.params[i];
       if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) return false;
-      // The key of a pointer keeps its star (`Car*`), so it is no class's.
-      const key = typeKey(p.typeAsWritten ?? p.type);
+      // The key of a pointer keeps its star (`Car*`), so it is no class's; that of a class template's (`Fleet<Car>*`) may not.
+      const written = p.typeAsWritten ?? p.type;
+      if (pointeeConst(written) !== null) return false;
+      const key = typeKey(written);
       return (key === kinds[i] || !!typesOf().ancestors(kinds[i]!)?.names.has(key)) && typesOf().ancestors(key) !== null && !aliases?.declares(key);
     };
     const refused = at.filter((i) => fits.some((o) => takesPointee(o, i)));
@@ -3473,6 +3476,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // `T` may be const), the constness told nothing.
       const takers = (from: Overload[]): boolean => from.some((o) => stated.some(({ i }) => declared(o, i) !== null && takesPointer(o, i, site, link)));
       if (same.length > 0 && same.length < fits.length && (takers(same) || !takers(fits))) fits = same;
+      else {
+        // It still never goes to a pointer to a changeable value of a stated type: `pull(Car*)` beside `pull(T*)`.
+        const changes = (o: Overload, i: number): boolean => {
+          const p = o.params[i];
+          return !!p?.type && declared(o, i) === false && !o.typeParameters?.has(plainParamType(p.type)) && !aliases?.declares(typeKey(p.type));
+        };
+        const typeKey = fits[0]!.typeKey ?? ((t: string) => t);
+        const left = fits.filter((o) => !stated.some(({ i, readonly }) => readonly && changes(o, i)));
+        if (left.length < fits.length && left.some((o) => stated.every(({ i }) => takesPointer(o, i, site, link)))) fits = left;
+      }
     }
     if (fits.length > 1 && (site.call.objectValue || site.call.argValues)) fits = boundBest(fits, site, link);
     const ranksLone = classLink && fits.length === 1 && !!site.call.argKinds && !!fits[0]!.typeKey;
@@ -3509,8 +3522,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       };
       // It builds no class whose constructor taking a temporary of its type is deleted (`TypeHierarchy.refusesTemporary`): a
       // parameter of that class is out of reach, a named value of the type still builds it.
-      const refusedTemporary = (key: string | null, a: number): string | null =>
-        key && isTemporary(a) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?") ? NOT_FROM_TEMPORARY : key;
+      const refusedTemporary = (key: string | null, a: number, o: Overload, p: ParamInfo | undefined): string | null =>
+        key && isTemporary(a) && typesOf().refusesTemporary?.(key, kinds[a] ?? "?", p?.type && o.namespace ? { type: p.type, namespace: o.namespace } : undefined) ? NOT_FROM_TEMPORARY : key;
       const bracedListType = calls?.bracedListType;
       const candidates = fits.map((o) => {
         const { params, variadic } = compared(o);
@@ -3544,7 +3557,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             const headOf = (k: string): string => k.replace(/<.*$/s, "");
             if (kinds[a] && kinds[a] !== key && (key.includes("<") || kinds[a]!.includes("<")) && headOf(kinds[a]!) === headOf(key)) return null;
             return o.typeParameters?.has(plainParamType(p.type)) && kinds[a] !== key ? null : key;
-          }).map((key, a) => refusedTemporary(closureParameter(key, kinds[a], o, params, a), a)),
+          }).map((key, a) => refusedTemporary(closureParameter(key, kinds[a], o, params, a), a, o, params[a])),
           variadic,
           // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
           ...(variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
@@ -4964,20 +4977,26 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   // The names a part other than an extension declares: a type only extended (`extension UIView`, a category's interface or
   // implementation) is a library's.
   const declared = new Set<string>();
-  // Per class simple name, where the language builds a class from its constructor's one argument (`calls.convertingConstructors`): the keys that argument may have.
-  const builds = new Map<string, Set<string>>();
-  // Per class simple name, the value keys its language converts among (`calls.convertsAmong`): one of them reaches a constructor taking another.
-  const among = new Map<string, readonly string[]>();
-  // Per class simple name, the keys a temporary of which does not build it (`ClassInfo.refusesTemporaryOf`).
-  const refuses = new Map<string, Set<string>>();
+  // Per class simple name, where the language builds a class from its constructor's one argument (`calls.convertingConstructors`): what builds it.
+  const builds = new Map<string, Builders>();
   for (const a of analyses) {
     const calls = pluginFor(a.language as Language)?.calls;
     const typeKey = calls?.convertingConstructors ? calls.overloadTypeKey : undefined;
+    // The classes of this file already met: `ClassInfo.declaredMembers` is stated for none it declares twice (a branch each).
+    const seen = new Set<string>();
     for (const cls of a.classes) {
       if (!isTypePart(cls)) declared.add(cls.name);
-      if (typeKey) for (const key of convertingKeys(cls, typeKey)) (builds.get(simple(cls.name)) ?? builds.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(key);
-      if (typeKey && calls?.convertsAmong) among.set(simple(cls.name), calls.convertsAmong);
-      if (typeKey) for (const t of cls.refusesTemporaryOf ?? []) (refuses.get(simple(cls.name)) ?? refuses.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(typeKey(t));
+      if (typeKey) {
+        const leaf = simple(cls.name);
+        const into = builds.get(leaf) ?? { keys: new Set(), written: new Set(), open: false, refusing: [], ranked: rankingOf(calls), among: calls?.convertsAmong ?? [] };
+        builds.set(leaf, into);
+        addConvertingKeys(cls, typeKey, into);
+        if (!cls.extension) {
+          if (seen.has(cls.name)) into.open = true;
+          seen.add(cls.name);
+          into.refusing.push({ path: pathParts(cls.namespace ?? cls.scopeNamespace ?? "", cls.name).join("::"), keys: (cls.refusesTemporaryOf ?? []).map(typeKey) });
+        }
+      }
       const set = supers.get(cls.name) ?? new Set<string>();
       for (const t of [cls.extends, ...cls.implements]) if (t) set.add(simple(t));
       supers.set(cls.name, set);
@@ -4999,14 +5018,35 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   const hierarchy: ProjectTypes = {
     declares: (type) => written.has(type),
     buildsFrom(type, arg) {
-      const keys = builds.get(simple(type));
-      if (!keys || keys.has(arg)) return !!keys;
-      const values = among.get(simple(type));
-      return !!values?.includes(arg) && values.some((v) => keys.has(v));
+      const leaf = simple(type);
+      const own = builds.get(leaf);
+      if (!own) return false;
+      const values = own.among.includes(arg) ? own.among : [arg];
+      if (values.some((v) => own.keys.has(v))) return true;
+      if (!values.some((v) => own.written.has(v))) return false;
+      // Only a constructor no conversion runs states the argument's key: another one may still take it, as a supertype, through an
+      // alias or a conversion of the language (never through a second constructor), or untyped.
+      return own.open || [...own.keys].some((key) => simple(key) !== leaf && argFit(arg, key, { ancestors: hierarchy.ancestors }, own.ranked) > 0);
     },
-    // The class itself or a subtype of it is never refused: a temporary of the class binds to its `const&` parameter.
-    refusesTemporary: (type, arg) =>
-      !!refuses.get(simple(type))?.has(arg) && simple(arg) !== simple(type) && !hierarchy.ancestors(arg)?.names.has(simple(type)),
+    // The class itself or a subtype of it is never refused: a temporary of the class binds to its `const&` parameter. Of several
+    // classes of the name, the ones the type means where it is written: in the innermost namespace declaring it, else any.
+    refusesTemporary(type, arg, of) {
+      const all = builds.get(simple(type))?.refusing ?? [];
+      if (!all.some((c) => c.keys.includes(arg))) return false;
+      let meant = all;
+      if (of && all.length > 1) {
+        const written = of.type.replace(/<.*$/s, "").split(/[\s&*]+/).map((w) => pathParts(w)).find((w) => w.at(-1) === simple(type)) ?? [];
+        const around = pathParts(of.namespace);
+        for (let n = around.length; n >= 0; n--) {
+          const path = [...around.slice(0, n), ...written].join("::");
+          const hits = all.filter((c) => c.path === path);
+          if (hits.length === 0) continue;
+          meant = hits;
+          break;
+        }
+      }
+      return meant.every((c) => c.keys.includes(arg)) && simple(arg) !== simple(type) && !hierarchy.ancestors(arg)?.names.has(simple(type));
+    },
     ancestors(type) {
       const start = simple(type);
       if (memo.has(start)) return memo.get(start)!;
@@ -5034,21 +5074,43 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   return hierarchy;
 }
 
+/** The names of a path of namespaces and classes, outermost first. */
+const pathParts = (...paths: string[]): string[] => paths.flatMap((p) => p.split(/\.|::/)).map((n) => n.trim()).filter(Boolean);
+
+/** What builds the classes of one simple name from a single argument, for a language that converts so (`calls.convertingConstructors`). */
+interface Builders {
+  /** The keys of the argument a conversion may hand to a constructor. */
+  keys: Set<string>;
+  /** Those of the constructors only a written construction runs (`FunctionInfo.noConversion`). */
+  written: Set<string>;
+  /** A conversion may run a constructor whose argument nobody states. */
+  open: boolean;
+  /** Each class of the name, by its path from the top, and the keys a temporary of which does not build it (`ClassInfo.refusesTemporaryOf`). */
+  refusing: { path: string; keys: readonly string[] }[];
+  ranked: Ranking;
+  /** The value keys the language converts among (`calls.convertsAmong`): one of them reaches a constructor taking another. */
+  among: readonly string[];
+}
+
 /**
- * The keys of the one argument a class's constructors may be called with (`Club(const char* name, int founded = 1900)`
- * gives `string`): every other parameter has a default, the bodies the reading holds and the constructors only declared alike.
- * A parameter of a template's own type (`T&&`) gives none: a constraint nobody states most often says what it takes.
+ * Adds what the constructors of `cls` that one argument may call (`Club(const char* name, int founded = 1900)` gives `string`)
+ * say: every other parameter has a default, the bodies the reading holds and the constructors only declared alike. A parameter
+ * of a template's own type (`T&&`, `T*`) or any number of them gives no key, since a constraint nobody states most often says
+ * what it takes; where a conversion may run it, and where the class takes over its base's constructors, the class stays `open`.
  */
-function convertingKeys(cls: ClassInfo, typeKey: (t: string) => string): string[] {
-  const keys: string[] = [];
+function addConvertingKeys(cls: ClassInfo, typeKey: (t: string) => string, into: Builders): void {
+  if (cls.inheritsConstructors) into.open = true;
+  const generic = new Set([...(cls.typeParameters ?? []), ...(cls.typeParameterNames ?? [])]);
   for (const m of [...cls.methods, ...(cls.declaredMembers ?? [])]) {
     if (!isConstructor(m, cls)) continue;
     const params = m.params.filter((p) => !p.phantom);
     const first = params[0];
-    if (!first?.type || first.variadic || params.slice(1).some((p) => !p.variadic && !p.optional && p.defaultValue == null)) continue;
-    keys.push(typeKey(first.typeAsWritten?.includes("*") ? first.typeAsWritten : first.type));
+    if (!first || params.slice(1).some((p) => !p.variadic && !p.optional && p.defaultValue == null)) continue;
+    const onlyWritten = m.noConversion || m.pairedWith?.noConversion;
+    const key = first.type && !first.variadic ? typeKey(first.typeAsWritten?.includes("*") ? first.typeAsWritten : first.type) : null;
+    if (key !== null) (onlyWritten ? into.written : into.keys).add(key);
+    if (!onlyWritten && (key === null || generic.has(pointerParts(key)?.element ?? key))) into.open = true;
   }
-  return keys;
 }
 
 /** A name's return type once another definition of it (an overload) is seen: kept only when both agree. */

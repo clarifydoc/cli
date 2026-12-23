@@ -2307,8 +2307,9 @@ export interface FunctionInfo {
    * Omitted when unpaired. `objectBinding`: what the declaration says the member takes as its object (`static` stands only there).
    * `member`: the class member the declaration is (`garage.park`), where the reading of the definition's own file took the class
    * for a namespace and filed `void garage::park(int) {…}` as a free function.
+   * `noConversion`: the declaration states it (`FunctionInfo.noConversion`), which the definition does not repeat.
    */
-  pairedWith?: { file: string; line: number; objectBinding?: ValueBinding; member?: string };
+  pairedWith?: { file: string; line: number; objectBinding?: ValueBinding; member?: string; noConversion?: true };
   /**
    * A Vue Options-API member the framework runs to derive or react to state, never a person's action: a `computed` getter
    * or a `watch` callback. A call inside it runs when a value changes or is read, never on a person's action.
@@ -2322,6 +2323,11 @@ export interface FunctionInfo {
    * reading does not state it: such a member is neither refused nor preferred for its object.
    */
   objectBinding?: ValueBinding;
+  /**
+   * A constructor that runs only where a construction is written, never to convert an argument to its class (C++ `explicit`):
+   * the linker's `calls.convertingConstructors` leaves it out. Omitted where the reading does not state it.
+   */
+  noConversion?: true;
   /** Whether the member sees the type parameters of its class, stated per language: `false` for a Java or TypeScript `static` method, `true` for a C# one (each closed generic type has its own statics). Omitted: the default, it does. */
   seesOuterTypeParameters?: boolean;
   /** Declared on a pointer receiver (Go `func (c *Club) Sign()`): only the pointer type's method set holds it. Omitted for a value receiver and for languages without the distinction. */
@@ -2966,9 +2972,15 @@ export interface ClassInfo {
    */
   refusesTemporaryOf?: string[];
   /**
+   * The class takes over the constructors of a base (C++ `using Staff::Staff;`): one that no member of the class states may
+   * build it. Omitted otherwise.
+   */
+  inheritsConstructors?: true;
+  /**
    * The overloads the class declares whose bodies the reading does not hold (a C++ prototype defined in no analyzed file, a
    * defaulted constructor), of names some body of the class bears: a call may mean one, so core's overload pass takes each as
-   * a candidate and never links to it. No methods of the class anywhere else. Set in memory each run, as
+   * a candidate and never links to it; a constructor template among them (`templated`) is none, it only says that the class may
+   * be built from what nobody states. None for a class its file declares twice. No methods of the class anywhere else. Set in memory each run, as
    * `FunctionInfo.pairedWith` is, never written to per-file JSON.
    */
   declaredMembers?: FunctionInfo[];
