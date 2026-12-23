@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { homedir } from "os";
-import { basename, dirname, join, relative, resolve, sep } from "path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { WORKFLOW_PROMPTS } from "../mcp/prompts.js";
 import { AGENT_GUIDANCE } from "../mcp/guidance.js";
-import { execGitSync } from "../core/git-safe.js";
+import { execGitSync, LOCAL_GIT_VARIABLES } from "../core/git-safe.js";
 import { atomicWriteSync } from "../core/atomic-write.js";
 import { TOOL_VERSION } from "../core/version.js";
 import { parseJsonc, upsertJsoncMember } from "./jsonc.js";
@@ -619,21 +619,42 @@ export function gitHooksDir(root: string): string {
 }
 
 /**
+ * The shell test "the checkout git runs this hook in has an analysis of its own", which leaves the shell in the
+ * project's folder there. Linked worktrees share the hooks directory, and git starts a hook in the top folder of the
+ * checkout that made the commit. Empty for an absolute output or one outside the project: every checkout writes that one.
+ */
+function inOwnCheckout(root: string, output: string, q: (p: string) => string): string {
+  const rel = relative(root, resolve(root, output)).split(sep).join("/");
+  if (isAbsolute(output) || rel === ".." || rel.startsWith("../")) return "";
+  let prefix: string;
+  try {
+    prefix = execGitSync(root, ["rev-parse", "--show-prefix"]).replace(/\/?\r?\n$/, "");
+  } catch {
+    return "";
+  }
+  // `./` keeps `cd` from looking the folder up in the user's CDPATH. `analyze -o` names its folder after the project's.
+  const enter = prefix ? `cd ${q(`./${prefix}`)} 2>/dev/null && ` : "";
+  return `${enter}[ -f ${q(rel ? `./${rel}/` : "./")}"\${PWD##*/}/manifest.json" ] || `;
+}
+
+/**
  * Git hooks that refresh the analysis after a commit, a merge, a rebase or a branch
  * checkout: an incremental analysis in the background, so git never waits
  * and a failure never fails git. Only this repository's hooks directory is
  * touched, never global config. The block sits between markers right after
  * the shebang, so a re-run replaces it and an existing hook keeps its own
- * lines; setting CLARIFYDOC_NO_GIT_HOOK skips it.
+ * lines; setting CLARIFYDOC_NO_GIT_HOOK skips it. The refresh runs without the
+ * variables git sets for the hook, which would tie an older CLI's git calls to them.
  */
 export function planGitHooks(root: string, opts: { output?: string; hooksDir?: string } = {}, self = selfCommand()): Planned[] {
   const dir = opts.hooksDir ?? gitHooksDir(root);
   const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
   const run = [self.command, ...self.args].map(q).join(" ");
+  const output = opts.output ?? ".clarifydoc";
+  const refresh = `(unset ${LOCAL_GIT_VARIABLES.join(" ")}; ${inOwnCheckout(root, output, q)}cd ${q(root)} && ${run} analyze . -o ${q(output)} --incremental --no-lsp --no-pretty </dev/null >/dev/null 2>&1 &)`;
   return GIT_EVENTS.map(({ name, when }) => {
     const file = join(dir, name);
     const existing = existsSync(file) ? readFileSync(file, "utf8") : "";
-    const refresh = `(cd ${q(root)} && ${run} analyze . -o ${q(opts.output ?? ".clarifydoc")} --incremental --no-lsp --no-pretty </dev/null >/dev/null 2>&1 &)`;
     const body = when ? `if ${when}; then\n  ${refresh}\nfi` : refresh;
     const block = `${HOOK_START}\n# Refresh the ClarifyDoc analysis in the background (clarifydoc install --git-hooks).\nif [ -z "$CLARIFYDOC_NO_GIT_HOOK" ]; then\n${body.split("\n").map((l) => `  ${l}`).join("\n")}\nfi\n${HOOK_END}\n`;
     const region = findMarkedRegion(existing, HOOK_START, HOOK_END);

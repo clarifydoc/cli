@@ -8,7 +8,7 @@ import { CLIENTS, applyPlans, isMachineLauncher, versionPinnedLauncher, explorer
 import { parseJsonc, removeJsoncMember, upsertJsoncMember } from "./jsonc.js";
 import { applyRemoval, planRemoval } from "./remove.js";
 import { TOOL_VERSION } from "../core/version.js";
-import { readdirSync } from "fs";
+import { readdirSync, realpathSync } from "fs";
 import { buildMcpServer } from "../mcp/server.js";
 
 describe("hook payloads", () => {
@@ -509,6 +509,73 @@ describe("git hooks in a real rebase", () => {
       expect(n).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("git hooks in linked worktrees", { timeout: 30_000 }, () => {
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e.x", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  /** A repository with a linked worktree, the hooks installed for `project` in it, and what each commit's refresh saw. */
+  const setup = (project: string, output?: string) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "worktree-hooks-")));
+    const main = join(dir, "league");
+    const linked = join(dir, "league-cup");
+    mkdirSync(join(main, project), { recursive: true });
+    git(dir, "init", "-q", main);
+    writeFileSync(join(main, project, "match.ts"), "1\n");
+    writeFileSync(join(main, ".gitignore"), ".clarifydoc\n");
+    git(main, "add", ".");
+    git(main, "commit", "-qm", "a");
+    git(main, "worktree", "add", "-q", linked);
+    const log = join(dir, "log");
+    const stub = join(dir, "stub.sh");
+    writeFileSync(stub, `#!/bin/sh\necho "$PWD|$GIT_DIR$GIT_WORK_TREE$GIT_INDEX_FILE$GIT_PREFIX" >> '${log}'\n`, { mode: 0o755 });
+    const root = join(main, project);
+    applyPlans(planGitHooks(root, { output }, { command: stub, args: [] }), false);
+    const commit = (cwd: string) => {
+      rmSync(log, { force: true });
+      git(cwd, "commit", "-q", "--allow-empty", "-m", "b");
+      for (let i = 0; i < 100 && !(existsSync(log) && readFileSync(log, "utf8").endsWith("\n")); i++) execFileSync("sleep", ["0.05"]);
+      return readFileSync(log, "utf8").trim();
+    };
+    const analyzed = (folder: string, name: string) => {
+      mkdirSync(join(folder, ".clarifydoc", name), { recursive: true });
+      writeFileSync(join(folder, ".clarifydoc", name, "manifest.json"), "{}");
+    };
+    return { dir, main, linked, root, commit, analyzed };
+  };
+  it("a commit refreshes the analysis of the checkout it was made in, with none of git's own variables", () => {
+    const { dir, main, linked, commit, analyzed } = setup("");
+    try {
+      // No analysis there yet: the project the hooks were installed for, as before.
+      expect(commit(linked).split("|")).toEqual([main, ""]);
+      analyzed(linked, "league-cup");
+      expect(commit(linked).split("|")).toEqual([linked, ""]);
+      expect(commit(main).split("|")).toEqual([main, ""]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("finds a project in a subfolder with a blank and a quote in its name", () => {
+    const { dir, root, linked, commit, analyzed } = setup("apps/home team's");
+    try {
+      analyzed(join(linked, "apps/home team's"), "home team's");
+      expect(commit(linked).split("|")[0]).toBe(join(linked, "apps/home team's"));
+      rmSync(join(linked, "apps"), { recursive: true });
+      expect(commit(linked).split("|")[0]).toBe(root);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("an output every checkout shares is written from the project the hooks were installed for", () => {
+    for (const output of ["../maps", join(tmpdir(), "maps")]) {
+      const { dir, main, linked, commit, analyzed } = setup("", output);
+      try {
+        analyzed(linked, "league-cup");
+        expect(commit(linked).split("|")[0]).toBe(main);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
   });
 });

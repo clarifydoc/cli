@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { readSourceRevision, listGitFiles } from "./source-revision.js";
 import { runFingerprint } from "./run-fingerprint.js";
-import { assertGitRef, endOfOptionsFor, gitOnWindowsPath, namedOverrides, parseGitConfigEntries } from "./git-safe.js";
+import { assertGitRef, endOfOptionsFor, gitOnWindowsPath, LOCAL_GIT_VARIABLES, namedOverrides, parseGitConfigEntries, withoutLocalGitVariables } from "./git-safe.js";
 import { analysisAtRef } from "./base-ref.js";
 import { gitChangedFiles, gitChangedHunks, gitUserName } from "./git-changed-files.js";
 import { collectGitHistory } from "./git-history.js";
@@ -221,6 +221,21 @@ describe.skipIf(process.platform === "win32")("nothing a repository names is run
     });
   }
 
+  it("a GIT_CONFIG in the environment hides no filter from the look at the names", async () => {
+    const r = repoFor();
+    ATTACKS["a filter .gitattributes selects"]!(r, program());
+    utimesSync(join(r, "match.ts"), new Date(), new Date(Date.now() + 5000));
+    const saved = process.env.GIT_CONFIG;
+    process.env.GIT_CONFIG = join(dir, "no-such-config");
+    try {
+      await askEverything(r);
+    } finally {
+      if (saved === undefined) delete process.env.GIT_CONFIG;
+      else process.env.GIT_CONFIG = saved;
+    }
+    expect(existsSync(ran()) ? readFileSync(ran(), "utf8") : "").toBe("");
+  });
+
   it("a git that knows neither --show-scope nor --config-env still answers, and still runs nothing", async () => {
     const old = join(dir, "old-git.sh");
     writeFileSync(old, `#!/bin/sh\nfor a in "$@"; do case "$a" in --show-scope|--config-env=*) exit 129;; esac; done\nexec git "$@"\n`);
@@ -417,6 +432,81 @@ describe.skipIf(process.platform === "win32")("what the safe calls leave as it w
     expect((await gitChangedFiles(wt)).files).toEqual(["match.ts"]);
     gitIn(r)("config", "core.hooksPath", "tools/hooks");
     expect(gitHooksDir(r)).toBe(join(r, "tools/hooks"));
+  });
+});
+
+describe("git variables in the environment", { timeout: 30_000 }, () => {
+  let dir: string;
+  let home: string;
+  let away: string;
+  beforeAll(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "rvd-git-env-")));
+    home = join(dir, "home");
+    away = join(dir, "away");
+    seed(home);
+    seed(away);
+    writeFileSync(join(away, "bench.ts"), "export const bench = 1;\n");
+    gitIn(away)("add", "-A");
+    gitIn(away)("commit", "-qm", "bench");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const saved = new Map<string, string | undefined>();
+  const setEnv = (vars: Record<string, string>) => {
+    for (const [k, v] of Object.entries(vars)) {
+      if (!saved.has(k)) saved.set(k, process.env[k]);
+      process.env[k] = v;
+    }
+  };
+  afterEach(() => {
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    saved.clear();
+  });
+
+  const asked = async () => ({
+    changed: await gitChangedFiles(home),
+    sinceBase: await gitChangedFiles(home, { base: "HEAD~1" }),
+    staged: await gitChangedFiles(home, { staged: true }),
+    hunks: [...(await gitChangedHunks(home))],
+    revision: await readSourceRevision(home),
+    files: await listGitFiles(home),
+    fingerprint: await runFingerprint(home, { options: {} }),
+    hooks: gitHooksDir(home),
+  });
+
+  it.each([
+    ["GIT_DIR and GIT_WORK_TREE", () => ({ GIT_DIR: join(away, ".git"), GIT_WORK_TREE: away })],
+    ["GIT_DIR alone", () => ({ GIT_DIR: join(away, ".git") })],
+    ["GIT_INDEX_FILE", () => ({ GIT_INDEX_FILE: join(away, ".git", "index") })],
+    ["GIT_OBJECT_DIRECTORY", () => ({ GIT_OBJECT_DIRECTORY: join(away, ".git", "objects") })],
+    ["GIT_COMMON_DIR", () => ({ GIT_COMMON_DIR: join(away, ".git") })],
+    ["GIT_CONFIG", () => ({ GIT_CONFIG: join(away, ".git", "config") })],
+    ["GIT_DIFF_OPTS", () => ({ GIT_DIFF_OPTS: "--unified=9" })],
+  ])("%s: every answer is the plain run's", async (_name, vars) => {
+    const plain = await asked();
+    expect(plain.changed.files).toEqual(["match.ts"]);
+    setEnv(vars());
+    expect(await asked()).toEqual(plain);
+  });
+
+  it("the user's own settings and access stay", async () => {
+    // A container marks its checkout safe, and a tool hands over its settings, this way.
+    setEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "team/hooks" });
+    expect(gitHooksDir(home)).toBe(join(home, "team/hooks"));
+    const kept = { GIT_SSH_COMMAND: "ssh -i key", GIT_ASKPASS: "ask", HTTPS_PROXY: "http://proxy.example.com", HOME: "/home/referee", GIT_CONFIG_COUNT: "1" };
+    expect(withoutLocalGitVariables({ ...kept, GIT_DIR: "x", GIT_PREFIX: "clubs/" })).toEqual(kept);
+  });
+
+  it("names are compared as Windows does there, whatever their case", () => {
+    expect(withoutLocalGitVariables({ Git_Dir: "x", Path: "p" }, "win32")).toEqual({ Path: "p" });
+    expect(withoutLocalGitVariables({ Git_Dir: "x" }, "linux")).toEqual({ Git_Dir: "x" });
+  });
+
+  it("the list holds every variable the installed git calls local, but for the two that carry settings", () => {
+    const local = execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).trim().split(/\s+/);
+    expect(local.filter((v) => !LOCAL_GIT_VARIABLES.includes(v)).sort()).toEqual(["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"]);
   });
 });
 

@@ -214,13 +214,33 @@ export function lacksObject(message: string, root: string): boolean {
 }
 
 /**
- * The environment of every git: no prompt, and no transport. A partial clone would otherwise fetch an
+ * The variables that tie a git process to one repository, whatever `-C` names: git sets them for every
+ * hook it runs, so a CLI started from a hook would read the repository, index or objects of that commit
+ * instead of its own folder's. The list is `git rev-parse --local-env-vars` without `GIT_CONFIG_COUNT`
+ * and `GIT_CONFIG_PARAMETERS`, which carry settings of the user (`safe.directory` in a container) and
+ * name no repository, and with `GIT_DIFF_OPTS`, whose context size beats a diff's own `-U0`.
+ */
+export const LOCAL_GIT_VARIABLES: readonly string[] = [
+  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
+  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_DIFF_OPTS",
+];
+
+/** A copy of `env` without {@link LOCAL_GIT_VARIABLES}; Windows reads names in any case, so they go in any case there. */
+export function withoutLocalGitVariables(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const local = (name: string) => LOCAL_GIT_VARIABLES.includes(platform === "win32" ? name.toUpperCase() : name);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !local(name)));
+}
+
+/**
+ * The environment of every git: the repository is the one of the folder named
+ * ({@link withoutLocalGitVariables}), no prompt, and no transport. A partial clone would otherwise fetch an
  * object it lacks by running what its config names (an `ext::` address, `core.sshCommand`, a remote's
  * `uploadpack`); the analyzer never fetches, so a missing object stays missing. `GIT_NO_LAZY_FETCH` says so
  * to git 2.45 and later, the empty `GIT_ALLOW_PROTOCOL` list, which no config overrides, to older ones.
  */
 function gitEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", [EMPTY_VAR]: "" };
+  return { ...withoutLocalGitVariables(process.env), GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", [EMPTY_VAR]: "" };
 }
 
 /**
