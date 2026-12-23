@@ -257,6 +257,8 @@ export function computeImpactDiff(
       starForwarders?: Record<string, string[]>;
       /** The summary predates star re-export resolution and a star export in reach could not be followed (`StarForwarders.stale`). */
       starReexportsStale?: boolean;
+      /** Changed files whose analyzed version is neither side of the change (`AnalyzedSide` `other`). */
+      otherVersion?: string[];
     };
   },
 ): ImpactDiffResult {
@@ -510,6 +512,7 @@ export function computeImpactDiff(
     untested = [];
     if (options?.symbols?.changed.length) {
       for (const s of options.symbols.changed) {
+        if (s.absent) continue;
         const fn = coverageFunctionOf(cov.get(s.file), s);
         if (fn && fn.total > 0 && fn.covered === 0) untested.push({ file: s.file, symbol: s.symbol, line: s.line, lines: fn.total });
       }
@@ -594,6 +597,10 @@ export function computeImpactDiff(
   const limitations: string[] = [];
   if (unknownFiles.length) limitations.push(`${unknownFiles.length} changed file(s) are not in the analysis (${unknownFiles.slice(0, 5).join(", ")}${unknownFiles.length > 5 ? ", …" : ""}), so what they reach was not judged — analyze again to include them`);
   for (const n of options?.notes ?? []) limitations.push(n);
+  const other = options?.symbols?.otherVersion ?? [];
+  if (other.length) limitations.push(`the analysis read another version of ${other.length} changed file(s) (${other.slice(0, 5).join(", ")}${other.length > 5 ? ", …" : ""}), neither side of this change: the functions are found by name, their lines and callers may be out of date — analyze again`);
+  const gone = options?.symbols?.changed.filter((s) => s.absent === "removed" && !s.uncertain) ?? [];
+  if (gone.length) limitations.push(`the analysis was made after the change removed ${gone.length} function(s) (${gone.slice(0, 5).map((s) => s.symbol).join(", ")}${gone.length > 5 ? ", …" : ""}), so what still calls them was not judged`);
   if (options?.symbols?.starReexportsStale) limitations.push(STAR_REEXPORTS_STALE_NOTE);
   if (truncated) limitations.push("a capped list overflowed, so the counts of screens, routes, data and dependents are lower bounds");
   if (coverageNote) limitations.push(`no per-test evidence: ${coverageNote}`);
@@ -761,6 +768,10 @@ function narrowedNote(r: ImpactDiffResult): string {
   return ` naming what changed (${r.narrowed.importers} files import ${r.narrowed.files.length === 1 ? "it" : "them"}${rest > 0 ? `; the other ${rest} name nothing that changed` : ""})`;
 }
 
+/** What the analysis does not hold of a changed function, as its row says it; empty when it holds the function as the change has it. */
+const analysisStanding = (s: ChangedSymbol): string =>
+  s.absent && s.absent !== "unknown" ? `${s.absent}, not in the analysis` : s.uncertain ? "uncertain: another version was analyzed" : "";
+
 const geq = (r: ImpactDiffResult): string => (r.truncated ? "≥" : "");
 
 /** Chains read UI-first: screen/route file → … → changed file. */
@@ -824,7 +835,7 @@ export function renderImpactText(r: ImpactDiffResult): string {
   if (r.symbolImpact) {
     const si = r.symbolImpact;
     lines.push("", `Changed functions (${si.changed.length}):`);
-    for (const s of si.changed) lines.push(`  ${s.symbol}  (${s.file}:${s.line})`);
+    for (const s of si.changed) lines.push(`  ${s.symbol}  (${s.file}:${s.line})${analysisStanding(s) && ` — ${analysisStanding(s)}`}`);
     if (si.moduleLevel.length) lines.push(`  outside any function: ${si.moduleLevel.join(", ")}`);
     if (si.routes.length) {
       lines.push("", `Routes whose handlers reach them (${si.routes.length}):`);
@@ -909,7 +920,7 @@ export function renderImpactMarkdown(r: ImpactDiffResult): string {
   if (r.docs?.length) row(`Docs to update (${r.docCount ?? r.docs.length})`, [...new Set(r.docs.map((d) => code(`${d.doc}:${d.line}`)))].slice(0, 10).join(", "));
   if (r.symbolImpact) {
     const si = r.symbolImpact;
-    row(`Changed functions (${si.changed.length})`, si.changed.map((s) => code(s.symbol)).join(", ") || "—");
+    row(`Changed functions (${si.changed.length})`, si.changed.map((s) => `${code(s.symbol)}${analysisStanding(s) && ` (${analysisStanding(s)})`}`).join(", ") || "—");
     if (si.routes.length) row(`Routes reached by call (${si.routes.length})`, si.routes.map((rt) => code(rt.route)).join(", "));
     row(`Callers (${si.direct.length} direct, ${si.transitive.length} further)`, si.direct.slice(0, 10).map((c) => code(c.symbol)).join(", ") || "—");
     const unverified = si.direct.filter((c) => c.standing === "unverified");
@@ -1115,6 +1126,7 @@ function measuredTestsOf(
   const rows: Array<{ label: string; fn: NonNullable<TestCoverageReport["files"][number]["functions"]>[number] }> = [];
   if (symbols?.length) {
     for (const s of symbols) {
+      if (s.absent) continue;
       const fn = coverageFunctionOf(cov.get(s.file), s);
       if (fn) rows.push({ label: s.symbol, fn });
     }

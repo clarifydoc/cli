@@ -314,6 +314,17 @@ export function execGitSync(root: string, args: readonly string[], opts: GitCall
   return execFileSync(call.bin, call.args, { encoding: "utf8", env: call.env, timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
 }
 
+/** {@link execGit} for a command that reads `input` and answers in bytes; null when git is missing or fails. */
+export async function gitBytes(root: string, args: readonly string[], input: string, opts: GitCallOptions = {}): Promise<Buffer | null> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const call = gitCall(root, args, opts);
+    const child = execFile(call.bin, call.args, { encoding: "buffer", env: call.env, timeout: opts.timeoutMs ?? 0, maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024, windowsHide: true }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    // Git gone before it read the input: the callback above reports it.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
+  }).catch(() => null);
+}
+
 /** {@link execGit} for a caller that reads the output, and what git says of a failure, as they come. */
 export function spawnGit(root: string, args: readonly string[], opts: GitCallOptions = {}): ChildProcessByStdio<null, Readable, Readable> {
   const call = gitCall(root, args, opts);

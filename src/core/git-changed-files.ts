@@ -1,4 +1,4 @@
-import { GIT_SAFE_DIFF, assertGitRef, execGit, gitEndOfOptions, gitText } from "./git-safe.js";
+import { GIT_SAFE_DIFF, assertGitRef, execGit, gitBytes, gitEndOfOptions, gitText } from "./git-safe.js";
 import { submoduleChanges, type SubmoduleChanges } from "./git-submodules.js";
 import { insideRoot } from "./inside-root.js";
 
@@ -92,6 +92,29 @@ export async function gitChangedFiles(
 /** `git config user.name` at a path, or undefined when it is unset or git is missing. */
 export async function gitUserName(cwd: string): Promise<string | undefined> {
   return (await gitText(cwd, ["config", "user.name"], 5000))?.trim() || undefined;
+}
+
+/**
+ * The content of git objects by the ids a diff's `index` lines name, read in one `git cat-file --batch`. An id that
+ * names no blob here (the working tree's own content, a submodule's commit) is left out, and every one is when git fails.
+ */
+export async function gitBlobs(root: string, ids: readonly string[]): Promise<Map<string, Buffer>> {
+  const asked = ids.filter((id) => /^[0-9a-f]{4,64}$/.test(id));
+  const out = new Map<string, Buffer>();
+  if (!asked.length) return out;
+  const text = await gitBytes(root, ["cat-file", "--batch"], asked.map((id) => `${id}\n`).join(""), { maxBuffer: 512 * 1024 * 1024 });
+  // One answer per id, in order: `<id> blob <size>` and the bytes, or one line saying why there are none.
+  for (let at = 0, i = 0; text && i < asked.length; i++) {
+    const eol = text.indexOf(10, at);
+    if (eol < 0) break;
+    const head = /^[0-9a-f]+ (\w+) (\d+)$/.exec(text.toString("latin1", at, eol));
+    at = eol + 1;
+    if (!head) continue;
+    const size = Number(head[2]);
+    if (head[1] === "blob") out.set(asked[i]!, text.subarray(at, at + size));
+    at += size + 1;
+  }
+  return out;
 }
 
 /**

@@ -457,6 +457,7 @@ prints it for a git diff or a file list.
 | `addedFiles` | Optional, git runs only: the files the change adds — new in the diff against the base (or the index with `--staged`) plus untracked files git does not ignore, any language, known to the analysis or not. Apart from `unknownFiles`, which also holds unanalysed and non-source paths. |
 | `screens`, `routes`, `entities`, `queues` (+ `…Count`) | What the changed code reaches, in both directions: the screens and routes whose code runs through it, the entities and queues it touches. Lists are capped; the counts are exact, and `truncated: true` says a cap was hit. |
 | `dependents`, `tests` (+ counts) | Files that import the changed ones, transitively; the test files among them and the changed set — the tests to run. |
+| `symbolImpact` | Git runs only: the functions the change touches (`changed`), named the same whether the analysis was made before or after the edit, and what calls them (`direct`, `transitive`). `absent` on a changed function: the analysis does not hold it, because the change adds it (`added`) or had removed it already (`removed`), or it read another version and nothing says which (`unknown`). `uncertain`: the analysis read a version of the file that is neither side of the change; `limitations` says so too. A callback named by its line (`<watch@12>`) keeps the line of the analysis in its name. |
 | `chains` | Sample import chains from a changed file to a screen or route, so the reach is explainable. |
 | `risk` | `level` (`low`, `moderate`, `high`) and the `reasons`. |
 

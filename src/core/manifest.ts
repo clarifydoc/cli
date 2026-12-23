@@ -331,12 +331,13 @@ const ADDED_CAP = 200;
  * load on the first candidate only — most checks find none. A plugin that throws refuses nothing: the
  * file is named, as before.
  */
-function discoveryReads(projectRoot: string): (rel: string, language: Language | null) => Promise<boolean> {
+export function discoveryReads(projectRoot: string): (rel: string, language: Language | null) => Promise<boolean> {
   const root = resolve(projectRoot);
   let rules: Promise<{
     script: (rel: string) => Language | null;
     sensitive: (rel: string, language: Language) => boolean;
     ignored: (abs: string) => boolean;
+    load: (languages: Iterable<Language>) => Promise<void>;
     applies: (language: Language, rel: string) => boolean;
     preprocess: (language: Language, raw: string, rel: string, context: PreprocessContext) => ReturnType<typeof import("../extractors/registry.js").preprocessFile>;
   }> | undefined;
@@ -348,17 +349,19 @@ function discoveryReads(projectRoot: string): (rel: string, language: Language |
           script: (path: string) => discovery.shebangScriptAt(root, path),
           sensitive: discovery.isSensitive,
           ignored: (abs: string) => ignore.isIgnored(abs, root, patterns),
+          load: registry.ensureLanguagesLoaded,
           applies: registry.preprocessApplies,
           preprocess: registry.preprocessFile,
         };
       },
     );
-    const { script, sensitive, ignored, applies, preprocess } = await rules;
+    const { script, sensitive, ignored, load, applies, preprocess } = await rules;
     const language = byExtension ?? script(rel);
     if (!language) return false;
     if (sensitive(rel, language)) return false;
     const abs = join(root, rel);
     if (ignored(abs)) return false;
+    await load([language]);
     if (!applies(language, rel)) return true;
     try {
       const pre = await preprocess(language, await readSourceText(abs), rel, { absolutePath: abs, projectRoot: root });

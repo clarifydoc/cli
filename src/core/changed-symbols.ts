@@ -1,6 +1,8 @@
 import { readFile } from "fs/promises";
 import { dirname, join } from "path";
+import { readFileSides, type AnalyzedSide } from "./analyzed-side.js";
 import { byOrdinal } from "./ordinal.js";
+import { insideRoot } from "./inside-root.js";
 import { compareExtractorVersions } from "./manifest.js";
 import type { Confidence, FileAnalysis, ImportInfo, ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 import { GIT_SAFE_DIFF, execGit } from "./git-safe.js";
@@ -14,17 +16,35 @@ import { ownValue } from "../extractors/shared/own-value.js";
 export type ChangedHunks = Map<string, Array<[number, number]>> & {
   /**
    * Lines a diff deleted outright (no line added in their place), per file, as OLD-side
-   * ranges. They are charged to the function that held them in the analyzed (old) file,
-   * never to a neighbour on the new side — see `symbolsInHunks`.
+   * ranges. They are the function's that held them on the old side, never a neighbour's
+   * on the new one — see `symbolsInHunks`.
    */
   deleted?: Map<string, Array<[number, number]>>;
   /**
-   * Ranges `symbolsInHunks` matches against the stored (old) analysis when the diff
-   * was parsed for the new side: deletes/edits as their old-side lines, a pure
-   * insertion as the line it follows. The Map itself stays new-side for patch coverage.
+   * The old side of a diff parsed for the new side: deletes/edits as their old-side lines, a
+   * pure insertion as the line it follows. The Map itself stays new-side for patch coverage;
+   * `symbolsInHunks` reads `pairs` where there are any.
    */
   old?: Map<string, Array<[number, number]>>;
+  /** Every hunk with both its sides, in file order: what `symbolsInHunks` judges each side's lines by. */
+  pairs?: Map<string, HunkPair[]>;
+  /** The object ids the diff states for a file's two sides; null where the file does not exist on that side. */
+  blobs?: Map<string, { old?: string | null; new?: string | null }>;
 };
+
+/** 1-based, inclusive. An empty range is the gap between two lines: `[k + 1, k]` lies after line `k`. */
+type LineRange = [number, number];
+
+/** One hunk: the lines it takes from the old side and those it puts on the new one; one of them is empty for a pure insertion or deletion. */
+export interface HunkPair {
+  old: LineRange;
+  new: LineRange;
+  /** The side's lines are all blank, or the last of them is (absent: neither, or the diff's text was not read). */
+  oldBlank?: "all" | "last";
+  newBlank?: "all" | "last";
+}
+
+const isGap = ([s, e]: LineRange): boolean => e < s;
 
 /**
  * Parse `git diff -U0` output into changed line ranges of the NEW side (or,
@@ -82,11 +102,18 @@ export function parseUnifiedHunks(diff: string, side: "new" | "old" = "new"): Ch
   const lines = diff.split("\n");
   let headerOpen = false;
   let prefixes: [string, string] | null = ["a/", "b/"];
+  let ids: [string, string] | null = null;
   const strip = (p: string, pre: string | undefined): string => (pre && p.startsWith(pre) ? p.slice(pre.length) : p);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.startsWith("diff --git ")) {
       prefixes = prefixPair(line.slice(11));
+      ids = null;
+      continue;
+    }
+    const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(line);
+    if (index) {
+      ids = [index[1]!, index[2]!];
       continue;
     }
     if (line.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ")) {
@@ -100,12 +127,25 @@ export function parseUnifiedHunks(diff: string, side: "new" | "old" = "new"): Ch
       const p = unquoteGitPath(line.slice(4).trim());
       gone = p === "/dev/null" && oldFile !== null && side === "new";
       file = p === "/dev/null" ? (gone ? oldFile : null) : strip(p, prefixes?.[1]);
+      if (file) (out.blobs ??= new Map()).set(file, { ...(oldFile === null ? { old: null } : ids ? { old: ids[0] } : {}), ...(gone ? { new: null } : ids ? { new: ids[1] } : {}) });
       continue;
     }
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (!m || !file) continue;
     const oldStart = Number(m[1]);
     const oldCount = m[2] === undefined ? 1 : Number(m[2]);
+    const newStart = Number(m[3]);
+    const newCount = m[4] === undefined ? 1 : Number(m[4]);
+    // The hunk's own text, where it is there whole (`-U0`): its lines are never read as headers.
+    const body = hunkBody(lines, i + 1, oldCount, newCount);
+    if (body) i = body.end;
+    const pairs = (out.pairs ??= new Map());
+    (pairs.get(file) ?? pairs.set(file, []).get(file)!).push({
+      old: oldCount ? [oldStart, oldStart + oldCount - 1] : [oldStart + 1, oldStart],
+      new: newCount ? [newStart, newStart + newCount - 1] : [newStart + 1, newStart],
+      ...(body?.old ? { oldBlank: body.old } : {}),
+      ...(body?.new ? { newBlank: body.new } : {}),
+    });
     const start = Number(side === "old" ? m[1] : m[3]);
     const countText = side === "old" ? m[2] : m[4];
     const count = countText === undefined ? 1 : Number(countText);
@@ -135,12 +175,41 @@ export function parseUnifiedHunks(diff: string, side: "new" | "old" = "new"): Ch
   return out;
 }
 
+/** The text of a `-U0` hunk from `lines[at]` on: the last line it takes, and which side's lines are blank. Null when it is not there whole. */
+function hunkBody(lines: readonly string[], at: number, oldCount: number, newCount: number): { end: number; old?: HunkPair["oldBlank"]; new?: HunkPair["newBlank"] } | null {
+  let i = at;
+  const run = (sign: string, count: number): HunkPair["oldBlank"] | null | undefined => {
+    let blank = 0;
+    let last = false;
+    for (let n = 0; n < count; n++, i++) {
+      const line = lines[i];
+      if (line === undefined || line[0] !== sign) return null;
+      last = line.trim().length === 1;
+      if (last) blank++;
+    }
+    if (lines[i]?.startsWith("\\")) i++;
+    return count > 0 && blank === count ? "all" : last ? "last" : undefined;
+  };
+  const old = run("-", oldCount);
+  if (old === null) return null;
+  const now = run("+", newCount);
+  return now === null ? null : { end: i - 1, old, new: now };
+}
+
 /** A function or method a diff changed, named the way call links name it (`Class.method`). */
 export interface ChangedSymbol {
   file: string;
+  /** As the analysis spells it, with its lines there; for an `absent` one, as the side of the change that holds it does. */
   symbol: string;
   line: number;
   endLine: number;
+  /**
+   * The analysis does not hold the function: the change adds it (analyzed before the change), or removes it (analyzed
+   * after it), or `unknown` where it read neither side and cannot tell. Nothing is known of its callers.
+   */
+  absent?: "added" | "removed" | "unknown";
+  /** The analysis read neither side of the change in this file: the name is right, its lines and callers are of another version. */
+  uncertain?: true;
 }
 
 /**
@@ -181,87 +250,288 @@ export type HunkSpans = Pick<FileAnalysis, "functions" | "classes"> & {
   inlineModules?: FileAnalysis["inlineModules"];
 };
 
+/** What a change's two sides hold, where both were read: `symbolsInHunks` without it has the analyzed file alone. */
+export interface HunkSides {
+  /** The old side's spans, per file. */
+  before: ReadonlyMap<string, HunkSpans>;
+  /** The new side's. */
+  now: ReadonlyMap<string, HunkSpans>;
+  /** Which side the analysis read. */
+  analyzed: (file: string) => AnalyzedSide;
+}
+
+/** Where a line of one side is on the other: the line an unchanged one is there, or the hunk (its index in `pairs`) that holds it. */
+function lineAcross(pairs: readonly HunkPair[], from: "old" | "new"): (line: number) => { line: number } | { hunk: number } {
+  const to = from === "old" ? "new" : "old";
+  const at = pairs.map((p, hunk) => ({ hunk, start: p[from][0], end: p[from][1], next: p[to][1] - p[from][1] })).sort((a, b) => a.start - b.start || a.end - b.end);
+  return (line) => {
+    let lo = 0;
+    let hi = at.length;
+    // The last hunk that starts at or before the line (a gap `[k + 1, k]` lies before line `k + 1`).
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (at[mid]!.start <= line) lo = mid + 1;
+      else hi = mid;
+    }
+    const last = at[lo - 1];
+    if (!last) return { line };
+    return line <= last.end ? { hunk: last.hunk } : { line: line + last.next };
+  };
+}
+
+/** A function of one side, with what finds it again on another. */
+interface SpanFn extends ChangedSymbol {
+  /** Its id with no line number in it: a callback is named by the line it stands on (`<watch@12>`), which every edit above it moves. */
+  key: string;
+  /** Its own name so, under its class's: what an overload keeps when its parameter types, which the id spells, change. */
+  own: string;
+  /** The id holds a line, so one of the same spelling elsewhere need not be this function. */
+  namedByLine: boolean;
+}
+
+/** A name without the line an extractor writes into the name of what has none (`<watch@12>`, `example at line 12`). */
+const lineless = (name: string): string => name.replace(/(@|\bat line )\d+(?=[>#.]|$)/g, "$1");
+
+/** One file's spans, with what judging many hunks against them needs once. */
+interface SideSpans {
+  spans: HunkSpans;
+  fns: SpanFn[];
+  types: ChangedClass[];
+  byLine: Map<number, SpanFn[]>;
+  /** The functions of each `SpanFn.key`, in line order. */
+  byKey: Map<string, SpanFn[]>;
+  /** First and last line of the file's import block. */
+  imports: LineRange | null;
+}
+
+const grouped = <K, T>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> => {
+  const out = new Map<K, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    (out.get(key) ?? out.set(key, []).get(key)!).push(item);
+  }
+  return out;
+};
+
+function sideSpans(file: string, a: HunkSpans): SideSpans {
+  const types: ChangedClass[] = a.classes
+    .filter((c) => c.endLine >= c.line)
+    .map((c) => ({ file, name: c.name, kind: c.kind ?? "class", interfaceLike: c.kind === "interface" || !!c.abstract, line: c.line, endLine: c.endLine }));
+  // Named as the links name them (`Cup.League.Table.rank`).
+  const fns: SpanFn[] = functionIds(a)
+    .filter(({ fn, owner }) => (owner || fn.name !== "<setup>") && fn.endLine >= fn.line)
+    .map(({ symbol, fn, owner }) => {
+      const key = lineless(symbol);
+      return { file, symbol, line: fn.line, endLine: fn.endLine, key, own: lineless(owner ? `${owner.name}.${fn.name}` : fn.name), namedByLine: key !== symbol };
+    });
+  // Only top-level imports bound the block: an import inside a function or type body would stretch it
+  // over every module-level line above it (a constant edited there must keep its importers).
+  let imports: LineRange | null = null;
+  if (a.functions.length || a.classes.length) {
+    const bodies = [...fns, ...types];
+    for (const { line } of a.imports ?? []) {
+      if (bodies.some((x) => x.line < line && line <= x.endLine)) continue;
+      imports = imports ? [Math.min(imports[0], line), Math.max(imports[1], line)] : [line, line];
+    }
+  }
+  return { spans: a, fns, types, byLine: grouped(fns, (f) => f.line), byKey: grouped([...fns].sort((x, y) => x.line - y.line), (f) => f.key), imports };
+}
+
+/**
+ * The functions both sides of a change hold, one to one, each mapped to the other's: first those of one name whose
+ * first line is the same unchanged line, or stands in the same hunk (an edited signature), then what is left of a name
+ * in line order (moved in the file). An unchanged first line alone says nothing, it may be an annotation above a method
+ * that was replaced; and a callback named by its line is never matched by that name alone.
+ */
+function twinFunctions(old: SideSpans, next: SideSpans, pairs: readonly HunkPair[]): Map<SpanFn, SpanFn> {
+  const twins = new Map<SpanFn, SpanFn>();
+  const pair = (o: SpanFn, n: SpanFn | undefined): void => {
+    if (n) twins.set(o, n).set(n, o);
+  };
+  const free = (fns: readonly SpanFn[]): SpanFn[] => fns.filter((f) => !twins.has(f));
+  // Where a first line is on both sides: the new side's line, or the hunk that holds it.
+  const toNew = lineAcross(pairs, "old");
+  const toOld = lineAcross(pairs, "new");
+  const oldPlace = (line: number): string => {
+    const at = toNew(line);
+    return "hunk" in at ? `hunk ${at.hunk}` : `${at.line}`;
+  };
+  const newPlace = (line: number): string => {
+    const at = toOld(line);
+    return "hunk" in at ? `hunk ${at.hunk}` : `${line}`;
+  };
+  for (const name of [(f: SpanFn) => f.key, (f: SpanFn) => f.own]) {
+    const there = grouped(free(next.fns), (f) => `${newPlace(f.line)}\0${name(f)}`);
+    for (const [at, fns] of grouped(free(old.fns), (f) => `${oldPlace(f.line)}\0${name(f)}`)) fns.forEach((o, i) => pair(o, there.get(at)?.[i]));
+  }
+  for (const [key, fns] of old.byKey) {
+    if (fns[0]!.namedByLine) continue;
+    const there = free(next.byKey.get(key) ?? []);
+    free(fns).forEach((o, i) => pair(o, there[i]));
+  }
+  return twins;
+}
+
+/**
+ * The functions of an analysis that read neither side, for those of one side: by name, the n-th of a name for the n-th
+ * where both hold as many. Else the first, but none for a callback named by its line: which one it is, nothing says.
+ */
+function namedIn(held: SideSpans, side: SideSpans): Map<SpanFn, SpanFn> {
+  const out = new Map<SpanFn, SpanFn>();
+  for (const [key, fns] of side.byKey) {
+    const there = held.byKey.get(key);
+    if (there && (there.length === fns.length || !fns[0]!.namedByLine)) fns.forEach((f, i) => out.set(f, there.length === fns.length ? there[i]! : there[0]!));
+  }
+  return out;
+}
+
+const innermost = <T extends { line: number; endLine: number }>(spans: readonly T[], [s, e]: LineRange): T | undefined =>
+  spans.filter((sp) => sp.line <= e && sp.endLine >= s).sort((x, y) => x.endLine - x.line - (y.endLine - y.line))[0];
+
 /**
  * The functions and methods whose spans the changed lines touch — the
  * innermost one for each hunk. Lines outside every span (imports, module
  * code, a whole new file) change the file, not a symbol: they are returned
- * as `moduleLevel`, and the file-level impact covers them. When the hunks
- * carry old-side ranges (`old` / `deleted` from `parseUnifiedHunks`), those
- * are matched — never the new-side Map — so a function below a deletion is
- * not judged at a shifted new-side line that lands in the neighbour above.
+ * as `moduleLevel`, and the file-level impact covers them.
+ *
+ * With the hunks' two sides (`ChangedHunks.pairs`) each side's lines are judged by that side's own spans (`sides`),
+ * whichever of them the analysis read, and the functions found are then named as the analysis names them: a function
+ * is the same one across the sides as `twinFunctions` pairs them. A pure insertion has lines on the
+ * new side only, so what it changes on the old one is the function (or type) it lies strictly inside, never the
+ * neighbour whose last line it follows; a pure deletion likewise. Without `sides` the analyzed file is the old side.
+ * Hunks with no pairs (a hand-built range list) are matched by their old ranges, else as written.
  */
 export function symbolsInHunks(
   analyses: ReadonlyMap<string, HunkSpans>,
   hunks: ChangedHunks,
+  sides: HunkSides = { before: analyses, now: new Map(), analyzed: () => "unknown" },
 ): { symbols: ChangedSymbol[]; moduleLevel: string[]; classLevel: ChangedClass[]; moduleOnly: string[]; importOnly: string[]; forwarded: Map<string, string[]>; bound: Map<string, string[]> } {
   const bound = new Map<string, Set<string>>();
   const importOnly = new Set<string>();
-  const forwarded = new Map<string, string[]>();
+  const forwarded = new Map<string, Set<string>>();
   const symbols = new Map<string, ChangedSymbol>();
   const moduleLevel = new Set<string>();
   // Hunks in a type's body but in none of its methods; and files with a hunk in neither a method nor a type.
   const classLevel = new Map<string, ChangedClass>();
   const moduleOnly = new Set<string>();
+  const reported = new Set<string>();
+  // Symbols whose row is the changed function itself, not another of its name.
+  const exact = new Set<string>();
+  const plain = ({ file, symbol, line, endLine }: ChangedSymbol): ChangedSymbol => ({ file, symbol, line, endLine });
+
+  /** What the lines `s..e` of one side touch: its functions, handed to `hit`, else the file-level facts above. */
+  const judge = (file: string, side: SideSpans, [s, e]: LineRange, blank: HunkPair["oldBlank"], hit: (fn: SpanFn) => void): void => {
+    const { spans: a, fns, types } = side;
+    const inner = innermost(fns, [s, e]);
+    if (inner) {
+      hit(inner);
+      // A range that covers other functions whole (a deleted file, a block cut out) changes each of them, not just the smallest it touches.
+      for (const fn of fns) if (fn !== inner && fn.line >= s && fn.endLine <= e) hit(fn);
+      return;
+    }
+    // Blank lines outside every function say nothing beside another edit of the file, but for those inside a
+    // module-level name's text (its lines run on over the blank ones below it, which are not).
+    if (blank === "all" && !a.moduleNames?.some((n) => n.line < s && e < n.endLine)) return;
+    // A range wholly inside the lines of module-level names changes those names: the files that import them are
+    // the ones to look at. This is judged before the import block, so a constant between two imports is a constant.
+    const owned = ownedNames(a.moduleNames, s, e);
+    if (owned) {
+      const set = bound.get(file) ?? bound.set(file, new Set()).get(file)!;
+      for (const n of owned) set.add(n);
+      return;
+    }
+    // Edits inside the file's import block change what IT imports, not what it offers its importers —
+    // unless the file declares nothing and is only a barrel of imports.
+    const inImports = !!side.imports && s >= side.imports[0] && e <= side.imports[1];
+    // Lines right above a definition — a decorator written (or being written) there —
+    // are that definition's: the change is to it, whoever calls it. A blank last line parts them from it. (Inside a type
+    // they stay the type's: a member added between two others is judged by the type's comparison.) Only where the language's plugin states its module-level
+    // names (`statesModuleNames`, the `moduleNames` hook): there a constant above a function is a name of its own, so the line is no constant.
+    const below = blank || !(a.language && manifestFor(a.language)?.statesModuleNames) || inImports || types.some((t) => t.line <= s && e <= t.endLine) ? undefined : side.byLine.get(e + 1)?.[0];
+    if (below) {
+      hit(below);
+      return;
+    }
+    moduleLevel.add(file);
+    if (inImports) {
+      importOnly.add(file);
+      for (const n of a.reexports ?? []) (forwarded.get(file) ?? forwarded.set(file, new Set()).get(file)!).add(n);
+      return;
+    }
+    const type = innermost(types, [s, e]);
+    if (type) classLevel.set(`${file}::${type.name}`, type);
+    else moduleOnly.add(file);
+  };
+
+  const fileLevel = (file: string): void => {
+    moduleLevel.add(file);
+    moduleOnly.add(file);
+  };
   // A file whose diff only deletes lines has no entry in `hunks`: its deletions still count.
   const files = new Set([...hunks.keys(), ...(hunks.deleted?.keys() ?? []), ...(hunks.old?.keys() ?? [])]);
   for (const file of files) {
-    const ranges = analyzedSideRanges(hunks, file);
-    const a = analyses.get(file);
-    if (!a) {
-      moduleLevel.add(file);
-      moduleOnly.add(file);
+    const pairs = hunks.pairs?.get(file);
+    if (!pairs) {
+      const a = analyses.get(file);
+      if (!a) {
+        fileLevel(file);
+        continue;
+      }
+      const side = sideSpans(file, a);
+      for (const range of writtenRanges(hunks, file)) judge(file, side, range, undefined, (fn) => symbols.set(`${file}::${fn.symbol}`, plain(fn)));
       continue;
     }
-    const typeSpans: ChangedClass[] = a.classes
-      .filter((c) => c.endLine >= c.line)
-      .map((c) => ({ file, name: c.name, kind: c.kind ?? "class", interfaceLike: c.kind === "interface" || !!c.abstract, line: c.line, endLine: c.endLine }));
-    // Named as the links name them (`Cup.League.Table.rank`).
-    const spans: ChangedSymbol[] = functionIds(a)
-      .filter(({ fn, owner }) => (owner || fn.name !== "<setup>") && fn.endLine >= fn.line)
-      .map(({ symbol, fn }) => ({ file, symbol, line: fn.line, endLine: fn.endLine }));
-    for (const [s, e] of ranges) {
-      const hit = spans
-        .filter((sp) => sp.line <= e && sp.endLine >= s)
-        .sort((x, y) => (x.endLine - x.line) - (y.endLine - y.line))[0];
-      if (hit) {
-        symbols.set(`${file}::${hit.symbol}`, hit);
-        // A range that covers other functions whole (a deleted file, a block cut out) changes each of them, not just the smallest it touches.
-        for (const sp of spans) if (sp.line >= s && sp.endLine <= e) symbols.set(`${file}::${sp.symbol}`, sp);
-      } else {
-        // A range wholly inside the lines of module-level names changes those names: the files that import them are
-        // the ones to look at. This is judged before the import block, so a constant between two imports is a constant.
-        const owned = ownedNames(a.moduleNames, s, e);
-        if (owned) {
-          const set = bound.get(file) ?? bound.set(file, new Set()).get(file)!;
-          for (const n of owned) set.add(n);
-          continue;
-        }
-        // Edits inside the file's import block change what IT imports, not what it offers its importers —
-        // unless the file declares nothing and is only a barrel of imports.
-        // Only top-level imports bound the block: an import inside a function or type body would stretch it
-        // over every module-level line above it (a constant edited there must keep its importers).
-        const lines = (a.imports ?? []).map((i) => i.line).filter((l) => !spans.some((sp) => sp.line < l && l <= sp.endLine) && !typeSpans.some((t) => t.line < l && l <= t.endLine));
-        const inImports = (a.functions.length || a.classes.length) && lines.length && s >= Math.min(...lines) && e <= Math.max(...lines);
-        // Lines right above a definition — a decorator written (or being written) there, the blank line before it —
-        // are that definition's: the change is to it, whoever calls it. (Inside a type they stay the type's: a member
-        // added between two others is judged by the type's comparison.) Only where the language's plugin states its module-level
-        // names (`statesModuleNames`, the `moduleNames` hook): there a constant above a function is a name of its own, so the line is no constant.
-        const below = !(a.language && manifestFor(a.language)?.statesModuleNames) || inImports || typeSpans.some((t) => t.line <= s && e <= t.endLine) ? undefined : spans.find((sp) => sp.line === e + 1);
-        if (below) {
-          symbols.set(`${file}::${below.symbol}`, below);
-          continue;
-        }
-        moduleLevel.add(file);
-        if (inImports) {
-          importOnly.add(file);
-          if (a.reexports?.length) forwarded.set(file, a.reexports);
-          continue;
-        }
-        const type = typeSpans.filter((sp) => sp.line <= e && sp.endLine >= s).sort((x, y) => (x.endLine - x.line) - (y.endLine - y.line))[0];
-        if (type) classLevel.set(`${file}::${type.name}`, type);
-        else moduleOnly.add(file);
+    const before = sides.before.get(file);
+    const now = sides.now.get(file);
+    const analyzed = sides.analyzed(file);
+    // A file the change adds whole is new to everybody, not a list of changed functions; and one the analysis
+    // never held (left out of it) is nothing it can name functions of.
+    if (hunks.blobs?.get(file)?.old === null || !(before || now) || (analyzed === "unknown" && !analyses.has(file))) {
+      fileLevel(file);
+      continue;
+    }
+    const old = before && sideSpans(file, before);
+    const next = now && sideSpans(file, now);
+    const held = analyzed === "new" ? next : analyzed === "other" ? (analyses.has(file) ? sideSpans(file, analyses.get(file)!) : undefined) : old;
+    const twins = old && next ? twinFunctions(old, next, pairs) : new Map<SpanFn, SpanFn>();
+    const [heldNew, heldOld] = analyzed === "other" && held ? [next && namedIn(held, next), old && namedIn(held, old)] : [];
+    /** Reports a function one side's lines touch, under the name and lines the analysis has for it. */
+    const report = (of: "old" | "new") => (fn: SpanFn): void => {
+      const [was, is] = of === "old" ? [fn, twins.get(fn)] : [twins.get(fn), fn];
+      const own = analyzed === "other" ? ((is && heldNew?.get(is)) ?? (was && heldOld?.get(was))) : analyzed === "new" ? is : was;
+      // One of two definitions of a name: the analysis holds the name, by the other.
+      const found = own ?? (fn.namedByLine ? undefined : held?.byKey.get(fn.key)?.[0]);
+      const absent = analyzed === "other" && (fn.namedByLine || (is && was)) ? "unknown" : is ? "added" : "removed";
+      const row: ChangedSymbol = found ? plain(found) : { ...plain(is ?? fn), absent };
+      const key = `${file}::${row.symbol}`;
+      reported.add(file);
+      if (!own && exact.has(key)) return;
+      if (own) exact.add(key);
+      symbols.set(key, analyzed === "other" ? { ...row, uncertain: true } : row);
+    };
+    for (const pair of pairs) {
+      if (!isGap(pair.old)) {
+        if (old) judge(file, old, pair.old, pair.oldBlank, report("old"));
+        else if (isGap(pair.new)) fileLevel(file);
+      } else if (old) {
+        const inside = innermost(old.fns, pair.old);
+        const type = inside || pair.newBlank === "all" ? undefined : innermost(old.types, pair.old);
+        if (inside) report("old")(inside);
+        else if (type) {
+          moduleLevel.add(file);
+          classLevel.set(`${file}::${type.name}`, type);
+        } else if (!next) judge(file, old, pair.old, pair.newBlank, report("old"));
+      }
+      if (!isGap(pair.new)) {
+        if (next) judge(file, next, pair.new, pair.newBlank, report("new"));
+        else if (!old) fileLevel(file);
+      } else if (next) {
+        const inside = innermost(next.fns, pair.new);
+        if (inside) report("new")(inside);
       }
     }
+    // Only such blank lines: the file's own change, as any other line outside a function.
+    if (!moduleLevel.has(file) && !bound.has(file) && !reported.has(file)) fileLevel(file);
   }
   return {
     symbols: [...symbols.values()].sort((x, y) => byOrdinal(x.file, y.file) || x.line - y.line),
@@ -269,7 +539,7 @@ export function symbolsInHunks(
     classLevel: [...classLevel.values()].sort((x, y) => byOrdinal(x.file, y.file) || x.line - y.line),
     moduleOnly: [...moduleOnly].sort(byOrdinal),
     importOnly: [...importOnly].sort(byOrdinal),
-    forwarded,
+    forwarded: new Map([...forwarded].map(([f, names]) => [f, [...names]])),
     bound: new Map([...bound].map(([f, names]) => [f, [...names].sort(byOrdinal)])),
   };
 }
@@ -365,16 +635,20 @@ export function reverseSymbolReach(
   return [...best.values()].sort((x, y) => x.depth - y.depth || RANK[y.confidence] - RANK[x.confidence] || byOrdinal(x.file, y.file) || x.line - y.line);
 }
 
+/** What the impact reads of one file's analysis. (Functions keep their params: `signatureChanges` compares them.) */
+function hunkSpans(a: FileAnalysis): HunkSpans {
+  const imported = new Set((a.imports ?? []).flatMap((i) => [...i.specifiers, ...Object.keys(i.aliases ?? {})]));
+  const reexports = (a.exports ?? []).filter((e) => e.kind === "re-export" || imported.has(e.name)).flatMap((e) => (e.sourceName ? [e.name, e.sourceName] : [e.name]));
+  return { functions: a.functions ?? [], classes: a.classes ?? [], imports: (a.imports ?? []).map((i) => ({ line: i.line })), ...(a.language ? { language: a.language } : {}), ...(a.inlineModules?.length ? { inlineModules: a.inlineModules } : {}), ...(reexports.length ? { reexports } : {}), ...(a.moduleNames?.length ? { moduleNames: a.moduleNames } : {}) };
+}
+
 /** Read the per-file analyses of some files from an analysis directory (`<dir>/<file>.json`); missing ones are skipped. */
 export async function loadFileAnalyses(analysisDir: string, files: readonly string[]): Promise<Map<string, HunkSpans>> {
-  // (Functions keep their params: signatureChanges compares them.)
   const out = new Map<string, HunkSpans>();
   await Promise.all(files.map(async (f) => {
     try {
       const a = JSON.parse(await readFile(join(analysisDir, `${f}.json`), "utf8")) as FileAnalysis;
-      const imported = new Set((a.imports ?? []).flatMap((i) => [...i.specifiers, ...Object.keys(i.aliases ?? {})]));
-      const reexports = (a.exports ?? []).filter((e) => e.kind === "re-export" || imported.has(e.name)).flatMap((e) => (e.sourceName ? [e.name, e.sourceName] : [e.name]));
-      out.set(f, { functions: a.functions ?? [], classes: a.classes ?? [], imports: (a.imports ?? []).map((i) => ({ line: i.line })), ...(a.language ? { language: a.language } : {}), ...(a.inlineModules?.length ? { inlineModules: a.inlineModules } : {}), ...(reexports.length ? { reexports } : {}), ...(a.moduleNames?.length ? { moduleNames: a.moduleNames } : {}) });
+      out.set(f, hunkSpans(a));
     } catch {
       // Not analyzed (new since the analysis, or not a source file).
     }
@@ -493,6 +767,24 @@ function signatures(a: Spans): Map<string, Signature> {
 }
 
 /**
+ * The callbacks of `prev` that are named by their line (`<watch@12>`) and stand in `next` under another: the n-th of a
+ * name for the n-th where both hold as many, `unsure` where some are left but not all. `keys` are the names met.
+ */
+function byLineAgain(prev: ReadonlyMap<string, Signature>, next: ReadonlyMap<string, Signature>): { now: Map<string, Signature>; unsure: Set<string>; keys: Set<string> } {
+  const named = (side: ReadonlyMap<string, Signature>) => grouped([...side].filter(([name]) => lineless(name) !== name).sort(([, x], [, y]) => x.line - y.line), ([name]) => lineless(name));
+  const now = new Map<string, Signature>();
+  const unsure = new Set<string>();
+  const was = named(prev);
+  const is = named(next);
+  for (const [key, rows] of was) {
+    const there = is.get(key);
+    if (!there) continue;
+    rows.forEach(([name], i) => (there.length === rows.length ? now.set(name, there[i]![1]) : unsure.add(name)));
+  }
+  return { now, unsure, keys: new Set(was.keys()) };
+}
+
+/**
  * What a change does to the signatures callers depend on: the stored
  * analysis is the "before", a fresh parse of the working tree the "after".
  * A function that is gone, or whose required parameters changed, is
@@ -556,13 +848,16 @@ export function signatureChanges(
   for (const [file, prev] of before_) {
     const next = after_.get(file);
     if (!next) continue;
+    const again = byLineAgain(prev, next);
     // Functions the change added to this file: a removed one with the same parameters may be it, renamed.
-    const added = [...next].filter(([name]) => !prev.has(name));
+    const added = [...next].filter(([name]) => !prev.has(name) && !again.keys.has(lineless(name)));
     const sameClass = (a: string, b: string) => a.slice(0, a.lastIndexOf(".") + 1) === b.slice(0, b.lastIndexOf(".") + 1);
     for (const [symbol, sig] of prev) {
+      // Some callbacks of the name are left and nothing says which: no statement about this one.
+      if (again.unsure.has(symbol)) continue;
       const callers = sureCallers.get(`${file}::${symbol}`) ?? 0;
       const open = openCallers.get(`${file}::${symbol}`) ?? 0;
-      const cur = next.get(symbol);
+      const cur = again.now.get(symbol) ?? next.get(symbol);
       // The same function — name and parameters — added to exactly one other file: a move, not a removal.
       const moved = cur ? [] : (addedTo.get(symbol) ?? []).filter((m) => m.file !== file && m.sig.params === sig.params);
       const importers = importersOf(file, symbol);
@@ -674,6 +969,8 @@ export function classChanges(before: ReadonlyMap<string, Spans>, after: Readonly
   return touched.map((t) => {
     const was = before.get(t.file)?.classes.find((c) => c.name === t.name);
     const now = after.get(t.file)?.classes.find((c) => c.name === t.name);
+    // The change adds the type to a file whose old side was read: nobody loses anything by it.
+    if (!was && now && before.has(t.file)) return { ...t, added: ["*"], changed: [] };
     if (!was || !now) return { ...t, added: [], changed: ["*"] };
     const a = members(was);
     const b = members(now);
@@ -684,41 +981,89 @@ export function classChanges(before: ReadonlyMap<string, Spans>, after: Readonly
   });
 }
 
-/**
- * A file's changed ranges on the side the stored analysis describes: the old-side ranges when the parser
- * recorded them, else the Map as written (new-side, or a hand-built range list) for pure insertions and older callers.
- */
-function analyzedSideRanges(hunks: ChangedHunks, file: string): Array<[number, number]> {
+/** A file's changed ranges as the parser recorded them: the old-side ones, else the Map as written (a hand-built range list). */
+function writtenRanges(hunks: ChangedHunks, file: string): LineRange[] {
   const oldSide = [...(hunks.old?.get(file) ?? []), ...(hunks.deleted?.get(file) ?? [])];
   return oldSide.length > 0 ? oldSide : [...(hunks.get(file) ?? [])];
 }
 
-/** Whether the diff edits a line of a file, on the side the stored analysis describes. */
-export function editedLines(hunks: ChangedHunks): (file: string, line: number) => boolean {
-  const byFile = new Map<string, Array<[number, number]>>();
-  return (file, line) => {
-    const ranges = byFile.get(file) ?? byFile.set(file, analyzedSideRanges(hunks, file)).get(file)!;
-    return ranges.some(([a, b]) => a <= line && line <= b);
+/**
+ * Whether the diff edits a line of a file, in the lines of the side the analysis read. For a version that is neither side
+ * `other` answers (`editedInOther`); without it none is known to be edited.
+ */
+export function editedLines(
+  hunks: ChangedHunks,
+  analyzed: (file: string) => AnalyzedSide = () => "unknown",
+  other: (file: string, pairs: readonly HunkPair[]) => (line: number) => boolean = () => () => false,
+): (file: string, line: number) => boolean {
+  const byFile = new Map<string, (line: number) => boolean>();
+  const within = (ranges: readonly LineRange[]) => (line: number): boolean => ranges.some(([a, b]) => a <= line && line <= b);
+  const judgeOf = (file: string): ((line: number) => boolean) => {
+    const pairs = hunks.pairs?.get(file);
+    if (!pairs) return within(writtenRanges(hunks, file));
+    const side = analyzed(file);
+    return side === "other" ? other(file, pairs) : within(pairs.map((p) => (side === "new" ? p.new : p.old)));
+  };
+  return (file, line) => (byFile.get(file) ?? byFile.set(file, judgeOf(file)).get(file)!)(line);
+}
+
+/**
+ * Whether the change edits a line of a version of the file that is neither of its sides. The line is found on a side by
+ * its place in the function around it, where that function has as many lines there; else the change edits the line
+ * when it edits the function, or when neither side holds that any more. Outside every function: when it edits lines there.
+ */
+function editedInOther(file: string, held: HunkSpans | undefined, before: HunkSpans | undefined, now: HunkSpans | undefined, pairs: readonly HunkPair[]): (line: number) => boolean {
+  const version = held && sideSpans(file, held);
+  const sides = ([["old", before], ["new", now]] as const).flatMap(([of, spans]) => {
+    if (!version || !spans) return [];
+    const side = sideSpans(file, spans);
+    const ranges = pairs.flatMap((p) => (isGap(p[of]) || p[of === "old" ? "oldBlank" : "newBlank"] === "all" ? [] : [p[of]]));
+    const inImports = ([s, e]: LineRange): boolean => !!side.imports && s >= side.imports[0] && e <= side.imports[1];
+    return [{ there: namedIn(side, version), ranges, outside: ranges.some((r) => !innermost(side.fns, r) && !inImports(r)) }];
+  });
+  const touches = (ranges: readonly LineRange[], from: number, to: number): boolean => ranges.some(([a, b]) => a <= to && b >= from);
+  return (line) => {
+    const fn = version && innermost(version.fns, [line, line]);
+    if (!fn) return sides.some((s) => s.outside);
+    const found = sides.flatMap(({ there, ranges }) => (there.has(fn) ? [{ at: there.get(fn)!, ranges }] : []));
+    const alike = found.find(({ at }) => at.endLine - at.line === fn.endLine - fn.line);
+    if (alike) return touches(alike.ranges, alike.at.line + line - fn.line, alike.at.line + line - fn.line);
+    return found.some(({ at, ranges }) => touches(ranges, at.line, at.endLine)) || (sides.length > 0 && found.length === 0);
   };
 }
 
 /**
  * The change at the level of functions and types, for `computeImpactDiff`'s `symbols`: what the diff's lines
- * touched in `files` (as the analysis in `analysisDir` has them), the signatures that changed and the
- * members a type gained or lost. `contents` is an edit not made yet; without it the working tree is read.
+ * touched in `files`, the signatures that changed and the members a type gained or lost. The analysis in `analysisDir`
+ * may have read either side of the change (`readFileSides`, by content hash): the side it did not read is parsed here, so
+ * both orders — analyze then edit, edit then analyze — name the same functions. `contents` is an edit not made yet;
+ * without it the diff's new side is the working tree (or the staged version).
  */
 export async function symbolsOfChange(
   root: string,
   analysisDir: string,
   summary: Pick<ProjectAnalysis, "symbolLinks" | "classGraph" | "componentGraph" | "fileReferences" | "starReexports" | "provenance">,
-  files: readonly string[],
+  touched: readonly string[],
   hunks: ChangedHunks,
   contents?: ReadonlyMap<string, string | null>,
 ) {
-  const before = await loadFileAnalyses(analysisDir, files);
-  const found = symbolsInHunks(before, hunks);
+  // Git's index can hold a path that climbs out of the root: such a file is no part of the project.
+  const files = touched.filter((f) => insideRoot(root, f) !== null);
+  const held = await loadFileAnalyses(analysisDir, files);
+  const sides = await readFileSides(root, analysisDir, files, hunks, contents);
+  const analyzed = (file: string): AnalyzedSide => sides.get(file)?.analyzed ?? "unknown";
   // Every touched file, new ones too: a function that left one file may have moved into another.
-  const after = await analyzeWorkingFiles(root, files, contents);
+  const elsewhere = new Map<string, string | Buffer | null>(contents ?? [...sides].flatMap(([f, s]) => (s.newElsewhere && s.new ? [[f, s.new] as const] : [])));
+  const after = await analyzeWorkingFiles(root, files, elsewhere);
+  // The old side is the analysis where it read that side, else what git holds of it.
+  const oldTexts = new Map([...sides].flatMap(([f, s]) => (s.old && (s.analyzed === "new" || s.analyzed === "other") ? [[f, s.old] as const] : [])));
+  const parsed = await analyzeWorkingFiles(root, [...oldTexts.keys()], oldTexts);
+  const before = new Map([...held].filter(([f]) => analyzed(f) === "old" || analyzed(f) === "unknown"));
+  for (const [f, spans] of parsed) before.set(f, spans);
+  const now = new Map([...after].map(([f, spans]) => [f, (analyzed(f) === "new" && held.get(f)) || spans] as const));
+  const found = symbolsInHunks(held, hunks, { before, now, analyzed });
+  const other = (file: string, pairs: readonly HunkPair[]) => editedInOther(file, held.get(file), before.get(file), now.get(file), pairs);
+  const otherVersion = files.filter((f) => analyzed(f) === "other").sort(byOrdinal);
   const read = analysisReader(analysisDir);
   const stars = await starForwarders(analysisDir, summary, files, read);
   return {
@@ -730,7 +1075,8 @@ export async function symbolsOfChange(
     boundReaders: await boundReaders(analysisDir, summary, found.bound, read),
     starForwarders: stars.forwarders,
     ...(stars.stale ? { starReexportsStale: true } : {}),
-    signatureChanges: await judgeSignatures(analysisDir, before, after, summary, editedLines(hunks)),
+    ...(otherVersion.length ? { otherVersion } : {}),
+    signatureChanges: await judgeSignatures(analysisDir, before, after, summary, editedLines(hunks, analyzed, other)),
     classChanges: classChanges(before, after, found.classLevel),
     hunks,
   };
@@ -883,7 +1229,7 @@ export async function starForwarders(
  * analysis did — the "after" side of `signatureChanges`. Files the analysis
  * cannot read are skipped.
  */
-export async function analyzeWorkingFiles(projectRoot: string, files: readonly string[], contents?: ReadonlyMap<string, string | null>): Promise<Map<string, Spans>> {
+export async function analyzeWorkingFiles(projectRoot: string, files: readonly string[], contents?: ReadonlyMap<string, string | Buffer | null>): Promise<Map<string, Spans>> {
   const [{ analyzeFile }, { getLanguageForFile }, { isShebangScriptPlace, shebangScriptAt }, { mkdtemp, rm, mkdir, writeFile }, { tmpdir }, { existsSync }] = await Promise.all([
     import("./file-analyzer.js"),
     import("../parsers/language-map.js"),
@@ -896,6 +1242,8 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
   const scratch = await mkdtemp(join(tmpdir(), "clarifydoc-after-"));
   try {
     for (const f of files) {
+      // A path from a diff: it is read, and its proposed content written, only inside the two roots.
+      if (insideRoot(projectRoot, f) === null) continue;
       let language = getLanguageForFile(f);
       if (!language) {
         // An extension-less script, by its `#!` line where discovery reads one: the proposed text, else the working tree.
@@ -907,7 +1255,7 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
           out.set(f, { functions: [], classes: [] });
           continue;
         }
-        language = shebangScriptAt(projectRoot, f, proposed ?? undefined);
+        language = shebangScriptAt(projectRoot, f, proposed?.toString());
         if (!language) continue;
       }
       // Proposed content is parsed from a scratch copy; null proposes deleting the file.
@@ -936,7 +1284,7 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
         projectRoot,
         tsconfigAliases: new Map(),
       }).catch(() => null);
-      if (res) out.set(f, { functions: res.analysis.functions, classes: res.analysis.classes, language: res.analysis.language, ...(res.analysis.inlineModules?.length ? { inlineModules: res.analysis.inlineModules } : {}) });
+      if (res) out.set(f, hunkSpans(res.analysis));
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -958,6 +1306,7 @@ export async function proposedHunks(projectRoot: string, proposals: ReadonlyMap<
     import("fs"),
   ]);
   const out: ChangedHunks = new Map();
+  const pairs = (out.pairs = new Map<string, HunkPair[]>());
   const scratch = await mkdtemp(join(tmpdir(), "clarifydoc-edit-"));
   try {
     for (const [file, next] of proposals) {
@@ -967,6 +1316,7 @@ export async function proposedHunks(projectRoot: string, proposals: ReadonlyMap<
       const lines = before.split("\n").length;
       if (next === null) {
         out.set(file, [[1, lines]]);
+        pairs.set(file, [{ old: [1, lines], new: [1, 0] }]);
         continue;
       }
       if (next === before) continue;
@@ -976,9 +1326,11 @@ export async function proposedHunks(projectRoot: string, proposals: ReadonlyMap<
       await write(b, next);
       // Exit 1 means "they differ" — the answer, not a failure.
       const diff = await execGit(scratch, ["diff", "--no-index", "-U0", "--no-color", ...GIT_SAFE_DIFF, a, b], { outsideRepository: true, okCode: 1 }).then((r) => r.stdout, () => null);
-      const ranges = diff !== null ? [...parseUnifiedHunks(diff.replace(/^\+\+\+ .*$/m, `+++ b/${file}`), "old").get(file) ?? []] : null;
-      if (ranges && ranges.length) {
+      const parsed = diff !== null ? parseUnifiedHunks(diff.replace(/^\+\+\+ .*$/m, `+++ b/${file}`), "old") : null;
+      const ranges = parsed?.get(file);
+      if (ranges?.length) {
         out.set(file, ranges);
+        pairs.set(file, parsed!.pairs?.get(file) ?? []);
         continue;
       }
       const x = before.split("\n");
@@ -989,6 +1341,7 @@ export async function proposedHunks(projectRoot: string, proposals: ReadonlyMap<
       while (q < x.length - p && q < y.length - p && x[x.length - 1 - q] === y[y.length - 1 - q]) q++;
       const start = Math.min(p + 1, lines);
       out.set(file, [[start, Math.max(start, x.length - q)]]);
+      pairs.set(file, [{ old: [p + 1, x.length - q], new: [p + 1, y.length - q] }]);
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
