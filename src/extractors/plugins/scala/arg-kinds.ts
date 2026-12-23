@@ -210,8 +210,9 @@ export function scalaCallArguments(call: TSNode): CallArguments | undefined {
       last = list;
     }
   }
-  const rebound = reboundArguments(call, kinds);
-  return { argCount: kinds.length, ...(lists > 1 || context ? { lists } : {}), ...(last && mayBeContext(last) ? { passesContext: true as const } : {}), ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(rebound.length > 0 ? { rebound } : {}), ...scopeOf(call, kinds) };
+  const { rebound, from } = reboundArguments(call, kinds);
+  for (const { at } of from) kinds[at] = "?";
+  return { argCount: kinds.length, ...(lists > 1 || context ? { lists } : {}), ...(last && mayBeContext(last) ? { passesContext: true as const } : {}), ...(from.length > 0 || kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(from.length > 0 ? { from } : {}), ...(rebound.length > 0 ? { rebound } : {}), ...scopeOf(call, kinds) };
 }
 
 /**
@@ -230,11 +231,13 @@ const MAX_REBOUND_TEXT = 4000;
 /**
  * The arguments whose variable something between the call and its `def` binds, other than a `val` or a generator the def's
  * `localTypes` state (`CallInfo.reboundArgs`): a lambda's parameter, a `case` pattern, a generator over a value. The innermost
- * binder decides.
+ * binder decides. A variable passed as it is whose binder says what it is (`boundValue`) is told so instead (`CallInfo.argFrom`).
  */
-function reboundArguments(call: TSNode, kinds: readonly string[]): number[] {
+function reboundArguments(call: TSNode, kinds: readonly string[]): { rebound: number[]; from: ArgumentSource[] } {
   const open = new Set(kinds.flatMap(valueNames));
-  if (open.size === 0) return [];
+  if (open.size === 0) return { rebound: [], from: [] };
+  const passed = new Set(kinds.filter((k) => k.startsWith("@")).map((k) => k.slice(1)));
+  const told = new Map<string, Omit<ArgumentSource, "at">>();
   const rebound = new Set<string>();
   const generated = new Set<string>();
   for (let inner = call, node = call.parent; node && open.size > 0; inner = node, node = node.parent) {
@@ -268,10 +271,63 @@ function reboundArguments(call: TSNode, kinds: readonly string[]): number[] {
       open.delete(name);
       const length = call.startIndex - node.startIndex;
       const again = length <= MAX_REBOUND_TEXT && new RegExp(`\\b(?:val|var)\\s+${escapeRegex(name)}\\b`).test(node.text.slice(0, length));
-      if (!again) rebound.add(name);
+      if (again) continue;
+      rebound.add(name);
+      const value = passed.has(name) ? boundValue(node, pattern, name) : null;
+      if (value) told.set(name, value);
     }
   }
-  return kinds.flatMap((k, i) => (valueNames(k).some((n) => rebound.has(n)) ? [i] : []));
+  const from = kinds.flatMap((k, at) => (k.startsWith("@") && told.has(k.slice(1)) ? [{ at, ...told.get(k.slice(1))! }] : []));
+  return { rebound: kinds.flatMap((k, i) => (valueNames(k).some((n) => rebound.has(n)) && !from.some((f) => f.at === i) ? [i] : [])), from };
+}
+
+type ArgumentSource = NonNullable<CallArguments["from"]>[number];
+
+/** The types a pattern or a parameter may be written with that name one class: `Club`, `league.Club`, `Box[Club]`. */
+const NAMED_TYPES: ReadonlySet<string> = new Set(["type_identifier", "stable_type_identifier", "generic_type"]);
+
+/**
+ * What the lambda or `case` clause `binder` says of the name it binds: the type written beside it (`case c: Club`,
+ * `(c: Club) =>`), or, for the one parameter of a lambda handed to an operator that runs it with each element
+ * (`club.captain.foreach(c => …)`), the element of what the operator is called on. Null for any other binding.
+ */
+function boundValue(binder: TSNode, pattern: TSNode, name: string): Omit<ArgumentSource, "at"> | null {
+  const typed = pattern.descendantsOfType(["typed_pattern", "binding"]).find((n) => (n?.childForFieldName("pattern") ?? n?.childForFieldName("name"))?.text === name);
+  const type = typed?.childForFieldName("type");
+  if (type) return NAMED_TYPES.has(type.type) ? { type: type.text } : null;
+  if (binder.type !== "lambda_expression" || pattern.text.replace(/[()\s]/g, "") !== name) return null;
+  const list = binder.parent;
+  const call = list?.type === "arguments" || list?.type === "block" ? list.parent : null;
+  const fn = call?.type === "call_expression" && list!.namedChildCount === 1 ? call.childForFieldName("function") : null;
+  const over = fn?.type === "field_expression" && ELEMENT_OPERATORS.has(fn.childForFieldName("field")?.text ?? "") ? fn.childForFieldName("value") : null;
+  const text = over && over.text.length <= MAX_ARGUMENT_TEXT ? over.text : null;
+  const chain = text ? argumentChain(text.split("\n").map(codeOf).join("\n")) : null;
+  // A receiver headed by a name another binder around it gives is typed by none of the function's declarations.
+  return chain && reboundArguments(call!, [`.${chain}`]).rebound.length === 0 ? { from: chain, element: true } : null;
+}
+
+/** Operators of the library's collections, options and effects that run their function with each element. */
+const ELEMENT_OPERATORS: ReadonlySet<string> = new Set([
+  "map", "flatMap", "foreach", "filter", "filterNot", "withFilter", "exists", "forall", "find", "partition", "groupBy", "sortBy",
+  "takeWhile", "dropWhile", "count", "traverse", "traverse_", "evalMap", "evalTap", "flatTap",
+]);
+
+/** The library types whose last type argument is what `ELEMENT_OPERATORS` hand on. */
+const ELEMENT_HOLDERS: ReadonlySet<string> = new Set([
+  "Option", "Some", "List", "Vector", "Seq", "IndexedSeq", "LazyList", "Set", "Array", "Iterator", "Iterable", "NonEmptyList", "Chain",
+  "Either", "Try", "Future", "IO", "Task", "ConnectionIO", "Stream", "OptionT", "EitherT",
+]);
+
+/** What a library type's operators hand their function, as written (`calls.handedArguments`): `Option[Club]` → `Club`, `Either[Error, Club]` → `Club`; null for a map or any other type. */
+export function scalaHandedArguments(type: string): string[] | null {
+  const written = type.trim();
+  const open = written.indexOf("[");
+  if (open <= 0 || !written.endsWith("]")) return null;
+  const name = written.slice(0, open).trim().split(".").pop()!;
+  // One letter is an effect passed in (`F[Club]`).
+  if (!ELEMENT_HOLDERS.has(name) && !/^[A-Z]$/.test(name)) return null;
+  const args = splitTopLevel(written.slice(open + 1, -1), { brackets: "()[]", quotes: "", trim: true });
+  return args.length > 0 ? [args[args.length - 1]!] : null;
 }
 
 /** Whether a pattern or a parameter list binds `name`: written in it as a name of its own, no member, named type or stable identifier. */

@@ -2,6 +2,8 @@ import type { Node } from "web-tree-sitter";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 import { shortCodeText } from "../../shared/node-helpers.js";
+import { boundedType } from "../shared/type-parameter-bounds.js";
+import type { ElementFacts } from "./element-types.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -415,13 +417,16 @@ export function kotlinArgKinds(node: Node): string[] | null {
  * parameter is unknown (`?`), so a field of that name never stands in for it.
  * What stays `@name` is left to the linker (fields, inherited state). In Kotlin a name declared again is typed by the
  * declaration its call sees (`KotlinArgumentScopes`); where that one states no type the kind stays the outer variable's
- * and the argument is listed in `CallInfo.unsureArgs`.
+ * and the argument is listed in `CallInfo.unsureArgs`. A name a lambda around the call binds is what `lambdaArgument` says it
+ * is there, whatever else the method names so: a type, or what the linker reads it off (`CallInfo.argFrom`).
  */
 export function typeVariableArgs(
   calls: readonly import("../../../types/analysis.js").CallInfo[],
   params: readonly import("../../../types/analysis.js").ParamInfo[],
   body: Node | null,
   language: "java" | "kotlin",
+  lambdaArgument?: ElementFacts["argumentOf"],
+  bounds?: ReadonlyMap<string, string | null>,
 ): void {
   if (!body || !calls.some((c) => c.argKinds?.some((k) => k.startsWith("@")))) return;
   const typeKey = language === "java" ? javaOverloadTypeKey : kotlinOverloadTypeKey;
@@ -488,11 +493,20 @@ export function typeVariableArgs(
   for (const c of calls) {
     if (!c.argKinds?.some((k) => k.startsWith("@"))) continue;
     const unsure: number[] = [];
+    const from: NonNullable<import("../../../types/analysis.js").CallInfo["argFrom"]> = [];
     c.argKinds = c.argKinds.map((k, i) => {
       if (!k.startsWith("@")) return k;
       const name = k.slice(1);
       const again = scopes?.declaredAt(name, c);
-      if (again && again !== "?") return again;
+      // In Kotlin a declaration inside the lambda is nearer than the lambda's own parameter.
+      const bound = !scopes || again === LAMBDA_PARAMETER || (again === undefined && name === "it") ? lambdaArgument?.(name, c) : undefined;
+      if (bound) {
+        const { type, from: chain, ...rest } = bound;
+        const stated = type && (boundedType(type, bounds ?? new Map()) ?? type);
+        if (chain) from.push({ at: i, ...(stated ? { type: stated } : {}), from: chain, ...rest });
+        return stated && !chain ? typeKey(stated) : "?";
+      }
+      if (again && again !== "?" && again !== LAMBDA_PARAMETER) return again;
       const isParam = params.some((p) => p.name === name && !p.isReceiver);
       const kind = known.get(name) ?? k;
       // The name means a declaration of no stated type, one of a block the call is not in, or maybe a receiver's member.
@@ -500,8 +514,12 @@ export function typeVariableArgs(
       return kind;
     });
     if (unsure.length > 0) c.unsureArgs = unsure;
+    if (from.length > 0) c.argFrom = from;
   }
 }
+
+/** The key `KotlinArgumentScopes` records for an untyped lambda parameter, whose type what the lambda is handed says. */
+const LAMBDA_PARAMETER = "it";
 
 type Position = { row: number; column: number };
 
@@ -535,6 +553,7 @@ class KotlinArgumentScopes {
         }
         let scope = holder.parent;
         while (scope && !KOTLIN_SCOPES.has(scope.type)) scope = scope.parent;
+        if (holder.type === "lambda_parameters" && holder === n.parent) return this.add(n, this.keyOf(n, null) === "?" ? LAMBDA_PARAMETER : this.keyOf(n, null), holder.endPosition, scope);
         const eq = holder === n.parent && holder.type === "property_declaration" ? holder.children.findIndex((c) => c.type === "=") : -1;
         return this.add(n, this.keyOf(n, eq >= 0 ? holder.children[eq + 1] : null), holder.endPosition, scope);
       }

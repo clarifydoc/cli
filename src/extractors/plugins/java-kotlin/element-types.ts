@@ -3,6 +3,7 @@ import { callChainText } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { ELEMENT_HOP } from "../../shared/collection-element.js";
 import { classLiteralArgTypes } from "./di-expressions.js";
+import { declaratorDimensions } from "./declarator-dimensions.js";
 import type { CallInfo, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import {
   type ChainRules,
@@ -26,6 +27,12 @@ interface LambdaSource {
   /** The class literals handed to the call `from` starts with (`CallInfo.receiverFrom.argTypes`). */
   argTypes?: Array<string | null>;
 }
+
+/**
+ * What an argument that names a lambda's parameter is: the type the body or the lambda states, as written, or what the
+ * lambda is handed (`CallInfo.argFrom`; `type` is then that of the name `from` starts with); empty where nothing says.
+ */
+export type LambdaArgument = { type?: string } & Partial<Omit<NonNullable<CallInfo["argFrom"]>[number], "at">>;
 
 const set = (...names: string[]): ReadonlySet<string> => new Set(names);
 
@@ -192,6 +199,8 @@ const peeledOperator = (name: string, language: JkLang): boolean =>
   language === "java" ? REACTIVE_KEEPS.has(name) || JAVA_REACTIVE_PICKS.has(name) : REACTIVE_KEEPS.has(name) && !KOTLIN_NOT_PEELED.has(name);
 /** Reactor and `CompletableFuture` operators handing their function the error. */
 const ERROR_CALLBACKS = set("onErrorResume", "onErrorMap", "doOnError", "exceptionally");
+/** The library types declaring {@link ERROR_CALLBACKS}. */
+const ERROR_SOURCES = set("Mono", "Flux", "ParallelFlux", "CompletableFuture", "CompletionStage");
 /** Methods of the JDK and Reactor running their function with nothing. */
 const SUPPLIER_CALLBACKS = set("orElseGet", "orElseThrow", "defer", "fromSupplier", "fromCallable", "fromRunnable", "supplyAsync", "runAsync");
 /** Callbacks of `ChainRules.callbacks` handing their function more than its positions say (Reactor `handle((club, sink) -> …)`). */
@@ -207,6 +216,9 @@ const THROUGH_TYPE = /^(?:\w+\s*\.\s*)*[A-Z][A-Z\d_]*[a-z]\w*\s*(?:<[^:]*>)?\s*:
 const PAGES = set("Page", "Slice");
 const MAP_LIKE = set("map", "mapNotNull");
 const FLATMAP_LIKE = set("flatMap", "flatMapSequential", "concatMap", "flatMapMany", "switchMap", "flatMapIterable", "concatMapIterable");
+
+/** The Kotlin nodes a condition is put together from. */
+const CONDITION_PARTS = set("conjunction_expression", "disjunction_expression", "parenthesized_expression", "prefix_expression");
 
 const CLASS_NODES: ReadonlySet<string> = set("class_declaration", "enum_declaration", "object_declaration", "record_declaration", "interface_declaration");
 
@@ -379,6 +391,51 @@ export function outerFieldLocals(
   return out;
 }
 
+/** One name a lambda binds: its class, its type as `written`, and whether it is a `part` of a destructured parameter. */
+interface LambdaName {
+  name: string;
+  type: string | null;
+  written?: string;
+  part?: true;
+}
+
+type Place = [row: number, column: number];
+const notAfter = (a: Place, b: Place): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+const startOf = (n: Node): Place => [n.startPosition.row, n.startPosition.column];
+const endOf = (n: Node): Place => [n.endPosition.row, n.endPosition.column];
+
+/** Where a binding of a name holds. The extents of one name nest or are apart. */
+interface Extent {
+  from: Place;
+  to: Place;
+  /** The next extent of the name around this one. */
+  outer?: Extent;
+}
+
+/** Adds an extent of `name`; the extents of a name are added by where they start. */
+function addExtent<E extends Extent>(extents: Map<string, E[]>, name: string, extent: E): void {
+  const list = extents.get(name) ?? extents.set(name, []).get(name)!;
+  let outer: Extent | undefined = list[list.length - 1];
+  while (outer && !notAfter(extent.to, outer.to)) outer = outer.outer;
+  if (outer) extent.outer = outer;
+  list.push(extent);
+}
+
+/** The innermost extent of `name` around a place. */
+function extentAt<E extends Extent>(extents: ReadonlyMap<string, E[]>, name: string, at: Place): E | undefined {
+  const list = extents.get(name);
+  if (!list) return undefined;
+  let low = 0;
+  for (let high = list.length; low < high; ) {
+    const mid = (low + high) >> 1;
+    if (notAfter(list[mid]!.from, at)) low = mid + 1;
+    else high = mid;
+  }
+  let found: Extent | undefined = list[low - 1];
+  while (found && !notAfter(at, found.to)) found = found.outer;
+  return found as E | undefined;
+}
+
 export interface ElementFacts {
   /** Locals the body binds by an element type, a narrowing, a catch or a typed lambda parameter. */
   locals: LocalType[];
@@ -388,8 +445,31 @@ export interface ElementFacts {
   receiverFromOf?(call: CallInfo): NonNullable<CallInfo["receiverFrom"]> | null;
   /** What the call a method reference is an argument of hands it (`CallInfo.handed`); null for a call that is no reference. */
   handedOf?(call: CallInfo): NonNullable<CallInfo["handed"]> | null;
+  /** What `name` is as an argument of the call, where a lambda around the call binds it; undefined where none does. */
+  argumentOf?(name: string, call: CallInfo): LambdaArgument | undefined;
   /** The type an `is`/`instanceof` arm around the call gives its receiver name, null outside every arm. */
   narrowedOf?(call: CallInfo): string | null;
+}
+
+/** What a lambda binds a name to, over the lambda. */
+interface LambdaScope extends Extent {
+  type: string | null;
+  source?: LambdaSource;
+  handed: LambdaArgument;
+}
+
+/** The names a Java declaration's declarators bind, with the type of each as written. */
+const javaVariables = (declaration: Node): Array<[name: string | undefined, type: string | undefined]> => {
+  const type = declaration.childForFieldName("type")?.text;
+  return declaration.namedChildren.filter((c) => c.type === "variable_declarator")
+    .map((d) => [d.childForFieldName("name")?.text, type && type !== "var" ? `${type}${declaratorDimensions(d)}` : undefined]);
+};
+
+/** The names a Kotlin `val`, `var` or loop binds, with the type each is written with. */
+function kotlinVariables(declaration: Node): Array<[name: string | undefined, type: string | undefined]> {
+  const holder = declaration.namedChildren.find((c) => c.type === "variable_declaration" || c.type === "multi_variable_declaration");
+  const variables = holder?.type === "multi_variable_declaration" ? holder.namedChildren : holder ? [holder] : [];
+  return variables.map((v) => [v.namedChildren.find((c) => c.type === "simple_identifier")?.text, v.namedChildren.find((c) => c.type !== "simple_identifier")?.text]);
 }
 
 /**
@@ -473,8 +553,68 @@ export function jvmElementFacts(
   // when every receiver use of it sits inside such regions, all of one type.
   const narrowed = new Map<string, Array<{ type: string; region: { startIndex: number; endIndex: number }; from: [number, number]; to: [number, number] }>>();
 
-  const lambdaNames = (lambda: Node): Array<{ name: string; type: string | null }> => {
-    const out: Array<{ name: string; type: string | null }> = [];
+  /**
+   * By name a lambda binds, where a type test or cast of it holds and the type it is `written` with: the branch, arm or rest
+   * of the block a test guards. A test whose region is not read says from there on only that the type is no longer known.
+   */
+  const typeTests = new Map<string, Array<Extent & { written?: string }>>();
+  /** The tests read with the arm of the `when` they are the condition of, by their start. */
+  const readTests = new Set<number>();
+  const END: Place = [Infinity, 0];
+  const tested = (subject: Node | null | undefined, written: string | undefined, from: Place, to: Place): void => {
+    const scope = subject?.type === "simple_identifier" ? extentAt(lambdaScopes, subject.text, from) : undefined;
+    if (!scope || !notAfter(from, to)) return;
+    const name = subject!.text;
+    (typeTests.get(name) ?? typeTests.set(name, []).get(name)!).push({ from, to: notAfter(to, scope.to) ? to : scope.to, ...(written ? { written } : {}) });
+  };
+  /** Where a test in a condition of another shape may still hold: the `if` or `when` around it, and past it when a branch leaves the block. */
+  const testedUntil = (test: Node): Place => {
+    let cond = test;
+    while (cond.parent && CONDITION_PARTS.has(cond.parent.type)) cond = cond.parent;
+    if (cond.parent?.type === "when_condition") return cond.parent.parent?.parent ? endOf(cond.parent.parent.parent) : END;
+    if (cond.parent?.type !== "if_expression" || cond.parent.namedChildren.some((c) => c.type === "control_structure_body" && endsInJump(c))) return END;
+    return endOf(cond.parent);
+  };
+  /** Reads a Kotlin `x is Club`, `x !is Club` or `x as Club` that is no condition of a `when` arm. */
+  const readTypeTest = (n: Node): void => {
+    if (language !== "kotlin" || readTests.has(n.startIndex)) return;
+    const [subject, type] = n.namedChildren;
+    if (n.type === "as_expression") {
+      if (!n.children.some((c) => c.type === "as?")) tested(subject, undefined, endOf(n), END);
+      return;
+    }
+    // `x is Club && …` goes on where the test held, `x !is Club || …` where it failed: `x` is a `Club` in both.
+    const negated = n.children.some((c) => c.type === "!is");
+    let cond = n;
+    while (cond.parent?.type === (negated ? "disjunction_expression" : "conjunction_expression")) cond = cond.parent;
+    const branches = cond.parent?.type === "if_expression" ? cond.parent.namedChildren.filter((c) => c.type === "control_structure_body") : null;
+    if (!branches) tested(subject, undefined, endOf(n), testedUntil(n));
+    tested(subject, type?.text, endOf(n), endOf(cond));
+    const holds = branches?.[negated ? 1 : 0];
+    if (holds) tested(subject, type?.text, startOf(holds), endOf(holds));
+    // `if (x !is Club) return`: the rest of the block.
+    const fails = branches?.[negated ? 0 : 1];
+    if (fails && endsInJump(fails) && cond.parent!.parent) tested(subject, type?.text, endOf(cond.parent!), endOf(cond.parent!.parent));
+  };
+  /** Reads the type tests of one arm of a Kotlin `when`. */
+  const readArmTests = (entry: Node): void => {
+    const conditions = entry.namedChildren.filter((c) => c.type === "when_condition");
+    const subject = entry.parent?.namedChildren.find((c) => c.type === "when_subject")?.namedChildren[0];
+    const arm = entry.namedChildren.find((c) => c.type === "control_structure_body");
+    for (const condition of conditions) {
+      const test = condition.namedChildren.find((c) => c.type === (subject ? "type_test" : "check_expression"));
+      if (!test || !arm) continue;
+      const [first, second] = test.namedChildren;
+      const [name, type] = subject ? [subject, first] : [first, second];
+      if (!subject) readTests.add(test.startIndex);
+      // The arms after a `!is`, and what follows a `when` it leaves, are where the test failed.
+      if (test.children.some((c) => c.type === "!is")) tested(name, undefined, endOf(entry), entry.parent && !endsInJump(arm) ? endOf(entry.parent) : END);
+      else tested(name, conditions.length === 1 ? type?.text : undefined, startOf(arm), endOf(arm));
+    }
+  };
+
+  const lambdaNames = (lambda: Node): LambdaName[] => {
+    const out: LambdaName[] = [];
     if (language === "java") {
       const ps = lambda.childForFieldName("parameters");
       if (!ps) return out;
@@ -483,7 +623,7 @@ export function jvmElementFacts(
         if (p.type === "identifier") out.push({ name: p.text, type: null });
         else if (p.type === "formal_parameter") {
           const t = p.childForFieldName("type")?.text;
-          out.push({ name: p.childForFieldName("name")?.text ?? "", type: t && t !== "var" ? classOf(t) : null });
+          out.push({ name: p.childForFieldName("name")?.text ?? "", type: t && t !== "var" ? classOf(t) : null, ...(t && t !== "var" ? { written: t } : {}) });
         }
       }
       return out;
@@ -493,9 +633,9 @@ export function jvmElementFacts(
     for (const p of ps.namedChildren) {
       if (p.type === "variable_declaration") {
         const t = p.children.find((x) => x.type === "user_type" || x.type === "nullable_type")?.text;
-        out.push({ name: p.children.find((x) => x.type === "simple_identifier")?.text ?? "", type: t ? classOf(t) : null });
+        out.push({ name: p.children.find((x) => x.type === "simple_identifier")?.text ?? "", type: t ? classOf(t) : null, ...(t ? { written: t } : {}) });
       } else if (p.type === "multi_variable_declaration") {
-        for (const v of p.namedChildren) out.push({ name: v.children.find((x) => x.type === "simple_identifier")?.text ?? "", type: null });
+        for (const v of p.namedChildren) out.push({ name: v.children.find((x) => x.type === "simple_identifier")?.text ?? "", type: null, part: true });
       }
     }
     return out;
@@ -523,7 +663,7 @@ export function jvmElementFacts(
 
   // The names a lambda binds, over the lambda's own extent: a call inside it reads the lambda's binding of a name
   // (typed or not) — never the one another lambda gave `it`, and never the method-wide table's.
-  const lambdaScopes: Array<{ name: string; type: string | null; source?: LambdaSource; from: [number, number]; to: [number, number] }> = [];
+  const lambdaScopes = new Map<string, LambdaScope[]>();
   const bindLambda = (lambda: Node): void => {
     const names = lambdaNames(lambda);
     const callee = lambdaCallee(lambda);
@@ -555,16 +695,72 @@ export function jvmElementFacts(
       } else if (openHere) bindFrom(n.name, keptSource(callee!.node), null);
       else bind(n.name, type);
       if (n.name) {
-        lambdaScopes.push({
-          name: n.name,
+        addExtent(lambdaScopes, n.name, {
           type: (openHere || scoped) && !resolved ? null : type,
           ...(source ? { source } : {}),
-          from: [lambda.startPosition.row, lambda.startPosition.column],
-          to: [lambda.endPosition.row, lambda.endPosition.column],
+          handed: lambdaHanded(lambda, names, i),
+          from: startOf(lambda),
+          to: endOf(lambda),
         });
       }
     });
   };
+  /** What a declaration inside a lambda makes of the lambda's own name: a method, field or local of a class body written there. */
+  const redeclared = new Map<string, Array<Extent & { handed: LambdaArgument }>>();
+  const redeclare = (name: string | null | undefined, type: string | null | undefined, from: Place, within: Node | null | undefined): void => {
+    if (!name || !within || !extentAt(lambdaScopes, name, from)) return;
+    addExtent(redeclared, name, { handed: type && type !== "var" ? { type } : {}, from, to: endOf(within) });
+  };
+  /** Reads the names `n` declares over a region of its own; a Kotlin `val`, which counts from its end, is read by `redeclareProperty`. */
+  const readRedeclared = (n: Node): void => {
+    if (lambdaScopes.size === 0) return;
+    const java = language === "java";
+    switch (n.type) {
+      case "class_body":
+        for (const m of n.namedChildren) {
+          if (m.type === "property_declaration") for (const [name, type] of kotlinVariables(m)) redeclare(name, type, startOf(n), n);
+          else if (m.type === "field_declaration") for (const [name, type] of javaVariables(m)) redeclare(name, type, startOf(n), n);
+        }
+        break;
+      case "local_variable_declaration":
+        for (const [name, type] of javaVariables(n)) redeclare(name, type, startOf(n), n.parent);
+        break;
+      case "formal_parameter":
+      case "spread_parameter": {
+        const owner = n.parent?.parent;
+        if (!java || owner?.type === "lambda_expression") break;
+        const spread = n.type === "spread_parameter" ? n.namedChildren.find((c) => c.type === "variable_declarator") : null;
+        const type = spread ? null : n.childForFieldName("type")?.text;
+        redeclare((spread ?? n).childForFieldName("name")?.text, type ? `${type}${declaratorDimensions(n)}` : null, owner ? startOf(owner) : startOf(n), owner);
+        break;
+      }
+      case "parameter":
+        if (n.parent?.type === "function_value_parameters" && n.parent.parent) {
+          const type = n.namedChildren.find((c) => c.type !== "simple_identifier")?.text;
+          redeclare(n.namedChildren.find((c) => c.type === "simple_identifier")?.text, type, startOf(n.parent.parent), n.parent.parent);
+        }
+        break;
+      case "enhanced_for_statement":
+        redeclare(n.childForFieldName("name")?.text, n.childForFieldName("type")?.text, startOf(n), n);
+        break;
+      case "for_statement":
+        if (!java) for (const [name, type] of kotlinVariables(n)) redeclare(name, type, startOf(n), n);
+        break;
+      case "catch_formal_parameter":
+        redeclare(n.childForFieldName("name")?.text, n.namedChildren.find((c) => c.type === "catch_type")?.text, startOf(n), n.parent);
+        break;
+      case "resource":
+        redeclare(n.childForFieldName("name")?.text, n.childForFieldName("type")?.text, startOf(n), n.parent?.parent);
+        break;
+    }
+  };
+  const redeclareProperty = (n: Node): void => {
+    if (lambdaScopes.size > 0 && n.type === "property_declaration" && n.parent?.type !== "class_body") for (const [name, type] of kotlinVariables(n)) redeclare(name, type, endOf(n), n.parent);
+  };
+  /** Whether a receiver's error operator hands its function the error: a class of another name may declare one that hands on anything. */
+  const handsError = (receiver: ElementState | null): boolean => receiver?.kind !== "value" || ERROR_SOURCES.has(genericParts(receiver.type)?.name ?? receiver.type);
+  /** Fields written `this.name` where some lambda binds the name. */
+  const passedFields = new Set<string>();
   /** `CallInfo.handed` of each Java method reference, by its position. */
   const references = new Map<string, NonNullable<CallInfo["handed"]>>();
   /**
@@ -576,7 +772,7 @@ export function jvmElementFacts(
     const callee = lambdaCallee(ref);
     if (!callee) return {};
     const { method: by, receiver, node } = callee;
-    if (ERROR_CALLBACKS.has(by)) return { by, count: 1, type: "Throwable" };
+    if (ERROR_CALLBACKS.has(by)) return { by, count: 1, ...(handsError(chainState(receiver, rootState, rules)) ? { type: "Throwable" } : {}) };
     if (SUPPLIER_CALLBACKS.has(by)) return { by, count: 0 };
     const positions = UNCOUNTED_CALLBACKS.has(by) ? undefined : rules.callbacks.get(by);
     if (!positions) return {};
@@ -602,17 +798,87 @@ export function jvmElementFacts(
     const from = elementSource(keptSource(node)) ?? (isName(keptSource(node)) ? keptSource(node).text : null);
     return { by, count, ...unread, ...(from ? { from, element: true as const } : {}) };
   };
-  /** The innermost lambda scope around a call that binds `name`; undefined when no lambda binds it there. */
-  const scopeAt = (name: string, call: CallInfo): (typeof lambdaScopes)[number] | undefined => {
-    if (lambdaScopes.length === 0 || call.column === undefined) return undefined;
-    const at: [number, number] = [call.line - 1, call.column];
-    const before = (a: [number, number], b: [number, number]) => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
-    let best: (typeof lambdaScopes)[number] | undefined;
-    for (const sc of lambdaScopes) {
-      if (sc.name !== name || !before(sc.from, at) || !before(at, sc.to)) continue;
-      if (!best || (before(best.from, sc.from) && before(sc.to, best.to))) best = sc;
+  /**
+   * What the parameter `names[i]` of a lambda is, as an argument its body passes on: the type it is written with, else
+   * what a method reference in the lambda's place is handed (`handedTo`). A receiver headed by a parameter of a lambda
+   * around this one (`groups.forEach(g -> g.forEach(e -> toRow(e)))`) is read through what that parameter is.
+   */
+  const lambdaHanded = (lambda: Node, names: readonly LambdaName[], i: number): LambdaArgument => {
+    const { written, part } = names[i]!;
+    if (written) return { type: written };
+    const callee = lambdaCallee(lambda);
+    if (part || !callee) return {};
+    const { method: by, receiver, node } = callee;
+    const at = { line: lambda.startPosition.row + 1, column: lambda.startPosition.column };
+    const outerOf = (name: string): LambdaArgument | undefined => argumentAt(name, at);
+    const stateOf = (name: string): ElementState | undefined => {
+      const outer = outerOf(name);
+      return outer ? (outer.from ? undefined : stateOfType(outer.type, rules) ?? undefined) : rootState(name);
+    };
+    const scoped = rules.valueCallbacks.has(by);
+    const state = chainState(receiver, stateOf, rules) ?? (scoped ? null : chainState(codeText(keptSource(node)), stateOf, rules));
+    const positions = scoped ? [0] : UNCOUNTED_CALLBACKS.has(by) ? undefined : rules.callbacks.get(by);
+    if (state?.kind === "map" && !scoped) return names.length === 2 && rules.mapCallbacks.has(by) ? stated(i === 0 ? state.key : state.elem) : {};
+    if (ERROR_CALLBACKS.has(by)) return i === 0 && handsError(state) ? { type: "Throwable" } : {};
+    if (!positions?.includes(i)) return names.length === 2 && i < 2 && PAIRED_CALLBACKS.has(by) ? pairHanded(node, i) : {};
+    if (scoped) {
+      if (state) return state.kind === "value" ? stated(state.type) : {};
+      const path = elementSource(node);
+      const source = valueSourceOf(node) ?? (path ? { from: path, element: false } : null);
+      return source ? throughOuter(source, outerOf) : {};
     }
-    return best;
+    if (names.length === 2 && PAIRED_CALLBACKS.has(by) && state?.kind !== "coll") return pairHanded(node, i);
+    if (state?.kind === "coll" || state?.kind === "optional") return stated(state.elemState ? undefined : state.elem);
+    const page = state?.kind === "value" ? javaHandedArguments(state.type) : null;
+    if (page?.length === 1) return stated(page[0]);
+    const kept = keptSource(node);
+    const head = isName(kept) ? kept.text : null;
+    // The elements of what the outer lambda is handed, or of what a call on it returns.
+    if (head && outerOf(head)) return throughOuter({ from: head, element: true }, outerOf);
+    const root = /^[A-Za-z_$][\w$]*/.exec(receiver.trim())?.[0];
+    if (!head && root && outerOf(root)) {
+      const from = elementSource(kept);
+      const source = elementSourceOf(node) ?? (from ? { from, element: true } : null);
+      return source ? throughOuter(source, outerOf) : {};
+    }
+    const { type, from, element, argTypes } = handedTo(lambda);
+    if (type) return stated(type);
+    return from ? throughOuter({ from, element: !!element, ...(argTypes ? { argTypes } : {}) }, outerOf) : {};
+  };
+  const stated = (type: string | undefined): LambdaArgument => (type ? { type } : {});
+  /** One of the two arguments an operator of a type the body does not state hands on (`league.byName().forEach((name, club) -> …)`): a map's key or value. */
+  const pairHanded = (node: Node, nth: number): LambdaArgument => {
+    const from = elementSource(node) ?? (isName(node) ? node.text : null);
+    const head = from ? /^(?:this\.)?([A-Za-z_$][\w$]*)/.exec(from)?.[1] : undefined;
+    return from && head && !lambdaBound().has(head) ? { from, element: true, nth } : {};
+  };
+  /** A source headed by a name an outer lambda binds, spelled on what that lambda is handed; nothing where that is not known. */
+  const throughOuter = (source: LambdaSource, outerOf: (name: string) => LambdaArgument | undefined): LambdaArgument => {
+    const { from, element, argTypes } = source;
+    const facts = { ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) };
+    const head = /^[A-Za-z_$][\w$]*/.exec(from)?.[0];
+    const outer = head ? outerOf(head) : undefined;
+    if (!head || !outer) return head && lambdaBound().has(head) ? {} : { from, ...facts };
+    if (outer.nth !== undefined || argTypes) return {};
+    if (!outer.from) return outer.type ? { type: outer.type, from, ...facts } : {};
+    const base = outer.element ? `${outer.from}.${ELEMENT_HOP}()` : outer.from;
+    return { ...(outer.type ? { type: outer.type } : {}), from: `${base}${from.slice(head.length)}`, ...facts, ...(outer.argTypes ? { argTypes: outer.argTypes } : {}) };
+  };
+  /** The innermost lambda scope around a call that binds `name`; undefined when no lambda binds it there. */
+  const scopeAt = (name: string, call: Pick<CallInfo, "line" | "column">): LambdaScope | undefined =>
+    call.column === undefined ? undefined : extentAt(lambdaScopes, name, [call.line - 1, call.column]);
+  /** What `name` is at a call where a lambda around it binds the name: what a nearer declaration or type test makes of it, else what the lambda is handed. */
+  const argumentAt = (name: string, call: Pick<CallInfo, "line" | "column">): LambdaArgument | undefined => {
+    const scope = scopeAt(name, call);
+    if (!scope) return undefined;
+    const at: Place = [call.line - 1, call.column!];
+    const nearer = extentAt(redeclared, name, at);
+    const bound = nearer && notAfter(scope.from, nearer.from) ? nearer : scope;
+    let test: (Extent & { written?: string }) | undefined;
+    for (const t of typeTests.get(name) ?? []) {
+      if (notAfter(bound.from, t.from) && notAfter(t.from, at) && notAfter(at, t.to) && (!test || notAfter(test.from, t.from))) test = t;
+    }
+    return test ? (test.written ? { type: test.written } : {}) : bound.handed;
   };
   /** The type the innermost lambda around a call gives `name`; undefined when no lambda binds it there. */
   const scopedType = (name: string, call: CallInfo): string | null | undefined => {
@@ -845,6 +1111,7 @@ export function jvmElementFacts(
   };
 
   const visit = (n: Node): void => {
+    readRedeclared(n);
     switch (n.type) {
       case "local_variable_declaration": {
         const type = n.childForFieldName("type")?.text;
@@ -875,6 +1142,12 @@ export function jvmElementFacts(
       case "method_reference":
         references.set(`${n.startPosition.row + 1}:${n.startPosition.column}`, { ...handedTo(n), ...(THROUGH_TYPE.test(codeText(n)) ? { throughType: true as const } : {}) });
         break;
+      case "field_access": {
+        // `this.grade` handed on states its name alone (`javaArgKind`), which a lambda's `grade` around it is not.
+        const field = n.childForFieldName("object")?.type === "this" ? n.childForFieldName("field")?.text : undefined;
+        if (field && lambdaScopes.has(field)) passedFields.add(field);
+        break;
+      }
       case "instanceof_expression": {
         const named = n.namedChildren;
         if (named.length === 3) bind(named[2]!.text, classOf(named[1]!.text));
@@ -948,7 +1221,11 @@ export function jvmElementFacts(
         bind(name, type ? classOf(type) : null);
         break;
       }
+      case "as_expression":
+        readTypeTest(n);
+        break;
       case "check_expression": {
+        readTypeTest(n);
         if (language !== "kotlin" || n.children.some((c) => c.type === "!is")) break;
         const subject = n.namedChildren[0];
         const type = n.namedChildren.find((c) => c.type === "user_type")?.text;
@@ -993,6 +1270,7 @@ export function jvmElementFacts(
       }
       case "when_entry": {
         if (language !== "kotlin") break;
+        readArmTests(n);
         const condition = n.namedChildren.find((c) => c.type === "when_condition");
         const whenSubject = n.parent?.namedChildren.find((c) => c.type === "when_subject")?.namedChildren[0];
         // A subject-less `when { x is Club -> … }`: the entry's own condition is the test and names the subject.
@@ -1012,6 +1290,7 @@ export function jvmElementFacts(
       }
     }
     for (const c of n.children) visit(c);
+    redeclareProperty(n);
   };
   visit(body);
   // A name bound to different entry types, or to anything else too, is no entry at a call that cannot say which.
@@ -1087,8 +1366,12 @@ export function jvmElementFacts(
     if (!split || !/^[A-Za-z_$][\w$]*$/.test(split.receiver) || scopedType(split.receiver, call) !== undefined) return null;
     return narrowedAt(split.receiver, call);
   };
+  const argumentOf = (name: string, call: CallInfo): LambdaArgument | undefined => {
+    const handed = argumentAt(name, call);
+    return handed && passedFields.has(name) ? {} : handed;
+  };
   const handedOf = (call: CallInfo): NonNullable<CallInfo["handed"]> | null => (call.argCount === undefined ? references.get(`${call.line}:${call.column}`) ?? null : null);
-  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
+  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, ...(lambdaScopes.size > 0 ? { argumentOf } : {}), ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
 }
 
 /** A Kotlin branch body that always leaves the block: its last statement is a `return`, `throw`, `break` or `continue`. */

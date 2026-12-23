@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadScalaReader } from "./tree-sitter.js";
-import { scalaOverloadTypeKey, scalaResultNeverApplied, scalaResultTakes } from "./arg-kinds.js";
+import { scalaHandedArguments, scalaOverloadTypeKey, scalaResultNeverApplied, scalaResultTakes } from "./arg-kinds.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { awaitedType } from "../../shared/awaited-type.js";
 import type { ParsedStructure } from "../../../types/language-plugin.js";
@@ -144,5 +144,55 @@ describe("awaitedType with bracketed type arguments", () => {
     expect(awaitedType("Future[Map[String, Club]]", ["Future"])).toBe("Map[String, Club]");
     expect(awaitedType("Option[Club]", ["Future"])).toBe("Option[Club]");
     expect(awaitedType("Task<Club[]>", ["Task"])).toBe("Club[]");
+  });
+});
+
+describe("Scala arguments a lambda or a case clause binds", () => {
+  const passed = (body: string) => callsOf(body).filter((c) => c.name.endsWith("row")).map((c) => ({ kinds: c.argKinds, from: c.argFrom, rebound: c.reboundArgs }));
+
+  it("states the type written beside the name, one row per case", () => {
+    expect(passed(`    entry match {
+      case p: Player => row(p)
+      case r: league.Referee => row(r)
+      case Some(c: Club) => row(c)
+    }
+    each((g: Goal) => row(g))`)).toEqual([
+      { kinds: ["?"], from: [{ at: 0, type: "Player" }] },
+      { kinds: ["?"], from: [{ at: 0, type: "league.Referee" }] },
+      { kinds: ["?"], from: [{ at: 0, type: "Club" }] },
+      { kinds: ["?"], from: [{ at: 0, type: "Goal" }] },
+    ]);
+  });
+
+  it("states what an operator of the receiver hands the one parameter", () => {
+    expect(passed(`    store.captain(id).map(p => row(p))`)).toEqual([{ kinds: ["?"], from: [{ at: 0, from: "store.captain()", element: true }] }]);
+    expect(passed(`    squad.foreach { p =>
+      row(p)
+    }`)).toEqual([{ kinds: ["?"], from: [{ at: 0, from: "squad", element: true }] }]);
+  });
+
+  it("keeps the argument unknown for a pattern, a second parameter, another method and a receiver a lambda binds", () => {
+    for (const body of [
+      `    squad.map { case (a, p) => row(p) }`,
+      `    squad.foldLeft(0)((a, p) => row(p))`,
+      `    squad.use(p => row(p))`,
+      `    clubs.map(squad => squad.map(p => row(p)))`,
+      `    each { case p: { def name: String } => row(p) }`,
+    ]) expect(passed(body)).toEqual([{ kinds: ["@p"], rebound: [0] }]);
+  });
+
+  it("leaves a name bound again inside the lambda to that binding", () => {
+    expect(passed(`    squad.map { p =>
+      val p = referee()
+      row(p)
+    }`)).toEqual([{ kinds: ["@p"] }]);
+  });
+
+  it("states what a library type's operators hand on", () => {
+    expect(scalaHandedArguments("Option[Club]")).toEqual(["Club"]);
+    expect(scalaHandedArguments("Either[Throwable, List[Club]]")).toEqual(["List[Club]"]);
+    expect(scalaHandedArguments("fs2.Stream[IO, Club]")).toEqual(["Club"]);
+    expect(scalaHandedArguments("F[Club]")).toEqual(["Club"]);
+    for (const type of ["Map[String, Club]", "Box[Club]", "Club", "Option"]) expect(scalaHandedArguments(type)).toBeNull();
   });
 });

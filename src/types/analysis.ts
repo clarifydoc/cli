@@ -1779,6 +1779,14 @@ export interface CallInfo {
    */
   receiverFrom?: { from: string; element?: true; argTypes?: Array<string | null> };
   /**
+   * What types an argument that names what a lambda or a `case` clause around the call binds (`entries.map(entry ->
+   * toRow(entry))`), one entry per argument `argKinds` leaves `?`: `at` is the argument's position, `type` the type written
+   * beside the name, `from`, `element` and `argTypes` are as on `receiverFrom`; with both, `type` is that of the value `from`
+   * starts with (`club.cars()` in a lambda handed a `Club`). `nth` where the lambda takes both arguments
+   * of an operator that hands on two (a map's key and value): which one the name is.
+   */
+  argFrom?: Array<{ at: number; type?: string; from?: string; element?: true; nth?: number; argTypes?: Array<string | null> }>;
+  /**
    * On a method reference or method group (`clubs.map(this::toDto)`, `clubs.Select(ToDto)`), which writes no arguments: what
    * the call it is an argument of runs it with, so the linker can choose between overloads. `by` is that call's method,
    * `count` how many arguments it hands over. Each argument is of `type`, as written, or of the type `from` declares, spelled

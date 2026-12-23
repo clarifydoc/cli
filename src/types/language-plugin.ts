@@ -1404,10 +1404,16 @@ export interface CallExtractionHooks {
    * (`ConnectionIO[Club]` mapped is `ConnectionIO[_]`, `OptionT[F, Club].value` is `F[_]`): `type` as declared, `member` the
    * bare name. The overload pass asks it for an argument whose chain ends in the library, never for a type of the project.
    * `handed` is what the lambda the member is handed returns, where the chain states it (`ids.traverse(=>RClub.remove())`);
-   * `type` is then empty when the receiver's is unknown and no class of the project declares the member.
+   * `type` is then empty when the receiver's is unknown and no class of the project declares the member. It is empty, with no
+   * `handed`, for a call nothing else types: only a member every value has with one result (Java `toString()`) answers that.
    * Null (or unset) where the result is not known: the argument then stays unknown.
    */
   libraryMemberResult?(type: string, member: string, handed?: string): string | null;
+  /**
+   * What a static method of a library class returns, as a declared type (Java `Path.of(name)` is a `Path`), for an argument
+   * written so. Asked only for a capitalized name the project declares no class of. Null where not known.
+   */
+  libraryStaticResult?(owner: string, member: string): string | null;
   /**
    * An argument list may be handed to what a call or a getter read returns (Scala `rows(m)(0)`, `guard { … }` on
    * `def guard: Guard`): `member` is the method a class declares for it (`apply`), `never(type)` whether a declared type no

@@ -513,6 +513,9 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   /** By dedupe key, the row of a reference written without arguments, where the plugin says what references are handed. */
   const references = hooks.handedArguments ? new Map<string, CallInfo>() : null;
   const repeated: RepeatedReference[] = [];
+  /** By dedupe key, the row of a call handing on a variable, whose type may differ from call to call. */
+  const variableCalls = references ? new Map<string, CallInfo>() : null;
+  const repeatedCalls: RepeatedReference[] = [];
   for (const c of candidates) {
     // A name handed on that the scope binds (a parameter, a local, `props` in `props.onSave`)
     // is a value, never the project function of that name.
@@ -545,6 +548,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (seen.has(seenKey) || seen.has(site)) {
       const first = seen.has(site) ? undefined : references?.get(seenKey);
       if (first) repeated.push({ first, line: c.line, column: c.column });
+      const call = seen.has(site) ? undefined : variableCalls?.get(seenKey);
+      if (call) repeatedCalls.push({ first: call, line: c.line, column: c.column });
       continue;
     }
     seen.add(site);
@@ -586,6 +591,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     }
     seen.add(seenKey);
     results.push(call);
+    if (variableCalls && c.argKinds?.some((k) => k.startsWith("@"))) variableCalls.set(seenKey, call);
     if (references && call.argCount === undefined && (!c.passed || c.passed === "argument")) references.set(seenKey, call);
   }
   if (held.length > 0) HELD_NOISE_CALLS.set(results, held);
@@ -594,6 +600,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   const invoked = new Set(results.filter((r) => !r.passed && !r.read).map((r) => r.name));
   const redundant = (r: CallInfo) => ((!!r.passed && r.passed !== "property") || r.read === true) && invoked.has(r.name);
   const kept = results.some(redundant) ? results.filter((r) => !redundant(r)) : results;
+  if (repeatedCalls.length > 0) REPEATED_CALLS.set(kept, repeatedCalls.filter((r) => kept.includes(r.first)));
   if (repeated.length > 0) REPEATED_REFERENCES.set(kept, repeated.filter((r) => kept.includes(r.first)));
   if (kept === results) return results;
   // Held noise calls are re-inserted at their recorded positions; keep those valid.
@@ -631,6 +638,37 @@ const HELD_NOISE_CALLS = new WeakMap<CallInfo[], HeldCall[]>();
 interface RepeatedReference { first: CallInfo; line: number; column: number }
 const REPEATED_REFERENCES = new WeakMap<CallInfo[], RepeatedReference[]>();
 
+/** Later calls passing the same variables as the call `first` they are folded into (`cars.forEach(v -> wash(v))` after `vans.forEach(v -> wash(v))`). */
+const REPEATED_CALLS = new WeakMap<CallInfo[], RepeatedReference[]>();
+
+/**
+ * Give a call folded into an earlier one of the same name and argument kinds a row of its own, at its place among the calls,
+ * where the variables it passes are something else there (`passes` differs: a lambda's parameter of the same name in another
+ * lambda), so each is linked to its own overload. One row per different thing passed.
+ */
+export function splitRepeatedCalls(calls: CallInfo[], passes: (call: CallInfo) => string): void {
+  const stated = new Map<CallInfo, Set<string>>();
+  for (const { first, line, column } of REPEATED_CALLS.get(calls) ?? []) {
+    const known = stated.get(first) ?? stated.set(first, new Set([passes(first)])).get(first)!;
+    const call: CallInfo = { ...first, line, column };
+    const key = passes(call);
+    if (known.has(key)) continue;
+    known.add(key);
+    insertRepeated(calls, first, call);
+  }
+  REPEATED_CALLS.delete(calls);
+}
+
+/** Put `call`, a later use of what `first` states, at its place among `calls`. */
+function insertRepeated(calls: CallInfo[], first: CallInfo, call: CallInfo): void {
+  const after = (c: CallInfo): boolean => c.line > call.line || (c.line === call.line && (c.column ?? 0) > (call.column ?? 0));
+  const from = calls.indexOf(first);
+  const later = calls.findIndex((c, i) => i > from && after(c));
+  const at = later < 0 ? calls.length : later;
+  for (const h of HELD_NOISE_CALLS.get(calls) ?? []) if (h.index > at || (h.index === at && after(h.call))) h.index++;
+  calls.splice(at, 0, call);
+}
+
 /** Where a name of `calls` is handed on again after the use its row stands for (recorded for a plugin with `handedArguments`). */
 export function repeatedReferencesOf(calls: CallInfo[]): ReadonlyArray<{ line: number; column: number }> {
   return REPEATED_REFERENCES.get(calls) ?? [];
@@ -657,12 +695,7 @@ export function stateHanded(calls: CallInfo[], handedOf: (call: CallInfo) => Cal
     if (known.has(key)) continue;
     known.add(key);
     call.handed = handed;
-    const after = (c: CallInfo): boolean => c.line > line || (c.line === line && (c.column ?? 0) > column);
-    const from = calls.indexOf(first);
-    const later = calls.findIndex((c, i) => i > from && after(c));
-    const at = later < 0 ? calls.length : later;
-    for (const h of HELD_NOISE_CALLS.get(calls) ?? []) if (h.index > at || (h.index === at && after(h.call))) h.index++;
-    calls.splice(at, 0, call);
+    insertRepeated(calls, first, call);
   }
   REPEATED_REFERENCES.delete(calls);
 }

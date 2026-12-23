@@ -6,6 +6,7 @@ import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { javaHandedArguments } from "./element-types.js";
+import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "./jdk-types.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
 import { javaArgKinds, javaOverloadTypeKey, javaRefusesArgument, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
@@ -250,7 +251,9 @@ export const javaCallHooks: CallExtractionHooks = {
   handedArguments: javaHandedArguments,
   valueSupertypes: javaValueSupertypes,
   refusesArgument: javaRefusesArgument,
-  libraryAncestors: jvmLibraryAncestors,
+  libraryAncestors: javaLibraryAncestors,
+  libraryMemberResult: javaLibraryMemberResult,
+  libraryStaticResult: javaLibraryStaticResult,
   resultTypeHint: javaResultTypeHint,
   argsOf: javaQueryNameArgs,
   // Where each argument comes from: a parameter, a request value, a literal.

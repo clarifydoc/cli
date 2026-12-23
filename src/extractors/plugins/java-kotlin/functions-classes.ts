@@ -13,7 +13,7 @@ import {
   extractAnnotations as sharedExtractAnnotations,
   getNameFromNode,
 } from "../../shared/node-helpers.js";
-import { callChainText, extractCalls, stateHanded } from "../../shared/call-graph.js";
+import { callChainText, extractCalls, splitRepeatedCalls, stateHanded } from "../../shared/call-graph.js";
 import { ownerTypePath, simpleTypeName } from "../../shared/type-parser.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from "./di-annotations.js";
@@ -775,6 +775,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       calls.unshift(...argCalls, delegation);
     }
     if (elements?.handedOf) stateHanded(calls, elements.handedOf);
+    const argumentOf = elements?.argumentOf;
+    if (argumentOf) splitRepeatedCalls(calls, (call) => JSON.stringify(call.argKinds?.map((k) => (k.startsWith("@") ? argumentOf(k.slice(1), call) ?? null : null))));
     for (const call of calls) {
       const literals = chainClassLiterals(call.name);
       if (literals) call.chainArgTypes = literals;
@@ -791,7 +793,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     }
     localTypes.push(...outerFieldLocals(node, language, params, localTypes, calls));
     if (language === "kotlin") calls.push(...kotlinInvokeCalls(node, params, localTypes, calls));
-    typeVariableArgs(calls, params, body, language);
+    typeVariableArgs(calls, params, body, language, elements?.argumentOf, typeBounds);
     const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library, delegationNode && delegation ? { node: delegationNode, call: delegation } : null);
     const effects = jvmMemberEffects(node, body, language, params, localTypes.filter((l) => l.type).map((l) => l.name));
     const typeParams = typeParameterNamesField(node);

@@ -2577,7 +2577,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /** The site of each counted call row (filled with `sitesOf`): calls of one function that pass alike share one. */
   const siteOfCall = new Map<CallInfo, Site>();
   /** Whether two calls of one name on a line pass the same: what they pass chooses one overload for both. */
-  const passesAlike = (x: CallInfo, y: CallInfo): boolean => x.argCount === y.argCount && x.argLists === y.argLists && x.passesContext === y.passesContext && x.argKinds?.join() === y.argKinds?.join() && x.reboundArgs?.join() === y.reboundArgs?.join() && x.templateArgs?.join() === y.templateArgs?.join()
+  const passesAlike = (x: CallInfo, y: CallInfo): boolean => x.argCount === y.argCount && x.argLists === y.argLists && x.passesContext === y.passesContext && x.argKinds?.join() === y.argKinds?.join() && JSON.stringify(x.argFrom) === JSON.stringify(y.argFrom) && x.reboundArgs?.join() === y.reboundArgs?.join() && x.templateArgs?.join() === y.templateArgs?.join()
     && x.argLabels?.join() === y.argLabels?.join() && x.trailingClosure === y.trailingClosure;
   /** Every call row of the functions read so far (filled with `sitesOf`). */
   const callRows = new Set<CallInfo>();
@@ -2858,6 +2858,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (site.call.reboundArgs?.includes(i)) return "?";
       if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
       if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
+      // What a lambda or a pattern around the call binds.
+      const from = k === "?" && ctx ? site.call.argFrom?.find((a) => a.at === i) : undefined;
+      if (from) {
+        const type = lambdaArgumentType(from, site, typed, ctx!);
+        return type ? keyIn(typeKey, type.file, type.type, ranked, site.fn) : "?";
+      }
       if (!k.startsWith("@")) return k;
       const declared = variableKind(k.slice(1), site, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file), true);
       let initialized = declared === "?" && ctx ? initializedKind(k.slice(1), site, typed, ctx, keyOf, !!site.typing) : declared;
@@ -4199,8 +4205,19 @@ function argumentChainKind(
   });
 }
 
-/** The declared type of an argument chain, as written, with the file it is written in; never a type parameter (`argumentChainKind`). */
+/**
+ * The declared type of an argument chain, as written, with the file it is written in; never a type parameter
+ * (`argumentChainKind`). A call nothing declares a result for has the one the plugin states of a member every value has.
+ */
 function argumentType(chain: readonly ChainSegment[], site: ArgumentSite, analysis: FileAnalysis, link: SymbolLink, ctx: LinkContext, depth: number): DeclaredType | null {
+  const declared = declaredArgumentType(chain, site, analysis, link, ctx, depth);
+  const last = chain[chain.length - 1];
+  if (declared || !last?.call || last.ctor || last.name === ELEMENT_HOP) return declared;
+  const type = pluginFor(analysis.language)?.calls?.libraryMemberResult?.("", last.name);
+  return type ? { type, file: link.sourceFile } : null;
+}
+
+function declaredArgumentType(chain: readonly ChainSegment[], site: ArgumentSite, analysis: FileAnalysis, link: SymbolLink, ctx: LinkContext, depth: number): DeclaredType | null {
   if (chain.length === 0 || depth > MAX_ARGUMENT_HOPS || chain.some((s) => s.ctor || s.index)) return null;
   const last = chain[chain.length - 1]!;
   const head = chain[0]!;
@@ -4212,6 +4229,10 @@ function argumentType(chain: readonly ChainSegment[], site: ArgumentSite, analys
   if (known && !declaredTypeParameter(ctx, known.file, known.type)) return known;
   if (chain.length === 1) return null;
   const owner = argumentType(chain.slice(0, -1), site, analysis, link, ctx, depth + 1);
+  if (!owner && chain.length === 2 && last.call && !head.call && /^[A-Z]/.test(head.name) && !ctx.classFiles.has(head.name)) {
+    const type = pluginFor(analysis.language)?.calls?.libraryStaticResult?.(head.name, last.name);
+    if (type) return { type, file: link.sourceFile };
+  }
   // What a lambda handed to the member returns, where the plugin states it (`ids.traverse(=>RClub.remove())`).
   const lambda = last.call && last.args?.startsWith("=>") ? receiverChainOf(`${last.args.slice(2)}.x`, analysis.language) : null;
   if (!lambda) return owner ? memberDeclaredType(owner, last, ctx) : null;
@@ -4221,15 +4242,26 @@ function argumentType(chain: readonly ChainSegment[], site: ArgumentSite, analys
   return type ? { type, file: handed!.file } : null;
 }
 
-/**
- * The types of what a method reference is handed (`CallInfo.handed`), as written, with the file each is written in: the type
- * the plugin states, else what the `from` chain declares, or what that type's operators hand on (`calls.handedArguments`). One
- * entry stands for every argument; several are one each, null for one nothing says. Null where nothing declares any.
- */
+/** The types of what a method reference is handed (`CallInfo.handed`). */
 function referenceArgumentTypes(site: ArgumentSite, link: SymbolLink, ctx: LinkContext): Array<DeclaredType | null> | null {
+  return site.call.handed ? handedTypes(site.call.handed, site, link, ctx) : null;
+}
+
+/** The type of an argument a lambda or a pattern around the call binds (`CallInfo.argFrom`). */
+function lambdaArgumentType(from: NonNullable<CallInfo["argFrom"]>[number], site: ArgumentSite, link: SymbolLink, ctx: LinkContext): DeclaredType | null {
+  const types = handedTypes(from, site, link, ctx);
+  // An operator handing on two arguments has a type for each; one entry is the type of the one argument it hands on.
+  return (from.nth === undefined ? types?.length === 1 && types[0] : types && types.length > 1 && types[from.nth]) || null;
+}
+
+/**
+ * The types of what a reference or a lambda is handed, as written, with the file each is written in: the type the plugin
+ * states, else what the `from` chain declares, or what that type's operators hand on (`calls.handedArguments`). One entry
+ * stands for every argument; several are one each, null for one nothing says. Null where nothing declares any.
+ */
+function handedTypes(handed: NonNullable<CallInfo["handed"]>, site: ArgumentSite, link: SymbolLink, ctx: LinkContext): Array<DeclaredType | null> | null {
   const analysis = ctx.analysisAt.get(link.sourceFile);
-  const handed = site.call.handed;
-  if (!analysis || !handed) return null;
+  if (!analysis) return null;
   const language = analysis.language as Language;
   const typed = (type: string, file: string): DeclaredType | null =>
     type && !DYNAMIC_TYPES.has(type) && !WILDCARD_TYPE.test(type.trim()) && !declaredTypeParameter(ctx, file, type) ? { type, file } : null;
@@ -4237,8 +4269,9 @@ function referenceArgumentTypes(site: ArgumentSite, link: SymbolLink, ctx: LinkC
     const one = typed(type, file);
     return one && [one];
   };
-  if (handed.type) return known(handed.type, link.sourceFile);
   const from = handed.from;
+  if (handed.type && from) return headedTypes({ type: handed.type, file: link.sourceFile }, from, handed.element === true, language, ctx)?.map((t) => typed(t.type, t.file)) ?? null;
+  if (handed.type) return known(handed.type, link.sourceFile);
   if (!from) return null;
   return atCallSite(ctx, link, site.call, () => {
     const chain = handed.argTypes || handed.awaited ? null : receiverChainOf(`${from}.x`, language);
@@ -4254,6 +4287,29 @@ function referenceArgumentTypes(site: ArgumentSite, link: SymbolLink, ctx: LinkC
       }, 0);
     return point?.typeName && point.typeFile ? known(point.typeName, point.typeFile) : null;
   });
+}
+
+/**
+ * What a chain declares whose first name is a value of the type `head` (`club.cars()` in a lambda handed a `Club`), or with
+ * `element` what that type's operators hand on. Null where a step is not declared.
+ */
+function headedTypes(head: DeclaredType, from: string, element: boolean, language: Language, ctx: LinkContext): DeclaredType[] | null {
+  const chain = receiverChainOf(`${from}.x`, language);
+  if (!chain || chain.length > MAX_RECEIVER_CHAIN + 1) return null;
+  const elementIn = (of: DeclaredType): DeclaredType | null => {
+    const held = declaredElementIn(ctx, (ctx.languageOf.get(of.file) ?? language) as Language, of.type, of.file);
+    return held && { type: held.element, file: held.file };
+  };
+  const rest = chain.slice(1);
+  let at: DeclaredType | null = head;
+  for (const step of rest) at = at && (isElementHop(step) ? (step.args?.trim() ? null : elementIn(at)) : memberDeclaredType(at, step, ctx));
+  if (at && !element) return [at];
+  const args = at ? pluginFor(language)?.calls?.handedArguments?.(at.type) : null;
+  if (at && args) return args.map((type) => ({ type, file: at.file }));
+  const held = at && elementIn(at);
+  if (held) return [held];
+  const point = walkChain(ctx, returnedPoint(ctx, head.type, head.file, { typeName: "", typeFile: null, consumer: "" }), element ? [...rest, { name: ELEMENT_HOP, call: true }] : rest, false, undefined, language);
+  return point?.typeName && point.typeFile ? [{ type: point.typeName, file: point.typeFile }] : null;
 }
 
 /** Whether a class of the project declares a method of the name, one of an instance built in place (`FunctionInfo.localTo`) aside. */
@@ -4296,9 +4352,10 @@ function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: Link
   const point = projectPoint(owner, ctx);
   if (!point) {
     const type = pluginFor((ctx.languageOf.get(owner.file) ?? "") as Language)?.calls?.libraryMemberResult?.(owner.type, member.name);
-    return type ? { type, file: owner.file } : null;
+    // The element of a `List<T>` is what `T` stands for, which its name does not say.
+    return type && !declaredTypeParameter(ctx, owner.file, type) ? { type, file: owner.file } : null;
   }
-  const declared: DeclaredType | null = member.call ? methodDeclaredReturn(ctx, point, member.name) : fieldDeclaredType(ctx, point, member.name) ?? getterDeclaredReturn(ctx, point, member.name);
+  const declared: DeclaredType | null = member.call ? argumentMethodReturn(ctx, point, member.name) : fieldDeclaredType(ctx, point, member.name) ?? getterDeclaredReturn(ctx, point, member.name);
   if (!declared || declared.typeParameters?.includes(typeHeadName(declared.type))) return null;
   if (!declaredTypeParameter(ctx, declared.file, declared.type)) return declared;
   // A type parameter of the class itself is what the receiver's type argument at its place says; an ancestor's is not bound here.
@@ -4325,7 +4382,7 @@ function typeArgumentsOf(written: string): string[] {
  * declares, as written, with the file of the declaration — also a library type (`Query[Club]`), which the walk from
  * a receiver leaves out. Only where the scope names no value so (the chain walk typed none) and the head is a class
  * name; a member read without parentheses is one only where it runs a getter (`RClub.signNew`, `FunctionInfo.getter`),
- * and an overloaded name says nothing (`methodDeclaredReturn`).
+ * and an overloaded name says its overloads' one generic type or nothing (`argumentMethodReturn`).
  */
 function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, chain: readonly ChainSegment[]): DeclaredType | null {
   if (chain.length !== 2) return null;
@@ -4335,7 +4392,7 @@ function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceF
   const typeFile = imported ? imported.typeFile : typeFileFor(ctx, head.name, sourceFile, analysis.projectId);
   if (!typeFile) return null;
   const point = { typeName: imported?.typeName ?? head.name, typeFile };
-  return last.call ? methodDeclaredReturn(ctx, point, last.name) : getterDeclaredReturn(ctx, point, last.name);
+  return last.call ? argumentMethodReturn(ctx, point, last.name) : getterDeclaredReturn(ctx, point, last.name);
 }
 
 /**
@@ -16752,6 +16809,23 @@ function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typ
   const def = hit ? symbolIn(ctx, hit.file, hit.symbol) : undefined;
   const written = def?.declaredReturn ?? def?.returnType;
   return hit && written ? declaredResult(def!, written, hit.file) : null;
+}
+
+/**
+ * `methodDeclaredReturn` for an argument's type, which an overloaded method has too where every overload declares one generic
+ * type over different arguments (`Ticket<T, Void> of(Class<T>)`, `Ticket<T, O> of(Class<T>, O)`): that type with wildcards for
+ * its arguments (`Ticket<_, _>`, `WILDCARD_TYPE`).
+ */
+function argumentMethodReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): DeclaredType | null {
+  const one = methodDeclaredReturn(ctx, point, method);
+  const hit = one || !point.typeFile ? null : findMethodInClass(ctx, point.typeName, point.typeFile, method);
+  const results = (hit && symbolIn(ctx, hit.file, hit.symbol)?.overloads?.map((o) => o.ret?.trim() ?? "")) || [];
+  if (!hit || results.length === 0) return one;
+  const headOf = (ret: string): string => ret.slice(0, ret.search(/[<[]/) + 1);
+  const head = headOf(results[0]!);
+  const args = typeArgumentsOf(results[0]!);
+  if (!head || args.length === 0 || results.some((r) => headOf(r) !== head || typeArgumentsOf(r).length !== args.length)) return null;
+  return { type: `${head}${args.map(() => "_").join(", ")}${head.endsWith("[") ? "]" : ">"}`, file: hit.file };
 }
 
 /** A type as a declaration writes it, with the file of the declaration. */
